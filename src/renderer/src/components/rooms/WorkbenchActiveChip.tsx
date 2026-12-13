@@ -44,7 +44,7 @@ export function WorkbenchActiveChip({ roomId }: { roomId: string }) {
           : link.scheduledFor ? ` · ${new Date(link.scheduledFor).toLocaleString()}` : ''
         return <li key={link.id} data-status={link.status}>
           <strong title={link.request.title}>{link.request.title}</strong>
-          <span>{t(`roomsWorkbenchStatus_${link.status}`)}{timeHint}</span>
+          <span>{t(link.waitReason === 'disconnect' ? 'roomsWorkbenchReconnectPending' : `roomsWorkbenchStatus_${link.status}`)}{timeHint}</span>
           {target ? <button type="button" onClick={() => { close(); void openWorkbenchLinkTarget(link) }}>
             {t(target === 'code' ? 'roomsWorkbenchOpenCode' : target === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
         </li>

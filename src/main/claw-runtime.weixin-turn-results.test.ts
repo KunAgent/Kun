@@ -12,6 +12,7 @@ describe('ClawRuntime', () => {
   it('waits for the current WeChat turn to complete before returning the final reply', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -99,7 +100,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -130,6 +131,7 @@ describe('ClawRuntime', () => {
   it('does not return a previous WeChat session reply for a new turn', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 10
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -191,7 +193,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -223,6 +225,7 @@ describe('ClawRuntime', () => {
   it('does not return historical WeChat text when the current turn fails', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_000
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -284,7 +287,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -315,6 +318,7 @@ describe('ClawRuntime', () => {
   it('replies with a completion note, not the mid-turn plan, when the turn ends without concluding text', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_000
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -379,7 +383,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -409,6 +413,7 @@ describe('ClawRuntime', () => {
   it('returns the concluding text produced after tool calls', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_000
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -471,7 +476,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -501,9 +506,10 @@ describe('ClawRuntime', () => {
 })
 
 describe('ClawRuntime', () => {
-  it('backfills a WeChat conversation from legacy webhook sender fields', async () => {
+  it('rejects legacy display-name-only webhook sender fields', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -551,7 +557,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -571,18 +577,11 @@ describe('ClawRuntime', () => {
       handleWebhook: (request: typeof req, response: typeof res) => Promise<void>
     }).handleWebhook(req, res)
 
-    expect(status).toBe(200)
-    expect(JSON.parse(responseBody)).toMatchObject({
-      ok: true,
-      reply: 'hello from legacy sender'
-    })
-    expect(current().claw.channels[0].conversations[0]).toMatchObject({
-      chatId: 'wx_user_1',
-      senderId: 'wx_user_1',
-      senderName: 'wx_user_1',
-      localThreadId: 'thr_weixin'
-    })
-    expect(current().claw.channels[0].conversations[0].latestMessageId).toMatch(/^wx_/)
+    expect(status).toBe(403)
+    expect(JSON.parse(responseBody).ok).toBe(false)
+    expect(current().claw.channels[0].conversations).toHaveLength(0)
+    expect(runtimeRequest).not.toHaveBeenCalled()
+
   })
 
   it('sends the channel intro before handling the first Feishu message', async () => {
@@ -657,6 +656,7 @@ describe('ClawRuntime', () => {
   it('pushes the WeChat intro as its own message on first contact and keeps the reply clean', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -722,7 +722,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -756,6 +756,7 @@ describe('ClawRuntime', () => {
   it('prepends the intro to the first webhook reply when no push channel exists', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -813,7 +814,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }

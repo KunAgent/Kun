@@ -1,7 +1,7 @@
 import { createElement, Fragment, useRef } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { BrowserUseViewState } from '@shared/browser-use'
+import type { BrowserUsePreviewPointer, BrowserUseViewState } from '@shared/browser-use'
 import { AgentBrowserSurfaceHost } from './AgentBrowserSurfaceHost'
 import { AgentBrowserSurfaceSlot } from './AgentBrowserSurfaceSlot'
 import { AgentBrowserPanel } from './AgentBrowserPanel'
@@ -23,16 +23,24 @@ let scale = 1
 let renderer: ReactTestRenderer | undefined
 const observers = new Set<() => void>()
 let overlays: unknown[] = []
+const nativePointers = new Set<(event: BrowserUsePreviewPointer) => void>()
 
 beforeEach(() => {
   scale = 1
   overlays = []
   observers.clear()
+  nativePointers.clear()
   useAgentBrowserSurfaceStore.setState({ byThreadId: {} })
   useAgentBrowserPreviewStore.setState({ byThreadId: {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('document', { body: {}, documentElement: {}, querySelectorAll: () => overlays })
   vi.stubGlobal('window', {
+    kunGui: {
+      onBrowserUsePreviewPointer: (handler: (event: BrowserUsePreviewPointer) => void) => {
+        nativePointers.add(handler)
+        return () => nativePointers.delete(handler)
+      }
+    },
     getComputedStyle: () => ({ zoom: String(scale), display: 'block', visibility: 'visible' }),
     addEventListener: vi.fn(), removeEventListener: vi.fn()
   })
@@ -114,16 +122,46 @@ it('hides the expanded shell along with its viewport when an app modal occludes 
   expect(children).toHaveBeenLastCalledWith(expect.anything(), true)
 })
 
+it('moves native preview at body zoom and cancels the draft when it becomes occluded', async () => {
+  scale = 1.5
+  const preview = { ...state, activeTabId: 'tab', tabs: [{
+    id: 'tab', title: 'Example', origin: 'https://example.com', sanitizedUrl: 'https://example.com',
+    active: true, zoomPercent: 100, loading: false, canGoBack: false, canGoForward: false
+  }] }
+  useAgentBrowserPreviewStore.getState().observe(preview, 'thread')
+  const props = { state: preview, children: () => null, onClose: vi.fn(), onToggleControl: vi.fn(), onNavigate: vi.fn(), onZoom: vi.fn(), onStop: vi.fn(), onClear: vi.fn() }
+  const send = (type: BrowserUsePreviewPointer['type'], x: number, y: number) => {
+    nativePointers.forEach((handler) => handler({ threadId: 'thread', sessionId: 'session-1234567890', turnId: 'turn', tabId: 'tab', type, x, y }))
+  }
+  await act(async () => {
+    renderer = create(createElement(AgentBrowserPreviewShell, props), {
+      createNodeMock: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0, width: 1200 * scale, height: 900 * scale }) })
+    })
+  })
+  const frame = () => renderer!.root.findByProps({ 'data-browser-preview-frame': true })
+  await act(async () => { send('down', 1400, 1100); send('move', 1392, 1100) })
+  expect(frame().props.style).toMatchObject({ left: 868, top: 688 })
+  await act(async () => send('move', 1385, 1070))
+  expect(frame().props.style).toMatchObject({ left: 858, top: 668 })
+  await act(async () => renderer!.update(createElement(AgentBrowserPreviewShell, { ...props, occluded: true })))
+  expect(nativePointers.size).toBe(0)
+  expect(frame().props.style).toMatchObject({ left: 868, top: 688, visibility: 'hidden' })
+  await act(async () => renderer!.update(createElement(AgentBrowserPreviewShell, props)))
+  await act(async () => send('up', 1300, 1000))
+  expect(frame().props.style).toMatchObject({ left: 868, top: 688, visibility: 'visible' })
+})
+
 let gestures: ReturnType<typeof useAgentBrowserPreviewFrame>
 function Frame() {
   const ref = useRef<HTMLDivElement | null>(null)
-  gestures = useAgentBrowserPreviewFrame(ref, state, true)
+  gestures = useAgentBrowserPreviewFrame(ref, state)
   return createElement('div', { ref })
 }
+const pointerTarget = { setPointerCapture: vi.fn(), hasPointerCapture: vi.fn(() => true), releasePointerCapture: vi.fn() }
 function pointer(x: number, y: number) {
   return {
     button: 0, pointerId: 1, clientX: x, clientY: y,
-    currentTarget: { setPointerCapture: vi.fn() }, preventDefault: vi.fn(), stopPropagation: vi.fn()
+    currentTarget: pointerTarget, preventDefault: vi.fn(), stopPropagation: vi.fn()
   } as unknown as Parameters<typeof gestures.begin>[0]
 }
 async function renderFrame() {
@@ -141,9 +179,12 @@ it.each([0.8, 1, 1.25, 1.5])('uses layout coordinates for drag and proportional 
   await act(async () => gestures.begin(pointer(0, 0)))
   await act(async () => gestures.pointerEvents.onPointerMove(pointer(80 * zoom, 40 * zoom)))
   expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 320 })
+  await act(async () => gestures.pointerEvents.onPointerUp(pointer(80 * zoom, 40 * zoom)))
   await act(async () => gestures.begin(pointer(0, 0), 'se'))
   await act(async () => gestures.pointerEvents.onPointerMove(pointer(160 * zoom, 100 * zoom)))
   expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 480, height: 300 })
+  await act(async () => gestures.pointerEvents.onPointerUp(pointer(160 * zoom, 100 * zoom)))
+  expect(useAgentBrowserPreviewStore.getState().byThreadId.thread.geometry).toEqual({ position: { x: 180, y: 140 }, width: 480 })
 })
 
 it('cancels an in-flight gesture when the UI scale changes', async () => {

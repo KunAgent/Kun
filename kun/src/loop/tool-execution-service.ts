@@ -65,6 +65,8 @@ export type ToolExecutionInput = {
   call: ToolCallLike
   context: ToolHostContext
   cancellationRegistered?: boolean
+  /** Assigned only by the dispatcher to members of an actual concurrent batch. */
+  parallelBatchId?: string
   /** Let callers that immediately persist the terminal result merge the final presentation patch into one `updateItem`. */
   deferSettledPresentation?: boolean
 }
@@ -111,12 +113,13 @@ export class ToolExecutionService {
         ? { context: { ...input.context, abortSignal: registration.signal } }
         : {})
     }
+    const publishPresentation = Boolean(registration || input.parallelBatchId)
     let settledState: ToolPresentationState = 'completed'
     let returnedNormally = false
     try {
-      if (registration) await this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
+      if (publishPresentation) await this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
         status: 'running',
-        meta: { toolPresentation: this.executionPresentation(input, !registration.signal.aborted, 'running') }
+        meta: { toolPresentation: this.executionPresentation(input, Boolean(registration && !registration.signal.aborted), 'running') }
       })
       const result = await this.execute(executionInput)
       if (input.context.abortSignal.aborted) {
@@ -183,7 +186,7 @@ export class ToolExecutionService {
       }
     } finally {
       registration?.dispose()
-      if (registration) {
+      if (publishPresentation) {
         const presentation = this.executionPresentation(input, false, settledState)
         if (returnedNormally && input.deferSettledPresentation && !input.context.abortSignal.aborted) {
           this.deferredPresentations.set(
@@ -194,8 +197,8 @@ export class ToolExecutionService {
           const settled = this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
             meta: { toolPresentation: presentation }
           }).catch(() => undefined)
-          // The update only clears "can cancel". An aborted turn must not wait on it, or an interrupt
-          // would stall behind a persistence queue that is itself stuck.
+          // This is only a presentation update. An aborted turn must not wait on it,
+          // or an interrupt would stall behind a persistence queue that is itself stuck.
           if (!input.context.abortSignal.aborted) await settled
         }
       }
@@ -209,6 +212,7 @@ export class ToolExecutionService {
   ): ToolPresentation {
     return { version: 1, source: 'native', kind: toolPresentationKind(input.call.toolName, input.call.toolKind),
       name: input.call.toolName, state, canCancel,
+      ...(input.parallelBatchId ? { parallelBatchId: input.parallelBatchId } : {}),
       ...(input.call.providerId?.startsWith('mcp:') ? { server: input.call.providerId.slice(4) } : {}) }
   }
 

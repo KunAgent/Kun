@@ -5,6 +5,9 @@ import {
 
 export type ThreadReadPriority = 'foreground' | 'background'
 
+const SLOW_READ_MS = 2_000
+const BACKGROUND_COOLDOWN_MS = 5_000
+
 type QueueEntry<T> = {
   key: string
   priority: ThreadReadPriority
@@ -47,6 +50,7 @@ export class ThreadReadCoordinator {
   private started = 0
   private promoted = 0
   private rejected = 0
+  private backgroundPausedUntil = 0
 
   constructor(private readonly limits = {
     foreground: 2,
@@ -65,10 +69,18 @@ export class ThreadReadCoordinator {
       }
       return existing.promise as Promise<T>
     }
-    if (this.foreground.length + this.background.length >= this.limits.queued) {
+    const remainingMs = this.backgroundPausedUntil - Date.now()
+    if (priority === 'background' && remainingMs > 0) {
+      this.rejected += 1
+      return Promise.reject(new ThreadReadOverloadedError(Math.ceil(remainingMs / 1_000)))
+    }
+    if (!this.canStart(priority) && this.foreground.length + this.background.length >= this.limits.queued) {
       this.rejected += 1
       noteRuntimeReadOverload()
-      return Promise.reject(new ThreadReadOverloadedError())
+      const displaced = priority === 'foreground' && this.background.pop()
+      if (!displaced) return Promise.reject(new ThreadReadOverloadedError())
+      this.inflight.delete(displaced.key)
+      displaced.reject(new ThreadReadOverloadedError())
     }
     let entry!: QueueEntry<T>
     const promise = new Promise<T>((resolve, reject) => {
@@ -115,11 +127,23 @@ export class ThreadReadCoordinator {
     else this.activeBackground += 1
     const releaseForeground = entry.priority === 'foreground'
       ? enterForegroundRuntimeRead() : () => undefined
+    const started = Date.now()
     void entry.operation().then(entry.resolve, entry.reject).finally(() => {
       releaseForeground()
       this.inflight.delete(entry.key)
       if (entry.priority === 'foreground') this.activeForeground -= 1
       else this.activeBackground -= 1
+      // A single very slow scan can overload a co-hosted Manager even when
+      // the queue never fills. Drop speculative work, not foreground joins.
+      if (Date.now() - started >= SLOW_READ_MS) {
+        this.backgroundPausedUntil = Date.now() + BACKGROUND_COOLDOWN_MS
+        noteRuntimeReadOverload(BACKGROUND_COOLDOWN_MS)
+        for (const queued of this.background.splice(0)) {
+          this.inflight.delete(queued.key)
+          this.rejected += 1
+          queued.reject(new ThreadReadOverloadedError(BACKGROUND_COOLDOWN_MS / 1_000))
+        }
+      }
       this.pump()
     })
   }

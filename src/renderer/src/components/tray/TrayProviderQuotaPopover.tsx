@@ -1,6 +1,6 @@
 import {
   AlertCircle,
-  MonitorUp,
+  ArrowUpRight,
   Plus,
   RefreshCw
 } from 'lucide-react'
@@ -8,7 +8,8 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ProviderQuotaListResult } from '@shared/provider-quota'
 import type { KunTrayProviderQuotaApi } from '@shared/tray-provider-quota'
-import { QuotaBoard, QuotaBoardSkeleton } from '../usage/QuotaBoard'
+import { QuotaBoardSkeleton, useMinuteClock } from '../usage/QuotaBoard'
+import { QuotaSummaryList } from '../usage/QuotaSummaryList'
 import { relativeTime } from '../usage/quota-view-model'
 
 type TrayProviderQuotaPopoverProps = {
@@ -17,9 +18,7 @@ type TrayProviderQuotaPopoverProps = {
 
 /**
  * The menu-bar popover: every provider's allowance on one scrolling page,
- * each subscription's windows as bars, balances as tiles, and what needs
- * the user at the foot. A click on any figure turns every meter between used
- * and left, as in the right panel.
+ * with a fixed action footer and synchronized countdowns.
  */
 export function TrayProviderQuotaPopover({
   api = window.kunTrayQuota
@@ -84,13 +83,14 @@ export function TrayProviderQuotaPopover({
     }
   }, [api, refresh, syncContext])
 
+  const now = useMinuteClock()
   const busy = loading || refreshing
   const refreshedAt = result?.refreshedAt ? Date.parse(result.refreshedAt) : Number.NaN
   const updated = Number.isFinite(refreshedAt)
     ? t('usagePanelUpdated', {
-        time: Date.now() - refreshedAt < 60_000
+        time: now - refreshedAt < 60_000
           ? t('usagePanelJustNow')
-          : relativeTime(refreshedAt - Date.now(), i18n.resolvedLanguage)
+          : relativeTime(refreshedAt - now, i18n.resolvedLanguage)
       })
     : ''
 
@@ -99,24 +99,8 @@ export function TrayProviderQuotaPopover({
       className="tray-quota-popover"
       data-context-ready={contextReady ? 'true' : 'false'}
     >
-      <header className="tray-quota-header">
-        <div className="tray-quota-heading-copy">
-          <h1>{t('usagePanelTabQuota')}</h1>
-          {updated ? <span>{updated}</span> : null}
-        </div>
-        <button
-          type="button"
-          className="kq-icon-button tray-icon-button"
-          disabled={busy}
-          aria-label={refreshing ? t('providerQuotaRefreshing') : t('providerQuotaRefresh')}
-          title={refreshing ? t('providerQuotaRefreshing') : t('providerQuotaRefresh')}
-          onClick={() => void refresh(true)}
-        >
-          <RefreshCw className={busy ? 'is-spinning' : ''} aria-hidden="true" />
-        </button>
-      </header>
-
       <section
+        aria-label={t('usagePanelTabQuota')}
         className="tray-quota-content"
         data-tray-quota-scroller
         onWheel={(event) => event.stopPropagation()}
@@ -136,10 +120,10 @@ export function TrayProviderQuotaPopover({
                 <p>{t('usagePanelStaleData')}: {error}</p>
               </div>
             ) : null}
-            <QuotaBoard
+            <QuotaSummaryList
               result={result}
-              variant="bars"
-              retrying={refreshing}
+              now={now}
+              retrying={busy}
               onRetry={() => void refresh(true)}
               onOpenDashboard={(url) => void api.openExternal(url)}
               onFix={() => void api.action('open-app')}
@@ -152,8 +136,19 @@ export function TrayProviderQuotaPopover({
 
       <footer className="tray-quota-footer">
         <button type="button" onClick={() => void api.action('open-app')}>
-          <MonitorUp aria-hidden="true" />
           {t('usagePanelOpenKun')}
+          <ArrowUpRight aria-hidden="true" />
+        </button>
+        <small title={updated}>{updated}</small>
+        <button
+          type="button"
+          className="tray-icon-button"
+          disabled={busy}
+          aria-label={busy ? t('providerQuotaRefreshing') : t('providerQuotaRefresh')}
+          title={busy ? t('providerQuotaRefreshing') : t('providerQuotaRefresh')}
+          onClick={() => void refresh(true)}
+        >
+          <RefreshCw className={busy ? 'is-spinning' : ''} aria-hidden="true" />
         </button>
         <button type="button" className="is-primary" onClick={() => void api.action('new-chat')}>
           <Plus aria-hidden="true" />

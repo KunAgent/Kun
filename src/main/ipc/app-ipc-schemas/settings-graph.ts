@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MODEL_REASONING_EFFORTS } from '../../../shared/app-settings-types-provider'
 
 const kunGraphSchedulerPatchSchema = z.object({
   maxNodes: z.number().int().positive().max(10_000).optional(),
@@ -34,7 +35,7 @@ export const kunGraphPatchSchema = z.object({
     mode: z.enum(['inherit', 'fixed']).optional(),
     providerId: z.string().trim().max(128).optional(),
     model: z.string().trim().max(256).optional(),
-    reasoningEffort: z.enum(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max']).optional()
+    reasoningEffort: z.enum(MODEL_REASONING_EFFORTS).optional()
   }).strict().optional(),
   scheduler: kunGraphSchedulerPatchSchema.optional(),
   context: z.object({

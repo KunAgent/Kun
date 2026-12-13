@@ -272,6 +272,7 @@ export type CoreTurnItemJson = {
   composerContexts?: CoreComposerContextAttachmentJson[]
   fileReferences?: CoreUserFileReferenceJson[]
   workspaceCheckpointId?: string
+  turnChangedPaths?: string[]
   activeSkillIds?: string[]
   injectedMemoryIds?: string[]
   injectedMemorySummaries?: Array<{ id: string; content: string }>
@@ -509,7 +510,7 @@ export type CoreRuntimeEventJson = {
   status?: string | number
   /** turn_started: the effective routing and reasoning configuration. */
   accountId?: string
-  reasoningEffort?: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  reasoningEffort?: import('@shared/app-settings').TurnReasoningEffort
   serviceTier?: 'priority' | 'ultrafast'
   /** turn_started uses 'agent' | 'plan'; handoff_injected uses 'full' | 'delta'. */
   mode?: 'agent' | 'plan' | 'full' | 'delta'

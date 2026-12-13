@@ -46,6 +46,22 @@ export type CompatChatMessageContentPart =
 
 type ReasoningCapability = ModelCapabilityMetadata['reasoning']
 
+// Scope guidance to this request, never to saved history or subsequent turns.
+function persistentInstructions({ request, reasoning }: CompatRequestCodecInput): string {
+  const guidance = 'Persistent mode: keep working on the requested task through recoverable setbacks. ' +
+    'Try alternative approaches, verify the result against the user’s requirements and fix remaining gaps. ' +
+    'Finish when verified or genuinely blocked. Respect all permission, plan, runtime and stop limits.'
+  const budget = reasoning?.persistentBudget
+  if (!budget) return guidance
+  const start = Date.parse(request.persistentTurnStartedAt ?? '')
+  if (!Number.isFinite(start)) return guidance
+  const interval = (budget.refreshSeconds ?? 0) * 1000
+  const elapsed = Math.max(0, Date.now() - start)
+  const renewed = interval ? Math.floor(elapsed / interval) * interval : 0
+  const deadline = new Date(start + renewed + budget.seconds * 1000)
+  return Number.isFinite(deadline.getTime()) ? `${guidance} Task deadline: ${deadline.toISOString()}.` : guidance
+}
+
 export type CompatRequestCodecInput = {
   request: ModelRequest
   model: string
@@ -93,7 +109,7 @@ export type CompatRequestCodecDeps = {
   responsesReasoning: (
     effort: string | undefined,
     reasoning: ReasoningCapability,
-    options: { maxEffort: 'high' | 'xhigh'; includeSummary: boolean }
+    options: { maxEffort: 'high' | 'xhigh'; includeSummary: boolean; isCodex: boolean }
   ) => Record<string, unknown> | null
   applyAnthropicReasoning: (
     body: Record<string, unknown>,
@@ -221,6 +237,14 @@ export class CompatRequestCodecs {
       .map((message) => this.deps.plainText(message.content).trim())
       .filter(Boolean)
       .join('\n\n')
+    const reasoning = this.deps.responsesReasoning(
+      input.request.reasoningEffort,
+      input.reasoning,
+      { maxEffort: input.isCodex ? 'xhigh' : 'high', includeSummary: input.isCodex, isCodex: input.isCodex }
+    )
+    if (input.isCodex && input.request.reasoningEffort === 'persistent' && reasoning?.effort === 'disabled') {
+      instructions = [instructions, persistentInstructions(input)].filter(Boolean).join('\n\n')
+    }
     // Responses otherwise tries to strict-normalize schemas (making optional
     // fields required), which can make discriminated action unions unsatisfiable.
     // Keep the canonical schemas; ToolHost still validates arguments locally.
@@ -251,7 +275,7 @@ export class CompatRequestCodecs {
       model: input.wireModel ?? input.model,
       stream: input.stream,
       input: input.isCodexLite ? [...litePrefix, ...responseInput] : responseInput,
-      ...((input.request.gatewayRouting || input.request.paperReadOnly || input.request.googleWorkspaceData) ? { store: false } : {}),
+      ...((input.request.gatewayRouting || input.request.privateModelUtility || input.request.paperReadOnly || input.request.googleWorkspaceData) ? { store: false } : {}),
       ...(input.isCodexLite
         ? {
             store: false,
@@ -281,11 +305,6 @@ export class CompatRequestCodecs {
     }
     applySamplingParams(body, input)
     if (input.request.responseFormat === 'json_object') body.text = { format: { type: 'json_object' } }
-    const reasoning = this.deps.responsesReasoning(
-      input.request.reasoningEffort,
-      input.reasoning,
-      { maxEffort: input.isCodex ? 'xhigh' : 'high', includeSummary: input.isCodex }
-    )
     if (reasoning || input.isCodexLite) {
       body.reasoning = input.isCodexLite ? { ...(reasoning ?? {}), context: 'all_turns' } : reasoning!
     }
@@ -294,7 +313,7 @@ export class CompatRequestCodecs {
     // when the resolved model advertises no explicit reasoning control.
     if (input.isCodex) body.include = ['reasoning.encrypted_content']
     if (!input.isCodexLite && responseTools.length) body.tools = responseTools
-    if (!input.request.gatewayRouting && !input.isCodexLite && input.isCodex && input.codexNativeImageGeneration) {
+    if (!input.request.gatewayRouting && !input.request.privateModelUtility && !input.isCodexLite && input.isCodex && input.codexNativeImageGeneration) {
       body.tools = [...((body.tools ?? []) as Record<string, unknown>[]), { type: 'image_generation' }]
     }
     if (!input.isCodexLite && input.request.parallelToolCalls !== undefined && input.tools.length) body.parallel_tool_calls = input.request.parallelToolCalls

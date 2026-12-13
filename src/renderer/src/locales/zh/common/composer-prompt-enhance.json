@@ -16,5 +16,6 @@
   "composerPromptEnhanceOpenSettings": "打开设置",
   "composerPromptEnhanceFailed": "优化失败：{{message}} 草稿未改动。",
   "composerPromptEnhanceTimeout": "优化超时，草稿未改动。可以重试，或在设置里调大超时。",
-  "composerPromptEnhanceDisabled": "提示词优化已在设置中关闭。"
+  "composerPromptEnhanceDisabled": "提示词优化已在设置中关闭。",
+  "composerPredictionAccept": "采纳建议"
 }

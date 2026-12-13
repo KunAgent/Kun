@@ -2,18 +2,23 @@ import { createHash } from 'node:crypto'
 import { MemoryUpdateRequest, type MemoryRecord } from '../contracts/memory.js'
 import { containsCredentialLikeData } from '../memory/memory-distillation.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
+import { confirmedImpact, type ImpactSnapshot, type ImpactQuery } from '../memory/memory-impact.js'
+import { MemoryNotFoundError } from '../memory/memory-not-found-error.js'
+import { MemoryRevisionConflictError } from '../memory/memory-revisions.js'
 import type { Room } from '../contracts/rooms.js'
 import { RoomStoreConflictError, type RoomStoredDocument } from '../rooms/room-store.js'
 import { agentStableId } from './agent-identity-service.js'
 import { AgentMemoryEdit, type AgentMemoryService } from './agent-memory-service.js'
 import type { z } from 'zod'
 
+type Confirmation = { extent: ImpactQuery['extent']; snapshot: ImpactSnapshot; requestHash: string }
 type EditJob = { id: string; phase: 'edit'; status: 'prepared' | 'completed' | 'conflicted';
   participantAgentId: string; memoryId: string; input: z.infer<typeof AgentMemoryEdit>;
-  fingerprint: string; conversationId?: string; error?: string }
+  fingerprint: string; conversationId?: string; error?: string; impact?: Confirmation }
 async function finish(service: AgentMemoryService, row: RoomStoredDocument<EditJob>, memory: MemoryRecord) {
   const job = row.value
-  const result = { memory, fingerprint: canonicalMemoryHash(memory) }
+  const result = job.impact ? { forgotten: true, memoryId: memory.id, affectedIds: job.impact.snapshot.affectedIds }
+    : { memory, fingerprint: canonicalMemoryHash(memory) }
   const receipt = await service.agents.store.commit({ requestId: job.id, fingerprint: job.fingerprint,
     checks: [{ kind: 'agent_memory_job', id: job.id, expectedRevision: row.revision }],
     puts: [{ kind: 'agent_memory_job', id: job.id, taskId: job.memoryId, roomId: row.roomId,
@@ -23,7 +28,10 @@ async function finish(service: AgentMemoryService, row: RoomStoredDocument<EditJ
 }
 async function finishErasure(service: AgentMemoryService, row: RoomStoredDocument<EditJob>, affectedIds: string[]) {
   const job = row.value
-  const result = { erased: true, memoryId: job.memoryId, affectedIds }
+  if (job.impact && JSON.stringify([...affectedIds].sort()) !== JSON.stringify(job.impact.snapshot.affectedIds)) {
+    throw new RoomStoreConflictError('memory erasure receipt changed')
+  }
+  const result = { erased: true, memoryId: job.memoryId, affectedIds: job.impact?.snapshot.affectedIds ?? affectedIds }
   await service.scrubForgotten({ force: true })
   if (service.agents.store.scrubMemoryData) {
     for (let start = 0; start < affectedIds.length; start += 1000) {
@@ -46,11 +54,27 @@ async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJo
     if (erasedIds?.length) return finishErasure(service, row, erasedIds)
     throw error
   }
-  if (current.agentContext?.lastOperationId === job.id) return finish(service, row, current)
+  if (current.agentContext?.lastOperationId === job.id) {
+    if (input.forget) await service.scrubForgotten({ force: true })
+    return finish(service, row, current)
+  }
   if (canonicalMemoryHash(current) !== input.expectedFingerprint) throw new RoomStoreConflictError('memory changed; reload before editing')
   const owner = current.agentContext!
   const access = { agent: { agentId: job.participantAgentId, manage: true, conversationId: job.conversationId,
     operationId: job.id, expectedFingerprint: input.expectedFingerprint } }
+  if (job.impact) {
+    const store = service.store()
+    if (!store.lifecycle || !input.erase && !input.forget) throw new RoomStoreConflictError('memory lifecycle is unavailable')
+    const guard = { id: current.id, extent: job.impact.extent, fingerprint: job.impact.snapshot.fingerprint }
+    const agent = { ...access.agent, expectedImpact: guard }
+    const result = await confirmedImpact.run({ guard, agent }, () => store.lifecycle!(current.id, {
+      action: input.erase ? 'erase' : 'forget', expectedRevision: job.impact!.snapshot.revision,
+      confirmation: input.eraseConfirmation
+    }, { agent }))
+    if (input.erase) return finishErasure(service, row, result.affectedIds)
+    await service.scrubForgotten({ force: true })
+    return finish(service, row, result.memory!)
+  }
   if (input.erase || input.rollbackRevision !== undefined) {
     const store = service.store()
     if (!store.lifecycle) throw new RoomStoreConflictError('memory lifecycle is unavailable')
@@ -83,7 +107,8 @@ export async function recoverAgentMemoryEdits(service: AgentMemoryService, memor
       }
       await apply(service, row)
     } catch (error) {
-      if (!(error instanceof RoomStoreConflictError)) throw error
+      if (!(error instanceof RoomStoreConflictError) && !(error instanceof MemoryRevisionConflictError) &&
+        !(row.value.impact && error instanceof MemoryNotFoundError)) throw error
       await service.agents.store.commit({ requestId: 'conflict:' + row.id,
         checks: [{ kind: 'agent_memory_job', id: row.id, expectedRevision: row.revision }],
         puts: [{ kind: 'agent_memory_job', id: row.id, taskId: row.taskId, roomId: row.roomId,
@@ -91,18 +116,19 @@ export async function recoverAgentMemoryEdits(service: AgentMemoryService, memor
     }
   }
 }
-export async function editAgentMemory(service: AgentMemoryService, agentId: string, id: string, raw: unknown, conversationId?: string) {
+export async function editAgentMemory(service: AgentMemoryService, agentId: string, id: string, raw: unknown,
+  conversationId?: string, impact?: Confirmation) {
   const input = AgentMemoryEdit.parse(raw)
   if (input.erase && input.eraseConfirmation?.memoryId !== id) {
     throw new RoomStoreConflictError('confirm the exact memory before irreversible erasure')
   }
   await service.agents.get(agentId)
-  if (conversationId !== undefined) await service.find(agentId, id, conversationId)
+  if (conversationId !== undefined && !impact) await service.find(agentId, id, conversationId)
   await recoverAgentMemoryEdits(service, id, conversationId)
-  const key = conversationId === undefined
+  const key = impact ? agentStableId('agent-memory-confirm', agentId, input.clientRequestId) : conversationId === undefined
     ? agentStableId('agent-memory-edit', agentId, id, input.clientRequestId)
     : agentStableId('agent-memory-edit', agentId, id, conversationId, input.clientRequestId)
-  const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex')
+  const hash = impact?.requestHash ?? createHash('sha256').update(JSON.stringify(input)).digest('hex')
   const replay = await service.agents.store.getRequest(key)
   if (replay) {
     if (replay.fingerprint !== hash) throw new RoomStoreConflictError('memory edit identity changed')
@@ -111,6 +137,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
   let current: MemoryRecord
   try { current = await service.find(agentId, id, conversationId) }
   catch (error) {
+    if (impact) throw error
     if (input.erase && input.eraseConfirmation?.memoryId === id && input.eraseConfirmation.irreversible) {
       const completed = await service.agents.store.list<EditJob>('agent_memory_job', {
         taskId: id, phase: 'edit', status: 'completed', limit: 50 })
@@ -122,7 +149,10 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
     }
     throw error
   }
-  if (conversationId !== undefined && current.deletedAt) throw new RoomStoreConflictError('memory was already forgotten')
+  if (current.agentContext?.codeProject && (input.shared || input.sharedProjectRoots?.length || input.sharedConversationIds?.length)) {
+    throw new RoomStoreConflictError('Code project memories cannot be shared')
+  }
+  if (conversationId !== undefined && current.deletedAt && !(impact && input.erase)) throw new RoomStoreConflictError('memory was already forgotten')
   if (canonicalMemoryHash(current) !== input.expectedFingerprint) throw new RoomStoreConflictError('memory changed; reload before editing')
   if (input.shared && current.type !== 'preference') throw new RoomStoreConflictError('only a preference can be universal')
   if (input.content && containsCredentialLikeData({ content: input.content, type: current.type,
@@ -149,7 +179,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
     afterSeq = rooms.at(-1)!.seq
   }
   if (missingRoots.size) throw new RoomStoreConflictError('share only to an authorized canonical project')
-  const job: EditJob = { id: key, phase: 'edit', status: 'prepared', participantAgentId: agentId, memoryId: id, input, fingerprint: hash, conversationId }
+  const job: EditJob = { id: key, phase: 'edit', status: 'prepared', participantAgentId: agentId, memoryId: id, input, fingerprint: hash, conversationId, ...(impact ? { impact } : {}) }
   await service.agents.store.commit({ requestId: 'prepare:' + key, fingerprint: hash,
     checks: [{ kind: 'agent_memory_job', id: key, expectedRevision: null }],
     puts: [{ kind: 'agent_memory_job', id: key, roomId: current.agentContext!.sourceConversationId, taskId: id, value: job }] })

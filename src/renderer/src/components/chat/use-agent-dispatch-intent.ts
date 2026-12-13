@@ -24,7 +24,7 @@ export function useAgentDispatchIntent(intentId: string, initial?: AgentDispatch
     return () => clearInterval(timer)
   }, [intentState, refresh])
   const act = useCallback(async (action: AgentDispatchAction,
-    changes?: { recommendation?: AgentDispatchRecommendationEdit }): Promise<AgentDispatchIntentView | undefined> => {
+    changes?: { recommendation?: AgentDispatchRecommendationEdit }, startAfter = false): Promise<AgentDispatchIntentView | undefined> => {
     if (!intent || busyRef.current) return undefined
     busyRef.current = true
     setBusy(true)
@@ -32,6 +32,13 @@ export function useAgentDispatchIntent(intentId: string, initial?: AgentDispatch
     try {
       const next = await agentDispatchClient.act(intent, action, changes)
       publishAgentDispatchIntent(next)
+      // Confirm only the revision returned by this edit, never a newer cached plan.
+      if (startAfter && (action === 'update' || action === 'resume') &&
+        (next.state === 'countdown' || next.state === 'pending_confirmation')) {
+        const started = await agentDispatchClient.act(next, 'start_now')
+        publishAgentDispatchIntent(started)
+        return started
+      }
       return next
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause))

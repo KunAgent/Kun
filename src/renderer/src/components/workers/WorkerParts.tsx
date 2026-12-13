@@ -5,16 +5,14 @@ import type { AdeQuestionRecord } from '@shared/ade-teams'
 import { KubaiLineIcon } from '../icons/kubai-line-icon'
 import type { KubaiLineIconName } from '../icons/kubai-line-data'
 import type { WorkerStatusKind } from './worker-presentation'
-import { WorkerSeatGlyph } from './worker-seat'
+import { BlocksAvatar } from '@winkfold/avatars/server'
 
 const AVATAR_CLASS = { 24: 'h-6 w-6', 32: 'h-8 w-8', 36: 'h-9 w-9' } as const
-const AVATAR_GLYPH = { 24: 14, 32: 18, 36: 20 } as const
 
-/** A seat identifies the member independently of engine and status. */
-export function WorkerAvatar({ seat, size = 32 }: { seat: number; size?: 24 | 32 | 36 }): ReactElement {
+export function WorkerAvatar({ workerId, size = 32 }: { workerId: string; size?: 24 | 32 | 36 }): ReactElement {
   return (
-    <span className={`ds-worker-avatar ${AVATAR_CLASS[size]}`} data-size={size} aria-hidden>
-      <WorkerSeatGlyph seat={seat} size={AVATAR_GLYPH[size]} />
+    <span className={`ds-worker-avatar overflow-hidden ${AVATAR_CLASS[size]}`} data-size={size} aria-hidden>
+      <BlocksAvatar name={workerId} size={size} shape="square" motion="off" embedStyles={false} />
     </span>
   )
 }

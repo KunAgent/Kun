@@ -288,6 +288,12 @@ export class ControlDesktop {
   pushUiContext(value: DesktopUiContext) {
     if (this.rpc && !this.rpc.closed) void this.rpc.call('desktop.command', { id: this.id, method: 'pushUiContext', value }).catch(() => {})
   }
+  peerDisconnected(peer: string) {
+    // Keep the terminal reason for a fresh, authorized lookup. Never stop another peer's view.
+    if (this.admittedHandle && this.contexts.get(this.admittedHandle)?.deviceId === peer) {
+      void this.stopAll('signaling_lost').catch(() => {})
+    } else this.authorityChanged(peer)
+  }
   authorityChanged(peer: string) {
     this.deps.unlock?.revokePeer(peer)
     for (const [id, authority] of this.contexts) if (authority.deviceId === peer) this.contexts.delete(id)

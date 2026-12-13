@@ -9,7 +9,7 @@ import {
   ContributionRegistry,
   ExtensionWorkbenchSnapshotSchema
 } from '../../extensions/contribution-registry'
-import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
+import { BUILTIN_RIGHT_PANEL_IDS, isRightPanelContributionId } from '../../extensions/contribution-ids'
 
 describe('WorkbenchTopActions', () => {
   beforeEach(async () => {
@@ -200,6 +200,23 @@ describe('WorkbenchSideRail', () => {
   })
   beforeEach(async () => {
     await i18n.changeLanguage('en')
+  })
+
+  it('offers the local simulator only in the desktop workbench with a simulator bridge', () => {
+    const render = (kunGui: object) => {
+      vi.stubGlobal('window', { kunGui })
+      return renderToStaticMarkup(createElement(WorkbenchSideRail, {
+        rightPanelMode: null, onToggleRightPanelMode: vi.fn()
+      }))
+    }
+    const label = `aria-label="${i18n.t('common:rightPanelSimulator')}"`
+    try {
+      expect(render({})).not.toContain(label)
+      expect(render({ localSimulator: {} })).toContain(label)
+      expect(isRightPanelContributionId(BUILTIN_RIGHT_PANEL_IDS.simulator)).toBe(true)
+      expect(render({ localSimulator: {}, isRemoteWeb: true })).not.toContain(label)
+      expect(isRightPanelContributionId(BUILTIN_RIGHT_PANEL_IDS.simulator)).toBe(false)
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('renders visible tooltip labels for right rail icon buttons', () => {

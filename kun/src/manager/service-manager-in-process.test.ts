@@ -6,6 +6,8 @@ import { AttachmentsCapabilityConfig } from '../contracts/capabilities.js'
 import { createThreadRecord } from '../domain/thread.js'
 import { makeAssistantTextItem } from '../domain/item.js'
 import { AtomicJsonFile } from '../extensions/atomic-json.js'
+import { withManagerDataMutex } from './data-mutex.js'
+import { requestManagerJson } from './manager-client-support.js'
 import {
   decodeBinaryAttachmentBuffer,
   encodeBinaryAttachmentFrame,
@@ -41,7 +43,7 @@ describe('phase 2 in-process transport and binary attachment framing', () => {
     expect(() => decodeBinaryAttachmentBuffer(frame.subarray(0, 6))).toThrow(/invalid/u)
   })
 
-  it('dispatches stores, attachments, atomic JSON reads, and heartbeats in-process without calling fetch', async () => {
+  it('dispatches stores, attachments, fenced atomic JSON, leases and heartbeats in-process without fetch', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kun-in-process-'))
     roots.push(root)
     const dataDir = join(root, 'data')
@@ -121,6 +123,26 @@ describe('phase 2 in-process transport and binary attachment framing', () => {
         (value) => value as { items: string[] }
       )
       expect(await atomicFile.read(() => ({ items: [] }))).toEqual({ items: [] })
+      await expect(requestManagerJson(connection, `/v1/leases/threads/${thread.id}`, {}))
+        .resolves.toMatchObject({ lease: { fencingToken: lease.fencingToken } })
+      const identity = {
+        baseUrl: manager.discovery.baseUrl, token: manager.discovery.managerToken,
+        flavor: 'production' as const, instanceId: 'rt-1'
+      }
+      const fence = await withManagerDataMutex('test-doc', async (context) => {
+        await context.assertCurrent()
+        await context.withCommit(() => atomicFile.write({ items: ['one'] }))
+        await atomicFile.update(() => ({ items: [] }), (current) => ({ items: [...current.items, 'two'] }))
+        return context.fence!
+      }, identity)
+      await expect(atomicFile.write({ items: ['stale'] }, { fence })).rejects.toMatchObject({
+        details: { status: 409, detail: expect.stringContaining('resource_fence_stale') }
+      })
+      expect(await atomicFile.read(() => ({ items: [] }))).toEqual({ items: ['one', 'two'] })
+      await withManagerDataMutex('test-doc', () => atomicFile.delete(), identity)
+      expect(await atomicFile.read(() => ({ items: [] }))).toEqual({ items: [] })
+      const unauthorized = await endpoint.dispatchDataRequest!(new Request(`${identity.baseUrl}/v1/leases/threads/${thread.id}`))
+      expect(unauthorized.status).toBe(401)
       expect(fetchSpy).not.toHaveBeenCalled()
 
       unregister()

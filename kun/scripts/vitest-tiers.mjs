@@ -1,13 +1,16 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const CACHE_VERSION = 2
+const CACHE_VERSION = 3
 
 // Conservative signals that a test mutates module bindings, globals, timers, or
 // process-wide state and should stay on an isolated Vitest worker context.
 export const KUN_ISOLATION_PATTERN = new RegExp(
   [
     String.raw`\bvi\.(?:mock|doMock|unmock|resetModules|stubGlobal|stubEnv|hoisted|useFakeTimers)\s*\(`,
+    // This ADE fixture mocks fs.stat for a virtual checkout. A cached
+    // DispatchDeliverer would otherwise retain the real filesystem binding.
+    String.raw`\bfrom\s*['"][^'"]*/manager-controls-test-support\.js['"]`,
     String.raw`\bmock\.module\s*\(`,
     String.raw`\bModule\._load\b`,
     String.raw`\bsyncBuiltinESMExports\b`,

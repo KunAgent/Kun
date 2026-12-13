@@ -12,6 +12,7 @@ import {
 import { UnadmittedTurnWrite, resumeUnadmittedTurnWrite, waitForManagerPersistence } from './manager-persistence-retry.js'
 import type { ServiceManagerConnection } from './manager-client.js'
 import { openManagerRequestSignal } from './manager-client-lifetime.js'
+import { fetchManagerData } from './in-process-manager-transport.js'
 
 export type ManagerRequestOptions = {
   method?: string
@@ -63,6 +64,20 @@ export async function requestManagerResponse(
   return performManagerRequest(manager, path, options, async (response) => response, false)
 }
 
+// Only report static routes. Never include query strings, document keys or IDs
+// in a timeout that may be persisted to the conversation.
+function managerOperation(method: string, path: string): string {
+  const route = path.split(/[?#]/u, 1)[0]
+  const lease = /^\/v1\/leases\/threads\/[^/]+(\/(?:acquire|renew|release))?$/u.exec(route)
+  if (lease) return `${method} /v1/leases/threads/:id${lease[1] ?? ''}`
+  if (route.startsWith('/v1/documents/')) return `${method} /v1/documents/:key`
+  if (/^\/v1\/(?:manager\/[a-z-]+|data\/(?:thread|session|graph|memory|artifact|attachment)\/[a-zA-Z-]+)$/u.test(route)) {
+    return `${method} ${route}`
+  }
+  if (route.startsWith('/v1/runtimes/')) return `${method} /v1/runtimes/:flavor`
+  return `${method} /v1/:other`
+}
+
 async function performManagerRequest<T>(
   manager: ServiceManagerConnection,
   path: string,
@@ -70,13 +85,21 @@ async function performManagerRequest<T>(
   consume: (response: Response) => Promise<T>,
   releaseOnSuccess: boolean
 ): Promise<T> {
-  const fetchImpl = options.fetch ?? fetch
   const method = (options.method ?? 'GET').toUpperCase()
   const retrySafe = options.retrySafe === true || method === 'GET' || method === 'HEAD'
   // All attempts share the original budget. A cancelled request never retries.
-  const request = openManagerRequestSignal(options.signal, options.timeoutMs ?? 5_000)
+  let attempts = 0
+  const request = openManagerRequestSignal(options.signal, options.timeoutMs ?? 5_000, {
+    operation: managerOperation(method, path), attempt: () => attempts
+  })
   try {
-    const result = await performManagerAttempts(manager, path, method, retrySafe, options, consume, request.signal, fetchImpl)
+    const result = await performManagerAttempts(manager, path, method, retrySafe, options, consume, request.signal, (url, init) => {
+      attempts += 1
+      if (!options.fetch && path.startsWith('/v1/leases/threads/')) {
+        return fetchManagerData(url, init, manager.discovery.managerToken)
+      }
+      return (options.fetch ?? fetch)(url, init)
+    })
     if (releaseOnSuccess) request.dispose()
     return result
   } catch (error) {
@@ -93,7 +116,7 @@ async function performManagerAttempts<T>(
   options: ManagerRequestOptions,
   consume: (response: Response) => Promise<T>,
   signal: AbortSignal,
-  fetchImpl: typeof fetch
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>
 ): Promise<T> {
   const body = options.body === undefined ? undefined : JSON.stringify(options.body)
   const maxAttempts = Math.min(5, Math.max(1, Math.floor(options.maxAttempts ?? 3)))

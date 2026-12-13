@@ -71,6 +71,8 @@ export type DesignTurnOptions = {
   /** Annotation-flattened image used as the edit reference without replacing the visible source. */
   imageEditReferencePath?: string
   designContext?: DesignContext
+  /** Present only for a page whose state allocation was decided before fanout. */
+  patternStates?: string[]
   /** Canvas mode only: current snapshot of the shape document for AI reasoning. */
   canvasSnapshot?: CanvasSnapshot
   /** Canvas mode only: Excalidraw sketch instead of ShapeOps. */
@@ -265,6 +267,7 @@ export type ParallelDesignPageJob = {
   relativePath: string
   designMdPath: string
   brief: string
+  patternStates?: string[]
   screenManifest: ScreenManifestEntry[]
 }
 

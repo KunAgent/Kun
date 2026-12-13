@@ -445,6 +445,8 @@ export function applyRuntimeDisclosureMeta(
   if (typeof item.workspaceCheckpointId === 'string' && item.workspaceCheckpointId.trim()) {
     meta.workspaceCheckpointId = item.workspaceCheckpointId.trim()
   }
+  const changedPaths = item.kind === 'user_message' ? stringArray(item.turnChangedPaths) : undefined
+  if (changedPaths) meta.turnChangedPaths = changedPaths
   const attachmentIds = stringArray(item.attachmentIds)
   const activeSkillIds = stringArray(item.activeSkillIds)
   const injectedMemoryIds = stringArray(item.injectedMemoryIds)

@@ -154,7 +154,8 @@ export function adeHarnessModelGroups(input: {
           const account = input.claudeAccounts?.find((entry) => entry.id === named)
           if (account && account.enabled !== false && ['ready', 'not-required'].includes(account.credentialStatus)) {
             groups.push({ providerId: `${credentialGroupKey(mode)}:${account.id}`, label: account.name,
-              agentIconId: row.definition.id, modelIds: [...account.models] })
+              agentIconId: row.definition.id, nativeHarnessId: row.definition.id, modelIds: [...account.models],
+              ...(account.modelInfo ? { modelInfo: Object.fromEntries(account.modelInfo.map((model) => [model.id, model])) } : {}) })
           }
           continue
         }

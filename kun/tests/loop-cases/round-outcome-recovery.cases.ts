@@ -223,11 +223,11 @@ describe('RoundOutcomeCoordinator', () => {
       prepared: prepared({ activeGoalInstruction: 'Keep working.' })
     })
 
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < 2; index += 1) {
       await expect(h.coordinator.resolve(round)).resolves.toBe('continue')
     }
     await expect(h.coordinator.resolve(round)).resolves.toBe('stop')
-    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId)
+    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId, 'stalled')
     expect(h.effects.slice(-2)).toEqual(['item:error', 'event:error'])
     expect(h.coordinator.goalNoToolRecoverySteps(turnId)).toBe(0)
   })

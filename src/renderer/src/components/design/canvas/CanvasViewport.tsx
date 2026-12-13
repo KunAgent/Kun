@@ -517,6 +517,7 @@ export function CanvasViewport({
           sidebarCollapseLabel={t('sidebarCollapse')}
           minimapEnabled={minimapEnabled}
           uiScale={uiScale}
+          fitDesignTools={isDesignCanvasSurface(surface) && !readOnly}
           bottomInset={designMotionOpen ? 276 : inspector.height}
           toolbar={!readOnly ? <CanvasToolbar
             workspaceRoot={workspaceRoot}

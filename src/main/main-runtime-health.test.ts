@@ -4,6 +4,7 @@ const harness = vi.hoisted(() => ({
   marker: vi.fn(),
   needsInventory: vi.fn(() => true),
   logWarn: vi.fn(),
+  loadSupervisorSettings: undefined as undefined | (() => Promise<unknown>),
   supervisor: {
     latestOr: <T>(value: T): T => value,
     setManagedRuntimeExpected: vi.fn(),
@@ -13,6 +14,8 @@ const harness = vi.hoisted(() => ({
   },
   mainState: {
     canonicalRuntimeMigration: { status: 'completed', authority: 'current' },
+    managerRecoveryPending: false,
+    settledRuntimeSettings: { agents: { kun: {} } },
     startupState: { isReady: vi.fn(() => true) },
     store: { load: vi.fn(async () => ({ agents: { kun: {} } })) },
     ensureRuntime: vi.fn(),
@@ -35,7 +38,12 @@ vi.mock('./runtime/kun-adapter', () => ({
   runtimeAuthHeaders: () => new Headers()
 }))
 vi.mock('./kun-runtime-supervisor', () => ({
-  KunRuntimeSupervisor: class { constructor() { return harness.supervisor } }
+  KunRuntimeSupervisor: class {
+    constructor({ deps }: { deps: { loadSettings: () => Promise<unknown> } }) {
+      harness.loadSupervisorSettings = deps.loadSettings
+      return harness.supervisor
+    }
+  }
 }))
 vi.mock('./main-app-context', () => ({ mainState: harness.mainState }))
 vi.mock('./managed-runtime-startup-policy', () => ({ managedKunHostCanAutoStart: () => false }))
@@ -46,6 +54,16 @@ vi.mock('./computer-use/computer-use-host', () => ({ stopComputerUseHost: vi.fn(
 import { probeRuntimeApi } from './main-runtime-health'
 
 describe('Runtime API readiness', () => {
+  it('does not need the lost Manager to load settings for its own recovery', async () => {
+    harness.mainState.managerRecoveryPending = true
+    try {
+      await expect(harness.loadSupervisorSettings!()).resolves.toBe(harness.mainState.settledRuntimeSettings)
+      expect(harness.mainState.store.load).not.toHaveBeenCalled()
+    } finally { harness.mainState.managerRecoveryPending = false }
+    await harness.loadSupervisorSettings!()
+    expect(harness.mainState.store.load).toHaveBeenCalledOnce()
+  })
+
   it('normalizes every HTTP 401 into the desktop credential error', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ code: 'unauthorized', message: 'unauthorized' }), { status: 401 })

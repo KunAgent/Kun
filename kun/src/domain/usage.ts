@@ -140,6 +140,10 @@ export function diffUsage(current: UsageSnapshot, previous: UsageSnapshot): Usag
     ...(current.routePoolId ? { routePoolId: current.routePoolId } : {}),
     ...(current.routeTargetId ? { routeTargetId: current.routeTargetId } : {}),
     turns: diffNumber(current.turns, previous.turns),
+    ...(current.valueEstimateUsd !== undefined && (totalTokens > 0 || current.turns > previous.turns)
+      ? { valueEstimateUsd: current.valueEstimateUsd, valueEstimateCny: current.valueEstimateCny } : {}),
+    ...(current.reportedCost && (totalTokens > 0 || current.turns > previous.turns)
+      ? { reportedCost: current.reportedCost } : {}),
     ...diffOptionalField('costUsd', current, previous),
     ...diffOptionalField('costCny', current, previous),
     ...(costByCurrency ? { costByCurrency } : {}),
@@ -175,6 +179,7 @@ export function hasUsage(usage: UsageSnapshot): boolean {
     || (usage.costUsd ?? 0) > 0
     || (usage.costCny ?? 0) > 0
     || Object.values(usage.costByCurrency ?? {}).some((cost) => cost > 0)
+    || Object.keys(usage.reportedCost ?? {}).length > 0
     || (usage.cacheSavingsUsd ?? 0) > 0
     || (usage.cacheSavingsCny ?? 0) > 0
     || (usage.tokenEconomySavingsTokens ?? 0) > 0

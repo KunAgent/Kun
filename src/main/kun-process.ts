@@ -5,6 +5,7 @@ import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { app } from 'electron'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../kun/src/process/owned-process.js'
 import {
+  confirmHostedRuntimeStartup,
   isHostedRuntimeChild,
   stopHostedRuntimeChild,
   tryLaunchHostedRuntimeInManager
@@ -37,9 +38,9 @@ import { defaultKunDataDir } from './runtime/kun-adapter'
 import { resolveClaudeBinary } from './agent-sdk-installer'
 import type { KunUnexpectedExitInfo } from './runtime/kun-process-controller'
 import { KUN_NODE_CHILD_V8_FLAGS } from '../../kun/src/process/node-child-v8-flags.js'
-import {
-  waitForKunStartup
-} from './runtime/kun-runtime-health-monitor'
+import { probeKunHealth, waitForKunStartup } from './runtime/kun-runtime-health-monitor'
+import { readRuntimeDiscovery } from '../../kun/src/server/runtime-discovery.js'
+import { runtimeDiscoveryDirectory } from '../../kun/src/cli/shared-runtime-support.js'
 import {
   KUN_BROWSER_USE_APPROVAL_SIGNING_KEY_ENV,
   KUN_BROWSER_USE_BRIDGE_TOKEN_ENV,
@@ -520,15 +521,15 @@ async function startKunChildOnce(
     KUN_RUNTIME_LAUNCH_MODE: 'gui',
     [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
   }
+  const runtimeFlavor = resolveCliRuntimeFlavor({ env: runtimeEnv })
+  const discoveryDir = runtimeEnv.KUN_RUNTIME_DISCOVERY_DIR?.trim() ||
+    runtimeDiscoveryDirectory(launch.dataDir, runtimeFlavor, runtimeEnv.KUN_MANAGER_CONTROL_DIR)
   const hostedChild = tryLaunchHostedRuntimeInManager({
     binaryPath: runtime.binaryPath,
     hasManagerBinding: Boolean(mainManagerBinding),
     managerChild: desktopProcessStack.managerChild(),
     launchArgs: launch.args,
-    env: runtimeEnv,
-    timeoutMs: desktopProcessStack.startupAttempt
-      ? Math.max(5_000, desktopProcessStack.startupAttempt.workDeadline - performance.now())
-      : 60_000
+    env: runtimeEnv
   })
   const startedChild = hostedChild ?? await spawnOwnedProcess(launch.command, launch.args, {
     env: runtimeEnv,
@@ -581,9 +582,13 @@ async function startKunChildOnce(
   })
   try {
     const attempt = desktopProcessStack.startupAttempt
-    await waitForKunStartup(startedChild, runtime.port, attempt ? {
-      timeoutMs: Math.max(1, attempt.workDeadline - performance.now()), signal: attempt.signal
-    } : {})
+    await waitForKunStartup(startedChild, runtime.port, {
+      ...(attempt && { timeoutMs: Math.max(1, attempt.workDeadline - performance.now()), signal: attempt.signal }),
+      ...(hostedChild && {
+        probeHealth: async (port) => await probeKunHealth(port) && confirmHostedRuntimeStartup(hostedChild, port,
+          () => readRuntimeDiscovery(discoveryDir, runtimeFlavor))
+      })
+    })
     desktopProcessStack.assertCanStart()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -595,7 +600,7 @@ async function startKunChildOnce(
     throw error
   }
   processController.markReady(startedChild)
-  startedLogCapture.logLifecycle(`ready marker received on port ${runtime.port}`)
+  startedLogCapture.logLifecycle(`startup health confirmed on port ${runtime.port}`)
 }
 
 export async function stopKunChildAndWait(options: { deadline?: number } = {}): Promise<void> {

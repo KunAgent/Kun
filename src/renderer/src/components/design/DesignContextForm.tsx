@@ -13,6 +13,7 @@ import { LEGACY_PROJECT_DESIGN_SYSTEM_PATH } from '../../design/design-md/design
 import { acceptLegacyDesignSystemMigration, createLegacyDesignSystemMigrationDraft } from '../../design/design-md/design-md-legacy-migration'
 import { useDesignSystemStore } from '../../design/canvas/design-system-store'
 import { DesignTargetToggle } from './DesignTargetToggle'
+import { DesignPatternControl } from './DesignPatternControl'
 import {
   TWEAKS_FIELD,
   TWEAKS_ICON_BUTTON,
@@ -154,6 +155,7 @@ export function DesignContextForm({
           onChange={setDesignTarget}
         />
       </TweaksRow>
+      <DesignPatternControl disabled={designTargetDisabled} />
       <TweaksRow label={t('designAgentBrandColor')}>
         <div className={`${TWEAKS_FIELD} flex items-center gap-2 pl-1.5 pr-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint/25`}>
           <label

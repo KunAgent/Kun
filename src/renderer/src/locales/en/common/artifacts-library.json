@@ -1,6 +1,10 @@
 {
   "artifactsNav": "Artifacts",
   "artifactsTitle": "Artifacts",
+  "turnArtifactsTitle": "Turn artifacts",
+  "turnArtifactsCount": "{{kind}} × {{count}}",
+  "turnArtifactBoards_one": "{{count}} board",
+  "turnArtifactBoards_other": "{{count}} boards",
   "artifactsSubtitle": "Designs, documents, slides and whiteboards Kun made across your projects. Open one to view it, revise it or pick up the conversation.",
   "artifactsClose": "Close artifacts",
   "artifactsRefresh": "Refresh",

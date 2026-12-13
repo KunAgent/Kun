@@ -66,5 +66,5 @@ export function allowsEffort(route: { profiles?: ModelProfiles }, model: string,
   // The published remote protocol has no distinct xhigh tier; remote routes keep the
   // historical xhigh → max alias. Local desktop paths still send xhigh verbatim.
   const wireEffort = effort === 'xhigh' ? 'max' : effort
-  return Boolean(profile?.efforts.includes(wireEffort))
+  return Boolean(profile?.efforts.some((entry) => entry === wireEffort))
 }

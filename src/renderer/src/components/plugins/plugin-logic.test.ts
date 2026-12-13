@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SkillListItem } from '@shared/kun-gui-api'
 import { RECOMMENDED_ITEMS } from '../plugin-marketplace-catalog'
 import type { MarketplaceItem } from '../plugin-marketplace-config'
-import { buildDiscoverCard, buildPluginDetail, filterDiscoverItems, launchOf, permissionsOf, requiredKeysOf } from './plugin-discover'
+import { buildDiscoverCard, buildPluginDetail, filterDiscoverItems, launchOf, permissionsOf, requiredHeadersOf, requiredKeysOf } from './plugin-discover'
 import { buildInstalledMcpRows, buildInstalledSkillRows, compareVersions, parentDirectory } from './plugin-installed'
 import { paginate, pageWindow } from './plugin-pagination'
 import { categoryLabels, categoryOptions, matchesQuery } from './plugin-taxonomy'
@@ -100,6 +100,25 @@ describe('discover cards', () => {
       marketLabel: '有道市场', primaryLabel: 'pluginsPrimaryAddConfigure', statusLabel: 'pluginsStateNotAdded'
     })
     expect(buildPluginDetail(PLAYWRIGHT, { t, state: 'added', categoryLabels: new Map() }).primaryLabel).toBe('pluginsPrimaryManage')
+  })
+
+  it('offers official X search as a Kun pick that requires a header', () => {
+    const item = RECOMMENDED_ITEMS.find((entry) => entry.id === 'x-api')!
+    expect(filterDiscoverItems([item], { t, source: 'builtin', category: 'search', query: 'x-api' })).toEqual([item])
+    expect(buildDiscoverCard(item, { t, state: 'new', categoryLabels: new Map() })).toMatchObject({ keyCount: 1 })
+    expect(buildPluginDetail(item, { t, state: 'new', categoryLabels: new Map() })).toMatchObject({
+      requiredKeys: ['Authorization'], launch: 'https://api.x.com/mcp?read_only=true', remote: true,
+      primaryLabel: 'pluginsPrimaryAddConfigure'
+    })
+    expect(requiredHeadersOf(item, { url: 'https://example.com/mcp' })).toEqual([])
+    expect(buildInstalledMcpRows({
+      configText: JSON.stringify(item.mcpConfig!('')),
+      diagnostics: null,
+      builtins: [],
+      kunPicks: [item],
+      market: () => undefined,
+      translate: (entry) => ({ title: entry.id, description: '' })
+    })).toMatchObject([{ id: 'x-api', status: 'needs-config', enabled: false, missingKeys: ['Authorization'] }])
   })
 })
 

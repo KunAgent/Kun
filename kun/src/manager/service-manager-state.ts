@@ -59,7 +59,7 @@ export const SessionStoreOperationSchema = z.enum([
   'loadEventPage', 'trimEventsFromSeq', 'eventReplayFloorSeq',
   'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'upsertSession',
   'highestSeq', 'allocateEventSeq',
-  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
+  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadLatestUsageSnapshots', 'loadUsageCheckpoints', 'resetMemory', 'clearThreadMemory'
 ])
 export const ArtifactStoreOperationSchema = z.enum([
   'put', 'releaseOwner', 'releaseOwners', 'delete', 'list', 'get', 'readRange', 'stat'
@@ -67,7 +67,7 @@ export const ArtifactStoreOperationSchema = z.enum([
 export const MemoryStoreOperationSchema = z.enum([
   'relationContext',
   'relations',
-  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'isForgotten', 'erasureReceipt',
+  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'isForgotten', 'erasureReceipt', 'previewImpact',
   'create', 'createWithId', 'update', 'delete', 'purge', 'list', 'listDirectives', 'retrieve', 'diagnostics',
   'feedbackReady', 'feedbackAppend', 'feedbackEvent', 'feedbackAggregate',
   'feedbackAggregates', 'feedbackDiagnostics', 'feedbackConfirm', 'feedbackCorrect'

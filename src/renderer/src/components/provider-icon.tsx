@@ -109,7 +109,7 @@ export type ProviderBrandIconKey =
   | 'zenmux'
   | 'zhipu'
 
-const PROVIDER_ICON_ASSETS: Readonly<Record<ProviderBrandIconKey, string>> = {
+export const PROVIDER_ICON_ASSETS: Readonly<Record<ProviderBrandIconKey, string>> = {
   ai302: ai302IconUrl,
   aihubmix: aihubmixIconUrl,
   alibaba: alibabaIconUrl,

@@ -1,4 +1,5 @@
 {
+  "composerPredictionAccept": "Принять подсказку",
   "composerPromptEnhance": "Улучшить промпт",
   "composerPromptEnhanceHint": "Улучшить промпт · черновик перепишет {{model}}",
   "composerPromptEnhanceHintDefault": "Улучшить промпт · черновик перепишет модель Kun по умолчанию",

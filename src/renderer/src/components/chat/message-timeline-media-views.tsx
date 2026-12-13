@@ -511,6 +511,18 @@ export function MediaAttachmentGallery({
   )
 }
 
+export function generatedMediaForTurn(blocks: readonly ToolBlock[]): TimelineMediaReference[] {
+  const attachments: AttachmentReference[] = []
+  const generatedFiles: GeneratedFileReference[] = []
+  for (const block of blocks) {
+    attachments.push(...metaAttachmentReferences(block.meta as RuntimeDisclosureMetadata | undefined))
+    generatedFiles.push(...metaGeneratedFileReferences(block.meta))
+  }
+  return mergeMediaReferences(attachments, generatedFiles).filter(
+    (file) => !isGeneratedDocumentArtifactPath(mediaPath(file))
+  )
+}
+
 export function GeneratedFilesPanel({
   blocks,
   placement = 'turn'
@@ -519,17 +531,7 @@ export function GeneratedFilesPanel({
   placement?: 'timeline' | 'turn'
 }): ReactElement | null {
   const { t } = useTranslation('common')
-  const media = useMemo(() => {
-    const attachments: AttachmentReference[] = []
-    const generatedFiles: GeneratedFileReference[] = []
-    for (const block of blocks) {
-      attachments.push(...metaAttachmentReferences(block.meta as RuntimeDisclosureMetadata | undefined))
-      generatedFiles.push(...metaGeneratedFileReferences(block.meta))
-    }
-    return mergeMediaReferences(attachments, generatedFiles).filter(
-      (file) => !isGeneratedDocumentArtifactPath(mediaPath(file))
-    )
-  }, [blocks])
+  const media = useMemo(() => generatedMediaForTurn(blocks), [blocks])
 
   if (media.length === 0) return null
 

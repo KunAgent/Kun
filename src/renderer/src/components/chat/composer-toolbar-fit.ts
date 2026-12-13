@@ -75,7 +75,14 @@ export function composerToolbarFitRef(toolbar: HTMLElement | null): (() => void)
   fit()
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
   resize?.observe(toolbar)
-  const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(fit)
+  const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver((records) => {
+    // The recording clock has a fixed width. Its ticks should not reset the fit
+    // levels, but inserting or removing the recording controls still must.
+    if (records.some(({ target, type }) => {
+      const element = type === 'characterData' ? target.parentElement : target
+      return !(element instanceof Element && element.closest('[data-voice-recording-clock]'))
+    })) fit()
+  })
   mutations?.observe(toolbar, { childList: true, subtree: true, characterData: true })
   // Web fonts change text widths after the first measurement.
   let disposed = false

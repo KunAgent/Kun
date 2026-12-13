@@ -450,7 +450,7 @@ export async function initializeMainServices(input: {
         onInbound: (payload) => mainState.clawRuntime?.handleTelegramUpdate(payload)
       })
       mainState.clawRuntime = createClawRuntime({
-        createPersonalIm: () => new PersonalAgentImService({ store: mainState.store, runtimeRequest, logError,
+        createPersonalIm: () => new PersonalAgentImService({ workflow: mainState.workflowRuntime ?? undefined, store: mainState.store, runtimeRequest, logError,
           sendWeixinBridgeMessage, secureStore: new ProtectedPersonalImStore(join(managerDataDir, 'personal-agent-im.enc')) }),
         store: mainState.store,
         runtimeRequest,

@@ -234,6 +234,17 @@ export const modelsDevCatalogPayloadSchema = z
   })
   .strict()
 
+export const composerPredictionCancelPayloadSchema = z.object({ requestId: trimmedString(128) }).strict()
+export const composerPredictionPayloadSchema = composerPredictionCancelPayloadSchema.extend({
+  messages: z.array(z.object({
+    role: z.enum(['user', 'assistant']),
+    text: trimmedString(6000)
+  }).strict()).min(2).max(6)
+}).strict().refine(({ messages }) =>
+  messages.at(-1)?.role === 'assistant' && messages.some(({ role }) => role === 'user') &&
+  messages.reduce((length, message) => length + message.text.length, 0) <= 6000
+)
+
 export const promptOptimizationPayloadSchema = z
   .object({
     text: trimmedString(100_000),
@@ -340,6 +351,11 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint('/v1/agents/{agentId}/memory-candidates/batch-decision', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memory-candidates/{candidateId}/decision', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memory-work', ['GET']),
+  compileEndpoint('/v1/agents/{agentId}/memory-imports', ['GET', 'POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-imports/{importId}/revoke', ['POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-maintenance', ['GET', 'POST']),
+  compileEndpoint('/v1/agents/{agentId}/memories/{memoryId}/impact-preview', ['POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-operations/confirm', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/markdown', ['GET']),
   compileEndpoint('/v1/agents/{agentId}/markdown/import', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memories', ['GET', 'POST']),

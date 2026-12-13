@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toolBlockFromItem } from '../../agent/kun-mapper-tools'
 import { externalSubagentSourceForThread } from '../../agent/external-subagent'
 import type { CoreTurnItemJson } from '../../agent/kun-contract'
-import { isSubagentBlock } from './message-timeline-process-grouping'
-import { SubagentCallCard } from './SubagentCallCard'
+import { groupProcessSections, isSubagentBlock } from './message-timeline-process-grouping'
+import { SubagentCallCard, SubagentGroup } from './SubagentCallCard'
 
 const selectThread = vi.fn(async () => undefined)
 
@@ -82,6 +82,24 @@ describe('external subagent card', () => {
       childStatus: 'running',
       toolInvocations: 3
     })
+  })
+
+  it('groups external siblings and only opens the member that shared steps', async () => {
+    const blocks = ['antigravity', 'opencode2'].map((source, index) => toolBlockFromItem({
+      ...agentItem({ source, childThreadId: index ? 'xsub_0123456789abcdef01234568' : undefined,
+        startedAt: `2026-07-22T00:00:${index ? '10' : '00'}Z`, durationMs: index ? 58_000 : 60_000,
+        status: 'completed' }, 'tool_result'), id: `result-${index}`, callId: `call-${index}`
+    }))
+    const sections = groupProcessSections(blocks)
+    expect(sections).toHaveLength(1)
+    expect(sections[0]?.kind).toBe('subagent')
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    expect(text(toggle)).toContain('1m 08s')
+    await act(async () => toggle.props.onClick())
+    expect(text(renderer!.root)).toContain('Antigravity')
+    expect(text(renderer!.root)).toContain('OpenCode2')
+    expect(renderer!.root.findAllByProps({ 'data-testid': 'explore-open-process-button' })).toHaveLength(1)
   })
 
   it('shows the Agent that ran it, its live step, and opens the side thread', async () => {

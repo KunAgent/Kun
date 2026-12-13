@@ -61,6 +61,9 @@ const ConversationBoardPanel = lazy(() =>
 const WorkerSessionPanel = lazy(() =>
   import('../workers/WorkerSessionPanel').then((module) => ({ default: module.WorkerSessionPanel }))
 )
+const LocalSimulatorPanel = lazy(() =>
+  import('./LocalSimulatorPanel').then((module) => ({ default: module.LocalSimulatorPanel }))
+)
 const WorkbenchBrowserPanel = lazy(() =>
   import('../WorkbenchBrowserPanel').then((module) => ({ default: module.WorkbenchBrowserPanel }))
 )
@@ -112,6 +115,7 @@ type WorkspaceFilePreviewPanelProps = ComponentProps<typeof WorkspaceFilePreview
 export type WorkbenchCodeRightWorkspaceProps = {
   state: CodeRightTabsState
   activeThreadId: string | null
+  onAttachSimulatorImage?: ComponentProps<typeof LocalSimulatorPanel>['onAttachImage']
   threadRunning: boolean
   sideConversationCount: number
   sideConversationRunningCount: number
@@ -353,6 +357,16 @@ function CodeRightPanelWorkspace({
     const workerId = workerIdFromSessionTab(id)
     if (workerId) {
       return <WorkerSessionPanel workerId={workerId} active={visible && code.state.activeId === id} className="h-full max-h-full w-full" />
+    }
+    if (id === BUILTIN_RIGHT_PANEL_IDS.simulator) {
+      return (
+        <LocalSimulatorPanel
+          threadId={code.activeThreadId}
+          key={JSON.stringify([workspaceRoot, code.activeThreadId])}
+          active={visible && code.state.expanded && code.state.activeId === id}
+          onAttachImage={code.onAttachSimulatorImage}
+        />
+      )
     }
     if (id === BUILTIN_RIGHT_PANEL_IDS.browser) {
       return (

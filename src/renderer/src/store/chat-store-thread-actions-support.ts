@@ -133,6 +133,8 @@ export function pendingQueuedMessage(message: QueuedUserMessage): QueuedUserMess
       ? {
           designProfile: {
             ...message.designProfile,
+            ...(message.designProfile.patternSnapshot
+              ? { patternSnapshot: structuredClone(message.designProfile.patternSnapshot) } : {}),
             documentTarget: { ...message.designProfile.documentTarget },
             ...(message.designProfile.styleSnapshot
               ? { styleSnapshot: { ...message.designProfile.styleSnapshot } }

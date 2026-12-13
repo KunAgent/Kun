@@ -102,13 +102,16 @@ describe('adeHarnessModelGroups', () => {
       { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-subscription' },
       { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'removed-provider' }])
     const groups = adeHarnessModelGroups({ row, models: ['opus'], hasConfiguredProvider: false,
-      claudeAccounts: [{ id: 'claude-subscription', name: 'Work account', models: ['sonnet'], credentialStatus: 'ready' }],
+      claudeAccounts: [{ id: 'claude-subscription', name: 'Work account', models: ['sonnet'], credentialStatus: 'ready',
+        modelInfo: [{ id: 'sonnet', reasoningEfforts: ['xhigh', 'ultracode'] }] }],
       labels: { ...labels, agentAccount: (agent) => `${agent} account` } })
     expect(groups.map(({ providerId, label, agentIconId, presetSource }) => ({ providerId, label, agentIconId, presetSource }))).toEqual([
       { providerId: 'ade-cred:native-login', label: 'Claude Code account', agentIconId: 'claude-code', presetSource: undefined },
       { providerId: 'ade-cred:native-login:claude-subscription', label: 'Work account', agentIconId: 'claude-code', presetSource: undefined }
     ])
     expect(groups.map((group) => group.modelIds)).toEqual([['opus'], ['sonnet']])
+    expect(groups[1]?.modelInfo?.sonnet?.reasoningEfforts).toEqual(['xhigh', 'ultracode'])
+    expect(groups[0]?.modelInfo?.sonnet).toBeUndefined()
     // Callers without the hooks keep the plain label.
     expect(adeHarnessModelGroups({ row, models: ['opus'], hasConfiguredProvider: false, labels })[0]?.label).toBe('Native sign-in')
   })

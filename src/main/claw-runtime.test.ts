@@ -16,20 +16,22 @@ import {
   buildConversation,
   buildModelProvider,
   buildSettings,
-  mutableSettingsStore
+  mutableSettingsStore,
+  privateCommand
 } from './claw-runtime.test-support'
 
 describe('ClawRuntime', () => {
   it('returns help and starts a new topic for IM commands', async () => {
     const settings = buildSettings()
     settings.claw.im.provider = 'weixin'
+    settings.claw.im.secret = 'test-secret'
     settings.claw.channels = [
       buildChannel({
         provider: 'weixin',
         label: 'WeChat',
         threadId: 'thr_old',
         conversations: [
-          buildConversation({ localThreadId: 'thr_old' }),
+          buildConversation({ localThreadId: 'thr_old', senderId: 'oc_chat_a' }),
           buildConversation({ id: 'conv_2', chatId: 'oc_chat_b', localThreadId: 'thr_new' })
         ]
       })
@@ -53,8 +55,7 @@ describe('ClawRuntime', () => {
 
     const help = await handle(settings, {
       text: '/help',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
     expect(help).toContain('/list-skills')
     expect(help).toContain('/list-mcp')
@@ -65,8 +66,7 @@ describe('ClawRuntime', () => {
 
     const reply = await handle(settings, {
       text: '/new',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
     expect(reply).toContain('new topic')
     expect(current().claw.channels[0].threadId).toBe('')
@@ -75,6 +75,7 @@ describe('ClawRuntime', () => {
 
   it('lists available Kun skills for an incoming IM command', async () => {
     const settings = buildSettings()
+    settings.claw.channels = [buildChannel({ conversations: [buildConversation()] })]
     const { store } = mutableSettingsStore(settings)
     const runtimeRequest = vi.fn(async () => ({
       ok: true,
@@ -102,7 +103,7 @@ describe('ClawRuntime', () => {
         settingsArg: AppSettingsV1,
         input: { text: string }
       ) => Promise<string | null>
-    }).handleIncomingImCommand(settings, { text: '/list-skills' })
+    }).handleIncomingImCommand(settings, { text: '/list-skills', ...privateCommand(settings.claw.channels[0]) })
 
     expect(runtimeRequest).toHaveBeenCalledWith(
       settings,
@@ -115,6 +116,7 @@ describe('ClawRuntime', () => {
 
   it('lists Kun MCP servers for an incoming IM command', async () => {
     const settings = buildSettings()
+    settings.claw.channels = [buildChannel({ conversations: [buildConversation()] })]
     const { store } = mutableSettingsStore(settings)
     const runtimeRequest = vi.fn(async () => ({
       ok: true,
@@ -152,7 +154,7 @@ describe('ClawRuntime', () => {
         settingsArg: AppSettingsV1,
         input: { text: string }
       ) => Promise<string | null>
-    }).handleIncomingImCommand(settings, { text: '/list-mcp' })
+    }).handleIncomingImCommand(settings, { text: '/list-mcp', ...privateCommand(settings.claw.channels[0]) })
 
     expect(runtimeRequest).toHaveBeenCalledWith(
       settings,
@@ -200,8 +202,7 @@ describe('ClawRuntime', () => {
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
       text: '/pwd',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
 
     expect(runtimeRequest).toHaveBeenCalledWith(
@@ -328,8 +329,7 @@ describe('ClawRuntime', () => {
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
       text: '/usage',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
 
     expect(runtimeRequest).toHaveBeenCalledWith(
@@ -344,8 +344,9 @@ describe('ClawRuntime', () => {
     expect(reply).toContain('output 45')
   })
 
-  it('returns a Kun-prefixed concrete error when an IM runtime command fails', async () => {
+  it('redacts untrusted runtime errors from IM commands', async () => {
     const settings = buildSettings()
+    settings.claw.channels = [buildChannel({ conversations: [buildConversation()] })]
     const { store } = mutableSettingsStore(settings)
     const runtimeRequest = vi.fn(async () => ({
       ok: false,
@@ -363,9 +364,10 @@ describe('ClawRuntime', () => {
         settingsArg: AppSettingsV1,
         input: { text: string }
       ) => Promise<string | null>
-    }).handleIncomingImCommandSafely(settings, { text: '/list-threads' })
+    }).handleIncomingImCommandSafely(settings, { text: '/list-threads', ...privateCommand(settings.claw.channels[0]) })
 
-    expect(reply).toBe('[Kun] runtime is offline')
+    expect(runtimeRequest).toHaveBeenCalled()
+    expect(reply).toBe('[Kun] Command failed. Check permissions on the desktop.')
   })
 
   it('prefixes successful IM slash command replies as Kun system messages', async () => {
@@ -446,8 +448,7 @@ describe('ClawRuntime', () => {
 
     const shown = await handle(settings, {
       text: '/list-goal',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
     expect(shown).toContain('Read document A')
   })
@@ -510,16 +511,14 @@ describe('ClawRuntime', () => {
 
     const empty = await handle(settings, {
       text: '/goal   ',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
     expect(empty).toContain('[Kun]')
     expect(empty).toContain('requires an objective')
 
     const changed = await handle(settings, {
       text: '/goal Finish document B',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
     expect(changed).toContain('already has a goal')
     expect(changed).toContain('[Kun]')

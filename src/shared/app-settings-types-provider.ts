@@ -319,9 +319,13 @@ export const MODEL_PROVIDER_MESSAGE_PARTS = ['text', 'image_url', 'input_image']
 
 export type ModelProviderMessagePartSupport = (typeof MODEL_PROVIDER_MESSAGE_PARTS)[number]
 
-export const MODEL_REASONING_EFFORTS = ['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const GENERIC_MODEL_REASONING_EFFORTS = ['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const MODEL_REASONING_EFFORTS = [...GENERIC_MODEL_REASONING_EFFORTS, 'persistent'] as const
 
 export type ModelReasoningEffort = (typeof MODEL_REASONING_EFFORTS)[number]
+
+// The native chat runtimes also accept orchestration modes outside the model API vocabulary.
+export { nativeReasoningHarness, TurnReasoningEffortSchema, type TurnReasoningEffort } from '../../kun/src/contracts/turn-reasoning'
 
 export const MODEL_SERVICE_TIERS = ['priority', 'flex', 'ultrafast'] as const
 
@@ -345,6 +349,7 @@ export type ModelProviderReasoningCapabilityV1 = {
   supportedEfforts: ModelReasoningEffort[]
   defaultEffort: ModelReasoningEffort
   requestProtocol: ModelReasoningRequestProtocol
+  persistentBudget?: { seconds: number; refreshSeconds?: number }
   nativeEfforts?: string[]
   nativeDefaultEffort?: string
   effortMapping?: Partial<Record<ModelReasoningEffort, string>>

@@ -223,8 +223,10 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     const subagentSource = acpSubagentSource(definition.id)
     const childSessionDb = openCodeDatabasePath(definition.id, { ...process.env, ...definition.launch?.env })
     const devinSessionDb = devinSessionDatabasePath(definition.id, { ...process.env, ...definition.launch?.env })
+    const subagents = maybeExternalSubagentRouting(this.deps)
     const mapper = new AcpEventMapper({
-      ...(subagentSource ? { subagents: { source: subagentSource, mirrorSteps: Boolean(childSessionDb) } } : {}),
+      ...(subagentSource ? { subagents: { source: subagentSource, mirrorSteps: Boolean(childSessionDb),
+        projectedSteps: subagentSource === 'opencode2' && Boolean(subagents) } } : {}),
       threadId,
       turnId,
       harnessId: definition.id,
@@ -235,7 +237,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       debug: this.deps.debug
     })
     const emitter = new AcpDraftEmitter(
-      { turns: this.deps.turns, events: this.deps.events, subagents: maybeExternalSubagentRouting(this.deps) },
+      { turns: this.deps.turns, events: this.deps.events, subagents },
       threadId,
       turnId,
       // Only a kun-gateway route is metered call by call by the loopback gateway; a
@@ -331,7 +333,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     if (definition.id === 'antigravity' || definition.id === 'devin') {
       emitter.outputLocator = { harnessId: definition.id, sessionId: session.sessionId }
     }
-    // A subagent's own steps live in the Agent's session store, not on ACP.
+    // V1 and CodeMaker do not project child-session updates onto ACP.
     const childSessions = childSessionDb && mapper.subagents ? startOpenCodeChildSessions({
       dbPath: childSessionDb, acpSessionId: session.sessionId, tracker: mapper.subagents,
       emit: (drafts) => { emitQueue = emitQueue.then(() => emitter.emitAll(drafts)).catch(failStream) },

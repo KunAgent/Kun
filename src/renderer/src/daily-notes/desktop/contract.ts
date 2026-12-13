@@ -31,7 +31,9 @@ export type DailyNotesDesktopProps<T extends DesktopTask = DesktopTask> = {
    * Reject or return false on failure; publish the committed snapshot on success.
    */
   onCreateAndSelectTaskTag?: (input: { taskId: string; name: string }) => DesktopOperationResult
-  onAddTask: (input: { title: string; day: string; listId: string | null }) => DesktopOperationResult
+  /** Return 'saved-to-inbox' if the note write succeeded but filing into the requested list did not. */
+  onAddTask: (input: { title: string; day: string; listId: string | null }) =>
+    void | boolean | 'saved-to-inbox' | Promise<void | boolean | 'saved-to-inbox'>
   onToggleTask: (task: T, done: boolean) => DesktopOperationResult
   /** Only change existing Markdown quadrant metadata; do not move the task/day. */
   onChangeQuadrant: (task: T, quadrant: Quadrant | null) => DesktopOperationResult

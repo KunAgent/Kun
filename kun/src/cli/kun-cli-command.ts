@@ -33,7 +33,7 @@ Common options:
   --approval-policy <p>      on-request | untrusted | never | auto | suggest
   --approval-reviewer <r>    user | agent
   --prompt-file <path|->     Read the run prompt from a UTF-8 file or stdin
-  --reasoning-effort <e>     auto | off | low | medium | high | max
+  --reasoning-effort <e>     auto | off | low | medium | high | xhigh | max | kun-ultra
   --service-tier <tier>      priority
   --max-steps <n>            Maximum model steps for this run
   --max-wall-time-ms <n>     Maximum wall time for this run

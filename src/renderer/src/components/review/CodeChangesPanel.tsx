@@ -45,9 +45,9 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
     .map((row) => `${row.unitId}:${row.state}:${row.stateSince}`)
     .sort().join('|'))
   const blocks = useMemo(() => changes.blocks ?? [], [changes.blocks])
-  const conversationCount = useMemo(() => conversationFileCount(blocks), [blocks])
+  const conversationCount = useMemo(() => conversationFileCount(blocks, workspaceRoot), [blocks, workspaceRoot])
   const turnBlocks = useMemo(() => lastTurnBlocks(blocks), [blocks])
-  const turnCount = useMemo(() => conversationFileCount(turnBlocks), [turnBlocks])
+  const turnCount = useMemo(() => conversationFileCount(turnBlocks, workspaceRoot), [turnBlocks, workspaceRoot])
   const lifecycle = useReviewStore((s) => s.lifecycleRecords)
   const currentRecords = loadedThreadId === threadId ? records.map((record) => latestTaskWorkspaceRecord(record, lifecycle[record.workspaceId])) : []
   const pathUnavailable = [...currentRecords, ...Object.values(lifecycle)].some((record) =>

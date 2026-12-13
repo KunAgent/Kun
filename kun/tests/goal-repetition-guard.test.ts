@@ -77,8 +77,8 @@ describe('goal continuation repetition guard', () => {
     const status = await h.loop.runTurn(h.threadId, h.turnId)
 
     expect(status).toBe('completed')
-    expect(calls).toBe(5)
-    expect((await h.threads.getGoal(h.threadId))?.status).toBe('active')
+    expect(calls).toBe(3)
+    expect((await h.threads.getGoal(h.threadId))?.status).toBe('blocked')
     expect(requests.some((request) =>
       modelRequestContextText(request).includes('Goal continuation recovery:')
     )).toBe(true)
@@ -87,7 +87,7 @@ describe('goal continuation repetition guard', () => {
     expect(stops[0]?.kind === 'error' ? stops[0].severity : undefined).toBe('warning')
   })
 
-  it('stops only after near-identical reordered replies exhaust recovery', async () => {
+  it('bounds changing promises even when no two replies match', async () => {
     let h: Harness
     let calls = 0
     h = makeHarness(
@@ -98,9 +98,7 @@ describe('goal continuation repetition guard', () => {
           calls += 1
           yield {
             kind: 'assistant_text_delta',
-            text: calls === 1
-              ? 'I will now run the build command.'
-              : 'Now I will run the build command.'
+            text: ['Starting compilation.', 'Next I will inspect dependencies.', 'Preparing a report.'][calls - 1] ?? 'Still working.'
           }
           yield { kind: 'completed', stopReason: 'stop' }
         }
@@ -113,7 +111,7 @@ describe('goal continuation repetition guard', () => {
     const status = await h.loop.runTurn(h.threadId, h.turnId)
 
     expect(status).toBe('completed')
-    expect(calls).toBe(5)
+    expect(calls).toBe(3)
     expect(await loadRepetitionStops(h)).toHaveLength(1)
   })
 
@@ -237,11 +235,9 @@ describe('goal continuation repetition guard', () => {
 
     const status = await h.loop.runTurn(h.threadId, h.turnId)
 
-    // Step 1 stores the text, step 2's tool call resets the window, step 3
-    // stores it again, and the guard gives three recovery prompts before
-    // stopping the repeated no-tool replies.
+    // Calling get_goal resets the reply streak, but is not progress.
     expect(status).toBe('completed')
-    expect(calls).toBe(7)
+    expect(calls).toBe(5)
     expect(await loadRepetitionStops(h)).toHaveLength(1)
   })
 

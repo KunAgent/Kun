@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, ChevronRight, Loader2, Palette } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Loader2, Palette } from 'lucide-react'
+import { DesignBoardThumbnails } from './DesignBoardThumbnails'
 import type { ToolBlock } from '../../agent/types'
 import {
   mergeDesignOpenRequests,
@@ -34,7 +35,8 @@ export function designOpenCardState(
  * built it (same title) share one card. The design lives on the canvas, and
  * the card is the way back to it — one click opens it beside the conversation.
  */
-export function DesignOpenCard({ blocks, threadId, requestTurnLive }: {
+export function DesignOpenCard({ blocks, threadId, requestTurnLive, featured = false }: {
+  featured?: boolean
   blocks: readonly ToolBlock[]
   threadId?: string
   requestTurnLive: boolean
@@ -79,7 +81,7 @@ export function DesignOpenCard({ blocks, threadId, requestTurnLive }: {
     : request.target === 'web' ? t('designAgentCardTargetWeb') : ''
   // While designing, count the boards still streaming; afterwards only the written ones.
   const boardCount = state === 'designing' ? request.screenCount : request.screens.length || request.screenCount
-  const screens = boardCount > 0 ? t('designAgentCardScreens', { count: boardCount }) : ''
+  const screens = boardCount > 0 ? t('turnArtifactBoards', { count: boardCount }) : ''
   const meta = state === 'designing'
     ? [t('designAgentCardDesigning'), screens].filter(Boolean).join(' · ')
     : state === 'failed'
@@ -88,7 +90,7 @@ export function DesignOpenCard({ blocks, threadId, requestTurnLive }: {
         ? t('designAgentCardNotStarted')
         : state === 'legacy'
           ? t(legacyDocument ? 'designAgentCardReady' : 'designAgentCardNotStarted')
-          : [screens, targetLabel].filter(Boolean).join(' · ')
+          : [t('artifactsKindDesign'), screens, targetLabel].filter(Boolean).join(' · ')
   const busy = state === 'designing' || opening
 
   return (
@@ -101,25 +103,29 @@ export function DesignOpenCard({ blocks, threadId, requestTurnLive }: {
       data-design-open-card
       data-design-open-open
       data-design-open-state={state}
-      className="ds-no-drag group my-1.5 flex w-full min-w-0 max-w-[560px] items-center gap-3 rounded-[12px] border border-ds-border bg-ds-card px-3 py-2.5 text-left transition hover:border-ds-border-strong hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint/40 disabled:cursor-default disabled:hover:border-ds-border disabled:hover:bg-ds-card"
+      className="ds-no-drag group block w-full min-w-0 rounded-xl px-3 text-left transition-colors enabled:hover:bg-ds-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-tint/40 disabled:cursor-default"
     >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-accent-soft text-accent">
-        {busy
-          ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.9} aria-hidden />
-          : state === 'failed'
-            ? <AlertCircle className="h-4 w-4 text-ds-danger" strokeWidth={1.9} aria-hidden />
-            : <Palette className="h-4 w-4" strokeWidth={1.9} aria-hidden />}
+      <span className="flex min-h-[63px] items-center gap-[11px] px-[3px] py-2">
+        <span className="grid size-[35px] shrink-0 place-items-center rounded-[10px] bg-accent-soft text-accent">
+          {busy
+            ? <Loader2 className="size-4 animate-spin" aria-hidden />
+            : state === 'failed'
+              ? <AlertCircle className="size-4 text-ds-danger" aria-hidden />
+              : <Palette className="size-5" strokeWidth={1.75} aria-hidden />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-medium text-ds-ink">{request.title}</span>
+          {meta ? <span className="mt-0.5 block truncate text-[12px] text-ds-muted" title={meta}>{meta}</span> : null}
+        </span>
+        {canOpen ? (
+          <span className={`turn-design-action inline-flex shrink-0 items-center gap-1 rounded-lg text-[12.5px] font-medium ${featured ? 'bg-accent-soft px-2.5 py-1 text-accent' : 'text-ds-muted group-hover:text-accent'}`}>
+            <span>{t('artifactsOpenCanvas')}</span>
+            <ArrowUpRight className="size-3.5" aria-hidden />
+          </span>
+        ) : null}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium text-ds-ink">{request.title}</span>
-        {meta ? <span className="mt-0.5 block truncate text-[11.5px] text-ds-muted">{meta}</span> : null}
-      </span>
-      {canOpen ? (
-        <ChevronRight
-          className="h-4 w-4 shrink-0 text-ds-faint transition group-hover:translate-x-0.5 group-hover:text-ds-ink"
-          strokeWidth={1.9}
-          aria-hidden
-        />
+      {featured && state === 'ready' && request.screens.length > 0 ? (
+        <span className="block pb-3"><DesignBoardThumbnails workspaceRoot={workspaceRoot} screens={request.screens} /></span>
       ) : null}
     </button>
   )

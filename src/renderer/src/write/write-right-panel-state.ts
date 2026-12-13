@@ -5,10 +5,13 @@
  */
 export const WRITE_RIGHT_PANEL_IDS = [
   'assistant',
+  'papers',
+  'artifacts',
+  'todos',
+  'notes',
   'outline',
   'review',
   'references',
-  'papers',
   'subagents',
   'mcpSkills',
   'usage'
@@ -19,6 +22,17 @@ export type WriteRightPanelId = (typeof WRITE_RIGHT_PANEL_IDS)[number]
 export type WriteRightPanelState = {
   expanded: boolean
   activeId: WriteRightPanelId
+}
+
+export const WRITE_DOCUMENT_PANEL_IDS: ReadonlySet<WriteRightPanelId> = new Set(['outline', 'review', 'references'])
+
+/** A collapsed tool must not reappear beside the centered conversation. */
+export function resolveWriteRightPanelId(state: WriteRightPanelState, documentTools: boolean): WriteRightPanelId {
+  const { activeId, expanded } = state
+  if (!expanded || activeId === 'subagents' || (!documentTools && WRITE_DOCUMENT_PANEL_IDS.has(activeId))) {
+    return 'assistant'
+  }
+  return activeId
 }
 
 export const WRITE_RIGHT_PANEL_KEY = 'kun.write.right-panel.v1'

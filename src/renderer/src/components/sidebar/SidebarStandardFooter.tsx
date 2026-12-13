@@ -29,14 +29,7 @@ function useDocumentDarkMode(): boolean {
   return dark
 }
 
-/**
- * Footer shared by the Code and Work sidebars. On the desktop app it is one dock: the Kun account
- * card (its menu holds the wardrobe and Settings) with the Settings gear on its right edge, and
- * below it the focus switch, the GUI update chip, phone and theme. Focus mode drops the frame for
- * one flat row: the account face (signed in only, never a sign-in prompt), then the right-aligned
- * Focus, Settings and tools. Theme packs with their own sidebar scene use the
- * one-line card; the remote browser client, which has no account, keeps Kun's status card.
- */
+/** Code and Work share the dock. Scene themes and the remote client keep their own footers. */
 export function SidebarStandardFooter({
   focusModeEnabled,
   connectPhoneSidebarOpen,
@@ -57,7 +50,7 @@ export function SidebarStandardFooter({
   const isDarkMode = useDocumentDarkMode()
   const account = kunAccountAvailable()
   const settingsButton = (
-    <SidebarIconButton title={t('settings')} ariaLabel={t('settings')} onClick={onOpenSettings} className="kun-account-dock-settings">
+    <SidebarIconButton title={t('settings')} ariaLabel={t('settings')} onClick={onOpenSettings}>
       <Settings className="h-4 w-4" strokeWidth={1.75} />
     </SidebarIconButton>
   )
@@ -80,33 +73,21 @@ export function SidebarStandardFooter({
     </>
   )
   if (account && !sceneFooter) {
-    // Focus mode drops the frame: one flat row with the face (signed in only), Focus, and the tools.
-    if (focusModeEnabled) {
-      return (
-        <div className="kun-account-focus-footer">
-          <div className="ds-sidebar-footer-bar kun-account-focus-row relative flex items-center gap-1" data-kun-account-dock data-focus>
-            <KunAccountControl variant="mini" onOpenSettings={onOpenSettings} />
-            <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />
-            <SidebarGuiUpdate />
-            <SidebarControlPackageUpdate />
-            <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
-            <div className="kun-account-focus-tools flex items-center gap-1">
-              {settingsButton}
-              {tools}
-            </div>
-          </div>
-        </div>
-      )
-    }
+    // One persistent control row keeps both the pointer target and keyboard focus during the fold.
     return (
-      <div className="kun-account-dock" data-kun-account-dock>
-        <KunAccountControl accessory={settingsButton} onOpenSettings={onOpenSettings} />
-        <div className="ds-sidebar-footer-bar kun-account-dock-bar relative flex items-center gap-1">
+      <div className="kun-account-dock" data-kun-account-dock data-focus={focusModeEnabled || undefined}>
+        <div className="ds-sidebar-footer-bar kun-account-updates relative flex items-center gap-1">
           <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />
           <SidebarGuiUpdate />
           <SidebarControlPackageUpdate />
-          <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
-          {tools}
+        </div>
+        <div className="kun-account-dock-surface">
+          <KunAccountControl variant={focusModeEnabled ? 'mini' : 'card'} onOpenSettings={onOpenSettings} />
+          <SidebarFocusModeSwitch dock enabled={focusModeEnabled} onChange={onFocusModeChange} />
+          <div className="kun-account-dock-tools">
+            {tools}
+            {settingsButton}
+          </div>
         </div>
       </div>
     )

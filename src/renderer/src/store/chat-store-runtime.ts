@@ -37,6 +37,7 @@ import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { receiveHarnessSessionState } from './harness-store'
 import { receiveTaskWorkspaceThreadEvent } from './task-workspace-store'
 import { recordCanvasTurnTerminal } from '../design/canvas/canvas-turn-terminal-registry'
+import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import {
   findMatchingToolBlockIndex,
   mergeToolProjectionEvents,
@@ -329,8 +330,10 @@ export function buildThreadEventSink(
     onUserMessage: (event, seq) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
-      armBusyWatchdog(set, get)
-      confirmBusyOnce()
+      if (!event.meta?.turnChangedPaths) {
+        armBusyWatchdog(set, get)
+        confirmBusyOnce()
+      }
       set((state) => reduce(state, {
         type: 'user_message_received',
         payload: event,
@@ -532,6 +535,9 @@ export function buildThreadEventSink(
             : resolveUnreadCompletionForTurn(state.unreadThreadIds, state, completedThreadId, completedTurnId, 'completed')
         }
       })
+      if (status === 'completed' && completedThreadId && completedTurnId) {
+        batch.afterCommit(() => recordComposerPredictionTurn(completedThreadId, completedTurnId))
+      }
       if (completedThreadId) clearWatchedCompletionNotification(completedThreadId)
       runEffects(completionProjectionEffects({
         state: completedState,

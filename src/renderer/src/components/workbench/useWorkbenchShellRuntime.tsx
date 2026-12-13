@@ -73,7 +73,7 @@ export function useWorkbenchShellRuntime(context: Context): {
     startNewWriteAssistantConversation, pickWriteAssistantWorkspace, applySddFramework,
     startNewSddAssistantConversation, devPreviewBlocks, latestDevPreviewUrl,
     extensionWorkspaceRoot, selectedPreviewElementCount, selectedModelSupportsImageInput,
-    attachDevPreviewContext, clearDevPreviewContexts, activeCodeCanvasWorkspace,
+    attachDevPreviewContext, clearDevPreviewContexts, addComposerImageBase64, activeCodeCanvasWorkspace,
     filePreviewTarget, openFilePreviewTargets, openWorkspaceFilePreviewTarget,
     closeWorkspaceFilePreviewTarget, pinnedFilePreviewTargetKeys, preserveFilePreviewTargets,
     togglePinnedFilePreviewTarget, closeOtherFilePreviewTargets, togglePreserveFilePreviewTargets,
@@ -342,6 +342,8 @@ export function useWorkbenchShellRuntime(context: Context): {
     code: {
       state: codeRightTabs,
       activeThreadId,
+      onAttachSimulatorImage: selectedModelSupportsImageInput && attachmentUploadEnabled
+        ? addComposerImageBase64 : undefined,
       threadRunning: busy,
       sideConversationCount: currentSideConversations.length,
       sideConversationRunningCount: currentSideRunningCount,

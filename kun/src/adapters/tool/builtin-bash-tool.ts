@@ -3,6 +3,7 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from './truncate.js'
 import type { BashLocalToolOptions } from './builtin-tool-types.js'
 import { DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS, DEFAULT_BASH_TIMEOUT_SECONDS } from './builtin-tool-types.js'
 import { createShellCommandRunner, ShellSpawnError, normalizePositiveInteger, withToolBoundary, workspaceRoot } from './builtin-tool-utils.js'
+import { trackShellChanges } from './shell-file-changes.js'
 import { BashTimeoutError, bashExecute } from './builtin-bash-foreground.js'
 import { startBackgroundBashSession } from './builtin-bash-background.js'
 import {
@@ -117,6 +118,7 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
               isError: true
             }
           }
+          const changes = shellHooks?.onSessionSettled ? await trackShellChanges(cwd, context) : undefined
           const result = await startBackgroundBashSession(
             {
               command,
@@ -130,7 +132,13 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
               outputLimits,
               backgroundLimits
             },
-            shellHooks,
+            changes && shellHooks ? {
+              ...shellHooks,
+              onSessionSettled: async record => {
+                const paths = await changes()
+                await shellHooks.onSessionSettled?.(record, paths)
+              }
+            } : shellHooks,
             onUpdate,
             shellRunner
           )
@@ -139,6 +147,7 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
             isError: result.isError
           }
         }
+        const changes = bashOps?.exec ? undefined : await trackShellChanges(cwd, context)
         const result = await bashExecute(
           command,
           cwd,
@@ -160,14 +169,11 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
           maxBytes: outputLimits.maxBytes,
           fullOutputPath: result.fullOutputPath
         })
-        if (result.exitCode && result.exitCode !== 0) {
-          return {
-            output: payload,
-            isError: true
-          }
-        }
+        const paths = await changes?.()
         return {
-          output: payload
+          output: payload,
+          ...(result.exitCode ? { isError: true } : {}),
+          ...(paths?.length ? { meta: { shellChangedPaths: paths } } : {})
         }
       } catch (error) {
         const spawnError = error instanceof ShellSpawnError ? error.toJSON() : undefined

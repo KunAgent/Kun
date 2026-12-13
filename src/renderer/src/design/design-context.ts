@@ -23,6 +23,8 @@ export const DEFAULT_DESIGN_TARGET: DesignTarget = 'web'
  * design-system preset.
  */
 export type DesignContext = {
+  patternChoice?: import('./patterns/types').PatternChoice
+  patternSnapshot?: import('./patterns/types').PatternSnapshot
   /**
    * User-selected output target. `web` is the default; `app` means mobile-first
    * product/app screens and should bias default artboard sizes to phone frames.
@@ -84,7 +86,7 @@ export function defaultPreviewNodeSizeForDesignTarget(target: unknown): { width:
     : { width: 420, height: 340 }
 }
 
-const DESIGN_SYSTEM_LABEL: Record<Exclude<DesignSystemPreset, 'none'>, string> = {
+export const DESIGN_SYSTEM_LABEL: Record<Exclude<DesignSystemPreset, 'none'>, string> = {
   shadcn: 'shadcn/ui — neutral, modern, restrained; Radix primitives, subtle borders, small radii',
   radix: 'Radix Themes — accessible primitives, balanced neutrals, clear focus states',
   material: 'Material Design — elevation, bold color roles, 4dp grid, ripple feedback',

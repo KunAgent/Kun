@@ -21,6 +21,7 @@ export type ModelProviderReferenceKind =
   | 'subagent'
   | 'fastContext'
   | 'graph'
+  | 'composerPrediction'
   | 'promptOptimization'
   | 'autoPlanBuild'
   | 'contextCompaction'
@@ -70,6 +71,7 @@ export function listModelProviderReferences(
   if (matches(kun?.textToSpeech?.providerId, id)) push(references, 'textToSpeech')
   if (matches(kun?.musicGeneration?.providerId, id)) push(references, 'music')
   if (matches(kun?.videoGeneration?.providerId, id)) push(references, 'video')
+  if (matches(kun?.composerPrediction?.providerId, id)) push(references, 'composerPrediction')
   if (matches(kun?.promptOptimization?.providerId, id)) push(references, 'promptOptimization')
   if (matches(kun?.fastContext?.providerId, id)) push(references, 'fastContext')
   if (matches(kun?.lab?.autoPlanBuild?.scheduledDefaults?.providerId, id)) {

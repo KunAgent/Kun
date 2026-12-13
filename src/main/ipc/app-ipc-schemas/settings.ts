@@ -301,7 +301,17 @@ const clawImPatchSchema = z.object({
   model: modelIdSchema.optional(),
   mode: clawRunModeSchema.optional(),
   responseTimeoutMs: z.number().int().min(5_000).max(600_000).optional(),
-  recentThreadListLimit: z.number().int().min(1).max(50).optional()
+  recentThreadListLimit: z.number().int().min(1).max(50).optional(),
+  desktopThreadGrants: z.array(z.object({
+    id: z.string().uuid(),
+    channelId: trimmedString(MAX_ID_LENGTH),
+    provider: clawImProviderSchema,
+    conversationId: trimmedString(MAX_ID_LENGTH),
+    chatId: trimmedString(MAX_ID_LENGTH),
+    remoteThreadId: z.string().max(MAX_ID_LENGTH),
+    senderId: trimmedString(MAX_ID_LENGTH),
+    threadId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)
+  }).strict()).max(50).optional()
 }).strict()
 
 const clawImAgentProfilePatchSchema = z.object({
@@ -359,6 +369,7 @@ const clawImConversationPatchSchema = z.object({
   senderId: z.string().max(MAX_ID_LENGTH).optional(),
   senderName: z.string().max(512).optional(),
   localThreadId: z.string().max(MAX_ID_LENGTH).optional(),
+  homeThreadId: z.string().max(MAX_ID_LENGTH).optional(),
   workspaceRoot: defaultPathSchema,
   providerId: z.string().trim().max(64).optional(),
   model: z.string().trim().max(128).optional(),

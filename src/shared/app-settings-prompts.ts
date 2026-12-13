@@ -180,6 +180,9 @@ export function normalizeClawImConversation(input: unknown): ClawImConversationV
     senderId: typeof raw.senderId === 'string' ? raw.senderId.trim() : '',
     senderName: typeof raw.senderName === 'string' ? raw.senderName.trim() : '',
     localThreadId,
+    ...(raw.homeThreadId !== undefined
+      ? { homeThreadId: typeof raw.homeThreadId === 'string' ? raw.homeThreadId.trim() : '' }
+      : {}),
     workspaceRoot: typeof raw.workspaceRoot === 'string' ? raw.workspaceRoot.trim() : '',
     providerId: typeof raw.providerId === 'string' ? raw.providerId.trim() : '',
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : '',

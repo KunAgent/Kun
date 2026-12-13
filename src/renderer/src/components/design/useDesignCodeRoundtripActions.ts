@@ -1,3 +1,4 @@
+import { implementationPattern } from '../../design/patterns/binding'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
@@ -52,9 +53,12 @@ export function useDesignCodeRoundtripActions({
       setError(t('workspaceRequiredToCreateThread'))
       return
     }
+    const chat = useChatStore.getState()
+    const profile = chat.threads.find(thread => thread.id === chat.activeThreadId)?.designProfile
+    const patternSnapshot = implementationPattern(profile, designState.activeDocumentId, artifact)
     void dispatchImplementDesignTurn({
       artifact,
-      designState,
+      designState: { ...designState, designContext: { ...designState.designContext, patternSnapshot } },
       workspaceRoot: designWorkspaceRoot,
       createThread,
       sendMessage,

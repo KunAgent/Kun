@@ -24,7 +24,7 @@ import {
   serverToForm,
   type McpServerForm
 } from './mcp-server-form'
-import { requiredKeysOf } from './plugin-discover'
+import { requiredHeadersOf, requiredKeysOf } from './plugin-discover'
 import type { InstalledMcpRow } from './plugin-installed'
 import type { PluginMcpState } from './use-plugin-mcp'
 import { KUN_PICKS } from './use-plugin-discover'
@@ -39,6 +39,8 @@ export type McpSheetState = {
   original?: McpServerForm
   requiredKeys: string[]
   requiredHeaders?: string[]
+  fixedRemoteUrl?: string
+  headerHint?: string
   hub?: { item: MarketplaceItem; epoch: number }
   sourceBadge?: { tone: BadgeTone; label: string }
   statusPill?: { tone: PillTone; label: string }
@@ -103,13 +105,16 @@ export function usePluginMcpActions(input: {
     const origin = market.mcpOriginInfo(id)
     const declared = origin?.requiredEnvKeys ?? (pick ? requiredKeysOf(pick) : [])
     const form = serverToForm(id, server)
+    const pickHeaders = pick ? requiredHeadersOf(pick, server) : []
     openSheet({
       mode: 'edit',
       title: row?.title ?? id,
       form,
       original: form,
       requiredKeys: requiredEnvKeys(server, declared),
-      requiredHeaders: origin?.requiredHeaderNames,
+      requiredHeaders: origin?.requiredHeaderNames ?? pickHeaders,
+      ...(form.transport === 'remote' && pickHeaders.length ? { fixedRemoteUrl: form.url } : {}),
+      ...(pickHeaders.length && pick?.mcpHeaderHintKey ? { headerHint: t(pick.mcpHeaderHintKey) } : {}),
       ...(row ? { sourceBadge: mcpSourceBadge(t, row), statusPill: mcpStatusView(t, row) } : {}),
       ...(pinnedSpec(form) ? { pinned: pinnedSpec(form) } : {}),
       ...(row?.lastError ? { lastError: row.lastError } : {})
@@ -196,9 +201,10 @@ export function usePluginMcpActions(input: {
         return
       }
       const required = requiredKeysOf(item)
+      const requiredHeaders = requiredHeadersOf(item)
       const servers = item.mcpConfig ? mcpServersFromConfig(item.mcpConfig(workspaceRoot)) : {}
       const server = servers[item.id]
-      if (required.length === 0 || !isJsonRecord(server)) {
+      if ((required.length === 0 && requiredHeaders.length === 0) || !isJsonRecord(server)) {
         await installDirect(item)
         return
       }
@@ -208,6 +214,9 @@ export function usePluginMcpActions(input: {
         title,
         form,
         requiredKeys: required,
+        requiredHeaders,
+        ...(form.transport === 'remote' && requiredHeaders.length ? { fixedRemoteUrl: form.url } : {}),
+        ...(item.mcpHeaderHintKey ? { headerHint: t(item.mcpHeaderHintKey) } : {}),
         sourceBadge: { tone: 'kun', label: t('pluginsSourceKun') },
         ...(pinnedSpec(form) ? { pinned: pinnedSpec(form) } : {})
       })
@@ -223,7 +232,7 @@ export function usePluginMcpActions(input: {
     setSheetBusy(true)
     setSheetError('')
     try {
-      let effectiveForm = form
+      let effectiveForm = sheet.fixedRemoteUrl ? { ...form, url: sheet.fixedRemoteUrl } : form
       if (sheet.hub) {
         const { epoch, item } = sheet.hub
         if (!market.hub.currentEpoch(epoch)) throw new Error(t('marketHubLoginRequired'))

@@ -10,7 +10,7 @@ import { MobileLinkAuthorities } from './authorities'
 import { mobileLinkScopes, computerDesktopScopes, MOBILE_DEFAULT_SCOPES, MOBILE_REMOTE_SCOPES } from '../../shared/mobile-link-scopes'
 import { randomUUID } from 'node:crypto'
 import {
-  RemoteApi,
+  type RemoteApi,
   RequestBudget,
   RemoteClient,
   type ClientDependencies,
@@ -22,8 +22,9 @@ import type { AccountSessionEnding } from '../art-assets/account-access'
 import { hasKunAccountSession } from '../../shared/kun-account'
 import type { MobileLinkStatus } from '../../shared/mobile-link'
 import { MobileSubscriptions, type SubscriptionAuthority } from './subscriptions'
-import { disableHost, notifyReconnectedPeers, sessionOperation } from './lifecycle'
+import { createHostApi, disableHost, notifyReconnectedPeers, sessionOperation } from './lifecycle'
 import { registerMobileHost } from './device-registration'
+import { REMOTE_MACHINE_LIMIT } from '../../shared/account-computers'
 /**
  * The relay enforces grants itself: each lease renewal re-reads the peer set into the lease, and a grant change
  * closes this socket so the next ticket lists grants again. Renewal only refreshes local grant metadata, so it
@@ -129,6 +130,12 @@ export class MobileLinkService {
     this.disconnecting = result.then(() => {})
     return result
   }
+  stopAccountHost(owner: string) {
+    if (this.owner && this.owner !== owner) return
+    ++this.enableOperation
+    this.enabling = false
+    this.stop()
+  }
   stop() {
     ++this.computerAccessOperation
     ++this.generation
@@ -143,7 +150,6 @@ export class MobileLinkService {
     this.client?.stop()
     this.client = undefined
     this.subscriptions.clear()
-    void this.deps.desktop?.stopAll('transport_closed').catch(() => {})
     this.peers.clear()
     this.computers.reset(); this.computerPairings.clear(); this.phones.reset()
     this.authorities.clear()
@@ -183,7 +189,7 @@ export class MobileLinkService {
   suspend() {
     if (!this.enabled || this.suspended) return
     this.suspended = true
-    this.fenceTransport()
+    this.fenceTransport('host_inactive')
     this.shared.suspend()
     this.deps.diagnostic?.('HOST_SUSPENDED')
     this.client?.stop()
@@ -204,12 +210,12 @@ export class MobileLinkService {
     this.lastRecoveryAt = Date.now()
     const wasSuspended = this.suspended
     this.suspended = false
-    this.fenceTransport()
+    this.fenceTransport(reason === 'NETWORK_RECOVERY' ? 'signaling_lost' : 'transport_closed')
     this.deps.diagnostic?.(reason)
     if (wasSuspended) this.client.start()
     else this.client.reconnect()
   }
-  private fenceTransport() {
+  private fenceTransport(desktopReason: string) {
     ++this.transportEpoch
     clearTimeout(this.authorizationTimer)
     this.authorizationTimer = undefined
@@ -218,7 +224,7 @@ export class MobileLinkService {
     this.online = false
     this.authorizationId = randomUUID()
     this.subscriptions.clear()
-    void this.deps.desktop?.stopAll('transport_closed').catch(() => {})
+    void this.deps.desktop?.stopAll(desktopReason).catch(() => {})
     // Fence old socket closures, but allow the same grant to attach within its retained lease.
     this.deps.terminal?.detachAll()
     this.peers.clear()
@@ -248,7 +254,11 @@ export class MobileLinkService {
   /** Relay notices: a phone that went away no longer needs its streams; changed grants are re-read now. */
   private relayNotice(notice: RelayNotice, refresh: () => Promise<void>) {
     if (notice.relay === 'presence') {
-      for (const peer of notice.peers) if (!peer.online) { this.subscriptions.clear(peer.deviceId); this.deps.desktop?.authorityChanged(peer.deviceId); this.deps.terminal?.peerGone(peer.deviceId) }
+      for (const { deviceId, online } of notice.peers) if (!online) {
+        this.subscriptions.clear(deviceId); this.deps.terminal?.peerGone(deviceId)
+        if (this.deps.desktop?.peerDisconnected) this.deps.desktop.peerDisconnected(deviceId)
+        else this.deps.desktop?.authorityChanged(deviceId)
+      }
     } else if (notice.relay === 'pairing') {
       this.pairingHint(notice.purpose)
     } else if (notice.relay === 'authorization') {
@@ -324,6 +334,7 @@ export class MobileLinkService {
       if (!this.enabled) this.stop()
       if ((error as { code?: string })?.code === 'vip_mobile_remote_required') this.error = 'VIP_REQUIRED'
       if ((error as { code?: string })?.code === 'ENTITLEMENTS_UNAVAILABLE') this.error = 'ENTITLEMENTS_UNAVAILABLE'
+      if ((error as { code?: string })?.code === REMOTE_MACHINE_LIMIT) this.error = REMOTE_MACHINE_LIMIT
       if ((error as { code?: string })?.code === 'DEVICE_AUTHORIZATION_REQUIRED') {
         this.error = 'DEVICE_AUTHORIZATION_REQUIRED'
         this.deps.diagnostic?.('DEVICE_AUTHORIZATION_REQUIRED')
@@ -334,33 +345,16 @@ export class MobileLinkService {
     }
   }
   private createApi(identity: DeviceIdentity, generation: number, signal: AbortSignal) {
-    const readToken = async (force = false) => {
-      const token = await sessionOperation(() => this.deps.account.accessToken(force), signal)
-      if (generation !== this.generation) throw new Error('ACCOUNT_CHANGED')
-      // RemoteApi maps a missing token to typed LOGIN_REQUIRED so the transport stops retrying.
-      if (!token) return null
-      this.lastToken = token
-      return token
-    }
-    return new RemoteApi({
-      origin: this.deps.origin,
-      token: () => readToken(false),
-      refreshToken: () => readToken(true),
-      identity: async () => identity,
-      fetch: (input, init) => {
-        const combined = init?.signal ? AbortSignal.any([signal, init.signal]) : signal
-        return sessionOperation(async () => {
-          const response = await this.deps.fetch(input, { ...init, signal: combined })
-          if (combined.aborted) {
-            const authorization = new Headers(init?.headers).get('Authorization')
-            if (String(input).endsWith('/devices/enabled') &&
-                init?.body === JSON.stringify({ enabled: true }) && authorization?.startsWith('Bearer '))
-              void this.disable(identity, authorization.slice(7))
-            await response.body?.cancel().catch(() => {})
-          }
-          return response
-        }, combined)
-      }
+    return createHostApi({
+      origin: this.deps.origin, fetch: this.deps.fetch, identity, signal,
+      token: async force => {
+        const token = await sessionOperation(() => this.deps.account.accessToken(force), signal)
+        if (generation !== this.generation) throw new Error('ACCOUNT_CHANGED')
+        // RemoteApi maps a missing token to typed LOGIN_REQUIRED so the transport stops retrying.
+        if (token) this.lastToken = token
+        return token
+      },
+      afterCancelledEnable: token => { void this.disable(identity, token) }
     })
   }
   private updateGrants(grants: { id: string; controllerId: string; purpose?: 'desktop' }[]) {
@@ -430,7 +424,7 @@ export class MobileLinkService {
     } catch (error) {
       // An old enable request may finish after logout's disable request.
       // Repeat cleanup after that request settles, still with the old identity.
-      if (token && (error as { code?: string })?.code !== 'vip_mobile_remote_required')
+      if (token && !['vip_mobile_remote_required', REMOTE_MACHINE_LIMIT].includes((error as { code?: string })?.code ?? ''))
         await this.disable(identity, token)
       throw error
     }
@@ -446,6 +440,13 @@ export class MobileLinkService {
       return this.status()
     })
     let peersListedAt = -Infinity
+    const withQuota = <T>(request: Promise<T>, epoch: number) => request.catch(error => {
+      if (error?.code === REMOTE_MACHINE_LIMIT && generation === this.generation && epoch === this.transportEpoch) {
+        this.stopAccountHost(owner)
+        this.error = REMOTE_MACHINE_LIMIT
+      }
+      throw error
+    })
     const refreshPeers = async (epoch: number, signal?: AbortSignal) => {
       const grantsVersion = this.grantsVersion
       const { grants } = await this.computers.grants(api, signal)
@@ -458,7 +459,7 @@ export class MobileLinkService {
       ticket: async (signal?: AbortSignal) => {
         const started = Date.now(), epoch = ++this.transportEpoch
         const [ticket] = await Promise.all([
-          api.request<{ url: string; ticket: string }>('/relay-tickets', 'POST', undefined, false, signal),
+          withQuota(api.request<{ url: string; ticket: string }>('/relay-tickets', 'POST', undefined, false, signal), epoch),
           refreshPeers(epoch, signal)
         ])
         this.transportCurrent(generation, epoch, signal)
@@ -469,7 +470,7 @@ export class MobileLinkService {
         const started = Date.now(), epoch = this.transportEpoch
         // Lease renewal must never wait behind noncritical grants/UI metadata.
         const checkPairing = pairingHints && (this.phoneAccess || this.computers.active)
-        const result = await api.renew(signal, checkPairing)
+        const result = await withQuota(api.renew(signal, checkPairing), epoch)
         this.transportCurrent(generation, epoch, signal)
         // The transport reports the server's membership-capped expiry through leaseChanged.
         if (Date.now() - peersListedAt < PEER_LIST_INTERVAL_MS) return result
@@ -512,7 +513,8 @@ export class MobileLinkService {
             notifyReconnectedPeers(this.peers, this.client, this.deps.diagnostic)
           }
           else {
-            this.fenceTransport()
+            const transient = /^(SOCKET_ERROR|SOCKET_CLOSED(_1006|_4410)?|PONG_TIMEOUT|HEARTBEAT_FAILED|SEND_FAILED|RECONNECT_REQUIRED)$/.test(reason ?? '')
+            this.fenceTransport(transient ? 'signaling_lost' : 'transport_closed')
           }
         }
       },

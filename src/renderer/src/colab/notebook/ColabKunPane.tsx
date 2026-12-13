@@ -363,6 +363,7 @@ export function ColabKunPane({
 
         <FloatingComposer
           variant="compact"
+          predictionContext={{ threadId: showing ? effectiveThreadId : null, blocks: chat.blocks }}
           agentSwitcher
           {...referenceProps}
           workspaceRootOverride={runtime.wsKey}

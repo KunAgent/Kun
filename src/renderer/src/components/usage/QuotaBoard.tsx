@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { useTranslation } from 'react-i18next'
 import type { ProviderQuotaListResult } from '@shared/provider-quota'
 import { QuotaPaceLegend } from './QuotaMeter'
+import { QuotaSummarySkeleton } from './QuotaSummarySkeleton'
 import { QuotaCompactList, QuotaOverviewCard } from './QuotaOverview'
 import {
   QuotaAllowanceCard,
@@ -31,23 +32,16 @@ export type QuotaBoardProps = {
 
 const HIGHLIGHT_MS = 1_400
 
-/** Two cards' outlines while the vendors answer, so the page does not jump. */
 export function QuotaBoardSkeleton({ label }: { label: string }): ReactElement {
   return (
-    <div className="kq-board" role="status" aria-busy="true" aria-label={label}>
-      {[0, 1].map((index) => (
-        <div key={index} className="kq-card kq-skeleton" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
-      ))}
+    <div role="status" aria-busy="true" aria-label={label}>
+      <QuotaSummarySkeleton />
     </div>
   )
 }
 
 /** Ticks once a minute so countdowns and pace lines stay current. */
-function useMinuteClock(): number {
+export function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -73,7 +67,7 @@ export function QuotaBoard({
 }: QuotaBoardProps): ReactElement {
   const { t, i18n } = useTranslation('common')
   const locale = i18n.resolvedLanguage
-  const [mode, setMode] = useQuotaDisplayMode()
+  const [mode, setMode] = useQuotaDisplayMode('left')
   const [layout, setLayout] = useQuotaLayoutMode()
   const [expanded, toggleExpanded] = useExpandedQuotaCards()
   const [compactExpanded, setCompactExpanded] = useState<Map<string, boolean>>(() => new Map())

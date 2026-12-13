@@ -120,7 +120,7 @@ export function isManagerStoreRead(store: ManagerStore, operation: string): bool
     artifact: ['list', 'get', 'readRange', 'stat'],
     memory: [
       'relationContext',
-      'list', 'listDirectives', 'retrieve', 'diagnostics', 'distillationPending', 'getById', 'history', 'isForgotten', 'erasureReceipt',
+      'list', 'listDirectives', 'retrieve', 'diagnostics', 'distillationPending', 'getById', 'history', 'isForgotten', 'erasureReceipt', 'previewImpact',
       'feedbackEvent', 'feedbackAggregate', 'feedbackAggregates', 'feedbackDiagnostics'
     ],
     graph: ['get', 'list', 'events', 'eventReplay', 'snapshot', 'diagnostics'],

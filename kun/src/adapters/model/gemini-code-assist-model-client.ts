@@ -185,7 +185,7 @@ export class GeminiCodeAssistModelClient implements ModelClient {
     if (!result.response.ok) {
       const text = await result.response.text()
       const upstreamModel = String(body.model ?? model)
-      if (!request.googleWorkspaceData) console.warn('[kun:model] model HTTP request failed', {
+      if (!request.googleWorkspaceData && !request.privateModelUtility) console.warn('[kun:model] model HTTP request failed', {
         ...compatHttpFailureLog({
           provider: this.provider,
           status: result.response.status,

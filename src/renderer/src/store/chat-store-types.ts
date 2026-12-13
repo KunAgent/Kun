@@ -28,7 +28,7 @@ import type {
   ClawImProvider,
   ClawImSettingsV1,
   CodeAgentPresetV1,
-  ModelReasoningEffort,
+  TurnReasoningEffort,
   SandboxMode
 } from '@shared/app-settings'
 import type { ModelProviderModelGroup, ModelProviderModelSelection } from '@shared/kun-gui-api'
@@ -321,7 +321,7 @@ export type ChatState = {
   composerRouteExplicitWorkspaceRoot: string
   /** A user collaboration toggle takes priority over the project default. */
   composerProjectCollaborationExplicitWorkspaceRoot: string
-  composerReasoningEffort: ModelReasoningEffort
+  composerReasoningEffort: TurnReasoningEffort
   /**
    * ADE harness id for the next turn/thread. Empty = thread/runtime default.
    * Persisted per thread via `ThreadComposerSelection` in the Code workbench.
@@ -392,6 +392,14 @@ export type ChatState = {
   } | null) => void
   setComposerOrchestration: (mode: 'direct' | 'graph') => void
   setComposerModel: (modelId: string, providerId?: string, source?: 'user' | 'settings') => void
+  /** Changes the unsent draft route without updating the next draft's defaults. */
+  setDraftComposerSource: (selection: {
+    harnessId: string
+    credentialMode: string
+    modelId: string
+    providerId: string
+    gatewayBinding?: HarnessGatewayBinding
+  }) => boolean
   /**
    * ADE-only: switch the harness (and optional credential mode) used by the
    * next turn or next new thread. Confirmed switches on a non-empty thread
@@ -413,7 +421,7 @@ export type ChatState = {
     threadId: string,
     startFrom?: import('@shared/task-workspace').TaskWorkspaceStartFrom
   ) => Promise<boolean>
-  setComposerReasoningEffort: (effort: ModelReasoningEffort) => void
+  setComposerReasoningEffort: (effort: TurnReasoningEffort) => void
   setComposerFastMode: (enabled: boolean) => void
   setComposerSpeedTier: (tier: 'standard' | 'priority' | 'ultrafast') => void
   setComposerAgentId: (agentId: string) => void

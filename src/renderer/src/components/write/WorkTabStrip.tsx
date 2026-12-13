@@ -3,7 +3,7 @@ import { focusTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { BookOpen, Columns2, Compass, LibraryBig, Plus, Shapes, X } from 'lucide-react'
+import { BookOpen, Columns2, Compass, LibraryBig, PanelRightOpen, Plus, Shapes, X } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { WorkFileTypeIcon } from './WorkFileTypeIcon'
@@ -19,6 +19,8 @@ import { usePaperSpaceStore, type PaperSpaceItem } from '../../paper/paper-space
 import { preparePaperNotesForNavigation } from '../../paper/paper-notes-draft'
 import { WorkStageChromeContext } from '../../write/work-conversation-stage'
 import { RailReopenButton } from '../workbench/rail-collapse'
+import { useWriteRightTabRestore } from './use-write-right-tabs'
+import { writeRightPanelLabelKey } from './write-right-panel-meta'
 import {
   isWriteFileTab,
   isWritePaperViewTab,
@@ -49,6 +51,22 @@ function absolutePath(workspaceRoot: string, path: string): string {
 function basename(path: string): string {
   const parts = path.split(/[\\/]/)
   return parts[parts.length - 1] || path
+}
+
+function WorkRightPanelRestore(): ReactElement | null {
+  const { t } = useTranslation('common')
+  const restore = useWriteRightTabRestore()
+  if (!restore) return null
+  const title = t(writeRightPanelLabelKey(restore.id))
+  const label = t('workRestoreTool', { title })
+  return (
+    <button type="button" className="work-tab-restore" aria-label={label} data-tooltip={label}
+      onClick={() => useWriteWorkspaceStore.getState().openWriteRightPanel(restore.id)}>
+      <PanelRightOpen size={16} strokeWidth={1.8} aria-hidden />
+      <span className="truncate">{title}</span>
+      <small aria-hidden>{restore.count}</small>
+    </button>
+  )
 }
 
 /**
@@ -432,6 +450,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
           <Columns2 className="h-4 w-4" strokeWidth={1.8} />
         </button>
       ) : null}
+      {!activeLibrary && workspaceRoot && <WorkRightPanelRestore />}
       {/* The folded tool rail comes back from here, as in Code's top bar. */}
       {activeLibrary ? null : <span className="work-tab-rail-reopen"><RailReopenButton /></span>}
       {menu && menuEntry ? (

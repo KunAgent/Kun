@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
+import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
 import i18n from '../../i18n'
 import { useChatStore } from '../../store/chat-store'
+import { openAgentConversation } from '../rooms/agent-chat-navigation'
 import { loadWhatsNewContent, releaseNotesLanguage } from './whats-new-content'
 import type { WhatsNewDestination } from './WhatsNewDialog'
 import { openArtifactsPage } from '../../artifacts/artifact-library-store'
@@ -85,6 +87,12 @@ export function WhatsNewHost(): ReactElement | null {
                 openArtifactsPage()
               } else if (destination === 'phone-link') {
                 chat.openClaw()
+              } else if (destination === 'kun-chat') {
+                void openAgentConversation(KUN_DEFAULT_AGENT_ID).catch(() => chat.setRoute('agent-chat'))
+              } else if (destination === 'model-sources') {
+                chat.openSettings('providers')
+              } else if (destination === 'code-simulator') {
+                chat.setRoute('chat')
               }
             }}
           />

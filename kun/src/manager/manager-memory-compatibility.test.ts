@@ -120,7 +120,7 @@ describe('Manager data capability compatibility fence', () => {
     expect(test.executeMemory).not.toHaveBeenCalled()
   })
 
-  it.each(['memory-lifecycle-v1', 'collaboration-followup-store-v1'])('rejects a current-protocol Manager missing %s', async (capability) => {
+  it.each(['memory-lifecycle-v1', 'memory-project-facts-v1', 'collaboration-followup-store-v1'])('rejects a current-protocol Manager missing %s', async (capability) => {
     const test = await fixture()
     const fetch = test.input.fetch!
     test.input.fetch = async (url, init) => {
@@ -140,7 +140,7 @@ describe('Manager data capability compatibility fence', () => {
     })
     expect(test.request).toHaveBeenCalledTimes(1)
     const health = await (await test.request(`${test.discovery.baseUrl}/health`)).json()
-    expect(health).toMatchObject({ protocolVersion: 7, capabilities: expect.arrayContaining(['memory-lifecycle-v1', 'collaboration-followup-store-v1']) })
+    expect(health).toMatchObject({ protocolVersion: 7, capabilities: expect.arrayContaining(['memory-lifecycle-v1', 'memory-project-facts-v1', 'collaboration-followup-store-v1']) })
     expect(test.executeMemory).not.toHaveBeenCalled()
   })
 
@@ -153,6 +153,7 @@ describe('Manager data capability compatibility fence', () => {
       expect(response.status).toBe(200)
       const capabilities = (await response.json()).capabilities
       expect(capabilities).not.toContain('memory-lifecycle-v1')
+      expect(capabilities).not.toContain('memory-project-facts-v1')
       expect(capabilities).not.toContain('collaboration-followup-store-v1')
     }
     await expect(ensureServiceManager(test.input)).rejects.toMatchObject({ kind: 'capability_incompatible' })

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AppSettingsV1, ClawImChannelV1, ClawImConversationV1 } from '../shared/app-settings'
 import { createClawRuntime } from './claw-runtime'
-import { buildSettings } from './claw-runtime.test-support'
+import { buildChannel, buildSettings } from './claw-runtime.test-support'
 
 describe('ClawRuntime', () => {
   it('repairs legacy Feishu conversation workspaces created from an empty channel root', () => {
@@ -64,6 +64,8 @@ describe('ClawRuntime', () => {
   it('delegates reminder creation to Schedule without writing claw tasks', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
+    settings.claw.channels = [buildChannel({ provider: 'weixin', workspaceRoot: settings.workspaceRoot })]
     const store = {
       load: vi.fn(async () => settings),
       patch: vi.fn(async () => settings)
@@ -81,11 +83,11 @@ describe('ClawRuntime', () => {
       logError: () => undefined,
       createScheduledTaskFromText
     })
-    const body = JSON.stringify({ text: 'Remind me tomorrow to ship the review.' })
+    const body = JSON.stringify({ provider: 'weixin', chatId: 'wx_1', senderId: 'wx_1', messageId: 'msg_1', text: 'Remind me tomorrow to ship the review.' })
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -113,12 +115,12 @@ describe('ClawRuntime', () => {
     })
     expect(createScheduledTaskFromText).toHaveBeenCalledWith('Remind me tomorrow to ship the review.', {
       workspaceRoot: settings.workspaceRoot,
-      clawChannelId: null,
+      clawChannelId: 'channel_1',
       providerId: 'deepseek',
       modelHint: 'deepseek-v4-flash',
       mode: settings.claw.im.mode
     })
-    expect(store.patch).not.toHaveBeenCalled()
+    expect(store.patch).not.toHaveBeenCalledWith(expect.objectContaining({ claw: expect.objectContaining({ tasks: expect.anything() }) }))
     expect(settings.claw.tasks).toHaveLength(1)
   })
 

@@ -69,13 +69,13 @@ export const GUIDED_TOURS: Record<GuidedTourId, GuidedTourDefinition> = {
     steps: [
       { id: 'intro', kind: 'intro', selector: modeTab('write'), side: 'bottom', art: 'greet' },
       { id: 'newSession', selector: '[data-work-primary-actions]', side: 'right', art: 'magic' },
-      { id: 'artifacts', selector: '.work-sidebar-nav', side: 'right', art: 'cheer' },
       { id: 'space', selector: '.workspace-mode-controls .work-space-switcher', side: 'right', art: 'laptop' },
       { id: 'sessions', selector: '[data-work-section="sessions"]', side: 'right', art: 'headset' },
-      { id: 'papers', selector: '[data-work-section="papers"]', side: 'right', art: 'search' },
       { id: 'files', selector: '[data-work-section="files"]', side: 'right', art: 'clip' },
       { id: 'composer', selector: '[data-work-assistant] [data-floating-composer]', side: 'top', art: 'wrench' },
       { id: 'rail', selector: '.write-side-rail', side: 'left', art: 'magic' },
+      { id: 'papers', selector: '[data-write-rail-item="papers"]', side: 'left', art: 'search' },
+      { id: 'artifacts', selector: '[data-write-rail-item="artifacts"]', side: 'left', art: 'cheer' },
       { id: 'help', kind: 'last', selector: GUIDED_TOURS_BUTTON, side: 'right', art: 'cheer' }
     ]
   },

@@ -143,10 +143,10 @@ export function useAdeComposerControls(input: {
   }, [enabled, rows])
   const modelCache = useHarnessStore((state) => state.models[harnessId])
   const providerGroupCache = useHarnessStore((state) => state.providerGroups[harnessId])
-  const claudeAccounts = useClaudeAccounts(enabled && harnessId === 'claude-code')
   const claudeAccountsError = useHarnessStore((state) => state.claudeAccountsError)
   const credentialMode = composerCredentialMode.trim() || defaultCredentialModeForRow(row)
   const namedClaude = harnessId === 'claude-code' && credentialMode === 'native-login' && Boolean(composerProviderId && composerProviderId !== 'default')
+  const claudeAccounts = useClaudeAccounts(enabled && harnessId === 'claude-code', namedClaude ? composerProviderId : undefined)
   const needsNativeCatalog = harnessId !== 'cursor' && (!namedClaude || Boolean(row && offersSystemLoginModels(row)))
   const session = useHarnessStore((state) =>
     activeThreadId ? state.sessions[activeThreadId] : undefined
@@ -303,7 +303,7 @@ export function useAdeComposerControls(input: {
     })
 
   const selectHarness = (nextId: string, nextCredentialMode?: string, modelPick?: {
-    modelId: string; groupId?: string
+    modelId: string; groupId?: string; draftSourceOnly?: boolean
   }): boolean => {
     const nextRow = rows.find((entry) => entry.definition.id === nextId)
     // Keep the current Agent instead of switching into a scope it cannot host.
@@ -314,6 +314,26 @@ export function useAdeComposerControls(input: {
     const picked = modelPick && nextId !== 'kun' ? credentialGroupFromKey(modelPick.groupId) : null
     if (modelPick && nextId !== 'kun' && (!picked || !nextRow ||
       !harnessProfileReady(nextRow, { harnessId: nextId, credentialMode: picked.mode, providerId: picked.providerId, gatewayBinding: picked.gatewayBinding }))) return false
+    if (modelPick?.draftSourceOnly) {
+      const state = useChatStore.getState()
+      if (nextId === 'kun' && !state.composerModelGroups.some((group) =>
+        isKunModelProviderGroup(group) && group.providerId === modelPick.groupId && group.modelIds.includes(modelPick.modelId)
+      )) return false
+      const changed = state.setDraftComposerSource({
+        harnessId: nextId,
+        credentialMode: picked?.mode ?? '',
+        modelId: modelPick.modelId,
+        providerId: picked?.providerId ?? (nextId === 'kun' ? modelPick.groupId ?? '' : ''),
+        gatewayBinding: picked?.gatewayBinding
+      })
+      if (changed) {
+        if (harnessId === 'kun' && nextId !== 'kun') {
+          previousKunSelection.current = { providerId: state.composerProviderId, model: state.composerModel }
+        }
+        pendingProvider.current = null
+      }
+      return changed
+    }
     // the configured per-harness defaults supply whatever the user
     // did not pick explicitly on this switch.
     const defaults = harnessDefaults[nextId]
@@ -466,6 +486,17 @@ export function useAdeComposerControls(input: {
     selectHarness,
     selectHarnessModel: (nextId: string, modelId: string, groupId?: string): boolean =>
       selectHarness(nextId, undefined, { modelId, groupId }),
+    selectSourceModel: (nextId: string, modelId: string, groupId?: string): boolean => {
+      const state = useChatStore.getState()
+      if (!enabled || state.activeThreadId !== activeThreadId) return false
+      if (!activeThreadId) return selectHarness(nextId, undefined, { modelId, groupId, draftSourceOnly: true })
+      // Saved sessions keep the same model memory and handoff behavior as before.
+      if (nextId !== harnessId) return selectHarness(nextId, undefined, { modelId, groupId })
+      const changeModel = onModelChange ?? onComposerModelChange
+      if (!changeModel) return false
+      changeModel(modelId, groupId)
+      return true
+    },
     /**
      * A pick that moves a started thread to another Agent. It only takes effect
      * on the next message (which carries the handoff brief), so it is shown and

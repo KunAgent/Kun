@@ -1,3 +1,4 @@
+import { WorkflowImBinding } from '../rooms/ImCommandSettings'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -49,7 +50,7 @@ function formatDateTime(value: string, fallback: string): string {
 }
 
 export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Props): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const [settings, setSettings] = useState<AppSettingsV1 | null>(null)
   const [status, setStatus] = useState<WorkflowRuntimeStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -570,6 +571,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
                         icon={<Bot className="h-3.5 w-3.5" strokeWidth={1.9} />}
                       />
                     </div>
+                    {workflow.enabled && workflow.callableByAgent && <WorkflowImBinding workflowId={workflow.id} zh={i18n?.language?.startsWith('zh') ?? false} />}
                   </div>
                   </ListExitRow>
                 )

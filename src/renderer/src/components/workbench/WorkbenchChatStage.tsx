@@ -281,7 +281,7 @@ export function WorkbenchChatStage({
     >
       <ActiveUiPluginStagePresentation />
       <div
-        className={`${stageInsetClass} ds-ui-plugin-stage-content relative z-[3] flex min-h-0 min-w-0 ${terminalMaximized ? 'flex-none' : 'flex-1'} flex-col`}
+        className={`${stageInsetClass} ds-ui-plugin-stage-content relative z-[3] flex min-h-0 min-w-0 flex-1 flex-col`}
       >
         <header className="chat-topbar ds-topbar-surface relative z-10 flex w-full shrink-0 items-stretch overflow-visible">
           <div className="chat-topbar-grid grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
@@ -364,10 +364,11 @@ export function WorkbenchChatStage({
         <TaskSessionBar />
         <PlanBuildSessionCard />
         {terminalMaximized ? <TerminalChatCollapsedStrip busy={busy} /> : null}
-        <div className={`min-h-0 min-w-0 flex-1 flex-row ${terminalMaximized ? 'hidden' : 'flex'}`}>
+        {/* Keep the same mounted drawer and xterm host when changing dock position. */}
+        <div className={`flex min-h-0 min-w-0 flex-1 ${terminalBeside ? 'flex-row' : 'flex-col'}`}>
         <div
           ref={mainStackRef}
-          className={`ds-chat-main-stack relative flex min-h-0 min-w-0 flex-1 flex-col ${
+          className={`ds-chat-main-stack relative ${terminalMaximized ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-1 flex-col ${
             emptyTaskLayout
               ? 'justify-center overflow-y-auto pb-[clamp(4rem,12vh,8rem)]'
               : ''
@@ -456,7 +457,9 @@ export function WorkbenchChatStage({
                   />
                 ) : null}
                 <ChatComposerSurface
-                  composerProps={composerProps}
+                  composerProps={{ ...composerProps, predictionContext: {
+                    threadId: trajectoryOpen || terminalMaximized ? null : activeThreadId, blocks
+                  } }}
                   emptyTaskLayout={emptyTaskLayout}
                 />
                 {emptyTaskLayout && onOpenThread ? (
@@ -466,10 +469,9 @@ export function WorkbenchChatStage({
             )}
           </div>
         </div>
-        {terminalBeside ? terminalDrawer : null}
+        {terminalDrawer}
         </div>
       </div>
-      {terminalBeside ? null : terminalDrawer}
     </section>
   )
 }

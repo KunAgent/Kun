@@ -1,3 +1,4 @@
+import { PatternCoverage } from './PatternCoverage'
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DesignArtifact } from '../../../design/design-types'
@@ -313,6 +314,10 @@ export function DesignDocumentCanvasSurface({
         onDocumentLoadStateChange={handleDocumentLoadStateChange}
         chrome={chrome}
       />
+      {documentIsActive && documentId && activeThreadId && (
+        <PatternCoverage key={`${documentId}:${activeThreadId}`} threadId={activeThreadId} documentId={documentId}
+          boardId={boardArtifact.id} workspaceRoot={workspaceRoot} artifacts={artifacts} />
+      )}
       {!readOnly && !engineLocked ? (
         <DesignEngineOverlay
           documentId={documentId!}

@@ -37,7 +37,7 @@ import {
   type UsageRow,
   type UsageRuntimeEvent
 } from './hybrid-thread-support.js'
-import { loadIndexedUsageRecords } from './hybrid-usage-query.js'
+import { iterateIndexedUsageRecords, loadLatestIndexedUsageSnapshots } from './hybrid-usage-query.js'
 import type {
   SessionUsageAggregateQuery,
   SessionUsageAggregateResponse
@@ -340,7 +340,7 @@ export class HybridThreadStore implements ThreadStore {
     await this.ready()
     if (!this.db) throw new Error('hybrid sqlite unavailable')
     try {
-      return loadIndexedUsageRecords(this.db, options)
+      return Array.from(iterateIndexedUsageRecords(this.db, options))
     } catch (error) {
       warnSqlite('load usage records', error)
       throw error
@@ -376,25 +376,7 @@ export class HybridThreadStore implements ThreadStore {
         this.backfill.start()
         throw new Error('usage_index_unavailable: usage backfill is still in progress')
       }
-      if (threadIds.length > 0) {
-        const placeholders = threadIds.map((_id, index) => `@id${index}`).join(', ')
-        const params = Object.fromEntries(threadIds.map((id, index) => [`id${index}`, id]))
-        const rows = this.db
-          .prepare(`
-            SELECT u.*
-            FROM usage_events u
-            JOIN (
-              SELECT thread_id, MAX(seq) AS seq
-              FROM usage_events
-              WHERE thread_id IN (${placeholders})
-              GROUP BY thread_id
-            ) latest
-              ON latest.thread_id = u.thread_id AND latest.seq = u.seq
-            ORDER BY u.thread_id ASC
-          `)
-          .all(params) as UsageRow[]
-        return latestUsageSnapshotsFromRows(rows)
-      }
+      if (threadIds.length > 0) return loadLatestIndexedUsageSnapshots(this.db, threadIds)
       const rows = this.db
         .prepare(`
           SELECT u.*

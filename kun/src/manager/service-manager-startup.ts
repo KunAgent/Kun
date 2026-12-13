@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
+import { dispatchRequest } from '../server/http-server.js'
 import { acquireRuntimeDataDirLease } from '../server/runtime-data-dir-lease.js'
 import { startNodeHttpServer, type NodeHttpServerHandle } from '../server/node-http-server.js'
 import { KUN_VERSION } from '../version.js'
@@ -196,6 +198,7 @@ async function startServiceManagerInScope(input: {
   let memorySweepTimer: ReturnType<typeof setInterval> | undefined
   let reconciliationWork = Promise.resolve()
   let reconciliationInFlight = false
+  let router: ReturnType<typeof buildServiceManagerRouter>
   let server!: NodeHttpServerHandle
   let discovery!: ManagerDiscoveryRecord
   const followUpWrites = new ManagerFollowUpWriteArbitration()
@@ -243,7 +246,7 @@ async function startServiceManagerInScope(input: {
       }
     }), sweepIntervalMs)
     memorySweepTimer.unref?.()
-    const router = buildServiceManagerRouter({
+    router = buildServiceManagerRouter({
       managerToken: input.managerToken,
       instanceId: input.instanceId,
       startedAt: input.startedAt,
@@ -311,6 +314,28 @@ async function startServiceManagerInScope(input: {
     statePersistence,
     isClosed: () => closed
   })
+  // Re-enter the physical owner's context, not the Runtime's ambient turn or
+  // mutex. The very same routes enforce auth, body limits, fences and flushes.
+  const asManager = AsyncLocalStorage.snapshot()
+  const localRequests = new Set<Promise<Response>>()
+  inProcessEndpoint.dispatchDataRequest = async (request) => {
+    const url = new URL(request.url)
+    if (closed || url.origin !== discovery.baseUrl ||
+        !/^\/v1\/(?:leases\/(?:threads|resources)\/|data\/atomic-json\/(?:write|delete)$)/u.test(url.pathname)) {
+      return Response.json({ code: 'manager_unavailable' }, { status: 503 })
+    }
+    request.signal.throwIfAborted()
+    const pending = asManager(() => dispatchRequest(router, request))
+    localRequests.add(pending)
+    try {
+      return await pending
+    } catch (error) {
+      console.error('[kun] in-process data request failed', request.method, error instanceof Error ? error.name : 'Error')
+      return Response.json({ code: 'internal_error', message: 'Internal server error.' }, { status: 500 })
+    } finally {
+      localRequests.delete(pending)
+    }
+  }
   const unregisterCallbacks = new Set<() => void>()
   const clearInProcessRegistrations = () => {
     for (const unregister of unregisterCallbacks) unregister()
@@ -348,6 +373,7 @@ async function startServiceManagerInScope(input: {
       }
       await settle(() => reconciliationWork)
       await settle(() => server.close())
+      await Promise.allSettled(localRequests)
       state.onMutation(undefined)
       await settle(() => stateQueue.close())
       await settle(() => sharedData.close())

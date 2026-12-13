@@ -59,8 +59,8 @@ describe('compact note chrome', () => {
     expect(byLabel(copy.toolbar.openDesktop)).toBeUndefined()
     expect(byLabel(copy.toolbar.collapse)).toBeUndefined()
     expect(byLabel(copy.toolbar.pin)).toBeUndefined()
-    // The cloud trigger is a status read, not a write action.
-    expect(byLabel(copy.toolbar.viewList)).toBeDefined()
+    expect(byLabel(copy.toolbar.more)).toBeUndefined()
+    expect(byLabel(copy.toolbar.listLabel)).toBeDefined()
   })
 
   it('renders the real actions once the host can perform them', async () => {
@@ -72,6 +72,8 @@ describe('compact note chrome', () => {
       canDock: true,
       operations: { onDockToWorkbench: dock, onOpenDesktop: openDesktop, onTogglePin: pin }
     }))
+    expect(byLabel(copy.toolbar.dock)).toBeUndefined()
+    await act(async () => byLabel(copy.toolbar.more)?.click())
     expect(byLabel(copy.toolbar.dock)).toBeDefined()
     expect(byLabel(copy.toolbar.openDesktop)).toBeDefined()
     expect(byLabel(copy.toolbar.pin)).toBeDefined()
@@ -93,7 +95,7 @@ describe('compact note chrome', () => {
     await mount(model({ page: { status: 'conflict' } }))
     expect(host.querySelector('[data-local-save]')?.getAttribute('data-local-save')).toBe('conflict')
 
-    await mount(model({ page: { status: 'saved' } }))
+    await mount(model({ originalOpen: true, page: { status: 'saved' } }))
     expect(host.querySelector('[data-local-save]')?.getAttribute('data-local-save')).toBe('saved')
   })
 
@@ -118,6 +120,22 @@ describe('compact note chrome', () => {
   it('shows the view mode it is actually in', async () => {
     await mount(model({ viewMode: 'quadrants' }))
     expect(byLabel(copy.toolbar.viewQuadrants)?.getAttribute('aria-pressed')).toBe('true')
-    expect(byLabel(copy.toolbar.viewList)?.getAttribute('aria-pressed')).toBe('false')
+    expect(byLabel(copy.toolbar.listLabel)?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('keeps the date and local status in notes, without to-do views', async () => {
+    await mount(model({ originalOpen: true, onPreviousDay: () => undefined }))
+    expect(byLabel(copy.toolbar.notes)?.getAttribute('aria-pressed')).toBe('true')
+    expect(byLabel(copy.toolbar.previousDay)).toBeDefined()
+    expect(byLabel(copy.toolbar.listLabel)).toBeUndefined()
+    expect(host.querySelector('[data-local-save="saved"]')).not.toBeNull()
+  })
+
+  it('keeps only the title bar when note task detail is open', async () => {
+    await mount(model({ originalOpen: true, detailOpen: true, onPreviousDay: () => undefined }))
+    expect(byLabel(copy.toolbar.notes)?.getAttribute('aria-pressed')).toBe('true')
+    expect(byLabel(copy.toolbar.previousDay)).toBeUndefined()
+    expect(byLabel(copy.toolbar.listLabel)).toBeUndefined()
+    expect(host.querySelector('[data-local-save]')).toBeNull()
   })
 })

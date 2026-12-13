@@ -251,13 +251,25 @@ export function timelineSafeItem(item: TurnItem, maxBytes: number): TurnItem {
   const deduped = dedupeTimelineToolPayload(item)
   if (serializedBytes(deduped) <= maxBytes) return deduped
   const preview = timelinePreviewItem(deduped, maxBytes)
-  return serializedBytes(preview) <= maxBytes
-    ? preview
-    : minimalTimelineItem(deduped)
+  if (serializedBytes(preview) <= maxBytes) return preview
+  const minimal = minimalTimelineItem(deduped)
+  // A large command can overflow even the preview. Keep the small native fork identity, not its payload.
+  const evidence = item.kind === 'tool_call' && item.meta?.toolPresentation
+  if (minimal.kind === 'tool_call' && isPlainObject(evidence) && evidence.version === 1 && evidence.source === 'native' &&
+      typeof evidence.parallelBatchId === 'string' && evidence.parallelBatchId.trim()) {
+    const { version, source, state, kind, canCancel, parallelBatchId } = evidence
+    const pinned = { ...minimal, meta: { toolPresentation: { version, source, state, kind, canCancel, parallelBatchId, truncated: true } } }
+    if (serializedBytes(pinned) <= maxBytes) return pinned
+  }
+  if (minimal.kind === 'user_message' && item.kind === 'user_message' && item.turnChangedPaths) {
+    const pinned = { ...minimal, turnChangedPaths: item.turnChangedPaths }
+    if (serializedBytes(pinned) <= maxBytes) return pinned
+  }
+  return minimal
 }
 
 const COMPACT_PRESENTATION_KEYS = [
-  'version', 'source', 'kind', 'state', 'canCancel', 'title', 'name', 'server',
+  'version', 'source', 'kind', 'state', 'canCancel', 'parallelBatchId', 'title', 'name', 'server',
   'locations', 'filePath', 'diffDigest', 'line', 'command', 'cwd', 'query', 'url', 'statusCode',
   'offset', 'limit', 'startedAt', 'finishedAt', 'durationMs', 'error'
 ] as const

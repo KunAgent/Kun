@@ -1,4 +1,5 @@
 import type {
+  KunBrowserUseSettingsV1,
   ModelProviderProfileV1
 } from '@shared/app-settings'
 import {
@@ -310,6 +311,14 @@ export function AgentsSettingsSection({
   const provider = form.provider ?? defaultModelProviderSettings()
   const modelProviders = provider.providers as ModelProviderProfileV1[]
   const browserUse = kun.browserUse ?? defaultKunBrowserUseSettings()
+  const updateBrowserUse = (patch: Partial<KunBrowserUseSettingsV1>): void => {
+    updateKun({
+      browserUse: {
+        ...browserUse,
+        ...patch
+      }
+    })
+  }
   const instructions = kun.instructions ?? {
     enabled: true
   }
@@ -384,7 +393,7 @@ export function AgentsSettingsSection({
     tokenEconomySavings, storage, contextCompaction, fastContext, modelContext, runtimeTuning, toolOutputLimits,
     updateMcpSearch, updateTokenEconomy, updateHistoryHygiene, updateStorage, updateContextCompaction, updateFastContext,
     updateRuntimeTuning, updateToolOutputLimits, updateToolStorm, updateToolArgumentRepair, provider,
-    modelProviders, instructions, updateInstructions, quality, updateQuality, activeProvider,
+    modelProviders, browserUse, updateBrowserUse, instructions, updateInstructions, quality, updateQuality, activeProvider,
     activeProviderModels, promptOptimization, promptOptimizationModels, promptOptimizationDefaultModel,
     updatePromptOptimization, selectKunProvider, toolPermissionMode, approvalReview
   }

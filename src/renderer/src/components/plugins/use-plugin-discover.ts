@@ -8,7 +8,7 @@ import type { MarketCatalogsState } from '../use-market-catalogs'
 import type { DiscoverCardModel, DiscoverEmpty } from './PluginDiscover'
 import type { RailOption, RailSync } from './PluginsRail'
 import { readMcpServer, missingEnvForServer } from './mcp-server-form'
-import { buildDiscoverCard, filterDiscoverItems, requiredKeysOf, type DiscoverState } from './plugin-discover'
+import { buildDiscoverCard, filterDiscoverItems, requiredHeadersOf, requiredKeysOf, type DiscoverState } from './plugin-discover'
 import { compareVersions, type InstalledMcpRow } from './plugin-installed'
 import { categoryLabels, categoryOptions, type CategoryOption } from './plugin-taxonomy'
 
@@ -55,7 +55,8 @@ export function usePluginDiscover(input: {
       const ids = item.serverIds?.length ? item.serverIds : [item.id]
       const installed = mcpConfigHasServers(configText, ids) || ids.every((id) => mcpRowIds.has(id))
       if (!installed) return 'new'
-      return missingEnvForServer(readMcpServer(configText, item.id), requiredKeysOf(item), item.market?.requiredHeaderNames).length > 0 ? 'needs-config' : 'added'
+      const server = readMcpServer(configText, item.id)
+      return missingEnvForServer(server, requiredKeysOf(item), requiredHeadersOf(item, server)).length > 0 ? 'needs-config' : 'added'
     }
     const release = item.market?.release
     const skill = release

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { bodyZoom } from '../../lib/body-zoom'
 import { useChatStore } from '../../store/chat-store'
@@ -19,12 +19,10 @@ export function kunAccountAvailable(): boolean {
 
 /**
  * The sidebar's Kun account menu also follows the browser sign-in live.
- * `compact` is the one-line form for theme packs with their own sidebar scene. In the footer dock the
- * card carries Settings (`accessory`) and the menu lists it too (`onOpenSettings`).
+ * `compact` is the one-line form for theme packs with their own sidebar scene.
  */
-export function KunAccountControl({ variant = 'card', accessory, onOpenSettings }: {
+export function KunAccountControl({ variant = 'card', onOpenSettings }: {
   variant?: 'card' | 'compact' | 'mini'
-  accessory?: ReactNode
   onOpenSettings?: () => void
 }): ReactElement | null {
   const { state, busy, welcome, notice, dismissWelcome, run, api } = useKunAccount()
@@ -45,7 +43,8 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
   const panelId = useId()
   const titleId = useId()
   const view = kunAccountView(state, welcome, failure)
-  const visible = open && view !== 'none'
+  const hidden = variant === 'mini' && !state.user
+  const visible = !hidden && open && view !== 'none'
 
   const close = useCallback((refocus = true) => {
     setOpen(false)
@@ -72,7 +71,8 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
 
   useEffect(() => {
     if (!visible) { setHovered(false); setFocused(false) }
-  }, [visible])
+    if (hidden && open) close(false)
+  }, [visible, hidden, open, close])
 
   useLayoutEffect(() => {
     if (!visible) return
@@ -86,8 +86,14 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
       setPlacement({ ...next, transformOrigin: `${origin}px bottom` })
     }
     place()
+    // The dock can still be folding when the avatar opens the menu.
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+    if (card.current) observer?.observe(card.current)
     window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', place)
+    }
   }, [visible, view])
 
   useEffect(() => {
@@ -117,9 +123,7 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [visible, close])
 
-  if (!api || window.kunGui?.isRemoteWeb) return null
-  // The Focus mode face is only for a signed-in account; signed out, Focus mode stays quiet.
-  if (variant === 'mini' && !state.user) return null
+  if (!api || window.kunGui?.isRemoteWeb || hidden) return null
 
   const act = (action: KunAccountAction) => {
     if (action === 'reopenLogin') setReopened(true)
@@ -169,7 +173,6 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
         triggerRef={trigger}
         onToggle={toggle}
         onLogin={login}
-        accessory={accessory}
       />
       {visible ? createPortal(
         <div

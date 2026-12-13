@@ -21,6 +21,14 @@ const snapshot: AdeProjectDefaultsSnapshot = {
 }
 
 describe('Code project route projection', () => {
+  it('keeps Ultra on a draft when Kun project defaults refresh and clears it on an external route', () => {
+    const state = { ...useChatStore.getState(), workspaceRoot: '/repo', activeThreadId: null,
+      composerRouteExplicitWorkspaceRoot: '', composerReasoningEffort: 'kun-ultra' as const }
+    const kun = { ...snapshot, value: { route: { harnessId: 'kun', model: 'model' } } }
+    expect(codeProjectDefaultsPatch(state, kun, '/repo').composerReasoningEffort).toBe('kun-ultra')
+    expect(codeProjectDefaultsPatch(state, snapshot, '/repo').composerReasoningEffort).not.toBe('kun-ultra')
+  })
+
   it('shows the inherited Agent/model and freezes that project revision on first create', async () => {
     const state = {
       ...useChatStore.getState(), workspaceRoot: '/repo', activeThreadId: null,

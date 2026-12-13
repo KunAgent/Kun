@@ -70,6 +70,7 @@ import { createRuntimeGmailComposition } from './runtime-gmail-composition.js'
 import { GoogleWorkspaceModelClient } from '../gmail/model-data-policy.js'
 import { bindGmailThreadDataProtection } from '../gmail/thread-data-state.js'
 import { createRuntimeGmailModelPolicy } from './runtime-gmail-model-composition.js'
+import { XGrokService } from '../x-search/x-grok-service.js'
 import { loadNativeAgentQuotaProfiles } from '../services/antigravity-native-quota-profile.js'
 
 export async function createRuntimeModelComposition(
@@ -109,6 +110,9 @@ export async function createRuntimeModelComposition(
   const githubApp = await createRuntimeGitHubApp({ dataDir: core.activeOptions.dataDir,
     encryptor: extensionCredentialKeyProvider.encryptor, networkProxy: gmailNetworkProxy })
   if (githubApp) startup.registerCleanup?.(() => githubApp.service.dispose())
+  const xGrok = new XGrokService(core.activeOptions.dataDir, extensionCredentialKeyProvider.encryptor)
+  await xGrok.initialize()
+  startup.registerCleanup?.(() => xGrok.dispose())
   bindGmailThreadDataProtection(core.rawThreadStore, gmail)
   bindGmailThreadDataProtection(core.threadStore, gmail)
   const extensionCredentials = new ExtensionCredentialStore({
@@ -468,8 +472,11 @@ export async function createRuntimeModelComposition(
     nowIso
   }
   const providerQuotaService = new ProviderQuotaService({
-    loadSource: async (harnessAccountId) => {
-      const named = Boolean(harnessAccountId && harnessAccountId !== 'default')
+    legacyClaudeAccountId: () => process.env.KUN_RUNTIME_PROVIDER_KIND === 'agent-sdk'
+      ? core.activeOptions.legacyHarnessAccountId
+      : undefined,
+    loadSource: async (harnessAccountId, legacyClaudeDefault) => {
+      const named = legacyClaudeDefault || Boolean(harnessAccountId && harnessAccountId !== 'default')
       const registry = named ? modelConnections.harnessAccounts : modelConnections
       const [snapshot, materialized] = await Promise.all([
         registry.snapshot(),
@@ -679,6 +686,7 @@ export async function createRuntimeModelComposition(
     modelClient,
     gmail,
     githubApp,
+    xGrok,
     figma,
     gmailLocalModel: undefined as import('../gmail/local-ollama-service.js').ManagedLocalGmailOllama | undefined,
     gmailDataPolicy,

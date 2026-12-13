@@ -20,6 +20,7 @@ import {
 } from '../contracts/policy.js'
 import {
   AttachmentsCapabilityConfig,
+  BrowserUseCapabilityConfig,
   ComputerUseCapabilityConfig,
   DEFAULT_KUN_CAPABILITIES_CONFIG,
   ImageGenCapabilityConfig,
@@ -605,7 +606,8 @@ export const FORWARD_COMPATIBLE_CAPABILITY_SECTIONS = [
   ['speechGen', SpeechGenCapabilityConfig],
   ['musicGen', MusicGenCapabilityConfig],
   ['videoGen', VideoGenCapabilityConfig],
-  ['computerUse', ComputerUseCapabilityConfig]
+  ['computerUse', ComputerUseCapabilityConfig],
+  ['browserUse', BrowserUseCapabilityConfig]
 ] as const
 
 /**

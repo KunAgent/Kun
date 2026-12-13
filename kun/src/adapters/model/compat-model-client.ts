@@ -60,9 +60,8 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
   }
 
   private async *streamObserved(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
-    // External gateway content never enters native prompt/trajectory diagnostics,
-    // even when a global or per-thread debug policy requests full capture.
-    if (request.gatewayRouting || request.paperReadOnly || request.googleWorkspaceData) {
+    // Private utility and restricted request content never enters prompt diagnostics.
+    if (request.privateModelUtility || request.gatewayRouting || request.paperReadOnly || request.googleWorkspaceData) {
       try {
         for await (const chunk of this.streamInner(request, null)) {
           const safe = gatewaySafeModelChunk(this.attributeUsage(chunk, request))
@@ -551,7 +550,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         this.logHttpFailure({
           url,
           status: response.status,
-          body: request.gatewayRouting ? '[gateway error body omitted]' : retryText,
+          body: request.gatewayRouting || request.privateModelUtility ? '[upstream error body omitted]' : retryText,
           endpointFormat,
           configuredEndpointFormat,
           model: requestModel
@@ -568,7 +567,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       this.logHttpFailure({
         url,
         status: response.status,
-        body: request.gatewayRouting ? '[gateway error body omitted]' : text,
+        body: request.gatewayRouting || request.privateModelUtility ? '[upstream error body omitted]' : text,
         endpointFormat,
         configuredEndpointFormat,
         model: requestModel

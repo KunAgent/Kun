@@ -240,6 +240,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
   readonly aggregateUsage?: SessionStore['aggregateUsage']
   readonly loadLatestContextSnapshot?: SessionStore['loadLatestContextSnapshot']
   readonly loadLatestHarnessSessionState?: SessionStore['loadLatestHarnessSessionState']
+  readonly loadUsageCheckpoints?: SessionStore['loadUsageCheckpoints']
   readonly loadLatestUsageSnapshots?: (options?: { threadIds?: string[] }) => Promise<SessionLatestUsageSnapshot[]>
   readonly compactItems?: SessionStore['compactItems']
   readonly scheduleItemHistoryCompaction?: SessionStore['scheduleItemHistoryCompaction']
@@ -286,6 +287,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
     if (raw.loadLatestHarnessSessionState) {
       this.loadLatestHarnessSessionState = (threadId, maxSeq) => raw.loadLatestHarnessSessionState!(threadId, maxSeq)
     }
+    this.loadUsageCheckpoints = raw.loadUsageCheckpoints?.bind(raw)
     if (raw.loadLatestUsageSnapshots) {
       this.loadLatestUsageSnapshots = (options) => raw.loadLatestUsageSnapshots!(options)
     }

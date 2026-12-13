@@ -10,6 +10,7 @@ export function responsesReasoningForEffort(
   options: {
     maxEffort?: 'high' | 'xhigh'
     includeSummary?: boolean
+    isCodex?: boolean
   } = {}
 ): Record<string, unknown> | null {
   if (reasoning && reasoning.requestProtocol !== 'openai-responses') return null
@@ -22,7 +23,13 @@ export function responsesReasoningForEffort(
     effort: wireEffort,
     ...(options.includeSummary ? { summary: 'auto' } : {})
   })
+  if (normalized === 'persistent') {
+    // Codex ModelInfo::resolve_reasoning_effort maps this local mode to disabled.
+    return options.isCodex && effort === 'persistent' && reasoning?.nativeEfforts?.includes('persistent')
+      ? { effort: 'disabled' } : null
+  }
   const mapped = reasoning?.effortMapping?.[normalized]
+  if (mapped === 'persistent') return null
   if (mapped && (!reasoning?.nativeEfforts || reasoning.nativeEfforts.includes(mapped))) return payload(mapped)
   switch (normalized) {
     case 'low':
@@ -34,7 +41,7 @@ export function responsesReasoningForEffort(
     case 'xhigh':
       return payload(reasoning?.supportedEfforts.includes('xhigh') ? 'xhigh' : (options.maxEffort ?? 'high'))
     case 'max':
-      return payload(options.maxEffort ?? 'high')
+      return payload(reasoning?.nativeEfforts?.includes('max') ? 'max' : options.maxEffort ?? 'high')
     default:
       return null
   }
@@ -54,7 +61,7 @@ export function applyReasoningEffort(
   const normalized = options.reasoning
     ? resolveReasoningEffort(effort, options.reasoning)
     : normalizeReasoningEffortValue(effort)
-  if (!normalized) return
+  if (!normalized || normalized === 'persistent' || options.reasoning?.effortMapping?.[normalized] === 'persistent') return
   const includeThinking = options.includeThinking !== false
   // thinking field in DeepSeek format is only supported on the official DeepSeek API.
   // Third-party OpenAI-compat proxies (SiliconFlow, OpenRouter, llama.cpp, etc.) may
@@ -164,6 +171,7 @@ function applyOpenAiChatReasoningEffort(
     case 'low':
     case 'medium':
     case 'high':
+    case 'xhigh':
     case 'max':
       body.reasoning_effort = effort
       return
@@ -259,6 +267,7 @@ function anthropicOutputEffortForReasoningEffort(
       return effort
     case 'auto':
     case 'off':
+    case 'persistent':
       return null
   }
 }
@@ -267,6 +276,11 @@ export function resolveReasoningEffort(
   effort: string | undefined,
   reasoning: ModelReasoningCapability
 ): NormalizedReasoningEffort | undefined {
+  // Never substitute a default for an unsupported Persistent selection.
+  if (effort === 'persistent') {
+    return reasoning.requestProtocol === 'openai-responses' && reasoning.supportedEfforts.includes(effort)
+      ? effort : undefined
+  }
   const normalized = normalizeReasoningEffortValue(effort)
   if (!normalized || !reasoning.supportedEfforts.length) return undefined
   if (reasoning.supportedEfforts.includes(normalized)) return normalized

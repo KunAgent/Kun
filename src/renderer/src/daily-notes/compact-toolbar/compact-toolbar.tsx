@@ -2,7 +2,8 @@ import './compact-toolbar.css'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle, BookOpen, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight,
-  Cloud, CloudOff, FileText, LayoutGrid, List, Maximize2, Minimize2, PanelLeft, Pin, PinOff, RefreshCw
+  Cloud, CloudCheck, CloudOff, Ellipsis, LayoutGrid, List, Maximize2, Minimize2,
+  PanelLeft, Pin, PinOff, RefreshCw, SquareCheckBig
 } from 'lucide-react'
 import {
   buildCloudView, localSaveLabel,
@@ -20,7 +21,8 @@ export type CompactToolbarProps = {
   selectedDay: string
   today: string
   viewMode: CompactToolbarViewMode
-  listLayout?: boolean
+  originalOpen?: boolean
+  detailOpen?: boolean
   pinned?: boolean
   canPin?: boolean
   busy?: boolean
@@ -45,7 +47,7 @@ export type CompactToolbarProps = {
 }
 
 function SyncTriggerIcon({ view }: { view: CompactCloudView }) {
-  if (view.phase === 'synced') return <Check size={15} aria-hidden />
+  if (view.phase === 'synced') return <CloudCheck size={16} aria-hidden />
   if (view.phase === 'off' || view.phase === 'signed-out') return <CloudOff size={15} aria-hidden />
   if (view.phase === 'reading' || view.phase === 'enabling' || view.phase === 'syncing') {
     return <RefreshCw size={15} className="ct-spin" aria-hidden />
@@ -55,136 +57,152 @@ function SyncTriggerIcon({ view }: { view: CompactCloudView }) {
 }
 
 export function CompactToolbar({
-  locale = 'zh-CN', surface = 'window', dateLabel, selectedDay, today, viewMode, listLayout = false,
-  pinned = false, canPin = true, busy = false, localSave = 'idle', cloud, cloudCapabilities,
+  locale = 'zh-CN', surface = 'window', dateLabel, selectedDay, today, viewMode, originalOpen = false,
+  detailOpen = false, pinned = false, canPin = true, busy = false, localSave = 'idle', cloud, cloudCapabilities,
   datePicker, onPreviousDay, onNextDay, onToday, onChooseDate, onSelectView, onTogglePin,
   onDockToWorkbench, onOpenDesktop, onCollapseQuickNote, onOpenOriginalNote, onCloudAction, dockedControls
 }: CompactToolbarProps) {
-  const copy = compactToolbarCopy(locale)
-  const pinLabel = pinned ? copy.toolbar.unpin : copy.toolbar.pin
-  const list = listLayout && surface === 'window' && viewMode === 'page'
-  const modes = [
-    { mode: 'page', label: list ? copy.toolbar.listLabel : copy.toolbar.viewList, icon: list ? List : FileText },
-    { mode: 'quadrants', label: copy.toolbar.viewQuadrants, icon: LayoutGrid },
-    { mode: 'calendar', label: copy.toolbar.viewCalendar, icon: Calendar }
-  ] as const
-  const viewSwitcher = (
-    <div className="ct-modes" role="group" aria-label={copy.toolbar.viewGroup}>
-      {modes.map(({ mode, label, icon: Icon }) => (
-        <button key={mode} type="button" aria-label={label} title={label}
-          aria-pressed={viewMode === mode} disabled={busy || !onSelectView} onClick={() => onSelectView?.(mode)}>
-          <Icon size={14} aria-hidden />
-          {list && <span className="ct-mode-label">{label}</span>}
-        </button>
-      ))}
-    </div>
-  )
+  const { toolbar: copy } = compactToolbarCopy(locale)
+  const pinLabel = pinned ? copy.unpin : copy.pin
+  const isToday = selectedDay === today
+  const showDate = !detailOpen && (originalOpen || viewMode !== 'calendar')
   const localMessage = localSaveLabel(localSave, locale)
-  const localStatus = <span className="ct-local" data-local-save={localSave} aria-live="polite">
-    {list && (localSave === 'saved' || localSave === 'idle') ? null : localMessage}
-  </span>
-  const previous = onPreviousDay && (
-    <button type="button" className="ct-icon" title={copy.toolbar.previousDay}
-      aria-label={copy.toolbar.previousDay} disabled={busy} onClick={onPreviousDay}>
-      <ChevronLeft size={16} aria-hidden />
-    </button>
-  )
-  const next = onNextDay && (
-    <button type="button" className="ct-icon" title={copy.toolbar.nextDay}
-      aria-label={copy.toolbar.nextDay} disabled={busy} onClick={onNextDay}>
-      <ChevronRight size={16} aria-hidden />
-    </button>
-  )
-  const todayControl = selectedDay === today ? (
-    <span className="ct-today" aria-current="date">{copy.toolbar.today}</span>
-  ) : onToday ? (
-    <button type="button" className="ct-today" aria-label={copy.toolbar.backToToday}
-      disabled={busy} onClick={onToday}>{copy.toolbar.today}</button>
-  ) : null
-  const expand = surface === 'window' && onOpenDesktop && (
-    <button type="button" className="ct-text ct-expand" aria-label={copy.toolbar.openDesktop}
-      title={copy.toolbar.openDesktop} onClick={onOpenDesktop}>
-      <Maximize2 size={list ? 14 : 13} aria-hidden />
-      <span className="ct-text-label">{copy.toolbar.openDesktop}</span>
-      {list && <span className="ct-expand-short">{copy.toolbar.expandShort}</span>}
-    </button>
+  const showLocal = localSave !== 'idle' && (originalOpen || localSave !== 'saved')
+  const modes = [
+    { mode: 'page', label: copy.listLabel, icon: List },
+    { mode: 'quadrants', label: copy.viewQuadrants, icon: LayoutGrid },
+    { mode: 'calendar', label: copy.viewCalendar, icon: Calendar }
+  ] as const
+  const more = surface === 'window' && onDockToWorkbench && (
+    <CompactMore label={copy.more} dockLabel={copy.dock} disabled={busy} onDock={onDockToWorkbench} />
   )
 
   return (
-    <section className={'compact-notes-toolbar' + (surface === 'docked' ? ' is-docked' : '') + (list ? ' is-list-layout' : '')}
-      data-surface={surface} data-phase={buildCloudView(cloud, cloudCapabilities, locale).phase} aria-label={copy.toolbar.toolbarLabel}>
+    <section className={'compact-notes-toolbar ct-compact' + (surface === 'docked' ? ' is-docked' : '')}
+      data-surface={surface} data-phase={buildCloudView(cloud, cloudCapabilities, locale).phase} aria-label={copy.toolbarLabel}>
       <header className="ct-chrome">
-        {list && <span className="ct-caption">{copy.toolbar.listCaption}</span>}
+        <div className="ct-sections" role="group" aria-label={copy.sectionGroup}>
+          <button type="button" aria-label={copy.tasks} title={copy.tasks} aria-pressed={!originalOpen}
+            disabled={busy || !onSelectView} onClick={() => onSelectView?.('page')}>
+            <SquareCheckBig size={15} aria-hidden /> <span>{copy.tasks}</span>
+          </button>
+          <button type="button" data-note-original aria-label={copy.notes} title={copy.notes} aria-pressed={originalOpen}
+            disabled={busy || (!originalOpen && !onOpenOriginalNote)} onClick={originalOpen ? undefined : onOpenOriginalNote}>
+            <BookOpen size={15} aria-hidden /> <span>{copy.notes}</span>
+          </button>
+        </div>
         <div className="ct-actions">
-          {surface === 'docked' && onOpenDesktop && (
-            <button type="button" className="ct-icon" title={copy.toolbar.openDesktop}
-              aria-label={copy.toolbar.openDesktop} onClick={onOpenDesktop}>
-              <Maximize2 size={15} aria-hidden />
-            </button>
-          )}
-          {surface === 'docked' && onCollapseQuickNote && (
-            <button type="button" className="ct-icon" title={copy.toolbar.collapse}
-              aria-label={copy.toolbar.collapse} onClick={onCollapseQuickNote}>
-              <Minimize2 size={15} aria-hidden />
-            </button>
-          )}
-          {surface === 'window' && onDockToWorkbench && (
-            <button type="button" className="ct-icon" title={copy.toolbar.dock}
-              aria-label={copy.toolbar.dock} disabled={busy} onClick={onDockToWorkbench}>
-              <PanelLeft size={15} aria-hidden />
-            </button>
-          )}
+          <SyncStatusMenu {...{ locale, cloud, cloudCapabilities }} onAction={onCloudAction} />
           {surface === 'window' && canPin && onTogglePin && (
             <button type="button" className="ct-icon ct-pin" aria-pressed={pinned}
               title={pinLabel} aria-label={pinLabel} onClick={onTogglePin}>
-              {pinned ? <Pin size={15} aria-hidden /> : <PinOff size={15} aria-hidden />}
+              {pinned ? <Pin size={17} aria-hidden /> : <PinOff size={17} aria-hidden />}
+            </button>
+          )}
+          {onOpenDesktop && (
+            <button type="button" className="ct-icon" title={copy.openDesktop}
+              aria-label={copy.openDesktop} onClick={onOpenDesktop}>
+              <Maximize2 size={17} aria-hidden />
+            </button>
+          )}
+          {surface === 'docked' && onCollapseQuickNote && (
+            <button type="button" className="ct-icon" title={copy.collapse}
+              aria-label={copy.collapse} onClick={onCollapseQuickNote}>
+              <Minimize2 size={16} aria-hidden />
             </button>
           )}
           {surface === 'docked' && dockedControls}
-          <SyncStatusMenu {...{ locale, cloud, cloudCapabilities }} onAction={onCloudAction} />
+          {!showDate && more}
         </div>
       </header>
 
-      <div className="ct-date-row">
+      {showDate && <div className="ct-date-row" data-today={isToday}>
+        {isToday && <span className="ct-today-heading" aria-current="date">{copy.today}</span>}
         <div className="ct-date-slot">
           {datePicker ?? (onChooseDate ? (
             <button type="button" className="ct-date" aria-haspopup="dialog"
-              aria-label={`${copy.toolbar.chooseDate}：${dateLabel}`} title={dateLabel}
-              disabled={busy} onClick={onChooseDate}>
+              aria-label={`${copy.chooseDate}：${dateLabel}`} title={dateLabel} disabled={busy} onClick={onChooseDate}>
               <span>{dateLabel}</span>
               <ChevronDown size={14} aria-hidden />
             </button>
-          ) : (
-            <span className="ct-date-static" title={dateLabel}>{dateLabel}</span>
+          ) : <span className="ct-date-static" title={dateLabel}>{dateLabel}</span>)}
+        </div>
+        <div className="ct-day-nav" role="group" aria-label={copy.dateNavigation}>
+          {onPreviousDay && <button type="button" className="ct-icon" title={copy.previousDay}
+            aria-label={copy.previousDay} disabled={busy} onClick={onPreviousDay}>
+            <ChevronLeft size={16} aria-hidden />
+          </button>}
+          {!isToday && onToday && <button type="button" className="ct-today" aria-label={copy.backToToday}
+            disabled={busy} onClick={onToday}>{copy.today}</button>}
+          {onNextDay && <button type="button" className="ct-icon" title={copy.nextDay}
+            aria-label={copy.nextDay} disabled={busy} onClick={onNextDay}>
+            <ChevronRight size={16} aria-hidden />
+          </button>}
+        </div>
+        {more}
+      </div>}
+
+      {!detailOpen && !originalOpen && (
+        <div className="ct-modes" role="group" aria-label={copy.viewGroup}>
+          {modes.map(({ mode, label, icon: Icon }) => (
+            <button key={mode} type="button" aria-label={label} title={label}
+              aria-pressed={viewMode === mode} disabled={busy || !onSelectView} onClick={() => onSelectView?.(mode)}>
+              <Icon size={16} aria-hidden /> <span>{label}</span>
+            </button>
           ))}
         </div>
-        {list ? (
-          <div className="ct-day-nav" role="group" aria-label={copy.toolbar.dateNavigation}>
-            {previous}{todayControl}{next}
-          </div>
-        ) : <>{todayControl}{previous}{next}{viewSwitcher}</>}
-      </div>
-
-      {list ? (
-        <footer className="ct-footer">
-          {viewSwitcher}{expand}{localStatus}
-        </footer>
-      ) : (
-        <footer className="ct-footer">
-          {localStatus}
-          <span className="ct-footer-actions">
-            {onOpenOriginalNote && (
-              <button type="button" className="ct-text" aria-label={copy.toolbar.originalAria}
-                title={copy.toolbar.originalAria} onClick={onOpenOriginalNote}>
-                <BookOpen size={13} aria-hidden />
-                <span className="ct-text-label">{copy.toolbar.original}</span>
-              </button>
-            )}
-            {expand}
-          </span>
-        </footer>
+      )}
+      {!detailOpen && showLocal && (
+        <div className="ct-local-row">
+          {localSave === 'saved' && <Check size={14} aria-hidden />}
+          <span className="ct-local" data-local-save={localSave} aria-live="polite">{localMessage}</span>
+        </div>
       )}
     </section>
+  )
+}
+
+function CompactMore({ label, dockLabel, disabled, onDock }: {
+  label: string; dockLabel: string; disabled: boolean; onDock: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const action = useRef<HTMLButtonElement>(null)
+  const wrap = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (disabled) { setOpen(false); return }
+    if (!open) return
+    action.current?.focus()
+    const outside = (event: MouseEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', outside)
+    return () => document.removeEventListener('mousedown', outside)
+  }, [open, disabled])
+
+  return (
+    <div className="ct-more" ref={wrap} onBlur={event => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }} onKeyDown={event => {
+      if (!open || event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus()
+    }}>
+      <button type="button" ref={trigger} className="ct-icon" title={label} aria-label={label}
+        aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>
+        <Ellipsis size={17} aria-hidden />
+      </button>
+      {open && !disabled && <div id={id} className="ct-popover ct-more-popover">
+        <button type="button" className="ct-action is-quiet" ref={action} aria-label={dockLabel} onClick={() => {
+          setOpen(false)
+          trigger.current?.focus()
+          onDock()
+        }}><PanelLeft size={16} aria-hidden /> {dockLabel}</button>
+      </div>}
+    </div>
   )
 }
 

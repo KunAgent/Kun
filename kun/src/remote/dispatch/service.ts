@@ -1,6 +1,7 @@
 import { AgentDispatchPreparationError } from '../../delegation/agent-dispatch-preparation.js'
 import { canonical } from '@kun/remote-protocol'
 import type { DispatchIntent, DispatchParams, DispatchRoute } from '@kun/remote-protocol'
+import { ModelReasoningEffort } from '../../contracts/capabilities-core.js'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import type { AgentDispatchIntent } from '../../contracts/agent-dispatch-intents.js'
 import { AgentDispatchConflictError } from '../../delegation/agent-dispatch-service.js'
@@ -11,6 +12,13 @@ import { receiptKey, type Receipt } from '../requests/receipts.js'
 import { RemoteNoEffect } from '../requests/rejections.js'
 
 type Action = DispatchParams['dispatch.act']
+type Assignment = NonNullable<AgentDispatchIntent['recommendation']['assignments']>[number]
+// The remote protocol cannot edit native orchestration modes. As for legacy cards, omit
+// the optional batch editor when it could not round-trip every assignment.
+function remoteAssignments(assignments: Assignment[] | undefined) {
+  return assignments?.every((a): a is Assignment & DispatchRoute =>
+    a.reasoningEffort === undefined || ModelReasoningEffort.safeParse(a.reasoningEffort).success) ? assignments : undefined
+}
 const pending = new Set(['pending_confirmation', 'countdown', 'paused'])
 const terminal = new Set(['completed', 'failed', 'cancelled'])
 const route = ({ agentId, profileId, model, providerId, credentialMode, reasoningEffort }: DispatchRoute) =>
@@ -22,7 +30,7 @@ export function dispatchView(intent: AgentDispatchIntent): DispatchIntent {
   return { intentId, kind, state, revision, deadline, updatedAt,
     source: { threadId: source.threadId, turnId: source.turnId, toolCallId: source.toolCallId },
     recommendation: { title: r.title, agentId: r.agentId, agentName: r.agentName, model: r.model,
-      permissionMode: r.permissionMode, assignments: r.assignments },
+      permissionMode: r.permissionMode, assignments: remoteAssignments(r.assignments) },
     ...(intent.target ? { target: { threadId: intent.target.threadId, workerIds: intent.target.workerIds } } : {}),
     ...(intent.error ? { error: intent.error.slice(0, 2000) } : {}),
     ...(intent.resultSummary ? { resultSummary: intent.resultSummary.slice(0, 2000) } : {}) }
@@ -74,7 +82,7 @@ export class RemoteDispatch {
         p.action === 'update' && intent.state !== 'paused') throw new RemoteNoEffect('REVISION_CONFLICT')
     if (p.action === 'update') {
       // Legacy cards without assignments remain readable; their batch size is not public.
-      const current = intent.recommendation.assignments
+      const current = remoteAssignments(intent.recommendation.assignments)
       if (!current || current.length !== p.assignments?.length) throw new RemoteNoEffect('INVALID_REQUEST')
       const { agents } = await this.catalog(p.threadId)
       for (const [index, next] of p.assignments.entries()) {

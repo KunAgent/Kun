@@ -1,9 +1,10 @@
-import { useCallback, useEffect, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, Loader2, RefreshCw, Square, Unplug } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
 import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { composerPredictionMessages } from '../chat/composer-prediction'
 import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import type { WorkerRowData } from './worker-row-data'
 import {
@@ -14,7 +15,6 @@ import {
   workerTimeLabel
 } from './worker-presentation'
 import { WorkerAvatar, WorkerStatusIcon } from './WorkerParts'
-import { useWorkerSeats } from './use-worker-seats'
 import { WorkerMoreMenu } from './WorkerMoreMenu'
 import { WorkerTranscript } from './WorkerTranscript'
 import { WorkerComposer } from './WorkerComposer'
@@ -44,7 +44,6 @@ export function WorkerSessionPanel({
   const managerThreadId = useChatStore((s) => s.activeThreadId)
   const { rows, loaded, loadFailed, reload } = useTeamWorkers(managerThreadId, active)
   const row = rows.find((entry) => entry.workerId === workerId)
-  const seat = useWorkerSeats(rows, active).get(workerId) ?? 0
 
   useEffect(() => {
     if (row) rememberWorkerLabel(workerId, row.label)
@@ -61,17 +60,15 @@ export function WorkerSessionPanel({
       </div>
     )
   }
-  return <WorkerSession key={`${managerThreadId}:${workerId}`} row={row} seat={seat} reload={reload} className={className} />
+  return <WorkerSession key={`${managerThreadId}:${workerId}`} row={row} reload={reload} className={className} />
 }
 
 function WorkerSession({
   row,
-  seat,
   reload,
   className
 }: {
   row: WorkerRowData
-  seat: number
   reload: () => Promise<void>
   className?: string
 }): ReactElement {
@@ -87,8 +84,11 @@ function WorkerSession({
     [workerId]
   )
   const { busy, error: actionError, dismissError, stop, detach, answer } = useWorkerActions(reload)
-  const { detail, loading, error, loadingOlder, loadOlder, refresh } =
+  const { detail, predictionTurnId, loading, error, loadingOlder, loadOlder, refresh, refreshLive } =
     useWorkerTranscript(threadId, row.activityRow?.updatedAt)
+  const predictionCompletion = useMemo(() => predictionTurnId && detail ? {
+    id: predictionTurnId, messages: composerPredictionMessages(detail.blocks, predictionTurnId)
+  } : null, [detail, predictionTurnId])
   const status = workerStatus(row)
   const engine = workerEngineName(row)
   const live = workerIsLive(row)
@@ -100,7 +100,7 @@ function WorkerSession({
   return (
     <section className={`ds-no-drag flex h-full min-h-0 flex-col ${className ?? ''}`} data-worker-inspector={workerId}>
       <div className="flex shrink-0 items-center gap-3 border-b border-ds-border-muted py-3 pl-4 pr-2.5">
-        <WorkerAvatar seat={seat} size={36} />
+        <WorkerAvatar workerId={workerId} size={36} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2">
             <div className="min-w-0 flex-1 truncate text-[14.5px] font-semibold leading-5 text-ds-ink" title={row.label}>{row.label}</div>
@@ -193,11 +193,12 @@ function WorkerSession({
       {!pathUnavailable ? <WorkerComposer
         row={row}
         draft={draft}
+        predictionCompletion={predictionCompletion}
         updateDraft={updateDraft}
         answerBusy={busy?.action === 'answer'}
         onAnswer={answer}
         onRefreshTeam={reload}
-        onSent={refresh}
+        onSent={refreshLive}
       /> : null}
     </section>
   )

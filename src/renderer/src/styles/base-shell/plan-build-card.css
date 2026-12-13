@@ -1,0 +1,168 @@
+.ds-review-plan-card {
+  container: plan-card / inline-size;
+  box-shadow: 0 4px 18px rgb(36 52 85 / 5%);
+}
+
+.ds-review-plan-head {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+}
+
+.ds-review-plan-status {
+  color: var(--ds-accent-strong);
+}
+
+.ds-plan-build-actions {
+  --plan-field-height: 48px;
+  --plan-build-height: 44px;
+  --plan-build-bg: color-mix(in srgb, var(--ds-accent) 75%, #172248);
+  --plan-build-fg: #fff;
+  --plan-build-hover: rgb(0 0 0 / 12%);
+}
+
+.ds-plan-build-actions[data-plan-build-actions-variant='panel'] {
+  --plan-field-height: 36px;
+  --plan-build-height: 36px;
+}
+
+.ds-plan-build-agent { flex: 0 1 248px; }
+.ds-plan-build-environment { flex: 0 1 188px; }
+
+.ds-plan-build-actions[data-plan-build-actions-variant='panel'] .ds-plan-build-agent {
+  flex: 0 1 max-content;
+  max-width: min(248px, 100%);
+}
+
+.ds-plan-build-actions[data-plan-build-actions-variant='panel'] .ds-plan-build-environment {
+  flex: 0 1 max-content;
+  max-width: 100%;
+}
+
+.ds-plan-build-field {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--plan-field-height);
+  padding: 4px 9px;
+  border: 1px solid var(--ds-border);
+  border-radius: 9px;
+  background: var(--ds-surface-card);
+  color: var(--ds-text);
+  text-align: start;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.ds-plan-build-field-label {
+  display: block;
+  margin-block-end: 3px;
+  color: var(--ds-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ds-plan-build-field-icon {
+  display: grid;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text);
+}
+
+.ds-plan-build-actions[data-plan-build-actions-variant='panel'] .ds-plan-build-field-icon {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
+button.ds-plan-build-field:enabled:hover {
+  background: var(--ds-surface-hover);
+}
+
+.ds-plan-build-field[aria-expanded='true'] {
+  border-color: var(--ds-focus-ring);
+  background: color-mix(in srgb, var(--ds-surface-card) 65%, var(--ds-accent-soft));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-focus-ring) 25%, transparent);
+}
+
+button.ds-plan-build-field:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 2px;
+}
+
+button.ds-plan-build-field:disabled,
+.ds-plan-build-split-buttons button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ds-plan-build-split {
+  min-inline-size: 0;
+  max-inline-size: min(100%, 240px);
+  margin-inline-start: auto;
+}
+
+.ds-plan-build-split-buttons {
+  display: flex;
+  block-size: var(--plan-build-height);
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--plan-build-bg);
+  color: var(--plan-build-fg);
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgb(25 39 71 / 18%);
+}
+
+.ds-plan-build-more {
+  border-inline-start: 1px solid color-mix(in srgb, var(--plan-build-fg) 30%, transparent);
+}
+
+.ds-plan-build-split-buttons button:enabled:hover,
+.ds-plan-build-split-buttons button[aria-expanded='true'] {
+  background: var(--plan-build-hover);
+}
+
+.ds-plan-build-split-buttons button:focus-visible {
+  outline: 2px solid var(--plan-build-fg);
+  outline-offset: -3px;
+}
+
+.ds-plan-build-menu {
+  box-shadow: var(--ds-shadow-overlay);
+}
+
+[data-theme='dark'] .ds-plan-build-actions {
+  --plan-build-bg: var(--ds-accent);
+  --plan-build-fg: #141a25;
+  --plan-build-hover: rgb(255 255 255 / 13%);
+}
+
+[data-theme='dark'] .ds-review-plan-status {
+  color: var(--ds-accent);
+}
+
+/* A docked side pane can narrow the card without resizing the app window. */
+@container plan-card (max-width: 575px) {
+  .ds-plan-build-actions[data-plan-build-actions-variant='card'] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ds-plan-build-split {
+    justify-self: end;
+    max-inline-size: 100%;
+  }
+}
+
+@container plan-card (max-width: 490px) {
+  .ds-review-plan-head {
+    grid-template-columns: 40px minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .ds-review-plan-open {
+    grid-column: 2;
+  }
+}

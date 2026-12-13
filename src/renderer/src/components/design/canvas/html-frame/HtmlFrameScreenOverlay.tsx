@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Brush } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CanvasShape } from '../../../../design/canvas/canvas-types'
@@ -43,6 +43,8 @@ import { useHtmlFrameAutoSize } from './use-html-frame-auto-size'
 import { useHtmlFrameAiCursor } from './use-html-frame-ai-cursor'
 import { useHtmlFrameCodeBindings } from './use-html-frame-code-bindings'
 import { useHtmlFrameElementSelection } from './use-html-frame-element-selection'
+const DesignIconPicker = lazy(() => import('../../DesignIconPicker'))
+
 type ScreenOverlayProps = {
   shape: CanvasShape
   workspaceRoot: string
@@ -272,6 +274,7 @@ function ScreenOverlayInner({
     if (!active || activeTool !== 'select') clearElementSelection()
   }, [active, activeTool, clearElementSelection])
 
+  const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const [elementTextDraft, setElementTextDraft] = useState('')
   const [elementTextOpen, setElementTextOpen] = useState(false)
   const [elementTextStatus, setElementTextStatus] =
@@ -279,6 +282,7 @@ function ScreenOverlayInner({
 
   useEffect(() => {
     setElementTextDraft(selectedElementContext?.text ?? '')
+    setIconPickerOpen(false)
     setElementTextOpen(false)
     setElementTextStatus({ kind: 'idle' })
   }, [selectedElementContext?.artifactId, selectedElementContext?.selector, selectedElementContext?.text])
@@ -560,6 +564,23 @@ function ScreenOverlayInner({
           />
         </div>
       </div>
+          {iconPickerOpen && selectedElementRect && selectedElementContext && pickEnabled && artifact?.kind === 'html' && (
+            <Suspense fallback={null}>
+              <DesignIconPicker
+                label={selectionLabel}
+                onClose={() => setIconPickerOpen(false)}
+                onAsk={onUseElementAsContext ? askKunAboutElement : undefined}
+                onApply={async svg => {
+                  if (selectedElementContext.artifactRelativePath !== artifact.relativePath) return false
+                  const { applyDesignIcon } = await import('../../../../design/design-icon-apply')
+                  if (!await applyDesignIcon(workspaceRoot, selectedElementContext, svg)) return false
+                  clearElementSelection()
+                  setArtifactPreviewStatus(artifact.id, 'pending')
+                  return true
+                }}
+              />
+            </Suspense>
+          )}
           {selectedElementRect && selectedElementContext && pickEnabled ? (
             <HtmlFrameElementPickBar
               label={selectionLabel}
@@ -588,6 +609,7 @@ function ScreenOverlayInner({
                 },
                 onSave: commitSelectedElementText
               }}
+              onPickIcon={() => setIconPickerOpen(true)}
               onAskKun={askKunAboutElement}
               onSelectParent={selectParentElement}
               onSelectHit={selectHitElement}

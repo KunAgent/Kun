@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createHarnessComposition } from '../../harness/harness-runtime.js'
 import { ExtensionCredentialStore } from '../../services/extension-credential-store.js'
 import { emptyDocument, ModelConnectionRegistry, StoredProfileSchema } from '../../services/model-connection-registry-core.js'
+import { AgentSdkModelProbe } from '../../harness/agent-sdk-model-probe.js'
 import * as native from '../../services/native-provider-model-catalog.js'
 import { resolveCursorTurnCredentials, type CursorSdkRuntimeDeps } from '../../runtime/cursor/cursor-sdk-runtime-support.js'
 import type { ThreadRecord } from '../../contracts/threads.js'
@@ -65,11 +66,16 @@ it('keeps account CRUD and SDK model discovery out of the provider API, includin
   const token = 'sk-ant-oat01-synthetic-test-token'
   const addedClaude = await call(claude, 'POST', { name: 'Claude', credential: token, expectedRevision: await revision() })
   expect(addedClaude.status).toBe(201)
-  const listClaude = vi.spyOn(native, 'discoverClaudeSdkModels').mockResolvedValue({
-    models: ['claude-work-model'], source: 'provider', lastAttemptStatus: 'success', modelProfiles: {} })
+  const modelInfo = [{ id: 'claude-work-model', reasoningEfforts: ['xhigh', 'max', 'ultracode'] }]
+  const listClaude = vi.spyOn(AgentSdkModelProbe.prototype, 'probeAccountCatalog').mockResolvedValue({
+    models: ['claude-work-model'], modelInfo })
   const refreshed = await call(`${claude}/${addedClaude.data.createdId}/models?expected_revision=${await revision()}`, 'POST')
   expect(refreshed.data.accounts[0].models).toEqual(['claude-work-model'])
-  expect(listClaude).toHaveBeenCalledWith(expect.objectContaining({ apiKey: token }))
+  expect(refreshed.data.accounts[0].modelInfo).toEqual(modelInfo)
+  const details = await call(`${claude}/${addedClaude.data.createdId}/models`)
+  expect(details.data.accounts[0].modelInfo).toEqual(modelInfo)
+  expect(details.data.revision).toBe(refreshed.data.revision)
+  expect(listClaude).toHaveBeenCalledWith(expect.objectContaining({ id: 'claude-code' }), token, expect.any(AbortSignal))
   expect((await registry.materialize()).providers.size).toBe(0)
   expect((await call(`${line}?expected_revision=${await revision()}`, 'DELETE')).status).toBe(200)
   expect((await call(cursor)).data.accounts).toEqual([])

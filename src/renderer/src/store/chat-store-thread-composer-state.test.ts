@@ -418,6 +418,16 @@ describe('thread composer state restoration', () => {
     expect(restored.composerReasoningEffort).toBe('auto')
   })
 
+  it('restores Kun Ultra only for the conversation that selected it', () => {
+    const { state } = buildHarness()
+    state.composerModelGroups = [{ providerId: 'api', label: 'API', modelIds: ['shared'] }]
+    state.composerPickList = ['shared']
+    const selected = { ...thread('thread-a'), model: 'shared', providerId: 'api', harnessId: 'kun' }
+    rememberThreadComposerSelection(selected.id, selected.model, selected.providerId, 'user', { harnessId: 'kun', credentialMode: 'provider' }, 'kun-ultra')
+    expect(resolveThreadComposerState(state, selected).composerReasoningEffort).toBe('kun-ultra')
+    expect(resolveThreadComposerState(state, { ...selected, id: 'fresh' }).composerReasoningEffort).not.toBe('kun-ultra')
+  })
+
   it('restores the level picked in an external Agent thread together with its model', () => {
     const { state } = buildHarness()
     const harness = { harnessId: 'codex', credentialMode: 'provider' }

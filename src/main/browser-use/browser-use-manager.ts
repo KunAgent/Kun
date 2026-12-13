@@ -23,6 +23,10 @@ import {
   syncBrowserUseViewZoom
 } from './browser-use-mounted-view'
 import {
+  resetBrowserUsePreviewPointer,
+  updateBrowserUsePreviewMount
+} from './browser-use-preview-pointer'
+import {
   abortableDelay,
   isInteractionAction,
   MAX_BROWSER_USE_SESSIONS,
@@ -269,6 +273,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
       supervisionActive,
       onRendererLost
     }
+    updateBrowserUsePreviewMount(entry)
     if (!supervisionActive && (entry.pendingOriginDecision || entry.pendingActionDecision)) {
       this.cancelPending(entry, 'cancelled')
     }
@@ -299,6 +304,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     this.assertExpectedTurn(threadId, expectedTurnId)
     const entry = this.requireSession(threadId)
     if (entry.controlOwner === controlOwner) return this.state(entry)
+    resetBrowserUsePreviewPointer(entry)
     entry.controlOwner = controlOwner
     entry.lifecycle = controlOwner === 'manual' ? 'manual-control' : 'ready'
     this.invalidateDocument(entry, 'control_handoff')
@@ -342,6 +348,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     const entry = this.requireSession(threadId)
     entry.lifecycle = 'stopped'
     entry.stopping = true
+    updateBrowserUsePreviewMount(entry)
     this.cancelActiveOperations(entry)
     this.invalidateDocument(entry, 'stopped')
     this.audit(entry, {
@@ -359,6 +366,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     this.assertExpectedTurn(threadId, expectedTurnId)
     this.sessions.delete(threadId)
     entry.stopping = true
+    updateBrowserUsePreviewMount(entry)
     this.cancelActiveOperations(entry)
     const boundWindow = entry.mount?.window
     const rendererLost = entry.mount?.onRendererLost
@@ -463,11 +471,13 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
 
   private adoptTurn(entry: BrowserSessionEntry, turnId: string): void {
     if (entry.activeTurnId === turnId) return
+    resetBrowserUsePreviewPointer(entry)
     // A private panel supervises one turn only. Retire its native view now; its
     // delayed cleanup must not be allowed to hide a newer turn's remount.
     if (entry.mount?.expectedTurnId !== undefined && entry.mount.expectedTurnId !== turnId) {
       entry.mount.visible = false
       entry.mount.supervisionActive = false
+      updateBrowserUsePreviewMount(entry)
       this.cancelActiveOperations(entry)
       this.invalidateDocument(entry, 'turn-changed')
       entry.controlOwner = 'agent'

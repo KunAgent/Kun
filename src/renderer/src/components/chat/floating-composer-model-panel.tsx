@@ -48,6 +48,8 @@ type ComposerModelPanelProps = {
   t: TFunction<'common'>
   panelRef: RefObject<HTMLDivElement | null>
   style: CSSProperties
+  id?: string
+  describedBy?: string
   locked: boolean
   modelsLocked?: boolean
   catalogKey?: string
@@ -82,15 +84,15 @@ type ComposerModelPanelProps = {
   rail?: ReactNode
   /** Other Agents that can run a model; shown as icons on its row. */
   engines?: { options: (modelId: string) => ModelEngineOption[]; onSwitch: (option: ModelEngineOption, modelId: string) => void }
-  /** Also offers the reasoning level on the selected model's row. */
-  inlineEffort?: boolean
+  /** Offers reasoning below the selected model; 'only' omits the separate section. */
+  inlineEffort?: boolean | 'only'
 }
 
 export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement {
   const { t, panelRef, style, reasoningEnabled, fastModeState, notice, footer, needsProviderSetup, onConfigureProviders, onClose } = props
   const settings = props.accountSettings ?? (onConfigureProviders && !footer && !needsProviderSetup && !props.emptyModelMessage
     ? { label: t('composerConfigureProviders'), open: onConfigureProviders } : undefined)
-  const showReasoning = reasoningEnabled || Boolean(props.reasoningUnavailable) || fastModeState !== 'hidden'
+  const showReasoning = (reasoningEnabled && props.inlineEffort !== 'only') || Boolean(props.reasoningUnavailable) || fastModeState !== 'hidden'
   const body = (
     <>
       {props.reasoningScope === 'task' ? <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-4 py-2.5">
@@ -124,12 +126,14 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
   return (
     <div
       ref={panelRef}
+      id={props.id}
       role="dialog"
       aria-label={t('composerModelControls')}
+      aria-describedby={props.describedBy}
       style={style}
       data-composer-model-panel
       data-has-agent-rail={props.rail ? '' : undefined}
-      className={`ds-composer-model-panel fixed z-[1000] flex ${props.rail ? 'flex-row' : 'flex-col'} overflow-hidden rounded-[14px] border border-ds-border bg-white text-[13px] text-ds-muted shadow-[0_18px_52px_rgba(20,30,50,0.18),0_2px_6px_rgba(20,30,50,0.06)] dark:bg-ds-card`}
+      className={`ds-composer-model-panel fixed z-[1000] flex ${props.rail ? 'flex-row' : 'flex-col'} ds-no-drag overflow-hidden rounded-[14px] border border-ds-border bg-white text-[13px] text-ds-muted shadow-[0_18px_52px_rgba(20,30,50,0.18),0_2px_6px_rgba(20,30,50,0.06)] dark:bg-ds-card`}
     >
       {props.rail ? (
         <>
@@ -244,7 +248,7 @@ function ComposerReasoningSection({
                     tabIndex={index === focusIndex ? 0 : -1}
                     disabled={locked}
                     data-reasoning-effort={effort}
-                    title={effort === 'auto' ? autoReasoningHint : undefined}
+                    title={effort === 'auto' ? autoReasoningHint : effort === 'kun-ultra' ? t('composerKunUltraHint') : undefined}
                     onClick={() => {
                       if (!checked || reasoningInherited) onReasoningChange?.(effort)
                     }}
@@ -256,6 +260,9 @@ function ComposerReasoningSection({
                 )
               })}
             </div>
+          ) : null}
+          {currentReasoning === 'kun-ultra' && !reasoningInherited ? (
+            <p className="mt-2 text-[11.5px] leading-5 text-ds-muted">{t('composerKunUltraHint')}</p>
           ) : null}
           {reasoningInherited ? <p className="mt-2 text-[11.5px] leading-5 text-ds-muted" data-composer-reasoning-inherited>
             {t('dispatchIntent.reasoningInherited')}

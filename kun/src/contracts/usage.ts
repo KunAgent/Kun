@@ -42,6 +42,8 @@ export const UsageSnapshotSchema = z.object({
   requestedModelId: z.string().min(1).optional(),
   /** Concrete upstream attribution for routed requests. */
   actualProviderId: z.string().min(1).optional(),
+  /** Non-secret account ID bound to this local accounting event, not a credential. */
+  usageAccountId: z.string().min(1).optional(),
   actualModelId: z.string().min(1).optional(),
   /** Whether this usage came from a real API bill or a subscription benefit. */
   billingKind: z.enum(['api', 'subscription']).optional(),
@@ -70,10 +72,11 @@ export const UsageSnapshotSchema = z.object({
   turns: z.number().int().nonnegative(),
   costUsd: z.number().nonnegative().optional(),
   costCny: z.number().nonnegative().optional(),
+  /** Per-response amount explicitly reported by the provider; never carried forward. */
+  reportedCost: z.record(z.string().regex(/^[A-Z]{3}$/), z.number().nonnegative()).optional(),
   /**
-   * Reference list-price estimate for subscription-billed requests, derived
-   * from catalog pricing. Never an account charge; only populated when the
-   * runtime has catalog pricing for a subscription model.
+   * API list-price equivalent for the response, when pricing is available.
+   * Never an account charge.
    */
   valueEstimateUsd: z.number().nonnegative().optional(),
   valueEstimateCny: z.number().nonnegative().optional(),
@@ -149,6 +152,8 @@ export const DailyUsageCountersSchema = z.object({
   total_tokens: z.number().int().nonnegative(),
   cost_usd: z.number().nonnegative(),
   cost_cny: z.number().nonnegative(),
+  reported_cost_usd: z.number().nonnegative().optional(),
+  reported_cost_cny: z.number().nonnegative().optional(),
   value_estimate_usd: z.number().nonnegative(),
   value_estimate_cny: z.number().nonnegative(),
   value_estimate_coverage: ReferencePriceCoverageSchema,
@@ -197,6 +202,7 @@ export const ThreadUsageBucketSchema = DailyUsageCountersSchema.omit({
   thread_count: true
 }).extend({
   thread_id: z.string().min(1),
+  quota_account: z.object({ provider_id: z.string(), account_id: z.string() }).optional(),
   /**
    * Cache hit rate of the most recent turn (by completedAt), distinct from the
    * thread-cumulative `cache_hit_rate`. The cumulative rate is dragged down by
@@ -251,6 +257,7 @@ export const ModelUsageResponseSchema = UsageResponseSchema.extend({
   timezone: z.string().min(1),
   buckets: z.array(ModelUsageBucketSchema),
   agents: z.array(AgentUsageBucketSchema).optional(),
+  projects: z.array(DailyUsageCountersSchema.extend({ workspace: z.string().nullable() })).optional(),
   days: z.array(ModelUsageDayBucketSchema),
   totals: DailyUsageTotalsSchema
 })

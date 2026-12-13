@@ -16,6 +16,7 @@
 export const DESIGN_CRAFT_LINES: readonly string[] = [
   'Design craft (apply unless the brief explicitly overrides):',
   '- Anti-AI-slop: no cream/sand default backgrounds, no purple→blue gradients, no glassmorphism-on-a-gradient, no center-everything layouts, no emoji as icons.',
+  '- Icons: follow the project icon set consistently. Use real inline SVG, currentColor by default, not a CDN or placeholders. Reuse supplied data-kun-icon SVGs (kubai-line, lucide, heroicons, radix-icons, tabler, ph, bi) and preserve their IDs and variants; give each copy unique instance, mask and clip IDs and update references. Never invent source IDs. Label icon-only controls and hide decorative SVGs from assistive technology.',
   '- Color: one accent + a real neutral ramp; ≥4.5:1 text contrast; avoid pure #000 and gray text on colored fills.',
   '- Typography: a clear hierarchy (2–3 sizes), body line-height ~1.6, tighter headings; one or two families max.',
   '- Layout: a real grid, intentional whitespace, aligned to a baseline; avoid nested cards and uniform 16px-everywhere.',

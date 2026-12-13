@@ -1,16 +1,12 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { Check } from 'lucide-react'
-import { KubaiFileText as FileText, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
+import { Check, Plus, ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentIdentity } from '@shared/rooms-api'
 import { agentPath, useAgentResource } from './agent-client'
 import { roomRequestId, roomsRequest } from './rooms-client'
 
 const STYLE_CHIP_KEYS = [
-  'agentsSoulChip_conclusionFirst',
-  'agentsSoulChip_conciseDirect',
-  'agentsSoulChip_alignBeforeCode',
-  'agentsSoulChip_proactiveRisks'
+  'conclusionFirst', 'conciseDirect', 'proactiveRisks', 'alignBeforeCode'
 ] as const
 
 const CODE_POLICY_LABELS = {
@@ -81,6 +77,9 @@ export function AgentSoulQuickPanel({
     )
   }
 
+  const dirty = instructions !== (agent.instructions ?? '') || codePolicy !== (agent.workbench?.code ?? 'confirm') ||
+    readMemory !== (agent.memory.readEnabled !== false) || captureMemory !== (agent.memory.captureEnabled !== false)
+
   const save = async () => {
     if (busy) return
     setBusy(true)
@@ -115,18 +114,11 @@ export function AgentSoulQuickPanel({
   return (
     <section className="agent-soul-panel" aria-label={t('agentsSoulTitle')}>
       <div className="agent-soul-section">
-        <div className="agent-soul-head">
-          <h4><Sparkles size={13} aria-hidden="true" />{t('agentsSoulChipsTitle')}</h4>
-          {onOpenMarkdown ? (
-            <button type="button" className="rooms-run-secondary inline-flex items-center gap-1 text-xs" onClick={onOpenMarkdown}>
-              <FileText size={12} aria-hidden="true" />
-              <span>SOUL.md</span>
-            </button>
-          ) : null}
-        </div>
+        <h2 className="memory-panel-title">{t('memoryTab_soul')}</h2>
+        <p>{t('memoryStyleHint')}</p>
         <div className="agent-soul-chips">
           {STYLE_CHIP_KEYS.map((key) => {
-            const label = t(key)
+            const label = t(`agentsSoulChip_${key}`)
             const selected = hasInstructionLine(instructions, label)
             return (
               <button
@@ -134,28 +126,43 @@ export function AgentSoulQuickPanel({
                 type="button"
                 className={`agent-soul-chip${selected ? ' is-selected' : ''}`}
                 aria-pressed={selected}
+                title={label}
+                disabled={busy || (!selected && toggleInstructionLine(instructions, label).length > 8000)}
                 onClick={() => {
                   setInstructions((current) => toggleInstructionLine(current, label))
                   setSavedNotice('')
                 }}
               >
-                {selected ? <Check size={11} aria-hidden="true" /> : null}
-                <span>{label}</span>
+                {selected ? <Check size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
+                <span>{t(`memoryStyle_${key}`)}</span>
               </button>
             )
           })}
         </div>
       </div>
 
-      <div className="agent-soul-section">
-        <h4>{t('roomsWorkbenchPolicyCode')}</h4>
+      <div className="agent-soul-editor">
+        <div className="agent-soul-head">
+          <h3>{t('memoryStyleEditor')}</h3>
+          {onOpenMarkdown ? <button type="button" onClick={onOpenMarkdown} disabled={busy}>
+            SOUL.md <ArrowUpRight size={13} aria-hidden="true" />
+          </button> : null}
+        </div>
+        <textarea rows={3} maxLength={8000} value={instructions} disabled={busy}
+          aria-label={t('agentsSoulInstructionsLabel')} placeholder={t('agentsInstructionsHint')}
+          onChange={(e) => { setInstructions(e.target.value); setSavedNotice('') }} />
+        <small>{instructions.length} / 8000</small>
+      </div>
+
+      <div className="agent-soul-section agent-soul-policy">
+        <h3>{t('roomsWorkbenchPolicyCode')}</h3>
         <div className="agent-soul-policy-row" role="group" aria-label={t('roomsWorkbenchPolicyCode')}>
           {(['confirm', 'auto', 'off'] as const).map((level) => (
             <button
               key={level}
               type="button"
               className={`agent-soul-policy-pill${codePolicy === level ? ' is-selected' : ''}`}
-              aria-pressed={codePolicy === level}
+              aria-pressed={codePolicy === level} disabled={busy}
               onClick={() => { setCodePolicy(level); setSavedNotice('') }}
             >
               {t(CODE_POLICY_LABELS[level])}
@@ -176,32 +183,21 @@ export function AgentSoulQuickPanel({
 
       <div className="agent-soul-section agent-soul-toggles">
         <label className="agent-checkbox">
-          <input type="checkbox" checked={readMemory} onChange={(e) => { setReadMemory(e.target.checked); setSavedNotice('') }} />
+          <input type="checkbox" className="memory-switch" role="switch" disabled={busy} checked={readMemory} onChange={(e) => { setReadMemory(e.target.checked); setSavedNotice('') }} />
           <span>{t('agentsReadMemory')}</span>
         </label>
         <label className="agent-checkbox">
-          <input type="checkbox" checked={captureMemory} onChange={(e) => { setCaptureMemory(e.target.checked); setSavedNotice('') }} />
+          <input type="checkbox" className="memory-switch" role="switch" disabled={busy} checked={captureMemory} onChange={(e) => { setCaptureMemory(e.target.checked); setSavedNotice('') }} />
           <span>{t('agentsCaptureMemory')}</span>
         </label>
       </div>
 
-      <label className="agent-soul-editor">
-        <span>{t('agentsSoulInstructionsLabel')}</span>
-        <textarea
-          rows={6}
-          maxLength={8000}
-          value={instructions}
-          placeholder={t('agentsInstructionsHint')}
-          onChange={(e) => { setInstructions(e.target.value); setSavedNotice('') }}
-        />
-        <small>{instructions.length} / 8000</small>
-      </label>
-
-      {savedNotice ? <p role="status" className="rooms-run-note">{savedNotice}</p> : null}
-      {error ? <p role="alert" className="rooms-run-error">{error}</p> : null}
-
+      {error ? <div role="alert" className="memory-panel-notice">{t('memoryPanelError')}
+        <details><summary>{t('memoryPanelDetails')}</summary><code>{error}</code></details>
+      </div> : null}
       <div className="agent-soul-footer">
-        <button type="button" className="rooms-run-primary" disabled={busy} onClick={() => void save()}>
+        <small role="status">{savedNotice || (dirty ? t('memoryStyleUnsaved') : '')}</small>
+        <button type="button" className="rooms-run-primary" disabled={busy || !dirty || Boolean(savedNotice)} onClick={() => void save()}>
           {t(busy ? 'roomsLoading' : 'agentsSave')}
         </button>
       </div>

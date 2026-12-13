@@ -1,3 +1,5 @@
+import { MobileRequest } from '../../../kun/src/contracts/mobile-device.js'
+import { invokeMobile } from '../local-simulator/mobile-bridge'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   createServer,
@@ -13,7 +15,7 @@ import {
   signBrowserUseHostChallenge,
   verifyBrowserUseKunApprovalGrant
 } from '../../../kun/src/contracts/browser-use.js'
-import { decryptBrowserUseActionEnvelope } from '../../../kun/src/contracts/browser-use-bridge-crypto.js'
+import { decryptBrowserUseActionEnvelope, encryptBrowserUseActionEnvelope } from '../../../kun/src/contracts/browser-use-bridge-crypto.js'
 import { ToolOperationJournal } from '../../../kun/src/reliability/operation-journal.js'
 import type { BrowserUseManager } from './browser-use-manager'
 
@@ -96,7 +98,7 @@ export class BrowserUseBridgeService {
       await this.handleChallenge(request, response, launch)
       return
     }
-    if (request.method !== 'POST' || request.url !== '/v1/actions') {
+    if (request.method !== 'POST' || (request.url !== '/v1/actions' && request.url !== '/v1/mobile')) {
       this.json(response, 404, { error: 'unsupported_operation' })
       return
     }
@@ -140,6 +142,19 @@ export class BrowserUseBridgeService {
       }
       if (!this.validBridgeToken(decrypted.bridgeToken, launch.token)) {
         this.json(response, 401, { error: 'unauthorized' })
+        return
+      }
+      if (request.url === '/v1/mobile') {
+        const parsed = MobileRequest.safeParse(decrypted.request)
+        if (!parsed.success || !this.consumeApprovalGrant('mobile:' + parsed.data.requestId, parsed.data.issuedAt,
+          new Date(Date.parse(parsed.data.issuedAt) + 30000).toISOString())) {
+          this.json(response, 400, { error: 'invalid_mobile_request' })
+          return
+        }
+        const { threadId, requestId, step } = parsed.data
+        const result = await invokeMobile(threadId, step, controller.signal)
+        this.json(response, 200, encryptBrowserUseActionEnvelope({ bridgeToken: launch.token,
+          request: { requestId, ...result } }, launch.approvalSigningKey))
         return
       }
       const parsed = BrowserUseBridgeRequest.safeParse(decrypted.request)

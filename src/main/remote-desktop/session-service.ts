@@ -24,6 +24,7 @@ export type DesktopEngineDependencies = Omit<BaseDesktopEngineDependencies, 'dia
   diagnostic?(value: Record<string, unknown>): void
 }
 export type RemoteDesktopService = Omit<BaseRemoteDesktopService, 'status' | 'configure' | 'configureRemoteAccess'> & {
+  peerDisconnected?(peer: string): void
   status(): Promise<DesktopAccessStatus>
   configure(value: DesktopConfiguration, current?: () => boolean): Promise<DesktopAccessStatus>
   configureRemoteAccess(enabled: boolean, current?: () => boolean, source?: 'computer' | 'computer-auto'): Promise<DesktopAccessStatus>

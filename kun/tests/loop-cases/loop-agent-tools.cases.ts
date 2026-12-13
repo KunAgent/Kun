@@ -312,7 +312,7 @@ describe('AgentLoop', () => {
     expect(resultCallIds).toEqual(['call_read', 'call_grep'])
   })
 
-  it('fans out multiple delegate_task calls from one message in a single parallel batch', async () => {
+  it.each([undefined, 'kun-ultra'] as const)('fans out independent delegate_task calls in one batch (effort %s)', async (reasoningEffort) => {
     const started: string[] = []
     let resolveBothStarted!: () => void
     let releaseChildren!: () => void
@@ -360,7 +360,7 @@ describe('AgentLoop', () => {
       },
       { toolHost }
     )
-    await bootstrapThread(h)
+    await bootstrapThread(h, { request: { prompt: 'Investigate both questions', reasoningEffort } })
 
     const run = h.loop.runTurn(h.threadId, h.turnId)
     let startupError: Error | undefined

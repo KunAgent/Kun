@@ -3,6 +3,7 @@ import { RoomAvatarReferenceSchema } from './room-content.js'
 import { AgentWorkbenchPolicySchema } from './workbench-policy.js'
 import { AgentExecutorSchema } from './agent-executor.js'
 
+export const KUN_DEFAULT_AGENT_ID = 'agent-default-kun'
 export const ParticipantAgentId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
 export const ConversationKind = z.enum(['group', 'user_agent', 'agent_agent'])
 export const AgentRole = z.enum(['coordinator', 'developer', 'reviewer', 'diagnostician'])

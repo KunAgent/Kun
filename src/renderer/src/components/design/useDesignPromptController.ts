@@ -1,3 +1,4 @@
+import { selectPatterns } from '../../design/patterns'
 import type { Dispatch, SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AttachmentReference } from '../../agent/types'
@@ -181,6 +182,7 @@ export function useDesignPromptController({
 
   const designProfileForTarget = (
     target: DesignDocumentTarget,
+    brief: string,
     selection: DesignTaskProfileSelection | undefined = designTaskProfileSelection,
     profileLock: DesignTaskProfile | null = lockedDesignProfile ?? null
   ) => {
@@ -202,6 +204,7 @@ export function useDesignPromptController({
     const document = useDesignWorkspaceStore.getState().documents.find((item) => item.id === target.documentId)
     return buildDesignTaskProfileInput({
       selection,
+      brief,
       documentTarget: target,
       designContext: useDesignWorkspaceStore.getState().designContext,
       ...(document && designDocumentResolvedEngine(document) === 'excalidraw'
@@ -239,13 +242,26 @@ export function useDesignPromptController({
     })
   }
 
+  const matchingOpenBoard = (state: ReturnType<typeof useDesignWorkspaceStore.getState>): boolean => {
+    const surface = useCodeCanvasDesignSurface.getState().surface
+    return Boolean(surface && surface.threadId === expectedThreadId && surface.documentId === state.activeDocumentId &&
+      surface.workspaceRoot === state.workspaceRoot && !surface.readOnly &&
+      (surface.surfaceKind ?? 'kun-design') === 'kun-design' && !state.drawingCreationOpen &&
+      state.designIntentMode !== 'preview' && state.documents.some(doc => doc.id === surface.documentId && designDocumentResolvedEngine(doc) !== 'excalidraw'))
+  }
+
   const prepareDrawingForFirstPrompt = (
     titleSource: string,
     profileLock: DesignTaskProfile | null,
-    selection: DesignTaskProfileSelection | undefined = designTaskProfileSelection
+    selection: DesignTaskProfileSelection | undefined = designTaskProfileSelection,
+    keepOpenBoard = false
   ): PreparedDrawing | null => {
     const state = useDesignWorkspaceStore.getState()
-    const unlockedTaskNeedsOwnDrawing = Boolean(selection && !profileLock)
+    if (keepOpenBoard && !matchingOpenBoard(state)) {
+      setError('Design turn was cancelled because the active whiteboard changed.')
+      return null
+    }
+    const unlockedTaskNeedsOwnDrawing = Boolean(selection && !profileLock && !keepOpenBoard)
     const shouldCreate = !profileLock && (
       unlockedTaskNeedsOwnDrawing ||
       state.drawingCreationOpen || state.documents.length === 0 || !state.activeDocumentId
@@ -385,7 +401,8 @@ export function useDesignPromptController({
   async function generateDesignPages(
     brief: string,
     resolvedProfileSelection?: ResolvedDesignTaskProfileSelection,
-    profileLock: DesignTaskProfile | null = null
+    profileLock: DesignTaskProfile | null = null,
+    keepOpenBoard = false
   ): Promise<boolean> {
     const designState = useDesignWorkspaceStore.getState()
     const designWorkspaceRoot = designState.workspaceRoot || workspaceRoot
@@ -399,7 +416,7 @@ export function useDesignPromptController({
     // thread-scoped target; restored if this first send fails.
     let previousSurface: CodeCanvasDesignSurface | undefined = null
     try {
-      drawing = prepareDrawingForFirstPrompt(brief, profileLock, resolvedProfileSelection ?? designTaskProfileSelection)
+      drawing = prepareDrawingForFirstPrompt(brief, profileLock, resolvedProfileSelection ?? designTaskProfileSelection, keepOpenBoard)
       if (!drawing) return false
       previousSurface = useCodeCanvasDesignSurface.getState().surface
       const threadId = await ensureDesignThreadForWorkspace(designWorkspaceRoot, drawing.docId)
@@ -422,7 +439,9 @@ export function useDesignPromptController({
         return false
       }
 
-      const boardArtifact = await ensureDesignBoardArtifact(designWorkspaceRoot, drawing.docId)
+      const boardArtifact = profileLock
+        ? currentState.artifacts.find((item) => item.kind === 'canvas' && item.id === profileLock.documentTarget.boardArtifactId)
+        : await ensureDesignBoardArtifact(designWorkspaceRoot, drawing.docId)
       if (!boardArtifact) {
         if (drawing.created) await rollbackFirstPromptDrawing(drawing, threadId, previousSurface)
         setInput(brief)
@@ -434,7 +453,9 @@ export function useDesignPromptController({
       }
       const designProfile = designProfileForTarget(
         designDocumentTarget,
-        resolvedProfileSelection
+        brief,
+        resolvedProfileSelection,
+        profileLock
       )
 
       let settleFirstSend: (sent: boolean) => void = () => undefined
@@ -493,12 +514,18 @@ export function useDesignPromptController({
 
   async function sendDesignPrompt(value: string, options: SendDesignPromptOptions = {}): Promise<boolean> {
     const source = options.source ?? 'user'
-    const selection = options.profileSelection ?? designTaskProfileSelection
     const authoritativeProfile = await resolveSubmitDesignProfile()
     // A file-tree preview is never an implicit retarget. Existing Design tasks
     // always return to their immutable whiteboard before routing or admission.
     if (!(await activateLockedDesignDocument(authoritativeProfile))) return false
     const initialDesignState = useDesignWorkspaceStore.getState()
+    const context = initialDesignState.designContext
+    const keepOpenBoard = Boolean(!authoritativeProfile && !options.profileSelection && !designTaskProfileSelection &&
+      !options.svgArtifactId && !options.imageEditReferencePath && source === 'user' && matchingOpenBoard(initialDesignState) &&
+      context.patternChoice && selectPatterns(value, context.patternChoice))
+    const selection = options.profileSelection ?? designTaskProfileSelection ?? (keepOpenBoard
+      ? { outputMedium: 'html' as const, target: context.designTarget ?? 'web', preset: context.designSystemPreset ?? 'none' }
+      : undefined)
     if (selection?.outputMedium === 'image' && !imageGenerationAvailable) {
       setError(imageGenerationReason || t('designImageGenerationUnavailable'))
       return false
@@ -524,7 +551,8 @@ export function useDesignPromptController({
       selectedCount: useCanvasSelectionStore.getState().selectedIds.size,
       imageOnlyDisplay: t('composerImageOnlyDisplay'),
       imageOnlyPrompt: t('composerImageOnlyPrompt'),
-      allowMultiPage: options.allowMultiPage !== false && selection?.outputMedium !== 'image'
+      allowMultiPage: options.allowMultiPage !== false && !options.screenShapeId && !options.svgArtifactId &&
+        authoritativeProfile?.canvasEngine !== 'excalidraw' && (authoritativeProfile ?? selection)?.outputMedium !== 'image'
     })
     if (promptRoute.kind === 'ignore') return false
     if (promptRoute.kind === 'attachment-unsupported') {
@@ -559,7 +587,8 @@ export function useDesignPromptController({
       const started = await generateDesignPages(
         promptRoute.brief,
         resolvedProfileSelection,
-        authoritativeProfile
+        authoritativeProfile,
+        keepOpenBoard
       )
       if (started) setInput('')
       return started
@@ -581,7 +610,7 @@ export function useDesignPromptController({
     try {
       // The drawing title comes from the user's raw description. Attachment-only
       // creation intentionally falls back to the localized untitled placeholder.
-      const drawing = prepareDrawingForFirstPrompt(options.drawingTitle?.trim() || routeText, authoritativeProfile, selection)
+      const drawing = prepareDrawingForFirstPrompt(options.drawingTitle?.trim() || routeText, authoritativeProfile, selection, keepOpenBoard)
       if (!drawing) return false
       const docId = drawing.docId
       if (drawing.created) {
@@ -637,13 +666,13 @@ export function useDesignPromptController({
         ...(options.messageSource ? { messageSource: options.messageSource } : {}),
         // Screen/SVG follow-ups are drained one at a time; resolving only once
         // the runtime has admitted the turn keeps that serialization honest.
-        ...(drawing.created || options.screenShapeId || options.svgArtifactId
+        ...(drawing.created || keepOpenBoard || options.screenShapeId || options.svgArtifactId
           ? { waitForRuntimeAdmission: true }
           : {}),
         ...(authoritativeProfile || selection
           ? {
               designTaskProfileForTarget: (target: DesignDocumentTarget) =>
-                designProfileForTarget(target, resolvedProfileSelection, authoritativeProfile)!,
+                designProfileForTarget(target, options.svgArtifactId ? '' : routeText, resolvedProfileSelection, authoritativeProfile)!,
               omitDesignProfileWhenUnavailable: Boolean(authoritativeProfile)
             }
           : {})

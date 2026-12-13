@@ -5,6 +5,7 @@ import { emptyUsageSnapshot } from '../../contracts/usage.js'
 import {
   applyAnthropicReasoningEffort,
   applyReasoningEffort,
+  responsesReasoningForEffort,
   requiresReasoningRoundTrip,
   resolveReasoningEffort
 } from './compat-request-reasoning.js'
@@ -13,6 +14,17 @@ import { decodeCompatNonStreamingResponse } from './compat-non-streaming-decoder
 import { DEFAULT_MODEL_STREAM_LIMITS, ModelStreamResourceBudget } from './model-stream-resource-budget.js'
 import { projectCompatMessages } from './compat-message-projector.js'
 import { createCompatRequestCodecs } from './compat-request-builder.js'
+
+it('serializes declared top efforts without an explicit alias mapping', () => {
+  const body = {}
+  applyReasoningEffort(body, 'xhigh', { reasoning: {
+    supportedEfforts: ['xhigh'], defaultEffort: 'xhigh', requestProtocol: 'openai-chat-completions'
+  } })
+  expect(body).toEqual({ reasoning_effort: 'xhigh' })
+  expect(responsesReasoningForEffort('max', {
+    supportedEfforts: ['max'], nativeEfforts: ['max'], defaultEffort: 'max', requestProtocol: 'openai-responses'
+  })).toEqual({ effort: 'max' })
+})
 
 const FLASH_REASONING: ModelReasoningCapabilityMetadata = {
   supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],

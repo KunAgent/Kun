@@ -6,7 +6,6 @@ import { summarizeWorkerRows, type WorkerRowData } from './worker-row-data'
 import { formatWorkerTokens, groupWorkerRows, workerIsLive, type WorkerTone } from './worker-presentation'
 import { WorkerRow } from './WorkerRow'
 import { WorkerAvatar } from './WorkerParts'
-import { useWorkerSeats } from './use-worker-seats'
 import { CollaborationIcon } from './CollaborationIcon'
 import { openWorkerSession } from './worker-view-store'
 import { useTeamWorkers } from './use-team-workers'
@@ -42,7 +41,6 @@ export function WorkersPanel({
   const { busy, error, dismissError, stop, detach, answer } = useWorkerActions(reload)
   const summary = useMemo(() => summarizeWorkerRows(rows), [rows])
   const groups = useMemo(() => groupWorkerRows(rows), [rows])
-  const seats = useWorkerSeats(rows, active)
   const now = useWorkerClock(active && rows.some(workerIsLive))
 
   const onOpen = useCallback((row: WorkerRowData): void => openWorkerSession(row.workerId, row.label), [])
@@ -72,7 +70,7 @@ export function WorkersPanel({
                   className={index ? '-ml-1.5' : ''}
                   style={{ borderRadius: 6, boxShadow: '0 0 0 2px var(--ds-surface-card)' }}
                 >
-                  <WorkerAvatar seat={seats.get(row.workerId) ?? 0} size={24} />
+                  <WorkerAvatar workerId={row.workerId} size={24} />
                 </span>
               ))}
             </div>
@@ -118,7 +116,6 @@ export function WorkersPanel({
               <WorkerRow
                 key={row.workerId}
                 row={row}
-                seat={seats.get(row.workerId) ?? 0}
                 now={now}
                 busyAction={busyActionFor(busy, row)}
                 onOpen={onOpen}

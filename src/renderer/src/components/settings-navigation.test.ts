@@ -23,7 +23,8 @@ const labels: Record<string, string> = {
   settingsNavShortcuts: 'Shortcuts',
   shortcutsDesc: 'Review and customize global keyboard shortcuts.',
   providersDesc: 'Connect model APIs with keys and base URLs.',
-  labPptTitle: 'PPT skill'
+  labPptTitle: 'PPT skill',
+  browserUseSettingsTitle: 'Browser use (supervised web)'
 }
 const t = (key: string): string => labels[key] ?? key
 
@@ -80,6 +81,11 @@ describe('settings navigation model', () => {
   it('routes PPT search to Skills, not Laboratory', () => {
     const groups = visibleSettingsNavigationGroups({ extensionSettingsAvailable: false, platform: 'darwin' })
     expect(categories(filterSettingsNavigationGroups(groups, 'PPT', t))).toEqual(['skills'])
+  })
+
+  it('routes Browser Use search to Assistant, not Laboratory', () => {
+    const groups = visibleSettingsNavigationGroups({ extensionSettingsAvailable: false, platform: 'darwin' })
+    expect(categories(filterSettingsNavigationGroups(groups, 'supervised web', t))).toEqual(['agents'])
   })
 
   it('keeps every page to one topic, with no more than seven per group', () => {

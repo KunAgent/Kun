@@ -2,13 +2,14 @@
  * Subagents of ACP Agents: OpenCode's `task` tool, oh-my-openagent's
  * `background_task` / `delegate_task` / `call_omo_agent` (and the follow-up
  * `background_output` / `background_cancel`), CodeMaker (an OpenCode fork)
- * and Devin's `run_subagent` / `sidekick` (with `read_subagent`).
+ * Devin's `run_subagent` / `sidekick` (with `read_subagent`), OpenCode 2's
+ * `subagent` and Antigravity's individual and swarm launches.
  *
- * ACP gives only `kind: other` plus the tool's raw input/output, so calls are
- * recognized by input shape. Spawn calls get an `externalSubagent`
+ * ACP tool kinds are coarse. Match provider-specific launch names, metadata
+ * and input shapes. Spawn calls get an `externalSubagent`
  * presentation; follow-up calls fold into their card instead of rendering as
- * rows. Steps are mirrored separately (opencode-child-sessions.ts) when the
- * Agent's local session store is readable.
+ * rows. Steps come from projected OpenCode 2 updates or the local session
+ * reader (opencode-child-sessions.ts) when available.
  */
 import {
   EXTERNAL_SUBAGENT_META_KEY,
@@ -20,6 +21,8 @@ import {
   type ExternalSubagentStatus
 } from '../../contracts/external-subagent.js'
 import type { TurnItem } from '../../contracts/items.js'
+import type { AcpEventMapper } from './acp-event-mapper.js'
+import type { SessionUpdate } from './acp-schema.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 
 const UPDATE_INTERVAL_MS = 1_000
@@ -32,6 +35,8 @@ export type AcpSubagentTrackerContext = {
   source: ExternalSubagentSource
   /** Whether a child-session reader mirrors steps into side threads. */
   mirrorSteps: boolean
+  toolMeta?: (callId: string) => unknown
+  createChildMapper?: (threadId: string) => AcpEventMapper
   nowMs?: () => number
   nowIso?: () => string
 }
@@ -48,10 +53,12 @@ export type AcpSubagentCard = {
 
 type ToolItem = Extract<TurnItem, { kind: 'tool_call' | 'tool_result' }>
 
-type Wire = { title?: string; name?: string; input: Record<string, unknown>; output: Record<string, unknown>; text: string }
+type Wire = { kind?: string; title?: string; name?: string; input: Record<string, unknown>; output: Record<string, unknown>; text: string }
 
 export class AcpSubagentTracker {
   private readonly cards = new Map<string, AcpSubagentCard>()
+  private readonly projected = new Map<string, SessionUpdate[]>()
+  private projectedBytes = 0
   /** Folded follow-up calls: call id → the cards it targets (empty = unknown yet). */
   private readonly followUps = new Map<string, 'output' | 'cancel' | 'read'>()
   private readonly nowMs: () => number
@@ -78,7 +85,16 @@ export class AcpSubagentTracker {
       const wire = readWire(item)
       const card = this.cards.get(item.callId) ?? this.detectSpawn(item, wire)
       if (card) {
+        if (this.source === 'opencode2' && item.kind === 'tool_result') {
+          const metadata = recordOf(wire.output.metadata)
+          const id = text(metadata.sessionID) ?? text(metadata.sessionId)
+          if (id && id.length <= 256) out.push(...this.replayChild(card, id))
+        }
         out.push({ ...draft, item: this.decorateSpawn(card, item, wire) } as RuntimeEventDraft)
+        continue
+      }
+      if (this.source === 'antigravity') {
+        out.push(draft)
         continue
       }
       const followUp = this.followUps.get(item.callId) ?? this.detectFollowUp(wire)
@@ -90,6 +106,37 @@ export class AcpSubagentTracker {
       if (item.kind === 'tool_result') out.push(...this.applyFollowUp(followUp, wire))
     }
     return out
+  }
+
+  // OpenCode 2 projects child traffic into the root session. The authoritative
+  // sessionID arrives on the result, so never guess a parent from a title or order.
+  projectChild(child: unknown, update: SessionUpdate): RuntimeEventDraft[] {
+    const meta = recordOf(child)
+    const id = text(meta.id)
+    if (!this.ctx.createChildMapper || !id || id.length > 256 || meta.depth !== 1) return []
+    if (!['tool_call', 'tool_call_update', 'agent_message_chunk'].includes(update.sessionUpdate)) return []
+    const size = Buffer.byteLength(JSON.stringify(update))
+    const pending = this.projected.get(id) ?? []
+    if (pending.length >= 512 || this.projectedBytes + size > 2 * 1024 * 1024) return []
+    this.projectedBytes += size
+    pending.push(update)
+    this.projected.set(id, pending)
+    return []
+  }
+
+  private replayChild(card: AcpSubagentCard, id: string): RuntimeEventDraft[] {
+    const updates = this.projected.get(id)
+    if (!updates || !this.ctx.createChildMapper || isTerminalExternalSubagentStatus(card.presentation.status)) return []
+    this.projected.delete(id)
+    const childThreadId = externalSubagentThreadId(this.ctx.threadId, card.callId)
+    const mapper = this.ctx.createChildMapper(childThreadId)
+    const steps = [...updates.flatMap((update) => mapper.apply(update)), ...mapper.flush()]
+      .filter((draft) => 'item' in draft && draft.item && draft.kind !== 'assistant_text_delta')
+    if (!steps.length) return []
+    this.bindSession(card, id)
+    const tools = new Set(updates.flatMap((entry) => 'toolCallId' in entry ? [entry.toolCallId] : []))
+    // The emitter must create the side thread before its items, then settle it last.
+    return [...this.update(card, { childThreadId, steps: tools.size }, true), ...steps]
   }
 
   /** Running cards whose steps can be mirrored. */
@@ -109,12 +156,15 @@ export class AcpSubagentTracker {
   }
 
   private detectSpawn(item: ToolItem, wire: Wire): AcpSubagentCard | undefined {
-    const input = wire.input
-    const named = [wire.name, wire.title].some((value) => value && SPAWN_NAMES.test(value.trim()))
+    const agy = this.source === 'antigravity'
+    const input = agy ? antigravityLaunch(wire, this.ctx.toolMeta?.(item.callId)) : wire.input
+    if (!input) return undefined
+    const named = agy || [wire.name, wire.title].some((value) => value && (SPAWN_NAMES.test(value.trim()) ||
+      (this.source === 'opencode2' && value.trim() === 'subagent')))
     const prompt = text(input.prompt) ?? text(input.task) ?? text(input.instructions)
     const profile = text(input.subagent_type) ?? text(input.agent) ?? text(input.profile) ?? text(input.profile_name) ?? text(input.category)
     const omo = Array.isArray(input.load_skills)
-    if (!prompt || !(profile || omo || named)) return undefined
+    if ((!prompt && !(agy && item.kind === 'tool_result')) || !(profile || omo || named)) return undefined
     const detached = input.run_in_background === true || input.is_background === true || input.background === true ||
       /^(background_task|delegate_task)$/i.test(wire.title ?? '')
     const presentation: ExternalSubagentPresentation = {
@@ -122,7 +172,8 @@ export class AcpSubagentTracker {
       source: this.ctx.source,
       ...(this.ctx.mirrorSteps ? { childThreadId: externalSubagentThreadId(this.ctx.threadId, item.callId) } : {}),
       profile: clipExternalText(profile, 200) ?? (/sidekick/i.test(wire.title ?? '') ? 'sidekick' : 'general'),
-      ...optional('label', clipExternalText(text(input.description) ?? firstLine(prompt), 500)),
+      ...optional('label', clipExternalText(text(input.description) ?? firstLine(prompt ?? '') ?? wire.title, 500)),
+      ...optional('model', clipExternalText(input.model, 200)),
       status: 'running',
       ...(detached ? { detached: true } : {}),
       steps: 0,
@@ -135,23 +186,33 @@ export class AcpSubagentTracker {
 
   private decorateSpawn(card: AcpSubagentCard, item: ToolItem, wire: Wire): TurnItem {
     if (item.kind === 'tool_result' && !isTerminalExternalSubagentStatus(card.presentation.status)) {
-      const outputText = wire.text
-      const sessionId = /session[_ ]id:\s*`?(ses_[A-Za-z0-9]+)/i.exec(outputText)?.[1] ?? text(wire.output.metadata && (wire.output.metadata as Record<string, unknown>).sessionId)
-      if (sessionId && !card.sessionId) this.bindSession(card, sessionId)
       const metadata = recordOf(wire.output.metadata)
-      const model = text(recordOf(metadata.model).modelID)
+      const v2 = this.source === 'opencode2'
+      const agy = this.source === 'antigravity'
+      const outputText = v2 ? wire.text.trim().replace(/^<subagent\b[^>]*>([\s\S]*)<\/subagent>$/, '$1') : wire.text
+      const sessionId = agy ? text(wire.output.conversation_id) : text(metadata.sessionID) ?? text(metadata.sessionId) ??
+        /session[_ ]id:\s*`?(ses_[A-Za-z0-9]+)/i.exec(outputText)?.[1]
+      if (sessionId && sessionId.length <= 256 && !card.sessionId) this.bindSession(card, sessionId)
+      const model = text(recordOf(metadata.model).modelID) ?? text(metadata.model) ?? text(wire.output.model)
+      const reported = text(agy ? wire.output.status : v2 ? metadata.status : undefined)?.toLowerCase()
+      const failed = item.isError || reported === 'failed' || reported === 'error'
+      const cancelled = reported === 'cancelled' || reported === 'canceled' || reported === 'aborted'
+      const launched = reported === 'running' || (reported !== 'completed' &&
+        (agy ? card.presentation.detached === true : BACKGROUND_LAUNCH.test(outputText)))
       const taskId = /task id:\s*`?(bg_[A-Za-z0-9]+)/i.exec(outputText)?.[1]
       if (taskId) card.taskId = taskId
-      if (!item.isError && BACKGROUND_LAUNCH.test(outputText)) {
+      if (item.status === 'aborted' || cancelled) {
+        card.presentation = {
+          ...card.presentation, status: 'aborted', durationMs: Math.max(0, this.nowMs() - card.startedMs),
+          ...(item.status === 'aborted' ? { endedWithTurn: true } : {})
+        }
+      } else if (!failed && launched) {
         card.presentation = { ...card.presentation, detached: true, ...optional('model', clipExternalText(model, 200)) }
-      } else if (item.status === 'aborted') {
-        // Interrupted at turn end: the Agent never reported a result.
-        card.presentation = { ...card.presentation, status: 'aborted', endedWithTurn: true }
       } else {
         card.presentation = {
           ...card.presentation,
-          status: item.isError ? 'failed' : 'completed',
-          ...optional(item.isError ? 'error' : 'summary', clipExternalText(cleanResult(outputText), item.isError ? 1000 : 4000)),
+          status: failed ? 'failed' : 'completed',
+          ...optional(failed ? 'error' : 'summary', clipExternalText(cleanResult(outputText), failed ? 1000 : 4000)),
           ...optional('model', clipExternalText(model, 200)),
           ...(Array.isArray(metadata.summary) ? { steps: metadata.summary.length } : {}),
           durationMs: Math.max(0, this.nowMs() - card.startedMs)
@@ -198,13 +259,35 @@ export class AcpSubagentTracker {
 
   private update(card: AcpSubagentCard, patch: Partial<ExternalSubagentPresentation>, force: boolean): RuntimeEventDraft[] {
     if (isTerminalExternalSubagentStatus(card.presentation.status) && !patch.progressChecks) return []
-    card.presentation = { ...card.presentation, ...patch }
     const now = this.nowMs()
+    if (patch.status && isTerminalExternalSubagentStatus(patch.status)) patch.durationMs ??= Math.max(0, now - card.startedMs)
+    card.presentation = { ...card.presentation, ...patch }
     if (!force && !patch.status && now - card.lastEmitMs < UPDATE_INTERVAL_MS) return []
     card.lastEmitMs = now
     card.item = withPresentation(card.item, card.presentation)
     return [{ kind: 'item_updated', threadId: this.ctx.threadId, turnId: this.ctx.turnId, itemId: card.item.id, item: card.item }]
   }
+}
+
+function antigravityLaunch(wire: Wire, rawMeta: unknown): Record<string, unknown> | undefined {
+  const meta = recordOf(rawMeta)
+  if (meta.is_mcp_tool_call === true || (wire.kind && wire.kind !== 'other')) return undefined
+  const swarm = recordOf(recordOf(meta.antigravity).swarm)
+  const title = /^Run(?:ning)? (start_subagent|invoke_subagent|swarm)\??$/.exec(wire.title?.trim() ?? '')?.[1]
+  const input = wire.input
+  const tool = text(swarm.tool) ?? title
+  if (tool === 'swarm') {
+    if ((text(swarm.action) ?? text(input.action))?.toLowerCase() !== 'add') return undefined
+    const task = Array.isArray(input.tasks) ? text(input.tasks[0]) : undefined
+    return { agent: input.role ?? input.name, prompt: text(input.brief) ?? task ?? text(input.name) ?? title,
+      model: input.model, background: true }
+  }
+  if (tool !== 'start_subagent' && tool !== 'invoke_subagent') return undefined
+  // Older clients launch several roles under one call id, without per-role outcomes.
+  const launches = Array.isArray(input.Subagents) ? input.Subagents.slice(0, 64).map(recordOf) : [input]
+  const roles = launches.map((entry) => text(entry.Role)).filter(Boolean).join(', ')
+  return { agent: roles, prompt: launches.length > 1 ? roles : text(launches[0]?.Prompt) ?? text(input.prompt) ?? roles,
+    model: input.model, background: tool === 'start_subagent' || input.background === true }
 }
 
 function readWire(item: TurnItem): Wire {
@@ -217,11 +300,12 @@ function readWire(item: TurnItem): Wire {
     ? typeof item.output === 'string' ? item.output : text(recordOf(item.output).text)
     : undefined
   return {
+    ...optional('kind', text(meta.kind) ?? text(args.kind)),
     ...optional('title', text(meta.title) ?? text(args.title)),
     ...optional('name', text(meta.name)),
     input,
     output,
-    text: text(meta.text) ?? resultText ?? text(output.output) ?? ''
+    text: text(meta.text) ?? resultText ?? text(output.output) ?? text(output.error) ?? text(output.result) ?? ''
   }
 }
 

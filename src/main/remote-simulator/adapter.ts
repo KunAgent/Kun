@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { SimulatorBackend, SimulatorStream } from './service'
 import type { SimulatorDevice, SimulatorInput } from '@kun/remote-protocol'
+import { LOCAL_SIMULATOR_BOOT_MS } from '../../shared/local-simulator'
 import { RawSimulatorFrames } from './frames'
 
 export type EncodeSimulatorFrame = (bytes: Buffer) => { image: string; width: number; height: number }
@@ -43,8 +44,8 @@ export class XcodeSimulatorBackend implements SimulatorBackend {
       .map(d => ({ udid: d.udid, name: String(d.name).slice(0, 200), state: d.state, runtime: runtime.slice(0, 200) }))).slice(0, 64)
   }
   async boot(udid: string, current: () => boolean) {
-    await this.run('/usr/bin/xcrun', ['simctl', 'boot', udid], current)
-    await this.run('/usr/bin/xcrun', ['simctl', 'bootstatus', udid, '-b'], current, 60000)
+    // -b also handles a concurrent boot from Xcode. First-boot migration can exceed 60s.
+    await this.run('/usr/bin/xcrun', ['simctl', 'bootstatus', udid, '-b'], current, LOCAL_SIMULATOR_BOOT_MS)
   }
   async stream(udid: string, current: () => boolean): Promise<SimulatorStream> {
     const binary = await this.executable(); assertCurrent(current)
@@ -72,7 +73,14 @@ export class XcodeSimulatorBackend implements SimulatorBackend {
     const binary = await this.executable(); assertCurrent(current)
     if (input.kind === 'button') { await this.run(binary, ['button', input.button, '--udid', udid], current, 30000); return }
     if (input.kind === 'text') { await this.run(binary, ['type', '--udid', udid, '--', input.text], current, 30000); return }
-    const raw = JSON.parse(await this.run(binary, ['--output', 'json', 'displays', '--udid', udid], current, 20000))
+    // AXe can time out reading the display just after boot, while the video stream
+    // is already live. Only retry this read, never the input that follows it.
+    const displays = () => this.run(binary, ['--output', 'json', 'displays', '--udid', udid], current, 12000)
+    const raw = JSON.parse(await displays().catch(error => {
+      const diagnostic = error?.cause?.diagnosticStdout
+      if (typeof diagnostic !== 'string' || !diagnostic.includes('Display info read timed out')) throw error
+      return displays()
+    }))
     const result = raw.data?.result
     const active = result?.activeScreen
     const width = active?.width, height = active?.height
@@ -82,6 +90,10 @@ export class XcodeSimulatorBackend implements SimulatorBackend {
     const args = input.kind === 'tap'
       ? ['tap', '-x', x(input.x), '-y', y(input.y), ...(input.holdMs ? ['--hold', String(input.holdMs / 1000)] : [])]
       : ['swipe', '--start-x', x(input.x), '--start-y', y(input.y), '--end-x', x(input.endX), '--end-y', y(input.endY), '--duration', String(input.durationMs / 1000)]
-    await this.run(binary, [...args, '--udid', udid], current, 30000)
+    // AXe 2's legacy hit test may fail on system overlays. Bind the gesture to the
+    // exact display measured above; do not retry potentially delivered input.
+    const screen = Number.isSafeInteger(active.id) && typeof active.uuid === 'string' && /^[\da-f-]{36}$/i.test(active.uuid)
+      ? ['--input-mode', 'selected', '--screen-id', String(active.id), '--screen-uuid', active.uuid] : []
+    await this.run(binary, ['--output', 'json', ...args, ...screen, '--udid', udid], current, 30000)
   }
 }

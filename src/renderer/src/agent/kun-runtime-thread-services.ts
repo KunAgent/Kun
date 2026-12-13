@@ -8,7 +8,7 @@ import type {
   ReviewTarget,
   UserInputAnswer
 } from './types'
-import { type ModelReasoningEffort } from '@shared/app-settings'
+import type { TurnReasoningEffort } from '@shared/app-settings'
 import {
   KUN_THREAD_STATES_PATH,
   KUN_THREADS_BULK_DELETE_PATH,
@@ -122,7 +122,7 @@ export class KunRuntimeThreadServices extends KunRuntimeProviderServices {
       model?: string
       providerId?: string
       accountId?: string
-      reasoningEffort?: ModelReasoningEffort
+      reasoningEffort?: TurnReasoningEffort
     }
   ): Promise<{ turnId: string; threadId: string; userMessageItemId?: string; reviewItemId?: string }> {
     const body: Record<string, unknown> = { target }

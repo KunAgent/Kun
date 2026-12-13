@@ -22,19 +22,20 @@ describe('compact toolbar render', () => {
   it('keeps all narrow-window entries named, without opening a dialog on mount', () => {
     const html = render({ pinned: true, localSave: 'saved', onPreviousDay: noop, onNextDay: noop,
       onSelectView: noop, onTogglePin: noop, onDockToWorkbench: noop, onOpenOriginalNote: noop, onOpenDesktop: noop })
-    for (const label of ['日记待办工具栏', '前一天', '后一天', '列表', '四象限', '日历', '取消置顶',
-      '停靠到工作台', '查看日记原文', '展开桌面待办', '仅本机，待办同步']) {
+    for (const label of ['日记待办工具栏', '待办', '笔记', '前一天', '后一天', '清单', '四象限', '日历', '取消置顶',
+      '更多操作', '展开桌面待办', '仅本机，待办同步']) {
       expect(html).toContain(`aria-label="${label}"`)
     }
-    expect(html).toContain('已保存到本机')
+    expect(html).not.toContain('停靠到工作台')
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('role="dialog"')
   })
 
   it('omits unwired actions and leaves view selection disabled', () => {
     const html = render()
-    expect(html).not.toMatch(/前一天|后一天|停靠到工作台|窗口置顶|查看日记原文|展开桌面待办/)
-    expect(html).toMatch(/aria-label="列表"[^>]*aria-pressed="true"[^>]*disabled/)
+    expect(html).not.toMatch(/前一天|后一天|更多操作|停靠到工作台|窗口置顶|展开桌面待办/)
+    expect(html).toMatch(/aria-label="清单"[^>]*aria-pressed="true"[^>]*disabled/)
+    expect(html).toMatch(/aria-label="笔记"[^>]*disabled/)
   })
 
   it('marks today and only offers returning to it from a different date', () => {
@@ -49,6 +50,13 @@ describe('compact toolbar render', () => {
     expect(html).toContain('id="calendar-slot"')
     expect(html).not.toContain('选择日期：')
     expect(render({ onChooseDate: noop })).toContain('aria-label="选择日期：11月30日"')
+  })
+
+  it('leaves the calendar in charge of month navigation', () => {
+    const html = render({ viewMode: 'calendar', onPreviousDay: noop, onNextDay: noop,
+      datePicker: createElement('div', { id: 'calendar-slot' }) })
+    expect(html).toMatch(/aria-label="日历"[^>]*aria-pressed="true"/)
+    expect(html).not.toMatch(/calendar-slot|前一天|后一天|日期导航/)
   })
 
   it('shows docked expand and collapse, not the standalone pin/dock buttons', () => {

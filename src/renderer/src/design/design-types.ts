@@ -17,6 +17,8 @@ export type DesignViewport = 'mobile' | 'tablet' | 'desktop'
 export type DesignIntentMode = 'generate' | 'modify' | 'preview'
 
 export type DesignArtifactVersion = {
+  /** Binds this version to the owning task’s immutable HTML rules. */
+  patternHash?: string
   id: string
   /** Workspace-relative path to this version's snapshot document. */
   relativePath: string

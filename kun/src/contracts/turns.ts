@@ -24,7 +24,7 @@ import {
   MAX_COMPOSER_CONTEXT_ATTACHMENTS
 } from './composer-context.js'
 import { GraphOrchestrationStrategySchema } from './graph.js'
-import { TurnReasoningEffortSchema } from './turn-reasoning.js'
+import { nativeReasoningHarness, TurnReasoningEffortSchema } from './turn-reasoning.js'
 import { TurnModelTimingSchema } from './turn-model-timing.js'
 import { ThreadRetentionPolicySchema } from './thread-retention.js'
 import {
@@ -397,6 +397,14 @@ export const StartTurnRequest = z.object({
   enqueueIfBusy: z.boolean().optional()
 }).superRefine((value, ctx) => {
   validatePaperTurnCombination(value, ctx)
+  if (value.reasoningEffort === 'kun-ultra' && value.harnessId && value.harnessId !== 'kun') {
+    ctx.addIssue({ code: 'custom', path: ['reasoningEffort'], message: 'Kun Ultra requires Kun Agent.' })
+  }
+  const nativeHarness = nativeReasoningHarness(value.reasoningEffort)
+  if (nativeHarness && ((value.harnessId && value.harnessId !== nativeHarness) ||
+    (value.credentialMode && value.credentialMode !== 'native-login'))) {
+    ctx.addIssue({ code: 'custom', path: ['reasoningEffort'], message: `${value.reasoningEffort} requires native ${nativeHarness}` })
+  }
   if (Boolean(value.designProfile) !== Boolean(value.designDocumentTarget)) {
     ctx.addIssue({
       code: 'custom',

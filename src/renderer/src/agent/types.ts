@@ -193,6 +193,7 @@ export type RuntimeDisclosureMetadata = {
   messageSource?: 'background_shell' | 'background_subagent' | 'graph_runtime' | 'subagent_resume' | 'design_continuation' | 'worker_update' // client-only rendering hint
   turnId?: string
   workspaceCheckpointId?: string
+  turnChangedPaths?: string[]
   attachmentIds?: string[]
   attachments?: AttachmentReference[]
   fileReferences?: UserFileReference[]

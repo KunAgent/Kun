@@ -19,7 +19,11 @@ import { cancelPendingAgentSetup, skipAgentSetup } from '../../agents/agent-setu
 import { readJsonBody } from '../read-json-body.js'
 import { DEFAULT_AGENT_TEMPLATES, DIAGNOSTICIAN_AGENT_TEMPLATE } from '../../agents/agent-defaults.js'
 
-type Add = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown> | unknown) => void
+import { importCodeMemory, listCodeMemoryImports, revokeCodeMemoryImport } from '../../agents/code-memory-import.js'
+import { registerMemoryMaintenanceRoutes } from './memory-maintenance-routes.js'
+import { registerMemoryImpactRoutes } from './memory-impact-routes.js'
+
+export type AgentRouteAdd = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown> | unknown) => void
 async function body(request: Request) {
   const parsed = await readJsonBody(request)
   if (!parsed.ok) throw new z.ZodError([{ code: 'custom', path: [], message: 'invalid request body' }])
@@ -67,7 +71,24 @@ const PrivateMemoryPatch = z.union([
   z.object({ clientRequestId: ParticipantAgentId, expectedFingerprint: z.string(), forget: z.literal(true) }).strict()
 ])
 
-export function registerAgentIdentityRoutes(add: Add): void {
+export function registerAgentIdentityRoutes(add: AgentRouteAdd): void {
+  registerMemoryMaintenanceRoutes(add)
+  registerMemoryImpactRoutes(add)
+  const imports = '/v1/agents/:agentId/memory-imports'
+  add('GET', imports, (rooms, request, { params }) => {
+    const query = new URL(request.url).searchParams
+    return listCodeMemoryImports(rooms, ParticipantAgentId.parse(params.agentId),
+      RoomIdSchema.parse(query.get('conversationId')), z.coerce.number().int().parse(query.get('days') ?? 7))
+  })
+  add('POST', imports, async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => importCodeMemory(rooms, ParticipantAgentId.parse(params.agentId), input))
+  })
+  add('POST', imports + '/:id/revoke', async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => revokeCodeMemoryImport(rooms, ParticipantAgentId.parse(params.agentId),
+      ParticipantAgentId.parse(params.id), input))
+  })
   const privateMemories = '/v1/rooms/:roomId/agents/:agentId/memories'
   add('GET', privateMemories, async (rooms, request, { params }) => {
     const query = new URL(request.url).searchParams

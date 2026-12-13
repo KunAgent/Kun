@@ -109,9 +109,14 @@ export const RUNTIME_HUNG_CONFIRM_MS = 10_000
 // UI feels permanently offline, while still requiring multiple failures before
 // treating a live process as unresponsive.
 const RUNTIME_WATCHDOG_INTERVAL_MS = 10_000
-export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
+export const runtimeSupervisor: KunRuntimeSupervisor<AppSettingsV1> = new KunRuntimeSupervisor({
   deps: {
     loadSettings: async () => {
+      // After a failed replacement there may be no child handle left. Reading
+      // settings from the dead Manager cannot be a prerequisite for relaunch.
+      if (mainState.managerRecoveryPending && mainState.settledRuntimeSettings) {
+        return runtimeSupervisor.latestOr(mainState.settledRuntimeSettings)
+      }
       try { return await mainState.store.load() } catch (error) {
         const manager = desktopProcessStack.managerChild()
         if (manager && (manager.exitCode !== null || manager.signalCode !== null) && mainState.settledRuntimeSettings) {
@@ -128,7 +133,7 @@ export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
       if (!healthy) forgetRecentRuntimeVerification()
       return healthy
     },
-    isChildRunning: () => kunRuntimeAdapter.isChildRunning(),
+    isChildRunning: () => !mainState.managerRecoveryPending && kunRuntimeAdapter.isChildRunning(),
     isStopped: () => runtimeShutdown.isStoppedForQuit || isAppQuitInProgress(),
     publish: (full) => {
       logWarn('runtime-status', `${full.state} (${full.source})${full.message ? `: ${full.message}` : ''}`)

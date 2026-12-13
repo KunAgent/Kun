@@ -22,7 +22,9 @@ import { rosterRolesFor } from '@shared/agent-roster'
 import { useAgentRoster } from '../../store/agent-roster-store'
 
 /** Read-only route: Agent icon, name and the model as the user knows it. */
-export function AgentDispatchRouteLabel({ route, agentName }: { route: AgentDispatchAssignmentRoute; agentName?: string }) {
+export function AgentDispatchRouteLabel({ route, agentName, compact = false }: {
+  route: AgentDispatchAssignmentRoute; agentName?: string; compact?: boolean
+}) {
   const { t } = useTranslation('common')
   const rowName = useHarnessStore((state) => state.rows.find((row) => row.definition.id === route.agentId)?.definition.displayName)
   const roster = useAgentRoster(undefined, Boolean(route.profileId))
@@ -30,13 +32,13 @@ export function AgentDispatchRouteLabel({ route, agentName }: { route: AgentDisp
   const model = workbenchDisplayModel(workbenchModelFromRoute(route))
   const role = route.profileId ? roster.entries.find((entry) => entry.id === route.profileId)?.name ?? route.profileId : undefined
   return <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[12px] text-ds-muted" data-dispatch-route={route.agentId}>
-    <AgentIcon harnessId={route.agentId} size={14} />
-    <span className="shrink-0 font-medium text-ds-ink">{name}</span>
+    {!compact ? <AgentIcon harnessId={route.agentId} size={14} /> : null}
+    <span className={compact ? 'max-w-[10rem] truncate' : 'shrink-0 font-medium text-ds-ink'} title={name}>{name}</span>
     {model ? <span className="min-w-0 truncate" title={model}>· {model}</span> : null}
     {route.reasoningEffort && !(route.agentId === 'antigravity' && isAntigravityOrchestrator(model)) ? <span className="shrink-0" data-dispatch-reasoning={route.reasoningEffort}>
       · {t('composerReasoning')} {t(reasoningLabelKey(route.reasoningEffort))}
     </span> : null}
-    {role ? <span className="shrink-0 rounded-md bg-ds-hover px-1.5 text-[11px] text-ds-ink" data-dispatch-route-role={route.profileId}>{role}</span> : null}
+    {role && !compact ? <span className="shrink-0 rounded-md bg-ds-hover px-1.5 text-[11px] text-ds-ink" data-dispatch-route-role={route.profileId}>{role}</span> : null}
   </span>
 }
 
@@ -69,7 +71,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
   // An Agent picked before its catalog loaded: shown at once, applied when a model is known.
   const [pendingAgent, setPendingAgent] = useState<string | null>(null)
   const shownId = pendingAgent ?? id
-  const claudeAccounts = useClaudeAccounts(shownId === 'claude-code')
+  const claudeAccounts = useClaudeAccounts(shownId === 'claude-code', namedClaudeAccountId(shownId, route.credentialMode, route.providerId))
   const external = shownId !== 'kun'
   const row = rows.find((entry) => entry.definition.id === shownId)
   const native = useHarnessStore((state) => state.models[shownId])
@@ -173,16 +175,20 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
     const group = groups.find((entry) => entry.providerId === groupId)
     if (!group?.modelIds.includes(model)) return
     const { accountId: _account, ...next } = selectWorkbenchModel(current, model, groupId, group.accountId)
-    const reasoning = resolveComposerReasoningSelection({ groups, model, providerId: groupId,
+    const reasoning = resolveComposerReasoningSelection({ groups, model, providerId: groupId, harnessId: shownId,
       effort: route.reasoningEffort, requireReportedLevels: true })
     setPendingAgent(null)
     setDroppedAgent(null)
+    // Kun Ultra can be selectable even when the model reports no reasoning levels.
+    // Its synthetic auto fallback is not a model setting to persist on a switch.
+    const fallbackOnly = reasoning.current === 'auto' && reasoning.options.some(({ id }) => id === 'kun-ultra') &&
+      reasoning.options.every(({ id }) => id === 'auto' || id === 'kun-ultra')
     onChange(withRouteRole({ ...routeFromWorkbenchModel(next),
-      ...(canChooseReasoning && reasoning.availability === 'supported' ? { reasoningEffort: reasoning.current } : {}) }, route))
+      ...(canChooseReasoning && reasoning.availability === 'supported' && !fallbackOnly ? { reasoningEffort: reasoning.current } : {}) }, route))
   }
   const selectReasoning = (reasoningEffort: ComposerReasoningEffort): void => {
     if (disabled || pendingAgent || !canChooseReasoning) return
-    const reasoning = resolveComposerReasoningSelection({ groups, model: workbenchDisplayModel(current),
+    const reasoning = resolveComposerReasoningSelection({ groups, model: workbenchDisplayModel(current), harnessId: shownId,
       providerId: workbenchModelGroup(current), effort: reasoningEffort, requireReportedLevels: true })
     if (reasoning.options.some((option) => option.id === reasoningEffort)) onChange({ ...route, reasoningEffort })
   }
@@ -201,7 +207,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
     <FloatingComposerHarnessPicker harnessId={shownId} harnessLabel={row?.definition.displayName ?? (shownId === 'kun' ? 'Kun' : shownId)}
       rows={rows.filter(harnessRowRunsTurns)} loading={loading || Boolean(pendingAgent)} disabled={disabled} needsConfirm={() => false}
       hint={t(preference ? 'dispatchPreference.description' : 'dispatchIntent.agentMenuHint')} onOpen={refresh} onSelect={selectAgent} />
-    <FloatingComposerModelPicker compact mode="select" agentHarnessId={external && catalogMode === 'native-login' ? shownId : undefined}
+    <FloatingComposerModelPicker compact mode="select" agentHarnessId={!external || catalogMode === 'native-login' ? shownId : undefined}
       accountSettings={external ? harnessAccountSettingsAction(shownId, pendingAgent ? undefined : current.credentialMode, t) : undefined}
       composerModel={displayModel} composerProviderId={workbenchModelGroup(current)}
       composerPickList={groups.flatMap((group) => group.modelIds)} composerModelGroups={groups}

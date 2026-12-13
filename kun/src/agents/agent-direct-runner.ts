@@ -16,7 +16,7 @@ import type { RoomStoredDocument } from '../rooms/room-store.js'
 import { TurnConflictError, ThreadClosingError } from '../services/turn-service.js'
 import { putRoomDocument, type RoomService } from '../rooms/room-service.js'
 import { prepareRoomRun, updateRoomRun, observeRecordedRoomTurn, roomRunId, settleTerminalRoomRuns } from '../rooms/room-run-recording.js'
-import { freezeAgentMemoryInput } from './agent-memory-input.js'
+import { checkFrozenCodeMemory, freezeAgentMemoryInput } from './agent-memory-input.js'
 import { agentMainModel, assertAgentModel } from './agent-models.js'
 import { agentStableId } from './agent-identity-service.js'
 import { appendAgentResponseBudget } from './agent-response-budget.js'
@@ -232,6 +232,7 @@ export class AgentDirectRunner {
     // The run snapshot, not its user-facing input preview, owns the exact
     // admitted prompt. Recovery must not retrieve history or memory again.
     const existingInput = await this.deps.store.get<{ prompt: string }>('context', roomRunId(request.roomId, identity) + '-input')
+    if (existingInput && !turn && !member.executor) await checkFrozenCodeMemory(this.deps, scoped, identity)
     const bridged = existingInput ? existingInput.value.prompt :
       await freezeConversationBridge(this.deps, request, scoped, identity, request.privateInput!)
     if (bridged === null) return
@@ -251,7 +252,7 @@ export class AgentDirectRunner {
       await this.save(row, { ...request, privateRunId: run.id, admissionAttempted: true, status: 'running' })
       try {
         const admitted = await this.deps.turns.enqueueTurn({ threadId: thread.id, request: { prompt, clientRequestId: identity,
-          ...request.privateModel, attachmentIds: request.message.attachmentIds, clientSurface: request.clientSurface ?? 'gui', agentSurface: 'code',
+          ...request.privateModel, attachmentIds: request.message.attachmentIds, clientSurface: request.imConnectionId ? 'im' : request.clientSurface ?? 'gui', agentSurface: 'code',
           ...(member.executor ? { harnessId: member.executor.harnessId, credentialMode: member.executor.credentialMode } : {}),
           // The conversation's effort is frozen with the request like its model.
           ...(request.roomSnapshot.privateReasoningEffort ? { reasoningEffort: request.roomSnapshot.privateReasoningEffort } : {}),

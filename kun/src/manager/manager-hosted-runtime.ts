@@ -5,6 +5,7 @@ import type { ServiceManagerHandle } from './service-manager-state.js'
 type HostedRuntimeStartMessage = {
   type: 'kun-hosted-runtime-start'
   requestId: number
+  instanceId?: string
   args: string[]
   env: Record<string, string | undefined>
 }
@@ -87,6 +88,7 @@ export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRun
           const started = await mod.startHostedRuntime({
             args: request.args,
             env: request.env,
+            instanceId: request.instanceId,
             manager: { discovery: manager.discovery },
             onStopped: ({ code }) => {
               if (active === started) {

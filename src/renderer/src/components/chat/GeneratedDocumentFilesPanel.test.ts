@@ -105,7 +105,28 @@ describe('GeneratedDocumentFilesPanel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows only two recent files and always keeps the all-files entry', async () => {
+  it('keeps download access in the menu without a redundant collection row', async () => {
+    const single = files.slice(0, 1)
+    await act(async () => renderer.update(createElement(GeneratedDocumentFilesPanel, {
+      files: single, workspaceRoot: '/workspace', onPreview, onOpenAll
+    })))
+    expect(renderer.root.findAllByProps({ 'data-generated-document-all': true })).toHaveLength(0)
+    await act(async () => renderer.root.findByProps({ 'aria-label': 'Open options' }).props.onClick())
+    const download = renderer.root.findAllByProps({ role: 'menuitem' })
+      .find(item => item.children.includes('Preview or download files'))
+    await act(async () => download!.props.onClick())
+    expect(onOpenAll).toHaveBeenCalledWith(single)
+  })
+
+  it('shows every file if the collection viewer is unavailable', async () => {
+    await act(async () => renderer.update(createElement(GeneratedDocumentFilesPanel, {
+      files, workspaceRoot: '/workspace', onPreview
+    })))
+    expect(renderer.root.findAllByProps({ 'data-generated-document-card': true })).toHaveLength(files.length)
+    expect(renderer.root.findAllByProps({ 'data-generated-document-all': true })).toHaveLength(0)
+  })
+
+  it('shows two recent files and the all-files entry for larger collections', async () => {
     expect(renderer.root.findAllByProps({ 'data-generated-document-card': true })).toHaveLength(2)
     expect(renderer.root.findByProps({ children: 'summary.docx' })).toBeTruthy()
     expect(renderer.root.findByProps({ children: 'data.xlsx' })).toBeTruthy()

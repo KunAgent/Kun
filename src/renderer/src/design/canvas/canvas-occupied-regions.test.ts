@@ -38,6 +38,22 @@ describe('canvas occupied regions', () => {
     ])
   })
 
+  it('repairs a stale position when a frame arrives and respects subsequent free drops', () => {
+    const frame = createDefaultShape('frame', 600, 500)
+    frame.width = 1440
+    frame.height = 900
+    useCanvasShapeStore.getState().addShape(frame)
+    const document = useCanvasShapeStore.getState().document
+    expect(canvasOccupiedRects(document, documentKey, viewBox)[0]).toEqual({
+      x: -760, y: 500, width: 1240, height: 700
+    })
+    expect(designSystemBoardPlacementRegion(document, documentKey, viewBox)).toMatchObject({ x: -760, y: 500 })
+
+    const custom = { x: 2200, y: 350, width: 1240, height: 700 }
+    setDesignSystemBoardRect(documentKey, custom, { persist: false })
+    expect(canvasOccupiedRects(document, documentKey, viewBox)[0]).toEqual(custom)
+  })
+
   it('exposes the projection to the Agent placement snapshot', () => {
     expect(designSystemBoardPlacementRegion(
       useCanvasShapeStore.getState().document,

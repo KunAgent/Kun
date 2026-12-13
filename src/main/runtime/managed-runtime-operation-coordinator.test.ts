@@ -147,6 +147,18 @@ describe('ManagedRuntimeOperationCoordinator', () => {
     expect(trace).toEqual(['restart', 'replace'])
   })
 
+  it('does not merge Manager exits with explicit replacements or a previous generation', async () => {
+    const coordinator = new ManagedRuntimeOperationCoordinator<string>()
+    const trace: string[] = []
+    await Promise.all([
+      coordinator.replace(async () => { trace.push('explicit') }),
+      coordinator.replace(async () => { trace.push('first') }, 'manager-recovery'),
+      coordinator.replace(async () => { trace.push('second') }, 'manager-recovery'),
+      coordinator.replace(async () => { trace.push('explicit') })
+    ])
+    expect(trace).toEqual(['explicit', 'first', 'second', 'explicit'])
+  })
+
   it('coalesces only adjacent settings applies that have not started', async () => {
     const coordinator = new ManagedRuntimeOperationCoordinator<{ value: number }>()
     const ensureGate = createGate()

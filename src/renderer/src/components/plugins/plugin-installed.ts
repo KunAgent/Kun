@@ -9,6 +9,7 @@ import {
   type MarketplaceItem
 } from '../plugin-marketplace-config'
 import { missingEnvForServer, serverToForm } from './mcp-server-form'
+import { requiredHeadersOf } from './plugin-discover'
 
 export type McpRowStatus = 'needs-config' | 'error' | 'unauthorized' | 'connected' | 'configured' | 'disabled'
 export type InstalledGroup = 'attention' | 'enabled' | 'disabled'
@@ -113,7 +114,8 @@ export function buildInstalledMcpRows(input: {
     const systemManaged = builtinIds.has(id) && !server
     const pick = input.kunPicks.find((item) => item.id === id)
     const market = systemManaged || pick ? undefined : input.market(id)
-    const missingKeys = systemManaged ? [] : missingEnvForServer(server, market?.requiredEnvKeys ?? [], market?.requiredHeaderNames)
+    const requiredHeaders = pick ? requiredHeadersOf(pick, server) : market?.requiredHeaderNames
+    const missingKeys = systemManaged ? [] : missingEnvForServer(server, market?.requiredEnvKeys ?? [], requiredHeaders)
     const status = statusFor({ diagnostic, server, missingKeys })
     const toolCount = typeof diagnostic?.toolCount === 'number' ? diagnostic.toolCount : undefined
     const copy = builtin ? input.translate(builtin) : pick ? input.translate(pick) : undefined

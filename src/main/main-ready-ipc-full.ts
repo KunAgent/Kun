@@ -52,6 +52,7 @@ import {
 import { createExtensionWorkbenchEnvironment } from './extensions/extension-workbench-environment'
 import { registerWidgetAppIpc } from './widget-apps/ipc'
 import { registerBrowserUseIpc } from './browser-use/register-browser-use-ipc'
+import { registerLocalSimulatorIpc } from './local-simulator/register'
 import { updateComputerUseHostSettings } from './computer-use/computer-use-host'
 import { browserUseCleanupForRuntimeRequest } from './browser-use/thread-lifecycle'
 import { configureLogger, logError, logInfo, logWarn } from './logger'
@@ -415,6 +416,9 @@ export function registerMainIpc(services: MainServices): void {
       })
     })
     registerDevPreviewCaptureIpc({ getMainWindow: () => mainState.mainWindow })
+    mainState.stopLocalSimulator = registerLocalSimulatorIpc({
+      ipcMain, getMainWindow: () => mainState.mainWindow, getTrustedRendererUrl: trustedWorkbenchRendererUrl
+    })
     const disposeBrowserUseIpc = registerBrowserUseIpc({
       ipcMain,
       manager: browserUseManager,

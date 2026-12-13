@@ -5,8 +5,10 @@ import {
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
+import memoryMark from '../../assets/memory-mark.svg'
 import {
   Brain,
   Pin,
@@ -33,7 +35,8 @@ import {
   KubaiPuzzle as Puzzle,
   KubaiRadio as Radio,
   KubaiShapes as Shapes,
-  KubaiShirt as Shirt
+  KubaiShirt as Shirt,
+  KubaiSmartphone as Smartphone
 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
@@ -71,6 +74,7 @@ type Props = {
   onClose: (id: RightPanelContributionId) => void
   onCollapse: () => void
   onNewSideConversation?: () => void
+  headerActions?: ReactNode
   /** Open files of the file tab, drawn as one tab each. */
   fileTabs?: FilePreviewHostTabs | null
   fileTabActions?: MutableRefObject<FilePreviewHostTabActions | null>
@@ -103,6 +107,7 @@ export function CodeRightPanelTabs({
   onClose,
   onCollapse,
   onNewSideConversation,
+  headerActions,
   fileTabs,
   fileTabActions
 }: Props): ReactElement {
@@ -112,7 +117,6 @@ export function CodeRightPanelTabs({
   const tabListRef = useRef<HTMLDivElement>(null)
   const { ref: highlightRef, reveal: revealTab } = useRightTabHighlight()
   const workerLabels = useWorkerViewStore((s) => s.labels)
-  const workerSeats = useWorkerViewStore((s) => s.seats)
   const tabOrder = `${state.tabs.join('\n')}\n${fileTabs?.tabs.map((tab) => tab.key).join('\n') ?? ''}`
   const activeTitle = state.activeId ? titles[state.activeId] : undefined
   const activeRevealKey = state.activeId === BUILTIN_RIGHT_PANEL_IDS.file && fileTabs?.tabs.length
@@ -136,6 +140,7 @@ export function CodeRightPanelTabs({
 
   const builtinTabs = useMemo<BuiltinTab[]>(() => [
     { id: BUILTIN_RIGHT_PANEL_IDS.browser, label: t('rightPanelBrowserTool'), icon: Globe2 },
+    { id: BUILTIN_RIGHT_PANEL_IDS.simulator, label: t('rightPanelSimulator'), icon: Smartphone },
     { id: BUILTIN_RIGHT_PANEL_IDS.files, label: t('rightPanelFiles'), icon: Files },
     {
       id: BUILTIN_RIGHT_PANEL_IDS.sideConversations,
@@ -318,7 +323,9 @@ export function CodeRightPanelTabs({
                     <FileTypeIcon path={item.file.target.path} size={14} />
                   </>
                 ) : 'workerId' in meta && meta.workerId ? (
-                  <WorkerAvatar seat={workerSeats[meta.workerId] ?? 0} size={24} />
+                  <WorkerAvatar workerId={meta.workerId} size={24} />
+                ) : item.id === BUILTIN_RIGHT_PANEL_IDS.agentMemory ? (
+                  <img src={memoryMark} width={21} height={18} alt="" className="shrink-0" />
                 ) : 'iconUrl' in meta && meta.iconUrl ? (
                   <img src={meta.iconUrl} alt="" aria-hidden className="ds-right-tab__icon object-contain" />
                 ) : Icon ? (
@@ -368,6 +375,7 @@ export function CodeRightPanelTabs({
         {state.expanded && activeItemKey ? <span ref={highlightRef} className="ds-right-tab-highlight" aria-hidden="true" /> : null}
       </div>
 
+      {headerActions}
       <button
         type="button"
         onClick={onCollapse}

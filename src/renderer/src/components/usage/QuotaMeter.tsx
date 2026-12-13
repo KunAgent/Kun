@@ -47,12 +47,17 @@ export function quotaGroupedWindowLabel(windowTitle: string, t: TFunction): stri
 }
 
 export function quotaCompoundResetText(resetsAt: string, now: number, t: TFunction): string | undefined {
+  const duration = quotaResetDuration(resetsAt, now, t)
+  return duration ? t('usagePanelResetsRelative', { duration }) : undefined
+}
+
+export function quotaResetDuration(resetsAt: string, now: number, t: TFunction): string | undefined {
   const at = Date.parse(resetsAt)
   if (!Number.isFinite(at)) return undefined
   const parts = splitCompoundResetDuration(at - now)
   if (!parts) return undefined
   const { days, hours, minutes } = parts
-  const duration = days > 0
+  return days > 0
     ? hours > 0
       ? t('usagePanelDurationDaysHours', { days, hours })
       : t('usagePanelDurationDays', { days })
@@ -61,7 +66,6 @@ export function quotaCompoundResetText(resetsAt: string, now: number, t: TFuncti
         ? t('usagePanelDurationHoursMinutes', { hours, minutes })
         : t('usagePanelDurationHours', { hours })
       : t('usagePanelDurationMinutes', { minutes })
-  return t('usagePanelResetsRelative', { duration })
 }
 
 export function quotaWindowLabel(metric: ProviderQuotaMetric, t: TFunction, short = false): string {

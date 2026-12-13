@@ -27,7 +27,7 @@ const KUN_BRIDGED_TOOL_PREFIX = 'mcp__kun__'
 export function decideSdkBuiltinSandbox(
   toolName: string,
   input: Record<string, unknown>,
-  context: Pick<SdkTurnContext, 'workspace' | 'additionalWorkspaces' | 'sandboxMode' | 'planMode' | 'allowSdkBuiltins'>
+  context: Pick<SdkTurnContext, 'workspace' | 'additionalWorkspaces' | 'sandboxMode' | 'planMode' | 'allowSdkBuiltins' | 'reasoningEffort' | 'gateway'>
 ): ToolApprovalDecision | null {
   if (context.planMode && !toolName.startsWith(KUN_BRIDGED_TOOL_PREFIX)) {
     return denySandbox(`tool ${toolName} is blocked because Plan mode only allows Kun-gated read-only tools and create_plan`)
@@ -36,6 +36,13 @@ export function decideSdkBuiltinSandbox(
     return denySandbox(`tool ${toolName} is blocked; this turn only allows Kun-gated tools`)
   }
   const mode = context.sandboxMode ?? 'danger-full-access'
+  if (toolName === 'Workflow' && context.reasoningEffort === 'ultracode' && !context.gateway) {
+    if (mode !== 'danger-full-access' && typeof input.scriptPath === 'string' &&
+      !isPathInsideAnyWorkspace(input.scriptPath, context.workspace, context.additionalWorkspaces)) {
+      return denySandbox('Workflow scriptPath is limited to the workspace sandbox')
+    }
+    return null
+  }
   if (!isKnownSdkTool(toolName)) {
     return denySandbox(`tool ${toolName} is blocked because it is not in kun's SDK tool allowlist`)
   }

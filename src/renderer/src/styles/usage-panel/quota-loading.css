@@ -43,83 +43,6 @@
   line-height: 17px;
 }
 
-.provider-quota-placeholders {
-  display: grid;
-  gap: 10px;
-}
-
-.kq-card.provider-quota-placeholder {
-  gap: 13px;
-}
-
-.provider-quota-placeholder-head,
-.provider-quota-placeholder-meter > div {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.provider-quota-placeholder span {
-  display: block;
-  border-radius: 6px;
-  background: var(--kq-track);
-  animation: provider-quota-breathe 1.6s ease-in-out infinite;
-}
-
-.provider-quota-placeholder-head span:first-child {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  border-radius: 8px;
-}
-
-.provider-quota-placeholder-head span:nth-child(2) {
-  width: 118px;
-  height: 13px;
-}
-
-.provider-quota-placeholder-head span:last-child {
-  width: 34px;
-  height: 18px;
-  margin-inline-start: auto;
-}
-
-.provider-quota-placeholder-meter {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.provider-quota-placeholder-meter > div {
-  justify-content: space-between;
-}
-
-.provider-quota-placeholder-meter > div span {
-  width: 72px;
-  height: 10px;
-}
-
-.provider-quota-placeholder-meter > div span:last-child {
-  width: 42px;
-}
-
-.provider-quota-placeholder-meter > span {
-  height: 6px;
-  border-radius: 999px;
-}
-
-.provider-quota-placeholder-meter > span.is-foot {
-  width: 48%;
-  height: 9px;
-  border-radius: 5px;
-}
-
-@keyframes provider-quota-breathe {
-  50% {
-    opacity: 0.5;
-  }
-}
-
 .kq-card.provider-quota-load-error {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
@@ -145,10 +68,4 @@
   border-radius: 7px;
   font-size: 12px;
   font-weight: 600;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .provider-quota-placeholder span {
-    animation: none;
-  }
 }

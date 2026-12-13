@@ -661,3 +661,26 @@ describe('KunRuntimeProvider', () => {
   })
 
 })
+
+it('negotiates optional pattern support on the existing health probe, including reconnect', async () => {
+  const provider = new KunRuntimeProvider()
+  const sent: string[] = []
+  let version: number | undefined = 1
+  installDsGui({ runtimeRequest: vi.fn(async (path: string, _method?: string, body?: string) => {
+    if (path === '/health') return { ok: true, status: 200, body: JSON.stringify({ designPatternVersion: version }) }
+    sent.push(body!)
+    return { ok: true, status: 200, body: JSON.stringify({ threadId: 'thread', turnId: 'turn' }) }
+  }) })
+  const { selectPatterns } = await import('../design/patterns')
+  const patternSnapshot = selectPatterns('设计模型选择器，显示额度')!
+  for (const supported of [true, false]) {
+    version = supported ? 1 : undefined
+    await provider.connect()
+    await provider.sendUserMessage('thread', 'brief', { designProfile: {
+      version: 1, documentTarget: { documentId: 'doc', boardArtifactId: 'board' }, outputMedium: 'html',
+      target: 'web', preset: 'none', context: { tone: [] }, patternSnapshot
+    } })
+    expect(JSON.parse(sent.at(-1)!).designProfile.patternSnapshot).toEqual(supported ? patternSnapshot : undefined)
+  }
+  expect(sent).toHaveLength(2)
+})

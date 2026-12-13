@@ -301,9 +301,14 @@ export function invalidateHarnessModels(id: string): void {
 }
 
 let pendingClaudeAccounts: Promise<void> | undefined
+const pendingClaudeModelDetails = new Map<string, Promise<void>>()
 export function publishClaudeAccounts(snapshot: { accounts: HarnessAccount[]; revision: number }): void {
   useHarnessStore.setState((state) => snapshot.revision < (state.claudeAccountsRevision ?? -1) ? state : {
-    claudeAccounts: snapshot.accounts, claudeAccountsRevision: snapshot.revision, claudeAccountsError: undefined
+    claudeAccounts: snapshot.accounts.map((account) => {
+      if (account.modelInfo || snapshot.revision !== state.claudeAccountsRevision) return account
+      const cached = state.claudeAccounts?.find((entry) => entry.id === account.id)?.modelInfo
+      return cached ? { ...account, modelInfo: cached } : account
+    }), claudeAccountsRevision: snapshot.revision, claudeAccountsError: undefined
   })
 }
 export function loadClaudeAccounts(): Promise<void> {
@@ -325,6 +330,18 @@ export async function refreshClaudeAccountModels(accountId: string): Promise<voi
   const { revision } = await client.list()
   const snapshot = await client.refreshModels(accountId, revision)
   if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+}
+
+export function loadClaudeAccountModelDetails(accountId: string): Promise<void> {
+  const generation = generationFor('claude-code')
+  const key = JSON.stringify([accountId, useHarnessStore.getState().claudeAccountsRevision, generation])
+  const pending = pendingClaudeModelDetails.get(key)
+  if (pending) return pending
+  const request = harnessAccountsClient('claude-code').modelDetails(accountId).then((snapshot) => {
+    if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+  }).finally(() => pendingClaudeModelDetails.delete(key))
+  pendingClaudeModelDetails.set(key, request)
+  return request
 }
 
 const NATIVE_CATALOG_SEED_KEY = 'kun.native-model-catalog.v1'

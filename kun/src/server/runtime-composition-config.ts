@@ -3,6 +3,7 @@ import { buildHistoryReferenceToolProvider } from '../adapters/tool/history-refe
 import { buildThreadHistoryToolProviders } from '../adapters/tool/thread-history-tool-provider.js'
 import { buildGmailToolProvider } from '../adapters/tool/gmail-tool-provider.js'
 import { buildFigmaToolProvider } from '../adapters/tool/figma-tool-provider.js'
+import { buildXGrokToolProvider } from '../adapters/tool/x-grok-tool-provider.js'
 import {
   join,
   isDeepStrictEqual,
@@ -396,6 +397,7 @@ export function createRuntimeConfigController(
       buildHistoryReferenceToolProvider(services.model.core.historyReferences),
       roomResultProvider(services.model.core.threadStore),
 	      ...nextBaseToolProviders,
+      buildXGrokToolProvider(model.xGrok, core.threadStore),
 	      ...nextComputerUseProviders.providers,
 	      ...nextBrowserUseProviders.providers,
 	      ...buildColabToolProviders(),

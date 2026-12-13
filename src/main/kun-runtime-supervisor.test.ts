@@ -179,6 +179,30 @@ describe('KunRuntimeSupervisor', () => {
     expect(h.statuses.map((status) => status.state)).toEqual(['running'])
   })
 
+  it.each(['ENOSPC', 'ENOMEM'])('recovers without UI traffic after %s outlasts the restart window', async (code) => {
+    vi.useFakeTimers()
+    const pressure: { childRunning: boolean; ensureError?: Error } = {
+      childRunning: false, ensureError: Object.assign(new Error(code), { code })
+    }
+    const h = harness(pressure)
+    try {
+      h.supervisor.setManagedRuntimeExpected(true)
+      h.supervisor.handleUnexpectedExit({ code: 1, signal: null, stderrTail: code })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(65_000)
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(4)
+      expect(h.supervisor.lastStatus?.state).toBe('failed')
+      delete pressure.ensureError
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(5)
+      expect(h.supervisor.lastStatus).toMatchObject({ source: 'watchdog', state: 'running' })
+    } finally {
+      h.supervisor.setManagedRuntimeExpected(false)
+      vi.useRealTimers()
+    }
+  })
+
   it('takes the missing/ensure path when health clears a stale childRunning cache (#1116)', async () => {
     let childRunning = true
     const h = harness({

@@ -10,7 +10,7 @@ export function DesktopFilters({ copy, snapshot, scope, activeTags, onScope, onT
 }) {
   const id = useId()
   const scopes: DesktopScope[] = [
-    { kind: 'all' }, { kind: 'today' }, { kind: 'week' }, { kind: 'inbox' }, { kind: 'completed' },
+    { kind: 'all' }, { kind: 'today' }, { kind: 'week' }, { kind: 'inbox' }, { kind: 'completed' }, { kind: 'earlier' },
     ...snapshot.lists.map(list => ({ kind: 'list' as const, id: list.id }))
   ]
   return <DesktopDialog title={copy.filterTitle} closeLabel={copy.close} onClose={close}>

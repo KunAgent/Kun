@@ -133,7 +133,7 @@ export function FloatingComposerQueuedMessages({
       .then(action)
       .then(
         (result) => {
-          if (kind === 'edit' && result === false) rowExits.cancel(id)
+          if ((kind === 'edit' || kind === 'guide') && result === false) rowExits.cancel(id)
           else rowExits.commit(id)
         },
         () => { rowExits.cancel(id) }

@@ -14,6 +14,7 @@ export const EXTERNAL_SUBAGENT_META_KEY = 'externalSubagent'
 export const ExternalSubagentSource = z.enum([
   'opencode',
   'opencode2',
+  'antigravity',
   'codemaker',
   'codex',
   'claude-code',

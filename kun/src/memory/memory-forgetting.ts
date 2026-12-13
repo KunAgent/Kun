@@ -20,6 +20,7 @@ const hash = (value: unknown): string => createHash('sha256').update(JSON.string
 const contentHash = (content: string): string => hash(content.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase())
 function scopeHash(input: MemoryIdentity): string {
   const agent = input.agentContext
+  if (agent?.codeProject) return hash(['code', agent.agentId, agent.sourceConversationId, agent.codeProject, agent.sourceTaskId, agent.sourceHandoffId])
   if (!agent && input.scope === 'project' && input.projectIdentity) return hash(['project', input.projectIdentity])
   return hash(agent ? ['agent', agent.agentId, agent.sourceConversationId, agent.sourceTaskId, agent.sourceHandoffId]
     : [input.scope ?? 'workspace', input.workspace ?? '', input.project ?? ''])
@@ -107,18 +108,4 @@ export function applyMemoryForgetting(ledger: MemoryForgettingLedger, record: Me
   return record
 }
 
-export function memoryDescendants(records: readonly MemoryRecord[], id: string): MemoryRecord[] {
-  const ids = new Set([id])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const record of records) {
-      if (ids.has(record.id)) continue
-      if (record.supersedes && ids.has(record.supersedes) ||
-        record.consolidation?.sourceMemoryIds.some((source) => ids.has(source))) {
-        ids.add(record.id); changed = true
-      }
-    }
-  }
-  return records.filter((record) => ids.has(record.id))
-}
+export { checkedDescendants as memoryDescendants } from './memory-impact.js'

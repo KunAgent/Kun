@@ -55,6 +55,7 @@ import type { DesignExportFormat } from '@shared/design-export'
 import type { CanvasSurface } from '../../../design/canvas/canvas-surface'
 import { isDesignCanvasSurface } from '../../../design/canvas/canvas-surface'
 import { CanvasPageSwitcher } from './chrome/CanvasPageSwitcher'
+import { CanvasResources } from './CanvasResources'
 import {
   CANVAS_CHROME_DIVIDER,
   CANVAS_CHROME_MENU,
@@ -211,7 +212,7 @@ function ToolGroupButton({
   )
 }
 
-type OpenMenu = 'main' | ToolGroupId | 'agent' | null
+type OpenMenu = 'main' | ToolGroupId | 'agent' | 'resources' | null
 
 function CanvasToolbarInner({
   workspaceRoot,
@@ -523,6 +524,13 @@ function CanvasToolbarInner({
         data-code-canvas-titlebar={documentTitle ? 'true' : undefined}
       >
         {designSurface ? <CanvasPageSwitcher compact={compact} /> : mainMenu}
+        {designSurface && <CanvasResources
+          key={activeDocumentId ?? workspaceRoot}
+          compact={compact}
+          open={openMenu === 'resources'}
+          onToggle={() => toggleMenu('resources')}
+          onClose={closeMenus}
+        />}
 
         <div className={CANVAS_CHROME_DIVIDER} />
 

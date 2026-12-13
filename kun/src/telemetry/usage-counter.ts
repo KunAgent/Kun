@@ -38,16 +38,16 @@ export class UsageCounter {
    * provider does not report cache metrics, `cacheHitRate` is
    * preserved as `null` to signal "unknown".
    */
-  record(threadId: string, snapshot: UsageSnapshot): UsageSnapshot {
+  record(threadId: string, snapshot: UsageSnapshot, countRequest = true): UsageSnapshot {
     const current = this.perThread.get(threadId) ?? emptyUsageSnapshot()
     const promptTokens = current.promptTokens + snapshot.promptTokens
     const completionTokens = current.completionTokens + snapshot.completionTokens
     const reasoningTokens = sumOptional(current.reasoningTokens, snapshot.reasoningTokens)
-    const totalTokens = promptTokens + completionTokens
+    const totalTokens = current.totalTokens + (snapshot.totalTokens || snapshot.promptTokens + snapshot.completionTokens)
     const cachedTokens =
       (current.cachedTokens ?? 0) + (snapshot.cachedTokens ?? 0)
     const cacheHitTokens =
-      (current.cacheHitTokens ?? 0) + (snapshot.cacheHitTokens ?? 0)
+      (current.cacheHitTokens ?? current.cachedTokens ?? 0) + (snapshot.cacheHitTokens ?? snapshot.cachedTokens ?? 0)
     const cacheMissTokens =
       (current.cacheMissTokens ?? 0) + (snapshot.cacheMissTokens ?? 0)
     const cacheWriteTokens = sumOptional(current.cacheWriteTokens, snapshot.cacheWriteTokens)
@@ -56,7 +56,7 @@ export class UsageCounter {
       cacheTotal === 0
         ? null
         : cacheHitTokens / cacheTotal
-    const turns = current.turns + (snapshot.turns > 0 ? snapshot.turns : 1)
+    const turns = current.turns + (countRequest ? Math.max(1, snapshot.turns) : 0)
     const costUsd =
       current.costUsd === undefined && snapshot.costUsd === undefined
         ? undefined
@@ -114,6 +114,10 @@ export class UsageCounter {
       ...(routePoolId ? { routePoolId } : {}),
       ...(routeTargetId ? { routeTargetId } : {}),
       turns,
+      // Reference pricing is per response, not part of the metered balance.
+      valueEstimateUsd: snapshot.valueEstimateUsd,
+      valueEstimateCny: snapshot.valueEstimateCny,
+      reportedCost: snapshot.reportedCost,
       costUsd,
       costCny,
       ...(costByCurrency ? { costByCurrency } : {}),

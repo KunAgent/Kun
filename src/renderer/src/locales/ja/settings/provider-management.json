@@ -110,6 +110,7 @@
   "modelProviderRefKind_fastContext": "Fast Ctx",
   "modelProviderRefKind_graph": "Graph",
   "modelProviderRefKind_promptOptimization": "プロンプト",
+  "modelProviderRefKind_composerPrediction": "メッセージ提案",
   "modelProviderRefKind_autoPlanBuild": "Plan",
   "modelProviderRefKind_contextCompaction": "圧縮",
   "modelProviderRefKind_approvalReview": "レビュー",

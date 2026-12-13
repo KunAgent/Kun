@@ -68,13 +68,17 @@ export function UsageTrendChart({
   const { t } = useTranslation('common')
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
-  const values = buckets.map((bucket) => metric === 'tokens'
-    ? bucket.totalTokens
-    : bucketCost(bucket, costSource, locale))
+  const hasCost = (bucket: DailyUsageBucket) => costSource === 'recorded'
+    ? bucket.reportedCostUsd !== undefined || bucket.reportedCostCny !== undefined
+    : bucket.valueEstimateCoverage !== 'unavailable'
+  const values = buckets.map((bucket) => metric === 'tokens' ? bucket.totalTokens : !hasCost(bucket) ? 0
+    : bucketCost(costSource === 'recorded' ? {
+      ...bucket, costUsd: bucket.reportedCostUsd ?? 0, costCny: bucket.reportedCostCny ?? null
+    } : bucket, costSource, locale))
   const max = Math.max(0, ...values)
   const count = buckets.length
   const slot = count > 0 && width > 0 ? width / count : 0
-  const barWidth = Math.max(2, Math.min(22, slot * 0.68))
+  const barWidth = Math.max(1, Math.min(28, slot * (count <= 7 ? 0.45 : 0.68)))
   const plotHeight = HEIGHT - PAD_TOP - PAD_BOTTOM
   const y = (value: number): number => PAD_TOP + plotHeight - (max > 0 ? (value / max) * plotHeight : 0)
   const selectedIndex = selectedDay ? buckets.findIndex((bucket) => bucket.date === selectedDay) : -1
@@ -108,17 +112,21 @@ export function UsageTrendChart({
   }
 
   if (max <= 0) {
-    return <p className="usage-chart-empty">{t('usagePanelChartEmpty')}</p>
+    return <p className="usage-chart-empty">{metric === 'cost'
+      ? buckets.some(hasCost) ? formatMoney(0, locale) : t('usagePanelNotReported')
+      : t('usagePanelChartEmpty')}</p>
   }
 
-  const labelIndexes = count <= 1 ? [0] : [0, Math.floor((count - 1) / 2), count - 1]
+  const showWeek = count === 7 && slot >= 37
+  const labelIndexes = showWeek ? buckets.map((_, index) => index)
+    : count <= 1 ? [0] : width < 205 || count === 2 ? [0, count - 1] : [0, Math.floor((count - 1) / 2), count - 1]
   return (
     <div className="usage-chart">
       <p className="usage-chart-readout" aria-live="polite">
         {focus ? (
           <>
             <strong>{formatUsageDay(focus.date, locale)}</strong>
-            <span>{formatValue(values[focusIndex!])}</span>
+            <span>{metric === 'cost' && !hasCost(focus) ? t('usagePanelNotReported') : formatValue(values[focusIndex!])}</span>
             {metric === 'tokens' && focus.totalTokens > 0 ? (
               <span className="usage-chart-split">
                 {t('usagePanelChartSplit', {
@@ -175,20 +183,20 @@ export function UsageTrendChart({
                 <g key={bucket.date} data-dimmed={dimmed}>
                   <rect className="usage-chart-bar" x={x} y={top} width={barWidth}
                     height={PAD_TOP + plotHeight - top} rx={1.5} />
-                  <rect className="usage-chart-bar is-strong" x={x} y={top} width={barWidth}
-                    height={Math.max(1.5, outputHeight)} rx={1.5} />
+                  {outputHeight > 0 && <rect className="usage-chart-bar is-strong" x={x} y={top} width={barWidth}
+                    height={Math.min(PAD_TOP + plotHeight - top, Math.max(1.5, outputHeight))} rx={1.5} />}
                 </g>
               )
             })}
             {labelIndexes.map((index, position) => (
               <text
                 key={`${index}-${position}`}
-                className="usage-chart-axis"
-                x={position === 0 ? 0 : position === labelIndexes.length - 1 ? width : index * slot + slot / 2}
+                className="usage-chart-axis" data-selected={index === selectedIndex}
+                x={showWeek ? (index + 0.5) * slot : position === 0 ? 0 : position === labelIndexes.length - 1 ? width : index * slot + slot / 2}
                 y={HEIGHT - 4}
-                textAnchor={position === 0 ? 'start' : position === labelIndexes.length - 1 ? 'end' : 'middle'}
+                textAnchor={showWeek ? 'middle' : position === 0 ? 'start' : position === labelIndexes.length - 1 ? 'end' : 'middle'}
               >
-                {formatUsageDay(buckets[index].date, locale)}
+                {showWeek ? buckets[index].date.slice(5).replace('-', '/') : formatUsageDay(buckets[index].date, locale)}
               </text>
             ))}
           </svg>

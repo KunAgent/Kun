@@ -30,6 +30,7 @@ async function openAddForm(id: ComponentProps<typeof AgentSubscriptionAccounts>[
     snapshot,
     client: {
       list: async () => snapshot,
+      modelDetails: async () => snapshot,
       create: createAccount,
       update: async () => snapshot,
       remove: async () => snapshot,

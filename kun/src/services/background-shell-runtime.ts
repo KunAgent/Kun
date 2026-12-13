@@ -49,7 +49,12 @@ export class BackgroundShellRuntime {
     return {
       onSessionStarted: (record) => this.handleSessionStarted(record),
       onSessionUpdated: (record) => this.handleSessionUpdated(record),
-      onSessionSettled: (record) => this.handleSessionSettled(record),
+      onSessionSettled: async (record, paths) => {
+        if (paths?.length) {
+          await this.deps.turns.mergeTurnPaths(record.threadId, record.turnId, paths).catch(() => undefined)
+        }
+        await this.handleSessionSettled(record)
+      },
       isDetachedSession: (sessionId) => this.detachedIds.has(sessionId)
     }
   }

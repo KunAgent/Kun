@@ -89,6 +89,33 @@ async function fixture() {
 }
 
 describe('memory lifecycle through full managed Runtime HTTP composition', () => {
+  it('refuses a stale impact preview and erases only after fresh confirmation through the Manager', async () => {
+    const f = await fixture()
+    const { agent } = await f.api<{ agent: { id: string } }>('/v1/agents', { clientRequestId: 'preview-agent', name: 'Preview fixture' })
+    const base = `/v1/agents/${agent.id}`
+    const { room } = await f.api<{ room: { id: string } }>(`${base}/conversation`, {})
+    const { memory, fingerprint } = await f.api<Entry>(`${base}/memories`, {
+      clientRequestId: 'preview-seed', conversationId: room.id, content: 'Fixture reports use metric units.', type: 'fact'
+    })
+    const path = `${base}/memories/${memory.id}`
+    const preview = () => f.api<{ previewToken: string; affectedIds: string[] }>(`${path}/impact-preview`, {
+      action: 'erase', extent: 'record_and_descendants'
+    })
+    const confirm = (previewToken: string, clientRequestId: string) => f.request(`${base}/memory-operations/confirm`, {
+      clientRequestId, previewToken, confirmation: { memoryId: memory.id, irreversible: true }
+    })
+    const stale = await preview()
+    expect(stale.affectedIds).toEqual([memory.id])
+    const edited = await f.api<Entry>(path, { clientRequestId: 'change-before-confirm', expectedFingerprint: fingerprint,
+      content: 'Fixture reports use degrees Celsius.' }, 'PATCH')
+    expect((await confirm(stale.previewToken, 'stale-preview')).response.status).toBe(409)
+    expect((await f.api<Entry>(path)).fingerprint).toBe(edited.fingerprint)
+    expect((await confirm((await preview()).previewToken, 'fresh-preview')).response.ok).toBe(true)
+    await f.restart()
+    expect((await f.request(path)).response.status).toBe(404)
+    expect(f.modelRequests()).toBe(0)
+  }, 60000)
+
   it('persists ordinary and Agent revisions, restart barriers, erasure and replay without a model', async () => {
     const f = await fixture()
     const input = { content: 'SYNTHETIC_WORKSPACE_FACT_41', scope: 'workspace', workspace: f.dataDir }

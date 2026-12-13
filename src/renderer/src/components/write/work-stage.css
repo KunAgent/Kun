@@ -41,104 +41,10 @@
   padding-inline: 0;
 }
 .write-assistant-panel.is-stage .ds-user-message-bubble { max-width: min(88%, 600px); }
-/* Home: hero just above a vertically centered composer, as in Code. */
-.write-assistant-panel.is-stage.is-home .write-assistant-body {
-  flex: 1 1 50%;
-  justify-content: flex-end;
-}
 .write-assistant-panel.is-stage.is-home .write-assistant-footer {
   display: flex;
-  flex: 1 1 50%;
   flex-direction: column;
-  justify-content: flex-start;
-  padding-top: 26px;
 }
-
-.work-home-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0 24px;
-  text-align: center;
-}
-.work-home-mascot {
-  width: 92px;
-  height: 92px;
-  object-fit: contain;
-  margin-bottom: 14px;
-  user-select: none;
-  -webkit-user-drag: none;
-}
-.work-home-title {
-  margin: 0;
-  color: var(--ds-text);
-  font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.work-home-subtitle {
-  margin: 10px 0 0;
-  color: var(--ds-text-muted);
-  font-size: 13.5px;
-}
-.work-home-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 20px;
-}
-.work-home-pill {
-  display: inline-flex;
-  height: 32px;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--ds-border);
-  border-radius: 999px;
-  background: var(--ds-surface-card);
-  padding: 0 13px;
-  color: var(--ds-text);
-  font-size: 13px;
-  transition: border-color 120ms, box-shadow 120ms;
-}
-.work-home-pill svg { color: var(--ds-text-muted); }
-.work-home-pill:hover { border-color: var(--ds-border-strong); box-shadow: 0 2px 10px rgba(20, 47, 95, 0.07); }
-.work-home-pill:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: 1px; }
-
-/* Ways back in under the home composer, like Code's home cards. */
-.work-home-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-  margin-top: 14px;
-}
-.work-home-card {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  border: 1px solid var(--ds-border);
-  border-radius: 14px;
-  background: var(--ds-surface-card);
-  padding: 11px 14px;
-  text-align: left;
-  transition: border-color 120ms, box-shadow 120ms;
-}
-.work-home-card:hover { border-color: var(--ds-border-strong); box-shadow: 0 6px 18px rgba(20, 30, 50, 0.07); }
-.work-home-card:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: 1px; }
-.work-home-card-eyebrow {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  color: var(--ds-text-faint);
-  font-size: 12px;
-}
-.work-home-card-title,
-.work-home-card-meta { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-home-card-title { color: var(--ds-text); font-size: 13.5px; font-weight: 600; }
-.work-home-card-meta { color: var(--ds-text-faint); font-size: 12px; }
 
 /* The current session's context, above the composer. */
 .work-context-chip {
@@ -219,20 +125,44 @@
 .work-stage-conversation .write-editor-tab {
   border-radius: var(--kun-radius-pill);
 }
-.work-home-card,
-.work-home-pill { border-color: var(--kun-hair-2); }
-.work-home-card { border-radius: var(--kun-radius-lg); }
 .work-context-chip { border-radius: var(--kun-radius-pill); border-color: var(--kun-hair-2); }
 
-/* 论文 beside the centered conversation (rail tool in the stage). */
-.work-session-papers-beside {
-  display: flex;
-  width: min(360px, 38%);
-  min-width: 280px;
+/* Measure available space after the left sidebar and any split document. */
+.work-stage-conversation .write-right-panel {
+  container: work-conversation / inline-size;
+}
+.write-right-panel > [data-write-right-panel-beside] {
+  order: 1;
   flex: none;
-  flex-direction: column;
+  width: clamp(320px, 38%, 384px);
   border-left: 1px solid var(--ds-border-muted);
   background: var(--ds-bg-main);
+}
+.has-tab-strip [data-work-stage='documents'] {
+  container: work-documents / inline-size;
+}
+@container work-conversation (max-width: 760px) {
+  .write-right-panel > [data-write-right-panel-beside] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 20;
+    width: min(384px, 100%);
+    box-shadow: var(--kun-shadow-lift);
+  }
+}
+@container work-documents (max-width: 760px) {
+  [data-work-stage='documents'] > [role='separator'] { display: none; }
+  [data-work-stage='documents'] > [data-workbench-right-panel] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 20;
+    max-width: 100%;
+    border-left: 1px solid var(--ds-border-muted);
+    box-shadow: var(--kun-shadow-lift);
+  }
+}
+@media (max-height: 540px) {
+  .write-side-rail { overflow-y: auto; scrollbar-width: none; }
 }
 
 /* 找论文 above the Work composer. */

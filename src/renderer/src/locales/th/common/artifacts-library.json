@@ -1,6 +1,9 @@
 {
   "artifactsNav": "ผลงาน",
   "artifactsTitle": "ผลงาน",
+  "turnArtifactsTitle": "ผลงานรอบนี้",
+  "turnArtifactsCount": "{{kind}} × {{count}}",
+  "turnArtifactBoards": "{{count}} บอร์ด",
   "artifactsSubtitle": "งานออกแบบ เอกสาร สไลด์ และไวท์บอร์ดที่ Kun สร้างในโปรเจกต์ของคุณ เปิดเพื่อดู แก้ไข หรือคุยต่อได้",
   "artifactsClose": "ปิดผลงาน",
   "artifactsRefresh": "รีเฟรช",

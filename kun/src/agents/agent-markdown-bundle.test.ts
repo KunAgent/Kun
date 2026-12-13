@@ -102,6 +102,20 @@ describe('agent markdown bundle (SOUL.md / MEMORY.md)', () => {
     expect(dirty.skippedFiltered).toBe(1)
   })
 
+  it('does not flatten project-bound Code evidence or inactive records into portable Markdown', async () => {
+    const local = sampleMemory('mem-local', 'fact', 'Scoped source')
+    local.agentContext!.codeProject = '/private/project'
+    const expired = { ...sampleMemory('mem-old', 'fact', 'Expired source'), expiresAt: '2000-01-01T00:00:00Z' }
+    const agent = sampleAgent()
+    const rooms = {
+      agents: { get: async () => agent },
+      agentMemory: { available: async () => true, list: async () => ({ memories: [local, expired].map(memory => ({ memory })) }) }
+    } as unknown as RoomRuntime
+    const bundle = await exportAgentMarkdownBundle(rooms, agent.id)
+    expect(bundle.memoryCount).toBe(0)
+    expect(bundle.memoryMarkdown).not.toMatch(/Scoped source|Expired source/)
+  })
+
   it('exports active memories and imports new MEMORY.md entries as pending candidates', async () => {
     const requests = new Map<string, { fingerprint: string; result: unknown }>()
     const puts: Array<{ kind: string; id: string; value: unknown }> = []

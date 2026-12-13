@@ -194,6 +194,7 @@ export function defaultKunRuntimeSettings(
     speechToText: defaultKunSpeechToTextSettings(),
     speak: defaultKunSpeakSettings(),
     textToSpeech: defaultKunTextToSpeechSettings(),
+    composerPrediction: { enabled: false, providerId: '', model: '' },
     promptOptimization: defaultKunPromptOptimizationSettings(),
     musicGeneration: defaultKunMusicGenerationSettings(),
     videoGeneration: defaultKunVideoGenerationSettings(),

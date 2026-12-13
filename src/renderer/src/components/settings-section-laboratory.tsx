@@ -1,6 +1,5 @@
 import { settingsButtonClass } from './settings-button'
 import type {
-  KunBrowserUseSettingsV1,
   ModelProviderProfileV1
 } from '@shared/app-settings'
 import {
@@ -8,7 +7,6 @@ import {
   defaultKunContextCompactionSettings,
   defaultKunGraphSettings
 } from '@shared/app-settings'
-import { defaultKunBrowserUseSettings } from '@shared/app-settings-kun-defaults'
 import { defaultKunLabSettings } from '@shared/app-settings-kun-merge'
 import { defaultModelProviderSettings } from '@shared/app-settings-provider-core'
 import type {
@@ -19,7 +17,6 @@ import type {
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { SettingRow } from './settings-controls'
 import {
-  BrowserUseSettingsPanel,
   ComputerUseSettingsPanel
 } from './settings-section-agent-panels'
 import { GraphModeSettingsPanel } from './settings-section-graph-panel'
@@ -41,7 +38,7 @@ function LabFeatureGroup({ label, children }: { label: string; children: ReactNo
 }
 
 export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
-  const { t, form, kun, updateKun, selectControlClass, runtimeInfo } = ctx
+  const { t, form, kun, updateKun, selectControlClass } = ctx
   const provider = form.provider ?? defaultModelProviderSettings()
   const modelProviders = provider.providers as ModelProviderProfileV1[]
   const activeProviderId = kun.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID
@@ -51,7 +48,6 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
     maxImageDimension: 1280,
     maxActionsPerTurn: 40
   }
-  const browserUse = kun.browserUse ?? defaultKunBrowserUseSettings()
   const graph = kun.graph ?? defaultKunGraphSettings()
   const lab = kun.lab ?? defaultKunLabSettings()
   const contextCompaction = kun.contextCompaction ?? defaultKunContextCompactionSettings()
@@ -60,14 +56,6 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
     updateKun({
       computerUse: {
         ...computerUse,
-        ...patch
-      }
-    })
-  }
-  const updateBrowserUse = (patch: Partial<KunBrowserUseSettingsV1>): void => {
-    updateKun({
-      browserUse: {
-        ...browserUse,
         ...patch
       }
     })
@@ -82,14 +70,13 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
     graph.enabled,
     lab.projectBoard.enabled,
     lab.assistantMailbox?.enabled === true,
-    computerUse.enabled,
-    browserUse.enabled
+    computerUse.enabled
   ].filter(Boolean).length
 
   return (
     <>
       <p className="ds-settings-lab-summary" role="status">
-        {t('settingsIaLabsEnabledCount', { count: enabledCount, total: 9 })}
+        {t('settingsIaLabsEnabledCount', { count: enabledCount, total: 8 })}
       </p>
       <LabFeatureGroup label={t('settingsIaLabsGroupConversation')}>
         <ContextWindowSettingsPanel
@@ -152,13 +139,6 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
           selectControlClass={selectControlClass}
           permissionRow={computerUse.enabled ? <ComputerUsePermissionRow t={t} /> : null}
           onChange={updateComputerUse}
-        />
-        <BrowserUseSettingsPanel
-          t={t}
-          value={browserUse}
-          capability={runtimeInfo?.capabilities?.browserUse}
-          selectControlClass={selectControlClass}
-          onChange={updateBrowserUse}
         />
       </LabFeatureGroup>
     </>

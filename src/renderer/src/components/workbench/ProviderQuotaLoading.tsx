@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { QuotaSummarySkeleton } from '../usage/QuotaSummarySkeleton'
 
 const SLOW_QUOTA_LOAD_MS = 8_000
 
@@ -32,29 +33,7 @@ export function ProviderQuotaLoading({ waitingForData = true }: { waitingForData
           {slow ? <p>{t('usagePanelQuotaSlowHint')}</p> : null}
         </div>
       </div>
-      <div className="provider-quota-placeholders" aria-hidden="true">
-        {[1, 2].map((columns) => (
-          <div key={columns} className="kq-card provider-quota-placeholder">
-            <div className="provider-quota-placeholder-head">
-              <span />
-              <span />
-              <span />
-            </div>
-            <div className="kq-meters" data-count={columns}>
-              {Array.from({ length: columns }, (_, index) => (
-                <div className="provider-quota-placeholder-meter" key={index}>
-                  <div>
-                    <span />
-                    <span />
-                  </div>
-                  <span />
-                  <span className="is-foot" />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
+      <QuotaSummarySkeleton />
     </div>
   )
 }

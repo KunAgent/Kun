@@ -125,6 +125,21 @@ export function buildChannel(overrides: Partial<ClawImChannelV1> = {}): ClawImCh
   }
 }
 
+export function privateCommand(channel: ClawImChannelV1) {
+  const conversation = channel.conversations[0]
+  return {
+    channel,
+    conversation,
+    remoteSession: {
+      chatId: conversation.chatId,
+      threadId: conversation.remoteThreadId,
+      senderId: conversation.senderId,
+      senderName: conversation.senderName,
+      messageId: 'message_current'
+    }
+  }
+}
+
 export function buildModelProvider(overrides: Partial<ModelProviderProfileV1> = {}): ModelProviderProfileV1 {
   return {
     id: 'minimax',

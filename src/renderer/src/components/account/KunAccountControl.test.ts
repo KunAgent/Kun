@@ -238,7 +238,7 @@ describe('sidebar Kun account card', () => {
     expect(container.querySelector('.kun-account-card-login')).not.toBeNull()
   })
 
-  it('docks Settings on the account card, in the menu, and in the tool row during Focus mode', async () => {
+  it('folds the profile in place and keeps Settings available in both the menu and the toolbar', async () => {
     const onOpenSettings = vi.fn()
     const footer = (focusModeEnabled: boolean) => createElement(SidebarStandardFooter, {
       focusModeEnabled, connectPhoneSidebarOpen: false, onFocusModeChange: vi.fn(), onOpenSettings, onToggleConnectPhone: vi.fn()
@@ -246,21 +246,28 @@ describe('sidebar Kun account card', () => {
     const gear = () => container.querySelector<HTMLButtonElement>('[aria-label="settings"]')
     current = signedIn
     await act(async () => root.render(footer(false)))
-    expect(container.querySelector('[data-kun-account-dock]')).not.toBeNull()
-    expect(card().contains(gear())).toBe(true)
-    expect(card().querySelector('.kun-account-card-chevron')).toBeNull()
+    const dock = container.querySelector('[data-kun-account-dock]')!
+    const avatar = entry().querySelector('.kun-account-card-face')!
+    const details = entry().querySelector('.kun-account-card-text')!
+    expect(dock.hasAttribute('data-focus')).toBe(false)
+    expect(details.textContent).toContain('Person')
+    expect(details.textContent).toContain('p@example.test')
+    expect(card().contains(gear())).toBe(false)
+    expect(card().querySelector('.kun-account-card-chevron')).not.toBeNull()
     await act(async () => gear()!.click())
     expect(onOpenSettings).toHaveBeenCalledOnce()
     await act(async () => entry().click())
     await act(async () => button('kunAccountMenuSettingsHint').click())
     expect(onOpenSettings).toHaveBeenCalledTimes(2)
     expect(panel()).toBeNull()
-    // Focus mode: no frame, the face alone stands for the account and Settings joins the tools.
     await act(async () => root.render(footer(true)))
-    expect(container.querySelector('.kun-account-dock')).toBeNull()
+    expect(dock.hasAttribute('data-focus')).toBe(true)
     expect(card().dataset.variant).toBe('mini')
-    expect(card().textContent).not.toContain('Person')
-    expect(container.querySelector('.kun-account-focus-row')?.contains(gear())).toBe(true)
+    expect(entry().querySelector('.kun-account-card-face')).toBe(avatar)
+    expect(avatar.querySelector('.kun-account-presence')?.getAttribute('data-runtime')).toBe('ready')
+    expect(details.getAttribute('aria-hidden')).toBe('true')
+    expect(entry().getAttribute('aria-label')).toContain('Person')
+    expect(dock.querySelector('.kun-account-dock-tools')?.contains(gear())).toBe(true)
     await act(async () => entry().click())
     expect(panel()?.dataset.view).toBe('menu')
   })
@@ -268,45 +275,53 @@ describe('sidebar Kun account card', () => {
   it.each([
     ['signed in', signedIn],
     ['signed out', anonymous]
-  ] as const)('groups Focus immediately before Settings when %s', async (_label, state) => {
+  ] as const)('preserves the switch, keyboard focus and tool order across both transitions when %s', async (_label, state) => {
     current = state
     const onFocusModeChange = vi.fn()
     const onOpenSettings = vi.fn()
     const onToggleConnectPhone = vi.fn()
     const onToggleTheme = vi.fn()
-    await act(async () => root.render(createElement(SidebarStandardFooter, {
-      focusModeEnabled: true, connectPhoneSidebarOpen: true, onFocusModeChange,
+    const footer = (enabled: boolean) => createElement(SidebarStandardFooter, {
+      focusModeEnabled: enabled, connectPhoneSidebarOpen: enabled, onFocusModeChange,
       onOpenSettings, onToggleConnectPhone, onToggleTheme
-    })))
-    const row = container.querySelector<HTMLElement>('.kun-account-focus-row')!
-    const spacer = row.querySelector('[data-footer-settings-slot="spacer"]')!
+    })
+    await act(async () => root.render(footer(false)))
+    const row = container.querySelector<HTMLElement>('.kun-account-dock-surface')!
     const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!
     const settings = row.querySelector<HTMLButtonElement>('[aria-label="settings"]')!
     const phone = row.querySelector<HTMLButtonElement>('[aria-label="claw"]')!
     const theme = row.querySelector<HTMLButtonElement>('[aria-label="toggleTheme"]')!
-    expect(spacer.previousElementSibling).toBe(state === signedIn ? card() : null)
-    expect(spacer.nextElementSibling).toBe(toggle)
-    const tools = row.querySelector('.kun-account-focus-tools')!
+    expect(toggle.querySelector('svg')).toBeNull()
+    expect(toggle.querySelector('.ds-focus-mode-switch-track')).not.toBeNull()
+    expect(toggle.querySelector('.ds-focus-mode-switch-long')?.textContent).toBe('whatsNewFocusTag')
+    const tools = row.querySelector('.kun-account-dock-tools')!
     expect(toggle.nextElementSibling).toBe(tools)
-    expect(tools.firstElementChild).toBe(settings)
-    expect(settings.nextElementSibling?.hasAttribute('data-guided-tours-button')).toBe(true)
+    expect(tools.firstElementChild?.hasAttribute('data-guided-tours-button')).toBe(true)
+    expect(tools.firstElementChild?.nextElementSibling).toBe(phone)
     expect(phone.nextElementSibling).toBe(theme)
+    expect(theme.nextElementSibling).toBe(settings)
+    toggle.focus()
+    await act(async () => toggle.click())
+    expect(onFocusModeChange).toHaveBeenCalledWith(true)
+    await act(async () => root.render(footer(true)))
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.previousElementSibling).toBe(state === signedIn ? card() : null)
     expect(phone.getAttribute('aria-pressed')).toBe('true')
     await act(async () => { toggle.click(); settings.click(); phone.click(); theme.click() })
     expect(onFocusModeChange).toHaveBeenCalledWith(false)
     expect(onOpenSettings).toHaveBeenCalledOnce()
     expect(onToggleConnectPhone).toHaveBeenCalledOnce()
     expect(onToggleTheme).toHaveBeenCalledOnce()
-    await act(async () => root.render(createElement(SidebarStandardFooter, {
-      focusModeEnabled: false, connectPhoneSidebarOpen: false, onFocusModeChange,
-      onOpenSettings, onToggleConnectPhone, onToggleTheme
-    })))
-    const dockBar = container.querySelector('.kun-account-dock-bar')!
-    expect(dockBar.firstElementChild?.getAttribute('data-footer-settings-slot')).toBe('spacer')
-    expect(dockBar.querySelector('[role="switch"]')?.previousElementSibling).toBe(dockBar.firstElementChild)
+    await act(async () => root.render(footer(false)))
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(container.querySelector('.kun-account-dock-tools')).toBe(tools)
+    expect(phone.getAttribute('aria-pressed')).toBe('false')
+    expect(entry().querySelector('.kun-account-card-text')?.hasAttribute('aria-hidden')).toBe(false)
   })
 
-  it('places a pending update between the account and Focus, with tools in a responsive group', async () => {
+  it('reserves the bottom row for controls while an update is pending', async () => {
     current = signedIn
     guiUpdateState = { status: 'available', info: {
       ok: true, currentVersion: '0.3.8', latestVersion: '0.3.9', hasUpdate: true,
@@ -316,16 +331,16 @@ describe('sidebar Kun account card', () => {
       focusModeEnabled: true, connectPhoneSidebarOpen: false,
       onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn(), onToggleTheme: vi.fn()
     })))
-    const footer = container.querySelector('.kun-account-focus-footer')!
-    const row = footer.querySelector('.kun-account-focus-row')!
-    const spacer = row.querySelector('[data-footer-settings-slot="spacer"]')!
-    const update = row.querySelector('.ds-sidebar-update-chip')!
-    const focus = row.querySelector('[role="switch"]')!
-    const tools = row.querySelector('.kun-account-focus-tools')!
-    expect(spacer.previousElementSibling).toBe(card())
-    expect(spacer.nextElementSibling).toBe(update)
-    expect(update.nextElementSibling).toBe(focus)
-    expect(focus.nextElementSibling).toBe(tools)
+    const updates = container.querySelector('.kun-account-updates')!
+    const update = updates.querySelector<HTMLButtonElement>('.ds-sidebar-update-chip')!
+    expect(update.previousElementSibling?.getAttribute('data-footer-settings-slot')).toBe('spacer')
+    const row = container.querySelector('.kun-account-dock-surface')!
+    expect(updates.nextElementSibling).toBe(row)
+    expect(row.querySelector('.ds-sidebar-update-chip')).toBeNull()
+    const tools = row.querySelector('.kun-account-dock-tools')!
+    expect(row.querySelector('[role="switch"]')?.nextElementSibling).toBe(tools)
+    await act(async () => update.click())
+    expect(updates.querySelector('[role="dialog"]')).not.toBeNull()
     expect(tools.querySelector('[aria-label="settings"]')).not.toBeNull()
     expect(tools.querySelector('[data-guided-tours-button]')).not.toBeNull()
     expect(tools.querySelector('[aria-label="claw"]')).not.toBeNull()

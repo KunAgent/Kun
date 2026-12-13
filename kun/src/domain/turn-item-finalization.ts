@@ -1,4 +1,5 @@
 import type { TurnItem } from '../contracts/items.js'
+import { collectTurnPaths } from './turn-change-paths.js'
 import type { TurnStatus } from '../contracts/turns.js'
 
 export type FinishedTurnStatus = Extract<TurnStatus, 'completed' | 'failed' | 'aborted'>
@@ -12,10 +13,17 @@ export function finalizeTurnItems(
   items: TurnItem[],
   input: { turnId: string; status: FinishedTurnStatus; finishedAt: string }
 ): TurnItem[] {
+  const anchor = items.find(item => item.turnId === input.turnId && item.kind === 'user_message')
+  const paths = anchor ? collectTurnPaths(items, input.turnId) : new Set<string>()
   let changed = false
   const finalized = items.map((item) => {
     if (item.turnId !== input.turnId) return item
-    const next = finalizeOpenTurnItem(item, input.status, input.finishedAt)
+    let next = finalizeOpenTurnItem(item, input.status, input.finishedAt)
+    if (item === anchor && next.kind === 'user_message' && paths.size) {
+      const previous = next.turnChangedPaths ?? []
+      const merged = new Set([...previous, ...paths])
+      if (merged.size > previous.length) next = { ...next, turnChangedPaths: [...merged] }
+    }
     changed ||= next !== item
     return next
   })

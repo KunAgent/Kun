@@ -8,6 +8,7 @@ export type ComposerPopoverPlacement = {
 }
 
 type ComposerPopoverPlacementOptions = {
+  horizontalBounds?: Pick<DOMRect, 'left' | 'right'>
   anchorRect: ComposerPopoverAnchorRect
   popoverHeight: number
   viewportHeight: number
@@ -17,6 +18,8 @@ type ComposerPopoverPlacementOptions = {
   margin?: number
   gap?: number
   coordinateScale?: number
+  align?: 'start' | 'center' | 'end'
+  preferredSide?: 'above' | 'below'
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -25,6 +28,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function calculateComposerPopoverPlacement({
   anchorRect,
+  horizontalBounds,
   popoverHeight,
   viewportHeight,
   viewportWidth,
@@ -32,7 +36,9 @@ export function calculateComposerPopoverPlacement({
   maximumHeight,
   margin = 12,
   gap = 8,
-  coordinateScale = 1
+  coordinateScale = 1,
+  align = 'center',
+  preferredSide = 'above'
 }: ComposerPopoverPlacementOptions): ComposerPopoverPlacement {
   const scale = Number.isFinite(coordinateScale) && coordinateScale > 0 ? coordinateScale : 1
   const normalizedAnchorRect = {
@@ -43,12 +49,19 @@ export function calculateComposerPopoverPlacement({
   }
   const normalizedViewportHeight = viewportHeight / scale
   const normalizedViewportWidth = viewportWidth / scale
-  const width = Math.min(preferredWidth, Math.max(1, normalizedViewportWidth - margin * 2))
-  const anchorCenter = (normalizedAnchorRect.left + normalizedAnchorRect.right) / 2
+  const viewportRight = normalizedViewportWidth - margin
+  const start = Math.max(margin, (horizontalBounds?.left ?? 0) / scale)
+  const end = Math.min(viewportRight, (horizontalBounds?.right ?? viewportWidth) / scale)
+  const minLeft = end > start ? start : margin
+  const maxRight = end > start ? end : viewportRight
+  const width = Math.min(preferredWidth, Math.max(1, maxRight - minLeft))
+  const alignedLeft = align === 'start' ? normalizedAnchorRect.left : align === 'end'
+    ? normalizedAnchorRect.right - width
+    : (normalizedAnchorRect.left + normalizedAnchorRect.right - width) / 2
   const left = clamp(
-    anchorCenter - width / 2,
-    margin,
-    Math.max(margin, normalizedViewportWidth - margin - width)
+    alignedLeft,
+    minLeft,
+    Math.max(minLeft, maxRight - width)
   )
   const contentHeight = Math.max(1, popoverHeight)
   const targetHeight = Math.min(contentHeight, maximumHeight)
@@ -57,7 +70,9 @@ export function calculateComposerPopoverPlacement({
     1,
     normalizedViewportHeight - normalizedAnchorRect.bottom - margin - gap
   )
-  const openAbove = spaceAbove >= targetHeight || spaceAbove >= spaceBelow
+  const openAbove = preferredSide === 'above'
+    ? spaceAbove >= targetHeight || spaceAbove >= spaceBelow
+    : spaceBelow < targetHeight && spaceAbove > spaceBelow
   const availableHeight = openAbove ? spaceAbove : spaceBelow
   const maxHeight = Math.min(maximumHeight, availableHeight)
   const visibleHeight = Math.min(contentHeight, maxHeight)

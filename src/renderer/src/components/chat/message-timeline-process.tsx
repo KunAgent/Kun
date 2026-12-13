@@ -17,6 +17,7 @@ import {
   isBackgroundSubagentNoticeBlock
 } from './message-timeline-turns'
 import { TimelineVirtualList } from './TimelineVirtualList'
+import { ToolTrajectory, ToolTrajectoryPreview } from './ToolTrajectory'
 import { ToolStateMeta } from './ToolStateMeta'
 import { readToolPresentation } from '../../agent/tool-presentation'
 import { gmailToolThread } from './gmail-tool-card'
@@ -71,6 +72,7 @@ export type { ProcessSection } from './message-timeline-process-grouping'
 export function ProcessSectionRow({
   section,
   processing,
+  showTrajectory = true,
   reasoningDurationMs,
   singleReasoningSection,
   workspaceRoot,
@@ -81,6 +83,7 @@ export function ProcessSectionRow({
 }: {
   section: ProcessSection
   processing: boolean
+  showTrajectory?: boolean
   reasoningDurationMs?: number
   singleReasoningSection: boolean
   workspaceRoot: string
@@ -105,15 +108,11 @@ export function ProcessSectionRow({
   // Tool failures stay quiet on the batch header: only runtime/system errors
   // expand the group or tint the collapsed title. Inner rows keep their own tone.
   const hasRuntimeError = errorTone === 'error'
-  // ConversationTurn owns the single live animation at the visual bottom.
-  // Process sections stay quiet so reasoning cannot move that indicator back
-  // into the historical timeline.
-  const defaultExpanded =
-    (processing && hasRuntimeError) ||
-    sectionHasPendingApproval(section) ||
-    (processing && section.kind === 'execution' && sectionHasRequestUserInput(section)) ||
-    section.blocks.some(isNativeConnectionTool)
-  const forceExpanded = sectionHasPendingApproval(section)
+  // The trajectory marks discrete tool events. The only continuous working
+  // indicator still belongs to ConversationTurn at the visual bottom.
+  const defaultExpanded = (processing && hasRuntimeError) || section.blocks.some(isNativeConnectionTool)
+  const forceExpanded = sectionHasPendingApproval(section) ||
+    (processing && section.kind === 'execution' && sectionHasRequestUserInput(section))
   const expanded = hasDetails && (forceExpanded || (userExpanded ?? defaultExpanded))
   const title = describeProcessSection(section, t, {
     processing,
@@ -150,7 +149,7 @@ export function ProcessSectionRow({
       if (block.kind === 'compaction') {
         return <CompactionTimelineEntry block={block} processing={processing} />
       }
-      return (
+      const entry = (
         <ProcessEntryRow
           block={block}
           processing={processing}
@@ -159,6 +158,11 @@ export function ProcessSectionRow({
           allowThreadActions={allowThreadActions}
         />
       )
+      return block.kind === 'tool' && !processBlockHasGeneratedMedia(block) ? (
+        <ToolTrajectory blocks={section.blocks} processing={processing} animateEntry={showTrajectory}>
+          {entry}
+        </ToolTrajectory>
+      ) : entry
     }
   }
 
@@ -225,6 +229,10 @@ export function ProcessSectionRow({
           <span className={active && !hasRuntimeError ? 'ds-shiny-text' : ''}>{title}</span>
         </div>
       )}
+
+      {!expanded && processing && showTrajectory && canToggleSection && section.kind === 'execution' ? (
+        <ToolTrajectoryPreview blocks={section.blocks} onExpand={() => setUserExpanded(true)} animateEntry={userExpanded === null} />
+      ) : null}
 
       {!expanded && liveReasoningPreview ? (
         <button
@@ -309,7 +317,7 @@ function ProcessStackRows({
   const [openBlockId, setOpenBlockId] = useTimelineRowState<string | null>('openBlock', null)
   const [closedBlockIds, setClosedBlockIds] = useTimelineRowState<ReadonlySet<string>>('closedBlocks', new Set())
 
-  return (
+  const rows = (
     <TimelineVirtualList items={blocks} viewportRef={viewportRef} itemKey={processBlockKey}
       keepMounted={keepInteractiveProcessBlock} containsBlock={containsProcessBlock} className="ds-work-stack">
       {(block) => {
@@ -357,7 +365,7 @@ function ProcessStackRows({
           handleToggle()
         }
         const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-          if (!canToggle) return
+          if (!canToggle || event.target !== event.currentTarget) return
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
           handleToggle()
@@ -366,6 +374,7 @@ function ProcessStackRows({
         return (
           <div key={block.id} className="min-w-0" data-block-id={block.id}>
             <div
+              data-trajectory-row={block.id}
               role={canToggle ? 'button' : undefined}
               tabIndex={canToggle ? 0 : undefined}
               aria-expanded={canToggle ? open : undefined}
@@ -437,6 +446,9 @@ function ProcessStackRows({
       }}
     </TimelineVirtualList>
   )
+  return blocks.some((block) => block.kind === 'tool') ? (
+    <ToolTrajectory blocks={blocks} processing={processing}>{rows}</ToolTrajectory>
+  ) : rows
 }
 
 /**
@@ -494,7 +506,7 @@ function ProcessEntryRow({
     handleToggle()
   }
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!canToggle) return
+    if (!canToggle || event.target !== event.currentTarget) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     handleToggle()
@@ -503,6 +515,7 @@ function ProcessEntryRow({
   return (
     <div ref={workAnalytics.ref} className="flex flex-col" data-block-id={block.id}>
       <div
+        data-trajectory-row={block.kind === 'tool' ? block.id : undefined}
         role={canToggle ? 'button' : undefined}
         tabIndex={canToggle ? 0 : undefined}
         aria-expanded={canToggle ? open : undefined}

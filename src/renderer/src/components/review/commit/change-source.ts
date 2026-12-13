@@ -1,6 +1,7 @@
 import type { GitChangeEntry, GitChangeStatus, GitWorkingState } from '@shared/git-commit'
 import type { ChatBlock } from '../../../agent/types'
-import { extractUnifiedDiffText } from '../../../lib/diff-stats'
+import { conversationFileChanges } from '../../../lib/conversation-file-changes'
+import { groupTurns } from '../../chat/message-timeline-turns'
 
 /** What the Changes panel shows. Anything else is a task workspace id. */
 export type ChangeSourceId = 'conversation' | 'last-turn' | 'git-unstaged' | 'git-staged' | 'git-branch'
@@ -15,18 +16,15 @@ export function isConversationSource(id: string): id is 'conversation' | 'last-t
   return id === 'conversation' || id === 'last-turn'
 }
 
-/** Blocks of the latest reply: everything after the last user message. */
+/** Background notices and steering within a reply do not start another change set. */
 export function lastTurnBlocks(blocks: ChatBlock[]): ChatBlock[] {
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    if (blocks[index].kind === 'user') return blocks.slice(index + 1)
-  }
-  return blocks
+  const last = groupTurns(blocks).at(-1)
+  if (!last) return []
+  return last.user?.meta?.turnChangedPaths ? [last.user, ...last.blocks] : last.blocks
 }
 
-/** File changes the inspector can show (a tool block that carries a unified diff). */
-export function conversationFileCount(blocks: ChatBlock[]): number {
-  return blocks.filter((block) =>
-    block.kind === 'tool' && block.toolKind === 'file_change' && Boolean(extractUnifiedDiffText(block.detail))).length
+export function conversationFileCount(blocks: ChatBlock[], workspaceRoot?: string): number {
+  return conversationFileChanges(blocks, workspaceRoot).length
 }
 
 const STATUS_LETTERS: Record<GitChangeStatus, string> = {

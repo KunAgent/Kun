@@ -405,7 +405,9 @@ export function WorkbenchSideRail({
       disabled: !fileTreeEnabled, onClick: onToggleFileTree }] : []),
     panel(BUILTIN_RIGHT_PANEL_IDS.changes, t('rightPanelChanges'), FileEdit),
     ...(planPanelEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.plan, t('rightPanelPlan'), ClipboardList)] : []),
-    panel(BUILTIN_RIGHT_PANEL_IDS.browser, t('rightPanelBrowser'), Globe2)
+    panel(BUILTIN_RIGHT_PANEL_IDS.browser, t('rightPanelBrowser'), Globe2),
+    ...(!isRemoteWeb && typeof window !== 'undefined' && window.kunGui?.localSimulator
+      ? [panel(BUILTIN_RIGHT_PANEL_IDS.simulator, t('rightPanelSimulator'), Smartphone)] : [])
   ], [
     ...(onOpenSideChat ? [{ key: 'side-chat', label: t('sidePanelOpen'), icon: MessageCircleMore, active: sideChatOpen,
       disabled: !sideChatEnabled, onClick: onOpenSideChat, running: sideChatRunningCount > 0 }] : []),

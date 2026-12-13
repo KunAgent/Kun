@@ -1,5 +1,7 @@
 import { build } from 'esbuild'
 import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { acquireAppSessionReservation, OrphanedAppSessionError } from './app-session-reservation.js'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -122,6 +124,25 @@ function sessionOwner(pid: number, identity: string, startedAt = '2000-01-01T00:
 }
 
 describe('owned Service Manager real process lifecycle', () => {
+  it('reopens a crashed desktop profile with a recorded leftover before launching a real Manager', async () => {
+    const { session, input } = await fixture()
+    const previous = await acquireAppSessionReservation({ ...input, owner: sessionOwner(4_000_000, 'exited') })
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+    parents.push(child)
+    await once(child, 'spawn')
+    await previous.recordProcess({ pid: child.pid!, instanceId: 'manager-1' })
+    await writeFile(input.settingsPath, JSON.stringify({ preserved: 'original' }))
+    const other = createOwnedServiceManagerSession({ ownerKind: 'tui' })
+    sessions.push(other)
+    await expect(other.ensure(input)).rejects.toBeInstanceOf(OrphanedAppSessionError)
+    expect(runtimeProcessIsAlive(child.pid!)).toBe(true)
+    const manager = await session.ensure(input)
+    expect(runtimeProcessIsAlive(child.pid!)).toBe(false)
+    expect(manager.discovery.appOwner?.ownerSessionId).toBe(session.ownerSessionId)
+    expect((await fetch(`${manager.discovery.baseUrl}/health`)).ok).toBe(true)
+    expect(JSON.parse(await readFile(input.settingsPath, 'utf8'))).toMatchObject({ preserved: 'original' })
+  }, 20_000)
+
   it('stops the actual Manager process and listener, then reopens the original data', async () => {
     const { session, input } = await fixture()
     const first = await session.ensure(input)

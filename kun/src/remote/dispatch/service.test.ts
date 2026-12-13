@@ -3,7 +3,7 @@ import { remoteFixture } from '../testing/runtime.test-support.js'
 import { FileAgentDispatchIntentStore } from '../../delegation/agent-dispatch-intent-store.js'
 import { AgentDispatchService } from '../../delegation/agent-dispatch-service.js'
 import { kunToolPermissionModeSettings } from '../../contracts/policy.js'
-import { RemoteDispatch } from './service.js'
+import { dispatchView, RemoteDispatch } from './service.js'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const close of cleanups.splice(0)) await close() })
@@ -26,6 +26,13 @@ async function setup() {
   const params = { threadId: parent.id, intentId: intent.intentId, expectedRevision: intent.revision }
   return { ...f, parent, other, intent, service, start, params, validate }
 }
+it('keeps a native-mode assignment intact when the phone cannot represent its route', async () => {
+  const { intent } = await setup()
+  const assignment = { label: 'Review', agentId: 'codex', model: 'gpt', reasoningEffort: 'ultra' as const }
+  const view = dispatchView({ ...intent, recommendation: { ...intent.recommendation, assignments: [assignment] } })
+  expect(view.recommendation.assignments).toBeUndefined()
+  expect(assignment.reasoningEffort).toBe('ultra')
+})
 it('lists only the authorized parent, sanitizes cards, and advertises exact read/write capabilities', async () => {
   const f = await setup()
   const value = await f.call('dispatch.list', { threadId: f.parent.id })

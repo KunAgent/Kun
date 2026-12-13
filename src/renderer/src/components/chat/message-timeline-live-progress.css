@@ -1,0 +1,339 @@
+[data-wait-model] {
+  --wait-cycle: 2.4s;
+  --brand-pulse: #267bee;
+  --wait-ink: color-mix(in srgb, var(--brand-pulse) 72%, #10182b);
+  --wait-glow: var(--brand-pulse);
+  --wait-flash: var(--brand-flash, var(--brand-pulse));
+  --wait-surface: var(--ds-bg-canvas, #fcfcfd);
+  --wait-text-base: #5d6e8a;
+  --wait-text-peak: color-mix(in srgb, var(--brand-pulse) 80%, #0b1220);
+  --wait-time-color: #8b97aa;
+  --wait-track: color-mix(in srgb, var(--brand-pulse) 15%, transparent);
+  --wait-ink-ghost: color-mix(in srgb, var(--brand-pulse) 20%, transparent);
+}
+
+/* Primary brand hue drives the orbit/halo/ink; secondary flash adds tonal depth. */
+[data-wait-model='openai'], [data-wait-model='codex'] { --wait-ink: #283852; --brand-flash: #1b7dff; }
+[data-wait-model='claude'], [data-wait-model='anthropic'] { --brand-pulse: #e56125; --brand-flash: #ff9325; }
+[data-wait-model='deepseek'] { --brand-pulse: #4166f5; --brand-flash: #239aff; }
+[data-wait-model='gemini'], [data-wait-model='antigravity'] { --brand-pulse: #3976ef; --brand-flash: #a455ef; }
+[data-wait-model='grok'], [data-wait-model='xai'] { --brand-pulse: #475569; --brand-flash: #83a6bc; }
+[data-wait-model='kimi'] { --brand-pulse: #4443da; --brand-flash: #4c86ff; }
+[data-wait-model='alibaba'] { --brand-pulse: #773eee; --brand-flash: #aa65ff; }
+[data-wait-model='zhipu'], [data-wait-model='zai'] { --brand-pulse: #254ec9; --brand-flash: #29afbf; }
+[data-wait-model='mistral'] { --brand-pulse: #ec540c; --brand-flash: #f6a400; }
+[data-wait-model='minimax'] { --brand-pulse: #dc2646; --brand-flash: #ff6273; }
+[data-wait-model='doubao'] { --brand-pulse: #087cbe; --brand-flash: #12aaca; }
+[data-wait-model='mimo'] { --brand-pulse: #f3620c; --brand-flash: #ff7935; }
+[data-wait-model='stepfun'] { --brand-pulse: #008577; --brand-flash: #0bbfa5; }
+
+[data-theme='dark'] [data-wait-model] {
+  --wait-ink: color-mix(in srgb, var(--brand-pulse) 42%, white);
+  --wait-glow: color-mix(in srgb, var(--brand-pulse) 72%, white);
+  --wait-flash: color-mix(in srgb, var(--brand-flash, var(--brand-pulse)) 76%, white);
+  --wait-surface: var(--ds-bg-canvas, #0f1218);
+  --wait-text-base: #8796ad;
+  --wait-text-peak: color-mix(in srgb, var(--brand-flash, var(--brand-pulse)) 35%, white);
+  --wait-time-color: #5f6d82;
+  --wait-track: color-mix(in srgb, var(--brand-pulse) 28%, transparent);
+  --wait-ink-ghost: color-mix(in srgb, var(--wait-glow) 28%, transparent);
+}
+
+/* Fixed 18px box inside the 22px slot prevents layout shift across A/B/C swaps. */
+.ds-model-pulse {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--wait-ink);
+  isolation: isolate;
+}
+
+.ds-model-pulse-mark {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 11px;
+  height: 11px;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  background-color: currentColor;
+}
+
+/* Variant A · Orbit: static logo inside a fine track with a comet arc. */
+.ds-model-pulse[data-wait-variant='orbit']::before,
+.ds-model-pulse[data-wait-variant='orbit']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.ds-model-pulse[data-wait-variant='orbit']::before {
+  border: 1.25px solid var(--wait-track);
+  transition: border-color 120ms ease-out;
+}
+
+.ds-model-pulse[data-wait-variant='orbit']::after {
+  background: conic-gradient(
+    transparent 0 38%,
+    var(--wait-flash) 82%,
+    var(--wait-glow) 99.6%,
+    transparent 0
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.25px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 1.5px),
+    #000 calc(100% - 1.25px)
+  );
+  transition: opacity 120ms ease-out;
+}
+
+/* Variant B · Aura: static logo on a canvas-matched disc over a soft dual-tone halo. */
+.ds-model-pulse[data-wait-variant='aura'] .ds-model-pulse-mark {
+  width: 10.5px;
+  height: 10.5px;
+}
+
+.ds-model-pulse[data-wait-variant='aura']::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--wait-glow),
+    var(--wait-flash),
+    color-mix(in srgb, var(--wait-glow) 8%, transparent),
+    var(--wait-flash),
+    var(--wait-glow)
+  );
+  filter: blur(3px);
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.ds-model-pulse[data-wait-variant='aura']::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  z-index: 1;
+  border-radius: 50%;
+  background-color: var(--wait-surface);
+  pointer-events: none;
+}
+
+/* Variant C · Ink Fill: full-size silhouette filled cleanly from bottom to top. */
+.ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark {
+  width: 16px;
+  height: 16px;
+  color: var(--wait-ink-ghost);
+}
+
+.ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
+  position: absolute;
+  inset: 1px;
+  z-index: 3;
+  width: 16px;
+  height: 16px;
+  color: var(--wait-ink);
+}
+
+/* Label treatment per variant. */
+[data-wait-model] .ds-shiny-text {
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-size: 300% 100%;
+  background-position: 100% 0;
+}
+
+[data-wait-model][data-wait-variant='orbit'] .ds-shiny-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--wait-text-base) 0 38%,
+    var(--wait-text-peak) 50%,
+    var(--wait-text-base) 62% 100%
+  );
+}
+
+[data-wait-model][data-wait-variant='aura'] .ds-shiny-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--wait-text-base) 0 34%,
+    var(--wait-glow) 46%,
+    var(--wait-flash) 54%,
+    var(--wait-text-base) 66% 100%
+  );
+}
+
+[data-wait-model][data-wait-variant='ink'] .ds-shiny-text {
+  background-image: none;
+  background-size: auto;
+  background-position: 0 0;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  color: var(--wait-text-base);
+  animation: none;
+}
+
+/* Quiet elapsed readout with subtle per-digit roll on tick. */
+[data-wait-model] .ds-wait-elapsed {
+  color: var(--wait-time-color);
+}
+
+[data-wait-model] .ds-wait-elapsed > .tabular-nums {
+  display: inline-block;
+  vertical-align: baseline;
+  overflow-y: clip;
+}
+
+[data-wait-model] .ds-elapsed-digit-roll {
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-model-pulse {
+    animation: ds-model-variant-in 220ms ease-out both;
+  }
+
+  .ds-model-pulse[data-wait-variant='orbit']::after {
+    animation: ds-model-orbit 1.2s linear infinite;
+  }
+
+  .ds-model-pulse[data-wait-variant='aura']::before {
+    animation:
+      ds-model-orbit 4.8s linear infinite,
+      ds-model-aura-glow var(--wait-cycle) ease-in-out infinite;
+  }
+
+  .ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
+    animation: ds-model-ink-fill var(--wait-cycle) cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+
+  [data-wait-model][data-wait-variant='orbit'] .ds-shiny-text,
+  [data-wait-model][data-wait-variant='aura'] .ds-shiny-text {
+    animation: ds-model-shine var(--wait-cycle) cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  }
+
+  [data-wait-model][data-wait-variant='ink'] .ds-model-wave-char {
+    animation: ds-model-char-wave var(--wait-cycle) ease-in-out infinite;
+    animation-delay: calc(var(--char-index, 0) * var(--wave-step, 65ms));
+  }
+
+  [data-wait-model] .ds-elapsed-digit-roll {
+    animation: ds-elapsed-roll 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+[data-turn-live-status-owner='generic'][aria-hidden='true'] {
+  pointer-events: none;
+}
+
+[data-turn-live-status-owner='generic'][aria-hidden='true'] :is(
+  .ds-shiny-text,
+  .ds-model-pulse,
+  .ds-model-pulse-mark,
+  .ds-model-pulse-mark-fill,
+  .ds-model-wave-char
+),
+[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse::before,
+[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse::after {
+  animation-play-state: paused;
+}
+
+[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='orbit']::before {
+  border-color: var(--wait-glow);
+}
+
+[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='orbit']::after,
+[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='aura']::before {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-turn-live-status-owner='generic'] .ds-work-logo {
+    transform: none;
+    transition: none;
+  }
+
+  [data-turn-live-status-owner='generic'] .ds-shiny-text {
+    animation: none;
+  }
+
+  [data-wait-model][data-wait-variant] .ds-shiny-text {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--wait-text-base);
+    animation: none;
+  }
+
+  .ds-model-pulse[data-wait-variant='orbit']::after {
+    rotate: 40deg;
+  }
+
+  .ds-model-pulse[data-wait-variant='aura']::before {
+    opacity: 0.55;
+  }
+
+  .ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes ds-model-variant-in {
+  from { opacity: 0.28; }
+  to { opacity: 1; }
+}
+
+@keyframes ds-model-orbit {
+  to { rotate: 360deg; }
+}
+
+@keyframes ds-model-aura-glow {
+  0%, 100% { opacity: 0.32; scale: 0.9; }
+  50% { opacity: 0.82; scale: 1.08; }
+}
+
+@keyframes ds-model-ink-fill {
+  0% { clip-path: inset(100% 0 0 0); opacity: 1; }
+  50%, 78% { clip-path: inset(0 0 0 0); opacity: 1; }
+  100% { clip-path: inset(0 0 0 0); opacity: 0; }
+}
+
+@keyframes ds-model-shine {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+@keyframes ds-model-char-wave {
+  0%, 55%, 100% { opacity: 0.42; }
+  22% { opacity: 1; }
+}
+
+@keyframes ds-elapsed-roll {
+  from {
+    transform: translateY(45%);
+    opacity: 0;
+    filter: blur(1.2px);
+  }
+  to {
+    transform: none;
+    opacity: 1;
+    filter: none;
+  }
+}

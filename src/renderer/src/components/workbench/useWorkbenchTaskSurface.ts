@@ -139,6 +139,17 @@ export function useWorkbenchTaskSurface(input: {
     ? activeThread?.id ?? ''
     : ''
 
+  // Pattern opt-in belongs to one drawing draft, never to the whole workspace.
+  const draftBoard = hasProvisionalDesignDocument ? cachedDesignSurface?.documentId : undefined
+  useEffect(() => {
+    const store = useDesignWorkspaceStore.getState()
+    // Creating the first thread also changes the scope before profile compilation.
+    if (store.drawingCreationSubmitting && !designProfileLocked) return
+    if (store.designContext.patternChoice || (!designProfileLocked && store.designContext.patternSnapshot)) {
+      store.updateDesignContext({ patternChoice: undefined, ...(!designProfileLocked ? { patternSnapshot: undefined } : {}) })
+    }
+  }, [draftScope, draftBoard, designProfileLocked])
+
   useEffect(() => {
     if (taskSurface === 'code') useDesignWorkspaceStore.getState().cancelDrawingCreation()
   }, [taskSurface])

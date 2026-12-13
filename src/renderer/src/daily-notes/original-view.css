@@ -1,0 +1,135 @@
+.daily-notes .note-page.note-original {
+  --original-blue: #4269df;
+  --original-blue-ink: light-dark(#365aca, #a5baff);
+  --original-blue-soft: light-dark(#edf2ff, #23335c);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  padding: 0 clamp(12px, 4vw, 22px);
+  cursor: default;
+}
+.daily-notes .note-page.note-original[hidden] { display: none; }
+.daily-notes :is(.note-original-toolbar, .note-original-actions, .note-original-selection) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+.daily-notes .note-original-toolbar { min-height: 40px; border-bottom: 1px solid var(--line); z-index: 3; }
+.daily-notes .note-original-actions {
+  min-height: 50px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.daily-notes :is(.note-original-toolbar, .note-original-actions, .note-original-selection, .note-original-link-form, .note-original-sync, .note-original-toast) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 6px;
+  gap: 5px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.daily-notes .note-original-toolbar > button { min-width: 25px; font-size: 14px; }
+.daily-notes .note-original button svg { flex: none; }
+.daily-notes .note-original :is(.note-original-toolbar, .note-original-actions, .note-original-selection, .note-original-link-form, .note-original-sync) button:not(:disabled):hover,
+.daily-notes .note-original button[aria-pressed='true'] { color: var(--original-blue-ink); background: var(--original-blue-soft); }
+.daily-notes .note-original button.note-original-primary { color: var(--original-blue-ink); }
+.daily-notes .note-original-selection button.note-original-primary { padding-inline: 8px; background: var(--original-blue-soft); }
+.daily-notes .note-original-save {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  min-width: 0;
+  font-size: 12px;
+}
+.daily-notes .note-original-save svg { flex: none; }
+.daily-notes .note-original-save span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-notes .note-original-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.daily-notes .note-original-style { position: relative; }
+.daily-notes :is(.note-original-style-options, .note-original-selection, .note-original-link-form) {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--popover);
+  padding: 4px;
+  box-shadow: 0 6px 22px #16295c29, 0 2px 4px #15204514;
+}
+.daily-notes .note-original-style-options { top: 100%; left: 0; min-width: 112px; display: grid; }
+.daily-notes .note-original-style-options button { justify-content: start; }
+.daily-notes .note-original-body { flex: 1; min-height: 0; position: relative; overflow: auto; cursor: text; }
+.daily-notes .note-original-body .note-editor { margin-top: 0; }
+.daily-notes .note-original-body .note-editor .cm-content { padding: 12px 0 48px; }
+.daily-notes .note-original-body .note-editor .cm-line { padding-inline: 4px; }
+.daily-notes .note-original-body .cm-content ::selection { background: light-dark(#dce7ff, #314c85); }
+.daily-notes .note-original-body .note-original-heading { font-weight: 650; margin-top: 13px; }
+.daily-notes .note-original-body :is(.h1, .h2) { font-size: 20px; }
+.daily-notes .note-original-body :is(.h3, .h4) { font-size: 16px; }
+.daily-notes .note-original-body .note-original-quote {
+  border-inline-start: 3px solid light-dark(#adc2fa, #5573c5);
+  padding-inline-start: 12px !important;
+  color: var(--muted);
+}
+.daily-notes .note-original-StrongEmphasis { font-weight: 700; }
+.daily-notes .note-original-Emphasis { font-style: italic; }
+.daily-notes .note-original-Link { color: var(--original-blue-ink); }
+.daily-notes .note-original-body.is-source .cm-content { font-family: ui-monospace, monospace; font-size: 13px; }
+.daily-notes .note-original-body .note-original-converted { background: var(--original-blue-soft); border-radius: 7px; }
+.daily-notes .note-original-body .note-checkbox:checked { background: var(--original-blue); border-color: var(--original-blue) !important; }
+.daily-notes .note-original-body .note-original-task-detail {
+  margin-inline-start: 8px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--original-blue-ink);
+  font-size: 12px;
+}
+.daily-notes .note-original-task-detail:hover { text-decoration: underline; }
+.daily-notes .note-original-selection { inset-inline-end: 3px; max-width: calc(100% - 8px); cursor: default; }
+.daily-notes .note-original-link-form {
+  position: relative;
+  flex: none;
+  margin: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.daily-notes .note-original-link-form input { min-width: 70px; flex: 1; border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; background: var(--elevated); }
+.daily-notes .note-original-link-form [role='alert'] { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.daily-notes .note-original-source { margin-inline-start: auto; }
+.daily-notes :is(.note-original-sync, .note-original-toast) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.daily-notes .note-original-sync { margin-top: 6px; background: var(--original-blue-soft); }
+.daily-notes .note-original-sync > span { flex: 1; }
+.daily-notes .note-original-toast {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  background: light-dark(#28334a, #354365);
+  color: #fff;
+  box-shadow: 0 6px 18px #16295c21;
+}
+.daily-notes .note-original-toast > span { flex: 1 0 max-content; display: inline-flex; align-items: center; gap: 6px; }
+.daily-notes .note-original-toast svg { color: #9be4c9; }
+.daily-notes .note-original-toast button { color: #c9daff; }
+.daily-notes .note-original-toast button:hover { background: #ffffff24; }
+.daily-notes .note-original-actions .note-attachment-feedback { flex-basis: 100%; }

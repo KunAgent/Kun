@@ -69,7 +69,7 @@ export function applyRoomToolPolicy(context: ToolHostContext, thread: ThreadReco
     ? [...intersected, 'send_im_message'] : intersected
   return {
     ...context,
-    roomStepKind: policy.kind, roomAgent: Boolean(policy.participantAgentId),
+    roomStepKind: policy.kind, roomAgent: Boolean(policy.participantAgentId), roomParticipantAgentId: policy.participantAgentId,
     roomPeer: peerTools.length > 0,
     // Native escalations stay denied. Only assigned, workspace-scoped file reads may cross the Kun bridge.
     unattendedRoomReads: unattendedCodexDiscussion

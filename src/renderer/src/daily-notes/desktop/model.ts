@@ -1,7 +1,7 @@
 import { shiftDay } from '../calendar'
 import type { NoteTask } from '../tasks'
 
-export type DesktopTask = Pick<NoteTask, 'line' | 'parentLine' | 'text' | 'done' | 'quadrant'> & {
+export type DesktopTask = Pick<NoteTask, 'line' | 'parentLine' | 'text' | 'done' | 'quadrant' | 'attachmentIds'> & {
   /** The host's persistent task ID, never a line number or a title. */
   id: string
   /** The current Daily Notes page, not a due date. */
@@ -28,7 +28,7 @@ export type DesktopOrganizationChange =
   | { type: 'set-task-tags'; taskId: string; tagIds: string[] }
 
 export type DesktopScope =
-  | { kind: 'all' | 'today' | 'week' | 'inbox' | 'completed' }
+  | { kind: 'all' | 'today' | 'week' | 'inbox' | 'completed' | 'earlier' }
   | { kind: 'list'; id: string }
 
 export function taskOrganization(snapshot: DesktopOrganizationSnapshot, id: string): DesktopTaskOrganization {
@@ -51,6 +51,7 @@ export function filterDesktopTasks<T extends DesktopTask>(
   return tasks.filter(task => {
     if (task.parentLine !== null) return false
     if (scope.kind === 'completed' && !task.done) return false
+    if (scope.kind === 'earlier' && (task.done || task.day >= today)) return false
     if (scope.kind === 'today' && task.day !== today) return false
     if (scope.kind === 'week' && (task.day < today || task.day > weekEnd)) return false
     const organization = taskOrganization(snapshot, task.id)
@@ -83,6 +84,16 @@ export function desktopMoveDestinations(snapshot: DesktopOrganizationSnapshot, q
     if (items.length) groups.push({ ...group, items })
   }
   return groups
+}
+
+const listColors = ['violet', 'mint', 'amber', 'blue'] as const
+
+// Organization has no color field; use a stable display color without changing persisted data.
+export function desktopListColor(id: string | null) {
+  if (id === null) return undefined
+  let hash = 0
+  for (let i = 0; i < id.length; i++) hash = (31 * hash + id.charCodeAt(i)) >>> 0
+  return listColors[hash % listColors.length]
 }
 
 export function desktopListPath(snapshot: DesktopOrganizationSnapshot, id: string | null, inbox: string): string {

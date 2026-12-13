@@ -15,6 +15,9 @@
   "usagePanelModeLabel": "한도 표시 방식",
   "usagePanelModeUsed": "사용",
   "usagePanelModeLeft": "남음",
+  "trayQuotaProviderWindow": "제공업체 / 기간",
+  "trayQuotaResetCount": "초기화 / 수량",
+  "trayQuotaRemaining": "남은 할당량",
   "usagePanelShowUsedHint": "각 구간에서 사용한 양 표시",
   "usagePanelShowLeftHint": "각 구간에서 남은 양 표시",
   "usagePanelUsedPercent": "{{percent}} 사용",
@@ -114,5 +117,16 @@
   "usagePanelByModel": "모델별",
   "usagePanelByAgent": "Agent별",
   "usagePanelAgentUsage": "Agent 사용량",
-  "usagePanelAgentsEmpty": "이 기간에 Agent 사용량이 없습니다."
+  "usagePanelAgentsEmpty": "이 기간에 Agent 사용량이 없습니다.",
+  "usagePanelAllTokens": "전체 토큰",
+  "usagePanelShare": "비율",
+  "usagePanelShareOfTotal": "전체의 {{percent}}",
+  "usagePanelDetails": "사용량 상세 내역",
+  "usagePanelModelCount": "모델 {{count}}개",
+  "usagePanelViewAccount": "계정 한도 보기",
+  "usagePanelShortCost": "비용",
+  "usagePanelIncludesSide": "하위 에이전트 포함",
+  "usagePanelNoEstimate": "API 예상 비용 없음",
+  "usagePanelReportedLabel": "보고된 비용",
+  "usagePanelEstimatedLabel": "API 예상 비용"
 }

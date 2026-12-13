@@ -192,6 +192,8 @@ export function normalizeModelReasoningCapability(
   return {
     supportedEfforts,
     defaultEffort: resolvedDefault,
+    ...(input.persistentBudget && ModelReasoningCapabilityMetadata.shape.persistentBudget.safeParse(input.persistentBudget).success
+      ? { persistentBudget: input.persistentBudget } : {}),
     ...(ModelReasoningCapabilityMetadata.shape.nativeEfforts.safeParse(input.nativeEfforts).success && input.nativeEfforts ? { nativeEfforts: input.nativeEfforts } : {}),
     ...(ModelReasoningCapabilityMetadata.shape.nativeDefaultEffort.safeParse(input.nativeDefaultEffort).success && input.nativeDefaultEffort ? { nativeDefaultEffort: input.nativeDefaultEffort } : {}),
     ...(ModelReasoningCapabilityMetadata.shape.effortMapping.safeParse(input.effortMapping).success && input.effortMapping ? { effortMapping: input.effortMapping } : {}),

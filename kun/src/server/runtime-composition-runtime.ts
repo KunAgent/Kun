@@ -654,6 +654,7 @@ export function createServerRuntimeComposition(
         () => services.mcpProviders.close(),
         () => services.gmail.dispose(),
         () => model.githubApp?.service.dispose(),
+        () => model.xGrok.dispose(),
         () => model.gmailLocalModel?.dispose(),
         () => migrationService.shutdown(),
         () => migrationImportService.shutdown(),

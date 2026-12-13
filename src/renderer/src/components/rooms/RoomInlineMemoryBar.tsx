@@ -203,6 +203,16 @@ export function RoomInlineMemoryBar({
     )
   }
 
+  // Inline edits create ordinary memories and would discard the Code source binding.
+  if (first.candidate.codeImport) {
+    if (first.candidate.roomId !== roomId) return null
+    return <aside className="direct-memory-bar" aria-label={t('agentsMemoryCandidates')}>
+      <button type="button" className="rooms-run-secondary" onClick={onOpenReview}>
+        {t('memoryTab_code')} · {t('memoryTab_pending')}
+      </button>
+    </aside>
+  }
+
   const isUpdate = Boolean(first.target)
   const isScopedCreate = first.candidate.action === 'create'
     && !first.candidate.targetId

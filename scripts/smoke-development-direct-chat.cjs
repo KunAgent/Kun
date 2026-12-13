@@ -23,6 +23,7 @@ const { exerciseWorkAssistantAgent } = require('./smoke-work-assistant-agent.cjs
 const { exerciseOnboarding } = require('./smoke-onboarding.cjs')
 const { exerciseWhatsNew } = require('./smoke-whats-new.cjs')
 const { exerciseGuidedTours } = require('./smoke-guided-tours.cjs')
+const { prepareXGrokFixture, exerciseXGrok } = require('./smoke-x-grok.cjs')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { execFile, spawn } = require('node:child_process')
@@ -64,6 +65,8 @@ async function main() {
     'Layered avatar evidence must stay offline')
   assert(!(process.argv.includes('--wardrobe-only') && process.argv.includes('--real-model')),
     'Desktop wardrobe removal evidence must stay offline')
+  const xGrokOnly = process.argv.includes('--x-grok-only')
+  assert(!(xGrokOnly && process.argv.includes('--real-model')), 'X connector evidence must stay offline')
   const timeoutMs = positiveIntegerArgument('--timeout-ms', 180_000)
   const evidenceRoot = resolve(argumentValue('--evidence') ?? join(repositoryRoot, 'dist', 'rooms-direct-smoke'))
   for (const entry of ['out/main/index.js', 'kun/dist/cli/serve-entry.js']) {
@@ -107,6 +110,7 @@ async function main() {
       home, appData, localAppData, temporaryDirectory
     }), { rendererPort, temporaryRoot })
     isolatedEnvironment.NODE_ENV = 'development'
+    const xGrokFixture = xGrokOnly ? await prepareXGrokFixture(temporaryRoot, isolatedEnvironment) : undefined
     if (process.argv.includes('--work-annotations-only')) isolatedEnvironment.KUN_STARTUP_TIMEOUT_MS = String(timeoutMs)
     // Development builds fake an upgrade from this version to show the post-update dialog.
     if (process.argv.includes('--whats-new-only')) isolatedEnvironment.KUN_RELEASE_NOTICE_FROM = argumentValue('--whats-new-from') ?? '0.3.8'
@@ -194,6 +198,7 @@ async function main() {
     await resize(electronApplication, 1360, 900)
     await page.locator(onboarding ? '[data-onboarding-step]' : '[data-workspace-mode-trigger]').first().waitFor({ timeout: timeoutMs })
     const exercise = onboarding ? exerciseOnboarding
+      : xGrokOnly ? exerciseXGrok
       : process.argv.includes('--whats-new-only') ? exerciseWhatsNew
       : process.argv.includes('--guided-tours-only') || process.argv.includes('--code-tour-only') ? exerciseGuidedTours
       : process.argv.includes('--agent-models-only') ? exerciseAgentModelControls
@@ -212,7 +217,7 @@ async function main() {
       : process.argv.includes('--approvals') ? exerciseRoomApprovals
         : process.argv.includes('--pin-stream') ? exercisePinStream : exerciseDirectChat
     const exercised = exercise({ page, request: runtimeRequest, poll, capture, recordDiagnostic, fixture: modelFixture,
-      application: electronApplication, workspaceRoot, real: process.argv.includes('--real-model'),
+      application: electronApplication, workspaceRoot, xGrokFixture, profile, real: process.argv.includes('--real-model'),
       resize: (width, height) => resize(electronApplication, width, height),
       switchCode: () => switchMode(page, 'chat'),
       openPrivate: (name) => openAgentPrivateChat({ page, name, switchCode: () => switchMode(page, 'chat') }),

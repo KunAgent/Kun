@@ -41,7 +41,8 @@ export function VirtualProcessTimeline({ entries, ...rowProps }: Props): ReactEl
       estimateSize={estimateEntry} keepMounted={keepEntry} containsBlock={containsBlock} className="flex min-w-0 flex-col gap-1">
       {(entry) => entry.kind === 'runtime_error'
         ? <TimelineRuntimeError block={entry.block} />
-        : <ProcessSectionRow section={entry.section} {...rowProps} />}
+        : <ProcessSectionRow {...rowProps} section={entry.section}
+            showTrajectory={rowProps.showTrajectory !== false && entry === rows.at(-1)} />}
     </TimelineVirtualList>
   )
 }

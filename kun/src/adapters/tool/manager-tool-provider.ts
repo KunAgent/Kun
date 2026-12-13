@@ -403,9 +403,9 @@ export function createManagerToolProvider(
         name: 'workspace_integrate',
         description:
           'Integrate a finished task worktree back into the user\'s source ' +
-          'checkout (apply-patch or merge-branch). Normally asks the user to ' +
-          'confirm (and defers to the user when running unattended), except on ' +
-          'user-enabled Autopilot topics once the latest dispatch has worker_verdict ' +
+          'checkout (apply-patch or merge-branch). Interactive Full access integrates ' +
+          'without prompting; other interactive modes ask for confirmation. Unattended ' +
+          'turns defer to the user. On Autopilot, integration instead requires worker_verdict ' +
           '"passed" and zero failed checks. Relay `userReport` to the user verbatim.',
         inputSchema: {
           type: 'object',

@@ -1,11 +1,73 @@
 import { describe, expect, it } from 'vitest'
-import { chatBlockFromItem, mergeChatBlocks } from './kun-mapper'
-import type { ThreadEventSink } from './types'
+import { chatBlockFromItem, mergeChatBlocks, runtimeProjectionActionsFromEvent } from './kun-mapper'
+import { mergeToolProjectionMeta } from '../store/chat-projection-reducer-support'
+import type { CoreTurnItemJson } from './kun-contract'
 import {
   PRESENTATION_STUDIO_EXTENSION_ID,
   presentationStudioCanonicalToolId,
   presentationStudioModelAlias
 } from '@shared/presentation-artifact'
+
+describe('native parallel batch projection', () => {
+  const call: CoreTurnItemJson = {
+    id: 'item_tool_turn_1_call_1', turnId: 'turn_1', threadId: 'thr_1', role: 'tool',
+    status: 'running', createdAt: '2024-01-01T00:00:00.000Z', kind: 'tool_call',
+    callId: 'call_1', toolName: 'read', arguments: { path: 'a.txt' }
+  }
+  const result: CoreTurnItemJson = {
+    ...call, id: 'item_call_1', kind: 'tool_result', status: 'completed', arguments: undefined,
+    output: { text: 'read complete' }
+  }
+  const presentation = { version: 1, source: 'native', kind: 'read', parallelBatchId: 'parallel-1' }
+
+  it('projects the marked running update and retains it when the live result arrives', () => {
+    const running = runtimeProjectionActionsFromEvent({
+      kind: 'item_updated', seq: 18, item: { ...call, meta: { toolPresentation: presentation } }
+    }).find((action) => action.type === 'tool_updated')?.payload
+    const completed = runtimeProjectionActionsFromEvent({
+      kind: 'item_completed', seq: 19, item: result
+    }).find((action) => action.type === 'tool_updated')?.payload
+    expect(running).toMatchObject({ status: 'running', meta: { parallelBatchId: 'parallel-1' } })
+    expect(completed).toMatchObject({ itemId: running?.itemId, status: 'success' })
+    expect(completed?.meta).not.toHaveProperty('parallelBatchId')
+    expect(mergeToolProjectionMeta(running?.meta, completed?.meta)).toMatchObject({
+      parallelBatchId: 'parallel-1', sourceItemKind: 'tool_result'
+    })
+  })
+
+  it.each([false, true])('preserves distinct batches and unmarked calls in replay (result first: %s)', (resultFirst) => {
+    const blocks = ['parallel-1', 'parallel-1', 'parallel-2', 'parallel-2', undefined].flatMap((parallelBatchId, index) => {
+      const callId = `call_${index}`
+      const replayedCall = chatBlockFromItem({
+        ...call, id: `item_tool_turn_1_${callId}`, callId, status: 'completed',
+        ...(parallelBatchId ? { meta: { toolPresentation: { ...presentation, parallelBatchId } } } : {})
+      })!
+      const replayedResult = chatBlockFromItem({ ...result, id: `item_${callId}`, callId })!
+      return resultFirst ? [replayedResult, replayedCall] : [replayedCall, replayedResult]
+    })
+    const merged = mergeChatBlocks(blocks)
+    expect(merged).toHaveLength(5)
+    expect(merged.map((block) => block.kind === 'tool' && block.meta?.parallelBatchId)).toEqual([
+      'parallel-1', 'parallel-1', 'parallel-2', 'parallel-2', undefined
+    ])
+    for (const block of merged) {
+      expect(block).toMatchObject({ kind: 'tool', status: 'success', meta: { sourceItemKind: 'tool_result' } })
+    }
+  })
+
+  it('does not infer parallelism from transport IDs, payloads or non-native presentation', () => {
+    const event = {
+      kind: 'item_updated' as const, seq: 18, batchId: 'sse-1',
+      item: {
+        ...call, arguments: { parallelBatchId: 'argument' },
+        meta: { parallelBatchId: 'raw', toolPresentation: { ...presentation, source: 'acp' } }
+      }
+    }
+    const action = runtimeProjectionActionsFromEvent(event).find((action) => action.type === 'tool_updated')
+    expect(action?.payload.status).toBe('running')
+    expect(action?.payload.meta).not.toHaveProperty('parallelBatchId')
+  })
+})
 
 describe('tool presentation inference', () => {
   it('prefers explicit toolKind from Kun over local heuristics', () => {

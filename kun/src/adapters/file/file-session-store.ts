@@ -398,6 +398,10 @@ export class FileSessionStore implements SessionStore {
     return loadUsageRecordsFromIndex(this.usageIndex, () => listThreadDirs(this.dataDir), options)
   }
 
+  loadUsageCheckpoints(threadId: string, sinceSeq: number) {
+    return isSafeThreadId(threadId) ? this.usageIndex.loadUsageCheckpoints(threadId, sinceSeq) : Promise.resolve([])
+  }
+
   async loadLatestUsageSnapshots(
     options: { threadIds?: string[] } = {}
   ): Promise<SessionLatestUsageSnapshot[]> {

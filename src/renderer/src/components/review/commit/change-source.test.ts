@@ -17,11 +17,11 @@ const file = (path: string, status: ReadyState['staged'][number]['status'] = 'mo
 describe('change sources', () => {
   it('takes the blocks after the last user message as the last turn', () => {
     const blocks = [
-      { kind: 'user', id: 'u1' },
-      { kind: 'assistant', id: 'a1' },
-      { kind: 'user', id: 'u2' },
-      { kind: 'assistant', id: 'a2' }
-    ] as unknown as ChatBlock[]
+      { kind: 'user', id: 'u1', text: 'first' },
+      { kind: 'assistant', id: 'a1', text: 'first reply' },
+      { kind: 'user', id: 'u2', text: 'second' },
+      { kind: 'assistant', id: 'a2', text: 'second reply' }
+    ] satisfies ChatBlock[]
     expect(lastTurnBlocks(blocks).map((block) => block.id)).toEqual(['a2'])
     expect(lastTurnBlocks(blocks.slice(1, 2)).map((block) => block.id)).toEqual(['a1'])
   })

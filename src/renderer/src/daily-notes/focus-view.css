@@ -1,0 +1,156 @@
+.daily-notes .note-focus-detail {
+  --detail-accent: light-dark(#4269df, #a5b9ff);
+  --detail-accent-soft: light-dark(#eef3ff, #273550);
+  --detail-inset: clamp(12px, 5cqi, 24px);
+  --task-primary: light-dark(#4269df, #7998ff);
+  --accent: #4269df;
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.daily-notes .note-focus-detail :is(.note-detail-bar, .note-detail-scroll, .note-detail-actions) {
+  padding-inline: var(--detail-inset);
+}
+.daily-notes .note-focus-detail .note-detail-bar {
+  min-height: 44px;
+  padding-block: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.daily-notes .note-focus-detail .note-crumb-back { color: var(--detail-accent); }
+.daily-notes .note-focus-detail .note-detail-scroll { padding-block: 18px 20px; }
+.daily-notes .note-focus-detail .note-detail-title-row {
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.daily-notes .note-focus-detail .note-detail-title-row .note-task-check-target { width: 24px; min-height: 32px; }
+.daily-notes .note-focus-detail .note-detail-title-row .note-checkbox { width: 19px; height: 19px; }
+.daily-notes .note-focus-detail .note-checkbox { accent-color: #4269df; }
+.daily-notes .note-focus-detail .has-q1 { --detail-q: var(--q1); --detail-q-bg: var(--q1-bg); }
+.daily-notes .note-focus-detail .has-q2 { --detail-q: var(--q2); --detail-q-bg: var(--q2-bg); }
+.daily-notes .note-focus-detail .has-q3 { --detail-q: var(--q3); --detail-q-bg: var(--q3-bg); }
+.daily-notes .note-focus-detail .has-q4 { --detail-q: var(--q4); --detail-q-bg: var(--q4-bg); }
+.daily-notes .note-focus-detail .note-detail-title-row .note-checkbox:not(:checked) {
+  appearance: none;
+  border: 1.5px solid var(--detail-q, var(--task-muted));
+  border-radius: 5px;
+  background: var(--detail-q-bg, var(--paper));
+}
+.daily-notes .note-focus-detail :is(.note-detail-title-row h1, .note-focus-title-input) { font-size: 21px; line-height: 1.35; }
+.daily-notes .note-focus-detail .note-detail-title-row h1.is-completed { color: var(--task-muted); text-decoration: line-through; }
+.daily-notes .note-focus-detail .note-focus-inline {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border-radius: 5px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+}
+.daily-notes .note-focus-detail .note-focus-inline:not(:disabled):hover { background: var(--hover); }
+.daily-notes .note-focus-detail .note-detail-meta {
+  margin: 10px 0 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+.daily-notes .note-focus-detail :is(.note-focus-date, .note-focus-quadrant) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  min-width: 0;
+  max-width: 100%;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 6px;
+}
+.daily-notes .note-focus-detail :is(.note-focus-date, .note-focus-quadrant:not([class*="note-q"])) {
+  color: var(--detail-accent);
+  background: var(--detail-accent-soft);
+}
+.daily-notes .note-focus-detail .note-focus-quadrant.note-q1 { color: light-dark(#a52f2b, #ff8f86); }
+.daily-notes .note-focus-detail .note-focus-quadrant.note-q2 { color: light-dark(#8a4d19, #ffb873); }
+.daily-notes .note-focus-detail .note-focus-quadrant.note-q3 { color: var(--detail-accent); }
+.daily-notes .note-focus-detail .note-focus-quadrant.note-q4 { color: light-dark(#166341, #79ccbc); }
+.daily-notes .note-focus-detail :is(.note-focus-date, .note-focus-quadrant) > svg { flex: none; }
+.daily-notes .note-focus-detail .note-focus-date { position: relative; }
+.daily-notes .note-focus-detail .note-focus-date input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.daily-notes .note-focus-detail .note-focus-date input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.daily-notes .note-focus-detail .note-focus-date:focus-within { outline: 2px solid var(--detail-accent); outline-offset: 2px; }
+.daily-notes .note-focus-detail .note-detail-quadrant {
+  min-width: 0;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.daily-notes .note-focus-detail .note-detail-quadrant option { color: var(--ink); background: var(--paper); }
+.daily-notes .note-focus-detail .note-detail-section { border: 0; margin: 16px 0 0; padding: 0; }
+.daily-notes .note-focus-detail .note-detail-description { color: var(--ink); }
+.daily-notes .note-focus-detail .note-detail-description.is-empty { color: var(--task-muted); }
+.daily-notes .note-focus-detail .note-focus-description-input {
+  width: 100%;
+  min-height: 72px;
+  field-sizing: content;
+  padding: 6px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.7;
+}
+.daily-notes .note-focus-detail .note-focus-section-head { display: flex; align-items: baseline; gap: 7px; }
+.daily-notes .note-focus-detail .note-focus-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.daily-notes .note-focus-detail .note-focus-progress-head h2 { margin: 0; }
+.daily-notes .note-focus-detail .note-focus-count { color: var(--task-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.daily-notes .note-focus-detail .note-focus-progress {
+  display: block;
+  width: min(100%, 85px);
+  height: 4px;
+  margin: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 3px;
+  appearance: none;
+  color: #4269df;
+  background: var(--detail-accent-soft);
+}
+.daily-notes .note-focus-detail .note-focus-progress::-webkit-progress-bar { background: var(--detail-accent-soft); }
+.daily-notes .note-focus-detail .note-focus-progress::-webkit-progress-value { background: #4269df; border-radius: 3px; }
+.daily-notes .note-focus-detail .note-focus-progress::-moz-progress-bar { background: #4269df; }
+.daily-notes .note-focus-detail .note-focus-add-form { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.daily-notes .note-focus-detail .note-focus-add-form input { flex: 1 1 140px; min-width: 0; }
+.daily-notes .note-focus-detail :is(.note-task-add, .note-focus-edit, .note-focus-locate) { color: var(--detail-accent); }
+.daily-notes .note-focus-detail .note-focus-edit { margin-inline-start: auto; }
+.daily-notes .note-focus-detail .note-focus-error { margin: 7px 0 0; font-size: 12px; color: light-dark(#a52f2b, #ff8f86); }
+.daily-notes .note-focus-detail .note-detail-actions { flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 54px; }
+.daily-notes .note-focus-detail .note-focus-locate { margin-inline-end: auto; }
+.daily-notes .note-focus-detail .note-detail-actions .note-send-kun {
+  color: var(--detail-accent);
+  background: var(--detail-accent-soft);
+}
+.daily-notes .note-focus-detail .note-attachments-bar { flex-wrap: wrap; }
+.daily-notes .note-focus-detail .note-attachments-bar .note-quiet-button { color: var(--detail-accent); }
+.daily-notes .note-focus-detail .note-attachment-list { grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr)); }
+.dnt-inspector:has(> .dnt-native-detail > .note-focus-detail) { display: flex; flex-direction: column; }
+.dnt-inspector:has(> .dnt-native-detail > .note-focus-detail) > :not(.dnt-native-detail) { flex: none; }
+.dnt-native-detail:has(> .note-focus-detail) { flex: 1 1 auto; min-height: 0; }
+@container (max-width: 350px) {
+  .daily-notes .note-focus-detail .note-detail-actions { padding-block: 6px; }
+  .daily-notes .note-focus-detail .note-detail-actions :is(.note-start-session, .note-send-kun) { padding-inline: 6px; }
+}

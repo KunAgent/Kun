@@ -6,6 +6,7 @@ import { applyRuntimeEvent, hydrateProjectedChildRuns, projectThreadSnapshot } f
 const execFile = promisify(execFileCallback)
 import { safeMessage, isMissingThread, attachmentIdsFromProjection } from './controller-utils.js'
 import { TuiControllerBase } from './controller-base.js'
+import { ModelReasoningEffort } from '../contracts/capabilities-core.js'
 import { threadUsageSummary } from './turn-timing.js'
 
 export abstract class TuiControllerThreads extends TuiControllerBase {
@@ -122,7 +123,7 @@ export abstract class TuiControllerThreads extends TuiControllerBase {
         model: this.options.model,
         providerId: this.options.providerId,
         accountId: this.options.accountId,
-        preferred: latestConfiguredTurn?.reasoningEffort ?? this.stateValue.reasoningEffort
+        preferred: ModelReasoningEffort.safeParse(latestConfiguredTurn?.reasoningEffort).data ?? this.stateValue.reasoningEffort
       })
       this.patch({
         view: 'chat',
@@ -177,7 +178,7 @@ export abstract class TuiControllerThreads extends TuiControllerBase {
                     model: event.model ?? this.options.model,
                     providerId: event.providerId ?? this.options.providerId,
                     accountId: event.accountId ?? this.options.accountId,
-                    preferred: event.reasoningEffort ?? this.stateValue.reasoningEffort
+                    preferred: ModelReasoningEffort.safeParse(event.reasoningEffort).data ?? this.stateValue.reasoningEffort
                   })
                 }
               : {})

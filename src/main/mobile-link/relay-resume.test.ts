@@ -55,6 +55,25 @@ afterEach(async () => {
 })
 
 describe('same-account computer hosting', () => {
+  it('clears both account host resume paths after removing the current computer', async () => {
+    const f = fixture(signedIn('owner'), true)
+    await f.preference.remember('owner', true)
+    const first = await f.launch()
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledExactlyOnceWith(true, true))
+    await first.localComputerRemoved('owner')
+    expect(await f.preference.remembered('owner')).toBe(false)
+    expect(await f.preference.computerAllowed('owner')).toBe(false)
+    first.dispose()
+    f.relay.enable.mockClear(); f.computer.enable.mockClear(); f.computer.computerAllowed.mockClear()
+    const second = await f.launch()
+    await vi.waitFor(() => expect(f.computer.computerAllowed).toHaveBeenCalledWith('owner'))
+    await f.computer.computerAllowed.mock.results[0].value
+    second.recover()
+    expect(f.relay.enable).not.toHaveBeenCalled()
+    expect(f.computer.enable).not.toHaveBeenCalled()
+    second.dispose()
+  })
+
   it('starts at sign-in without starting phone access, and remembers an opt-out across relaunches', async () => {
     const f = fixture(anonymous, true), first = await f.launch()
     expect(f.computer.enable).not.toHaveBeenCalled()

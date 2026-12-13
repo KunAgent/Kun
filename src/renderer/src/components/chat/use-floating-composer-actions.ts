@@ -72,8 +72,8 @@ export function useFloatingComposerActions(
     parseResearchCommand, parseReviewCommand, parsedGoalCommand, primaryActionDisabled,
     route, routeComposerFileDrop, runtimeReady, setActiveThreadGoal, setActiveThreadGoalStatus,
     setComposerMenuOpen, setGoalInputMode, setGoalPanelOpen, setInput, setMode,
-    promptEnhance, slashCommandMenu, slashCommands,
-    t
+    prediction, promptEnhance, slashCommandMenu, slashCommands,
+    sourceConfirmingRef, onComposerSubmit, t
   } = context
   const folderSets = useChatStore((state) => state.codeWorkspaceFolderSets)
   const extraWorkspaceRoots = extraRootsForWorkspace(effectiveWorkspaceRoot, folderSets)
@@ -106,11 +106,12 @@ export function useFloatingComposerActions(
       : resolvedNativeCompact.text
     inputHistory.push(text)
     setInput('')
+    onComposerSubmit?.()
     void useChatStore.getState().sendMessage(text)
     draft.focusComposer()
   }
   const applySlashCommand = (commandId: SlashCommandId): void => {
-    if (route === 'papers') return
+    if (route === 'papers' || sourceConfirmingRef?.current) return
     if (commandId.startsWith('harness:')) {
       // Harness-native commands go out verbatim — the owning harness parses
       // them, so the builtin parsers must never touch the text.
@@ -120,6 +121,7 @@ export function useFloatingComposerActions(
       if (nativeText) {
         inputHistory.push(nativeText)
         setInput('')
+        onComposerSubmit?.()
         void useChatStore.getState().sendMessage(nativeText)
       }
       draft.focusComposer()
@@ -345,13 +347,13 @@ export function useFloatingComposerActions(
 
   const handlePrimaryAction = (): void => {
     // The draft is being rewritten; sending now would race the replacement.
-    if (promptEnhance?.running) return
+    if (promptEnhance?.running || sourceConfirmingRef?.current) return
     // An approval / ask-user card holds the input slot; the hidden editor (and
     // voice "send") must not submit underneath it. Answers go through the card.
     if (composerInterrupt) return
     // PDF composers own a source-scoped send; global commands target a different projection.
     if (route === 'papers') {
-      if (!primaryActionDisabled) { inputHistory.push(input); onSend() }
+      if (!primaryActionDisabled) { inputHistory.push(input); onComposerSubmit?.(); onSend() }
       return
     }
     if (highlightedSlashCommand) {
@@ -377,6 +379,7 @@ export function useFloatingComposerActions(
           if (nativeEntry.disabled || !runtimeReady) return
           inputHistory.push(trimmedSlash)
           setInput('')
+          onComposerSubmit?.()
           void useChatStore.getState().sendMessage(trimmedSlash)
           draft.focusComposer()
           return
@@ -439,12 +442,14 @@ export function useFloatingComposerActions(
       const parsed = parseBtwCommand(input)
       if (parsed !== false) {
         setInput('')
+        if (parsed) onComposerSubmit?.()
         void onBtwCommand(parsed ?? undefined)
         return
       }
     }
     if (primaryActionDisabled) return
     inputHistory.push(input)
+    onComposerSubmit?.()
     onSend()
   }
   dictationPrimaryActionRef.current = primaryActionDisabled ? null : handlePrimaryAction
@@ -452,6 +457,10 @@ export function useFloatingComposerActions(
   const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
     const sendByHotkey = isComposerSendHotkey(event, composerSendKey)
     const composing = draft.isComposingEvent(event)
+    if (sendByHotkey && !composing && sourceConfirmingRef?.current) {
+      event.preventDefault()
+      return
+    }
 
     if (!composing && promptEnhance?.handleKeyDown(event)) return
 
@@ -460,6 +469,8 @@ export function useFloatingComposerActions(
     if (route !== 'papers' && slashCommandMenu.handleKeyDown(event, composing)) return
 
     if (inputHistory.handleKeyDown(event, { input, setInput, composing })) return
+
+    if (!composing && prediction?.onKeyDown(event)) return
 
     if (shouldOpenAttachmentPickerOnKeyDown(event, { composing, canPickAttachment })) {
       event.preventDefault()

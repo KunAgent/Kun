@@ -1,0 +1,47 @@
+.kun-term-footer {
+  flex: 0 0 30px;
+  container-type: inline-size;
+  background: var(--kun-term-chrome);
+}
+.kun-term-footer button {
+  box-sizing: border-box;
+  width: 100%; height: 30px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 14px;
+  border: 0; border-top: 1px solid var(--ds-border-muted);
+  background: transparent; color: var(--ds-text-muted);
+  font: inherit; font-size: 11.5px; font-variant-numeric: tabular-nums;
+  white-space: nowrap; cursor: pointer; outline-offset: -2px;
+}
+.kun-term-footer button:is(:hover, [aria-expanded=true]) { background: var(--ds-surface-hover); color: var(--ds-text); }
+.kun-term-footer [aria-expanded=true] svg { transform: rotate(180deg); }
+.kun-term-light { flex: 0 0 7px; height: 7px; border-radius: 50%; background: var(--ds-success); }
+.kun-term-light[data-state=failed] { background: var(--ds-danger); }
+.kun-term-light[data-state=waiting] { background: var(--ds-warning); }
+.kun-term-light:is([data-state=starting], [data-state=exited]) { background: currentColor; }
+.kun-term-name, .kun-term-mode { overflow: hidden; text-overflow: ellipsis; }
+.kun-term-name { flex: 1 1 4em; text-align: start; }
+.kun-term-mode { max-width: 50%; margin-right: 6px; }
+@container (max-width: 400px) {
+  .kun-term-footer button { gap: 4px; padding: 0 7px; font-size: 11px; }
+  .kun-term-mode { margin-right: 0; }
+}
+.kun-term-recovery {
+  position: absolute; z-index: 7; bottom: 40px; right: 10px;
+  box-sizing: border-box; width: min(480px, calc(100% - 20px)); max-height: calc(100% - 50px);
+  overflow: auto; overflow-wrap: anywhere; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start; gap: 10px; padding: 14px; border-radius: 10px;
+  background: var(--ds-surface-card); color: var(--ds-text); border: 1px solid var(--ds-border);
+  box-shadow: 0 8px 24px #0002; font-size: 12px;
+}
+.kun-term-recovery > svg { color: var(--kun-term-warn-ink); }
+.kun-term-recovery strong { font-size: 14px; font-weight: 550; }
+.kun-term-recovery p { color: var(--ds-text-muted); margin: 6px 0 12px; line-height: 1.55; }
+.kun-term-recovery-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.kun-term-recovery button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px;
+  background: transparent; cursor: pointer; font: inherit; color: inherit; padding: 2px;
+}
+.kun-term-recovery-actions button { padding: 7px 10px; background: var(--ds-surface-hover); }
+.kun-term-recovery-actions button:first-child { background: var(--kun-term-tab-active); color: var(--kun-term-accent-ink); }
+.kun-term-recovery button:hover { box-shadow: inset 0 0 0 1px var(--ds-accent); }

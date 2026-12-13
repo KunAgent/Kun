@@ -139,9 +139,9 @@ export async function requestJson(url: string, context: ProbeContext, options: {
     }, context.proxyUrl)
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || /abort|timeout/iu.test(error.message))) {
-      throw new ProviderQuotaRequestError('The quota request timed out.')
+      throw new ProviderQuotaRequestError('The quota request timed out.', undefined, true)
     }
-    throw new ProviderQuotaRequestError('The quota request could not reach the provider.')
+    throw new ProviderQuotaRequestError('The quota request could not reach the provider.', undefined, true)
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
@@ -197,26 +197,4 @@ export async function proxyAwareFetch(
 ): Promise<Response> {
   const fetchImpl = createProxyFetch(proxyUrl) ?? fetch
   return fetchImpl(input, init)
-}
-
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  mapper: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let nextIndex = 0
-  const workers = Array.from(
-    { length: Math.min(Math.max(1, concurrency), items.length) },
-    async () => {
-      while (true) {
-        const index = nextIndex
-        nextIndex += 1
-        if (index >= items.length) return
-        results[index] = await mapper(items[index]!)
-      }
-    }
-  )
-  await Promise.all(workers)
-  return results
 }

@@ -95,7 +95,7 @@ describe('RoundOutcomeCoordinator', () => {
       .resolves.toBe('stop')
     expect(h.coordinator.toolSuppressionRecoverySteps(turnId)).toBe(0)
     expect(h.failures).toEqual([])
-    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId)
+    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId, 'stalled')
   })
 
   it('fails with tool_loop_suppressed when final-answer recovery is still empty', async () => {
@@ -122,7 +122,7 @@ describe('RoundOutcomeCoordinator', () => {
     expect(h.items).toContainEqual(
       expect.objectContaining({ kind: 'error', code: 'tool_loop_suppressed' })
     )
-    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId)
+    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId, 'stalled')
   })
 
   it('suppresses provider-emitted tool calls during final-answer recovery', async () => {

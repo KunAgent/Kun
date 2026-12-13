@@ -10,6 +10,8 @@ export type InProcessManagerEndpoint = {
   instanceId: string
   baseUrl: string
   managerToken: string
+  /** Authenticated JSON routes shared with the HTTP server, without a socket. */
+  dispatchDataRequest?(request: Request): Promise<Response>
   dispatchStore(input: {
     store: InProcessManagerStoreName
     operation: string
@@ -78,6 +80,29 @@ export function resolveInProcessManagerByUrl(identity: {
     }
   }
   return null
+}
+
+/** A local request must never fall back to HTTP after dispatch: it may have committed. */
+export async function fetchManagerData(url: string, init: RequestInit, token: string): Promise<Response> {
+  const endpoint = resolveInProcessManagerByUrl({ baseUrl: new URL(url).origin, token })
+  if (!endpoint?.dispatchDataRequest) return fetch(url, init)
+  const { signal } = init
+  signal?.throwIfAborted()
+  const pending = endpoint.dispatchDataRequest(new Request(url, init))
+  if (!signal) return pending
+  // As with a disconnected socket, abandon the wait but leave any admitted
+  // write with its owner. Shutdown drains it before releasing the data dir.
+  let abort!: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+  })
+  try {
+    return await Promise.race([pending, cancelled])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 /** Length-prefixed frame `[uint32BE metaBytes][UTF-8 JSON meta][raw binary payload]`. */

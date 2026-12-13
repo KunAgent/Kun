@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { PROVIDER_QUOTA_LIST_KEY, providerQuotaListCache, readProviderQuotaList } from '../../hooks/provider-quota-list-cache'
 import { useQuotaCacheEntry } from '../../hooks/use-quota-cache-entry'
 import { useChatStore } from '../../store/chat-store'
-import { QuotaBoard } from '../usage/QuotaBoard'
+import { QuotaBoard, useMinuteClock } from '../usage/QuotaBoard'
+import { QuotaSummaryList } from '../usage/QuotaSummaryList'
 import { ProviderQuotaLoading } from './ProviderQuotaLoading'
 
 export type ProviderQuotaPanelStatus = {
@@ -16,6 +17,7 @@ export type ProviderQuotaPanelStatus = {
 
 export type ProviderQuotaPanelProps = {
   refreshKey?: unknown
+  detailed?: boolean
   /** Reads again on its own while shown, as the vendors' windows move. */
   active?: boolean
   onStatusChange?: (status: ProviderQuotaPanelStatus) => void
@@ -25,6 +27,7 @@ const AUTO_REFRESH_MS = 3 * 60_000
 
 export function ProviderQuotaPanel({
   refreshKey,
+  detailed = false,
   active = true,
   onStatusChange
 }: ProviderQuotaPanelProps = {}): ReactElement {
@@ -113,6 +116,15 @@ export function ProviderQuotaPanel({
     if (typeof window.kunGui?.openExternal === 'function') void window.kunGui.openExternal(url)
   }
   const openProviders = (): void => useChatStore.getState().openSettings('providers')
+  const now = useMinuteClock()
+  const actions = {
+    retrying: refreshing,
+    onRetry: () => void refresh(true),
+    onOpenDashboard: openDashboard,
+    onFix: openProviders,
+    fixLabel: t('usagePanelOpenProviders'),
+    onAddProvider: openProviders
+  }
 
   return (
     <section
@@ -141,16 +153,11 @@ export function ProviderQuotaPanel({
                 </button>
               </div>
             ) : null}
-            <QuotaBoard
-              result={result}
-              variant="bars"
-              retrying={refreshing}
-              onRetry={() => void refresh(true)}
-              onOpenDashboard={openDashboard}
-              onFix={openProviders}
-              fixLabel={t('usagePanelOpenProviders')}
-              onAddProvider={openProviders}
-            />
+            {detailed ? (
+              <QuotaBoard result={result} variant="bars" {...actions} />
+            ) : (
+              <QuotaSummaryList result={result} now={now} {...actions} />
+            )}
           </>
         ) : pending ? (
           <ProviderQuotaLoading waitingForData={loading || refreshing} />

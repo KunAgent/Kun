@@ -32,7 +32,7 @@ function fixture(hello = '{"v":1,"kind":"hello"}') {
     },
     lease: async () => ({ runtimeToken: 'runtime', request } as any)
   }
-  return { service: new MobileLinkService(deps), sockets, sent, fetcher, request,
+  return { service: new MobileLinkService(deps), deps, sockets, sent, fetcher, request,
     deliver: (frame: object) => sockets.at(-1)!.onmessage?.({ data: JSON.stringify({ v: 1, ...frame }) }) }
 }
 const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -52,6 +52,17 @@ describe('desktop link with a feature-aware relay', () => {
       expect(f.sockets).toHaveLength(1)
     } finally { f.service.dispose(); await settle() }
   })
+  it.each([[1006, 'signaling_lost'], [4403, 'transport_closed'], [4409, 'transport_closed']] as const)(
+    'only allows recovery for transient socket closures: %s', async (code, reason) => {
+      vi.useFakeTimers()
+      const f = fixture(), stopAll = vi.fn(async () => {})
+      try {
+        await f.service.enable(true); await settle()
+        f.deps.desktop = { stopAll } as unknown as LinkDependencies['desktop']
+        f.sockets[0].onclose?.({ code }); await settle()
+        expect(stopAll).toHaveBeenCalledExactlyOnceWith(reason)
+      } finally { f.service.dispose(); await settle() }
+    })
   it('re-reads grants on an authorization notice and drops a departed phone’s streams', async () => {
     vi.useFakeTimers()
     const f = fixture(JSON.stringify({ v: 1, kind: 'hello', payload: { leaseExpiresAt: Date.now() + 60000, features: ['presence', 'authorization'] } }))
@@ -61,7 +72,10 @@ describe('desktop link with a feature-aware relay', () => {
       f.deliver({ kind: 'event', payload: { relay: 'authorization' } }); await settle()
       expect(listings()).toBe(before + 1)
       const clear = vi.spyOn((f.service as any).subscriptions, 'clear')
+      const peerDisconnected = vi.fn()
+      f.deps.desktop = { peerDisconnected, stopAll: async () => {} } as unknown as LinkDependencies['desktop']
       f.deliver({ kind: 'event', payload: { relay: 'presence', deviceId: phone, online: false } }); await settle()
+      expect(peerDisconnected).toHaveBeenCalledExactlyOnceWith(phone)
       expect(clear).toHaveBeenCalledWith(phone)
     } finally { f.service.dispose(); await settle() }
   })

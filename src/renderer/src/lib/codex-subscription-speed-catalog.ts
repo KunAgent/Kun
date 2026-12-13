@@ -9,7 +9,7 @@ const probingProviderIds = new Set<string>()
 type SpeedCatalog = {
   source?: string
   identityChanged?: boolean
-  modelProfiles?: Record<string, { serviceTiers?: unknown }>
+  modelProfiles?: Record<string, { serviceTiers?: unknown; reasoning?: ModelProviderModelProfileV1['reasoning']; supportsReasoning?: boolean; responsesMode?: 'lite' }>
 }
 
 type RuntimeResponse = { ok: boolean; body: string }
@@ -20,8 +20,8 @@ function runtimeRequest(): RuntimeRequest | undefined {
   return typeof request === 'function' ? request as RuntimeRequest : undefined
 }
 
-function isChatGptSubscriptionGroup(group: Pick<ModelProviderModelGroup, 'providerId' | 'presetSource' | 'nativeHarnessId'>): boolean {
-  if (group.nativeHarnessId) return false
+export function isChatGptSubscriptionGroup(group?: Partial<Pick<ModelProviderModelGroup, 'providerId' | 'presetSource' | 'nativeHarnessId'>>): boolean {
+  if (!group?.providerId || group.nativeHarnessId) return false
   const source = group.presetSource?.trim().toLowerCase()
   const id = group.providerId.trim()
   return source === 'codex' || (!source && /^codex(?:-\d+)?$/iu.test(id))
@@ -61,7 +61,7 @@ function speedProfile(
     outputModalities: sibling?.outputModalities ?? ['text'],
     supportsToolCalling: sibling?.supportsToolCalling ?? true,
     messageParts: sibling?.messageParts?.length ? [...sibling.messageParts] : ['text', 'image_url'],
-    ...(sibling?.reasoning ? { reasoning: sibling.reasoning } : {}),
+    ...(sibling?.reasoning && !sibling.reasoning.supportedEfforts.includes('persistent') ? { reasoning: sibling.reasoning } : {}),
     ...(sibling?.contextWindowTokens ? { contextWindowTokens: sibling.contextWindowTokens } : {}),
     ...(sibling?.maxOutputTokens ? { maxOutputTokens: sibling.maxOutputTokens } : {}),
     ...(sibling?.responsesMode ? { responsesMode: sibling.responsesMode } : {}),
@@ -70,7 +70,7 @@ function speedProfile(
 }
 
 /**
- * Add ChatGPT subscription models whose account catalog advertises Ultrafast
+ * Add ChatGPT subscription models whose account catalog advertises Ultrafast or Persistent
  * and that are not already in the saved list. Tiers already resolved onto a
  * saved model stay as they are, so a user override is not widened here.
  */
@@ -89,9 +89,16 @@ export function mergeChatGptSubscriptionSpeedCatalog<T extends ModelProviderMode
       const id = rawId.trim()
       if (!id || known.has(id.toLowerCase())) continue
       const tiers = normalizeDiscoveredServiceTiers(profile?.serviceTiers)
-      if (!tiers?.includes('ultrafast')) continue
+      const reasoning = profile?.reasoning
+      const persistent = profile?.supportsReasoning !== false && reasoning?.requestProtocol === 'openai-responses' &&
+        reasoning.supportedEfforts?.includes('persistent') && reasoning.nativeEfforts?.includes('persistent')
+      if (!tiers?.includes('ultrafast') && !persistent) continue
       known.add(id.toLowerCase())
-      additions.push([id, speedProfile(tiers, sibling)])
+      const added = speedProfile(tiers ?? [], sibling)
+      if (reasoning) added.reasoning = reasoning
+      if (profile.supportsReasoning !== undefined) added.supportsReasoning = profile.supportsReasoning
+      if (profile.responsesMode === 'lite') added.responsesMode = 'lite'
+      additions.push([id, added])
     }
     if (additions.length === 0) return group
     return {

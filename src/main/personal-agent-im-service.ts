@@ -1,3 +1,4 @@
+import { controlIm, routeIm } from './personal-im-commands'
 import { randomUUID } from 'node:crypto'
 import type { NormalizedMessage } from '@larksuiteoapi/node-sdk'
 import type { PersonalAgentImRequest, PersonalAgentImResult } from '../shared/personal-agent-im'
@@ -13,9 +14,10 @@ import { activeLogins, type WeixinMessage } from './weixin-bridge-state'
 
 type Attempt = { id: string; roomId: string; cardId: string; agentId: string; provider: 'feishu' | 'weixin';
   deviceCode: string; expiresAt: number; cancelled: boolean; connectionId?: string; polling?: Promise<PersonalAgentImResult> }
-type Delivery = { messages: Array<{ id: string; text: string; hasAttachments: boolean; seq: number }>;
+type Delivery = { messages: Array<{ id: string; text: string; hasAttachments: boolean; seq: number; phase?: 'start' | 'progress' | 'final'; reminder?: boolean }>;
   cursor: number; hasMore: boolean; attention: string[] }
 export type PersonalImServiceDeps = Pick<ClawRuntimeDeps, 'store' | 'runtimeRequest' | 'sendWeixinBridgeMessage'> & {
+  workflow?: import('./workflow-runtime').WorkflowRuntime
   secureStore: PersonalImStore
   logError: ClawRuntimeDeps['logError']
   feishu?: Pick<FeishuTransportAdapter, 'sync' | 'stop' | 'sendText'>
@@ -37,7 +39,8 @@ export class PersonalAgentImService {
   private readonly stopping = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
   private settings?: AppSettingsV1
-  private lastError = ''
+  private globalError = ''
+  private readonly retry = new Map<string, { count: number; after: number }>()
   private transportReady = false
 
   constructor(private readonly deps: PersonalImServiceDeps) {
@@ -45,15 +48,21 @@ export class PersonalAgentImService {
       allowedFileDirs: () => [], suppressSdkLogs: true,
       // Never forward provider bodies/SDK error payloads to logs: they may include credentials.
       logError: (_category, message) => {
-        if (message === 'Feishu channel reconnected') this.lastError = ''
+        if (message === 'Feishu channel reconnected') this.globalError = ''
         else this.reportError()
       },
-      onMessage: (id, message) => { void this.feishuInbound(id, message).catch(() => this.reportError()) }
+      onMessage: (id, message) => { void this.feishuInbound(id, message).catch(() => this.reportError(this.connections.find(c => c.id === id))) }
     })
   }
-  private reportError(): void {
-    const alreadyReported = Boolean(this.lastError)
-    this.lastError = 'The IM connection needs attention. Check connectivity or reconnect from Kun.'
+  private reportError(connection?: PersonalImConnection): void {
+    if (connection) {
+      connection.errorAt = Date.now()
+      const count = Math.min(5, (this.retry.get(connection.id)?.count ?? 0) + 1)
+      this.retry.set(connection.id, { count, after: Date.now() + 1000 * 2 ** count })
+      return
+    }
+    const alreadyReported = Boolean(this.globalError)
+    this.globalError = 'The IM connection needs attention. Check connectivity or reconnect from Kun.'
     if (!alreadyReported) this.deps.logError('personal-agent-im', 'IM operation did not complete; credentials and message content omitted')
   }
   private async initialize(): Promise<void> {
@@ -100,6 +109,13 @@ export class PersonalAgentImService {
     }
     this.wakeDeliveries()
   }
+  private commandHost(connection: PersonalImConnection) {
+    return { connections: this.connections, save: () => this.persist(), runtime: this.deps.workflow,
+      settings: () => this.deps.store.load(),
+      active: () => connection.enabled && this.connections.includes(connection) && !this.stopping.signal.aborted,
+      api: <T>(suffix: string, data?: unknown) => this.api<T>(this.connectionPath(connection) + suffix, data),
+      send: (text: string, current?: () => boolean) => this.send(connection, connection.delivery!.chatId, text, current) }
+  }
   async handle(input: PersonalAgentImRequest): Promise<PersonalAgentImResult> {
     try {
       for (const entry of this.attempts.values()) {
@@ -107,12 +123,28 @@ export class PersonalAgentImService {
       }
       await this.initialize()
       if (this.stopping.signal.aborted) throw new Error('Keep Kun open to use IM')
+      if (input.action === 'targets') return { status: 'targets', targets: this.connections.filter(c => c.enabled)
+        .map(({ id, roomId, cardId, provider }) => ({ connectionId: id, roomId, cardId, provider })) }
       const connection = this.connections.find((item) => item.roomId === input.roomId && item.cardId === input.cardId)
-      if (input.action === 'status') {
-        if (connection?.enabled) return connection.delivery?.uncertainIds.length ? { status: 'error', message: 'A reply could not be confirmed in IM. Its full content is saved in this Kun conversation; it will not be resent automatically.' } : this.lastError ? { status: 'error', message: this.lastError } : { status: 'connected', connectionId: connection.id }
+      if (input.action === 'citation' || input.action === 'options' || input.action === 'configure' || input.action === 'simulate') {
+        if (!connection) throw new Error('Disconnected')
+        return await controlIm(connection, input, this.commandHost(connection))
+      }
+      if (input.action === 'progress') {
+        if (!connection?.enabled || connection.id !== input.connectionId || typeof input.progress !== 'boolean') throw new Error('Disconnected')
+        connection.progress = input.progress
+        await this.persist()
+      }
+      if (input.action === 'status' || input.action === 'progress') {
+        if (connection?.enabled) return { status: 'connected', connectionId: connection.id, progress: connection.progress !== false,
+          receivedAt: connection.receivedAt, sentAt: connection.sentAt, errorAt: connection.errorAt,
+          uncertain: connection.delivery?.uncertainIds.length, globalWarning: Boolean(this.globalError) }
         return { status: connection && !connection.pendingPairing ? 'disconnected' : 'requested' }
       }
       if (input.action === 'disconnect') {
+        for (const attempt of this.attempts.values()) {
+          if (attempt.roomId === input.roomId && attempt.cardId === input.cardId) this.cancelAttempt(attempt.id, input.roomId, input.cardId)
+        }
         if (!connection) return { status: 'disconnected' }
         // Close admission before awaiting any network operation.
         connection.enabled = false
@@ -141,6 +173,10 @@ export class PersonalAgentImService {
       await this.deps.secureStore.assertAvailable()
       if (connection?.pendingPairing) {
         await this.api(this.cardPath(connection.roomId, connection.cardId) + '/complete', { connectionId: connection.id, ownerId: connection.ownerId })
+        if (!connection.pendingPairing || this.stopping.signal.aborted) {
+          if (!connection.enabled && !this.stopping.signal.aborted) await this.api(this.connectionPath(connection) + '/disconnect', {})
+          return { status: 'cancelled' }
+        }
         connection.enabled = true; connection.pendingPairing = false
         try { await this.persist() } catch (error) { connection.enabled = false; connection.pendingPairing = true; throw error }
         await this.sync(this.settings ?? await this.deps.store.load())
@@ -220,11 +256,12 @@ export class PersonalAgentImService {
         provider: 'weixin', ownerId: String(result.userId), accountId: String(result.accountId), enabled: false, pendingPairing: true }
     }
     if (attempt.cancelled || Date.now() >= attempt.expiresAt || this.stopping.signal.aborted) return { status: 'cancelled' }
-    const duplicate = this.connections.some((item) => item.enabled && item.provider === connection.provider &&
-      (connection.provider === 'feishu' ? item.appId === connection.appId : item.accountId === connection.accountId))
     const legacy = (await this.deps.store.load()).claw.channels.some((item) => item.enabled &&
       (connection.provider === 'feishu' ? item.platformCredential?.kind === 'feishu' && item.platformCredential.appId === connection.appId
         : item.platformCredential?.kind === 'weixin' && item.platformCredential.accountId === connection.accountId))
+    if (attempt.cancelled || Date.now() >= attempt.expiresAt || this.stopping.signal.aborted) return { status: 'cancelled' }
+    const duplicate = this.connections.some(item => (item.enabled || item.pendingPairing) && item.provider === connection.provider &&
+      (connection.provider === 'feishu' ? item.appId === connection.appId : item.accountId === connection.accountId))
     if (duplicate || legacy) throw new Error('This account is already connected. Disconnect its existing channel before pairing this Agent.')
     // First persist secrets securely, then bind the verified account, and only then enable transport.
     attempt.connectionId = connection.id
@@ -232,7 +269,10 @@ export class PersonalAgentImService {
     await this.persist()
     if (attempt.cancelled || this.stopping.signal.aborted) return { status: 'cancelled' }
     await this.api(this.cardPath(attempt.roomId, attempt.cardId) + '/complete', { connectionId: connection.id, ownerId: connection.ownerId })
-    if (attempt.cancelled || this.stopping.signal.aborted) return { status: 'cancelled' }
+    if (attempt.cancelled || this.stopping.signal.aborted || !connection.pendingPairing) {
+      await this.abortPairedAttempt(attempt)
+      return { status: 'cancelled' }
+    }
     connection.enabled = true; connection.pendingPairing = false
     try { await this.persist() } catch (error) { connection.enabled = false; connection.pendingPairing = true; throw error }
     if (attempt.cancelled || this.stopping.signal.aborted) {
@@ -241,7 +281,6 @@ export class PersonalAgentImService {
       if (!this.stopping.signal.aborted) await this.api(this.connectionPath(connection) + '/disconnect', {})
       return { status: 'cancelled' }
     }
-    this.lastError = ''
     await this.sync(this.settings ?? await this.deps.store.load())
     if (attempt.cancelled || this.stopping.signal.aborted) { await this.abortPairedAttempt(attempt); return { status: 'cancelled' } }
     this.attempts.delete(attempt.id)
@@ -250,14 +289,15 @@ export class PersonalAgentImService {
   async feishuInbound(id: string, message: NormalizedMessage): Promise<void> {
     await this.initialize()
     const connection = this.connections.find((item) => item.id === id && item.enabled)
-    if (!connection || message.chatType !== 'p2p' || message.senderId !== connection.ownerId || !message.messageId) return
+    if (!connection || connection.provider !== 'feishu' || !message.chatId?.trim() || !message.senderId?.trim() || message.chatType !== 'p2p' || message.senderId !== connection.ownerId || !message.messageId) return
     await this.admit(connection, message.senderId, message.chatId, message.messageId, message.content)
   }
   async weixinInbound(message: WeixinMessage, accountId: string): Promise<boolean> {
     await this.initialize()
-    const connection = this.connections.find((item) => item.accountId === accountId && item.provider === 'weixin')
+    const connection = this.connections.find(item => item.enabled && item.accountId === accountId && item.provider === 'weixin')
+      ?? this.connections.find(item => item.accountId === accountId && item.provider === 'weixin')
     if (!connection) return false
-    if (!connection.enabled || message.from_user_id !== connection.ownerId || message.group_id || message.message_type !== 1) return true
+    if (!connection.enabled || !message.from_user_id?.trim() || message.from_user_id !== connection.ownerId || message.group_id || message.message_type !== 1) return true
     const messageId = typeof message.message_id === 'string' ? message.message_id.trim()
       : Number.isSafeInteger(message.message_id) && Number(message.message_id) >= 0 ? String(message.message_id) : ''
     if (!messageId) return true
@@ -271,7 +311,9 @@ export class PersonalAgentImService {
       connection.delivery = { chatId, cursor: 0, sentIds: [], attentionIds: [], uncertainIds: [] }
       await this.persist()
     }
-    if (connection.delivery.chatId !== chatId) return
+    if (connection.delivery.chatId !== chatId || !connection.enabled) return
+    connection.receivedAt = Date.now()
+    if (await routeIm(connection, messageId, text, this.commandHost(connection)) || !connection.enabled) return
     await this.api<{ requestId: string }>(this.connectionPath(connection) + '/messages', { senderId, chatId, messageId, text })
     this.wakeDeliveries()
   }
@@ -279,8 +321,8 @@ export class PersonalAgentImService {
     if (this.stopping.signal.aborted) return
     for (const connection of this.connections.filter((item) => item.enabled && item.delivery)) {
       const key = connection.id
-      if (this.jobs.has(key)) continue
-      const job = this.deliver(connection).catch(() => this.reportError()).finally(() => this.jobs.delete(key))
+      if (this.jobs.has(key) || (this.retry.get(key)?.after ?? 0) > Date.now()) continue
+      const job = this.deliver(connection).catch(() => this.reportError(connection)).finally(() => this.jobs.delete(key))
       this.jobs.set(key, job)
     }
     if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; this.wakeDeliveries() }, 2000)
@@ -290,7 +332,9 @@ export class PersonalAgentImService {
     const delivery = connection.delivery!
     const result = await this.api<Delivery>(this.connectionPath(connection) + '/delivery?cursor=' + delivery.cursor)
     if (!connection.enabled || this.stopping.signal.aborted) return
+    this.retry.delete(connection.id)
     for (const message of result.messages) {
+      if (!message.reminder && connection.progress === false && (message.phase === 'start' || message.phase === 'progress')) continue
       if (delivery.sentIds.includes(message.id)) continue
       // Reserve before the external send. An ambiguous result is shown in Kun, never automatically replayed.
       delivery.sentIds.push(message.id)
@@ -310,14 +354,16 @@ export class PersonalAgentImService {
       await this.send(connection, delivery.chatId, 'This task needs your approval or input. Open this Agent in Kun to review it; replying here does not approve it.')
     }
     await this.persist()
-    this.lastError = ''
   }
-  private async send(connection: PersonalImConnection, chatId: string, text: string): Promise<void> {
+  private async send(connection: PersonalImConnection, chatId: string, text: string, current?: () => boolean): Promise<void> {
     if (!text.trim() || !connection.enabled || this.stopping.signal.aborted) return
     const result = connection.provider === 'feishu'
       ? await this.transport.sendText(connection.id, chatId, text)
-      : await this.deps.sendWeixinBridgeMessage?.({ accountId: connection.accountId!, to: connection.ownerId, text })
+      : await this.deps.sendWeixinBridgeMessage?.({ accountId: connection.accountId!, to: connection.ownerId, text,
+          stillAuthorized: () => connection.enabled && !this.stopping.signal.aborted && (!current || current()) })
     if (!result?.ok) throw new Error('IM delivery was not confirmed')
+    connection.sentAt = Date.now()
+    delete connection.errorAt
   }
   async stop(): Promise<void> {
     this.stopping.abort()

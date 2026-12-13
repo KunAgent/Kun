@@ -499,6 +499,7 @@ export function SideConversationPanel({
       <footer className="ds-sidebar-surface-chrome shrink-0 px-3 pb-3 pt-2">
         <FloatingComposer
           variant="side"
+          predictionContext={activeSide ? { threadId: activeSide.threadId, blocks: activeSide.blocks } : undefined}
           workspaceRootOverride={sideData.workspaceRoot}
           activeThreadIdOverride={activeSide?.threadId ?? null}
           userInputBlocksOverride={activeSide?.blocks ?? []}

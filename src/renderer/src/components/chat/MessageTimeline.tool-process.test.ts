@@ -44,6 +44,38 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     })
   })
 
+  it.each([true, false])('keeps the design card below the answer (processing: %s)', (isProcessing) => {
+    const blocks: ChatBlock[] = [toolBlock({
+      summary: 'design_open',
+      meta: {
+        toolName: 'design_open',
+        designOpenRequest: {
+          status: 'ready', title: 'Footer', requestId: 'design_0123456789abcdef',
+          documentId: '0a1b2c3d', screenCount: 1,
+          screens: [{
+            artifactId: '9f8e7d6c', name: 'Footer', width: 1280, height: 800,
+            relativePath: '.kun-design/0a1b2c3d/9f8e7d6c/v1.html'
+          }]
+        }
+      }
+    })]
+    const answer = 'End of design summary'
+    if (!isProcessing) blocks.push({ kind: 'assistant', id: 'answer', text: answer })
+    const html = renderToStaticMarkup(createElement(ConversationTurn, {
+      turn: { user: { kind: 'user', id: 'user_design', text: 'Design a footer' }, blocks },
+      isProcessing,
+      live: isProcessing ? answer : '',
+      liveReasoning: '',
+      durationMs: 1000,
+      filePreviewWorkspaceRoot: '/tmp/project',
+      viewportRef: { current: null }
+    }))
+
+    expect(html).toContain(answer)
+    expect(html.match(/data-design-open-card/g)).toHaveLength(1)
+    expect(html.indexOf('data-design-open-card')).toBeGreaterThan(html.lastIndexOf(answer))
+  })
+
   it('renders managed Claw prompts as the user-visible message', () => {
     const block: ChatBlock = {
       kind: 'user',

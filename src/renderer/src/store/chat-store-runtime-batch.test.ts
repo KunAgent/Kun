@@ -5,11 +5,13 @@ import { buildThreadEventSink } from './chat-store-runtime'
 import { createThreadQueueActions } from './chat-store-thread-queue-actions'
 import { settleRuntimeTurnAdmission, waitForRuntimeTurnAdmission } from './chat-store-thread-actions-support'
 import { clearBusyWatchdog, stopTurnCompletionPoll } from './chat-store-schedulers'
+import * as predictionTurns from './composer-prediction-turns'
 
 afterEach(() => {
   settleRuntimeTurnAdmission('batch-admission', false)
   clearBusyWatchdog()
   stopTurnCompletionPoll()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -167,6 +169,9 @@ describe('thread event batch integration', () => {
         threadId: 'thread-current',
         getThreadDetail: async () => ({ blocks: [], latestSeq: 0 })
       })
+      const publishPrediction = vi.spyOn(predictionTurns, 'recordComposerPredictionTurn').mockImplementation(() => {
+        expect(get().busy).toBe(false)
+      })
 
       await sink.runEventBatch!(async () => {
         if (status === 'failed') {
@@ -175,10 +180,13 @@ describe('thread event batch integration', () => {
           sink.onTurnComplete({ status, turnId: 'turn-current' })
         }
         expect(sendMessage).not.toHaveBeenCalled()
+        expect(publishPrediction).not.toHaveBeenCalled()
       })
 
       expect(get().busy).toBe(false)
       expect(sendMessage).toHaveBeenCalledOnce()
+      if (status === 'completed') expect(publishPrediction).toHaveBeenCalledExactlyOnceWith('thread-current', 'turn-current')
+      else expect(publishPrediction).not.toHaveBeenCalled()
     }
   )
 
@@ -186,6 +194,7 @@ describe('thread event batch integration', () => {
     vi.stubGlobal('window', { kunGui: {} })
     const drainQueuedMessages = vi.fn(async () => undefined)
     const { get, set } = makeSinkHarness({ drainQueuedMessages })
+    const publishPrediction = vi.spyOn(predictionTurns, 'recordComposerPredictionTurn')
     const sink = buildThreadEventSink(set, get, {
       threadId: 'thread-current',
       getThreadDetail: async () => ({ blocks: [], latestSeq: 0 })
@@ -209,6 +218,7 @@ describe('thread event batch integration', () => {
       })
     })
     expect(drainQueuedMessages).not.toHaveBeenCalled()
+    expect(publishPrediction).not.toHaveBeenCalled()
     expect(get().activeThreadId).toBe('thread-other')
     expect(get().busy).toBe(true)
     expect(get().currentTurnId).toBe('turn-other')

@@ -93,9 +93,11 @@ describe('WorkersPanel', () => {
     expect(activity).toEqual(['Waiting on your answer', 'Working · Reading files'])
     const live = byData(renderer, 'data-worker-open', 'wrk_2')[0]!
     const icons = live.findAllByType('svg')
-    expect(icons.map((icon) => icon.props['data-kubai-icon'])).toEqual(['send', 'rotate-cw'])
+    expect(icons[0]?.props).toMatchObject({ 'data-wf-pack': 'blocks', 'data-wf-motion': 'off' })
+    expect(icons[1]?.props['data-kubai-icon']).toBe('rotate-cw')
     expect(live.findByProps({ 'data-size': 32 }).findByType('svg')).toBe(icons[0])
-    expect(useWorkerViewStore.getState().seats).toEqual({ wrk_1: 0, wrk_2: 1 })
+    expect(byData(renderer, 'data-workers-summary')[0]!.findAllByType('svg').some((svg) =>
+      svg.props['data-wf-id'] === icons[0]!.props['data-wf-id'])).toBe(true)
     expect(byData(renderer, 'data-workers-summary')).toHaveLength(1)
   })
 

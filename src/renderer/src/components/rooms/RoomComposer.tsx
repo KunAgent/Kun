@@ -1,10 +1,12 @@
 import type { RoomPendingAttachment } from './useRoomPendingSends'
 import { RoomVoiceButton, RoomVoiceStatus, useRoomVoiceInput } from './RoomVoiceInput'
 import { RoomPermissionPicker } from './RoomPermissionPicker'
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import type { Room, RoomTask, SendRoomMessage, RoomContentReference } from '@shared/rooms-api'
+import type { AgentDirectActivity, Room, RoomMessage, RoomPeerTopicSummary, RoomTask, SendRoomMessage, RoomContentReference } from '@shared/rooms-api'
+import { useComposerPrediction } from '../chat/composer-prediction'
+import { roomComposerCompletion } from './room-composer-prediction'
 import {
   readBrowserStorageItem,
   writeBrowserStorageItem
@@ -79,8 +81,11 @@ function RoomComposerEditor({
   replyTarget,
   topicChoices = [],
   onSend, onStop, onConnectProject, onClearReply, responding, autoFocus = true, quickTools = false, modelControl, modelUpdating = false, compactControls = true,
-  onVoiceSetup
+  onVoiceSetup,
+  predictionSource
 }: {
+  predictionSource?: { messages: readonly RoomMessage[]; ready: boolean; responding: boolean;
+    direct?: AgentDirectActivity; topics?: readonly RoomPeerTopicSummary[] }
   onStop?: () => void
   onClearReply?: () => void
   modelControl?: ReactNode
@@ -341,6 +346,29 @@ function RoomComposerEditor({
   const patch = (value: Partial<Draft>): void =>
     setDraft((current) => ({ ...current, ...value, ...(value.mentions ? { mentions: [...new Set(value.mentions)] } : {}) }))
 
+  const [composing, setComposing] = useState(false)
+  const { ready: predictionReady, responding: predictionResponding, messages: predictionMessages, direct, topics } = predictionSource ?? {}
+  const completion = useMemo(() => {
+    if (!predictionReady || predictionResponding || !predictionMessages) return null
+    return roomComposerCompletion({
+      roomId: room.id,
+      messages: draftId ? predictionMessages : predictionMessages.filter((message) =>
+        !message.displayThreadRootId || message.displayThreadRootId === message.id),
+      topicId: draftId ? undefined : rootRequestId,
+      direct,
+      topics
+    })
+  }, [predictionReady, predictionResponding, predictionMessages, room.id, draftId, rootRequestId, direct, topics])
+  const prediction = useComposerPrediction({
+    target: predictionSource?.ready ? JSON.stringify(['room', room.id, storageId, rootRequestId, replyToMessageId]) : null,
+    completion,
+    value: draft.body,
+    available: Boolean(predictionSource?.ready && !room.archivedAt && !busy && !unavailableMembers.length),
+    blocked: composing || modelUpdating || pollOpen || voice.status !== 'idle' || voice.insertionPending ||
+      Boolean(draft.attachments.length || uploads.pending.length || draft.mentions.length || draft.references.length),
+    onAccept: (text) => editorRef.current?.insertText(text)
+  })
+
   const submit = async (): Promise<void> => {
     if (modelUpdating) return
     if (
@@ -435,8 +463,11 @@ function RoomComposerEditor({
         <RoomAttachmentUploads pending={uploads.pending} onCancel={uploads.cancel} onRetry={uploads.retry} />
         <RoomContentReferenceChips references={draft.references} onChange={(references) => patch({ references })} disabled={disabled} />
         <RoomRichInput ref={editorRef} room={room} value={draft.body} mentions={draft.mentions}
+          prediction={predictionSource ? prediction : undefined}
+          onComposingChange={predictionSource ? (active) => { setComposing(active); if (active) prediction.dismiss() } : undefined}
           disabled={disabled} placeholder={responding && room.conversationKind === 'user_agent'
-            ? t('directSteerPlaceholder') : t('directPlaceholder', { name: room.name })} onChange={patch}
+            ? t('directSteerPlaceholder') : t('directPlaceholder', { name: room.name })}
+          onChange={(value) => { if (value.body) prediction.dismiss(); patch(value) }}
           onDictationPendingChange={voice.setInsertionPending}
           onSubmit={() => void submit()} onPasteFiles={(files) => void attach(files)} />
         <RoomVoiceStatus voice={voice} />

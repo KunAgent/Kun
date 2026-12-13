@@ -1,14 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { MemoryPanelTools } from './MemoryPanelTools'
 import { useTranslation } from 'react-i18next'
-import { Pin, type LucideIcon } from 'lucide-react'
+import { ChevronDown, History, Pin, type LucideIcon } from 'lucide-react'
 import {
   KubaiFileText as FileText,
-  KubaiGlobe,
   KubaiLibrary,
-  KubaiPlus as Plus,
   KubaiSparkles as Sparkles
 } from '../icons/kubai-main-icons'
-import type { AgentIdentity } from '@shared/rooms-api'
+import { KUN_DEFAULT_AGENT_ID, type AgentIdentity } from '@shared/rooms-api'
+import { AgentCodeLearning } from './AgentCodeLearning'
 import type { MemoryType } from '../../../../../kun/src/contracts/memory'
 import { agentPath, useAgentResource } from './agent-client'
 import { roomRequestId, roomsRequest } from './rooms-client'
@@ -19,7 +19,7 @@ import { AgentSoulQuickPanel } from './AgentSoulQuickPanel'
 
 type Page = { memories: AgentMemoryListEntry[]; nextCursor?: string; available: boolean }
 type TidyUpResponse = { reviewedCount: number; proposalsCreated: number; candidateIds: string[] }
-type Tab = 'overview' | 'pending' | 'history' | 'soul'
+type Tab = 'overview' | 'pending' | 'history' | 'soul' | 'code'
 type KindFilter = 'all' | 'preference' | 'decision' | 'knowledge'
 type QuickTeachType = 'preference' | 'decision' | 'fact'
 
@@ -65,8 +65,11 @@ export function AgentMemoryPanel({
   onMemoriesChanged?: () => void
 }) {
   const { t } = useTranslation('common')
+  const panel = useRef<HTMLElement>(null)
   const showSoulTab = Boolean(agent)
-  const [tab, setTab] = useState<Tab>(initialTab === 'soul' && !showSoulTab ? 'overview' : initialTab)
+  const codeRoom = agentId === KUN_DEFAULT_AGENT_ID && !agent?.executor ? roomId : undefined
+  const [selectedTab, setTab] = useState<Tab>(initialTab)
+  const tab = (selectedTab === 'code' && !codeRoom) || (selectedTab === 'soul' && !showSoulTab) ? 'overview' : selectedTab
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [teachText, setTeachText] = useState('')
   const [teachType, setTeachType] = useState<QuickTeachType>('preference')
@@ -78,10 +81,13 @@ export function AgentMemoryPanel({
   const [tidyError, setTidyError] = useState('')
   const [markdownOpen, setMarkdownOpen] = useState(false)
   const state = useAgentResource<Page>(agentPath(agentId) + '/memories?include_deleted=' + (tab === 'history') +
-    (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), active && tab !== 'pending' && tab !== 'soul')
+    (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), active && (tab === 'overview' || tab === 'history'))
   const [older, setOlder] = useState<AgentMemoryListEntry[]>([])
-  useEffect(() => { setTab(initialTab === 'soul' && !showSoulTab ? 'overview' : initialTab) }, [agentId, initialTab, showSoulTab])
-  useEffect(() => { setOlder([]); setCursor(undefined) }, [agentId, tab])
+  useEffect(() => { setTab(initialTab) }, [agentId, roomId, initialTab])
+  useEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0
+    setOlder([]); setCursor(undefined)
+  }, [agentId, roomId, tab])
   useEffect(() => { setTidyNote(''); setTidyError(''); setTeachText(''); setKindFilter('all') }, [agentId])
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
@@ -153,22 +159,26 @@ export function AgentMemoryPanel({
     }
   }
 
-  const tabs: readonly Tab[] = showSoulTab ? ['overview', 'pending', 'history', 'soul'] : ['overview', 'pending', 'history']
+  const tabs: Tab[] = ['overview']
+  if (codeRoom) tabs.push('code')
+  tabs.push('pending')
+  if (showSoulTab) tabs.push('soul')
 
-  return <section className="agent-memory-panel" aria-label={t('agentsMemory')}>
+  const TeachIcon = QUICK_TEACH_KINDS.find((item) => item.value === teachType)!.icon
+  const name = agent?.name || (agentId === KUN_DEFAULT_AGENT_ID ? t('sidebarKun') : '')
+  return <section ref={panel} className="agent-memory-panel memory-workspace" aria-label={t('agentsMemory')}>
     <div className="agent-memory-header-bar">
       <nav className="memory-section-tabs" aria-label={t('agentsMemory')}>
         {tabs.map((value) => <button type="button" key={value}
           aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>
-          {t('memoryTab_' + value)}
-          {value === 'pending' && pendingCount > 0 ? <span className="memory-tab-badge" aria-hidden="true">{pendingCount}</span> : null}
+          {t(value === 'soul' ? 'memoryPanelSoul' : 'memoryTab_' + value)}
+          {value === 'pending' && pendingCount > 0 ? <span className="memory-tab-badge" title={t('agentsMemoryPendingBadge', { count: pendingCount })}>{pendingCount > 99 ? '99+' : pendingCount}</span> : null}
         </button>)}
       </nav>
-      <div className="agent-memory-tools">
-        <button type="button" className="agent-memory-tool" title={t('agentsMarkdownButton')}
-          onClick={() => setMarkdownOpen(true)}>
-          <FileText size={14} aria-hidden="true" />
-          <span>{t('agentsMarkdownButton')}</span>
+      <MemoryPanelTools>
+        <button type="button" className="agent-memory-tool" aria-current={tab === 'history' ? 'page' : undefined}
+          onClick={() => setTab('history')}>
+          <History size={15} aria-hidden="true" />{t('memoryTab_history')}
         </button>
         {tab !== 'soul' ? (
           <button type="button" className="agent-memory-tool" title={t('agentsMemoryTidyUp')}
@@ -178,20 +188,29 @@ export function AgentMemoryPanel({
             <span>{t(tidyBusy ? 'agentsMemoryTidyUpRunning' : 'agentsMemoryTidyUp')}</span>
           </button>
         ) : null}
-      </div>
+        <button type="button" className="agent-memory-tool" onClick={() => setMarkdownOpen(true)}>
+          <FileText size={15} aria-hidden="true" />{t('agentsMarkdownButton')}
+        </button>
+      </MemoryPanelTools>
     </div>
 
+    {tidyBusy ? <p role="status" className="memory-status-banner">{t('agentsMemoryTidyUpRunning')}</p> : null}
     {tidyNote ? <p role="status" className="rooms-run-note memory-status-banner">{tidyNote}</p> : null}
-    {tidyError ? <p role="alert" className="rooms-run-error">{tidyError}</p> : null}
+    {tidyError ? <MemoryNotice message={tidyError} /> : null}
 
-    {tab === 'soul' && showSoulTab ? (
+    {tab === 'code' && codeRoom ? (
+      <AgentCodeLearning key={codeRoom} agentId={agentId} conversationId={codeRoom} active={active}
+        onUpdated={refresh} onReview={() => setTab('pending')} />
+    ) : tab === 'soul' && showSoulTab ? (
       <AgentSoulQuickPanel agentId={agentId} agent={agent} active={active}
         onAgentUpdated={(updated) => onAgentUpdated?.(updated)}
         onOpenMarkdown={() => setMarkdownOpen(true)} />
     ) : tab === 'pending' ? (
-      <AgentMemoryCandidates key={agentId} agentId={agentId} active={active} onUpdated={refresh} />
+      <AgentMemoryCandidates key={roomId ?? agentId} agentId={agentId} conversationId={roomId} active={active} onUpdated={refresh} />
     ) : (
       <>
+        <h2 className="memory-panel-title">{tab === 'history' ? t('memoryTab_history')
+          : name ? t('memoryPanelTitle', { name }) : t('agentsMemory')}</h2>
         {tab === 'overview' ? (
           <>
             <form className="memory-quick-teach" onSubmit={(event) => void submitQuickTeach(event)}>
@@ -205,29 +224,20 @@ export function AgentMemoryPanel({
                 onChange={(event) => setTeachText(event.target.value)}
               />
               <div className="memory-quick-teach-controls">
-                <div className="memory-quick-teach-kinds" role="group" aria-label={t('agentsMemoryQuickTeachLabel')}>
-                  {QUICK_TEACH_KINDS.map((item) => {
-                    const Icon = item.icon
-                    return (
-                      <button
-                        key={item.value}
-                        type="button"
-                        className={`memory-filter-chip${teachType === item.value ? ' is-selected' : ''}`}
-                        aria-pressed={teachType === item.value}
-                        onClick={() => setTeachType(item.value)}
-                      >
-                        <Icon size={12} aria-hidden="true" />
-                        {t(item.key)}
-                      </button>
-                    )
-                  })}
-                </div>
+                <label className="memory-quick-kind">
+                  <TeachIcon size={14} aria-hidden="true" />
+                  <select value={teachType} disabled={teachBusy} aria-label={t('memoryPanelKind')}
+                    onChange={(event) => setTeachType(event.target.value as QuickTeachType)}>
+                    {QUICK_TEACH_KINDS.map((item) => <option key={item.value} value={item.value}>{t(item.key)}</option>)}
+                  </select>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </label>
                 <div className="memory-quick-teach-submit">
                   {teachType === 'preference' ? (
                     <label className={`memory-quick-teach-universal${teachUniversal ? ' is-on' : ''}`}>
-                      <input type="checkbox" checked={teachUniversal} onChange={(e) => setTeachUniversal(e.target.checked)} />
-                      <KubaiGlobe size={12} aria-hidden="true" />
-                      <span>{t('agentsMemoryQuickTeachUniversal')}</span>
+                      <input type="checkbox" checked={teachUniversal} disabled={teachBusy}
+                        aria-label={t('agentsMemoryQuickTeachUniversal')} onChange={(e) => setTeachUniversal(e.target.checked)} />
+                      <span title={t('agentsMemoryQuickTeachUniversal')}>{t('memoryPanelShared')}</span>
                     </label>
                   ) : null}
                   <button
@@ -235,8 +245,7 @@ export function AgentMemoryPanel({
                     className="rooms-run-primary inline-flex items-center gap-1"
                     disabled={teachBusy || !teachText.trim() || state.data?.available === false}
                   >
-                    <Plus size={12} aria-hidden="true" />
-                    <span>{t('agentsMemoryQuickTeachSubmit')}</span>
+                    {t('memoryPanelSave')}
                   </button>
                 </div>
               </div>
@@ -263,7 +272,8 @@ export function AgentMemoryPanel({
 
         {state.data && !state.data.available ? <p className="rooms-run-note">{t('agentsMemoryDisabled')}</p> : null}
         {visibleEntries.map((entry) => <AgentMemoryEntry key={agentId + ':' + entry.memory.id + ':' + entry.fingerprint} agentId={agentId}
-          entry={entry} onSource={onSource} onUpdated={refresh} historyOnly={tab === 'history'} />)}
+          entry={entry} conversationId={roomId} onSource={onSource} onUpdated={refresh} historyOnly={tab === 'history'}
+          onCleanupPending={() => { setTidyError(''); setTidyNote(t('memoryImpactCleanupPending')) }} />)}
         {state.data?.nextCursor ? <button type="button" className="rooms-run-secondary" onClick={() => {
           setOlder(allEntries); setCursor(state.data!.nextCursor)
         }}>{t('roomsLoadMore')}</button> : null}
@@ -271,7 +281,7 @@ export function AgentMemoryPanel({
           {allEntries.length > 0 ? t('memoryFilterEmpty') : t('agentsMemoryEmpty')}
         </p> : null}
         {!state.data && !state.error ? <p role="status">{t('roomsLoading')}</p> : null}
-        {state.error ? <p role="alert" className="rooms-run-error">{state.error}</p> : null}
+        {state.error ? <MemoryNotice message={state.error} retry={state.refresh} /> : null}
       </>
     )}
 
@@ -282,4 +292,13 @@ export function AgentMemoryPanel({
         refresh()
       }} /> : null}
   </section>
+}
+
+function MemoryNotice({ message, retry }: { message: string; retry?: () => void }) {
+  const { t } = useTranslation('common')
+  return <div role="alert" className="memory-panel-notice">
+    {t('memoryPanelError')}
+    {retry ? <button type="button" onClick={retry}>{t('memoryReload')}</button> : null}
+    <details><summary>{t('memoryPanelDetails')}</summary><code>{message}</code></details>
+  </div>
 }

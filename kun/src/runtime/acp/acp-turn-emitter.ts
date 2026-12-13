@@ -40,6 +40,7 @@ export type AcpDraftEmitterOptions = {
    * would count them twice.
    */
   gatewayMetered?: boolean
+  usageRoute?: { providerId?: string; accountId?: string }
   /** Coalesce fine-grained text/reasoning chunks into bounded persistence events. */
   coalesceDeltas?: boolean | { maxBytes?: number; maxDelayMs?: number }
 }
@@ -110,7 +111,10 @@ export class AcpDraftEmitter {
 
   async emit(input: RuntimeEventDraft): Promise<void> {
     this.throwDeltaWriteError()
-    if (input.kind === 'usage' && this.options.gatewayMetered) return
+    if (input.kind === 'usage') {
+      if (this.options.gatewayMetered) return
+      input = { ...this.options.usageRoute, ...input }
+    }
     if (this.deps.subagents && isExternalSubagentThreadId(input.threadId)) {
       await this.flush()
       // A subagent's own step: persisted on its side thread, never this turn.

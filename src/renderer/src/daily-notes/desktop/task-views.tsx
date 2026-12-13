@@ -1,12 +1,12 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
-import { ChevronRight, Folder, Inbox, Tag } from 'lucide-react'
+import { ChevronRight, Folder, Inbox, ListTree, Paperclip, Tag } from 'lucide-react'
 import { ListExitRow } from '../../components/sidebar/ListExitRow'
 import type { ListExitController, ListExitEntry } from '../../components/sidebar/use-list-exit-motion'
 import { noteDate } from '../calendar'
 import { QUADRANT_NUMERALS, QUADRANTS } from '../tasks'
 import type { DesktopQuadrantsContext } from './contract'
 import type { DesktopCopy } from './copy'
-import { desktopListPath, groupDesktopTasksByDay, taskOrganization, type DesktopDateOrder, type DesktopOrganizationSnapshot, type DesktopTask } from './model'
+import { desktopListColor, desktopListPath, groupDesktopTasksByDay, taskOrganization, type DesktopDateOrder, type DesktopOrganizationSnapshot, type DesktopTask } from './model'
 
 export type RowPickerKind = 'move' | 'tags'
 export type ActiveRowPicker = { kind: RowPickerKind; taskId: string }
@@ -31,11 +31,13 @@ type TaskRowsProps<T extends DesktopTask> = TaskRowProps<T> & {
 
 function TaskRow<T extends DesktopTask>({
   copy, task, exiting = false, organization, selectedTaskId, onSelectTask, onToggleTask, disabled,
-  organizationBusy = false, activeRowPicker, rowPickerIds, onOpenRowPicker, extraActions, disclosure, showList, showDate
-}: TaskRowProps<T> & { task: T; exiting?: boolean; extraActions?: ReactNode; disclosure?: ReactNode }) {
+  organizationBusy = false, activeRowPicker, rowPickerIds, onOpenRowPicker, extraActions, disclosure, showList, showDate, childSummary
+}: TaskRowProps<T> & { task: T; exiting?: boolean; extraActions?: ReactNode; disclosure?: ReactNode; childSummary?: { done: number; total: number } }) {
   const name = task.text || copy.untitled
   const { tagIds, listId } = taskOrganization(organization, task.id)
   const tags = organization.tags.filter(tag => tagIds.includes(tag.id))
+  const listColor = desktopListColor(listId)
+  const attachmentCount = task.attachmentIds ? new Set(task.attachmentIds).size : 0
   const selected = !exiting && selectedTaskId === task.id
   const rowMoveOpen = !exiting && activeRowPicker?.taskId === task.id && activeRowPicker.kind === 'move'
   const rowTagsOpen = !exiting && activeRowPicker?.taskId === task.id && activeRowPicker.kind === 'tags'
@@ -58,7 +60,7 @@ function TaskRow<T extends DesktopTask>({
   ) : null)
   const hasActions = Boolean(actions)
   return (
-    <div className={`dnt-row${task.done ? ' is-done' : ''}`} data-selected={selected}
+    <div className={`dnt-row${task.done ? ' is-done' : ''}`} data-selected={selected} data-quadrant={task.quadrant ?? undefined}
       data-has-actions={hasActions ? 'true' : undefined}
       data-has-meta={hasMeta ? 'true' : 'false'}
       data-actions-open={rowMoveOpen || rowTagsOpen ? 'true' : undefined}>
@@ -71,13 +73,26 @@ function TaskRow<T extends DesktopTask>({
       <button type="button" className="dnt-task-button" data-task-id={task.id} aria-pressed={selected} disabled={exiting}
         onClick={event => onSelectTask(task.id, event.currentTarget)}>
         <strong>{name}</strong>
-        {tags.length > 0 && <span className="dnt-chips">{tags.map(tag => <span className="dnt-chip" key={tag.id}>{tag.name}</span>)}</span>}
+        {(childSummary || attachmentCount > 0 || tags.length > 0) && <span className="dnt-row-facts">
+          {childSummary && <span className="dnt-row-fact" title={copy.subtasks(childSummary.done, childSummary.total)}>
+            <ListTree size={14} aria-hidden="true" /><span aria-hidden="true">{childSummary.done} / {childSummary.total}</span>
+            <span className="dnt-sr-only">{copy.subtasks(childSummary.done, childSummary.total)}</span>
+          </span>}
+          {attachmentCount > 0 && <span className="dnt-row-fact" title={copy.attachments(attachmentCount)}>
+            <Paperclip size={13} aria-hidden="true" /><span aria-hidden="true">{attachmentCount}</span>
+            <span className="dnt-sr-only">{copy.attachments(attachmentCount)}</span>
+          </span>}
+          {tags.length > 0 && <span className="dnt-chips">{tags.map(tag => <span className="dnt-chip" key={tag.id}>{tag.name}</span>)}</span>}
+        </span>}
       </button>
       {(hasMeta || hasActions) && (
         <div className="dnt-row-trailing" data-has-meta={hasMeta ? 'true' : 'false'} data-has-actions={hasActions ? 'true' : 'false'}>
           {hasMeta && (
             <div className="dnt-row-meta">
-              {showList && <span className="dnt-task-meta">{desktopListPath(organization, listId, copy.inbox)}</span>}
+              {showList && <span className="dnt-row-list">
+                {listColor && <span className="dnt-list-dot" data-list-color={listColor} aria-hidden="true" />}
+                <span className="dnt-task-meta">{desktopListPath(organization, listId, copy.inbox)}</span>
+              </span>}
               {showDate && <time className="dnt-task-meta" dateTime={task.day}>{noteDate(task.day).toLocaleDateString(showDate, { month: 'short', day: 'numeric' })}</time>}
             </div>
           )}
@@ -124,18 +139,19 @@ function OutlineDisclosure({ id, open, className, indented, inert, children }: {
   </div>
 }
 
-function TaskSection({ label, count, open, onToggle, today, children }: {
-  label: ReactNode; count: number; open: boolean; onToggle: () => void; today?: boolean; children: ReactNode
+function TaskSection({ label, count, open, onToggle, today, completed, progress, children }: {
+  label: ReactNode; count: number; open: boolean; onToggle: () => void; today?: boolean; completed?: boolean; progress?: string; children: ReactNode
 }) {
   const id = useId()
-  return <section className="dnt-date-section" data-today={today || undefined}>
-    <h2>
-      <button type="button" className="dnt-section-toggle" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+  return <section className="dnt-date-section" data-today={today || undefined} data-completed={completed || undefined}>
+    <div className="dnt-section-header">
+      <h2><button type="button" className="dnt-section-toggle" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <ChevronRight size={15} aria-hidden="true" />
         <span className="dnt-section-label">{label}</span>
         <span className="dnt-section-count">{count}</span>
-      </button>
-    </h2>
+      </button></h2>
+      {progress && <span className="dnt-section-progress">{progress}</span>}
+    </div>
     <OutlineDisclosure id={id} className="dnt-section-rows" open={open}>{children}</OutlineDisclosure>
   </section>
 }
@@ -171,6 +187,7 @@ function TaskBranch<T extends DesktopTask>({
   return <ListExitRow exiting={exiting} delayMs={delayMs}>
     <TaskRow {...rows} task={task} exiting={exiting} disclosure={disclosure}
       showList={depth === 0 && rows.showList} showDate={depth === 0 ? rows.showDate : undefined}
+      childSummary={children && { total: children.length, done: children.filter(child => child.done).length }}
       onOpenRowPicker={depth === 0 ? rows.onOpenRowPicker : undefined} />
     {children && <OutlineDisclosure id={id} className="dnt-subtasks" open={open} indented={depth < 5} inert={exiting}>
       {children.map(child => <TaskBranch key={child.id} entry={{ item: child, exiting: false }}
@@ -181,14 +198,14 @@ function TaskBranch<T extends DesktopTask>({
 }
 
 export function DateTaskSections<T extends DesktopTask>(props: TaskRowsProps<T> & {
-  locale: string; today: string; completedOnly: boolean; order: DesktopDateOrder; completedOrder: DesktopDateOrder
+  locale: string; today: string; todayOnly: boolean; completedOnly: boolean; order: DesktopDateOrder; completedOrder: DesktopDateOrder
   notebookTasks: readonly T[]
   collapsedGroups: ReadonlySet<string>
   expandedTasks: ReadonlySet<string>
   onToggleGroup: (id: string) => void
   onToggleSubtasks: (id: string) => void
 }) {
-  const { copy, tasks, today, locale, completedOnly, order, completedOrder, taskExits, notebookTasks,
+  const { copy, tasks, today, locale, todayOnly, completedOnly, order, completedOrder, taskExits, notebookTasks,
     collapsedGroups, expandedTasks, onToggleGroup, onToggleSubtasks } = props
   const childrenByParent = useMemo(() => {
     const index = new Map<string, T[]>()
@@ -201,12 +218,15 @@ export function DateTaskSections<T extends DesktopTask>(props: TaskRowsProps<T> 
     }
     return index
   }, [notebookTasks])
+  const pending = completedOnly ? tasks : tasks.filter(task => !task.done)
   const activeGroups = mergeDayGroups(
-    groupDesktopTasksByDay(completedOnly ? tasks : tasks.filter(task => !task.done), order),
+    groupDesktopTasksByDay(pending, order),
     completedOnly ? 'completed-only:' : 'active:',
     order,
     taskExits
   )
+  // Keep today's progress in place after the final pending row finishes exiting.
+  if (todayOnly && activeGroups.length === 0) activeGroups.push([today, [], 0])
   const completeLive = completedOnly ? [] : tasks.filter(task => task.done)
   const completeGroups = completedOnly
     ? []
@@ -217,19 +237,21 @@ export function DateTaskSections<T extends DesktopTask>(props: TaskRowsProps<T> 
   ))
   return <div className="dnt-sections">
     {activeGroups.map(([day, entries, liveCount]) => {
-      const key = `${completedOnly ? 'completed:' : 'day:'}${day}`
+      const key = todayOnly ? `pending:${day}` : `${completedOnly ? 'completed:' : 'day:'}${day}`
       const isToday = day === today
       const date = <time dateTime={day}>{noteDate(day).toLocaleDateString(locale, {
         month: 'short', day: 'numeric', weekday: 'short', year: day.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric'
       })}</time>
-      return <TaskSection key={key} label={isToday ? <><strong>{copy.today}</strong>{date}</> : date}
-        count={liveCount} today={isToday} open={!collapsedGroups.has(key)} onToggle={() => onToggleGroup(key)}>
+      return <TaskSection key={key} label={todayOnly ? copy.pending : isToday ? <><strong>{copy.today}</strong>{date}</> : date}
+        count={liveCount} today={isToday && !todayOnly} completed={completedOnly}
+        progress={todayOnly ? copy.progress(completeLive.length, tasks.length) : undefined}
+        open={!collapsedGroups.has(key)} onToggle={() => onToggleGroup(key)}>
         {renderBranches(entries)}
       </TaskSection>
     })}
-    {completeGroups.length > 0 && <TaskSection label={copy.completed} count={completeLive.length}
+    {completeGroups.length > 0 && <TaskSection label={copy.completed} count={completeLive.length} completed
       open={!collapsedGroups.has('completed')} onToggle={() => onToggleGroup('completed')}>
-      {completeGroups.map(([day, entries]) => <div key={day}>{renderBranches(entries, locale)}</div>)}
+      {completeGroups.map(([day, entries]) => <div key={day}>{renderBranches(entries, todayOnly ? undefined : locale)}</div>)}
     </TaskSection>}
   </div>
 }

@@ -3,10 +3,12 @@ import { createElement } from 'react'
 import { act } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
+import type { ThreadEventSink } from '../../agent/provider-types'
 
 const provider = vi.hoisted(() => ({
   getTeamOverview: vi.fn(),
   getThreadDetail: vi.fn(),
+  subscribeThreadEvents: vi.fn(),
   sendUserMessage: vi.fn(),
   getQueuedTurns: vi.fn(),
   controlTeamWorker: vi.fn(),
@@ -35,6 +37,7 @@ beforeEach(() => {
   team.questions = []
   provider.getTeamOverview.mockResolvedValue(team)
   provider.getThreadDetail.mockResolvedValue({ blocks: [], latestSeq: 1 })
+  provider.subscribeThreadEvents.mockReset().mockResolvedValue(undefined)
   provider.sendUserMessage.mockResolvedValue({ threadId: 'wrk_1', turnId: 'turn-1', status: 'queued', queuedPosition: 0 })
   provider.getQueuedTurns.mockResolvedValue({ queuedTurns: [] })
   provider.controlTeamWorker.mockResolvedValue(undefined)
@@ -58,6 +61,46 @@ async function type(renderer: Awaited<ReturnType<typeof render>>, workerId: stri
 }
 
 describe('WorkerSessionPanel', () => {
+  it.each([false, true])('checks the worker queue before offering an editable suggestion (queued=%s)', async (queued) => {
+    const predict = vi.fn(async () => ({ suggestion: '再验证手机端。' }))
+    vi.useFakeTimers()
+    vi.stubGlobal('kunGui', { getSettings: async () => ({ agents: { kun: { composerPrediction: {
+      enabled: true, providerId: 'local-utility', model: 'fixture'
+    } } } }), composerPrediction: { predict, cancel: vi.fn(async () => undefined) } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    try {
+      const renderer = await render(createElement(WorkerSessionPanel, { workerId: 'wrk_1' }))
+      const sink: ThreadEventSink = provider.subscribeThreadEvents.mock.calls[0][2]
+      const turnId = `prediction-worker-done-${queued}`
+      if (queued) provider.getQueuedTurns.mockResolvedValue({ queuedTurns: [{ turnId: 'next-turn' }] })
+      provider.getThreadDetail.mockResolvedValue({ latestSeq: 2, activeTurn: null, latestTurnId: turnId,
+        latestTurnStatus: 'completed', blocks: [
+          { kind: 'user', id: 'request', turnId, text: '验证桌面' },
+          { kind: 'assistant', id: 'answer', turnId, text: '桌面通过。' }
+        ] })
+      await act(async () => {
+        sink.onTurnComplete({ status: 'completed', threadId: 'wrk_1', turnId, seq: 2 })
+        await vi.advanceTimersByTimeAsync(600)
+      })
+      expect(provider.getQueuedTurns).toHaveBeenCalledExactlyOnceWith('wrk_1')
+      expect(draftOf(renderer, 'wrk_1').props.value).toBe('')
+      const preventDefault = vi.fn()
+      await act(async () => draftOf(renderer, 'wrk_1').props.onKeyDown({ key: 'Tab', nativeEvent: { isComposing: true }, preventDefault }))
+      expect(preventDefault).not.toHaveBeenCalled()
+      expect(draftOf(renderer, 'wrk_1').props.value).toBe('')
+      await act(async () => draftOf(renderer, 'wrk_1').props.onKeyDown({ key: 'Tab', nativeEvent: {}, preventDefault }))
+      expect(predict).toHaveBeenCalledTimes(queued ? 0 : 1)
+      expect(preventDefault).toHaveBeenCalledTimes(queued ? 0 : 1)
+      expect(draftOf(renderer, 'wrk_1').props.value).toBe(queued ? '' : '再验证手机端。')
+      expect(provider.controlTeamWorker).not.toHaveBeenCalled()
+      expect(provider.sendUserMessage).not.toHaveBeenCalled()
+    } finally {
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['completed', 'cancelled'] as const)('opens historical %s workers without live activity', async (state) => {
     useActivityStore.setState({ rows: {} })
     const team = teamOverview()
@@ -152,8 +195,7 @@ describe('WorkerSessionPanel', () => {
       expect.objectContaining({ priority: 'background', signal: expect.any(AbortSignal) }))
     expect(JSON.stringify(renderer.toJSON())).toContain('worker scoped question')
     expect(useWorkerViewStore.getState().labels.wrk_1).toBe('backend')
-    expect(useWorkerViewStore.getState().seats).toEqual({ wrk_1: 0, wrk_2: 1 })
-    expect(byData(renderer, 'data-kubai-icon', 'bot')[0]?.props.width).toBe(20)
+    expect(byData(renderer, 'data-wf-pack', 'blocks')[0]?.props).toMatchObject({ width: 36, 'data-wf-motion': 'off' })
     expect(byData(renderer, 'data-kubai-icon', 'rotate-cw')).toHaveLength(1)
     expect(byData(renderer, 'data-worker-engine')[0]?.props.title).toBe('Claude Code')
     expect(useChatStore.getState().activeThreadId).toBe(MGR)

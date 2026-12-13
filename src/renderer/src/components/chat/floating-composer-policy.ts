@@ -191,6 +191,8 @@ export type SideAgentControls = {
 export type { DesignComposerContext } from '../../design/design-composer-context'
 
 export type FloatingComposerProps = {
+  /** Only the thread whose messages and reply field this host is displaying. */
+  predictionContext?: { threadId: string | null | undefined; blocks: readonly ChatBlock[] }
   variant?: 'default' | 'compact' | 'side'
   workspaceRootOverride?: string
   /** Bind compact or side composers to the thread they render. */

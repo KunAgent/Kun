@@ -121,6 +121,23 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe('chat-store app actions composer model loading', () => {
+  it('keeps an explicit Kun Ultra choice across a catalog refresh and model change, then clears it on an external Agent', async () => {
+    const modelGroups = [{ providerId: 'p', label: 'Provider', modelIds: ['a', 'b'] }]
+    const { state, actions } = buildHarness({ ok: true, modelIds: ['a', 'b'], modelGroups })
+    state.composerModelGroups = modelGroups
+    actions.setComposerHarness('kun', 'provider')
+    actions.setComposerModel('a', 'p')
+    actions.setComposerReasoningEffort('kun-ultra')
+    await actions.loadComposerModels()
+    expect(state.composerReasoningEffort).toBe('kun-ultra')
+    actions.setComposerModel('b', 'p')
+    expect(state.composerReasoningEffort).toBe('kun-ultra')
+    actions.setComposerHarness('codex', 'native-login')
+    expect(state.composerReasoningEffort).toBe('auto')
+    actions.setComposerReasoningEffort('kun-ultra')
+    expect(state.composerReasoningEffort).toBe('auto')
+  })
+
   beforeEach(() => {
     vi.stubGlobal('localStorage', createMemoryStorage())
   })

@@ -32,7 +32,7 @@ export function TerminalDrawer({
   const maximized = useTerminalDockStore((state) => state.layout.maximized) && placement !== 'right'
   return (
     <div
-      className={`ds-no-drag relative z-[3] flex shrink-0 flex-col ${placement === 'right' ? 'min-h-0 self-stretch' : 'w-full'} ${maximized ? 'min-h-0 flex-1' : ''}`}
+      className={`ds-no-drag relative z-[3] flex shrink-0 flex-col ${placement === 'right' ? 'min-h-0 min-w-0 max-w-full self-stretch' : 'w-full max-h-full'} ${maximized ? 'min-h-0 flex-1' : ''}`}
     >
       <Suspense fallback={<div className="ds-surface-strong h-full w-full" style={placement === 'right' ? undefined : { height }} />}>
         <TerminalDock

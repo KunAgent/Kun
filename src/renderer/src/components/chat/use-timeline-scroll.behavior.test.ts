@@ -9,6 +9,7 @@ import {
 } from './use-timeline-scroll'
 
 type ScrollNode = {
+  style: { setProperty: (name: string, value: string) => void; removeProperty: (name: string) => void }
   scrollHeight: number
   scrollTop: number
   clientHeight: number
@@ -89,6 +90,35 @@ describe('useTimelineScroll delayed layout behavior', () => {
     latestScroll = undefined
     clearRememberedTimelineExpansion()
     vi.unstubAllGlobals()
+  })
+
+  it('reserves a viewport on send, keeps it through completion and clears it on thread switch', async () => {
+    await mount('thread-a', '', 'history')
+    expect(container.style.setProperty).not.toHaveBeenCalled()
+    scroll(300)
+    container.scrollHeight = 2_500
+    await update({ busy: true, totalTurns: 25 })
+    expect(container.style.setProperty).toHaveBeenCalledWith('--timeline-viewport-height', '500px')
+    expect(container.scrollTop).toBe(2_000)
+    await update({ busy: true, totalTurns: 25, streaming: true, contentKey: 'delta' })
+    flushFrames()
+    expect(container.scrollTop).toBe(2_000)
+    await update({ totalTurns: 25, userTurnKey: '', contentKey: 'done' })
+    expect(container.style.removeProperty).not.toHaveBeenCalled()
+    await update({ threadId: 'thread-b' })
+    expect(container.style.removeProperty).toHaveBeenCalledWith('--timeline-viewport-height')
+  })
+
+  it('does not follow manual bubble expansion, but follows the next send', async () => {
+    await mount('thread-a', 'user-a', 'content-a')
+    container.scrollHeight = 2_600
+    await update({ streaming: true, contentKey: 'pending' })
+    container.listeners.get('kun:timeline-manual-resize')?.()
+    flushFrames()
+    await update({ contentKey: 'expanded' })
+    expect(container.scrollTop).toBe(1_500)
+    await update({ userTurnKey: 'user-b', totalTurns: 25 })
+    expect(container.scrollTop).toBe(2_100)
   })
 
   it('ignores an old history commit when a new user turn is submitted', async () => {
@@ -258,6 +288,7 @@ describe('useTimelineScroll delayed layout behavior', () => {
 function scrollNode(scrollHeight: number, scrollTop: number, clientHeight: number): ScrollNode {
   const listeners = new Map<string, (event?: unknown) => void>()
   return {
+    style: { setProperty: vi.fn(), removeProperty: vi.fn() },
     scrollHeight,
     scrollTop,
     clientHeight,

@@ -23,10 +23,11 @@ import { redactSecretText } from '../config/secret-redaction.js'
 import { agentStableId } from '../agents/agent-identity-service.js'
 import type { RoomRequestState } from '../rooms/room-runtime-types.js'
 import { reconcileWorkbenchCancellation } from './task-admission.js'
+import { enterDisconnectWait, hasUserSteering, isDirectCodeTask, isRuntimeInterruption, isTransportDisconnect, ownsTarget } from './disconnect-recovery.js'
 import { enterUsageLimitWait, reconcileWaitingAndSnoozedLinks } from './usage-limit-wait.js'
 
 type Attention = z.infer<typeof WorkbenchAttentionSchema>
-const BOT_STEER_PREFIX = 'workbench-steer-'
+
 const clip = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + '…' : text
 
 /** Host-authored wake input: the outcome as reference data, never as a new instruction. */
@@ -55,9 +56,7 @@ function pendingAttention(bridge: WorkbenchBridge, threadId: string): Attention 
 
 /** The user wrote in the target session themselves, so the Agent must stop adding to it. */
 function tookOver(thread: ThreadRecord, turn: Turn): boolean {
-  const started = Date.parse(turn.createdAt)
-  return thread.turns.some((other) => other.id !== turn.id && Date.parse(other.createdAt) > started) ||
-    Boolean(turn.steeringDeliveries?.some((entry) => !entry.operationId.startsWith(BOT_STEER_PREFIX)))
+  return thread.turns.at(-1)?.id !== turn.id || hasUserSteering(turn)
 }
 
 const sameAttention = (a?: Attention, b?: Attention) => a?.kind === b?.kind && a?.summary === b?.summary
@@ -72,10 +71,24 @@ async function reconcileTarget(bridge: WorkbenchBridge, row: RoomStoredDocument<
     if (link.threadId) await patch({ status: 'failed', error: 'The session no longer exists.' })
     return
   }
-  const turn = thread.turns.find((item) => item.id === link.turnId || (link.clientRequestId && item.clientRequestId === link.clientRequestId))
+  let turn = thread.turns.find((item) => item.id === link.turnId || (link.clientRequestId && item.clientRequestId === link.clientRequestId))
   if (!turn) {
     if (link.cancelRequested) await patch({ status: 'cancelled' })
     return
+  }
+  const direct = isDirectCodeTask(link) && ownsTarget(link, thread)
+  const mayContinue = direct && !link.cancelRequested && !link.userTookOver && !hasUserSteering(turn) &&
+    thread.status !== 'archived' && thread.status !== 'deleted' && thread.queueControl?.reason !== 'user_stop'
+  // Restart recovery belongs to the runtime. Only follow its explicit, adjacent successor;
+  // never launch another recovery or adopt a user's independent follow-up.
+  if (mayContinue && turn.status === 'failed' && isRuntimeInterruption(turn) && !turn.interruptedResume) {
+    const next = thread.turns[thread.turns.indexOf(turn) + 1]
+    if (next?.interruptedResume?.sourceTurnId === turn.id) {
+      turn = next
+    } else if (!next && !link.restartWaitUntil) {
+      await patch({ status: 'running', restartWaitUntil: new Date(Date.now() + 120_000).toISOString(), activity: undefined })
+      return
+    } else if (!next && link.restartWaitUntil && Date.parse(link.restartWaitUntil) > Date.now()) return
   }
   const took = link.userTookOver === true || tookOver(thread, turn)
   if (took && link.dispatchIntentId && bridge.agentDispatch) {
@@ -97,8 +110,9 @@ async function reconcileTarget(bridge: WorkbenchBridge, row: RoomStoredDocument<
       ...(tool?.kind === 'tool_call' && tool.status === 'running' ? { action: tool.toolName.slice(0, 160) } : {}) }
     if (link.status === status && link.turnId === turn.id && sameAttention(link.attention, attention) && (link.userTookOver === true) === took &&
       JSON.stringify(link.activity ?? {}) === JSON.stringify(activity)) return
-    await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status, turnId: turn.id, userTookOver: took,
-      attention, activity, ...(status === 'running' || status === 'queued' ? { error: undefined } : {}) }))
+    await patch({ status, turnId: turn.id, userTookOver: took, restartWaitUntil: undefined,
+      ...(turn.interruptedResume ? { clientRequestId: turn.clientRequestId } : {}),
+      attention, activity, ...(status === 'running' || status === 'queued' ? { error: undefined } : {}) })
     return
   }
   const finishedAt = turn.finishedAt ?? new Date().toISOString()
@@ -125,17 +139,25 @@ async function reconcileTarget(bridge: WorkbenchBridge, row: RoomStoredDocument<
     if (wakes) bridge.reportPending.add(link.id)
     return
   }
-  const result = summarizeTurnResult(await bridge.deps.sessions.loadItems(thread.id), turn, finishedAt)
+  const disconnect = direct && turn.status === 'failed' && isTransportDisconnect(turn)
+  if (disconnect && mayContinue && !took && await enterDisconnectWait(bridge, link, turn)) return
+  const continued = [...(link.disconnectTurnIds ?? [])]
+  if (direct && turn.interruptedResume) continued.push(turn.interruptedResume.sourceTurnId)
+  const result = summarizeTurnResult(await bridge.deps.sessions.loadItems(thread.id), turn, finishedAt, [], continued)
   const status: WorkbenchLinkStatus = turn.status === 'completed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed'
   const cleanError = status === 'failed' ? clip(redactSecretText(turn.error ?? 'The task failed.'), 2000) : undefined
   const wakes = status !== 'cancelled' && !took && !link.cancelRequested && (link.request.report === 'final' || status === 'failed' && link.request.report === 'failure') &&
     (link.origin.kind === 'tool' || link.origin.kind === 'series' || link.kind === 'watch' ||
       (link.origin.kind === 'user' && link.origin.action === 'github_patrol'))
   const settled = await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status, result, turnId: turn.id, userTookOver: took,
-    attention: undefined, snoozedUntil: undefined, ...(cleanError ? { error: cleanError } : {}),
+    attention: undefined, snoozedUntil: undefined, restartWaitUntil: undefined,
+    ...(turn.interruptedResume ? { clientRequestId: turn.clientRequestId } : {}),
+    error: disconnect && link.disconnectTurnIds?.length === 3 ? clip(`Automatic reconnect attempts exhausted. ${cleanError}`, 2000) : cleanError,
     ...(wakes ? { reported: false } : {}) }))
-  if (status === 'failed' && await replaceFailedWorkbenchDispatch(bridge, settled)) return
-  if (status === 'failed' && await enterUsageLimitWait(bridge, settled, turn.error, turn.terminalCode)) return
+  if (status === 'failed' && !disconnect && !(direct && isRuntimeInterruption(turn))) {
+    if (await replaceFailedWorkbenchDispatch(bridge, settled)) return
+    if (await enterUsageLimitWait(bridge, settled, turn.error, turn.terminalCode)) return
+  }
   if (wakes) bridge.reportPending.add(link.id)
 }
 

@@ -7,6 +7,7 @@ import { REVEAL_VIRTUAL_TIMELINE_BLOCK, virtualTimelineRowOffsets } from './time
 export const TIMELINE_VIRTUAL_THRESHOLD = 40
 const OVERSCAN = 5
 const VirtualParentContext = createContext(false)
+export const TimelineRowsLayoutContext = createContext<RefObject<(() => void) | null> | null>(null)
 
 /** Run once on the next frame; returns the teardown cancel. */
 function scheduleAnimationFrame(callback: () => void): () => void {
@@ -148,7 +149,13 @@ export function TimelineVirtualList<T>({
     return <TimelineRowStateContext.Provider key={key} value={state}>{children(item)}</TimelineRowStateContext.Provider>
   }
 
-  if (!enabled) return <div className={className}>{items.map((item, index) => renderRow(item, keys[index]!))}</div>
+  // A virtual range can move or replace rows without resizing the list. Let
+  // an enclosing rail measure the committed transforms before this frame paints.
+  const onRowsLayout = useContext(TimelineRowsLayoutContext)
+  const virtualRows = enabled ? virtualizer.getVirtualItems() : null
+  useLayoutEffect(() => { onRowsLayout?.current?.() }, [onRowsLayout, virtualRows, scrollMargin, keys])
+
+  if (!virtualRows) return <div className={className}>{items.map((item, index) => renderRow(item, keys[index]!))}</div>
 
   return (
     <div className={className} style={{ flexShrink: 0, overflowAnchor: 'none' }}>
@@ -162,7 +169,7 @@ export function TimelineVirtualList<T>({
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null)
       }}>
-      {virtualizer.getVirtualItems().map((row) => (
+      {virtualRows.map((row) => (
         <div key={row.key} ref={virtualizer.measureElement} data-index={row.index}
           data-timeline-virtual-row={keys[row.index]}
           style={{ position: 'absolute', top: 0, left: 0, width: '100%', paddingBottom: 4,

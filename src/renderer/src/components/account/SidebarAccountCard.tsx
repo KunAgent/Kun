@@ -1,5 +1,5 @@
-import type { ReactElement, ReactNode, Ref } from 'react'
-import { ChevronsUpDown, LogIn } from 'lucide-react'
+import type { ReactElement, Ref } from 'react'
+import { ChevronUp, ChevronsUpDown, LogIn } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { KunAccountState } from '@shared/kun-account'
 import { useChatStore } from '../../store/chat-store'
@@ -34,16 +34,13 @@ export type SidebarAccountCardProps = {
   triggerRef: Ref<HTMLButtonElement>
   onToggle: () => void
   onLogin: () => void
-  /** A control on the card's right edge (the dock's Settings button); it replaces the menu chevron. */
-  accessory?: ReactNode
 }
 
 /**
- * The whole footer block is the Kun account: the dressed-up Kun (its corner dot is the runtime
- * state), name, and email. A click opens the account menu above it;
- * signed out, a second button starts the browser sign-in directly.
+ * Keep the same trigger and portrait while the dock folds. The corner dot tracks
+ * Kun's runtime, not the account's sign-in state.
  */
-export function SidebarAccountCard({ variant, state, open, panelId, cardRef, triggerRef, onToggle, onLogin, accessory }: SidebarAccountCardProps): ReactElement {
+export function SidebarAccountCard({ variant, state, open, panelId, cardRef, triggerRef, onToggle, onLogin }: SidebarAccountCardProps): ReactElement {
   const { t } = useTranslation('common')
   const runtime = useKunRuntimeStatus()
   // Keep account rewards and avatar edit permissions in sync without mounting reward UI.
@@ -60,18 +57,7 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
   const name = compact && signIn ? t('kunAccountSignInLabel') : copy.title ? t(copy.title) : user?.name || user?.email || ''
   const hint = copy.hint ? t(copy.hint) : user?.email ?? ''
   const label = [t('kunAccountOpenMenu', { name }), compact ? '' : hint, runtime.label].filter(Boolean).join('. ')
-  if (mini) {
-    return (
-      <div ref={cardRef} className="kun-account-mini" data-kun-account-card data-variant="mini" data-open={open || undefined}>
-        <button ref={triggerRef} type="button" className="kun-account-mini-face" data-kun-account-login data-cursor-spotlight-target
-          aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
-          aria-label={`${label}. ${t('kunAccountCardOpen')}`} title={user ? `${user.name} · ${user.email}` : undefined} onClick={onToggle}>
-          <AccountFace user={user} size={24} />
-          <i className="kun-account-presence" data-runtime={runtime.connection} title={runtime.label} />
-        </button>
-      </div>
-    )
-  }
+  const Chevron = compact ? ChevronsUpDown : ChevronUp
   return (
     <div
       ref={cardRef}
@@ -106,16 +92,16 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
         ) : (
           <>
             <span className="kun-account-card-face" aria-hidden="true">
-              <AccountFace user={user} size={compact ? 22 : 32} />
+              <AccountFace user={user} size={compact ? 22 : user ? 48 : 32} />
               <i className="kun-account-presence" data-runtime={runtime.connection} title={runtime.label} />
             </span>
-            <span className="kun-account-card-text">
+            <span className="kun-account-card-text" aria-hidden={mini || undefined}>
               <span className="kun-account-card-name">{name}</span>
               {compact ? null : <span className="kun-account-card-hint" data-tone={copy.tone}>{hint}</span>}
             </span>
             {busy ? <span className="kun-account-spinner" aria-hidden="true" />
-              : (signIn && !compact) || accessory ? null
-                : <ChevronsUpDown className="kun-account-card-chevron" size={14} strokeWidth={2} aria-hidden="true" />}
+              : signIn && !compact ? null
+                : <Chevron className="kun-account-card-chevron" size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden="true" />}
           </>
         )}
       </button>
@@ -124,7 +110,6 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
           <LogIn size={13} aria-hidden="true" />{t('kunAccountSignIn')}
         </button>
       ) : null}
-      {accessory}
     </div>
   )
 }

@@ -90,7 +90,7 @@ export class AccountNotebook {
     })
     return this.reconcile(undefined, true)
   }
-  async reconcile(edit?: (pages: PageText) => void, trusted = false, onCommit?: () => void) {
+  async reconcile(edit?: (pages: PageText) => void, trusted = false, onCommit?: () => void, authorizeCommit?: () => void) {
     return this.files.mutate(async (write) => {
       await this.recover(write)
       const docs = await this.store.serial(
@@ -142,14 +142,14 @@ export class AccountNotebook {
         }
         onCommit?.()
         return output
-      })
+      }, authorizeCommit)
       await this.recover(write)
       return output
     })
   }
   /** Commit the tool receipt in the same SQLite transaction as the sync
    * intents and Markdown journal, including when the caller retries. */
-  async edit<T>(request: DailyNoteEditRequest, update: (pages: PageText) => T): Promise<T> {
+  async edit<T>(request: DailyNoteEditRequest, update: (pages: PageText) => T, authorizeCommit?: () => void): Promise<T> {
     let result: T
     let replay = false
     await this.reconcile(pages => {
@@ -165,7 +165,7 @@ export class AccountNotebook {
     }, false, () => {
       if (!replay) this.store.db.prepare('INSERT INTO agent_edits(id,fingerprint,result) VALUES(?,?,?)')
         .run(request.id, request.fingerprint, JSON.stringify(result))
-    })
+    }, authorizeCommit)
     return result!
   }
   async save(day: string, text: string, expected: string): Promise<DailyNoteSaveResult> {

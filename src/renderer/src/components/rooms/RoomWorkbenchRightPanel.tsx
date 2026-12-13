@@ -14,6 +14,7 @@ import type { ChatBlock } from '../../agent/types'
 import { chatBlockFromItem } from '../../agent/kun-mapper-events'
 import { BUILTIN_RIGHT_PANEL_IDS, type RightPanelContributionId } from '../../extensions/contribution-ids'
 import { CodeRightPanelTabs, codeRightTabDomIds } from '../workbench/CodeRightPanelTabs'
+import { MemoryToolsHost } from './MemoryPanelTools'
 import { isRemoteWeb } from '../../lib/remote-mobile'
 import { WorkbenchFileTreeSidePanel } from '../workbench/WorkbenchFileTreeSidePanel'
 import type { ChatFileTreeReference } from '../chat/ChatFileTreePanel'
@@ -76,6 +77,7 @@ export function RoomWorkbenchRightPanel({
   const showSavedFiles = room?.conversationKind === 'user_agent' && !(privateFiles.roomId === room.id && privateFiles.workspace)
   const [fileView, setFileView] = useState<WorkbenchFileTreeSidePanelView>('workspace')
   const [fileTabs, setFileTabs] = useState<FilePreviewHostTabs | null>(null)
+  const [memoryToolsHost, setMemoryToolsHost] = useState<HTMLDivElement | null>(null)
   const fileTabActionsRef = useRef<FilePreviewHostTabActions | null>(null)
   const fileTabsBridge = useMemo<FilePreviewHostTabsBridge>(() => ({ publish: setFileTabs, actionsRef: fileTabActionsRef }), [])
   const workspaceRoot = room?.conversationKind === 'user_agent'
@@ -146,6 +148,7 @@ export function RoomWorkbenchRightPanel({
       header={<CodeRightPanelTabs state={tabs} domIdPrefix={prefix} titles={titles}
         sideConversationCount={0} sideConversationRunningCount={0} extensionItems={[]}
         onActivate={open} onClose={close} onCollapse={panel.collapse}
+        headerActions={tabs.activeId === AGENT_MEMORY_TAB && memory ? <div ref={setMemoryToolsHost} /> : null}
         fileTabs={panel.contentTarget ? null : fileTabs} fileTabActions={fileTabActionsRef} />}>
         {tabs.tabs.map((id) => {
           const active = tabs.expanded && id === tabs.activeId
@@ -161,7 +164,7 @@ export function RoomWorkbenchRightPanel({
             >
             <Suspense fallback={<div className="grid h-full place-content-center text-xs text-ds-muted">{t('roomsLoading')}</div>}>
               {id === BUILTIN_RIGHT_PANEL_IDS.wardrobe ? <RoomWardrobePanel active={active} />
-                : id === AGENT_MEMORY_TAB ? memory ?? null
+                : id === AGENT_MEMORY_TAB ? <MemoryToolsHost.Provider value={memoryToolsHost}>{memory}</MemoryToolsHost.Provider>
                   : id === ROOM_AUTOMATIONS_TAB ? automations ?? null
                     : id === CONVERSATION_INFO_TAB ? info ?? null : id === ROOM_COLLABORATION_TAB ? collaboration ?? <div className="grid h-full place-content-center p-5 text-center text-xs text-ds-muted">
                 <button className="rooms-workbench-empty-action" onClick={onCollaborationOpen}>{titles[ROOM_COLLABORATION_TAB]}</button>

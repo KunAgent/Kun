@@ -15,6 +15,9 @@
   "usagePanelModeLabel": "利用枠の表示",
   "usagePanelModeUsed": "使用済み",
   "usagePanelModeLeft": "残り",
+  "trayQuotaProviderWindow": "プロバイダー / 期間",
+  "trayQuotaResetCount": "リセット / 数量",
+  "trayQuotaRemaining": "残りの利用枠",
   "usagePanelShowUsedHint": "各枠の使用済みの割合を表示",
   "usagePanelShowLeftHint": "各枠の残りの割合を表示",
   "usagePanelUsedPercent": "{{percent}} 使用",
@@ -114,5 +117,16 @@
   "usagePanelByModel": "モデル別",
   "usagePanelByAgent": "Agent 別",
   "usagePanelAgentUsage": "Agent 別使用量",
-  "usagePanelAgentsEmpty": "この期間の Agent 使用量はありません。"
+  "usagePanelAgentsEmpty": "この期間の Agent 使用量はありません。",
+  "usagePanelAllTokens": "総トークン数",
+  "usagePanelShare": "割合",
+  "usagePanelShareOfTotal": "全体の {{percent}}",
+  "usagePanelDetails": "使用量の詳細",
+  "usagePanelModelCount": "{{count}} モデル",
+  "usagePanelViewAccount": "アカウントの利用枠を確認",
+  "usagePanelShortCost": "費用",
+  "usagePanelIncludesSide": "サブエージェントを含む",
+  "usagePanelNoEstimate": "API 料金の概算なし",
+  "usagePanelReportedLabel": "報告された費用",
+  "usagePanelEstimatedLabel": "API 料金の概算"
 }

@@ -6,6 +6,8 @@ import { AgentDispatchIntentControls } from './AgentDispatchIntentControls'
 
 const state = vi.hoisted(() => ({ intent: undefined as AgentDispatchIntentView | undefined,
   act: vi.fn(), busy: false, error: '' }))
+const confirm = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/confirm-dialog', () => ({ confirmDialog: confirm }))
 vi.mock('./use-agent-dispatch-intent', () => ({ useAgentDispatchIntent: () => state }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
   t: (key: string, values?: { seconds?: number }) => values?.seconds !== undefined ? `${values.seconds}s` : key
@@ -18,6 +20,7 @@ beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   state.intent = fixture('countdown')
   state.act.mockReset()
+  confirm.mockReset()
 })
 afterEach(async () => {
   if (renderer) await act(async () => renderer?.unmount())
@@ -26,6 +29,17 @@ afterEach(async () => {
 })
 
 describe('Agent dispatch intervention controls', () => {
+  it.each([['takeover', 'takeover'], ['stop', 'cancel']])('confirms %s on a compact running card', async (label, action) => {
+    state.intent = { ...fixture('running'), target: { workerIds: ['w1'], dispatchIds: ['d1'] } }
+    await act(async () => { renderer = create(createElement(AgentDispatchIntentControls, { intentId: 'intent', compact: true })) })
+    const button = renderer!.root.findAllByType('button').find((entry) => entry.children.includes(`dispatchIntent.${label}`))!
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await act(async () => button.props.onClick())
+    expect(state.act).not.toHaveBeenCalled()
+    await act(async () => button.props.onClick())
+    expect(state.act).toHaveBeenCalledExactlyOnceWith(action)
+  })
+
   it.each(['Team worker capacity limit is full (8/8); no worker was created.',
     '团队 worker 名额已满（8/8），未创建 worker。'])('renders the prelaunch refusal in the card: %s', async error => {
     state.intent = { ...fixture('failed'), error }

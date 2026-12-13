@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference, RoomMessage, RoomTask, SendRoomMessage } from '@shared/rooms-api'
 import type { RoomPendingAttachment } from './useRoomPendingSends'
@@ -8,8 +8,9 @@ import { useRoomReplyThread } from './useRoomReplyThread'
 import { roomPath, roomsRequest } from './rooms-client'
 import './rooms-replies.css'
 
-export function RoomReplyThread({ room, messageId, tasks, active = true, autoFocus = true, onSend, onReply, onPin, onTask, onRun, onMember, onOpenContent }: {
+export function RoomReplyThread({ room, messageId, tasks, active = true, autoFocus = true, predictionActivity, onSend, onReply, onPin, onTask, onRun, onMember, onOpenContent }: {
   room: Room; messageId: string; tasks: RoomTask[]; active?: boolean; autoFocus?: boolean
+  predictionActivity?: Omit<NonNullable<ComponentProps<typeof RoomComposer>['predictionSource']>, 'messages'>
   onSend: (message: SendRoomMessage, attachments?: RoomPendingAttachment[]) => Promise<void>
   onReply?: (message: RoomMessage) => void
   onPin: (message: RoomMessage) => void | Promise<boolean>; onTask: (id: string) => void; onRun: (id: string) => void
@@ -80,6 +81,9 @@ export function RoomReplyThread({ room, messageId, tasks, active = true, autoFoc
     </div>
     {!onReply && root && target && room.conversationKind !== 'agent_agent' ? <RoomComposer room={room} tasks={tasks} draftId={`reply:${room.id}:${root.id}`} autoFocus={autoFocus}
       replyTarget={{ messageId: target.id, body: target.body, rootRequestId: target.rootRequestId }}
+      predictionSource={predictionActivity ? { ...predictionActivity,
+        ready: active && predictionActivity.ready && !state.loading && !state.error && !state.page?.unavailableReason,
+        messages: [root, ...state.messages] } : undefined}
       onClearReply={() => setReplyTarget(null)}
       onSend={async (input, attachments) => {
         await onSend({ ...input, replyToMessageId: input.replyToMessageId ?? target.id }, attachments)

@@ -21,7 +21,7 @@ import type {
 import type {
   ApprovalPolicy,
   ApprovalReviewer,
-  ModelReasoningEffort,
+  TurnReasoningEffort,
   SandboxMode
 } from '@shared/app-settings'
 import type { ComposerContextAttachment } from '@kun/extension-api'
@@ -506,7 +506,7 @@ export interface AgentProvider {
       model?: string
       providerId?: string
       accountId?: string
-      reasoningEffort?: ModelReasoningEffort
+      reasoningEffort?: TurnReasoningEffort
     }
   ): Promise<{ turnId: string; threadId: string; userMessageItemId?: string; reviewItemId?: string }>
   getRuntimeInfo?(): Promise<CoreRuntimeInfoJson>

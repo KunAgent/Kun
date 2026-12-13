@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { z } from 'zod'
-import { sameAppSessionOwner } from '../contracts/app-session-owner.js'
+import { sameAppSessionOwner, type AppSessionOwner } from '../contracts/app-session-owner.js'
 import { requireRuntimeProcessIdentity, runtimeProcessIsAlive } from '../server/runtime-process-identity.js'
 import {
   AppSessionConflictError, AppSessionParticipantSchema, AppSessionReservationSchema,
@@ -16,6 +16,7 @@ type Participant = z.infer<typeof AppSessionParticipantSchema>
  * An unresponsive HTTP endpoint is not identity evidence. */
 export async function retireOrphanedAppSessionManager(input: AppSessionReservation['profile'] & {
   signal?: AbortSignal
+  expectedOwner?: AppSessionOwner
   graceMs?: number
   exitTimeoutMs?: number
 }): Promise<void> {
@@ -43,6 +44,9 @@ export async function retireOrphanedAppSessionManager(input: AppSessionReservati
     const records = states.map((state) => state.kind === 'record' ? state.value : null)
     const reservation = records.find((record) => record !== null)
     if (!reservation) return
+    if (input.expectedOwner && !sameAppSessionOwner(input.expectedOwner, reservation.owner)) {
+      throw new AppSessionConflictError(profile.dataDir, 'application session changed before recovery')
+    }
     for (const record of records) {
       if (!record || record.token !== reservation.token || !sameAppSessionOwner(record.owner, reservation.owner) ||
         Object.entries(profile).some(([key, value]) => record[key as keyof typeof profile] !== value)) {

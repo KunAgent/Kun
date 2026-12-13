@@ -171,6 +171,7 @@ const modelProfilePatchShape = {
     supportedEfforts: z.array(modelReasoningEffortSchema).min(1).max(8),
     defaultEffort: modelReasoningEffortSchema,
     requestProtocol: modelReasoningRequestProtocolSchema,
+    persistentBudget: ModelReasoningCapabilityMetadata.shape.persistentBudget,
     nativeEfforts: ModelReasoningCapabilityMetadata.shape.nativeEfforts,
     nativeDefaultEffort: ModelReasoningCapabilityMetadata.shape.nativeDefaultEffort,
     effortMapping: ModelReasoningCapabilityMetadata.shape.effortMapping
@@ -501,6 +502,11 @@ export const kunRuntimePatchSchema = z.object({
     voice: z.string().trim().max(128).optional(),
     format: z.string().trim().max(16).optional(),
     timeoutMs: z.number().int().positive().max(900_000).optional()
+  }).strict().optional(),
+  composerPrediction: z.object({
+    enabled: z.boolean().optional(),
+    providerId: z.string().trim().max(64).optional(),
+    model: optionalModelIdSchema
   }).strict().optional(),
   promptOptimization: z.object({
     enabled: z.boolean().optional(),

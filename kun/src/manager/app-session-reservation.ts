@@ -39,7 +39,11 @@ export class AppSessionConflictError extends Error {
   }
 }
 
-export class OrphanedAppSessionError extends AppSessionConflictError {}
+export class OrphanedAppSessionError extends AppSessionConflictError {
+  constructor(path: string, detail: string, hint?: string, readonly previousOwner?: AppSessionOwner) {
+    super(path, detail, hint)
+  }
+}
 
 type LiveParticipant = z.infer<typeof AppSessionParticipantSchema>
 
@@ -58,7 +62,8 @@ export function orphanedReservationError(
   return new OrphanedAppSessionError(
     path,
     `its ${owner.ownerKind} application (pid ${owner.ownerPid}) has exited, but processes it started are still running and did not shut down: ${listed}`,
-    'Use Recover Kun to verify and stop the recorded leftover processes, then retry'
+    'Use Recover Kun to verify and stop the recorded leftover processes, then retry',
+    owner
   )
 }
 

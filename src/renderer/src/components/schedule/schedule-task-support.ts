@@ -126,11 +126,12 @@ export function scheduleReasoningOptionsForModel(
 }
 
 export function resolveScheduleReasoningSelection(
-  value: ScheduleReasoningEffort | undefined,
+  value: string | undefined,
   profile: Pick<ModelProviderModelProfileV1, 'reasoning'> | undefined
 ): ScheduleReasoningEffort {
   const options = scheduleReasoningOptionsForModel(profile)
-  if (value && options.includes(value)) return value
+  const selected = options.find((effort) => effort === value)
+  if (selected) return selected
   const defaultEffort = profile?.reasoning?.defaultEffort
   if (defaultEffort && isScheduleReasoningEffort(defaultEffort) && options.includes(defaultEffort)) {
     return defaultEffort

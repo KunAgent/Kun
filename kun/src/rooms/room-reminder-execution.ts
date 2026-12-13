@@ -9,8 +9,12 @@ import { reminderBudget, reminderRows } from './room-reminder-budget.js'
 import { nextReminderOccurrence, quietHoursEnd } from './room-reminder-schedule.js'
 import { checkReminderTrigger } from './room-reminder-triggers.js'
 
-function occurrenceId(reminder: RoomReminder) {
+function occurrenceId(reminder: Pick<RoomReminder, 'reminderId' | 'occurrence'>) {
   return (reminder.occurrence ?? 0) === 0 ? reminder.reminderId : `${reminder.reminderId}:${reminder.occurrence}`
+}
+
+export function reminderFireRequestId(reminder: Pick<RoomReminder, 'reminderId' | 'occurrence'>) {
+  return 'reminder-fire:' + occurrenceId(reminder)
 }
 function reminderPresentation(roomId: string, reminder: RoomReminder, now: string) {
   return RoomMessageSchema.parse({
@@ -91,7 +95,7 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
   if (budget.nextAvailable) {
     await deferReminder(deps.store, row, now, budget.nextAvailable, 'fire_budget'); return false
   }
-  const requestId = 'reminder-fire:' + occurrenceId(reminder)
+  const requestId = reminderFireRequestId(reminder)
   const message = reminderPresentation(roomId, reminder, now)
   let request: RoomRequestState
   try {
@@ -111,7 +115,7 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
     }
     throw error
   }
-  request.clientSurface = reminder.clientSurface
+  request.clientSurface = reminder.imConnectionId ? 'im' : reminder.clientSurface
   request.imConnectionId = reminder.imConnectionId
   request.remoteDeviceId = reminder.remoteDeviceId
   if (reminder.lookAround) {

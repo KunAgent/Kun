@@ -56,6 +56,7 @@ export function FloatingComposerPrimaryAction({
       type="button"
       disabled={disabled}
       onClick={onSubmit}
+      data-composer-send
       data-primary-action={kind}
       className={`${BASE_CLASS} bg-control text-control-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint`}
       aria-label={label}

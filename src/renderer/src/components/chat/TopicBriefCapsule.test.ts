@@ -9,7 +9,14 @@ import { useChatStore } from '../../store/chat-store'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 import { OPEN_PROJECT_BOARD_PANEL_EVENT } from '../../topic-brief/topic-brief-types'
 import { mountTracker } from '../workers/worker-test-fixtures'
-import { TopicBriefCapsule } from './TopicBriefCapsule'
+import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
+import { useTopicBriefCapsule } from './TopicBriefCapsule'
+import { FloatingComposer } from './FloatingComposer'
+
+function TopicTools({ activeThreadId }: { activeThreadId: string }) {
+  const topic = useTopicBriefCapsule({ activeThreadId, workspaceRoot: '/ws', route: 'chat' })
+  return topic ? createElement('div', null, topic.sheet, topic.controls) : null
+}
 
 const { render, unmountAll } = mountTracker()
 afterEach(async () => {
@@ -17,6 +24,41 @@ afterEach(async () => {
   useConversationBoard.setState(useConversationBoard.getInitialState())
   useTopicBriefStore.setState(useTopicBriefStore.getInitialState())
   useChatStore.setState({ runtimeConnection: useChatStore.getInitialState().runtimeConnection })
+})
+
+it('keeps topic actions after permissions and opens the sheet outside the toolbar', async () => {
+  vi.stubGlobal('kunGui', { getSettings: async () => ({}) })
+  const route = useChatStore.getState().route
+  useChatStore.setState({ route: 'chat' })
+  useTopicBriefStore.setState({ loadBrief: async () => null, briefByThreadId: {
+    a: { threadId: 'a', version: 1, revision: 1, autopilot: false, goal: 'Review', progress: '',
+      next: '', waitingOnYou: [], recentCompleted: [], compactionCount: 0, createdAt: '', updatedAt: '' }
+  } })
+  try {
+    const renderer = await render(createElement(FloatingComposer, {
+      activeThreadIdOverride: 'a', input: '', setInput: vi.fn(), mode: 'agent', setMode: vi.fn(),
+      busy: false, runtimeReady: true, hasActiveThread: true, composerModel: '', composerPickList: [],
+      onComposerModelChange: vi.fn(), queuedMessages: [], onRemoveQueuedMessage: vi.fn(),
+      onSend: vi.fn(), onInterrupt: vi.fn(), onExecutionSettingsChange: vi.fn(),
+      executionSettings: { approvalPolicy: 'auto', sandboxMode: 'danger-full-access', approvalReviewer: 'user' }
+    }))
+    const start = renderer.root.find(node => node.type === 'div' && node.props.className?.includes('ds-composer-toolbar-start'))
+    const tools = start.findByProps({ 'data-topic-brief-host': true })
+    expect(start.children.at(-1)).toBe(tools)
+    expect(start.find(node => node.type === 'button' && node.props.className?.includes('ds-composer-permission-button'))).toBeTruthy()
+    const flow = renderer.root.findByProps({ 'data-composer-flow-panel-stack': true })
+    expect(flow.children).toHaveLength(0)
+    const brief = tools.findByProps({ 'data-topic-brief-pill': true })
+    await act(async () => brief.props.onClick())
+    expect(brief.props['aria-expanded']).toBe(true)
+    expect(flow.findByProps({ 'data-topic-brief-sheet': true }).props.role).toBe('dialog')
+    await act(async () => brief.props.onClick())
+    expect(flow.children).toHaveLength(0)
+  } finally {
+    await unmountAll()
+    vi.unstubAllGlobals()
+    useChatStore.setState({ route })
+  }
 })
 
 it('reads only the conversation snapshot, toggles the board and keeps the brief when no board cards exist', async () => {
@@ -28,16 +70,22 @@ it('reads only the conversation snapshot, toggles the board and keeps the brief 
   useChatStore.setState({ runtimeConnection: 'ready' })
   useTopicBriefStore.setState({ briefByThreadId: { b: { threadId: 'b', version: 1, revision: 1, autopilot: false,
     goal: 'My goal', progress: '', next: '', waitingOnYou: [], recentCompleted: [], compactionCount: 0, createdAt: '', updatedAt: '' } } })
-  const view = (activeThreadId: string) => createElement(TopicBriefCapsule, { activeThreadId, workspaceRoot: '/ws', route: 'chat' })
+  const view = (activeThreadId: string, value = false) => createElement(
+    ConversationBoardOpenContext.Provider, { value }, createElement(TopicTools, { activeThreadId })
+  )
   const renderer = await render(view('a'))
   const board = () => renderer.root.findByProps({ 'data-topic-board-pill': true })
-  expect(board().findByType('span').children).toEqual(['1'])
+  const count = () => board().findByProps({ className: 'ds-topic-count' }).children
+  expect(count()).toEqual(['1'])
+  expect(board().props['aria-pressed']).toBe(false)
   const onRequest = vi.fn()
   window.addEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, onRequest, { once: true })
   board().props.onClick()
   expect(onRequest.mock.calls[0][0].detail).toEqual({ threadId: 'a', toggle: true })
+  await act(async () => renderer.update(view('a', true)))
+  expect(board().props['aria-pressed']).toBe(true)
   await act(async () => renderer.update(view('b')))
-  expect(board().findByType('span').children).toEqual(['0'])
+  expect(count()).toEqual(['0'])
   await act(async () => renderer.root.findByProps({ 'data-topic-brief-pill': true }).props.onClick())
   expect(renderer.root.findByType('p').children).toEqual(['My goal'])
   await act(async () => renderer.update(view('c')))

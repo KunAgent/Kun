@@ -256,7 +256,7 @@ export type BackgroundShellRecordInput = {
 export type BackgroundShellHooks = {
   onSessionStarted?: (record: BackgroundShellRecordInput) => void | Promise<void>
   onSessionUpdated?: (record: BackgroundShellRecordInput) => void | Promise<void>
-  onSessionSettled?: (record: BackgroundShellRecordInput) => void | Promise<void>
+  onSessionSettled?: (record: BackgroundShellRecordInput, changedPaths?: string[]) => void | Promise<void>
   isDetachedSession?: (sessionId: string) => boolean
 }
 

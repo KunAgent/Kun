@@ -1,5 +1,6 @@
 import { ControlPackageCard } from './ControlPackageCard'
 import { ComputerAccessPanel } from './ComputerAccessPanel'
+import { AccountComputersPanel } from './AccountComputersPanel'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { mobileManagementVisible } from './remote-access-state'
@@ -15,7 +16,7 @@ import { useRemoteBrowser } from './useRemoteBrowser'
 import { useDesktopAccess } from './useDesktopAccess'
 import { DirectMobileLink } from './DirectMobileLink'
 
-type View = { page: 'home' | 'browser' | 'desktop' | 'computers' } | { page: 'device'; id: string }
+type View = { page: 'home' | 'browser' | 'desktop' | 'computers' | 'account-computers' } | { page: 'device'; id: string }
 
 export function RemoteAccessPanel({ className = '' }: { className?: string }): ReactElement {
   const { t } = useTranslation('common')
@@ -40,11 +41,12 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
     if (root.current) { root.current.scrollTop = next.page === 'home' ? scrollPosition.current : 0; root.current.focus({ preventScroll: true }) }
   }
   useEffect(() => {
-    if ((view.page === 'device' && !grant) || (view.page === 'desktop' && !mobileVisible)) {
+    if ((view.page === 'device' && !grant) || (view.page === 'desktop' && !mobileVisible) ||
+        (view.page === 'account-computers' && !link.signedIn)) {
       dirty.current = false
       setView({ page: 'home' })
     }
-  }, [view.page, grant, mobileVisible])
+  }, [view.page, grant, mobileVisible, link.signedIn])
   const error = browser.error || browser.status?.lastError
   return <section ref={root}
     className={`ds-no-drag flex min-h-0 min-w-0 flex-col touch-pan-y overscroll-contain overflow-y-auto overflow-x-hidden bg-ds-sidebar ${className}`}
@@ -62,6 +64,11 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
       {view.page === 'home' ? <RemoteAccessHome link={link} browser={browser} desktop={desktop} directRunning={directRunning}
         onBrowser={() => navigate({ page: 'browser' })} onDesktop={() => navigate({ page: 'desktop' })}
         onDevice={id => navigate({ page: 'device', id })} /> : null}
+      {view.page === 'home' && link.signedIn && link.api?.accountComputers ? <button type="button" className={`${REMOTE_BUTTON_CLASS} justify-between`} onClick={() => navigate({ page: 'account-computers' })}>
+        <span>{link.zh ? '账号远控电脑' : 'Account remote computers'}</span><span aria-hidden>→</span>
+      </button> : null}
+      {view.page === 'account-computers' && link.signedIn && link.api?.accountComputers
+        ? <AccountComputersPanel key={`${directOwner}:${link.zh}`} api={link.api.accountComputers} zh={link.zh} onBack={() => navigate({ page: 'home' })} /> : null}
       {view.page === 'home' && link.signedIn && link.computerAllowed && link.api?.computers ? <button type="button" className={`${REMOTE_BUTTON_CLASS} justify-between`} onClick={() => navigate({ page: 'computers' })}>
         <span>{link.zh ? '电脑与电脑远程桌面' : 'Computer to computer desktop'}</span>
         <span>{link.state?.pairings.filter(item => item.purpose === 'desktop').length || '→'}</span>

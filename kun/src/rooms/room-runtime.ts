@@ -18,7 +18,9 @@ import { bindAgentHandoffService } from '../agents/agent-handoff-tools.js'
 import { bindAgentSetupDirectory } from '../agents/agent-setup-tools.js'
 import { discussionAgentLane } from '../agents/agent-discussion-scope.js'
 import { AgentMemoryCoordinator } from '../agents/agent-memory-coordinator.js'
+import { MemoryMaintenance } from '../agents/memory-maintenance.js'
 import { AgentMemoryService } from '../agents/agent-memory-service.js'
+import { bindCodeMemoryRuntime, unbindCodeMemoryRuntime } from '../agents/code-memory-access.js'
 import { AgentIdentityService } from '../agents/agent-identity-service.js'
 import { isHiddenAgentSetupMessage } from '../agents/agent-setup.js'
 import type { Room, RoomMessage } from '../contracts/rooms.js'
@@ -62,6 +64,7 @@ const MEMORY_CAPTURE_WARNING_INTERVAL_MS = 5 * 60_000
 
 export class RoomRuntime {
   private readonly memoryCapture: AgentMemoryCoordinator
+  private readonly memoryMaintenance = new MemoryMaintenance(this, () => !this.stopped && this.held() && !this.wakeQueued)
   readonly agentMemory: AgentMemoryService
   readonly handoffs: AgentHandoffService
   private readonly handoffRunner: AgentHandoffRunner
@@ -145,6 +148,7 @@ export class RoomRuntime {
     this.workbench = new WorkbenchBridge(deps, this.executionService, () => this.wake())
     this.githubPatrols = new GitHubPatrols(deps.store, deps.githubPatrolRead, this.workbench)
     bindWorkbenchBridge(deps.threadStore, this.workbench)
+    bindCodeMemoryRuntime(this)
     this.unbindContinuations = bindRoomContinuationDispatcher(deps.threadStore, (input) =>
       this.exclusive(async () => {
         if (this.stopped || !this.held()) throw new Error('Room continuation owner is temporarily unavailable')
@@ -208,12 +212,14 @@ export class RoomRuntime {
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
     await this.inFlight
+    await this.memoryMaintenance.close()
     await this.patrolPass
     for (const unsubscribe of this.taskSubscriptions.values()) unsubscribe()
     this.taskSubscriptions.clear()
     await this.peers.close()
     await this.memoryCapture.close()
     await this.actionQueue.catch(() => undefined)
+    unbindCodeMemoryRuntime(this)
     await Promise.allSettled(this.taskActions.values())
   }
   async action(roomId: string, id: string, action: string, input: unknown) {
@@ -534,6 +540,10 @@ export class RoomRuntime {
     await this.exclusive(() => deliverRoomPeerTaskProgress(this.deps, this.peers.state))
     if (await this.exclusive(async () => this.peers.tick(new Set([...await roomDiscussionBusy(this.deps), ...await this.handoffRunner.busy()])))) outcome.active = true
     if (await this.exclusive(async () => this.handoffRunner.tick(await roomDiscussionBusy(this.deps, true)))) outcome.active = true
+    if (!outcome.active && !outcome.catchUp && !this.stopped && !this.wakeQueued) {
+      // Do not await history I/O in the room tick or keep the active polling cadence.
+      void this.memoryMaintenance.tick()?.catch(() => this.warnMemoryCapture('maintenance pass failed'))
+    }
     return outcome
   }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, ChevronUp } from 'lucide-react'
+import { CodeXml, MessageCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentMemoryCandidate } from '../../../../../kun/src/agents/agent-memory-capture-types'
-import { KubaiClock, KubaiGlobe, KubaiSparkles } from '../icons/kubai-main-icons'
+import './agent-memory-records.css'
 import { MemoryEvidence } from '../memory/MemoryEvidence'
 import { agentPath, useAgentResource } from './agent-client'
 import { MemoryDiffRuns } from './RoomInlineMemoryBar'
@@ -20,20 +20,37 @@ const isScopedCreate = (entry: Entry) =>
   && !entry.candidate.targetId
   && Boolean(entry.candidate.captureScope?.conversationId)
 
+function canApprove(entry: Entry) {
+  const { candidate, target } = entry
+  if (candidate.changeKind === 'review' || candidate.changeKind === 'noop') return false
+  if (candidate.targetFingerprint && candidate.targetFingerprint !== target?.fingerprint) return false
+  return target ? !target.disabled : isScopedCreate(entry)
+}
+
 function CandidateDiffCard({
   entry,
   busy,
+  conversationId,
   onDecide
 }: {
   entry: Entry
   busy: boolean
+  conversationId?: string
   onDecide: (entry: Entry, decision: 'allow' | 'skip') => void
 }) {
   const { t } = useTranslation('common')
-  const [expanded, setExpanded] = useState(false)
+  const { codeImport, changeKind, factKey, normalizedValue } = entry.candidate
+  const { captureScope, action } = entry.candidate
+  const kind = changeKind ?? (action === 'update' ? 'correct' : action)
+  const scope = entry.target?.shared ? 'agentsMemoryUniversal'
+    : captureScope?.taskId ? 'agentsMemoryTaskScoped'
+      : !captureScope?.conversationId ? 'memoryRecordUnknownScope'
+        : captureScope.conversationId === conversationId ? 'memoryRecordHere' : 'agentsMemoryScoped'
+  const approveLabel = kind === 'create' ? 'memoryRecordApproveNew'
+    : kind === 'supersede' ? 'memoryRecordApproveReplace' : 'memoryCodeAllow'
   const diff = entry.target ? diffMemoryText(entry.target.content, entry.candidate.candidate.content) : null
   const plainRuns = diff ? null : renderInlineCodeRuns(entry.candidate.candidate.content)
-  const canAccept = entry.target ? !entry.target.disabled : isScopedCreate(entry)
+  const canAccept = canApprove(entry)
   const changeLabel = diff
     ? diff.changeCount === 1
       ? t('directMemoryBarChangeCountSingle')
@@ -41,22 +58,12 @@ function CandidateDiffCard({
     : ''
 
   return (
-    <article className="agent-memory-entry agent-memory-candidate-card">
-      <header className="agent-memory-candidate-head">
-        <span className="agent-memory-candidate-icon" aria-hidden="true">
-          <KubaiSparkles size={13} />
-        </span>
-        <span className="agent-memory-candidate-kind">
-          {t(`memoryKind_${entry.candidate.candidate.type}`, { defaultValue: t('memoryKind_fact') })}
-        </span>
-        {entry.target?.shared ? (
-          <span className="agent-memory-candidate-scope">
-            <KubaiGlobe size={11} aria-hidden="true" />
-            <span>{t('agentsMemoryUniversal')}</span>
-          </span>
-        ) : null}
+    <article className="agent-memory-entry memory-review-card">
+      <header className="memory-review-head">
+        <strong data-kind={kind}>{t('memoryChange_' + kind)}</strong>
+        <span>{t(`memoryKind_${entry.candidate.candidate.type}`, { defaultValue: t('memoryKind_fact') })}</span>
+        <span>{t(scope)}</span>
       </header>
-
       {entry.candidate.reason === 'decision_protected'
         ? <p className="rooms-run-note">{t('agentsMemoryReason_decision_protected')}</p>
         : entry.candidate.reason === 'markdown_import'
@@ -64,63 +71,56 @@ function CandidateDiffCard({
           : entry.candidate.reason?.startsWith('tidy_up:')
             ? <p className="rooms-run-note">{t('agentsMemoryReason_tidy_up')} · {entry.candidate.reason.slice('tidy_up:'.length).trim()}</p>
             : entry.candidate.reason
-              ? <p className="rooms-run-note">{entry.candidate.reason}</p>
+              ? <p className="rooms-run-note">{changeKind && /^[a-z_]+$/.test(entry.candidate.reason)
+                ? t('memoryReason_' + entry.candidate.reason, { defaultValue: entry.candidate.reason })
+                : entry.candidate.reason}</p>
               : <p className="rooms-run-note">{t('agentsMemoryConflictHint')}</p>}
 
       {diff ? (
-        <>
-          <div className="agent-memory-candidate-sublabel">{t('directMemoryBarUpdatedLabel')}</div>
-          <p className="agent-memory-candidate-text">
-            <MemoryDiffRuns runs={diff.proposedRuns} />
-          </p>
-          <button
-            type="button"
-            className="agent-memory-candidate-toggle"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {expanded
-              ? <ChevronUp size={12} strokeWidth={1.8} aria-hidden="true" />
-              : <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />}
-            <KubaiClock size={12} aria-hidden="true" />
-            <span>{t(expanded ? 'directMemoryBarHideCompare' : 'directMemoryBarViewPrevious')}</span>
-            {changeLabel ? <small>· {changeLabel}</small> : null}
-          </button>
-          {expanded ? (
-            <div className="agent-memory-candidate-prev">
-              <strong>{t('agentsMemoryCurrent')}</strong>
-              <p className="agent-memory-candidate-text">
-                <MemoryDiffRuns runs={diff.previousRuns} highlightAdded={false} />
-              </p>
-            </div>
-          ) : null}
-        </>
+        <div className="memory-review-diff">
+          <details open>
+            <summary title={changeLabel}>{t('memoryRecordCurrent')}</summary>
+            <p><MemoryDiffRuns runs={diff.previousRuns} highlightAdded={false} /></p>
+          </details>
+          <div><strong>{t('memoryRecordProposed')}</strong><p><MemoryDiffRuns runs={diff.proposedRuns} /></p></div>
+        </div>
       ) : (
         <>
           {!isScopedCreate(entry) ? <p className="rooms-run-note">{t('agentsMemoryTargetMissing')}</p> : null}
-          <div className="agent-memory-candidate-sublabel">{t('agentsMemoryProposed')}</div>
-          <p className="agent-memory-candidate-text">
+          <p className="memory-review-text">
             <MemoryDiffRuns runs={plainRuns ?? []} highlightAdded={false} />
           </p>
         </>
       )}
 
-      <MemoryEvidence sources={entry.candidate.candidate.sources} consolidation={entry.candidate.candidate.consolidation} />
+      <div className="memory-review-source">
+        {codeImport ? <span><CodeXml size={14} aria-hidden="true" />Code · {codeImport.project}</span>
+          : <span><MessageCircle size={14} aria-hidden="true" />{entry.candidate.roomId}</span>}
+        {codeImport ? <details>
+          <summary>{t('memoryRecordSource')}</summary>
+          <strong>{t('memoryCodeSource', { project: codeImport.project, thread: codeImport.threadId })}</strong>
+          <p>{t('memoryCodeLocation', { turn: codeImport.turnId, item: codeImport.itemId })}</p>
+          {factKey ? <code>{factKey}{normalizedValue ? ` → ${normalizedValue}` : ''}</code> : null}
+        </details> : null}
+        {!codeImport || entry.candidate.candidate.sources?.length || entry.candidate.candidate.consolidation ?
+          <MemoryEvidence sources={entry.candidate.candidate.sources} consolidation={entry.candidate.candidate.consolidation} /> : null}
+      </div>
 
-      <div className="agent-memory-actions agent-memory-candidate-actions">
+      <div className="agent-memory-actions memory-review-actions">
         <button type="button" className="is-ghost" disabled={busy} onClick={() => onDecide(entry, 'skip')}>
-          {t('agentsMemorySkip')}
+          {t('memoryCodeSkip')}
         </button>
         <button type="button" className="is-primary" disabled={busy || !canAccept} onClick={() => onDecide(entry, 'allow')}>
-          <Check size={12} strokeWidth={2.2} aria-hidden="true" />
-          {t('agentsMemoryAccept')}
+          {t(approveLabel)}
         </button>
       </div>
     </article>
   )
 }
 
-export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId: string; active: boolean; onUpdated: () => void }) {
+export function AgentMemoryCandidates({ agentId, conversationId, active, onUpdated }: {
+  agentId: string; conversationId?: string; active: boolean; onUpdated: () => void
+}) {
   const { t } = useTranslation('common')
   const [cursor, setCursor] = useState<string | undefined>(), [older, setOlder] = useState<Entry[]>([])
   const page = useAgentResource<{ candidates: Entry[]; nextCursor?: string }>(agentPath(agentId) + '/memory-candidates' + (cursor ? '?cursor=' + cursor : ''), active)
@@ -130,9 +130,12 @@ export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId:
   useEffect(() => { setCursor(undefined); setOlder([]); setError(''); pending.current = null }, [agentId])
   const pending = useRef<{ hash: string; id: string } | null>(null)
   const entries = [...new Map([...older, ...(page.data?.candidates ?? [])].map((entry) => [entry.candidate.id, entry])).values()]
-  const eligibleAccept = entries.filter((entry) => entry.target ? !entry.target.disabled : isScopedCreate(entry))
+  const visible = entries.filter(({ candidate }) => !candidate.codeImport || (candidate.roomId === conversationId
+    && candidate.participantAgentId === agentId && candidate.captureScope?.conversationId === conversationId))
+  const eligibleAccept = visible.filter(canApprove).slice(0, 100)
+  const reload = () => { setOlder([]); setCursor(undefined); page.refresh(); work.refresh(); onUpdated() }
   const decide = async (entry: Entry, decision: 'allow' | 'skip') => {
-    if (inFlight.current) return
+    if (inFlight.current || (decision === 'allow' && !canApprove(entry))) return
     const body = { expectedRevision: entry.revision, decision, expectedTargetFingerprint: entry.target?.fingerprint }
     const hash = JSON.stringify([entry.candidate.id, body])
     if (pending.current?.hash !== hash) pending.current = { hash, id: roomRequestId() }
@@ -140,7 +143,7 @@ export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId:
     try {
       await roomsRequest(agentPath(agentId) + '/memory-candidates/' + encodeURIComponent(entry.candidate.id) + '/decision', 'POST',
         { ...body, clientRequestId: pending.current.id })
-      pending.current = null; setOlder([]); setCursor(undefined); page.refresh(); onUpdated()
+      pending.current = null; reload()
     } catch (cause) { setError(String(cause)) } finally { inFlight.current = false; setBusy(false) }
   }
   const decideBatch = async (decision: 'allow' | 'skip', targets: Entry[]) => {
@@ -152,10 +155,13 @@ export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId:
     }))
     inFlight.current = true; setBusy(true); setError('')
     try {
-      await roomsRequest(agentPath(agentId) + '/memory-candidates/batch-decision', 'POST', {
-        clientRequestId: roomRequestId(), decision, items
+      const hash = JSON.stringify([decision, items])
+      if (pending.current?.hash !== hash) pending.current = { hash, id: roomRequestId() }
+      const result = await roomsRequest<{ skippedConflicts: number }>(agentPath(agentId) + '/memory-candidates/batch-decision', 'POST', {
+        clientRequestId: pending.current.id, decision, items
       })
-      pending.current = null; setOlder([]); setCursor(undefined); page.refresh(); work.refresh(); onUpdated()
+      if (result.skippedConflicts) setError(t('memoryBatchConflicts', { count: result.skippedConflicts }))
+      pending.current = null; reload()
     } catch (cause) { setError(String(cause)) } finally { inFlight.current = false; setBusy(false) }
   }
   return <section className="agent-memory-candidates" aria-label={t('agentsMemoryCandidates')}>
@@ -164,25 +170,32 @@ export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId:
     })}</p> : null}
     {work.data?.jobs.filter((job) => job.status === 'deferred' || job.status === 'failed').map((job) =>
       <p key={job.id} className="rooms-run-note">{t('agentsMemoryDeferred')}{job.error ? ' · ' + job.error : ''}</p>)}
-    {entries.length ? <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3>{t('agentsMemoryCandidates')}</h3>
-      {entries.length > 1 ? <div className="flex flex-wrap gap-1.5">
+    {visible.length ? <div className="memory-review-title">
+      <h3>{t('memoryRecordReview')}</h3>
+      {visible.length > 1 ? <details key={agentId}>
+        <summary>{t('memoryRecordBatch')}</summary>
+        <div className="flex flex-wrap justify-end gap-1.5">
         <button type="button" className="rooms-run-secondary text-xs" disabled={busy || !eligibleAccept.length}
           onClick={() => void decideBatch('allow', eligibleAccept)}>{t('agentsMemoryAcceptAll', { count: eligibleAccept.length })}</button>
         <button type="button" className="rooms-run-secondary text-xs" disabled={busy}
-          onClick={() => void decideBatch('skip', entries)}>{t('agentsMemorySkipAll')}</button>
-      </div> : null}
+          onClick={() => void decideBatch('skip', visible)}>{t('agentsMemorySkipAll')} ({Math.min(visible.length, 100)})</button>
+        </div>
+      </details> : null}
+      <p>{t('memoryRecordHint')}</p>
     </div> : null}
-    {entries.map((entry) => (
+    {visible.map((entry) => (
       <CandidateDiffCard
         key={entry.candidate.id}
         entry={entry}
+        conversationId={conversationId}
         busy={busy}
         onDecide={(target, decision) => { void decide(target, decision) }}
       />
     ))}
-    {page.data?.nextCursor ? <button type="button" onClick={() => { setOlder(entries); setCursor(page.data!.nextCursor) }}>{t('roomsLoadMore')}</button> : null}
-    {page.data && !entries.length ? <p className="rooms-run-note">{t('memoryNoPending')}</p> : null}
-    {error || page.error || work.error ? <p role="alert" className="rooms-run-error">{error || page.error || work.error}</p> : null}
+    {page.data?.nextCursor ? <button type="button" onClick={() => { setOlder(visible); setCursor(page.data!.nextCursor) }}>{t('roomsLoadMore')}</button> : null}
+    {page.data && !visible.length && !page.data.nextCursor ? <p className="rooms-run-note">{t('memoryNoPending')}</p> : null}
+    {error || page.error || work.error ? <p role="alert" className="rooms-run-error">{error || page.error || work.error}
+      <button type="button" disabled={busy} onClick={() => { setError(''); reload() }}>{t('memoryReload')}</button>
+    </p> : null}
   </section>
 }

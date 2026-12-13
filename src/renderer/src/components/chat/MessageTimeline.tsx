@@ -509,6 +509,10 @@ export function MessageTimeline({
                 }
               }}
               className="scroll-mt-6"
+              // Reserve one viewport less the column's pt-8 and pb-10.
+              style={isLatestTurn && turn.user && surface !== 'mobile'
+                ? { minHeight: 'max(0px, calc(var(--timeline-viewport-height, 0px) - 4.5rem))' }
+                : undefined}
               data-turn-id={turn.turnId}
               data-timeline-turn-key={turnKey}
               data-extension-message-context

@@ -24,6 +24,29 @@ afterEach(async () => {
 })
 
 describe('Model picker after Agent selection moves to the mode control', () => {
+  it('offers Ultra as an explicit Kun mode and keeps it separate from the model’s Max effort', async () => {
+    const onReasoning = vi.fn()
+    const render = (effort: string, harnessId?: string) => act(async () => root.render(createElement(FloatingComposerModelPicker, {
+      agentHarnessId: harnessId, compact: false, mode: 'select', composerModel: 'local', composerPickList: ['local'],
+      composerModelGroups: [{ providerId: 'api', label: 'Local provider', modelIds: ['local'],
+        modelProfiles: { local: { inputModalities: ['text'], outputModalities: ['text'], supportsToolCalling: true, messageParts: ['text'],
+          reasoning: { supportedEfforts: ['low', 'max'], defaultEffort: 'low', requestProtocol: 'openai-responses' } } } }],
+      composerReasoningEffort: effort, onComposerReasoningEffortChange: onReasoning, canChangeModel: true, onComposerModelChange: vi.fn()
+    })))
+    await render('max', 'kun')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click())
+    const option = (id: string) => document.querySelector<HTMLButtonElement>(`[data-composer-model-panel] button[data-reasoning-effort="${id}"]`)
+    expect(option('max')?.textContent).toBe('Max')
+    expect(option('kun-ultra')?.textContent).toBe('Ultra')
+    await act(async () => option('kun-ultra')!.click())
+    expect(onReasoning).toHaveBeenLastCalledWith('kun-ultra')
+    await render('kun-ultra', 'kun')
+    expect(option('kun-ultra')?.getAttribute('aria-checked')).toBe('true')
+    expect(option('kun-ultra')?.title).toContain('independent checks')
+    await render('max', 'claude-code')
+    expect(option('kun-ultra')).toBeNull()
+  })
+
   it('constrains Claude gateway compatibility to reasoning off without changing native catalogs', async () => {
     const onReasoning = vi.fn()
     await act(async () => root.render(createElement(FloatingComposerModelPicker, {
@@ -107,6 +130,47 @@ describe('Model picker after Agent selection moves to the mode control', () => {
     expect(onReasoning).not.toHaveBeenCalled()
     // A model without levels (e.g. an OpenCode model with no variants) shows no reasoning control.
     await render('high', [])
+    expect(onReasoning).not.toHaveBeenCalled()
+    await render('ultra', [])
+    expect(onReasoning).toHaveBeenLastCalledWith('auto')
+  })
+
+  it.each([
+    ['codex', 'ultra', 'Ultra'],
+    ['codex', 'persistent', 'Persistent'],
+    ['claude-code', 'ultracode', 'Ultracode']
+  ])('selects the native %s mode separately from Max, and drops it for an unsupported model', async (harness, mode, label) => {
+    const onReasoning = vi.fn()
+    const render = (model: string, effort: string) => act(async () => root.render(createElement(FloatingComposerModelPicker, {
+      compact: false, mode: 'select', composerModel: model, composerPickList: ['full', 'limited'],
+      composerModelGroups: [{ providerId: 'native', label: 'Native', nativeHarnessId: harness, modelIds: ['full', 'limited'],
+        modelInfo: { full: { id: 'full', reasoningEfforts: ['high', 'xhigh', 'max', mode] },
+          limited: { id: 'limited', reasoningEfforts: ['high'], defaultReasoningEffort: 'high' } } }],
+      composerReasoningEffort: effort, onComposerReasoningEffortChange: onReasoning, canChangeModel: true, onComposerModelChange: vi.fn()
+    })))
+    await render('full', 'max')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click())
+    const option = (id: string) => document.querySelector<HTMLButtonElement>(`[data-composer-model-panel] button[data-reasoning-effort="${id}"]`)
+    expect(option('xhigh')).not.toBeNull()
+    expect(option('max')?.textContent).toBe('Max')
+    expect(option(mode)?.textContent).toBe(label)
+    await act(async () => option(mode)!.click())
+    expect(onReasoning).toHaveBeenLastCalledWith(mode)
+    await render('full', mode)
+    expect(option(mode)?.getAttribute('aria-checked')).toBe('true')
+    await render('limited', mode)
+    expect(option(mode)).toBeNull()
+    expect(onReasoning).toHaveBeenLastCalledWith('high')
+  })
+
+  it('retains a saved account mode while its model details are being fetched', async () => {
+    const onReasoning = vi.fn()
+    await act(async () => root.render(createElement(FloatingComposerModelPicker, {
+      compact: false, mode: 'select', composerModel: 'opus', composerPickList: ['opus'],
+      composerModelGroups: [{ providerId: 'saved', label: 'Work account', nativeHarnessId: 'claude-code', modelIds: ['opus'] }],
+      composerReasoningEffort: 'ultracode', onComposerReasoningEffortChange: onReasoning,
+      canChangeModel: true, onComposerModelChange: vi.fn()
+    })))
     expect(onReasoning).not.toHaveBeenCalled()
   })
 

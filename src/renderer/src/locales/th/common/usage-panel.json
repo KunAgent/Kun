@@ -15,6 +15,9 @@
   "usagePanelModeLabel": "รูปแบบการแสดงโควตา",
   "usagePanelModeUsed": "ใช้ไป",
   "usagePanelModeLeft": "คงเหลือ",
+  "trayQuotaProviderWindow": "ผู้ให้บริการ / รอบ",
+  "trayQuotaResetCount": "รีเซ็ต / จำนวน",
+  "trayQuotaRemaining": "โควตาคงเหลือ",
   "usagePanelShowUsedHint": "แสดงปริมาณที่ใช้ไปของแต่ละช่วง",
   "usagePanelShowLeftHint": "แสดงปริมาณที่เหลือของแต่ละช่วง",
   "usagePanelUsedPercent": "ใช้ไป {{percent}}",
@@ -114,5 +117,16 @@
   "usagePanelByModel": "ตามโมเดล",
   "usagePanelByAgent": "ตาม Agent",
   "usagePanelAgentUsage": "การใช้งานตาม Agent",
-  "usagePanelAgentsEmpty": "ยังไม่มีการใช้งาน Agent ในช่วงเวลานี้"
+  "usagePanelAgentsEmpty": "ยังไม่มีการใช้งาน Agent ในช่วงเวลานี้",
+  "usagePanelAllTokens": "โทเค็นทั้งหมด",
+  "usagePanelShare": "สัดส่วน",
+  "usagePanelShareOfTotal": "{{percent}} ของทั้งหมด",
+  "usagePanelDetails": "รายละเอียดการใช้งาน",
+  "usagePanelModelCount": "{{count}} โมเดล",
+  "usagePanelViewAccount": "ดูโควตาบัญชี",
+  "usagePanelShortCost": "ค่าใช้จ่าย",
+  "usagePanelIncludesSide": "รวมเอเจนต์ย่อย",
+  "usagePanelNoEstimate": "ยังไม่มีค่าประมาณ API",
+  "usagePanelReportedLabel": "ค่าใช้จ่ายที่รายงาน",
+  "usagePanelEstimatedLabel": "ค่าประมาณ API"
 }

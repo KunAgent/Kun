@@ -8,6 +8,17 @@ export const TurnReasoningEffortSchema = z.enum([
   'medium',
   'high',
   'xhigh',
-  'max'
+  'max',
+  'persistent',
+  'ultra',
+  'ultracode',
+  'kun-ultra'
 ])
 export type TurnReasoningEffort = z.infer<typeof TurnReasoningEffortSchema>
+
+/** These two selections require the agent runtime that implements them. */
+export function nativeReasoningHarness(effort: TurnReasoningEffort | undefined): 'codex' | 'claude-code' | undefined {
+  if (effort === 'ultra') return 'codex'
+  if (effort === 'ultracode') return 'claude-code'
+  return undefined
+}

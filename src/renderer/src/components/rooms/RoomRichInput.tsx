@@ -24,6 +24,8 @@ import { roomPopoverPlacement } from './RoomPopover'
 import { ROOM_ALL_MENTION, roomMentionToken, roomRichContent, roomRichDraft } from './room-mentions'
 import './rooms-interactions.css'
 import { useRoomDictationInsertion } from './useRoomDictationInsertion'
+import type { useComposerPrediction } from '../chat/composer-prediction'
+import { ComposerPredictionPreview } from '../chat/composer-prediction-preview'
 
 export type RoomRichInputHandle = { focus(): void; insertText(text: string): void; insertMention(id: string): void; appendDictation(text: string): void; cancelDictation(): void }
 const RoomMention = Node.create({ name: 'roomMention', group: 'inline', inline: true, atom: true,
@@ -126,6 +128,8 @@ function RoomMentionMenu({
 
 export const RoomRichInput = forwardRef<RoomRichInputHandle, {
   room: Room; value: string; mentions: string[]; disabled?: boolean; placeholder: string;
+  prediction?: ReturnType<typeof useComposerPrediction>
+  onComposingChange?: (active: boolean) => void
   onDictationPendingChange?: (pending: boolean) => void
   onChange: (value: { body: string; mentions: string[] }) => void; onSubmit: () => void; onPasteFiles?: (files: File[]) => void
 }>(function RoomRichInput(props, ref) {
@@ -204,13 +208,22 @@ export const RoomRichInput = forwardRef<RoomRichInputHandle, {
   useEffect(() => {
     editor?.setOptions({ editorProps: { ...editor.options.editorProps, attributes: {
       class: 'rooms-rich-input', role: 'textbox', 'aria-multiline': 'true', 'aria-label': props.placeholder,
-      'data-placeholder': props.placeholder, 'aria-autocomplete': 'list',
+      'data-placeholder': props.prediction?.suggestion ? '' : props.placeholder, 'aria-autocomplete': 'list',
       ...(query !== null && choices.length ? { 'aria-controls': menuId, 'aria-activedescendant': `${menuId}-${selected}` } : {})
     } } })
-  }, [editor, props.placeholder, query, choices.length, menuId, selected])
+  }, [editor, props.placeholder, props.prediction?.suggestion, query, choices.length, menuId, selected])
+  const suggestion = props.prediction?.suggestion
   return (
-    <div ref={wrapRef} className="rooms-rich-input-wrap">
-      <EditorContent editor={editor} />
+    <div ref={wrapRef} className={suggestion ? 'rooms-rich-input-wrap grid' : 'rooms-rich-input-wrap'}>
+      <EditorContent editor={editor} className={suggestion ? 'col-start-1 row-start-1 min-w-0' : undefined}
+        onCompositionStart={() => props.onComposingChange?.(true)}
+        onCompositionEnd={() => props.onComposingChange?.(false)}
+        onKeyDown={(event) => { if (query === null && !editor?.view.composing) props.prediction?.onKeyDown(event) }} />
+      {props.prediction && suggestion ? (
+        <div className="rooms-rich-input-prediction pointer-events-none col-start-1 row-start-1 z-[1]">
+          <ComposerPredictionPreview text={suggestion} onAccept={props.prediction.accept} />
+        </div>
+      ) : null}
       {query !== null && choices.length ? (
         <RoomMentionMenu
           id={menuId}

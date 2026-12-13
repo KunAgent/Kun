@@ -14,7 +14,10 @@ vi.mock('../../write/write-workspace-store', () => ({ useWriteWorkspaceStore: (s
 vi.mock('../../lib/remote-mobile', () => ({ useRemoteMobileLayout: () => mocked.mobile }))
 vi.mock('../../write/work-session-actions', () => ({ startWorkSession: vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('../sidebar/SidebarPrimitives', () => ({ SidebarFrame: ({ children }: { children: ReactNode }) => createElement('nav', null, children) }))
+vi.mock('../sidebar/SidebarPrimitives', () => ({
+  SidebarFrame: ({ children, showDailyNotes }: { children: ReactNode; showDailyNotes: boolean }) =>
+    createElement('nav', { 'data-daily-notes': showDailyNotes }, children)
+}))
 vi.mock('../sidebar/SidebarStandardFooter', () => ({ SidebarStandardFooter: () => null }))
 vi.mock('../chat/ConnectPhoneView', () => ({ ConnectPhoneSidebarPanel: () => null }))
 vi.mock('../chat/WorkspaceModeTabs', () => ({ WorkspaceModeTabs: () => null }))
@@ -24,7 +27,7 @@ vi.mock('./WorkSidebarNav', () => ({ WorkSidebarPrimaryActions: () => null }))
 vi.mock('./WorkSpaceSwitcher', () => ({ WorkSpaceSwitcher: () => null }))
 vi.mock('./WorkSessionsSection', () => ({ WorkSessionsSection: () => null }))
 vi.mock('./WorkFilesSection', () => ({ WorkFilesSection: () => null }))
-vi.mock('./WorkArtifactsSection', () => ({ WorkArtifactsSection: () => null }))
+vi.mock('./WorkArtifactsSection', () => ({ WorkArtifactsSection: () => createElement('span', { 'data-testid': 'artifacts-row' }) }))
 vi.mock('./WorkPapersSection', () => ({ WorkPapersSection: () => createElement('span', { 'data-testid': 'papers-row' }) }))
 vi.mock('./use-work-directory-actions', () => ({ useWorkDirectoryActions: () => ({
   whiteboardCreation: { newWhiteboardDialogOpen: false }, entryDialog: null, setEntryDialog: vi.fn(),
@@ -65,11 +68,26 @@ describe('paper route sidebar boundary', () => {
     expect(mocked.load).toHaveBeenCalledTimes(1)
   })
 
+  it('removes duplicate entries only on the desktop route that mounts the rail', async () => {
+    mocked.route = 'write'
+    await act(async () => { tree = create(createElement(WriteSidebar, props)) })
+    expect(tree!.root.findAllByProps({ 'data-testid': 'papers-row' })).toHaveLength(0)
+    expect(tree!.root.findAllByProps({ 'data-testid': 'artifacts-row' })).toHaveLength(0)
+    expect(tree!.root.findByProps({ 'data-daily-notes': false })).toBeDefined()
+    mocked.route = 'artifacts'
+    await act(async () => { tree!.update(createElement(WriteSidebar, { ...props })) })
+    expect(tree!.root.findAllByProps({ 'data-testid': 'papers-row' })).toHaveLength(1)
+    expect(tree!.root.findAllByProps({ 'data-testid': 'artifacts-row' })).toHaveLength(1)
+    expect(tree!.root.findByProps({ 'data-daily-notes': true })).toBeDefined()
+  })
+
   it('keeps the phone paper-home boundary unchanged', async () => {
     mocked.mobile = true
     mocked.route = 'write'
     await act(async () => { tree = create(createElement(WriteSidebar, props)) })
     expect(tree!.root.findAllByProps({ 'data-testid': 'papers-row' })).toHaveLength(0)
+    expect(tree!.root.findAllByProps({ 'data-testid': 'artifacts-row' })).toHaveLength(1)
+    expect(tree!.root.findByProps({ 'data-daily-notes': true })).toBeDefined()
     expect(mocked.load).toHaveBeenCalledTimes(1)
   })
 })

@@ -31,6 +31,8 @@ import {
   type WorkflowRuntimeStatus
 } from '../../shared/app-settings'
 import {
+  composerPredictionCancelPayloadSchema,
+  composerPredictionPayloadSchema,
   clawMirrorPayloadSchema,
   clawImInstallPollPayloadSchema,
   clawImTelegramTokenPayloadSchema,
@@ -71,6 +73,7 @@ import type { ModelProviderProfileV1 } from '../../shared/app-settings'
 import {
   requestRuntimeProviderQuotas
 } from '../runtime-provider-quota'
+import { ProviderQuotaTargetIdSchema } from '../../../kun/src/contracts/provider-quota.js'
 import { observeProviderQuotasForReminders } from '../services/provider-quota-reminder-service'
 import {
   verifyTelegramBotToken
@@ -93,6 +96,7 @@ import {
   cancelPromptOptimization,
   optimizePrompt
 } from '../services/prompt-optimization-service'
+import { cancelComposerPrediction, predictComposerMessage } from '../services/composer-prediction-service'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
@@ -191,14 +195,15 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   })
 
   const quotaListPayloadSchema = z.object({
-    forceRefresh: z.boolean().optional()
+    forceRefresh: z.boolean().optional(),
+    providerId: ProviderQuotaTargetIdSchema.optional()
   }).strict().optional()
   handleTrusted('provider:quota:list', async (_, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('provider:quota:list', quotaListPayloadSchema, payload)
-    const result = await requestRuntimeProviderQuotas(runtimeRequest, request?.forceRefresh === true)
-    // The same list drives allowance reminders, so they never need a request of their own here.
-    observeProviderQuotasForReminders(result)
+    const result = await requestRuntimeProviderQuotas(runtimeRequest, request?.forceRefresh === true, request?.providerId)
+    // Only complete snapshots can schedule global allowance reminders.
+    if (request?.providerId === undefined) observeProviderQuotasForReminders(result)
     return result
   })
 
@@ -299,6 +304,16 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
       payload
     )
     return { dataUrl: await providerIconDataUrl(request.iconId) }
+  })
+
+  handleTrusted('composer:predict', (event, payload: unknown) => {
+    const request = composerPredictionPayloadSchema.safeParse(payload)
+    if (!request.success) return { suggestion: null }
+    return predictComposerMessage(event.sender.id, request.data, () => store.load())
+  })
+  handleTrusted('composer:predict-cancel', (event, payload: unknown) => {
+    const { requestId } = parseIpcPayload('composer:predict-cancel', composerPredictionCancelPayloadSchema, payload)
+    cancelComposerPrediction(event.sender.id, requestId)
   })
 
   handleTrusted('prompt:optimize', async (_, payload: unknown) => {
@@ -556,9 +571,10 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   )
 
   handleTrusted('personal-agent:im', async (_, payload: unknown) => {
+    const { imControlSchema } = await import('../personal-im-commands')
     const request = z.object({ action: z.enum(['start', 'poll', 'cancel', 'status', 'disconnect']),
       roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128),
-      attemptId: z.string().uuid().optional(), isLark: z.boolean().optional() }).strict().parse(payload)
+      attemptId: z.string().uuid().optional(), isLark: z.boolean().optional() }).strict().or(imControlSchema).or(z.object({ action: z.literal('progress'), connectionId: z.string().uuid(), roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128), progress: z.boolean() }).strict()).or(z.object({ action: z.literal('targets') }).strict()).parse(payload)
     const service = getClawRuntime()?.personalIm
     return service ? service.handle(request) : { status: 'error', message: 'Keep the Kun desktop open to connect IM' }
   })

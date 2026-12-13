@@ -1,5 +1,4 @@
 import { useMemo, type ReactElement } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
@@ -8,9 +7,18 @@ import { sideRailButtonClass, WorkbenchSideRailDivider, WorkbenchSideRailSurface
 import { RailPortal } from '../workbench/rail-slot'
 import { RailCollapseButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { buildResearchPool } from '../../paper/paper-research-pool'
-import { formatWriteRailBadge, resolveWriteRailItems, WRITE_DOCUMENT_PANEL_IDS, type WriteRailItem } from './write-side-rail-items'
+import { formatWriteRailBadge, resolveWriteRailItems, type WriteRailItem } from './write-side-rail-items'
 import { WriteRightPanelIcon, writeRightPanelLabelKey } from './write-right-panel-meta'
-import { useWorkConversationStage } from '../../write/work-conversation-stage'
+import { useWorkTodoCount } from './WorkDailyPanel'
+import { useWriteRightPanel } from './use-write-right-panel'
+import './work-stage.css'
+
+const BADGE_LABELS: Partial<Record<WriteRailItem['id'], string>> = {
+  review: 'workRailReviewCount',
+  references: 'workRailReferencesCount',
+  papers: 'workRailPapersCount',
+  todos: 'workRailTodosCount'
+}
 
 /** Papers the open session's searches surfaced (0 when nothing was searched). */
 function useSessionPaperCount(): number {
@@ -27,44 +35,31 @@ function useSessionPaperCount(): number {
  */
 export function WriteSideRail(): ReactElement | null {
   const { t } = useTranslation('common')
-  const { panel, toggle, referenceCount } = useWriteWorkspaceStore(useShallow((state) => ({
-    panel: state.writeRightPanel,
-    toggle: state.toggleWriteRightPanel,
-    referenceCount: state.quotedSelections.length
-  })))
+  const { stage, documentTools, tool, expanded } = useWriteRightPanel()
+  const referenceCount = useWriteWorkspaceStore((state) => state.quotedSelections.length)
+  const todoCount = useWorkTodoCount()
   const reviewCount = useWriteEditorBridge((state) => state.reviewChunks.length)
   const assistantRunning = useChatStore((state) => state.busy)
   const paperCount = useSessionPaperCount()
   const railCollapsed = useRailCollapseStore((state) => state.collapsed)
-  const stage = useWorkConversationStage()
   if (railCollapsed) return null
-  const items = resolveWriteRailItems({ reviewCount, referenceCount, assistantRunning, paperCount, documentTools: !stage })
+  const items = resolveWriteRailItems({ reviewCount, referenceCount, assistantRunning, paperCount, todoCount, documentTools })
 
   const renderItem = (item: WriteRailItem): ReactElement => {
-    // In the centered stage the document tools fold into the assistant, and
-    // 论文 sits beside the conversation rather than replacing it.
-    const shownId = panel.activeId === 'subagents' ? 'assistant' : panel.activeId
-    const active = stage
-      ? (WRITE_DOCUMENT_PANEL_IDS.has(shownId) ? 'assistant' : shownId) === item.id
-      : panel.expanded && shownId === item.id
-    const label = t(writeRightPanelLabelKey(item.id))
-    const description = item.badge
-      ? t(item.id === 'review' ? 'workRailReviewCount' : item.id === 'papers' ? 'workRailPapersCount' : 'workRailReferencesCount',
-        { count: item.badge.count })
-      : label
+    const active = (stage || expanded) && tool === item.id
+    const badgeLabel = BADGE_LABELS[item.id]
+    const description = item.badge && badgeLabel
+      ? t(badgeLabel, { count: item.badge.count })
+      : t(writeRightPanelLabelKey(item.id))
     return (
       <button
         key={item.id}
         type="button"
         onClick={() => {
-          // The centered assistant cannot collapse; a second click is a no-op.
-          if (stage && active && item.id === 'assistant') return
-          // In the stage, closing 论文 returns to the conversation alone.
-          if (stage && active && item.id === 'papers') {
-            toggle('assistant')
-            return
-          }
-          toggle(item.id)
+          const store = useWriteWorkspaceStore.getState()
+          if (!active) store.openWriteRightPanel(item.id)
+          else if (!stage) store.setAssistantOpen(false)
+          else if (item.id !== 'assistant') store.openWriteRightPanel('assistant')
         }}
         className={sideRailButtonClass(active, 'relative')}
         data-tooltip={description}

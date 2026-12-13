@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactElement, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { SidebarTitlebarToggleButton } from '../../../sidebar/SidebarPrimitives'
 import { CanvasMinimap } from '../CanvasMinimap'
 import { PptImageSlotToggle } from '../PptImageSlotToggle'
@@ -30,6 +30,7 @@ export function CanvasViewportChrome({
   sidebarCollapseLabel,
   minimapEnabled,
   uiScale,
+  fitDesignTools,
   bottomInset,
   toolbar,
   viewControls,
@@ -41,6 +42,7 @@ export function CanvasViewportChrome({
   sidebarCollapseLabel: string
   minimapEnabled: boolean
   uiScale: number
+  fitDesignTools?: boolean
   /** Space taken at the bottom by the inspector drawer or motion dock. */
   bottomInset: number
   toolbar?: ReactNode
@@ -48,18 +50,33 @@ export function CanvasViewportChrome({
   children?: ReactNode
 }): ReactElement {
   const minimapVisible = useCanvasInspectorStore((s) => s.minimapVisible)
-  const stacked = useCanvasViewportStore((s) => s.containerWidth < STACKED_CHROME_WIDTH)
+  const width = useCanvasViewportStore((s) => s.containerWidth)
+  const left = useRef<HTMLDivElement>(null)
+  const right = useRef<HTMLDivElement>(null)
+  const [tools, setTools] = useState({ left: 0, right: 0 })
+  useLayoutEffect(() => {
+    if (!fitDesignTools || !left.current || !right.current || typeof ResizeObserver === 'undefined') return
+    const measure = (): void => setTools({ left: left.current?.offsetWidth ?? 0, right: right.current?.offsetWidth ?? 0 })
+    const observer = new ResizeObserver(measure)
+    observer.observe(left.current)
+    observer.observe(right.current)
+    measure()
+    return () => observer.disconnect()
+  }, [fitDesignTools])
+  const stacked = width < STACKED_CHROME_WIDTH || (fitDesignTools && (tools.left + tools.right) * uiScale + 36 > width)
+  const toolbarScale = fitDesignTools && width > 24 && tools.left ? Math.min(uiScale, (width - 24) / tools.left) : uiScale
   // Each side is positioned on its own: the scale transform shrinks the pills
   // visually but not their layout box, so a shared flex row would wrap early.
-  const topLeftStyle: CSSProperties = { transform: `scale(${uiScale})`, transformOrigin: 'top left' }
+  const topLeftStyle: CSSProperties = { transform: `scale(${toolbarScale})`, transformOrigin: 'top left' }
   const topRightStyle: CSSProperties = { transform: `scale(${uiScale})`, transformOrigin: 'top right' }
   return (
     <>
-      <div className="pointer-events-none absolute left-3 top-3 z-40 flex min-w-0 items-start">
+      <div className="pointer-events-none absolute left-3 top-3 z-[41] flex min-w-0 items-start">
         <div
           className={`pointer-events-auto flex min-w-0 items-center gap-2 ${
             leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
           }`}
+          ref={left}
           style={topLeftStyle}
         >
           {onToggleLeftSidebar ? (
@@ -75,7 +92,7 @@ export function CanvasViewportChrome({
       <div
         className={`pointer-events-none absolute right-3 z-40 flex flex-col items-end ${stacked ? 'top-[56px]' : 'top-3'}`}
       >
-        <div className="pointer-events-auto flex flex-col items-end gap-2" style={topRightStyle}>
+        <div ref={right} className="pointer-events-auto flex flex-col items-end gap-2" style={topRightStyle}>
           {viewControls}
           <PptImageSlotToggle />
         </div>

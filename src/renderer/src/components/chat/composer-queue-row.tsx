@@ -118,6 +118,7 @@ export function QueuedMessageRow({
           <button
             type="button"
             className={css.nowAction}
+            data-composer-send
             data-queued-message-action="guide"
             aria-label={state.canGuide ? state.guideLabel : state.guideTitle}
             title={state.guideTitle}

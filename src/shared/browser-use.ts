@@ -162,6 +162,17 @@ export const BrowserUseAuditEntrySchema = z.object({
 }).strict()
 export type BrowserUseAuditEntry = z.infer<typeof BrowserUseAuditEntrySchema>
 
+export type BrowserUsePreviewPointer = {
+  threadId: string
+  sessionId: string
+  turnId?: string
+  tabId: string
+  type: 'down' | 'move' | 'up' | 'cancel' | 'enter' | 'leave'
+  /** Visual CSS pixels relative to the workbench content origin. */
+  x: number
+  y: number
+}
+
 export interface KunGuiBrowserUseApi {
   getBrowserUseState: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   mountBrowserUse: (input: BrowserUseMountInput) => Promise<BrowserUseViewState>
@@ -173,4 +184,5 @@ export interface KunGuiBrowserUseApi {
   stopBrowserUse: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   clearBrowserUse: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   onBrowserUseState: (handler: (state: BrowserUseViewState) => void) => () => void
+  onBrowserUsePreviewPointer: (handler: (pointer: BrowserUsePreviewPointer) => void) => () => void
 }

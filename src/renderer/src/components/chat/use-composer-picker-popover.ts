@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -13,8 +13,11 @@ type UseComposerPickerPopoverOptions = {
   open: boolean
   onClose: () => void
   preferredWidth: number
+  horizontalBoundarySelector?: string
   estimatedHeight: number
   maximumHeight?: number
+  align?: 'start' | 'center' | 'end'
+  preferredSide?: 'above' | 'below'
 }
 
 type ComposerPickerPopover = {
@@ -34,7 +37,10 @@ export function useComposerPickerPopover({
   onClose,
   preferredWidth,
   estimatedHeight,
-  maximumHeight = 420
+  horizontalBoundarySelector,
+  maximumHeight = 420,
+  align,
+  preferredSide
 }: UseComposerPickerPopoverOptions): ComposerPickerPopover {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -45,24 +51,28 @@ export function useComposerPickerPopover({
     if (!rect) return
     const placement = calculateComposerPopoverPlacement({
       anchorRect: rect,
+      horizontalBounds: horizontalBoundarySelector ? triggerRef.current?.closest(horizontalBoundarySelector)?.getBoundingClientRect() : undefined,
       popoverHeight: menuRef.current?.offsetHeight ?? estimatedHeight,
       viewportHeight: window.innerHeight,
       viewportWidth: window.innerWidth,
       preferredWidth,
       maximumHeight,
+      align,
+      preferredSide,
       coordinateScale: bodyZoom()
     })
-    setMenuStyle({
-      left: placement.left,
-      top: placement.top,
-      width: placement.width,
-      maxHeight: placement.maxHeight
-    })
-  }, [estimatedHeight, maximumHeight, preferredWidth])
+    setMenuStyle((previous) => previous.left === placement.left && previous.top === placement.top &&
+      previous.width === placement.width && previous.maxHeight === placement.maxHeight ? previous : placement)
+  }, [align, estimatedHeight, horizontalBoundarySelector, maximumHeight, preferredSide, preferredWidth])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     updatePosition()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition)
+    if (menuRef.current) observer?.observe(menuRef.current)
+    if (triggerRef.current) observer?.observe(triggerRef.current)
+    const boundary = horizontalBoundarySelector && triggerRef.current?.closest(horizontalBoundarySelector)
+    if (boundary) observer?.observe(boundary)
     // jsdom/node test stubs may not provide rAF — position once and move on.
     const frame = typeof window.requestAnimationFrame === 'function'
       ? window.requestAnimationFrame(updatePosition)
@@ -77,7 +87,7 @@ export function useComposerPickerPopover({
       onClose()
     }
     const closeOnEscape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
       onClose()
       triggerRef.current?.focus()
@@ -87,6 +97,7 @@ export function useComposerPickerPopover({
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     return () => {
+      observer?.disconnect()
       if (frame !== null && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(frame)
       }
@@ -95,7 +106,7 @@ export function useComposerPickerPopover({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [open, onClose, updatePosition])
+  }, [open, onClose, updatePosition, horizontalBoundarySelector])
 
   return { triggerRef, menuRef, menuStyle }
 }

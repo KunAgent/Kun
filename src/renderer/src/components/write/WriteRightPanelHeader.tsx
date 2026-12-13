@@ -1,13 +1,28 @@
-import type { ReactElement, ReactNode } from 'react'
-import { PanelRightClose } from 'lucide-react'
+import { createContext, useContext, type ReactElement, type ReactNode } from 'react'
+import { ArrowUpRight, PanelRightClose } from 'lucide-react'
+import { triggerDailyNotesEntry } from '../../daily-notes/dock-state'
+import { useToastStore } from '../../toast/toast-store'
 import { useTranslation } from 'react-i18next'
 import type { WriteRightPanelId } from '../../write/write-right-panel-state'
 import { WriteRightPanelIcon, writeRightPanelLabelKey } from './write-right-panel-meta'
 
-/**
- * Shared 52px header for every Work right panel. Its bottom hairline lines up
- * with the sidebar top row and the editor tab row.
- */
+/** Standalone and mobile tools still need their own header. */
+export const WritePanelTabbed = createContext(false)
+
+export function DailyNotesAction(): ReactElement | null {
+  const { t } = useTranslation('common')
+  if (typeof window === 'undefined' || window.kunGui?.isRemoteWeb || typeof window.kunGui?.openDailyNotes !== 'function') return null
+  return (
+    <button type="button" className="ds-right-tabs__icon-button" aria-label={t('dailyNotes.title')}
+      title={t('dailyNotes.title')}
+      onClick={() => void triggerDailyNotesEntry().catch(() => useToastStore.getState().publish({
+        id: 'daily-notes-open', tone: 'error', title: t('dailyNotes.openFailed')
+      }))}>
+      <ArrowUpRight size={16} aria-hidden />
+    </button>
+  )
+}
+
 export function WriteRightPanelHeader({
   id,
   actions,
@@ -16,8 +31,11 @@ export function WriteRightPanelHeader({
   id: WriteRightPanelId
   actions?: ReactNode
   onCollapse: () => void
-}): ReactElement {
+}): ReactElement | null {
   const { t } = useTranslation('common')
+  if (useContext(WritePanelTabbed)) {
+    return actions ? <div className="ds-no-drag flex shrink-0 justify-end px-3 pt-2">{actions}</div> : null
+  }
   return (
     <div className="write-right-panel-header ds-sidebar-surface-chrome flex h-[52px] shrink-0 items-center gap-1 border-b border-ds-border-muted pl-4 pr-2.5">
       <span className={`flex shrink-0 items-center ${id === 'assistant' ? 'write-ai-tint' : 'text-ds-muted'}`}>
@@ -27,6 +45,7 @@ export function WriteRightPanelHeader({
         {t(writeRightPanelLabelKey(id))}
       </h2>
       {actions}
+      {(id === 'todos' || id === 'notes') && <DailyNotesAction />}
       <button
         type="button"
         onClick={onCollapse}

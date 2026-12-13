@@ -41,6 +41,12 @@ import {
 } from './workflow-runtime-helpers'
 import { WorkflowNodeExecutionService } from './workflow-node-execution-service'
 import { WorkflowWebhookServer } from './workflow-webhook-server'
+import {
+  IM_WORKFLOW_TIMEOUT_MS,
+  describeImWorkflow,
+  prepareImWorkflowRun,
+  type ImWorkflowBinding
+} from './personal-im-workflow'
 
 export { checkWorkflowCode } from './workflow-code-node-adapter'
 export type { InterpScope } from './workflow-expression'
@@ -50,6 +56,21 @@ export {
   hasEnabledScheduledWorkflow,
   workflowHasScheduleTrigger
 } from './workflow-runtime-helpers'
+
+type OwnedImRun = {
+  binding: ImWorkflowBinding
+  deadline: number
+  execute: (signal: AbortSignal, onResult: (result: WorkflowNodeRunResultV1) => void) => Promise<void>
+}
+
+function resolveImWorkflow(settings: AppSettingsV1, binding: ImWorkflowBinding): WorkflowV1 {
+  const matches = settings.workflow.workflows.filter((workflow) => workflow.id === binding.id)
+  const description = matches.length === 1 ? describeImWorkflow(matches[0]) : null
+  if (!settings.workflow.enabled || !description || description.digest !== binding.digest) {
+    throw new Error('IM workflow disabled, unsafe, missing, or definition changed; review the binding again.')
+  }
+  return matches[0]
+}
 
 export class WorkflowRuntime {
   private readonly deps: ScheduleRuntimeDeps
@@ -182,6 +203,73 @@ export class WorkflowRuntime {
       }
     }
     return this.runResolved(workflow, input, workspaceOverride)
+  }
+
+  /** Host-only entry. Do not route IM requests through the generic agent/local runners. */
+  runImWorkflow(binding: ImWorkflowBinding, input: string, isAuthorized: () => Promise<boolean>): Promise<{ runId: string; output: string }> {
+    if (this.stopping) return Promise.reject(new Error('Workflow runtime is stopping.'))
+    return this.trackRunTask(this.runImWorkflowOwned({ ...binding }, input, isAuthorized))
+  }
+
+  private async runImWorkflowOwned(binding: ImWorkflowBinding, input: string, isAuthorized: () => Promise<boolean>): Promise<{ runId: string; output: string }> {
+    const deadline = performance.now() + IM_WORKFLOW_TIMEOUT_MS
+    const beforeDeadline = async <T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> => {
+      const remaining = deadline - performance.now()
+      if (signal.aborted) throw new Error('Canceled.')
+      if (remaining <= 0) throw new Error('IM workflow timed out.')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let onAbort: (() => void) | undefined
+      try {
+        const blocked = new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error('Canceled.'))
+          signal.addEventListener('abort', onAbort, { once: true })
+          timer = setTimeout(() => reject(new Error('IM workflow timed out.')), remaining)
+        })
+        const result = await Promise.race([blocked, Promise.resolve().then(() => {
+          if (signal.aborted) throw new Error('Canceled.')
+          return operation()
+        })])
+        if (signal.aborted) throw new Error('Canceled.')
+        if (performance.now() >= deadline) throw new Error('IM workflow timed out.')
+        return result
+      } finally {
+        clearTimeout(timer)
+        if (onAbort) signal.removeEventListener('abort', onAbort)
+      }
+    }
+
+    const checkAuthorized = async (signal: AbortSignal): Promise<void> => {
+      const authorized = await beforeDeadline(signal, async () => {
+        try { return await isAuthorized() } catch { return false }
+      })
+      if (authorized !== true) throw new Error('IM workflow authorization denied.')
+    }
+    const load = (signal: AbortSignal) => beforeDeadline(signal, () => this.deps.store.load())
+
+    await checkAuthorized(this.stopController.signal)
+    const workflow = { ...resolveImWorkflow(await load(this.stopController.signal), binding) }
+    const prepared = prepareImWorkflowRun(workflow, binding, input)
+    if (this.stopping) throw new Error('Workflow runtime is stopping.')
+    if (performance.now() >= deadline) throw new Error('IM workflow timed out.')
+    const runId = binding.runId ?? randomUUID()
+    let output = ''
+    // A timed-out caller does not interrupt a settings write already in progress.
+    // Keep that run owned and tracked until its final record settles.
+    const result = await beforeDeadline(this.stopController.signal, () => this.trackRunTask(
+      this.runWorkflowOwned(workflow, prepared.triggerId, 'im', runId, undefined, undefined, {
+        binding,
+        deadline,
+        execute: async (signal, onResult) => {
+          await checkAuthorized(signal)
+          resolveImWorkflow(await load(signal), binding)
+          output = prepared.execute(deadline, signal, onResult)
+        }
+      })
+    ))
+    if (!result.ok) throw new Error(result.message)
+    // Permission can change during the final write; do not release output after revocation.
+    await checkAuthorized(this.stopController.signal)
+    return { runId, output }
   }
 
   private async runResolved(
@@ -435,10 +523,12 @@ export class WorkflowRuntime {
 
   private updateWorkflow(
     workflowId: string,
-    updater: (workflow: WorkflowV1) => WorkflowV1
+    updater: (workflow: WorkflowV1) => WorkflowV1,
+    guard?: (settings: AppSettingsV1) => void
   ): Promise<AppSettingsV1> {
     const update = this.workflowUpdateTail.then(async () => {
       const saved = await this.deps.store.update((current) => {
+        guard?.(current)
         const workflows = current.workflow.workflows.map((workflow) =>
           workflow.id === workflowId ? updater(workflow) : workflow
         )
@@ -496,7 +586,8 @@ export class WorkflowRuntime {
     triggerLabel: string,
     runId = randomUUID(),
     initialPayload: WorkflowPayload = { json: {}, text: '' },
-    workspaceOverride?: string
+    workspaceOverride?: string,
+    im?: OwnedImRun
   ): Promise<WorkflowRunResult> {
     if (!this.runCoordinator.begin(workflow.id, workflow.nodes.map((node) => node.id))) {
       return { ok: false, message: 'Workflow is already running.' }
@@ -520,6 +611,10 @@ export class WorkflowRuntime {
         nextRunAt: '',
         updatedAt: startedAt.toISOString(),
         runs: [...current.runs, run].slice(-MAX_WORKFLOW_RUNS)
+      }), im && ((settings) => {
+        if (signal.aborted) throw new Error('Canceled.')
+        if (performance.now() >= im.deadline) throw new Error('IM workflow timed out.')
+        resolveImWorkflow(settings, im.binding)
       }))
       if (startError) return { ok: false, message: startError }
 
@@ -527,19 +622,29 @@ export class WorkflowRuntime {
       let runMessage = ''
       let nodeResults: WorkflowNodeRunResultV1[] = []
       try {
-        const settings = await this.loadSettings()
-        const result = await this.nodeExecution.runGraph(workflow, triggerNodeId, initialPayload, {
-          settings,
-          statusWorkflowId: workflow.id,
-          cancelId: workflow.id,
-          runId,
-          depth: 0,
-          signal,
-          workspaceOverride
-        })
-        runStatus = signal.aborted ? 'error' : result.status
-        nodeResults = result.nodeResults
-        runMessage = signal.aborted ? 'Canceled.' : runStatus === 'success' ? summarizeRun(nodeResults) : result.errorMessage
+        if (im) {
+          await im.execute(signal, (result) => {
+            nodeResults.push(result)
+            this.setLive(workflow.id, result.nodeId, result.status)
+            this.setLiveResult(workflow.id, result)
+          })
+          if (signal.aborted) throw new Error('Canceled.')
+          runMessage = summarizeRun(nodeResults)
+        } else {
+          const settings = await this.loadSettings()
+          const result = await this.nodeExecution.runGraph(workflow, triggerNodeId, initialPayload, {
+            settings,
+            statusWorkflowId: workflow.id,
+            cancelId: workflow.id,
+            runId,
+            depth: 0,
+            signal,
+            workspaceOverride
+          })
+          runStatus = signal.aborted ? 'error' : result.status
+          nodeResults = result.nodeResults
+          runMessage = signal.aborted ? 'Canceled.' : runStatus === 'success' ? summarizeRun(nodeResults) : result.errorMessage
+        }
       } catch (error) {
         runStatus = 'error'
         runMessage = error instanceof Error ? error.message : String(error)
@@ -558,6 +663,11 @@ export class WorkflowRuntime {
             ? { ...entry, status: runStatus, finishedAt: finishedAt.toISOString(), message: runMessage, nodeResults }
             : entry
         )
+      }), im && ((settings) => {
+        const matches = settings.workflow.workflows.filter((current) => current.id === im.binding.id)
+        if (matches.length !== 1 || !matches[0].runs.some((entry) => entry.id === runId)) {
+          throw new Error('IM workflow run record no longer exists.')
+        }
       }))
       if (finishError) {
         return { ok: false, message: [runMessage, finishError].filter(Boolean).join(' ') }
@@ -573,10 +683,11 @@ export class WorkflowRuntime {
     workflowId: string,
     runId: string,
     phase: 'start' | 'finish',
-    updater: (workflow: WorkflowV1) => WorkflowV1
+    updater: (workflow: WorkflowV1) => WorkflowV1,
+    guard?: (settings: AppSettingsV1) => void
   ): Promise<string | undefined> {
     try {
-      await this.updateWorkflow(workflowId, updater)
+      await this.updateWorkflow(workflowId, updater, guard)
       return undefined
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

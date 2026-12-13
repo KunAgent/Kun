@@ -1,6 +1,9 @@
 {
   "artifactsNav": "आर्टिफ़ैक्ट",
   "artifactsTitle": "आर्टिफ़ैक्ट",
+  "turnArtifactsTitle": "इस जवाब के आर्टिफ़ैक्ट",
+  "turnArtifactsCount": "{{count}} {{kind}}",
+  "turnArtifactBoards": "{{count}} बोर्ड",
   "artifactsSubtitle": "Kun ने आपके प्रोजेक्ट में जो डिज़ाइन, दस्तावेज़, स्लाइड और व्हाइटबोर्ड बनाए। खोलकर देखें, बदलवाएँ या बातचीत जारी रखें।",
   "artifactsClose": "आर्टिफ़ैक्ट बंद करें",
   "artifactsRefresh": "रीफ़्रेश करें",

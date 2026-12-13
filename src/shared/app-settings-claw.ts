@@ -3,6 +3,7 @@ import {
   DEFAULT_CLAW_MODEL,
   MIN_KUN_LOCAL_PORT,
   DEFAULT_WEIXIN_BRIDGE_RPC_URL,
+  type ClawDesktopThreadGrant,
   type ClawImChannelV1,
   type ClawImConversationV1,
   type ClawImSettingsV1,
@@ -94,6 +95,21 @@ export function defaultClawSettings(): ClawSettingsV1 {
   }
 }
 
+export function validClawGrant(value: unknown): value is ClawDesktopThreadGrant {
+  return isRecord(value) && (value.provider === 'feishu' || value.provider === 'weixin' || value.provider === 'telegram') &&
+    [value.channelId, value.conversationId, value.chatId, value.senderId].every(
+      (id) => typeof id === 'string' && id.trim() !== '' && id.trim() === id
+    ) && typeof value.remoteThreadId === 'string' &&
+    typeof value.id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.id) &&
+    typeof value.threadId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value.threadId)
+}
+
+export function clawGrantMatches(grant: ClawDesktopThreadGrant, channel: ClawImChannelV1, conversation: ClawImConversationV1): boolean {
+  return validClawGrant(grant) && grant.channelId === channel.id && grant.provider === channel.provider &&
+    grant.conversationId === conversation.id && grant.chatId === conversation.chatId &&
+    grant.remoteThreadId === conversation.remoteThreadId && grant.senderId === conversation.senderId
+}
+
 export function normalizeClawSettings(input: ClawSettingsPatchV1 | undefined): ClawSettingsV1 {
   const defaults = defaultClawSettings()
   const source = isRecord(input) ? input as ClawSettingsPatchV1 : {}
@@ -125,6 +141,9 @@ export function normalizeClawSettings(input: ClawSettingsPatchV1 | undefined): C
       promptPrefix: typeof skills.promptPrefix === 'string' ? skills.promptPrefix : ''
     },
     im: {
+      ...(Array.isArray(im.desktopThreadGrants) && im.desktopThreadGrants.length <= 50
+        ? { desktopThreadGrants: im.desktopThreadGrants.filter(validClawGrant) }
+        : {}),
       enabled: normalizeBoolean(im.enabled, defaults.im.enabled),
       provider: normalizeImProvider(im.provider),
       port: normalizeClawImPort(im.port, defaults.im.port),
@@ -195,7 +214,7 @@ export function mergeClawSettings(
   patch: ClawSettingsPatchV1 | undefined
 ): ClawSettingsV1 {
   if (!patch) return normalizeClawSettings(current)
-  return normalizeClawSettings({
+  const next = normalizeClawSettings({
     ...current,
     ...patch,
     skills: {
@@ -209,4 +228,21 @@ export function mergeClawSettings(
     channels: patch.channels ?? current.channels,
     tasks: patch.tasks ?? current.tasks
   })
+  if (next.im.desktopThreadGrants) {
+    next.im.desktopThreadGrants = next.im.desktopThreadGrants.filter((grant) =>
+      next.channels.some((channel) => channel.conversations.some((entry) => clawGrantMatches(grant, channel, entry))))
+  }
+  // Restore only a known home on explicit revocation, never turn a switched ID into ownership.
+  if (patch.im?.desktopThreadGrants !== undefined) {
+    for (const channel of next.channels) {
+      for (const entry of channel.conversations) {
+        if (entry.homeThreadId === undefined || next.im.desktopThreadGrants?.some((grant) =>
+          clawGrantMatches(grant, channel, entry) && grant.threadId === entry.localThreadId)) continue
+        if (channel.threadId === entry.localThreadId) channel.threadId = entry.homeThreadId
+        entry.localThreadId = entry.homeThreadId
+        delete entry.homeThreadId
+      }
+    }
+  }
+  return next
 }

@@ -24,6 +24,7 @@ export type MarketplaceItem = {
   systemManaged?: boolean
   serverIds?: string[]
   mcpConfig?: (workspaceRoot: string) => JsonRecord
+  mcpHeaderHintKey?: string
   oauth?: OAuthConnectorInfo
   supplyChain?: SupplyChainInfo
   skillInstructions?: string

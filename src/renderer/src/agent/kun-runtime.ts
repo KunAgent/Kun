@@ -102,9 +102,17 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     return { interrupt: true, stream: true, approvals: true, attachFiles: true, review: true }
   }
 
+  private supportsDesignPatterns = false
+
   async connect(): Promise<void> {
+    this.supportsDesignPatterns = false
     const health = await rendererRuntimeClient.runtimeRequest(KUN_HEALTH_PATH, 'GET')
-    if (health.ok) return
+    if (health.ok) {
+      try {
+        this.supportsDesignPatterns = JSON.parse(health.body)?.designPatternVersion === 1
+      } catch { /* A legacy probe may only return a status string. */ }
+      return
+    }
     logRuntimeProbeFailure(KUN_HEALTH_PATH, health.status)
     throw runtimeErrorToError(readRuntimeError(health.body, `runtime unhealthy (${health.status || 0})`))
   }
@@ -509,7 +517,8 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       body.agentSurface = options.agentSurface
     }
     if (options?.designProfile) {
-      body.designProfile = options.designProfile
+      const { patternSnapshot, ...legacy } = options.designProfile
+      body.designProfile = patternSnapshot && !this.supportsDesignPatterns ? legacy : options.designProfile
     }
     if (options?.designDocumentTarget) {
       body.designDocumentTarget = options.designDocumentTarget

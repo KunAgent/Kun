@@ -1,3 +1,4 @@
+import { memoryLifecycleState } from '../memory/memory-ranking.js'
 import { z } from 'zod'
 import type { MemoryRecord } from '../contracts/memory.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
@@ -52,7 +53,9 @@ export async function runAgentMemoryTidyUp(
     includeDeleted: false,
     limit: 40
   })
-  const active = listed.filter((record) => !record.deletedAt && !record.disabledAt && !record.supersededAt)
+  // The global tidy-up prompt has no project authorization.
+  const nowMs = Date.now()
+  const active = listed.filter((record) => !record.agentContext?.codeProject && memoryLifecycleState(record, nowMs) === 'active')
   if (active.length < 2) {
     return { reviewedCount: active.length, proposalsCreated: 0, candidateIds: [] }
   }

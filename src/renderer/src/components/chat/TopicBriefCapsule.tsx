@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
 import {
   AlertCircle,
   Check,
@@ -21,7 +22,7 @@ import { useChatStore } from '../../store/chat-store'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 
-export function TopicBriefCapsule({
+export function useTopicBriefCapsule({
   activeThreadId,
   workspaceRoot,
   route,
@@ -31,7 +32,8 @@ export function TopicBriefCapsule({
   workspaceRoot: string
   route: string
   side?: boolean
-}): ReactElement | null {
+}): { sheet: ReactElement | null; controls: ReactElement } | null {
+  const boardOpen = useContext(ConversationBoardOpenContext)
   const { t } = useTranslation('common')
   const runtimeReady = useChatStore((s) => s.runtimeConnection === 'ready')
   const brief = useTopicBriefStore((s) => (activeThreadId ? s.briefByThreadId[activeThreadId] : undefined))
@@ -147,9 +149,16 @@ export function TopicBriefCapsule({
     }
   }
 
-  return (
-    <div className="ds-no-drag flex w-full flex-col items-end gap-2" data-topic-brief-host>
-      {open ? (
+  const boardLabel = t('rightPanelBoard', { defaultValue: 'Board' })
+  const briefLabel = pendingWaiting.length > 0
+    ? t('topicBriefWaitingCapsule', {
+        answered: answeredDraftEntries.length,
+        total: pendingWaiting.length,
+        defaultValue: `Answer ${answeredDraftEntries.length}/${pendingWaiting.length}`
+      })
+    : t('topicBriefCapsuleLabel', { defaultValue: 'Brief' })
+  return {
+    sheet: open ? (
         <section
           role="dialog"
           aria-label={t('topicBriefDialogTitle', { defaultValue: 'Topic brief' })}
@@ -409,29 +418,22 @@ export function TopicBriefCapsule({
             </div>
           )}
         </section>
-      ) : null}
-
-      <div className="inline-flex items-center overflow-hidden rounded-full border border-ds-border bg-ds-card text-[12px] shadow-sm">
+      ) : null,
+    controls: (
+      <div className="ds-topic-tools ds-no-drag" data-topic-brief-host>
         <button
           type="button"
           data-topic-brief-pill
           onClick={openCapsule}
-          className={`inline-flex h-7 items-center gap-1.5 px-3 font-medium transition hover:bg-ds-hover ${
-            pendingWaiting.length > 0
-              ? 'bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300'
-              : 'text-ds-ink'
-          }`}
+          aria-expanded={open}
+          aria-label={briefLabel}
+          title={briefLabel}
+          data-waiting={pendingWaiting.length > 0 || undefined}
         >
           {pendingWaiting.length > 0 ? (
             <>
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {t('topicBriefWaitingCapsule', {
-                  answered: answeredDraftEntries.length,
-                  total: pendingWaiting.length,
-                  defaultValue: `Answer ${answeredDraftEntries.length}/${pendingWaiting.length}`
-                })}
-              </span>
+              <span>{briefLabel}</span>
             </>
           ) : (
             <>
@@ -440,7 +442,7 @@ export function TopicBriefCapsule({
               ) : (
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
               )}
-              <span>{t('topicBriefCapsuleLabel', { defaultValue: 'Brief' })}</span>
+              <span className="ds-topic-label">{briefLabel}</span>
             </>
           )}
         </button>
@@ -453,12 +455,14 @@ export function TopicBriefCapsule({
             toggle: true
           })}
           title={t('topicBriefToggleBoardHint', { defaultValue: "Show this topic's tasks on the right-side Kanban board" })}
-          className="inline-flex h-7 items-center gap-1 border-l border-ds-border-muted px-2.5 font-mono text-[11.5px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          aria-pressed={boardOpen}
+          aria-label={`${boardLabel} ${cardCount}`}
         >
-          <Columns3 className="h-3.5 w-3.5 shrink-0" />
-          <span>{cardCount}</span>
+          <Columns3 className="h-4 w-4 shrink-0" />
+          <span className="ds-topic-label">{boardLabel}</span>
+          <span className="ds-topic-count">{cardCount}</span>
         </button>
       </div>
-    </div>
-  )
+    )
+  }
 }

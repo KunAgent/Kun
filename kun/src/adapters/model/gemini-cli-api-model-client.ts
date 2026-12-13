@@ -209,7 +209,7 @@ export class GeminiCliApiModelClient implements ModelClient {
     while (true) {
       if (result.error) {
         if (
-          request.abortSignal.aborted ||
+          request.abortSignal.aborted || request.privateModelUtility ||
           transportRetryAttempt >= this.retry.maxAttempts
         ) break
         const nextAttempt = transportRetryAttempt + 1
@@ -264,7 +264,7 @@ export class GeminiCliApiModelClient implements ModelClient {
         result = await post('credential_refresh')
         continue
       }
-      if (!retryStatuses.has(result.response.status)) break
+      if (request.privateModelUtility || !retryStatuses.has(result.response.status)) break
       const status = result.response.status
       const providerError = await readGeminiError(result.response)
       const classification = classifyModelFailure({
@@ -443,7 +443,7 @@ export class GeminiCliApiModelClient implements ModelClient {
   }
 
   private async startDebugRound(request: ModelRequest): Promise<LlmDebugRound | null> {
-    if (!this.debugSink || request.googleWorkspaceData) return null
+    if (!this.debugSink || request.googleWorkspaceData || request.privateModelUtility) return null
     return await startLlmDebugRoundIfEnabled(this.debugSink, {
       threadId: request.threadId,
       turnId: request.turnId,

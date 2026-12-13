@@ -33,6 +33,20 @@ describe('ChatGPT subscription Ultrafast catalog', () => {
     vi.unstubAllGlobals()
   })
 
+  it('discovers Persistent independently of Ultrafast and never borrows the mode from a sibling', () => {
+    const reasoning: ModelProviderModelProfileV1['reasoning'] = {
+      requestProtocol: 'openai-responses', supportedEfforts: ['low', 'persistent'],
+      nativeEfforts: ['low', 'persistent'], defaultEffort: 'low'
+    }
+    const group = subscriptionGroup()
+    group.modelProfiles = { 'gpt-5.6-sol': { ...profile, reasoning } }
+    const [merged] = mergeChatGptSubscriptionSpeedCatalog([group], new Map([['codex', {
+      source: 'provider', modelProfiles: { long: { reasoning }, fast: { serviceTiers: ['ultrafast'] } }
+    }]]))
+    expect(merged.modelProfiles?.long?.reasoning).toEqual(reasoning)
+    expect(merged.modelProfiles?.fast?.reasoning).toBeUndefined()
+  })
+
   it('adds only catalog models that advertise Ultrafast and leaves saved tiers alone', () => {
     const merged = mergeChatGptSubscriptionSpeedCatalog([subscriptionGroup(), {
       providerId: 'deepseek',

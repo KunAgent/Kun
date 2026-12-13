@@ -1,4 +1,9 @@
 /** @vitest-environment jsdom */
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+import { TerminalStatusBar } from './TerminalStatusBar'
+import { initialStatus } from './terminal-dock-model'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalCreatePayload, TerminalCreateResult, TerminalWritePayload, TerminalResizePayload } from '@shared/terminal'
@@ -9,19 +14,41 @@ import { terminalCreatePayloadSchema } from '../../../../main/ipc/app-ipc-schema
 import { registerTerminalPtyIpc, type TerminalPtyController } from '../../../../main/terminal/terminal-pty-ipc'
 import { openAgent, openLocalShell, ptySessionIdFor } from './terminal-dock-actions'
 import { terminalAgentEntries } from './terminal-agent-catalog'
-import { configureTerminals, disposeTerminal, ensureTerminalInstance, terminalRuntimeConfig } from './terminal-instance-registry'
+import { attachTerminal, configureTerminals, disposeTerminal, ensureTerminalInstance, redrawTerminal, setTerminalContrast, terminalDisplay, terminalInstance, terminalRuntimeConfig } from './terminal-instance-registry'
 import { readSessionStatus, useTerminalDockStore, workspaceTerminals } from './terminal-dock-store'
 import { applyTerminalOpenRequest } from './terminal-open'
 
 const mock = vi.hoisted(() => ({ shell: 'powershell', prompts: [] as Array<() => void> }))
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
-  options = {}; cols = 80; rows = 24
-  loadAddon() {} open() {} write() {} dispose() {} getSelection() { return '' }
+  constructor(public options: Record<string, unknown>) {}
+  cols = 80; rows = 24
+  host!: HTMLElement
+  changeBuffer?: () => void
+  buffer = { active: { type: 'normal' }, onBufferChange: (fn: () => void) => {
+    this.changeBuffer = fn
+    return { dispose: () => { this.changeBuffer = undefined } }
+  } }
+  open(host: HTMLElement) { this.host = host }
+  loadAddon() {} write() {} dispose() {} getSelection() { return '' }
   registerLinkProvider() { return { dispose() {} } }
   onBell() { return { dispose() {} } } onSelectionChange() { return { dispose() {} } }
-  onData() { return { dispose() {} } } onResize() { return { dispose() {} } }
+  onData() { return { dispose() {} } }
+  focus() {}
+  refresh = vi.fn()
+  clear = vi.fn()
+  reset = vi.fn()
+  private listeners = new Set<(grid: { cols: number; rows: number }) => void>()
+  onResize(fn: (grid: { cols: number; rows: number }) => void) {
+    this.listeners.add(fn)
+    return { dispose: () => this.listeners.delete(fn) }
+  }
+  resize(cols: number, rows: number) {
+    this.cols = cols
+    this.rows = rows
+    this.listeners.forEach((fn) => fn({ cols, rows }))
+  }
 } }))
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: class {} }))
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return { cols: 96, rows: 31 } } } }))
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 vi.mock('./terminal-panel-support', () => ({ attachTerminalClipboardKeys() {}, TERMINAL_FONT_FAMILY: 'monospace' }))
 vi.mock('./terminal-search', () => ({ TerminalSearchController: class {} }))
@@ -124,7 +151,7 @@ beforeEach(() => {
   settings.behavior.shellIntegration = false
   // An unrecognized user preference must fall back to the shell main really selects.
   settings.behavior.shell = 'C:\\Missing\\bash.exe'
-  configureTerminals({ ...terminalRuntimeConfig(), settings })
+  configureTerminals({ ...terminalRuntimeConfig(), settings, theme: {} })
 })
 afterEach(async () => {
   for (const id of ids) disposeTerminal(id, { killPty: false })
@@ -132,6 +159,141 @@ afterEach(async () => {
   vi.clearAllTimers(); vi.useRealTimers()
   Object.defineProperty(process, 'platform', platform)
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('protects monochrome TUI text at startup and on live theme changes without restarting the shell', async () => {
+  const io = setup()
+  const config = terminalRuntimeConfig()
+  const mono = {
+    ...config, theme: { foreground: '#1f2328', extendedAnsi: Array(240).fill('#1f2328') },
+    settings: { ...config.settings, colors: { ...config.settings.colors, colorMode: 'none' as const } }
+  }
+  configureTerminals(mono)
+  openLocalShell(scope)
+  const { id } = startPane()
+  const term = terminalInstance(id)!.term
+  const fake = term as unknown as { host: HTMLElement; buffer: { active: { type: string } }; changeBuffer(): void }
+  expect(term.options.minimumContrastRatio).toBe(4.5)
+  expect(term.options.theme).toBe(mono.theme)
+  fake.buffer.active.type = 'alternate'
+  fake.changeBuffer()
+  expect(term.options.theme?.extendedAnsi).toBeUndefined()
+  expect(fake.host.style.filter).toBe('grayscale(1)')
+  configureTerminals(config)
+  expect(term.options.minimumContrastRatio).toBe(1)
+  expect(fake.host.style.filter).toBe('')
+  configureTerminals(mono)
+  expect(term.options.minimumContrastRatio).toBe(4.5)
+  expect(fake.host.style.filter).toBe('grayscale(1)')
+  fake.buffer.active.type = 'normal'
+  fake.changeBuffer()
+  expect(term.options.theme).toBe(mono.theme)
+  expect(fake.host.style.filter).toBe('')
+  await vi.waitFor(() => expect(readSessionStatus(id)?.phase).toBe('ready'))
+  expect(io.create).toHaveBeenCalledTimes(1)
+})
+
+describe('focused terminal display recovery', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+  })
+
+  async function pair() {
+    const io = setup()
+    openLocalShell(scope)
+    const a = startPane().id
+    openLocalShell(scope)
+    const b = startPane().id
+    await vi.waitFor(() => expect([a, b].map((id) => readSessionStatus(id)?.phase)).toEqual(['ready', 'ready']))
+    return { io, a, b, first: terminalInstance(a)!.term, second: terminalInstance(b)!.term }
+  }
+
+  it('switches live grid and buffer subscriptions and closes the recovery dialog on focus change', async () => {
+    const { a, b, first, second } = await pair()
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const show = (id: string, title: string) => flushSync(() => root.render(createElement(TerminalStatusBar, {
+      key: id, id, title, status: { ...initialStatus(), phase: 'ready', activity: id === a ? 'waiting' : 'running' }, t: (key: string) => key
+    })))
+    try {
+      show(a, 'Alpha')
+      expect(host.querySelector('[role=dialog]')).toBeNull()
+      expect(host.textContent).toContain('termDockWaiting')
+      flushSync(() => first.resize(108, 27))
+      expect(host.textContent).toContain('108 × 27')
+      const fake = first as unknown as { buffer: { active: { type: string } }; changeBuffer(): void }
+      fake.buffer.active.type = 'alternate'
+      flushSync(() => fake.changeBuffer())
+      expect(host.textContent).toContain('termDockFullScreenApp')
+      flushSync(() => host.querySelector('button')!.click())
+      expect(host.querySelector('[role=dialog]')).not.toBeNull()
+      show(b, 'Beta')
+      expect(host.querySelector('[role=dialog]')).toBeNull()
+      expect(host.textContent).toContain('termDockRunningShort')
+      expect(host.textContent).toContain('Beta')
+      expect(host.textContent).not.toContain('termDockFullScreenApp')
+      flushSync(() => first.resize(90, 28))
+      expect(host.textContent).toContain('80 × 24')
+      flushSync(() => second.resize(77, 18))
+      expect(host.textContent).toContain('77 × 18')
+      show(a, 'Alpha')
+      expect(host.textContent).toContain('90 × 28')
+    } finally { root.unmount() }
+  })
+
+  it('refits before refreshing every row without clearing, writing, restarting or touching a sibling', async () => {
+    const { io, a, first, second } = await pair()
+    const container = document.body.appendChild(document.createElement('div'))
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500)
+    const detach = attachTerminal(a, container)
+    try {
+      redrawTerminal(a)
+      expect(terminalDisplay(a)).toMatchObject({ cols: 96, rows: 31 })
+      expect(first.refresh).toHaveBeenCalledWith(0, 30)
+      expect(first.clear).not.toHaveBeenCalled()
+      expect(first.reset).not.toHaveBeenCalled()
+      expect(second.refresh).not.toHaveBeenCalled()
+      expect(io.writes).toEqual([])
+      expect(io.create).toHaveBeenCalledTimes(2)
+      expect(window.kunGui.disposeTerminal).not.toHaveBeenCalled()
+    } finally { detach(); container.remove() }
+  })
+
+  it('keeps contrast local across moves and restores the current monochrome TUI and shell palettes', async () => {
+    const { a, b, first, second } = await pair()
+    const base = terminalRuntimeConfig()
+    const fake = first as unknown as { host: HTMLElement; buffer: { active: { type: string } }; changeBuffer(): void }
+    const detach = attachTerminal(a, document.createElement('div'))
+    setTerminalContrast(a, true)
+    detach()
+    const moved = attachTerminal(a, document.createElement('div'))
+    expect(terminalDisplay(a)).toMatchObject({ mode: 'contrast', contrast: true })
+    expect(terminalDisplay(b)?.mode).toBe('native')
+    expect(second.options.theme).toBe(base.theme)
+    expect(terminalRuntimeConfig().settings.colors.colorMode).toBe('native')
+    const contrast = first.options.theme
+    expect(contrast).not.toEqual(base.theme)
+    const theme = { foreground: '#222222', extendedAnsi: Array(240).fill('#222222') }
+    configureTerminals({ ...base, theme, settings: { ...base.settings, colors: { ...base.settings.colors, colorMode: 'none' } } })
+    fake.buffer.active.type = 'alternate'
+    fake.changeBuffer()
+    expect(first.options.theme).toEqual(contrast)
+    expect(fake.host.style.filter).toBe('')
+    setTerminalContrast(a, false)
+    expect(terminalDisplay(a)?.mode).toBe('none')
+    expect(fake.host.style.filter).toBe('grayscale(1)')
+    expect(first.options.theme?.extendedAnsi).toBeUndefined()
+    fake.buffer.active.type = 'normal'
+    fake.changeBuffer()
+    expect(first.options.theme).toBe(theme)
+    expect(second.refresh).not.toHaveBeenCalled()
+    moved()
+    disposeTerminal(a, { killPty: false })
+    expect(terminalDisplay(a)).toBeNull()
+    expect(() => redrawTerminal(a)).not.toThrow()
+  })
 })
 
 describe('custom profile actions through real local terminal IPC', () => {

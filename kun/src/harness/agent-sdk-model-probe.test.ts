@@ -64,6 +64,20 @@ describe('AgentSdkModelProbe', () => {
     expect(close).toHaveBeenCalled()
   })
 
+  it('isolates saved-account discovery from the system login and its cache', async () => {
+    const query = vi.fn((input: unknown) => {
+      const { options } = input as { options: { env: Record<string, string> } }
+      const value = options.env.CLAUDE_CODE_OAUTH_TOKEN ? 'saved-account-model' : 'system-model'
+      return { supportedModels: async () => [{ value }] }
+    })
+    const probe = new AgentSdkModelProbe({ loadSdk: fakeSdk(query) })
+    await probe.probe(definition)
+    const named = await probe.probeAccountCatalog(definition, 'sk-ant-oat01-test', AbortSignal.timeout(1000))
+    expect(named.models).toEqual(['saved-account-model'])
+    expect(probe.peek(definition)).toEqual(['system-model'])
+    expect(() => probe.probeAccountCatalog(definition, '', new AbortController().signal)).toThrow('credential')
+  })
+
   it('keeps the recommended default and display names in the catalog', async () => {
     const probe = new AgentSdkModelProbe({
       loadSdk: fakeSdk(() => ({
@@ -86,16 +100,37 @@ describe('AgentSdkModelProbe', () => {
   it('lists each model\'s reasoning levels in Kun\'s vocabulary', () => {
     const catalog = agentSdkModelCatalog([
       { value: 'default', resolvedModel: 'claude-sonnet-5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5' },
       { value: 'opus', resolvedModel: 'claude-opus-5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { value: 'haiku', resolvedModel: 'claude-haiku-5', supportsEffort: false },
       { value: 'legacy', resolvedModel: 'claude-legacy' }
     ])
     expect(catalog.modelInfo).toEqual([
       { id: 'claude-sonnet-5', isDefault: true, reasoningEfforts: ['low', 'medium', 'high'] },
-      { id: 'claude-opus-5', reasoningEfforts: ['low', 'medium', 'high', 'max'] },
+      { id: 'claude-opus-5', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'claude-haiku-5', reasoningEfforts: [] },
       { id: 'claude-legacy' }
     ])
+  })
+
+  it('offers Ultracode only where the CLI applied it, independently of numeric effort', async () => {
+    let currentModel = ''
+    const setModel = vi.fn(async (model: string) => { currentModel = model })
+    const probe = new AgentSdkModelProbe({ loadSdk: fakeSdk(() => ({
+      supportedModels: async () => [
+        { value: 'opus', supportedEffortLevels: ['xhigh', 'max'] },
+        { value: 'restricted', supportedEffortLevels: ['xhigh'] },
+        { value: 'older', supportedEffortLevels: ['high'] }
+      ],
+      setModel,
+      applyFlagSettings: async () => {},
+      getSettings: async () => ({ applied: { ultracode: currentModel === 'opus' } })
+    })) })
+    const catalog = await probe.probeCatalog(definition)
+    expect(catalog.modelInfo.map((entry) => entry.reasoningEfforts)).toEqual([
+      ['xhigh', 'max', 'ultracode'], ['xhigh'], ['high']
+    ])
+    expect(setModel.mock.calls.flat()).toEqual(['opus', 'restricted'])
   })
 
   it('falls back to value when resolvedModel is absent', async () => {

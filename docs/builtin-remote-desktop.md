@@ -6,9 +6,7 @@ Kun's built-in desktop viewer is an optional alternative to UU Remote. Computer-
 
 ### Unlock a paired Mac
 
-This feature is implemented in the desktop source and has not been released. Both the controller and the Mac host need the updated desktop application. The published control package 0.3.7 remains unchanged.
-
-Update Kun on both computers. When an awake Mac reports that the current user is locked, choose **输入密码解锁 Mac** in the recovery card. Enter the Mac login password in Kun’s separate local dialog. Unlocking also makes the desktop visible at the Mac. Kun reconnects in view-only mode after confirmation. Select control again when ready.
+The lock-screen recovery card requires Kun 0.4.10 or later on both the controller and the Mac host. When an awake Mac reports that the current user is locked, choose **输入密码解锁 Mac** in the recovery card. Enter the Mac login password in Kun’s separate local dialog. Unlocking also makes the desktop visible at the Mac. Kun reconnects in view-only mode after confirmation. Select control again when ready.
 
 Under **电脑远程桌面 → 允许访问本机**, eligible same-account computers on a Mac receive **查看、控制和密码解锁** by default. Select **查看与控制** or **仅查看** to remove unlock access for one computer. Kun remembers restrictions for the exact local account, computer and grant. Turning off **允许输入 Mac 登录密码解锁** also disables this feature for phones using the same relay host.
 

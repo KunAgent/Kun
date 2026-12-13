@@ -200,6 +200,7 @@ export async function startHostedRuntime(input: {
   args: readonly string[]
   env: Record<string, string | undefined>
   manager: ServiceManagerConnection
+  instanceId?: string
   onStopped?: (reason: { code: number; detail?: string }) => void
 }): Promise<HostedRuntimeHandle> {
   const restoreEnv = applyHostedEnv(input.env)
@@ -234,6 +235,7 @@ export async function startHostedRuntime(input: {
 
     server = await startKunServe({
       ...parsed.options,
+      instanceId: input.instanceId,
       launchMode: 'gui',
       runtimeFlavor,
       ...(ownerKind ? { clientOwnerKind: ownerKind } : {}),

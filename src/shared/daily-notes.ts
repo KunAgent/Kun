@@ -105,6 +105,8 @@ interface DailyCloudBridge {
   onCloudScopeChanged?(handler:()=>void):()=>void
 }
 
+export type DailyNoteTaskSelection = { taskId?: string; line: number }
+
 export interface DailyNotesApi extends DailyCloudBridge {
   attachments?: DailyNotesAttachmentsBridge
   organization?: DailyNotesOrganizationBridge
@@ -116,6 +118,7 @@ export interface DailyNotesApi extends DailyCloudBridge {
   setPinned(enabled: boolean): Promise<boolean>
   onCloseRequest(finishEditing: () => Promise<boolean>): () => void
   rollover?(fromDay: string, toDay: string,scope?:string): Promise<DailyNoteRolloverResult>
+  moveTask?(fromDay: string, toDay: string, task: DailyNoteTaskSelection, expectedRevision: string, scope?: string): Promise<boolean>
   sendToKun?(request: DailyNoteSendRequest): Promise<DailyNoteSendResult>
   startThread?(request: DailyNoteStartThreadRequest): Promise<DailyNoteStartThreadResult>
   listTargets?(): Promise<DailyNoteTargetsSnapshot>
@@ -144,6 +147,7 @@ export interface DailyNotesWorkbenchBridge extends DailyCloudBridge {
   read(day: string,scope?:string): Promise<DailyNoteSnapshot>
   save(day: string, markdown: string, expectedRevision: string,scope?:string): Promise<DailyNoteSaveResult>
   rollover(fromDay: string, toDay: string,scope?:string): Promise<DailyNoteRolloverResult>
+  moveTask?(fromDay: string, toDay: string, task: DailyNoteTaskSelection, expectedRevision: string, scope?: string): Promise<boolean>
   appendTask(input: {
     day?: string
     text: string
@@ -197,6 +201,7 @@ export const DAILY_NOTES_CHANNELS = {
   requestClose: 'daily-notes:request-close',
   finishClose: 'daily-notes:finish-close',
   rollover: 'daily-notes:rollover',
+  moveTask: 'daily-notes:move-task',
   sendToKun: 'daily-notes:send-to-kun',
   startThread: 'daily-notes:start-thread',
   listTargets: 'daily-notes:list-targets',
@@ -212,6 +217,7 @@ export const DAILY_NOTES_CHANNELS = {
   workbenchRead: 'daily-notes:wb-read',
   workbenchSave: 'daily-notes:wb-save',
   workbenchRollover: 'daily-notes:wb-rollover',
+  workbenchMoveTask: 'daily-notes:wb-move-task',
   workbenchAppendTask: 'daily-notes:wb-append-task',
   workbenchSetDone: 'daily-notes:wb-set-done',
   workbenchGetTaskStatus: 'daily-notes:wb-task-status',

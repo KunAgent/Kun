@@ -44,7 +44,7 @@ export class AccountNoteStore implements TodoStore {
     this.pending = result.catch(() => {})
     return result
   }
-  transaction<T>(fn: (s: TodoReplica) => T): Promise<T> {
+  transaction<T>(fn: (s: TodoReplica) => T, authorizeCommit?: () => void): Promise<T> {
     return this.serial(async () => {
       this.db.exec('BEGIN IMMEDIATE')
       try {
@@ -56,6 +56,7 @@ export class AccountNoteStore implements TodoStore {
           this.owner,
           fn
         )
+        authorizeCommit?.()
         this.db.exec('COMMIT')
         return value
       } catch (e) {

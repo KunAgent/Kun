@@ -66,22 +66,65 @@ describe('Agent memory progressive lifecycle UI', () => {
     expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain('memory changed')
     act(() => button('Reload latest').props.onClick()); expect(updated).toHaveBeenCalledOnce()
   })
-  it('requires confirmation for forgetting and a fresh exact ID for each irreversible erase attempt', async () => {
+  const preview = { previewToken: 'scoped-token', affectedIds: [memory.id, 'mem-derived'], affectedCount: 2 }
+  it('invalidates a previous preview on scope change and refuses stale confirmation without retrying', async () => {
+    await act(async () => { renderer = create(createElement(AgentMemoryEntry, {
+      agentId: 'agent-a', entry, conversationId: 'room-a', onUpdated: updated
+    })) })
+    api.request.mockResolvedValueOnce(preview).mockResolvedValueOnce({ ...preview, previewToken: 'chain-token' })
+      .mockRejectedValueOnce(Object.assign(new Error('scope changed'), { status: 409 }))
+    act(() => button('Forget').props.onClick())
+    expect(button('Forget this memory')).toBeUndefined()
+    await act(async () => button('Preview forgetting').props.onClick())
+    expect(api.request).toHaveBeenCalledWith('/v1/agents/agent-a/memories/mem-one/impact-preview', 'POST', {
+      action: 'forget', extent: 'record_and_descendants', conversationId: 'room-a'
+    })
+    expect(JSON.stringify(renderer.toJSON())).toContain('mem-derived')
+    act(() => renderer.root.findByType('select').props.onChange({ target: { value: 'fact_chain' } }))
+    expect(button('Forget this memory')).toBeUndefined()
+    await act(async () => button('Preview forgetting').props.onClick())
+    expect(api.request).toHaveBeenLastCalledWith(expect.any(String), 'POST', {
+      action: 'forget', extent: 'fact_chain', conversationId: 'room-a'
+    })
+    await act(async () => button('Forget this memory').props.onClick())
+    expect(api.request).toHaveBeenLastCalledWith('/v1/agents/agent-a/memory-operations/confirm', 'POST', {
+      clientRequestId: 'request-one', conversationId: 'room-a', previewToken: 'chain-token',
+      confirmation: { memoryId: memory.id, irreversible: true }
+    })
+    expect(button('Forget this memory')).toBeUndefined()
+    expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain('scope changed')
+    expect(api.request).toHaveBeenCalledTimes(3)
+    expect(updated).not.toHaveBeenCalled()
+  })
+  it('requires a fresh preview and exact ID for each irreversible erase attempt', async () => {
+    api.request.mockResolvedValueOnce(preview).mockResolvedValueOnce({ ...preview, previewToken: 'new-token' })
     await mountEntry()
     act(() => button('Forget').props.onClick())
     expect(api.request).not.toHaveBeenCalled()
     act(() => button('Cancel').props.onClick())
     act(() => button('Permanently erase').props.onClick())
+    await act(async () => button('Preview permanent erasure').props.onClick())
     expect(button('Erase permanently').props.disabled).toBe(true)
     act(() => renderer.root.findByProps({ 'aria-label': 'Memory ID confirmation' }).props.onChange({ target: { value: memory.id } }))
     act(() => button('Cancel').props.onClick())
     act(() => button('Permanently erase').props.onClick())
+    await act(async () => button('Preview permanent erasure').props.onClick())
     expect(button('Erase permanently').props.disabled).toBe(true)
     act(() => renderer.root.findByProps({ 'aria-label': 'Memory ID confirmation' }).props.onChange({ target: { value: memory.id } }))
     await act(async () => button('Erase permanently').props.onClick())
-    expect(api.request).toHaveBeenCalledWith(expect.any(String), 'PATCH', expect.objectContaining({
-      erase: true, eraseConfirmation: { memoryId: memory.id, irreversible: true }, expectedFingerprint: entry.fingerprint
-    }))
+    expect(api.request).toHaveBeenLastCalledWith('/v1/agents/agent-a/memory-operations/confirm', 'POST', {
+      clientRequestId: 'request-one', previewToken: 'new-token', confirmation: { memoryId: memory.id, irreversible: true }
+    })
+    expect(updated).toHaveBeenCalledOnce()
+  })
+  it('blocks an incomplete impact list and never falls back to PATCH', async () => {
+    await mountEntry()
+    api.request.mockResolvedValueOnce({ ...preview, affectedCount: 4 })
+    act(() => button('Permanently erase').props.onClick())
+    await act(async () => button('Preview permanent erasure').props.onClick())
+    expect(button('Erase permanently')).toBeUndefined()
+    expect(renderer.root.findByProps({ role: 'alert' }).children).toContain(i18n.t('memoryImpactInvalid'))
+    expect(api.request).toHaveBeenCalledOnce()
   })
   it('opens a history diff and restores by revision with fingerprint CAS', async () => {
     await mountEntry()

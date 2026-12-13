@@ -630,33 +630,6 @@ button.kq-balance:focus-visible .kq-balance-arrow {
   line-height: 18px;
 }
 
-/* Loading: two cards' outlines while the vendors answer. */
-.kq-skeleton {
-  gap: 10px;
-}
-
-.kq-skeleton span {
-  display: block;
-  height: 10px;
-  border-radius: 6px;
-  background: var(--kq-track);
-  animation: kq-pulse 1.4s ease-in-out infinite;
-}
-
-.kq-skeleton span:nth-child(1) {
-  width: 38%;
-  height: 14px;
-}
-
-.kq-skeleton span:nth-child(2) {
-  width: 100%;
-  height: 6px;
-}
-
-.kq-skeleton span:nth-child(3) {
-  width: 52%;
-}
-
 @keyframes kq-pulse {
   50% {
     opacity: 0.45;
@@ -667,7 +640,7 @@ button.kq-balance:focus-visible .kq-balance-arrow {
   .kq-fill,
   .kq-ring-fill,
   .kq-spin,
-  .kq-skeleton span {
+  .kq-summary-placeholder span {
     transition: none;
     animation: none;
   }

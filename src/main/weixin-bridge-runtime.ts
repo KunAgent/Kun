@@ -276,6 +276,7 @@ export async function getWeixinBridgeAccountUserId(accountId: string): Promise<s
 }
 
 export async function sendWeixinBridgeMessage(options: {
+    stillAuthorized?: () => boolean
   accountId: string
   to: string
   text?: string

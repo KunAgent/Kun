@@ -128,10 +128,12 @@ test('classifyKunTestFiles partitions pure tests from mocked/env-mutating and al
     write('src/mocked.test.ts', "import { vi } from 'vitest'\nvi.mock('node:fs', () => ({}))\n")
     write('tests/env.test.ts', "process.env.FOO = 'bar'\n")
     write('src/manager/large-thread-mutations.test.ts', 'export {}\n')
+    write('src/ade/worker.test.ts', "import { makeHarness } from './manager-controls-test-support.js'\n")
 
     const tiers = classifyKunTestFiles(root, join(root, 'tiers.json'))
     assert.deepEqual(tiers.shared, ['src/pure.test.ts'])
     assert.deepEqual(tiers.isolated, [
+      'src/ade/worker.test.ts',
       'src/manager/large-thread-mutations.test.ts',
       'src/mocked.test.ts',
       'tests/env.test.ts'

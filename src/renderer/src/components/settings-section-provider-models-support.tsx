@@ -59,6 +59,7 @@ export const REASONING_EFFORT_LABEL_KEYS: Record<ModelReasoningEffort, string> =
   medium: 'providerModelEffortMedium',
   high: 'providerModelEffortHigh',
   xhigh: 'providerModelEffortXhigh',
+  persistent: 'composerReasoningPersistent',
   max: 'providerModelEffortMax'
 }
 

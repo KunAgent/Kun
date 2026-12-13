@@ -1,7 +1,7 @@
 import { bindReadyTaskWorkspace } from './chat-store-runtime-helpers'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
 import type i18next from 'i18next'
-import type { AppSettingsV1, ModelReasoningEffort } from '@shared/app-settings'
+import type { AppSettingsV1, TurnReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import {
@@ -75,7 +75,7 @@ type CreateAppActionsOptions = {
   persistComposerReasoningEffort: (
     modelId: string,
     providerId: string,
-    effort: ModelReasoningEffort
+    effort: TurnReasoningEffort
   ) => void
   persistComposerFastMode: (enabled: boolean) => void
   rememberThreadComposerMode: (threadId: string, mode: ComposerPlanMode) => void
@@ -107,6 +107,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
   | 'setComposerExecutionSettings'
   | 'setComposerOrchestration'
   | 'setComposerModel'
+  | 'setDraftComposerSource'
   | 'setComposerHarness'
   | 'setComposerGatewayBinding'
   | 'setComposerIsolation'
@@ -192,6 +193,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       const state = get()
       const activeThreadId = state.activeThreadId
       const nativeSelection = Boolean(state.composerHarnessId && state.composerHarnessId !== 'kun')
+      const keepKunUltra = state.composerReasoningEffort === 'kun-ultra' && !nativeSelection &&
+        effectiveHarnessId('', undefined, state.composerModelGroups.find((group) => group.providerId === nextProviderId)?.kind) === 'kun'
       if (activeThreadId) {
         const harnessId = state.composerHarnessId?.trim() ?? ''
         rememberThreadComposerSelection(
@@ -201,7 +204,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           'user',
           harnessId
             ? { harnessId, credentialMode: state.composerCredentialMode }
-            : undefined
+            : undefined,
+          keepKunUltra ? 'kun-ultra' : undefined
         )
       } else if (!nativeSelection) {
         persistComposerModel(modelId)
@@ -214,7 +218,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
         ...(!activeThreadId && source === 'user'
           ? { composerRouteExplicitWorkspaceRoot: normalizeWorkspaceRoot(state.workspaceRoot) }
           : {}),
-        composerReasoningEffort: composerReasoningEffortForSelection(
+        composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
           state.composerModelGroups,
           modelId,
           nextProviderId,
@@ -236,6 +240,29 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           agents: { kun: { model: trimmed, providerId: nextProviderId } }
         })
       }
+    },
+
+    setDraftComposerSource: ({ harnessId, credentialMode, modelId, providerId, gatewayBinding }) => {
+      const state = get()
+      if (state.activeThreadId) return false
+      const externalAgent = harnessId !== 'kun'
+      const nextProviderId = gatewayBinding ? '' : providerId
+      const keepKunUltra = state.composerReasoningEffort === 'kun-ultra' && !externalAgent
+      set({
+        composerHarnessId: harnessId,
+        composerCredentialMode: credentialMode,
+        composerModel: modelId,
+        composerProviderId: nextProviderId,
+        composerGatewayBinding: gatewayBinding ? structuredClone(gatewayBinding) : undefined,
+        composerRouteExplicitWorkspaceRoot: normalizeWorkspaceRoot(state.workspaceRoot),
+        composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
+          state.composerModelGroups, modelId, nextProviderId,
+          { nativeAgent: isNativeAgentRoute(harnessId, credentialMode), persist: false }
+        ),
+        // External Agents cannot run Kun workflows; enforce this only in memory.
+        ...(externalAgent ? { composerMode: 'agent' as const, composerOrchestration: 'direct' as const } : {})
+      })
+      return true
     },
 
     setComposerGatewayBinding: (binding) => {
@@ -260,6 +287,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       }
       set({
         ...(externalAgent ? { composerMode: 'agent' as const, composerOrchestration: 'direct' as const } : {}),
+        ...(externalAgent && get().composerReasoningEffort === 'kun-ultra' ? { composerReasoningEffort: 'auto' as const } : {}),
         ...(get().composerGatewayBinding ? { composerGatewayBinding: undefined } : {}),
         composerHarnessId: nextHarnessId,
         composerCredentialMode: nextCredentialMode,
@@ -322,12 +350,16 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
 
     setComposerReasoningEffort: (effort) => {
       const state = get()
+      if (effort === 'kun-ultra' && !composerUsesKunWorkflows(state)) return
       persistComposerReasoningEffort(
         state.composerModel,
         state.composerProviderId,
         effort
       )
-      if (state.activeThreadId) rememberThreadComposerReasoning(state.activeThreadId, effort)
+      if (state.activeThreadId && effort === 'kun-ultra') {
+        rememberThreadComposerSelection(state.activeThreadId, state.composerModel, state.composerProviderId, 'user',
+          { harnessId: 'kun', credentialMode: 'provider' }, effort)
+      } else if (state.activeThreadId) rememberThreadComposerReasoning(state.activeThreadId, effort)
       set({ composerReasoningEffort: effort })
     },
 
@@ -462,7 +494,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
             composerPickList: pick,
             composerModel: selection.model,
             composerProviderId: selection.providerId,
-            composerReasoningEffort: state.composerHarnessId && state.composerHarnessId !== 'kun'
+            composerReasoningEffort: (state.composerHarnessId && state.composerHarnessId !== 'kun') ||
+              (state.composerReasoningEffort === 'kun-ultra' && composerUsesKunWorkflows(state))
               ? state.composerReasoningEffort : composerReasoningEffortForSelection(
               groups,
               selection.model,

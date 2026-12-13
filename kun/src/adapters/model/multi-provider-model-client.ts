@@ -201,9 +201,9 @@ export class MultiProviderModelClient implements ModelClient {
     }
     // Routed requests re-resolve per attempt because each failover target is
     // a different provider client; unrouted requests keep the pinned client.
-    // Gateway ids always address an explicit connection, including a profile
-    // literally named "default"; never borrow the ambient default credential.
-    const client = request.gatewayRouting ? this.providers.get(providerId)
+    // Gateway and private utility ids address explicit connections, even a
+    // profile literally named "default".
+    const client = request.gatewayRouting || request.privateModelUtility ? this.providers.get(providerId)
       : pinned && !selection ? pinned.client : this.resolve(request.providerId)
     if (!client || (request.gatewayRouting && (!request.gatewayRouting.assertCurrent || this.gatewayClients.get(providerId) !== client))) {
       throw new GatewayRouteChangedError()
@@ -223,7 +223,8 @@ export class MultiProviderModelClient implements ModelClient {
     })
     const pin = this.turnPins.get(request.turnId)!
     this.pruneTurnPins()
-    const current = () => providerId === 'default' && !request.gatewayRouting ? this.default_ : this.providers.get(providerId)
+    const useAmbientDefault = providerId === 'default' && !request.gatewayRouting && !request.privateModelUtility
+    const current = () => useAmbientDefault ? this.default_ : this.providers.get(providerId)
     const assertCurrent = () => {
       if (!pin.admitted && !sameDispatchTarget(current(), client)) throw new GatewayRouteChangedError()
     }
@@ -239,7 +240,7 @@ export class MultiProviderModelClient implements ModelClient {
         pin.admitted = true
       }
     } }
-    const admission = this.admission.get(providerId === 'default' ? this.defaultProviderId : providerId)
+    const admission = this.admission.get(useAmbientDefault ? this.defaultProviderId : providerId)
     return this.streamAdmitted(client, admitted, admission)
   }
 

@@ -110,7 +110,7 @@ describe('DesignOpenCard', () => {
     const renderer = await render(readyRequest)
     expect(card(renderer).props['data-design-open-state']).toBe('ready')
     expect(card(renderer).props.disabled).toBe(false)
-    expect(cardText(renderer)).toBe('Footer entry | 1 board · Web')
+    expect(cardText(renderer)).toBe('Footer entry | Design · 1 board · Web | Open canvas')
     await act(async () => card(renderer).props.onClick())
     expect(mocks.openAgentDesignCanvas).toHaveBeenCalledWith(expect.objectContaining({
       threadId: 'thread-1',
@@ -149,7 +149,7 @@ describe('DesignOpenCard', () => {
 
     const settled = await render([first, second, third], false)
     expect(card(settled).props['data-design-open-state']).toBe('ready')
-    expect(cardText(settled)).toBe('Footer entry | 2 boards · Web')
+    expect(cardText(settled)).toBe('Footer entry | Design · 2 boards · Web | Open canvas')
     await act(async () => card(settled).props.onClick())
     const opened = mocks.openAgentDesignCanvas.mock.calls[0] as unknown as [{ request: { status: string; screens: { name: string }[] } }]
     expect(opened[0].request.status).toBe('ready')

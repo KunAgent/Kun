@@ -13,7 +13,7 @@
   &nbsp;·&nbsp;
   <a href="https://www.kun-agent.com/docs">Docs</a>
   &nbsp;·&nbsp;
-  <a href="./release/release-v0.4.9.md">Changelog (0.4.9)</a>
+  <a href="./release/release-v0.4.10.md">Changelog (0.4.10)</a>
   &nbsp;·&nbsp;
   <a href="./SECURITY.md">Security</a>
   &nbsp;·&nbsp;
@@ -107,7 +107,7 @@ Kun treats both its built-in loop and external engines as first-class participan
 
 On Debian/Ubuntu, install the `.deb` package with `sudo apt install ./Kun-*.deb` so dependencies such as `libnotify4` are resolved automatically (`dpkg -i` does not pull missing dependencies).
 
-See the [0.4.9 changelog](release/release-v0.4.9.md) for the latest release notes and privacy/environment notes.
+See the [0.4.10 changelog](release/release-v0.4.10.md) for release details.
 
 ## Run from source
 

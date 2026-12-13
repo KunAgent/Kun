@@ -40,6 +40,7 @@ export type ModelStepServiceDeps = {
   toolArgumentRepair?: { maxStringBytes?: number }
   turnLimits?: TurnLimitsConfig
   finalAnswerOnlyStep?: number
+  readOnlyChild?: boolean
   modelRouting: ModelRoutingService
   budgetGate: TurnBudgetGate
   goalTurns: Pick<GoalTurnCoordinator, 'suppressResume'>

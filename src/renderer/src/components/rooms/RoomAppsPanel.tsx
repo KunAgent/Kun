@@ -3,8 +3,9 @@ import { Check, PlugZap, X } from 'lucide-react'
 import { KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { addRoomApp, authorizeRoomApp, listRoomApps, type RoomAppInventory } from './room-apps-client'
+import { XGrokConnectionCard } from '../XGrokConnectionCard'
 
-export function RoomAppsPanel({ onClose, onOpenPlugins }: { onClose: () => void; onOpenPlugins: () => void }) {
+export function RoomAppsPanel({ onClose, onOpenPlugins, showX }: { onClose: () => void; onOpenPlugins: () => void; showX?: boolean }) {
   const { t } = useTranslation('common')
   const panel = useRef<HTMLElement>(null)
   const [inventory, setInventory] = useState<RoomAppInventory | null>(null)
@@ -53,6 +54,7 @@ export function RoomAppsPanel({ onClose, onOpenPlugins }: { onClose: () => void;
       </header>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-sm">
         <p className="text-ds-muted">{t('roomsAppsIntro')}</p>
+        {showX ? <XGrokConnectionCard /> : null}
         <section className="space-y-2">
           <h3 className="font-semibold text-ds-ink">{t('roomsAppsConfigured')}</h3>
           {!inventory && !error ? <p className="text-ds-muted">{t('roomsLoading')}</p> : null}

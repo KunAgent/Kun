@@ -57,6 +57,7 @@ export async function createKunServeRuntime(
       ...(runtime.githubApp ? { github: runtime.githubApp } : {}),
       ...(runtime.gmail ? { gmail: runtime.gmail } : {}),
       ...(model.figma ? { figma: model.figma } : {}),
+      xGrok: model.xGrok,
       mcp: {
         config: () => runtime!.mcpConfig?.() ?? McpCapabilityConfig.parse({}),
         oauth: () => runtime!.mcpOAuth?.() ?? [],

@@ -8,7 +8,8 @@ import type {
   ToolEventPayload,
   TurnTerminalEvent
 } from '../agent/types'
-import { DEFAULT_KUN_MODEL, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
+import { DEFAULT_KUN_MODEL, TurnReasoningEffortSchema } from '@shared/app-settings'
+import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import type { ChatState, SideConversation, SidePanelState } from './chat-store-types'
 import { providerIdForComposerModel } from './chat-store-helpers'
 import { threadSnapshotLooksRunning, upsertUserBlock } from './chat-store-runtime-helpers'
@@ -173,6 +174,10 @@ async function recoverSideFromDetail(
       return sidePatch
     })
     if (!isOwnedSideController(sideId, ac)) return
+    if (current.busy && !busy && detail.latestTurnStatus === 'completed' &&
+        detail.latestTurnId && detail.latestTurnId === current.turnId) {
+      recordComposerPredictionTurn(sideId, detail.latestTurnId)
+    }
     if (mode === 'replay_reset') {
       const attempt = sideReconnectAttempts.get(sideId) ?? 0
       if (attempt === 0) {
@@ -245,9 +250,7 @@ export function defaultSideProviderId(
 
 export function sideReasoningEffortRequestValue(value: string): string | undefined {
   const normalized = value.trim().toLowerCase()
-  return MODEL_REASONING_EFFORTS.includes(normalized as (typeof MODEL_REASONING_EFFORTS)[number])
-    ? normalized
-    : undefined
+  return TurnReasoningEffortSchema.safeParse(normalized).data
 }
 
 export function patchSide(
@@ -361,6 +364,11 @@ function buildSideSink(
       set((s) =>
         patchSide(s, sideId, (side) => {
           const flushed = flushSideLiveBlocks(side)
+          if (ev.meta?.turnChangedPaths) {
+            return { ...side, blocks: side.blocks.map(block => block.kind === 'user' && block.id === ev.itemId
+              ? { ...block, meta: { ...block.meta, turnChangedPaths: ev.meta?.turnChangedPaths } }
+              : block) }
+          }
           const blocks = upsertUserBlock(flushed.blocks, ev)
           return {
             ...flushed.side,
@@ -727,8 +735,13 @@ function buildSideSink(
       if (event?.child) return
       if (event?.threadId && event.threadId !== sideId) return
       resetSideReconnectBackoff(sideId)
-      const activeSideTurnId = get().sideConversations[sideId]?.turnId
+      const side = get().sideConversations[sideId]
+      const activeSideTurnId = side?.turnId
+      if (event?.turnId && activeSideTurnId && event.turnId !== activeSideTurnId) return
       const completedTurnId = event?.turnId ?? activeSideTurnId
+      const predictionTurnId = event?.status === 'completed' && event.turnId &&
+        (activeSideTurnId === event.turnId || side?.busy || side?.submitting) &&
+        !hasCompletedSideTurn(sideId, event.turnId) ? event.turnId : null
       if (completedTurnId) recordCompletedSideTurn(sideId, completedTurnId)
       set((s) => {
         const sidePatch = patchSide(s, sideId, (side) => {
@@ -742,7 +755,10 @@ function buildSideSink(
             : markUnreadCompletion(s.unreadThreadIds, sideId)
         }
       })
-      void reconcileCompletedSideTurn(sideId, completedTurnId, ac, ctx)
+      batch.afterCommit(() => {
+        if (predictionTurnId) recordComposerPredictionTurn(sideId, predictionTurnId)
+        void reconcileCompletedSideTurn(sideId, completedTurnId, ac, ctx)
+      })
     },
     onError: (err, options) => {
       if (!isCurrentStream()) return

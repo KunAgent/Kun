@@ -4,7 +4,7 @@ import {
 } from '../../../kun/src/contracts/browser-use'
 import { ToolOperationJournal } from '../../../kun/src/reliability/operation-journal'
 import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
-import type { BrowserUseViewState } from '../../shared/browser-use'
+import type { BrowserUsePreviewPointer, BrowserUseViewState } from '../../shared/browser-use'
 import { BrowserUseManager } from './browser-use-manager'
 
 vi.mock('electron', () => ({
@@ -214,7 +214,7 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
     webContents: {
       getZoomFactor: () => 1,
       isDestroyed: () => false,
-      send: vi.fn()
+      send: vi.fn<(channel: string, payload: BrowserUseViewState | BrowserUsePreviewPointer) => void>()
     }
   }
   const proxy = {
@@ -440,6 +440,45 @@ describe('BrowserUseManager', () => {
       'Input.dispatchMouseEvent',
       expect.anything()
     )
+  })
+
+  it('relays only blocked guest input from the mounted agent preview, stopping on Escape or docking', async () => {
+    const harness = fakeHarness()
+    await openAuthorized(harness)
+    const bounds = { x: 10, y: 10, width: 400, height: 300 }
+    const pointers = () => harness.window.webContents.send.mock.calls
+      .filter(([channel]) => channel === 'browser-use:preview-pointer')
+      .map(([, payload]) => payload as BrowserUsePreviewPointer)
+    const down = () => {
+      const event = { preventDefault: vi.fn() }
+      harness.emitWebContents('before-mouse-event', event, {
+        type: 'mouseDown', button: 'left', globalX: 30, globalY: 50
+      })
+      return event.preventDefault
+    }
+    expect(down()).toHaveBeenCalledOnce()
+    expect(pointers()).toEqual([])
+    harness.manager.mount('thread-1', harness.window as never, bounds, true, true, 'turn-1', 0, 1280)
+    expect(down()).toHaveBeenCalledOnce()
+    harness.emitWebContents('before-input-event', { preventDefault: vi.fn() }, { type: 'keyDown', key: 'Escape' })
+    expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel'])
+    expect(pointers()[1]).toMatchObject({ threadId: 'thread-1', turnId: 'turn-1', x: 30, y: 50 })
+    harness.holdNextCommand('Input.dispatchMouseEvent')
+    const scroll = harness.manager.execute('thread-1', 'turn-1', { action: 'scroll', direction: 'down', amount: 240 })
+    await vi.waitFor(() => expect(harness.sendCommand).toHaveBeenCalledWith(
+      'Input.dispatchMouseEvent', expect.objectContaining({ type: 'mouseWheel' })
+    ))
+    try {
+      expect(down()).not.toHaveBeenCalled()
+      expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel'])
+    } finally {
+      harness.finishCommand()
+      await scroll
+    }
+    harness.manager.mount('thread-1', harness.window as never, bounds, true)
+    expect(down()).toHaveBeenCalledOnce()
+    expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel', 'leave'])
+    await harness.manager.clear('thread-1')
   })
 
   it('revokes refs during manual takeover and destroys temporary session state', async () => {

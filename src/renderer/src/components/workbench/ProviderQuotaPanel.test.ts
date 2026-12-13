@@ -132,7 +132,9 @@ describe('ProviderQuotaPanel', () => {
       renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { onStatusChange }))
     })
     expect(text(renderer)).toContain('正在加载额度…')
-    expect(renderer.root.findAllByProps({ className: 'kq-card provider-quota-placeholder' })).toHaveLength(2)
+    const placeholders = renderer.root.findAllByProps({ className: 'kq-summary-placeholder' })
+    expect(placeholders.map((group) => group.findAllByProps({ className: 'kq-meter' }).length)).toEqual([3, 2])
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(0)
     expect(renderer.root.findByProps({ role: 'status' })).toBeTruthy()
     expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true })
 
@@ -179,17 +181,18 @@ describe('ProviderQuotaPanel', () => {
     // Every window is visible at once, no card to expand first.
     const meters = renderer.root.findAllByProps({ role: 'progressbar' })
     expect(meters).toHaveLength(2)
-    expect(meters.map((meter) => meter.props['aria-valuenow'])).toEqual([20, 100])
+    expect(meters.map((meter) => meter.props['aria-valuenow'])).toEqual([80, 0])
     expect(renderer.root.findByProps({ 'data-quota-metric': 'secondary', className: 'kq-meter' })
       .props['data-severity']).toBe('danger')
     const html = text(renderer)
     expect(html).toContain('5-hour')
     expect(html).toContain('7-day')
     expect(html).toContain('Plus')
-    expect(html).toContain('20% used')
+    expect(html).toContain('80% left')
+    expect(renderer.root.findByProps({ className: 'kq-summary-columns' })).toBeTruthy()
     expect(html).toContain('in 2 hr.')
 
-    expect(renderer.root.findByProps({ className: 'kq-balance', 'data-quota-provider': 'deepseek-work' }))
+    expect(renderer.root.findByProps({ className: 'kq-summary-provider', 'data-quota-provider': 'deepseek-work' }))
       .toBeTruthy()
     expect(html).toContain('¥12.50')
 
@@ -208,9 +211,10 @@ describe('ProviderQuotaPanel', () => {
 
   it('turns every meter between used and left from one toggle', async () => {
     stubWindow(vi.fn(async () => result))
+    window.localStorage.setItem('kun.quota.displayMode', 'used')
     let renderer!: ReactTestRenderer
     await act(async () => {
-      renderer = createRenderer(createElement(ProviderQuotaPanel))
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { detailed: true }))
     })
 
     act(() => renderer.root.findByProps({ 'data-quota-mode': 'left' }).props.onClick())
@@ -480,6 +484,7 @@ describe('ProviderQuotaPanel', () => {
       ]
     }
     stubWindow(vi.fn(async () => antigravityResult))
+    window.localStorage.setItem('kun.quota.displayMode', 'used')
     let renderer!: ReactTestRenderer
     await act(async () => {
       renderer = createRenderer(createElement(ProviderQuotaPanel))
@@ -490,8 +495,8 @@ describe('ProviderQuotaPanel', () => {
     expect(html).toContain('Claude and GPT models')
     expect(html).toContain('Weekly limit')
     expect(html).toContain('5h limit')
-    expect(html).toContain('Resets in 6d 6h')
-    expect(html).toContain('Resets in 4h 25m')
+    expect(html).toContain('6d 6h')
+    expect(html).toContain('4h 25m')
     expect(html).toContain('10% used')
     expect(html).toContain('2% used')
     expect(html).toContain('0% used')
@@ -509,11 +514,10 @@ describe('ProviderQuotaPanel', () => {
       await i18n.changeLanguage('zh')
     })
     const zhHtml = text(renderer)
-    expect(zhHtml).toContain('Gemini 模型')
-    expect(zhHtml).toContain('Claude / GPT 模型')
-    expect(zhHtml).toContain('周限额')
-    expect(zhHtml).toContain('5 小时')
-    expect(zhHtml).toContain('6 天 6 小时后重置')
+    expect(zhHtml).toContain('Gemini · 7天')
+    expect(zhHtml).toContain('Claude/GPT · 5小时')
+    expect(zhHtml).toContain('剩余额度')
+    expect(zhHtml).toContain('6 天 6 小时')
     act(() => renderer.unmount())
   })
 
@@ -572,7 +576,7 @@ describe('ProviderQuotaPanel', () => {
     window.localStorage.setItem('kun.quota.displayMode', 'left')
     let renderer!: ReactTestRenderer
     await act(async () => {
-      renderer = createRenderer(createElement(ProviderQuotaPanel))
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { detailed: true }))
     })
 
     const overview = renderer.root.findByProps({ 'data-quota-overview': true })

@@ -65,6 +65,8 @@ export type ClawImSettingsV1 = {
   mode: ClawRunMode
   responseTimeoutMs: number
   recentThreadListLimit: number
+  /** Desktop-issued; inbound channel updates never write these permissions. */
+  desktopThreadGrants?: ClawDesktopThreadGrant[]
 }
 
 export type ClawTaskV1 = ScheduledTaskV1
@@ -127,6 +129,17 @@ export type ClawImRemoteSessionV1 = {
   updatedAt: string
 }
 
+export type ClawDesktopThreadGrant = {
+  id: string
+  channelId: string
+  provider: ClawImProvider
+  conversationId: string
+  chatId: string
+  remoteThreadId: string
+  senderId: string
+  threadId: string
+}
+
 export type ClawImConversationV1 = {
   id: string
   chatId: string
@@ -136,6 +149,8 @@ export type ClawImConversationV1 = {
   senderName: string
   /** Kun thread id this conversation maps to. */
   localThreadId: string
+  /** Present while switched away from the IM binding. Empty means no home thread. */
+  homeThreadId?: string
   workspaceRoot: string
   /** Model provider used by this IM conversation. Empty inherits channel/IM/global provider. */
   providerId?: string

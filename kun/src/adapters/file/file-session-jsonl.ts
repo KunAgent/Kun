@@ -5,6 +5,7 @@ import { RuntimeEvent as RuntimeEventSchema, type RuntimeEvent } from '../../con
 import { type TurnItem } from '../../contracts/items.js'
 import { yieldToEventLoop } from '../hybrid/hybrid-thread-support.js'
 import { renameFileWithRetry } from './atomic-write.js'
+import { keepsUsageEventDetail } from './file-session-usage-debt.js'
 import { scanJsonlLines, type JsonlLine } from './jsonl-line-scanner.js'
 import { writeJsonlLines, type CreateJsonlWriteStream } from './jsonl-write-stream.js'
 
@@ -89,6 +90,12 @@ function retainedUsageIndexes(
   const latestUsageIndexByBucket = new Map<string, number>()
   for (const index of usageIndexes) {
     const event = usageByIndex.get(index)!
+    // These rows carry per-call details or the only durable provider checkpoint.
+    // Coalescing them by model/day would lose identity and misattribute deltas.
+    if (event.kind === 'usage' && keepsUsageEventDetail(event)) {
+      keep.add(index)
+      continue
+    }
     if (!shouldRetainUsageEvent(event, index, {
       cutoffMs,
       latestUsageIndex,

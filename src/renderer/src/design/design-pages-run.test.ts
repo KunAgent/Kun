@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore } from '../store/chat-store'
 import { useDesignWorkspaceStore } from './design-workspace-store'
+import { selectPatterns } from './patterns'
 import { interruptDesignPagesRun, isDesignPagesRunActive, runDesignPages } from './design-pages-run'
 import { beginDesignPagesRun, finishDesignPagesRun } from './design-pages-run/orchestration-support'
 import type { ChatBlock } from '../agent/types'
@@ -143,6 +144,47 @@ describe('runDesignPages parallel fanout', () => {
     expect(writeWorkspaceFile.mock.calls.some((call) => (
       call[0] as { path?: string } | undefined
     )?.path === '.kun-design/HANDOFF.md')).toBe(false)
+  })
+
+  it('allocates locked states before fanout and binds the same hash to each v1', async () => {
+    const snapshot = selectPatterns('模型来源选择器和额度')!
+    const sendMessage = vi.fn(async (prompt: string, _mode?: string, _overrides?: SendMessageOverrides) => {
+      if (prompt.includes('PLAN a multi-page')) {
+        pushRuntimeTurn(prompt, [{
+          kind: 'assistant', id: 'plan', createdAt,
+          text: '```pages\n[{"title":"Normal","states":["fresh"]},{"title":"Failure","states":["stale"]}]\n```'
+        }])
+      } else {
+        pushRuntimeTurn(prompt, pageLabels(prompt).map((id) => ({
+          kind: 'tool' as const, id, summary: 'delegate_task', status: 'success' as const,
+          detail: JSON.stringify({ label: `page:${id}`, childId: id, status: 'completed', summary: 'Done' }),
+          meta: { toolName: 'delegate_task' }
+        })))
+      }
+      return true
+    })
+    await runDesignPages({
+      brief: 'Add two screens', workspaceRoot: '/workspace', foundation: false, sendMessage,
+      designProfile: {
+        version: 1, outputMedium: 'html', target: 'web', preset: 'none', context: { tone: [] },
+        documentTarget: { documentId: 'doc', boardArtifactId: board.id }, patternSnapshot: snapshot
+      }
+    })
+    expect(sendMessage).toHaveBeenCalledTimes(2)
+    for (const [prompt, , overrides] of sendMessage.mock.calls) {
+      expect(overrides?.designProfile?.patternSnapshot).toEqual(snapshot)
+      expect(prompt).toContain(snapshot.hash)
+    }
+    const children = [...sendMessage.mock.calls[1][0].matchAll(/```json\n([^]*?)\n```/g)]
+      .map((match) => JSON.parse(match[1]).prompt as string)
+    expect(children).toHaveLength(2)
+    const groups = children.map((text) => text.match(/assigned states here: ([^.]+)/)?.[1].split(', '))
+    expect(groups[0]).toContain('fresh')
+    expect(groups[1]).toContain('stale')
+    expect(groups.flat().sort()).toEqual([...snapshot.cards[0].states].sort())
+    for (const child of children) expect(child).toContain('逐行重试')
+    const pages = useDesignWorkspaceStore.getState().artifacts.filter((item) => item.kind === 'html')
+    expect(pages.map((page) => page.versions[0].patternHash)).toEqual([snapshot.hash, snapshot.hash])
   })
 
   it('pre-creates all pages and sends one fanout turn for page generation', async () => {

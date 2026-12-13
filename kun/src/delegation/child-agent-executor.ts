@@ -335,6 +335,7 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
       ...(options.artifactStore ? { artifactStore: options.artifactStore } : {}),
       ...(options.contextCompaction ? { contextCompaction: options.contextCompaction } : {}),
       ...(options.tokenEconomy ? { tokenEconomy: options.tokenEconomy } : {}),
+      readOnlyChild: input.toolPolicy === 'readOnly' && !input.fastContext,
       turnLimits: resolveChildEpisodeLimits(
         options.runtime?.turnLimits,
         shouldUseFastContextEpisodeBudget({ fastContext: input.fastContext })

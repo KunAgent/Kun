@@ -150,6 +150,7 @@ export function mergeKunRuntimeSettings(
     ...currentTextToSpeech,
     ...(patch?.textToSpeech ?? {})
   })
+  const prediction = { ...current.composerPrediction, ...patch?.composerPrediction }
   const currentPromptOptimization = normalizeKunPromptOptimizationSettings(current.promptOptimization)
   const nextPromptOptimization = normalizeKunPromptOptimizationSettings({
     ...currentPromptOptimization,
@@ -353,6 +354,11 @@ export function mergeKunRuntimeSettings(
     speechToText: nextSpeechToText,
     speak: nextSpeak,
     textToSpeech: nextTextToSpeech,
+    composerPrediction: {
+      enabled: prediction.enabled === true,
+      providerId: typeof prediction.providerId === 'string' ? prediction.providerId.trim() : '',
+      model: typeof prediction.model === 'string' ? prediction.model.trim() : ''
+    },
     promptOptimization: nextPromptOptimization,
     musicGeneration: nextMusicGeneration,
     videoGeneration: nextVideoGeneration,

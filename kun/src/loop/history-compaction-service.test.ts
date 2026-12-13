@@ -4,6 +4,7 @@ import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { MultiProviderModelClient } from '../adapters/model/multi-provider-model-client.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { makeUserItem } from '../domain/item.js'
+import { makeInternalTurnRuntimeContextSource } from '../domain/internal-turn-runtime-context.js'
 import { SequentialIdGenerator } from '../ports/id-generator.js'
 import type { ModelClient, ModelRequest } from '../ports/model-client.js'
 import { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
@@ -11,6 +12,7 @@ import { UsageService } from '../services/usage-service.js'
 import { ContextCompactor } from './context-compactor.js'
 import { resolveCoherentProviderAccount } from './compaction-summary.js'
 import { HistoryCompactionService } from './history-compaction-service.js'
+import { resolveModelContextUpdate } from './model-context-history.js'
 import type { LoopTelemetry } from './loop-telemetry.js'
 import type { ResolvedHook } from '../hooks/hook-engine.js'
 import type { ContextCompactionConfig } from './model-context-profile.js'
@@ -73,6 +75,47 @@ function modelCompactionService(
 }
 
 describe('HistoryCompactionService', () => {
+  it('sends the committed context baseline and live delta on the first request after compaction', async () => {
+    const sessionStore = new InMemorySessionStore()
+    const createdAt = '2026-01-01T00:00:00.000Z'
+    const context = { threadId, createdAt, stepIndex: 0, modeInstruction: 'Plan mode' }
+    const tools = { kind: 'tool-guidance', authority: 'runtime', content: 'Current tools' } as const
+    const old = resolveModelContextUpdate({
+      ...context, turnId: 'old', history: [], contextBlocks: [
+        { ...tools, content: 'Obsolete tools' }, { ...tools, kind: 'skill', content: 'Retired skill' }
+      ]
+    })!.item
+    const prior = resolveModelContextUpdate({
+      ...context, turnId: 'prior', history: [old], contextBlocks: [tools]
+    })!.item
+    const live = resolveModelContextUpdate({
+      ...context, turnId, history: [old, prior], contextBlocks: [tools,
+        { kind: 'runtime-context', authority: 'runtime', content: 'New time' }]
+    })!.item
+    const source = makeInternalTurnRuntimeContextSource({
+      threadId, turnId, createdAt, context: { kind: 'host-control', content: 'Private source' }
+    })
+    const user = makeUserItem({ id: 'active', threadId, turnId, text: 'Refine the plan' })
+    const items = [old, prior, makeUserItem({ id: 'earlier', threadId, turnId: 'prior', text: 'Earlier' }),
+      source, user, live]
+    for (const item of items) await sessionStore.appendItem(threadId, item)
+    const service = modelCompactionService(sessionStore, silentModel(), { summaryMode: 'heuristic' })
+    const outcome = await service.compactIfNeeded({
+      items, threadId, turnId, model: 'test-model', signal: new AbortController().signal,
+      force: { reason: 'test', keepRecent: 1 }
+    })
+
+    expect(outcome.compacted).toBe(true)
+    const saved = await sessionStore.loadItems(threadId)
+    const baseline = saved.find((item) => item.kind === 'model_context' && item.baseline)
+    expect(baseline).toMatchObject({ text: expect.stringContaining('Plan mode') })
+    expect(baseline).toMatchObject({ text: expect.stringContaining('Current tools') })
+    expect(saved).toContainEqual(source)
+    expect(outcome.history.filter((item) => item.kind === 'model_context')).toEqual([baseline, live])
+    expect(outcome.history).toContainEqual(user)
+    expect(JSON.stringify(outcome.history)).not.toMatch(/Obsolete tools|Retired skill|Private source/)
+  })
+
   it('budget-driven force compaction survives request-capacity inputs and commits heuristic history', async () => {
     const sessionStore = new InMemorySessionStore()
     for (let index = 0; index < 5; index += 1) {

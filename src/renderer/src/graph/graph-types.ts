@@ -1,3 +1,5 @@
+import type { ModelReasoningEffort } from '@shared/app-settings-types-provider'
+
 export type GraphOrchestrationStrategy = 'direct' | 'graph'
 
 export type GraphRunStatus =
@@ -125,7 +127,7 @@ export type GraphPlanNode = {
         systemPrompt: string
         model?: string
         providerId?: string
-        reasoningEffort?: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+        reasoningEffort?: ModelReasoningEffort
         toolPolicy?: 'readOnly' | 'inherit'
         allowedTools?: string[]
         blockedTools?: string[]
@@ -217,7 +219,7 @@ export type GraphAttempt = {
     allowedModelProviderIds: string[]
     allowedModels: string[]
     allowedProviderIds: string[]
-    reasoningEffort: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    reasoningEffort: ModelReasoningEffort
     toolPolicy: 'readOnly' | 'inherit'
     allowedTools: string[]
     blockedTools: string[]
@@ -496,7 +498,7 @@ export type GraphPatchOperation =
             systemPrompt: string
             model?: string
             providerId?: string
-            reasoningEffort?: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+            reasoningEffort?: ModelReasoningEffort
             toolPolicy?: 'readOnly' | 'inherit'
             allowedTools?: string[]
             blockedTools?: string[]
@@ -556,7 +558,7 @@ export type GraphAgentProfile = {
   systemPrompt: string
   model: string
   providerId: string
-  reasoningEffort: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  reasoningEffort: ModelReasoningEffort
   provenanceEpisodeIds: string[]
   aliasProfileIds?: string[]
   createdAt: string

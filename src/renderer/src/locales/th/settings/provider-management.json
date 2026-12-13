@@ -110,6 +110,7 @@
   "modelProviderRefKind_fastContext": "Fast Ctx",
   "modelProviderRefKind_graph": "Graph",
   "modelProviderRefKind_promptOptimization": "พรอมป์",
+  "modelProviderRefKind_composerPrediction": "คำแนะนำ",
   "modelProviderRefKind_autoPlanBuild": "Plan",
   "modelProviderRefKind_contextCompaction": "บีบอัด",
   "modelProviderRefKind_approvalReview": "ตรวจสอบ",

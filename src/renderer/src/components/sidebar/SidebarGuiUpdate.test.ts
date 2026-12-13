@@ -248,7 +248,7 @@ describe('sidebar GUI update entry', () => {
 
   it('keeps neutral update surfaces and a usable narrow focus footer', () => {
     const updateCss = readFileSync(new URL('./sidebar-gui-update.css', import.meta.url), 'utf8')
-    const focusCss = readFileSync(new URL('./sidebar-focus-switch.css', import.meta.url), 'utf8')
+    const dockCss = readFileSync(new URL('../account/kun-account-dock.css', import.meta.url), 'utf8')
     expect(updateCss).toContain('--ds-update-bg: var(--ds-surface-subtle)')
     expect(updateCss).toContain('--ds-update-fg: var(--ds-text-muted)')
     expect(updateCss).toContain('background: var(--ds-update-primary-bg)')
@@ -257,9 +257,9 @@ describe('sidebar GUI update entry', () => {
     expect(updateCss).toContain('overflow-y: auto')
     expect(updateCss).toMatch(/\.ds-sidebar-update-button\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere/s)
     expect(updateCss).toMatch(/\.ds-sidebar-update-chip\[data-compact='true'\]\s*\{[^}]*width:\s*32px/s)
-    expect(focusCss).toContain('@container kun-account-focus (max-width: 264px)')
-    expect(focusCss).toMatch(/\.kun-account-focus-tools\s*\{[^}]*flex:\s*0 0 100%/s)
-    expect(focusCss).toMatch(/\.kun-account-focus-tools \.ds-sidebar-icon-button\s*\{[^}]*width:\s*32px;[^}]*height:\s*32px/s)
+    expect(dockCss).toContain('.kun-account-updates:has(> .ds-sidebar-update-chip)')
+    expect(dockCss).toMatch(/@container account-dock [^{]+\{[^@]*\.kun-account-dock-tools\s*\{[^}]*grid-area: 3 \/ 1 \/ 4 \/ -1/)
+    expect(dockCss).toContain('grid-auto-columns: minmax(0, 1fr)')
   })
 
   it('opens the release notes from the card', async () => {

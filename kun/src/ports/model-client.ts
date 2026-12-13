@@ -83,8 +83,11 @@ export type ModelStreamChunk = (
  */
 /** Host-only hook. A JSON request from a gateway or an external harness cannot opt in. */
 export const kunAgentTransfer = Symbol('kunAgentTransfer')
+/** Resolve the user's Ultra preference again when a pool selects a concrete model. Never serialized. */
+export const kunUltraMode = Symbol('kunUltraMode')
 
 export type ModelRequest = {
+  [kunUltraMode]?: { allowParallelTools: boolean }
   [kunAgentTransfer]?: (transport: 'HTTP' | 'WebSocket') => void
   /** Host-owned Google data fence; never accepted from public request JSON. */
   googleWorkspaceData?: { assertCurrent: () => void; assertEndpoint?: (url: string, protocol: string) => void; assertCredentials?: (apiKey: string, headers: Record<string, string>) => void }
@@ -115,6 +118,8 @@ export type ModelRequest = {
    * reusing the single Kun process (kun#workflow-multi-provider).
    */
   providerId?: string
+  /** App-owned text utility with an explicit provider and no transcript diagnostics. */
+  privateModelUtility?: true
   /**
    * Declared routing identity when a routing layer (route pool, account
    * group) deliberately switches targets within one turn. `providerId` still
@@ -226,6 +231,8 @@ export type ModelRequest = {
    * `high` and `max` enable it with a concrete reasoning effort.
    */
   reasoningEffort?: string
+  /** Stable across compactions; used only for Codex Persistent budget reminders. */
+  persistentTurnStartedAt?: string
   /** Optional provider request class, captured from the initiating turn. */
   serviceTier?: TurnServiceTier
   /** Short runtime-owned namespace for provider-native prompt caches. */

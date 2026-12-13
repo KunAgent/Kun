@@ -15,6 +15,9 @@
   "usagePanelModeLabel": "सीमा कैसे दिखाएँ",
   "usagePanelModeUsed": "उपयोग किया",
   "usagePanelModeLeft": "बचा",
+  "trayQuotaProviderWindow": "प्रदाता / अवधि",
+  "trayQuotaResetCount": "रीसेट / संख्या",
+  "trayQuotaRemaining": "शेष कोटा",
   "usagePanelShowUsedHint": "हर अवधि में कितना उपयोग हुआ, दिखाएँ",
   "usagePanelShowLeftHint": "हर अवधि में कितना बचा है, दिखाएँ",
   "usagePanelUsedPercent": "{{percent}} उपयोग",
@@ -114,5 +117,16 @@
   "usagePanelByModel": "मॉडल के अनुसार",
   "usagePanelByAgent": "Agent के अनुसार",
   "usagePanelAgentUsage": "Agent उपयोग",
-  "usagePanelAgentsEmpty": "इस अवधि में कोई Agent उपयोग नहीं है।"
+  "usagePanelAgentsEmpty": "इस अवधि में कोई Agent उपयोग नहीं है।",
+  "usagePanelAllTokens": "कुल टोकन",
+  "usagePanelShare": "हिस्सा",
+  "usagePanelShareOfTotal": "कुल का {{percent}}",
+  "usagePanelDetails": "उपयोग का विवरण",
+  "usagePanelModelCount": "{{count}} मॉडल",
+  "usagePanelViewAccount": "खाते का कोटा देखें",
+  "usagePanelShortCost": "लागत",
+  "usagePanelIncludesSide": "उप-एजेंट सहित",
+  "usagePanelNoEstimate": "API लागत का अनुमान उपलब्ध नहीं",
+  "usagePanelReportedLabel": "रिपोर्ट की गई लागत",
+  "usagePanelEstimatedLabel": "अनुमानित API लागत"
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { InfoSection } from './ConversationInfoParts'
+import { AgentMemoryImpact } from './AgentMemoryImpact'
 import { RoomHttpError, roomPath, roomRequestId, roomsRequest } from './rooms-client'
 
 interface MemoryEntry {
@@ -22,12 +23,13 @@ export function AgentLongTermMemory({ roomId, agentId }: { roomId: string; agent
     {t(open ? 'conversationMemoryClose' : 'conversationMemoryManage')}
   </button>}>
     <div id={id} hidden={!open}>
-      {open && <MemoryList path={`${roomPath(roomId)}/agents/${encodeURIComponent(agentId)}/memories`} />}
+      {open && <MemoryList roomId={roomId} agentId={agentId} />}
     </div>
   </InfoSection>
 }
 
-function MemoryList({ path }: { path: string }) {
+function MemoryList({ roomId, agentId }: { roomId: string; agentId: string }) {
+  const path = `${roomPath(roomId)}/agents/${encodeURIComponent(agentId)}/memories`
   const { t } = useTranslation('common')
   const [page, setPage] = useState<Page>({ entries: [] })
   const [request, setRequest] = useState<{ cursor?: string }>({})
@@ -77,21 +79,23 @@ function MemoryList({ path }: { path: string }) {
     setFeedback(null)
     actionTrigger.current?.focus()
   }
+  function finish(key: string) {
+    setAction(null)
+    setPage({ entries: [] })
+    setFeedback({ key })
+    list.current?.focus()
+    load()
+  }
   async function save(current: Action) {
     const content = current.draft.trim()
-    if (pending || (current.kind === 'edit' && (!content || content.length > 4000))) return
+    if (pending || current.kind !== 'edit' || !content || content.length > 4000) return
     setPending(true)
     setFeedback(null)
     try {
       await roomsRequest(`${path}/${encodeURIComponent(current.entry.id)}`, 'PATCH', {
-        clientRequestId: roomRequestId(), expectedFingerprint: current.entry.fingerprint,
-        ...(current.kind === 'edit' ? { content } : { forget: true })
+        clientRequestId: roomRequestId(), expectedFingerprint: current.entry.fingerprint, content
       })
-      setAction(null)
-      setPage({ entries: [] })
-      setFeedback({ key: current.kind === 'edit' ? 'conversationMemorySaved' : 'conversationMemoryDeleted' })
-      list.current?.focus()
-      load()
+      finish('conversationMemorySaved')
     } catch (error) {
       const status = error instanceof RoomHttpError ? error.status : 0
       setConflict(status === 409 || status === 404)
@@ -126,20 +130,23 @@ function MemoryList({ path }: { path: string }) {
         {action?.entry.id === entry.id && <form className="conversation-memory-form"
           onSubmit={(event) => { event.preventDefault(); void save(action) }}
           onKeyDown={(event) => { if (event.key === 'Escape' && !pending) { event.stopPropagation(); cancel() } }}>
-          {action.kind === 'edit' ? <label>{t('conversationMemoryContent')}
+          {action.kind === 'delete' ? <AgentMemoryImpact agentId={agentId} conversationId={roomId} memoryId={entry.id}
+            action="forget" onCancel={cancel} cancelRef={cancelButton} onBusy={setPending}
+            onUpdated={(cleanup) => finish(cleanup ? 'memoryImpactCleanupPending' : 'conversationMemoryDeleted')} /> : <>
+          <label>{t('conversationMemoryContent')}
             <textarea ref={editor} rows={4} required maxLength={4000} value={action.draft} readOnly={pending}
               onChange={(event) => setAction({ ...action, draft: event.target.value })} />
-          </label> : <p>{t('conversationMemoryConfirmDelete')}</p>}
+          </label>
           <div className="conversation-memory-actions">
             <button ref={cancelButton} type="button" className="conversation-info-link" disabled={pending} onClick={cancel}>{t('conversationMemoryCancel')}</button>
             {conflict ? <button type="button" className="conversation-info-link" onClick={() => {
               cancel(); setPage({ entries: [] }); list.current?.focus(); load()
             }}>{t('conversationMemoryRefresh')}</button> : <button type="submit" className="conversation-info-link"
-              data-danger={action.kind === 'delete' || undefined}
-              disabled={pending || (action.kind === 'edit' && (!action.draft.trim() || action.draft.trim() === entry.content))}>
-              {t(pending ? 'conversationMemoryWorking' : action.kind === 'edit' ? 'conversationMemorySave' : 'conversationMemoryConfirm')}
+              disabled={pending || !action.draft.trim() || action.draft.trim() === entry.content}>
+              {t(pending ? 'conversationMemoryWorking' : 'conversationMemorySave')}
             </button>}
           </div>
+          </>}
         </form>}
       </div>
     </details>)}

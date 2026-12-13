@@ -1,3 +1,4 @@
+import { memoryLifecycleState } from '../memory/memory-ranking.js'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { AgentIdentity } from '../contracts/agent-identities.js'
@@ -254,18 +255,21 @@ export function parseMemoryMarkdown(raw: string): ParsedMemoryMarkdown {
 
 async function listActiveMemories(rooms: RoomRuntime, agentId: string): Promise<{ memories: MemoryRecord[]; truncated: boolean }> {
   if (!(await rooms.agentMemory.available())) return { memories: [], truncated: false }
+  // Portable Markdown cannot preserve a Code grant or its project boundary.
+  const now = Date.now()
+  const portable = (m: MemoryRecord) => m.agentContext?.agentId === agentId &&
+    !m.agentContext.codeProject && memoryLifecycleState(m, now) === 'active'
   const out: MemoryRecord[] = []
   let cursor: string | undefined
   for (let page = 0; page < 10; page += 1) {
     const listed = await rooms.agentMemory.list(agentId, { limit: 100, ...(cursor ? { cursor } : {}), includeDeleted: false })
     for (let i = 0; i < listed.memories.length; i += 1) {
       const m = listed.memories[i]!.memory
-      if (m.deletedAt || m.supersededAt || m.disabledAt) continue
-      if (m.agentContext?.agentId !== agentId) continue
+      if (!portable(m)) continue
       out.push(m)
       if (out.length >= MAX_EXPORT_MEMORIES) {
         const moreInPage = listed.memories.slice(i + 1).some(({ memory: rest }) =>
-          !rest.deletedAt && !rest.supersededAt && !rest.disabledAt && rest.agentContext?.agentId === agentId)
+          portable(rest))
         return { memories: out, truncated: moreInPage || Boolean(listed.nextCursor) }
       }
     }

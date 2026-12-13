@@ -1,4 +1,5 @@
 @import './tray-provider-quota/shell.css';
 @import './usage-panel/quota.css';
 @import './usage-panel/quota-lists.css';
+@import './usage-panel/quota-summary.css';
 @import './tray-provider-quota/details-and-accessibility.css';

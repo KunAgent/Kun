@@ -42,6 +42,7 @@ import {
   memoryInjectionMetadata
 } from './model-step-preparation-memory.js'
 import { modelCapabilitiesForModel } from './model-context-profile.js'
+import { highestSupportedModelEffort, kunUltraInstruction } from './kun-ultra.js'
 import {
   resolvePlanModeToolSpecs,
   turnHasUnverifiedSourceChanges,
@@ -79,7 +80,8 @@ import {
   prefixVolatilityStageDetails,
   requiredWorkflowToolGate,
   tokenEconomyContextBlocks,
-  toolCatalogPolicyScope
+  toolCatalogPolicyScope,
+  workerReportBudget
 } from './model-step-preparation-helpers.js'
 import { failRequiredToolConstraint } from './model-step-failure.js'
 import { recordRetrieved } from '../memory/memory-retrieval-feedback.js'
@@ -230,10 +232,12 @@ export abstract class ModelStepPreparationService {
     })
     const routeProviderId = turn.actingModelRoute?.providerId ?? inheritedProviderAccount.providerId
     const routeAccountId = turn.actingModelRoute?.accountId ?? inheritedProviderAccount.accountId
-    const modelRoute = turn.actingModelRoute
+    const kunUltra = turn.reasoningEffort === 'kun-ultra'
+    const requestedEffort = kunUltra ? undefined : turn.reasoningEffort
+    const selectedRoute = turn.actingModelRoute
       ? {
           model: turn.actingModelRoute.model,
-          ...(turn.reasoningEffort ? { reasoningEffort: turn.reasoningEffort } : {})
+          ...(requestedEffort ? { reasoningEffort: requestedEffort } : {})
         }
       : await this.deps.modelRouting.resolve({
           threadId,
@@ -243,11 +247,11 @@ export abstract class ModelStepPreparationService {
           signal,
           ...(routeProviderId ? { providerId: routeProviderId } : {}),
           ...(routeAccountId ? { accountId: routeAccountId } : {}),
-          reasoningEffort: turn?.reasoningEffort,
+          reasoningEffort: requestedEffort,
           candidates: [turn?.model, thread?.model, this.deps.model.model]
         })
     const actingModelRoute = turn.actingModelRoute ?? {
-      model: modelRoute.model,
+      model: selectedRoute.model,
       ...(routeProviderId ? { providerId: routeProviderId } : {}),
       ...(routeAccountId ? { accountId: routeAccountId } : {})
     }
@@ -255,7 +259,7 @@ export abstract class ModelStepPreparationService {
     const routeSelectionDeferred =
       !turn.actingModelRoute &&
       this.deps.model.selectsRouteTargetDuringStream?.({
-        model: modelRoute.model,
+        model: selectedRoute.model,
         ...(routeProviderId ? { providerId: routeProviderId } : {})
       }) === true
     if (!turn.actingModelRoute && !routeSelectionDeferred) {
@@ -263,11 +267,7 @@ export abstract class ModelStepPreparationService {
     }
     const providerId = actingModelRoute.providerId
     const accountId = actingModelRoute.accountId
-    await this.deps.recordPipelineStage(threadId, turnId, 'input_routed', {
-      model: modelRoute.model,
-      ...(modelRoute.reasoningEffort ? { reasoningEffort: modelRoute.reasoningEffort } : {})
-    })
-    const model = modelRoute.model
+    const model = selectedRoute.model
     // `default` is the explicit turn pin for the runtime's implicit provider.
     // Capability resolvers historically receive that provider as `undefined`;
     // keep that contract while still sending the explicit alias to the model
@@ -277,6 +277,12 @@ export abstract class ModelStepPreparationService {
       : providerId
     const modelCapabilities =
       this.deps.modelCapabilities?.(model, capabilityProviderId) ?? modelCapabilitiesForModel(model)
+    const modelRoute = kunUltra ? { model, reasoningEffort: highestSupportedModelEffort(modelCapabilities) } : selectedRoute
+    await this.deps.recordPipelineStage(threadId, turnId, 'input_routed', {
+      model,
+      ...(kunUltra ? { agentMode: 'kun-ultra' } : {}),
+      ...(modelRoute.reasoningEffort ? { reasoningEffort: modelRoute.reasoningEffort } : {})
+    })
     const requestedTier = turn?.serviceTier === 'priority' || turn?.serviceTier === 'ultrafast'
       ? turn.serviceTier : undefined
     const serviceTier = requestedTier && modelCapabilities.serviceTiers?.includes(requestedTier)
@@ -433,9 +439,9 @@ export abstract class ModelStepPreparationService {
       toolSpecs.some((tool) => tool.name === GRAPH_DEFINE_PLAN_TOOL_NAME)
         ? GRAPH_DEFINE_PLAN_TOOL_NAME
         : undefined
-    const suggestVerification =
+    const unverifiedSourceChanges =
       !planTurnActive &&
-      toolSpecs.some((tool) => tool.name === VERIFY_CHANGES_TOOL_NAME) &&
+      (kunUltra || toolSpecs.some((tool) => tool.name === VERIFY_CHANGES_TOOL_NAME)) &&
       turnHasUnverifiedSourceChanges(historyItems, turnId)
     const effectiveToolSpecs = resolvePlanModeToolSpecs(toolSpecs, {
       planTurnActive,
@@ -463,9 +469,14 @@ export abstract class ModelStepPreparationService {
     const imPublicationRecoveryStep = this.deps.roundOutcome.imPublicationRecoverySteps(turnId)
     const planningToolSpecs = graphPlanningStepTools(effectiveToolSpecs,
       turn.orchestration === 'graph' && !graphCreateSatisfied)
-    // Bounded internal agents reserve a final model step for synthesis so
-    // they cannot spend their whole model-request budget on tools.
-    const boundedFinalSynthesis = (toolContext.fastContext === true && stepIndex >= 3) ||
+    // Only managed read-only workers may trade their last discovery step
+    // for a report. A takeover or a mandatory workflow keeps its own rules.
+    const reportBudget = this.deps.readOnlyChild && thread.executionUnit?.control === 'manager' &&
+      !hardRequiredToolName && !forceFinalAnswerRecovery && turn.orchestration !== 'graph'
+      ? workerReportBudget(this.deps.turnLimits, stepIndex, turn.startedAt, this.deps.nowIso())
+      : undefined
+    const boundedFinalSynthesis = reportBudget?.final === true ||
+      (toolContext.fastContext === true && stepIndex >= 3) ||
       stepIndex >= (this.deps.finalAnswerOnlyStep ?? Number.POSITIVE_INFINITY)
     const { delivery, communicationRequired, finalResponseRequired, gate: deliveryGate,
       requiredToolName: effectiveHardRequiredToolName, requestToolSpecs } = await preparePrivateDelivery({
@@ -515,6 +526,7 @@ export abstract class ModelStepPreparationService {
         buildClientSurfaceInstruction(prepared.clientSurface)
       ),
       ...tokenEconomyContextBlocks(this.deps.tokenEconomy),
+      ...(reportBudget ? [kunContextBlock('worker-report-budget', 'runtime', reportBudget.instruction)] : []),
       ...(runtimeContextInstruction
         ? [kunContextBlock('runtime-context', 'runtime', runtimeContextInstruction)]
         : []),
@@ -622,7 +634,10 @@ export abstract class ModelStepPreparationService {
       ...(requestToolSpecs.some((tool) => tool.name === 'bash')
         ? [kunContextBlock('shell-runtime', 'runtime', shellRuntimeInstruction())]
         : []),
-      ...(!forceFinalAnswerRecovery && suggestVerification
+      ...(kunUltra ? [kunContextBlock('kun-ultra', 'runtime', kunUltraInstruction({
+        turnId, history: historyItems, tools: modelCapabilities.supportsToolCalling ? requestToolSpecs : [], unverifiedSourceChanges
+      }))] : []),
+      ...(!kunUltra && !forceFinalAnswerRecovery && unverifiedSourceChanges
         ? [kunContextBlock('verification', 'runtime', verificationSuggestionInstruction())]
         : []),
       ...(toolCatalogDriftMessage

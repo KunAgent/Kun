@@ -13,8 +13,8 @@ function translate(key: string, values: Record<string, unknown> = {}): string {
   const text = {
     sessionUsageFooterLabel: 'Session usage',
     sessionUsageFooterTokens: `${values.tokens} tokens`,
-    sessionUsageFooterActualCost: `API ${values.value}`,
-    sessionUsageFooterEstimate: `Plan value ≈${values.value}`,
+    usagePanelReportedCost: `Reported: ${values.value}`,
+    usagePanelApiEstimate: `API equivalent ≈${values.value}`,
     sessionUsageActualCostTitle: 'Metered from published prices or the provider cost field.',
     sessionUsageEstimateTitle: 'Public API-price equivalent of subscription usage.',
     sessionUsagePriceUnavailable: 'Price unavailable',
@@ -82,11 +82,12 @@ function renderFooter(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('FloatingComposerFooterView', () => {
-  it('renders separately collapsible session metrics without a visible cost metric', () => {
+  it('renders session metrics without presenting legacy costs as reported charges', () => {
     const html = renderFooter()
 
     expect(html).not.toContain('Session usage')
-    expect(html).toContain('title="11.9M tokens · $1.25 · 278 turns"')
+    expect(html).toContain('title="11.9M tokens · - · 278 turns"')
+    expect(html).toContain('Price unavailable')
     expect(html).toContain('ds-composer-usage-tokens')
     expect(html).toContain('ds-composer-usage-cache')
     expect(html).toContain('ds-composer-usage-turns')
@@ -122,8 +123,8 @@ describe('FloatingComposerFooterView', () => {
   it('shows a gpt-5.6-luna subscription plan value after throughput', () => {
     const html = renderFooter({
       i18n: { language: 'zh' },
-      t: (key: string, values: Record<string, unknown> = {}) => key === 'sessionUsageFooterEstimate'
-        ? `订阅折合 ≈${values.value}`
+      t: (key: string, values: Record<string, unknown> = {}) => key === 'usagePanelApiEstimate'
+        ? `API 等价估算 ≈${values.value}`
         : translate(key, values),
       threadUsage: usageSummary({
         totalTokens: 26_000,
@@ -134,7 +135,7 @@ describe('FloatingComposerFooterView', () => {
       })
     })
 
-    expect(html).toContain('订阅折合 ≈￥0.2160')
+    expect(html).toContain('API 等价估算 ≈￥0.2160')
     expect(html).toContain('ds-composer-usage-money')
     expect(html.indexOf('ds-composer-usage-tps')).toBeLessThan(html.indexOf('ds-composer-usage-money'))
   })
@@ -164,7 +165,7 @@ describe('FloatingComposerFooterView', () => {
         valueEstimateCoverage: 'complete'
       })
     })
-    expect(zero).toContain('Plan value ≈$0.0000')
+    expect(zero).toContain('API equivalent ≈$0.0000')
     expect(zero).not.toContain('Price unavailable')
 
     const partial = renderFooter({
@@ -184,16 +185,16 @@ describe('FloatingComposerFooterView', () => {
   it('keeps metered cost primary and plan value secondary in one money metric', () => {
     const html = renderFooter({
       threadUsage: usageSummary({
-        costUsd: 1.25,
+        reportedCostUsd: 1.25,
         valueEstimateUsd: 3.5,
         valueEstimateCny: 25.2,
         valueEstimateCoverage: 'partial'
       })
     })
 
-    expect(html).toContain('API $1.25')
+    expect(html).toContain('Reported: $1.25')
     expect(html).toContain('ds-composer-usage-money-estimate')
-    expect(html).toContain('Plan value ≈$3.50')
+    expect(html).toContain('API equivalent ≈$3.50')
     expect(html.match(/ds-composer-usage-money(?!-estimate)/g)).toHaveLength(1)
     expect(html).toContain('Partial estimate')
     expect(html).not.toContain(' · Partial estimate</span>')

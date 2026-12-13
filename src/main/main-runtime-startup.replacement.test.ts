@@ -1,4 +1,5 @@
 import { recoverStartupManager } from './runtime/kun-startup-manager-recovery'
+import { ManagedRuntimeOperationCoordinator } from './runtime/managed-runtime-operation-coordinator'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { ServiceManagerUnavailableError } from '../../kun/src/manager/manager-resolution-error.js'
 import { AppSessionConflictError } from '../../kun/src/manager/app-session-reservation.js'
@@ -69,6 +70,10 @@ const harness = vi.hoisted(() => {
   const mainState = {
     activeServiceManager: activeServiceManager as typeof activeServiceManager | null,
     assertCanonicalRuntimeMigrationReady: vi.fn(),
+    startupState: { isReady: () => true },
+    managerRecoveryPending: false,
+    pauseDesktopServicesForManagerRecovery: vi.fn(async () => undefined),
+    resumeDesktopServicesForManagerRecovery: vi.fn(async () => undefined),
     settledRuntimeSettings: null as AppSettingsV1 | null,
     store: { updateIf, load: async () => latest ?? settings() }
   }
@@ -144,7 +149,7 @@ vi.mock('./runtime/kun-startup-manager-recovery', () => ({
 vi.mock('./runtime/desktop-process-stack', () => ({
   desktopProcessStack: {
     assertCanStart: vi.fn(),
-    isStopping: () => false,
+    isStopping: vi.fn(() => false),
     recoverManager: vi.fn(async () => undefined),
     stopManager: vi.fn(async () => undefined)
   }
@@ -193,11 +198,13 @@ vi.mock('./main-runtime-health', () => ({
 }))
 
 import {
+  ensureRuntime,
   ensureKunRuntime,
   ensureManagedKunRuntimeToken,
   ensureKunServeFreshOnStartup,
   isServiceManagerDataMutexFailure,
   prepareGuiRuntimeForStartupRetry,
+  recoverDesktopManagerAfterExit,
   reconcileBundledRuntimeAfterInstall,
   replaceKunServe,
   resolveManagedKunLaunchSettings,
@@ -239,6 +246,11 @@ beforeEach(() => {
   harness.drainKunOwnersForHandoff.mockResolvedValue(undefined)
   harness.mainState.activeServiceManager = harness.activeServiceManager
   harness.mainState.settledRuntimeSettings = null
+  harness.mainState.managerRecoveryPending = false
+  harness.mainState.pauseDesktopServicesForManagerRecovery.mockClear()
+  harness.mainState.resumeDesktopServicesForManagerRecovery.mockClear()
+  vi.mocked(desktopProcessStack.recoverManager).mockReset().mockResolvedValue(undefined)
+  vi.mocked(desktopProcessStack.isStopping).mockReturnValue(false)
   harness.resolveConnection.mockReset()
   harness.resolveConnection.mockResolvedValue(false)
   harness.probeBundledBuildReplacement.mockReset()
@@ -312,7 +324,7 @@ describe('GUI Runtime startup preparation', () => {
     expect(result.agents.kun.port).toBe(current.agents.kun.port + 1)
   })
 
-  it('does not treat an ownership conflict as a port retry', async () => {
+  it('leaves the watchdog armed after an ownership conflict without stopping or replacing the owner', async () => {
     const current = settings()
     harness.setLatest(current)
     const conflict = Object.assign(new Error('Kun Runtime is already owned by tui'), {
@@ -323,8 +335,60 @@ describe('GUI Runtime startup preparation', () => {
     await expect(ensureKunRuntime(current)).rejects.toBe(conflict)
 
     expect(harness.ensureRunning).toHaveBeenCalledOnce()
-    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).toHaveBeenCalledWith(false)
+    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).not.toHaveBeenCalledWith(false)
+    expect(harness.updateIf).not.toHaveBeenCalled()
     expect(harness.stopAndWait).not.toHaveBeenCalled()
+    await expect(ensureKunRuntime(current)).resolves.toBe(current)
+  })
+
+  it('does not queue a draining background task behind the Manager recovery waiting for it', async () => {
+    const current = settings()
+    harness.mainState.settledRuntimeSettings = current
+    const lane = new ManagedRuntimeOperationCoordinator<unknown>()
+    harness.runtimeSupervisor.replace.mockImplementationOnce((operation) => lane.replace(operation, 'manager-recovery'))
+    harness.runtimeSupervisor.ensure.mockImplementation((key, operation) => lane.ensure(key, operation))
+    harness.mainState.pauseDesktopServicesForManagerRecovery.mockImplementationOnce(async () => {
+      await expect(ensureRuntime(current)).rejects.toMatchObject({ code: 'runtime_offline' })
+    })
+    vi.mocked(desktopProcessStack.recoverManager).mockResolvedValueOnce(harness.activeServiceManager as never)
+    await recoverDesktopManagerAfterExit()
+    expect(harness.runtimeSupervisor.ensure).not.toHaveBeenCalled()
+    await expect(ensureRuntime(current)).resolves.toBe(current)
+    expect(harness.runtimeSupervisor.ensure).toHaveBeenCalledOnce()
+  })
+
+  it('rebinds desktop services when a later ensure repairs an initially failed Manager replacement', async () => {
+    const current = settings()
+    harness.mainState.settledRuntimeSettings = current
+    vi.mocked(desktopProcessStack.recoverManager).mockRejectedValueOnce(new Error('ENOMEM'))
+    await expect(recoverDesktopManagerAfterExit()).rejects.toThrow('ENOMEM')
+    expect(harness.mainState.managerRecoveryPending).toBe(true)
+    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).toHaveBeenLastCalledWith(true)
+    expect(harness.mainState.pauseDesktopServicesForManagerRecovery).toHaveBeenCalledOnce()
+    expect(harness.mainState.resumeDesktopServicesForManagerRecovery).not.toHaveBeenCalled()
+    vi.mocked(desktopProcessStack.recoverManager).mockResolvedValueOnce(harness.activeServiceManager as never)
+    await expect(ensureRuntime(current)).resolves.toBe(current)
+    expect(harness.mainState.managerRecoveryPending).toBe(false)
+    expect(harness.mainState.resumeDesktopServicesForManagerRecovery).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('retries the data service without enabling Runtime auto-start (quit: %s)', async (quit) => {
+    vi.useFakeTimers()
+    try {
+      const current = settings()
+      current.agents.kun.autoStart = false
+      harness.mainState.settledRuntimeSettings = current
+      vi.mocked(desktopProcessStack.recoverManager).mockRejectedValueOnce(new Error('ENOMEM'))
+        .mockResolvedValueOnce(harness.activeServiceManager as never)
+      await expect(recoverDesktopManagerAfterExit()).rejects.toThrow('ENOMEM')
+      vi.mocked(desktopProcessStack.isStopping).mockReturnValue(quit)
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(quit ? 1 : 2)
+      expect(harness.mainState.managerRecoveryPending).toBe(quit)
+      expect(harness.mainState.resumeDesktopServicesForManagerRecovery).toHaveBeenCalledTimes(quit ? 0 : 1)
+      expect(harness.ensureRunning).not.toHaveBeenCalled()
+      expect(harness.runtimeSupervisor.setManagedRuntimeExpected).not.toHaveBeenCalledWith(true)
+    } finally { vi.useRealTimers() }
   })
 
   it('fences the watchdog and stops the owned stack before Retry relaunch', async () => {

@@ -154,6 +154,7 @@ export function mapSdkUsage(
     cachedTokens: cacheRead,
     cacheHitTokens: cacheRead,
     cacheMissTokens: input + cacheCreate,
+    cacheWriteTokens: cacheCreate,
     cacheHitRate,
     turns: Math.max(0, Math.trunc(turns)),
     ...(billing?.model ? { actualModelId: billing.model } : {}),
@@ -351,6 +352,7 @@ export class SdkEventMapper {
   }
 
   private mapResult(message: Record<string, unknown>): RuntimeEventDraft[] {
+    if (this.final) return []
     const subtype = String(message.subtype ?? 'success')
     const isError = message.is_error === true || subtype !== 'success'
     const resultText = typeof message.result === 'string' ? message.result : undefined
@@ -379,6 +381,8 @@ export class SdkEventMapper {
         kind: 'usage',
         threadId: this.ctx.threadId,
         turnId: this.ctx.turnId,
+        ...(typeof message.uuid === 'string' && message.uuid
+          ? { usageCheckpoint: { mode: 'increment', id: message.uuid } } : {}),
         usage
       }
     ]

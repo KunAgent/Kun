@@ -7,6 +7,8 @@ import type { AgentMemoryCandidate } from '../../../../../kun/src/agents/agent-m
 import { MemoryRecord } from '../../../../../kun/src/contracts/memory'
 import i18n from '../../i18n'
 import { AgentMemoryPanel } from './AgentMemoryPanel'
+import { MemoryToolsHost } from './MemoryPanelTools'
+import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
 import { RoomAutomationsPanel } from './RoomAutomationsPanel'
 import { RoomDirectEmptyWelcome } from './RoomDirectEmptyWelcome'
 import { RoomInlineMemoryBar } from './RoomInlineMemoryBar'
@@ -168,6 +170,37 @@ describe('Small Kun Companion UX (Phase 2 & 3)', () => {
     expect(onOpenReview).toHaveBeenCalledOnce()
   })
 
+  it('keeps the four Kun pages visible and puts dismissible tools in the workbench header', async () => {
+    await i18n.changeLanguage('zh')
+    mocks.resource.mockReturnValue({ data: { memories: [], available: true }, error: '', refresh: mocks.refresh })
+    const header = document.createElement('div')
+    document.body.append(header)
+    try {
+      await act(async () => root.render(createElement(MemoryToolsHost.Provider, { value: header },
+        createElement(AgentMemoryPanel, {
+          agentId: KUN_DEFAULT_AGENT_ID, roomId: 'room-1', active: true, pendingCount: 2, onSource: vi.fn(),
+          agent: { id: KUN_DEFAULT_AGENT_ID, name: '小 Kun' } as AgentIdentity
+        }))))
+      expect([...host.querySelectorAll('nav button')].map((item) => item.textContent)).toEqual(['记忆', 'Code 学习', '待确认2', '默契'])
+      const tools = header.querySelector('details')!
+      const trigger = tools.querySelector('summary')!
+      trigger.click()
+      expect(tools.open).toBe(true)
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(tools.open).toBe(false)
+      trigger.click()
+      host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(tools.open).toBe(false)
+      trigger.click()
+      await act(async () => tools.querySelector('button')!.click())
+      expect(tools.open).toBe(false)
+      expect(host.querySelector('h2')?.textContent).toBe('历史')
+      expect(mocks.resource).toHaveBeenLastCalledWith(`/v1/agents/${KUN_DEFAULT_AGENT_ID}/memories?include_deleted=true`, true)
+    } finally {
+      header.remove()
+    }
+  })
+
   it('supports Quick-Teach memory creation and inline Soul style chip editing in AgentMemoryPanel', async () => {
     const agent: AgentIdentity = {
       schemaVersion: 1,
@@ -214,6 +247,19 @@ describe('Small Kun Companion UX (Phase 2 & 3)', () => {
       type: 'preference',
       shared: true
     })
+
+    const kind = host.querySelector<HTMLSelectElement>('form.memory-quick-teach select')!
+    await act(async () => {
+      kind.value = 'decision'
+      kind.dispatchEvent(new Event('change', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(teachArea, 'Review before launch')
+      teachArea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(form.querySelector('input[type=checkbox]')).toBeNull()
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(mocks.request).toHaveBeenLastCalledWith('/v1/agents/agent-1/memories', 'POST', expect.objectContaining({
+      conversationId: 'room-1', content: 'Review before launch', type: 'decision', shared: false
+    }))
 
     const soulTab = [...host.querySelectorAll<HTMLButtonElement>('nav.memory-section-tabs button')].find((b) => b.textContent?.includes('Soul'))!
     act(() => { soulTab.click() })

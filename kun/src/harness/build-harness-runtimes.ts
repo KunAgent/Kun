@@ -17,6 +17,7 @@ import {
   type SessionTurnRuntimeDeps
 } from '../session/session-turn-runtime.js'
 import type { UsageService } from '../services/usage-service.js'
+import type { SessionStore } from '../ports/session-store.js'
 import { HARNESS_USAGE_MODES, withHarnessUsageLedger } from '../runtime/harness-usage-ledger.js'
 import { maybeExternalSubagentRouting, withExternalSubagentSettlement } from '../runtime/external-subagent-routing.js'
 
@@ -40,9 +41,9 @@ export function buildHarnessRuntimes(input: {
    */
   usage?: UsageService
 }): Partial<Record<HarnessTransport, DelegatedTurnRuntime>> {
-  const ledger = <T extends { events: { record(draft: never): unknown } }>(transport: HarnessTransport, deps: T, harnessId?: string): T =>
+  const ledger = <T extends { events: { record(draft: never): unknown }; sessionStore?: SessionStore }>(transport: HarnessTransport, deps: T, harnessId?: string): T =>
     input.usage
-      ? { ...deps, events: withHarnessUsageLedger(deps.events as never, { usage: input.usage, mode: HARNESS_USAGE_MODES[transport], ...(harnessId ? { harnessId } : {}) }) }
+      ? { ...deps, events: withHarnessUsageLedger(deps.events as never, { usage: input.usage, mode: HARNESS_USAGE_MODES[transport], sessionStore: deps.sessionStore, ...(harnessId ? { harnessId } : {}) }) }
       : deps
   // Subagents an Agent never reported back on are settled when its turn ends.
   const settled = <T extends AcpRuntimeDeps | SessionTurnRuntimeDeps>(deps: T): T => {

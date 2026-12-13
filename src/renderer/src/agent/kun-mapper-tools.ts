@@ -18,6 +18,7 @@ import { visualizationFromToolPayload } from './conversation-visualization'
 import { applyAppSurfaceToolMeta } from '../app-surfaces/app-surface-tool-meta'
 import { PRESENTATION_STUDIO_EXTENSION_ID } from '@shared/presentation-artifact'
 import type { CoreChildRuntimeMetadataJson, CoreTurnItemJson } from './kun-contract'
+import type { ToolPresentation } from '@shared/tool-presentation'
 
 import {
   COMMAND_KEYS,
@@ -294,7 +295,7 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
     (isPlan ? 'Create plan' : null) ||
     item.toolName?.trim() ||
     (item.kind === 'tool_result' ? 'tool result' : 'tool')
-  const meta: Record<string, unknown> = {
+  const meta: NonNullable<ToolBlock['meta']> = {
     sourceItemId: item.id,
     sourceItemKind: item.kind,
     ...(item.callId ? { callId: item.callId } : {}),
@@ -343,7 +344,15 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
   const presentation = inferToolPresentation(item)
   const acp = acpToolPresentation(item)
   if (acp) Object.assign(meta, acp.meta)
-  meta.toolPresentation = toolPresentationFromItem(item)
+  const semantic = toolPresentationFromItem(item)
+  meta.toolPresentation = semantic
+  // Batch identity is runtime evidence, not a property of the payload or transport.
+  const runtimePresentation = item.meta?.toolPresentation as Partial<ToolPresentation> | undefined
+  const parallelBatchId = runtimePresentation?.parallelBatchId
+  if (!acp && runtimePresentation?.version === 1 && runtimePresentation.source === 'native' &&
+    typeof parallelBatchId === 'string' && parallelBatchId.trim()) {
+    meta.parallelBatchId = parallelBatchId
+  }
   const payload = payloadFor(item)
   if (typeof payload.dispatchIntentId === 'string') meta.dispatchIntentId = payload.dispatchIntentId
   if (payload.dispatchIntent && typeof payload.dispatchIntent === 'object') meta.dispatchIntent = payload.dispatchIntent
@@ -356,6 +365,9 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
   applyOfficeEditMeta(meta, item, payload)
   const fileState = item.kind === 'tool_result' && !item.isError ? readToolFileState(item.meta) : null
   if (fileState) meta.fileState = fileState
+  if (item.kind === 'tool_result' && item.toolName === 'bash' && Array.isArray(item.meta?.shellChangedPaths)) {
+    meta.shellChangedPaths = item.meta.shellChangedPaths
+  }
   if (presentation.command) meta.command = presentation.command
   if (presentation.toolKind === 'command_execution' || item.toolName === 'background_shell') {
     applyCommandResultMeta(meta, item)
@@ -369,7 +381,6 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
   const status = componentDesignStatusOverride(item, componentPrototype) ?? diagramStatusOverride(item, diagramPrototype) ??
     designOpenStatusOverride(item, designOpenRequest) ?? reportOpenStatusOverride(item, reportOpenRequest) ??
     delegateTaskStatusOverride(item, payload) ?? fastContextStatusOverride(item, payload) ?? toolStatus(item)
-  const semantic = meta.toolPresentation as ReturnType<typeof toolPresentationFromItem>
   if (status === 'running' && ['completed', 'failed', 'canceled'].includes(semantic.state)) semantic.state = 'running'
   else if (status === 'success') semantic.state = 'completed'
   else if (status === 'error' && semantic.state !== 'canceled') semantic.state = 'failed'

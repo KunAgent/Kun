@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as managerMutex from '../manager/data-mutex.js'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { InMemoryThreadStore } from '../adapters/in-memory-thread-store.js'
@@ -28,6 +29,40 @@ async function harness() {
 }
 
 describe('durable queued-to-steering ownership', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('does not acquire a Manager write lease at empty model boundaries', async () => {
+    const h = await harness()
+    const mutation = vi.spyOn(managerMutex, 'withManagerDataMutex')
+    await expect(flushDurableSteering(h.turns, 'thread', h.a.turnId)).resolves.toEqual([])
+    expect(mutation).not.toHaveBeenCalled()
+  })
+
+  it('checks persisted receipts after local state loss and consumes them under the lease only once', async () => {
+    const h = await harness()
+    await h.turns.steerTurn({ threadId: 'thread', turnId: h.a.turnId, sourceTurnId: h.b.turnId,
+      operationId: 'recover-b', text: 'B' })
+    h.steering.clearDurablePending(h.a.turnId)
+    const mutation = vi.spyOn(managerMutex, 'withManagerDataMutex')
+    const flush = () => flushDurableSteering(h.turns, 'thread', h.a.turnId)
+    expect((await Promise.all([flush(), flush()])).flat()).toEqual([{ text: 'B' }])
+    expect(mutation).toHaveBeenCalled()
+    mutation.mockClear()
+    expect(await flush()).toEqual([])
+    expect(mutation).not.toHaveBeenCalled()
+  })
+
+  it('rechecks an admission that committed during the unlocked metadata read', async () => {
+    const h = await harness()
+    const snapshot = await h.threadStore.getMetadata('thread')
+    vi.spyOn(h.threadStore, 'getMetadata').mockImplementationOnce(async () => {
+      await h.turns.steerTurn({ threadId: 'thread', turnId: h.a.turnId, operationId: 'racing', text: 'new' })
+      return snapshot
+    })
+    expect(await flushDurableSteering(h.turns, 'thread', h.a.turnId)).toEqual([{ text: 'new' }])
+    expect(h.steering.sealIfEmpty(h.a.turnId)).toBe(true)
+  })
+
   it('persists accepted input before interruption clears execution state', async () => {
     const h = await harness()
     const input = { threadId: 'thread', turnId: h.a.turnId, sourceTurnId: h.b.turnId, operationId: 'stop-b', text: 'B' }

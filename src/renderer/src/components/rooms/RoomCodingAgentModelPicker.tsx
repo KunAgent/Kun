@@ -10,13 +10,14 @@ import { adeHarnessModelGroups } from '../../lib/ade-composer-harness'
 import { harnessModelFingerprint, loadHarnesses, loadHarnessModels, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
 import { FloatingComposerModelPicker } from '../chat/FloatingComposerModelPicker'
 import { nativeReasoningChoices, type ComposerReasoningEffort } from '../chat/floating-composer-model-picker-logic'
+import { MODEL_REASONING_EFFORTS } from '@shared/app-settings-types-provider'
 import { directReasoningEffort } from './room-direct-model-groups'
 import { workbenchDisplayModel, workbenchModelGroup } from './workbench-agent-selection'
 
 function selectedEffort(value: string | undefined, group: ModelProviderModelGroup | undefined, model: string): ComposerReasoningEffort {
   if (!group?.nativeHarnessId) return directReasoningEffort(value ?? 'auto', group, model)
-  const choices = nativeReasoningChoices(group.modelInfo?.[model])
-  const effort = value ?? 'auto'
+  const choices = nativeReasoningChoices(group.modelInfo?.[model], group.nativeHarnessId)
+  const effort = value === 'ultracode' ? 'auto' : value ?? 'auto'
   return choices === undefined || choices.includes(effort as ComposerReasoningEffort) ? effort as ComposerReasoningEffort : 'auto'
 }
 
@@ -53,7 +54,7 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
   const effort = selectedEffort(reasoningEffort, groups[0], selectedModel)
   // Missing metadata must not make the shared picker's legacy normalization
   // persist an effort merely because the conversation was opened.
-  const nativeEfforts = nativeReasoningChoices(groups[0]?.modelInfo?.[selectedModel])
+  const nativeEfforts = nativeReasoningChoices(groups[0]?.modelInfo?.[selectedModel], groups[0]?.nativeHarnessId)
   const reasoningAvailable = !native || Boolean(groups[0]?.modelIds.includes(selectedModel) && nativeEfforts?.length)
   const loading = rowsLoading || (accountId ? account.loading : native ? catalog?.loading : providers?.loading)
   const error = rowsError || (accountId ? account.error : native ? catalog?.error : providers?.error)
@@ -79,6 +80,7 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
       composerPickList={groups.flatMap((group) => group.modelIds)} emptyModelState={emptyModelState}
       emptyModelReason={native && !accountId ? catalog?.errorCode : undefined} canChangeModel={!disabled}
       composerReasoningEffort={effort}
+      allowedReasoningEfforts={baseHarnessId === 'claude-code' && native ? MODEL_REASONING_EFFORTS : undefined}
       onComposerModelChange={(next, group) => {
         if (disabled || group !== groupId || !groups.some((entry) => entry.modelIds.includes(next)) || next === selectedModel) return
         onChange(next, selectedEffort(reasoningEffort, groups[0], next))

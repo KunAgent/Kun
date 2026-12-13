@@ -1,7 +1,4 @@
-import type {
-  AppSettingsV1,
-  ClawImChannelV1
-} from '../shared/app-settings'
+import type { AppSettingsV1 } from '../shared/app-settings'
 import {
   asString,
   parseJsonObject,
@@ -294,34 +291,6 @@ export function imThreadTimestamp(thread: ThreadRecordJson): number {
   return Number.isFinite(value) ? value : 0
 }
 
-export function isImThreadCandidate(
-  thread: ThreadRecordJson,
-  channel: ClawImChannelV1 | undefined,
-  knownThreadIds: Set<string>
-): boolean {
-  if (knownThreadIds.has(thread.id)) return true
-  if (!channel) return true
-  const title = thread.title?.trim() ?? ''
-  const prefix = `[Claw IM:${channel.label}]`
-  return title.startsWith(prefix)
-}
-
-export function parseListThreadsResponse(body: string): ThreadRecordJson[] {
-  const parsed = parseJsonObject(body)
-  const threads = Array.isArray(parsed?.threads) ? parsed.threads : []
-  return threads
-    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null && !Array.isArray(item))
-    .map((item): ThreadRecordJson => ({
-      id: asString(item.id),
-      title: asString(item.title),
-      status: asString(item.status),
-      workspace: asString(item.workspace),
-      createdAt: asString(item.createdAt),
-      updatedAt: asString(item.updatedAt)
-    }))
-    .filter((thread) => thread.id.trim())
-}
-
 export function imThreadListText(
   settings: AppSettingsV1,
   threads: readonly ThreadRecordJson[],
@@ -386,10 +355,7 @@ export function resolveImThreadSwitchTarget(
   if (String(index) === query && index >= 1 && index <= threads.length) {
     return threads[index - 1]
   }
-  const lowered = query.toLowerCase()
-  return threads.find((thread) => thread.id === query) ??
-    threads.find((thread) => thread.id.toLowerCase() === lowered) ??
-    null
+  return /^\d+$/.test(query) ? null : threads.find((thread) => thread.id === query) ?? null
 }
 
 export function imThreadSwitchNotFoundText(settings: AppSettingsV1, target: string): string {

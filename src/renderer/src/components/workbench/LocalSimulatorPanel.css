@@ -1,0 +1,159 @@
+.ds-local-simulator {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--ds-text);
+  background: var(--ds-surface-subtle);
+  font-size: 12px;
+  container-type: inline-size;
+}
+.ds-local-simulator button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  min-height: 32px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.ds-local-simulator svg { flex: none; stroke-width: 1.7; }
+.ds-local-simulator button:disabled { cursor: default; opacity: .5; }
+.ds-local-simulator button:where(:not(:disabled)):hover { background-color: var(--ds-surface-hover); }
+.ds-local-simulator :focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.ds-local-simulator .sim-primary {
+  background: #4964e4;
+  color: white;
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 36px;
+  padding: 5px 12px;
+}
+.ds-local-simulator .sim-primary:enabled:hover { background: #3954d4; }
+.sim-center, .sim-stage {
+  display: flex;
+  flex: 1 0 0;
+  min-height: 0;
+  padding: 14px;
+  background: radial-gradient(color-mix(in srgb, var(--ds-text) 13%, transparent) .7px, transparent .9px) 0 0 / 15px 15px;
+}
+.sim-center { overflow: auto; flex-direction: column; }
+.sim-center > * { flex: none; }
+.sim-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #1ba16c;
+  box-shadow: 0 0 0 3px #1ba16c18;
+}
+.sim-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+  min-height: 50px;
+  flex: none;
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-surface-card);
+}
+.sim-bar .sim-device { flex: 1; min-width: 0; justify-content: start; font-size: 13px; }
+.sim-device :is(strong, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sim-device small, .sim-input small, .sim-state p, .sim-state small { color: var(--ds-text-muted); }
+.sim-bar:not(:has([aria-pressed])) .sim-dot { background: var(--ds-text-muted); box-shadow: none; }
+.sim-stage {
+  container-type: size;
+  min-height: 160px;
+  justify-content: center;
+  align-items: center;
+  padding: 25px 20px;
+}
+.sim-stage:has(.sim-plain) { padding: 10px; }
+.sim-phone, .sim-plain { position: relative; box-shadow: 0 3px 10px #28314212; }
+.sim-phone {
+  --radius: min(13cqw, 6cqh);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 6px #101115, 0 0 0 7px #aaaeb6, 0 0 0 9px #52555d,
+    0 0 0 10px #202227, 0 16px 30px #13192138;
+}
+[data-platform=android] .sim-phone {
+  --radius: min(8cqw, 4cqh);
+  box-shadow: 0 0 0 5px #101115, 0 0 0 6px #858993, 0 0 0 8px #292b31, 0 14px 28px #13192138;
+}
+.sim-phone::before, .sim-phone::after {
+  content: '';
+  position: absolute;
+  top: 28%;
+  width: 3px;
+  height: 10%;
+  right: -12px;
+  border-radius: 2px;
+  background: linear-gradient(#92969c, #454950 10% 90%, #92969c);
+  pointer-events: none;
+}
+.sim-phone::after { left: -12px; top: 24%; height: 7%; box-shadow: 0 9cqh #54575e; }
+[data-platform=android] .sim-phone::after { display: none; }
+[data-platform=android] .sim-phone::before { right: -10px; }
+.ds-local-simulator__screen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.ds-local-simulator__screen img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.sim-dock, .sim-input {
+  flex: none;
+  align-self: center;
+  max-width: calc(100% - 16px);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  background: var(--ds-surface-card);
+  box-shadow: 0 2px 5px #20242d08;
+}
+.sim-dock { display: flex; align-items: center; gap: 6px; padding: 5px 9px; margin: 8px auto 14px; }
+.sim-dock button:not(:last-child) { flex: 0 0 36px; }
+.sim-dock button:last-child { border-left: 1px solid var(--ds-border); border-radius: 0 8px 8px 0; }
+.sim-dock [aria-expanded=true] { color: var(--ds-accent); background: var(--ds-surface-subtle); }
+.sim-feedback { text-align: center; margin: 4px 8px; }
+.sim-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; width: 340px; padding: 8px; }
+.sim-input input { min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; padding: 5px; }
+.sim-input input[aria-invalid=true] ~ small { color: var(--ds-text); }
+.sim-state { margin: auto; text-align: center; max-width: 280px; }
+.sim-state > svg { color: var(--ds-accent); }
+.sim-state strong { display: block; font-size: 15px; margin: 22px 0 10px; }
+.sim-state p { line-height: 1.8; margin: 0; }
+.sim-state :is(button, small) { display: block; margin: 22px auto 0; }
+@container (max-width: 340px) {
+  .sim-device small { display: none; }
+  .sim-dock { padding: 4px; gap: 1px; }
+  .sim-dock button:not(:last-child) { flex-basis: 31px; }
+  .sim-bar { padding-inline: 5px; gap: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sim-state .lucide-loader-circle { animation: sim-spin 1s linear infinite; }
+}
+@keyframes sim-spin { to { transform: rotate(360deg); } }
+.sim-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; padding:4px 8px 8px; }
+.sim-tools summary { cursor:pointer; padding:5px; }
+.sim-tools details[open], .sim-tools output { width:100%; }
+.sim-tools input { width:55%; color:inherit; background:transparent; }
+.sim-tools button { display:inline-flex; padding:4px 6px; }
+.sim-tools button[aria-pressed=true] { color:var(--ds-danger, #c14038); }
+.sim-tools output { white-space:pre-wrap; max-height:120px; overflow:auto; user-select:text; }
+.sim-inspector[open] { max-height:40vh; overflow:auto; }
+.sim-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:6px; }
+.sim-pair img { width:100%; display:block; }
+.sim-pair > div + div { max-height:180px; overflow:auto; }
+.sim-pair button { max-width:100%; overflow-wrap:anywhere; white-space:normal; }

@@ -66,6 +66,8 @@ export type DesktopHostProps = {
   datePicker?: ReactNode
   chrome: {
     listLayout?: boolean
+    originalOpen?: boolean
+    detailOpen?: boolean
     onPreviousDay?: () => void
     onNextDay?: () => void
     onToday?: () => void
@@ -163,7 +165,9 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         onDockToWorkbench: props.operations.dockToWorkbench
           ? () => void props.operations.dockToWorkbench!()
           : undefined,
-        onOpenDesktop: expand && !props.forceCompact ? () => void resize(expand) : undefined,
+        onOpenDesktop: expand && (!props.forceCompact || (props.chrome.originalOpen && props.chrome.onSelectView))
+          ? () => void resize(expand).then(ok => { if (ok && props.chrome.originalOpen) props.chrome.onSelectView?.('page') })
+          : undefined,
         onTogglePin: props.operations.togglePin ? () => void props.operations.togglePin!() : undefined
       }}
       {...props.chrome}
@@ -190,11 +194,14 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
           if (!created) return false
           setWriteToken(token => token + 1)
           if (!input.listId) return true
-          // The note already has the task. Filing it is a second, real write; a
-          // failure leaves it visibly in the Inbox instead of claiming success.
-          const taskId = await adoptTask(created)
-          if (!taskId) return false
-          return organization.apply({ type: 'move-task', taskId, listId: input.listId, expectedListId: null })
+          // Filing is a separate write. A failed filing must not retry the note append.
+          try {
+            const taskId = await adoptTask(created)
+            if (taskId && await organization.apply({ type: 'move-task', taskId, listId: input.listId, expectedListId: null })) return true
+          } catch {
+            // Resolving a legacy task's ID can fail after the note already saved.
+          }
+          return 'saved-to-inbox'
         }}
         onToggleTask={async (task, done) => {
           const ok = await props.operations.toggleTask(task, done)

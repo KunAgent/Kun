@@ -48,6 +48,7 @@ import {
 } from './thread-creation-intent'
 import { reuseEmptySessionForNewTask } from './chat-store-new-session-reuse'
 import { restoredLiveProjection } from './chat-store-live-projection'
+import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
 import {
   armBusyWatchdog,
@@ -387,6 +388,7 @@ export function createThreadCreationActions(
               runtimeState.latestTurnStatus === 'running'
             const replayPending = runtimeState.latestSeq > state.lastSeq
             const busy = runtimeBusy || (state.busy && replayPending)
+            const before = get()
             set((snapshot) => ({
               busy,
               busyUnconfirmed: busy,
@@ -408,6 +410,10 @@ export function createThreadCreationActions(
                     adeThreads: (snapshot.adeThreads ?? []).map((t) => t.id === activeThreadId ? { ...t, status: t.archived ? t.status : 'idle' } : t)
                   })
             }))
+            if (!busy && before.busy && runtimeState.latestTurnStatus === 'completed' &&
+                runtimeState.latestTurnId && runtimeState.latestTurnId === before.currentTurnId) {
+              recordComposerPredictionTurn(activeThreadId, runtimeState.latestTurnId)
+            }
             const ac = new AbortController()
             recoverySignal.addEventListener('abort', () => ac.abort(), { once: true })
             sseAbortRef.current = ac
@@ -474,6 +480,7 @@ export function createThreadCreationActions(
         { busy, turnId: currentTurnId, blocks }, runtimeQueue
       )
 
+      const before = get()
       set((snapshot) => {
         const mergedHistory = mergePaginatedHistoryBlocks({
           current: snapshot.activeThreadId === activeThreadId ? snapshot.blocks : [],
@@ -540,6 +547,10 @@ export function createThreadCreationActions(
             : thread)
         }
       })
+      if (!busy && before.busy && latestTurnStatus === 'completed' &&
+          latestTurnId && latestTurnId === before.currentTurnId) {
+        recordComposerPredictionTurn(activeThreadId, latestTurnId)
+      }
       saveQueuedMessagesForThread(activeThreadId, queuedMessages)
 
       const ac = new AbortController()

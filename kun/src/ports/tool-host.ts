@@ -111,6 +111,7 @@ export type ToolHostContext = {
   attachmentAliases?: AttachmentAliases
   /** Host-authored room step scope, never accepted from model arguments. */
   roomAgent?: boolean
+  roomParticipantAgentId?: string
   roomStepKind?: 'coordination' | 'discussion' | 'execution' | 'review' | 'conversation'
   roomPeer?: boolean
   /** Direct desktop chat with access to the active personal notebook. */

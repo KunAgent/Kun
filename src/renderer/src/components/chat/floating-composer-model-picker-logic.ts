@@ -1,7 +1,9 @@
 import { isAntigravityOrchestrator } from '@kun/provider-catalog'
 import { resolveModelMetadata } from '../../../../../kun/src/services/model-metadata-resolver.js'
 import {
-  MODEL_REASONING_EFFORTS,
+  nativeReasoningHarness,
+  TurnReasoningEffortSchema,
+  type TurnReasoningEffort,
   type ModelReasoningEffort,
   type ModelProviderModelProfileV1
 } from '@shared/app-settings'
@@ -11,8 +13,11 @@ import {
 } from '@shared/app-settings-provider-core'
 import { DEFAULT_COMPOSER_MODEL_IDS } from '@shared/default-composer-models'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
+import { isChatGptSubscriptionGroup } from '../../lib/codex-subscription-speed-catalog'
+import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 
-export type ComposerReasoningEffort = ModelReasoningEffort
+export type ComposerReasoningEffort = TurnReasoningEffort
+const KUN_ULTRA_OPTION = { id: 'kun-ultra', labelKey: 'composerReasoningUltra' } as const
 export const REASONING_OPTIONS: Array<{ id: ComposerReasoningEffort; labelKey: string }> = [
   { id: 'auto', labelKey: 'composerReasoningAuto' },
   { id: 'off', labelKey: 'composerReasoningOff' },
@@ -20,7 +25,10 @@ export const REASONING_OPTIONS: Array<{ id: ComposerReasoningEffort; labelKey: s
   { id: 'medium', labelKey: 'composerReasoningMedium' },
   { id: 'high', labelKey: 'composerReasoningHigh' },
   { id: 'xhigh', labelKey: 'composerReasoningXhigh' },
-  { id: 'max', labelKey: 'composerReasoningMax' }
+  { id: 'max', labelKey: 'composerReasoningMax' },
+  { id: 'persistent', labelKey: 'composerReasoningPersistent' },
+  { id: 'ultra', labelKey: 'composerReasoningUltra' },
+  { id: 'ultracode', labelKey: 'composerReasoningUltracode' }
 ]
 export const LEGACY_REASONING_EFFORTS: ComposerReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max']
 
@@ -75,7 +83,7 @@ export const FLOATING_REASONING_POPOVER_ESTIMATED_HEIGHT = 98
 export const FLOATING_REASONING_POPOVER_GAP = 8
 export const REASONING_RAIL_THUMB_RADIUS = 18
 export const UNGROUPED_MODEL_PROVIDER_ID = '__composer_models__'
-export const REASONING_RAIL_ORDER: ComposerReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']
+export const REASONING_RAIL_ORDER: ComposerReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent', 'ultra', 'ultracode', 'kun-ultra', 'auto']
 export const DEFAULT_COMPOSER_MODEL_KEYS = new Set(
   DEFAULT_COMPOSER_MODEL_IDS.map((id) => normalizeModelCapabilityKey(id))
 )
@@ -168,23 +176,19 @@ export function shouldShowProviderSetupPrompt(groups: readonly ComposerModelMenu
 export function normalizeComposerReasoningEffort(
   value: string | undefined,
   profile?: Pick<ModelProviderModelProfileV1, 'reasoning' | 'supportsReasoning' | 'metadata' | 'evidence'>
-): ComposerReasoningEffort {
+): ModelReasoningEffort {
   const normalized = normalizeComposerReasoningEffortValue(value)
   const effective = profile ? resolveModelMetadata(profile) : undefined
   if (effective?.supportsReasoning === false) return 'off'
   if (!effective?.reasoning) return 'auto'
-  const supported = effective.reasoning.supportedEfforts
-  if (normalized && supported.includes(normalized)) return normalized
-  return effective.reasoning.defaultEffort
+  return effective.reasoning.supportedEfforts.find((effort) => effort === normalized) ?? effective.reasoning.defaultEffort
 }
 
 export function normalizeComposerReasoningEffortValue(
   value: string | undefined
 ): ComposerReasoningEffort | undefined {
   const normalized = value?.trim().toLowerCase()
-  return MODEL_REASONING_EFFORTS.includes(normalized as ComposerReasoningEffort)
-    ? normalized as ComposerReasoningEffort
-    : undefined
+  return TurnReasoningEffortSchema.safeParse(normalized).data
 }
 
 export function composerReasoningEffortRequestValue(
@@ -430,6 +434,7 @@ export function currentBodyZoom(): number {
 }
 
 export function reasoningLabelKey(value: ComposerReasoningEffort): string {
+  if (value === KUN_ULTRA_OPTION.id) return KUN_ULTRA_OPTION.labelKey
   return REASONING_OPTIONS.find((option) => option.id === value)?.labelKey ?? 'composerReasoningMax'
 }
 
@@ -537,35 +542,41 @@ export function modelProfileForSelection(
  * the model; Devin uses its own per-model details lookup instead.
  */
 export function nativeReasoningChoices(
-  model: { reasoningEfforts?: readonly string[] } | undefined
+  model: { reasoningEfforts?: readonly string[] } | undefined,
+  harnessId?: string
 ): ComposerReasoningEffort[] | undefined {
   const efforts = model?.reasoningEfforts
   if (!efforts) return undefined
+  if (harnessId === 'codex' || harnessId === 'claude-code') {
+    return reportedReasoningChoices(efforts, harnessId)
+  }
   const levels = LEGACY_REASONING_EFFORTS.filter((effort) => efforts.includes(effort))
   return levels.length ? ['auto', ...levels] : []
 }
 
 /**
- * Levels the composer offers for an Agent's model. A model whose levels the
- * Agent did not report (OpenCode lists them only for the model its probe
- * session had selected) offers every level: Kun applies the pick through the
- * Agent's own reasoning option wherever that model accepts it. A model the
- * Agent reports without levels offers none.
+ * Codex and Claude Code use their native default until the catalog reports levels.
+ * Other agents retain the legacy fallback when their probe describes only the
+ * selected model. A known empty list hides the control.
  */
 export function agentModelReasoningChoices(
-  model: { reasoningEfforts?: readonly string[] } | undefined
+  model: { reasoningEfforts?: readonly string[] } | undefined,
+  harnessId?: string
 ): ComposerReasoningEffort[] {
-  return nativeReasoningChoices(model) ?? ['auto', ...LEGACY_REASONING_EFFORTS]
+  return nativeReasoningChoices(model, harnessId) ??
+    (harnessId === 'claude-code' || harnessId === 'codex' ? ['auto'] : ['auto', ...LEGACY_REASONING_EFFORTS])
 }
 
 export function reasoningOptionsForModel(
-  profile: Pick<ModelProviderModelProfileV1, 'reasoning' | 'supportsReasoning' | 'metadata' | 'evidence'> | undefined
-): Array<{ id: ComposerReasoningEffort; labelKey: string }> {
+  profile: Pick<ModelProviderModelProfileV1, 'reasoning' | 'supportsReasoning' | 'metadata' | 'evidence'> | undefined,
+  group?: Partial<Pick<ComposerModelMenuGroup, 'providerId' | 'presetSource' | 'nativeHarnessId'>>
+): Array<{ id: ModelReasoningEffort; labelKey: string }> {
   const effective = profile ? resolveModelMetadata(profile) : undefined
   const supported: ModelReasoningEffort[] = effective?.supportsReasoning === false ? ['off'] : effective?.reasoning?.supportedEfforts ?? ['auto']
   return supported
+    .filter((effort) => effort !== 'persistent' || isChatGptSubscriptionGroup(group))
     .map((effort) => REASONING_OPTIONS.find((option) => option.id === effort))
-    .filter((option): option is { id: ComposerReasoningEffort; labelKey: string } => Boolean(option))
+    .filter((option): option is { id: ModelReasoningEffort; labelKey: string } => Boolean(option))
 }
 
 export type ComposerReasoningSelection = {
@@ -575,8 +586,12 @@ export type ComposerReasoningSelection = {
 }
 
 /** Hide fixed native budgets even when restoring a catalog saved by an older Kun. */
-export function reportedReasoningChoices(levels: readonly string[] | undefined): ComposerReasoningEffort[] {
-  const choices = REASONING_OPTIONS.filter(({ id }) => id !== 'auto' && levels?.includes(id)).map(({ id }) => id)
+export function reportedReasoningChoices(levels: readonly string[] | undefined, harnessId?: string): ComposerReasoningEffort[] {
+  const choices = REASONING_OPTIONS.filter(({ id }) => {
+    if (id === 'persistent') return harnessId === 'codex' && levels?.includes(id)
+    const native = nativeReasoningHarness(id)
+    return id !== 'auto' && levels?.includes(id) && (!native || native === harnessId)
+  }).map(({ id }) => id)
   return choices.length ? ['auto', ...choices] : []
 }
 
@@ -587,6 +602,7 @@ export function isManagedAntigravityBudget(group: Pick<ComposerModelMenuGroup, '
 /** One model/connection owns its levels; task cards never invent unreported controls. */
 export function resolveComposerReasoningSelection(input: {
   groups: readonly ComposerModelMenuGroup[]
+  harnessId?: string
   model: string
   providerId?: string | null
   effort?: string
@@ -596,6 +612,8 @@ export function resolveComposerReasoningSelection(input: {
   const group = input.groups.find((entry) => entry.providerId === input.providerId) ??
     ((!input.model || input.model === 'default') && input.groups.length === 1 && input.groups[0]?.nativeHarnessId ? input.groups[0] : undefined)
   const nativeHarnessId = group?.nativeHarnessId
+  const kunUltraAvailable = input.harnessId === 'kun' && group !== undefined && !nativeHarnessId && isKunModelProviderGroup(group) &&
+    (!input.allowedEfforts || input.allowedEfforts.includes(KUN_ULTRA_OPTION.id))
   const effectiveModel = (!input.model || input.model === 'default') && nativeHarnessId
     ? Object.values(group?.modelInfo ?? {}).find((entry) => entry?.isDefault)?.id ?? group?.modelIds[0] ?? input.model
     : input.model
@@ -607,18 +625,29 @@ export function resolveComposerReasoningSelection(input: {
     : declared ? 'supported' : 'unknown'
   const reportedOnly = nativeHarnessId === 'antigravity' || (input.requireReportedLevels && declared !== undefined)
   const nativeChoices = !nativeHarnessId || nativeHarnessId === 'devin' ? undefined
-    : reportedOnly ? reportedReasoningChoices(declared) : agentModelReasoningChoices(nativeModel)
+    : reportedOnly ? reportedReasoningChoices(declared, nativeHarnessId) : agentModelReasoningChoices(nativeModel, nativeHarnessId)
   const adapterChoices = nativeChoices !== undefined || (nativeHarnessId === 'devin' && nativeModel?.reasoningEfforts !== undefined) ||
     (!profile?.reasoning && profile?.supportsReasoning !== false && input.allowedEfforts !== undefined)
-  const candidates = adapterChoices ? REASONING_OPTIONS : reasoningOptionsForModel(profile)
-  const options = input.requireReportedLevels && availability !== 'supported' ? [] : candidates.filter((option) =>
-    (!input.allowedEfforts || input.allowedEfforts.includes(option.id)) && (!nativeChoices || nativeChoices.includes(option.id)) &&
-    (nativeHarnessId !== 'devin' || nativeModel?.reasoningEfforts?.includes(option.id)))
+  const candidates = adapterChoices ? REASONING_OPTIONS : reasoningOptionsForModel(profile, group)
+  const options = input.requireReportedLevels && availability !== 'supported' ? [] : candidates.filter(({ id }) => {
+    if (id === 'persistent' && (!declared?.includes(id) || (nativeHarnessId !== 'codex' && !isChatGptSubscriptionGroup(group)))) return false
+    if (nativeReasoningHarness(id) && !nativeChoices?.includes(id)) return false
+    return (!input.allowedEfforts || input.allowedEfforts.includes(id)) && (!nativeChoices || nativeChoices.includes(id)) &&
+      (nativeHarnessId !== 'devin' || nativeModel?.reasoningEfforts?.includes(id))
+  })
+    .map((option) => option.id === 'max' && (kunUltraAvailable || nativeHarnessId === 'codex' || nativeHarnessId === 'claude-code')
+      ? { ...option, labelKey: 'composerReasoningNativeMax' } : option)
+  if (kunUltraAvailable) {
+    if (!options.length) options.push({ id: 'auto', labelKey: 'composerReasoningAuto' })
+    options.push(KUN_ULTRA_OPTION)
+    if (input.effort === KUN_ULTRA_OPTION.id) return { options, current: KUN_ULTRA_OPTION.id, availability: 'supported' }
+  }
   const normalized = adapterChoices ? normalizeComposerReasoningEffortValue(input.effort) ?? 'auto'
     : normalizeComposerReasoningEffort(input.effort, profile)
   const current = options.some((option) => option.id === normalized) ? normalized
-    : options.find((option) => option.id === nativeModel?.defaultReasoningEffort)?.id ?? options[0]?.id ?? normalized
-  return { options, current, availability: options.length === 0 && availability === 'supported' ? 'unsupported' : availability }
+    : options.find((option) => option.id === nativeModel?.defaultReasoningEffort)?.id ?? options[0]?.id ??
+      (normalized === 'persistent' || nativeReasoningHarness(normalized) ? 'auto' : normalized)
+  return { options, current, availability: kunUltraAvailable ? 'supported' : options.length === 0 && availability === 'supported' ? 'unsupported' : availability }
 }
 
 export function composerMenuSupportsModel(

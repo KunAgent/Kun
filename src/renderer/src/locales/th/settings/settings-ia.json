@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "เปิด {{count}} จาก {{total}}",
   "settingsIaLabsGroupConversation": "บทสนทนาและบริบท",
   "settingsIaLabsGroupAutomation": "ระบบอัตโนมัติ",
-  "settingsIaLabsGroupControl": "ควบคุมคอมพิวเตอร์และเบราว์เซอร์"
+  "settingsIaLabsGroupControl": "ควบคุมคอมพิวเตอร์"
 }

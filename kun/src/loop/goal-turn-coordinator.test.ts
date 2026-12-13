@@ -223,6 +223,36 @@ describe('GoalTurnCoordinator', () => {
     unbind()
   })
 
+  it('does not execute or settle stale work after a goal is replaced', async () => {
+    const h = harness()
+    const thread = activeThread()
+    await h.threadStore.upsert(thread)
+    const timer = await h.coordinator.begin(threadId)
+    expect(timer).not.toBeNull()
+    await h.threadStore.upsert({ ...thread, goal: { ...thread.goal!, objective: 'New objective' } })
+    await h.coordinator.recordUsage(threadId, 10)
+    expect((await h.threadStore.get(threadId))?.goal?.tokensUsed).toBe(0)
+    expect(await h.coordinator.checkProgressBudget(threadId, turnId, timer!.revision)).toBe(false)
+    h.coordinator.suppressResume(turnId, 'stalled')
+    await h.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer })
+    expect((await h.threadStore.get(threadId))?.goal?.status).toBe('active')
+    expect(h.timers).toHaveLength(0)
+  })
+
+  it('honors a user stop recorded during resume backoff', async () => {
+    const h = harness()
+    const thread = activeThread()
+    await h.threadStore.upsert(thread)
+    await h.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer: null })
+    expect(h.timers).toHaveLength(1)
+    await h.threadStore.upsert({ ...thread, queueControl: {
+      reason: 'user_stop', sourceTurnId: turnId, pausedAt: '2026-07-11T00:00:01.000Z'
+    } })
+    h.timers[0]!.fn()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(h.startTurn).not.toHaveBeenCalled()
+  })
+
   it('consumes progress and deliberate-stop state before cleanup', async () => {
     const progressing = harness()
     await progressing.threadStore.upsert(activeThread())
@@ -244,7 +274,7 @@ describe('GoalTurnCoordinator', () => {
       expect(progressing.startTurn).toHaveBeenCalledWith(expect.objectContaining({
         threadId,
         request: expect.objectContaining({ clientSurface: 'tui' })
-      }))
+      }), { expectedGoalRevision: expect.stringMatching(/^goal-v1:/) })
     })
 
     const suppressed = harness()
@@ -287,7 +317,7 @@ describe('GoalTurnCoordinator', () => {
     expect(h.startTurn).toHaveBeenCalledOnce()
     expect(h.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({ threadId }),
-      { expectedLatestFailedTurnId: turnId }
+      { expectedLatestFailedTurnId: turnId, expectedGoalRevision: expect.stringMatching(/^goal-v1:/) }
     )
 
     const raced = harness()
@@ -361,7 +391,7 @@ describe('goal restart with queued inputs', () => {
     } })
     expect(await h.coordinator.resumeInterruptedGoals([{ threadId, turnId }])).toBe(1)
     expect(h.startTurn).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ clientSurface: 'tui' }) }),
-      { expectedLatestFailedTurnId: turnId })
+      { expectedLatestFailedTurnId: turnId, expectedGoalRevision: expect.stringMatching(/^goal-v1:/) })
     h.coordinator.shutdown()
   })
 

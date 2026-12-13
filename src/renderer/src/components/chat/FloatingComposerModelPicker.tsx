@@ -7,6 +7,8 @@ import { AlertCircle, ChevronDown, Cpu } from 'lucide-react'
 import { KubaiZap as Zap } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
+import { isChatGptSubscriptionGroup } from '../../lib/codex-subscription-speed-catalog'
+import { nativeReasoningHarness } from '@shared/app-settings-types-provider'
 import {
   composerCodexSpeedOptions, composerCodexSpeedTarget, composerFastModeState,
   type ComposerFastModeState, type ComposerSpeedOption, type ComposerSpeedTier
@@ -197,7 +199,7 @@ export function FloatingComposerModelPicker({
     const group = composerModelGroups.find((entry) => entry.providerId === composerProviderId)
     publishPetModel(petModel, group?.presetSource || group?.nativeHarnessId || composerProviderId, Boolean(previous.model))
   }, [petModel, composerProviderId, composerModelGroups, taskScoped])
-  const reasoningSelection = resolveComposerReasoningSelection({ groups: providerMenuGroups, model: currentModel,
+  const reasoningSelection = resolveComposerReasoningSelection({ groups: providerMenuGroups, model: currentModel, harnessId: agentHarnessId ?? agentRail?.controls.harnessId,
     providerId: selectedProviderId, effort: composerReasoningEffort, allowedEfforts: allowedReasoningEfforts,
     requireReportedLevels: taskScoped })
   const usesCodexDefault = (selectedProviderGroup?.nativeHarnessId ?? agentHarnessId ?? agentRail?.controls.harnessId) === 'codex'
@@ -299,12 +301,20 @@ export function FloatingComposerModelPicker({
       : compact ? 'min-w-0 shrink-0 max-w-[232px]' : 'min-w-0 shrink-0 max-w-[min(300px,46vw)]'
 
   useEffect(() => {
-    if (!reasoningEnabled || (taskScoped && composerReasoningEffort === undefined)) return
     const rawReasoning = normalizeComposerReasoningEffortValue(composerReasoningEffort)
+    if (rawReasoning === 'persistent' && reasoningSelection.availability === 'unknown' &&
+      (!selectedProviderGroup || selectedProviderGroup.nativeHarnessId === 'codex' || isChatGptSubscriptionGroup(selectedProviderGroup))) return
+    const modeHarness = rawReasoning === 'kun-ultra' ? 'kun' : nativeReasoningHarness(rawReasoning)
+    if (modeHarness && modeHarness === (selectedProviderGroup?.nativeHarnessId ?? agentHarnessId) &&
+      !selectedProviderGroup?.modelInfo && reasoningSelection.availability === 'unknown') return
+    // A model with no levels hides the control, but must still clear an inherited native mode.
+    const clearNativeMode = rawReasoning === 'persistent' || (modeHarness && reasoningSelection.availability === 'unsupported')
+    if ((!reasoningEnabled && !clearNativeMode) || (taskScoped && composerReasoningEffort === undefined)) return
     if (rawReasoning !== currentReasoning) {
       onComposerReasoningEffortChange?.(currentReasoning)
     }
-  }, [composerReasoningEffort, currentReasoning, onComposerReasoningEffortChange, reasoningEnabled, taskScoped])
+  }, [agentHarnessId, composerReasoningEffort, currentReasoning, onComposerReasoningEffortChange, reasoningEnabled,
+    reasoningSelection.availability, selectedProviderGroup, taskScoped])
 
   useEffect(() => { onOpenChangeRef.current?.(open) }, [open])
   useEffect(() => () => { onOpenChangeRef.current?.(false) }, [])
@@ -547,7 +557,7 @@ export function FloatingComposerModelPicker({
         {activeSpeed === 'ultrafast' ? (
           <span className="ds-composer-model-trigger-effort" data-composer-speed-active="ultrafast">{t('composerSpeedUltrafast')}</span>
         ) : null}
-        {fastModeEnabled && (!splitEffort || Boolean(activeSpeedOptions?.length)) ? (
+        {fastModeEnabled && activeSpeed !== 'ultrafast' && (!splitEffort || Boolean(activeSpeedOptions?.length)) ? (
           <Zap className="ds-composer-model-trigger-fast h-3.5 w-3.5 shrink-0 fill-current" strokeWidth={2} aria-hidden="true" />
         ) : null}
         <ChevronDown className="ds-composer-model-trigger-chevron h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />

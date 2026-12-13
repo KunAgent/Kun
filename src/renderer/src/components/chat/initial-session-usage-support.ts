@@ -75,10 +75,10 @@ export function usageHeatmapIntensityLevel(
 ): number {
   const metric = useTurns ? bucket.turns : bucket.totalTokens
   if (metric <= 0 || positiveMetrics.length === 0) return 0
-  const sorted = [...positiveMetrics].sort((left, right) => left - right)
+  // The upper rank counts ties, regardless of input order.
   let rank = 0
-  while (rank < sorted.length && sorted[rank] <= metric) rank += 1
-  return Math.max(1, Math.min(4, Math.ceil((rank / sorted.length) * 4)))
+  for (const value of positiveMetrics) if (value <= metric) rank += 1
+  return Math.max(1, Math.min(4, Math.ceil((rank / positiveMetrics.length) * 4)))
 }
 
 export function usageHasBucketActivity(bucket: Pick<DailyUsageBucket, 'totalTokens' | 'turns'>): boolean {
@@ -122,6 +122,8 @@ export function usageTotalsFromBuckets(buckets: DailyUsageBucket[]): UsageTotals
       acc.totalTokens += bucket.totalTokens
       acc.costUsd += bucket.costUsd
       acc.costCny = (acc.costCny ?? 0) + (bucket.costCny ?? 0)
+      if (bucket.reportedCostUsd !== undefined) acc.reportedCostUsd = (acc.reportedCostUsd ?? 0) + bucket.reportedCostUsd
+      if (bucket.reportedCostCny !== undefined) acc.reportedCostCny = (acc.reportedCostCny ?? 0) + bucket.reportedCostCny
       acc.valueEstimateUsd += bucket.valueEstimateUsd
       acc.valueEstimateCny = (acc.valueEstimateCny ?? 0) + (bucket.valueEstimateCny ?? 0)
       acc.valueEstimateUnpricedRequests += bucket.valueEstimateUnpricedRequests
@@ -159,7 +161,7 @@ export function usageTotalsFromBuckets(buckets: DailyUsageBucket[]): UsageTotals
   let hasEstimate = false
   let hasUnpriced = false
   for (const bucket of buckets) {
-    if (bucket.valueEstimateUsd > 0 || (bucket.valueEstimateCny ?? 0) > 0) hasEstimate = true
+    if (bucket.valueEstimateCoverage !== 'unavailable') hasEstimate = true
     if (bucket.valueEstimateUnpricedRequests > 0) hasUnpriced = true
   }
   return {
@@ -181,7 +183,7 @@ export function dailySummary(
   return t('usageHeatmapDaySummary', {
     date: bucket.date,
     tokens: formatCompactNumber(bucket.totalTokens),
-    cost: formatCost(bucket.costUsd, locale, bucket.costCny),
+    cost: formatCost(bucket.reportedCostUsd, locale, bucket.reportedCostCny, true),
     saved: formatCompactNumber(bucket.cachedTokens),
     turns: bucket.turns,
     threads: bucket.threadCount,

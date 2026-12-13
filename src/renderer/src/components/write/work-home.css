@@ -1,0 +1,185 @@
+/* Keep the live composer mounted as the home turns into a conversation. Only
+   the home scrolls as one column; the stage header stays above the scrollport. */
+.write-assistant-panel.is-stage.is-home > .write-assistant-body { display: none; }
+.write-assistant-panel.is-stage.is-home > .write-assistant-footer {
+  container: work-home / inline-size;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 38px clamp(16px, 5cqi, 48px) 86px;
+  justify-content: safe center;
+  background: radial-gradient(ellipse 56% 36% at 59% 38%, color-mix(in srgb, var(--ds-accent) 4%, transparent), transparent);
+}
+.write-assistant-panel.is-stage.is-home > .write-assistant-footer > * {
+  flex: none;
+  width: min(100%, 800px);
+  min-width: 0;
+}
+.work-home-intro {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline-start: 3px;
+  margin-bottom: 19px;
+}
+.work-home-intro h1 {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: clamp(22px, 4.5cqi, 30px);
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.work-home-intro .work-home-space { padding: 0; margin-top: 6px; }
+.work-home-intro .work-home-space-trigger {
+  max-width: 100%;
+  margin-inline-start: -8px;
+  color: var(--ds-text);
+  font-weight: 500;
+}
+.work-home-intro .work-home-space-hint,
+.work-home-intro .work-home-space-trigger svg {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.work-home-art {
+  position: relative;
+  flex: 0 0 150px;
+  height: 85px;
+  margin: 0 17px -19px 0;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--ds-accent) 58%, transparent);
+}
+.work-home-art img {
+  position: absolute;
+  width: 90px;
+  height: 90px;
+  object-fit: contain;
+  left: 30px;
+  bottom: -3px;
+}
+.is-home .write-assistant-footer .ds-composer-shell.ds-chat-composer {
+  border-radius: 20px;
+  padding: 12px 16px;
+  border-color: color-mix(in srgb, var(--ds-accent) 18%, var(--ds-border));
+  background: var(--ds-surface-card);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--ds-accent) 8%, transparent), 0 2px 6px rgb(0 0 0 / 4%);
+}
+.is-home .write-assistant-footer .ds-composer-shell.ds-chat-composer:focus-within {
+  border-color: var(--ds-focus-ring);
+}
+.is-home .write-assistant-footer .ds-composer-textarea { min-height: 86px; }
+.is-home .write-assistant-footer .ds-composer-textarea::placeholder { color: var(--ds-text-muted); }
+.work-home-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.work-home-quick,
+.work-home-search:not([data-work-paper-search='off']) {
+  display: flex;
+  align-items: center;
+  min-height: 60px;
+  width: 100%;
+  border: 1px solid var(--ds-border-muted);
+  border-radius: 13px;
+  background: var(--ds-surface-card);
+  color: var(--ds-text);
+}
+.work-home-quick {
+  padding: 8px clamp(8px, 2cqi, 16px);
+  gap: clamp(6px, 1.5cqi, 12px);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.work-home-quick svg { flex: none; }
+.work-home-quick svg:first-child,
+.work-home-row svg:first-child { color: var(--ds-accent); }
+.work-home-quick[data-work-home-action='whiteboard'] svg:first-child { color: #9173db; }
+.work-home-quick[data-work-home-action='import'] svg:first-child,
+.work-home-row[data-work-home-card='recent-document'] svg:first-child { color: #32a389; }
+.work-home-quick[data-work-home-action='search'] svg:first-child,
+.work-home-row[data-work-home-card='papers'] svg:first-child { color: #d69538; }
+.work-home-quick svg:last-child,
+.work-home-row svg:last-child { margin-inline-start: auto; color: var(--ds-text-faint); }
+.work-home-search { display: flex; min-width: 0; }
+.work-home-search:not([data-work-paper-search='off']) {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+}
+.work-home-search .work-paper-search-chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding-inline: 5px;
+  overflow-wrap: anywhere;
+}
+.work-home-search .work-paper-search-remove { flex: none; }
+.work-home-recent { margin-top: 45px; }
+.work-home-recent h2 {
+  margin: 0 0 10px 3px;
+  color: var(--ds-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.work-home-row {
+  display: grid;
+  grid-template-columns: 18px minmax(4em, 12%) minmax(0, 1fr) fit-content(35%) 15px;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  min-height: 57px;
+  padding: 0 6px;
+  border-top: 1px solid var(--ds-border-muted);
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  text-align: start;
+}
+.work-home-name { color: var(--ds-text); font-size: 14px; font-weight: 500; }
+.work-home-meta { text-align: end; }
+.work-home-quick:hover { border-color: var(--ds-border-strong); }
+.work-home-row:hover { background: var(--ds-surface-hover); }
+:is(.work-home-quick, .work-home-row):hover svg:last-child { color: var(--ds-accent); }
+:is(.work-home-quick, .work-home-row, .work-home-space-trigger, .work-home-search button):focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 1px;
+}
+@container work-home (max-width: 680px) {
+  .work-home-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .work-home-recent { margin-top: 28px; }
+  .work-home-row { gap: 8px; }
+  .work-home-art { margin-inline-end: 0; }
+}
+@container work-home (max-width: 510px) {
+  .work-home-art { display: none; }
+  .work-home-row {
+    grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 15px;
+    row-gap: 2px;
+    padding-block: 8px;
+  }
+  .work-home-name { grid-area: 1 / 2 / 2 / 4; }
+  .work-home-kind { grid-area: 2 / 2; }
+  .work-home-meta { grid-area: 2 / 3; }
+  .work-home-row svg:last-child { grid-area: 1 / 4 / 3; }
+  .work-home-quick svg:first-child { width: 21px; }
+  .is-home .write-assistant-footer .ds-composer-shell.ds-chat-composer { padding-inline: 10px; }
+}
+@container work-home (max-width: 300px) {
+  .work-home-shortcuts { grid-template-columns: 1fr; }
+  .work-home-quick { min-height: 46px; }
+}
+@media (max-height: 640px) {
+  .write-assistant-panel.is-stage.is-home > .write-assistant-footer { padding-block: 18px 32px; }
+  .work-home-recent { margin-top: 24px; }
+}

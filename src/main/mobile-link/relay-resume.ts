@@ -3,15 +3,16 @@ import { hasKunAccountSession, type KunAccountState } from '../../shared/kun-acc
 import type { MobileLinkStatus } from '../../shared/mobile-link'
 import type { RelayPreference } from './relay-preference'
 import { COMPUTER_MAX_REQUIRED } from '../../shared/computer-membership'
+import { REMOTE_MACHINE_LIMIT } from '../../shared/account-computers'
 
 type Relay = {
   enable(value: boolean, keepGrants?: boolean, desktopAccess?: boolean): Promise<MobileLinkStatus>
   dispose(keepAccess?: boolean): void
 }
 // Retrying cannot help until the account or the user acts.
-const FINAL = new Set(['LOGIN_REQUIRED', 'SECURE_STORAGE_REQUIRED', 'vip_mobile_remote_required', 'ENTITLEMENTS_UNAVAILABLE', 'DEVICE_AUTHORIZATION_REQUIRED'])
+const FINAL = new Set(['LOGIN_REQUIRED', 'SECURE_STORAGE_REQUIRED', 'vip_mobile_remote_required', 'ENTITLEMENTS_UNAVAILABLE', 'DEVICE_AUTHORIZATION_REQUIRED', REMOTE_MACHINE_LIMIT])
 const COMPUTER_FINAL = new Set(['LOGIN_REQUIRED', 'ACCOUNT_CHANGED', 'SECURE_STORAGE_REQUIRED', 'DEVICE_AUTHORIZATION_REQUIRED',
-  'DESKTOP_UNSUPPORTED', 'SCREEN_PERMISSION_REQUIRED', 'vip_mobile_remote_required', COMPUTER_MAX_REQUIRED])
+  'DESKTOP_UNSUPPORTED', 'SCREEN_PERMISSION_REQUIRED', 'vip_mobile_remote_required', COMPUTER_MAX_REQUIRED, REMOTE_MACHINE_LIMIT])
 export const RESUME_RETRY_MS = [15000, 30000, 60000, 120000, 300000, 300000]
 
 /**
@@ -84,6 +85,12 @@ export class MobileRelayResume {
     await saved
     if (turn !== this.computerSerial || owner !== this.owner || this.disposed) throw Error('ACCOUNT_CHANGED')
     return computer.enable(true)
+  }
+  async localComputerRemoved(owner: string) {
+    if (this.owner === owner) this.computerWanted = false
+    const saved = this.computerWrites.then(() => this.deps.computer?.setComputerAllowed(owner, false))
+    this.computerWrites = saved.catch(() => {})
+    await Promise.all([saved, this.forget(owner)])
   }
   private async restoreComputer(owner: string, serial: number) {
     const computer = this.deps.computer, turn = this.computerSerial

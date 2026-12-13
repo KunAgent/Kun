@@ -67,6 +67,7 @@ export function QueuePausedCaption({
         <button
           type="button"
           className={css.resumeButton}
+          data-composer-send
           data-queue-resume
           title={running ? t('queueResumeBusy') : t('composerQueue.resumeHint')}
           disabled={running || busy}

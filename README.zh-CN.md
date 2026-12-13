@@ -13,7 +13,7 @@
   &nbsp;·&nbsp;
   <a href="https://www.kun-agent.com/docs">文档</a>
   &nbsp;·&nbsp;
-  <a href="./release/release-v0.4.9.md">更新日志 (0.4.9)</a>
+  <a href="./release/release-v0.4.10.md">更新日志 (0.4.10)</a>
   &nbsp;·&nbsp;
   <a href="./SECURITY.zh-CN.md">安全策略</a>
   &nbsp;·&nbsp;
@@ -107,7 +107,7 @@ Kun 通过统一的 `DelegatedTurnRuntime` 把原生循环与外部引擎接入�
 
 在 Debian / Ubuntu 上请使用 `sudo apt install ./Kun-*.deb` 安装 `.deb`，让 apt 自动补齐 `libnotify4` 等依赖（`dpkg -i` 不会处理依赖，在精简系统上会失败）。
 
-完整变更与隐私 / 环境说明见 [0.4.9 更新日志](release/release-v0.4.9.md)。
+本次更新详情见 [0.4.10 更新日志](release/release-v0.4.10.md)。
 
 ## 从源码运行
 

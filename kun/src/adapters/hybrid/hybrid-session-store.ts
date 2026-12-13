@@ -206,6 +206,10 @@ export class HybridSessionStore implements SessionStore {
     return this.index.aggregateUsage(query, liveRecords, signal)
   }
 
+  loadUsageCheckpoints(threadId: string, sinceSeq: number) {
+    return this.delegate.loadUsageCheckpoints(threadId, sinceSeq)
+  }
+
   async loadLatestUsageSnapshots(options?: { threadIds?: string[] }): Promise<SessionLatestUsageSnapshot[]> {
     try {
       return await this.index.loadLatestUsageSnapshots(options)

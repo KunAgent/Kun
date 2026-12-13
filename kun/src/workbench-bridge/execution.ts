@@ -32,7 +32,8 @@ export async function validateExecution(bridge: WorkbenchBridge, roomId: string,
     const effort = execution.model.reasoningEffort
     const modelId = parseGatewayModelId(execution.model.model)?.model ?? execution.model.model
     const supported = provider?.modelCapabilities?.[modelId]?.reasoning?.supportedEfforts
-    if (effort && effort !== 'auto' && supported && !supported.includes(effort)) {
+    const kunUltra = effort === 'kun-ultra' && (!execution.model.harnessId || execution.model.harnessId === 'kun')
+    if (effort && effort !== 'auto' && !kunUltra && supported && !supported.some((entry) => entry === effort)) {
       throw new Error('The selected reasoning effort is unavailable for this model')
     }
     const tiers = provider?.modelCapabilities?.[modelId]?.serviceTiers

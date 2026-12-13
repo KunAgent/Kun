@@ -5,7 +5,7 @@ import { asRecord } from '../../../../kun/src/shared/value-utils'
  * `meta.child` shape Kun's own subagents use, so the timeline renders it with
  * the existing subagent card, preview and side-session view.
  */
-export type ExternalSubagentSource = 'opencode' | 'opencode2' | 'codemaker' | 'codex' | 'claude-code' | 'devin'
+export type ExternalSubagentSource = import('../../../../kun/src/contracts/external-subagent').ExternalSubagentSource
 export type ExternalSubagentStatus = 'queued' | 'running' | 'awaiting' | 'completed' | 'failed' | 'aborted'
 
 export type ExternalSubagentView = {
@@ -35,6 +35,7 @@ export type ExternalSubagentView = {
 export const EXTERNAL_SUBAGENT_SOURCE_LABELS: Record<ExternalSubagentSource, string> = {
   opencode: 'OpenCode',
   opencode2: 'OpenCode2',
+  antigravity: 'Antigravity',
   codemaker: 'CodeMaker',
   codex: 'Codex',
   'claude-code': 'Claude Code',

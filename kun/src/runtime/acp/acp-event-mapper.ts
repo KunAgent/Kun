@@ -30,7 +30,7 @@ import {
 import { acpSessionSettings } from './acp-session-settings.js'
 import { boundedCommands, boundedConfigOptions } from './acp-session-state-bounds.js'
 import type { HarnessSessionSetting } from '../../contracts/harness-session-settings.js'
-import type { ExternalSubagentSource } from '../../contracts/external-subagent.js'
+import { externalSubagentTurnId, type ExternalSubagentSource } from '../../contracts/external-subagent.js'
 import { AcpSubagentTracker } from './acp-subagent-tracker.js'
 
 export type AcpEventMapperContext = {
@@ -47,7 +47,7 @@ export type AcpEventMapperContext = {
   model?: string
   debug?: AcpDebugLog
   /** Agents whose tool calls can spawn subagents (acp-subagent-tracker). */
-  subagents?: { source: ExternalSubagentSource; mirrorSteps: boolean }
+  subagents?: { source: ExternalSubagentSource; mirrorSteps: boolean; projectedSteps?: boolean }
 }
 
 type ToolCallPhase = 'seen' | 'started' | 'finished'
@@ -90,6 +90,10 @@ export class AcpEventMapper {
     this.messages = new AcpTextSegments(ctx)
     if (ctx.subagents) {
       this.subagents = new AcpSubagentTracker({ threadId: ctx.threadId, turnId: ctx.turnId, ...ctx.subagents,
+        toolMeta: (id) => this.toolCalls.get(id)?.call._meta,
+        ...(ctx.subagents.projectedSteps ? { createChildMapper: (threadId: string) => new AcpEventMapper({
+          threadId, turnId: externalSubagentTurnId(threadId), nextId: ctx.nextId, nowIso: ctx.nowIso
+        }) } : {}),
         ...(ctx.nowIso ? { nowIso: ctx.nowIso } : {}) })
     }
   }
@@ -103,6 +107,10 @@ export class AcpEventMapper {
   }
 
   apply(update: SessionUpdate | { sessionUpdate: string }): RuntimeEventDraft[] {
+    if (this.subagents?.source === 'opencode2' && '_meta' in update) {
+      const child = update._meta?.['opencode/child-session']
+      if (child != null) return this.subagents.projectChild(child, update)
+    }
     return this.withSubagents(this.applyUpdate(update))
   }
 

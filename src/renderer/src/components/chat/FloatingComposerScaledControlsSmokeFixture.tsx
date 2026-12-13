@@ -3,8 +3,11 @@ import { createRoot } from 'react-dom/client'
 import { FloatingComposer } from './FloatingComposer'
 import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
 import type { ComposerReasoningEffort } from './floating-composer-model-picker-logic'
+import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
+import { recordComposerPredictionTurn } from '../../store/composer-prediction-turns'
+import type { ChatBlock } from '../../agent/types'
 import { defaultKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
 import { CUSTOM_SPEECH_TO_TEXT_PROVIDER_ID, type AppSettingsV1 } from '@shared/app-settings'
 import { emitRendererSettingsChanged } from '../../lib/keyboard-shortcut-settings'
@@ -20,7 +23,11 @@ runtime.speechToText = { ...runtime.speechToText, enabled: true,
   model: 'whisper-small-q5_1', apiKey: '' }
 runtime.promptOptimization.enabled = true
 const settings = { agents: { kun: runtime } } as AppSettingsV1
-const calls = { optimized: [] as string[], sent: [] as string[], transcribed: 0 }
+const variantName = new URLSearchParams(location.search).get('variant')
+const predictionVariant = variantName === 'prediction'
+if (predictionVariant) runtime.composerPrediction = { enabled: true, providerId: 'deepseek', model: 'fixture-model' }
+const predictionText = '接下来请把 Windows 和手机的真机验收项列出来，覆盖线路切换和声音重试，再补一份旧客户端的连接测试清单。'
+const calls = { optimized: [] as string[], sent: [] as string[], transcribed: 0, predictions: 0 }
 Object.assign(window, { kunGui: {
   platform: 'win32',
   getSettings: async () => settings,
@@ -29,6 +36,10 @@ Object.assign(window, { kunGui: {
     return { ok: true, text: `Optimized: ${text}`, model: 'deepseek-v4-pro', providerId: 'deepseek' }
   },
   cancelPromptOptimization: async () => undefined,
+  composerPrediction: {
+    predict: async () => { calls.predictions++; return { suggestion: predictionText } },
+    cancel: async () => undefined
+  },
   transcribeSpeech: async () => {
     calls.transcribed++
     return { ok: true, text: 'Recorded fixture text' }
@@ -37,7 +48,6 @@ Object.assign(window, { kunGui: {
 } })
 // `?variant=work`: the Work assistant composer (compact, Agent switcher, @ references).
 // `?variant=agent`: Code with a third-party Agent (its pill, permission, model + effort).
-const variantName = new URLSearchParams(location.search).get('variant')
 const workVariant = variantName === 'work'
 const agentVariant = variantName === 'agent'
 const agentRows = agentVariant ? [['kun', 'Kun', 'native-loop'], ['deepseek-harness', 'DeepSeek Harness', 'acp']].map(([id, displayName, transport]) => {
@@ -62,12 +72,22 @@ const workModelGroups = [{ providerId: 'deepseek', label: 'DeepSeek', presetSour
     reasoning: { supportedEfforts: ['auto' as const, 'high' as const], defaultEffort: 'auto' as const, requestProtocol: 'none' as const } } } }]
 
 function ReasoningFixture() {
-  const [effort, setEffort] = useState<ComposerReasoningEffort>('max')
+  const params = new URLSearchParams(location.search)
+  const kun = params.get('agent') === 'kun'
+  const persistent = !kun && params.get('effort') === 'persistent'
+  const [effort, setEffort] = useState<ComposerReasoningEffort>(kun ? 'kun-ultra' : persistent ? 'persistent' : 'ultra')
   const model = 'gpt-6.2-astra'
+  const group: ModelProviderModelGroup = kun
+    ? { providerId: 'api', label: 'API', modelIds: [model], modelProfiles: { [model]: {
+        inputModalities: ['text'], outputModalities: ['text'], supportsToolCalling: true, messageParts: ['text'],
+        reasoning: { supportedEfforts: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'auto', requestProtocol: 'openai-responses' }
+      } } }
+    : { providerId: 'native', nativeHarnessId: 'codex', label: 'Codex', modelIds: [model],
+        modelInfo: { [model]: { id: model, reasoningEfforts: persistent
+          ? ['high', 'max', 'persistent', 'ultra'] : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] } } }
   return <main style={{ position: 'fixed', bottom: 48, right: 32 }}>
-    <FloatingComposerModelPicker compact={false} mode="select" composerModel={model} composerProviderId="native"
-      composerPickList={[]} composerModelGroups={[{ providerId: 'native', nativeHarnessId: 'codex', label: 'Codex', modelIds: [model],
-        modelInfo: { [model]: { id: model, reasoningEfforts: ['low', 'medium', 'high', 'max'] } } }]}
+    <FloatingComposerModelPicker compact={false} mode="select" composerModel={model} composerProviderId={group.providerId}
+      agentHarnessId={kun ? 'kun' : 'codex'} composerPickList={[]} composerModelGroups={[group]}
       composerReasoningEffort={effort} onComposerReasoningEffortChange={setEffort}
       quickEffort canChangeModel onComposerModelChange={() => undefined} />
   </main>
@@ -100,16 +120,31 @@ function WorkFixture() {
 }
 
 function Fixture() {
-  const [input, setInput] = useState('Explain the proposed change')
-  const [mode, setMode] = useState<'plan' | 'agent' | 'auto'>(agentVariant ? 'agent' : 'plan')
+  const [input, setInput] = useState(predictionVariant ? '' : 'Explain the proposed change')
+  const [predictionBlocks, setPredictionBlocks] = useState<ChatBlock[]>([])
+  const predictionThread = 'prediction-fixture'
+  if (predictionVariant) Object.assign(window, {
+    composerPredictionFixture: {
+      finish: (turnId: string) => {
+        setPredictionBlocks([
+          { kind: 'user', id: `${turnId}-user`, turnId, text: '先验证桌面，再看真机。' },
+          { kind: 'assistant', id: `${turnId}-assistant`, turnId, text: '桌面验证通过，真机验收待做。' }
+        ])
+        recordComposerPredictionTurn(predictionThread, turnId)
+      },
+      clear: () => setInput('')
+    }
+  })
+  const [mode, setMode] = useState<'plan' | 'agent' | 'auto'>(agentVariant || predictionVariant ? 'agent' : 'plan')
   const [effort, setEffort] = useState<'auto' | 'high'>('high')
   Object.assign(window, { composerFixtureEffort: setEffort })
   const model = agentVariant ? 'deepseek-v41-flash' : 'deepseek-chat-with-a-long-model-name'
   return <main className="ds-chat-stage" style={{ width: '100%', paddingTop: 48 }}>
     <FloatingComposer
-      workspaceRootOverride="/fixture/workspace" activeThreadIdOverride={null}
+      workspaceRootOverride="/fixture/workspace" activeThreadIdOverride={predictionVariant ? predictionThread : null}
       input={input} setInput={setInput} mode={mode} setMode={setMode}
       busy={false} runtimeReady hasActiveThread taskSurface="code"
+      predictionContext={predictionVariant ? { threadId: predictionThread, blocks: predictionBlocks } : undefined}
       queuedMessages={[]} onRemoveQueuedMessage={() => undefined}
       composerModel={model} composerPickList={[model]}
       {...(agentVariant ? { onTaskSurfaceChange: () => undefined,

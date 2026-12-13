@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type ReactElement } from 'react'
+import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
 import { WorkbenchLeftSidebar } from './WorkbenchLeftSidebar'
 import { useWorkbenchTurnActions } from './useWorkbenchTurnActions'
 import { CodeWorkspaceProjectDialog } from '../chat/CodeWorkspaceProjectDialog'
@@ -171,6 +172,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         </main>
       ) : (
       <WriteAssistantStageContext.Provider value={writeAssistantStageProps ?? null}>
+      <ConversationBoardOpenContext.Provider value={codeRightTabs.expanded && rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board}>
       <WorkbenchStageRouter
         route={normalizedRoute}
         adeDraftOpen={adeDraftOpen === true}
@@ -320,6 +322,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
           onOpenView: openManagedExtensionView
         }}
       />
+      </ConversationBoardOpenContext.Provider>
       </WriteAssistantStageContext.Provider>
       )}
       {focusedCanvasWorkspace}

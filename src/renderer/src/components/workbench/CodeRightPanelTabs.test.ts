@@ -16,7 +16,7 @@ describe('CodeRightPanelTabs', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('shows the worker seat in a compact tile and keeps the status dot separate', () => {
+  it('keeps the worker avatar stable across seat changes and the status dot separate', () => {
     const id = workerSessionTabId('worker-preview')
     const state = openCodeRightTab(emptyCodeRightTabsState(), id)
     let renderer: ReactTestRenderer | undefined
@@ -29,10 +29,11 @@ describe('CodeRightPanelTabs', () => {
         }))
       })
       const tab = renderer!.root.findByProps({ role: 'tab', 'aria-label': 'Code review' })
-      expect(tab.findByProps({ 'data-kubai-icon': 'bot' }).props.width).toBe(14)
+      const face = tab.findByProps({ 'data-wf-pack': 'blocks' }).props['data-wf-id']
+      expect(face).toMatch(/^blocks\//)
       act(() => rememberWorkerSeats(new Map([['worker-preview', 2]])))
       const avatar = tab.findByProps({ 'data-size': 24 })
-      expect(avatar.findByProps({ 'data-kubai-icon': 'layers' }).props.width).toBe(14)
+      expect(avatar.findByType('svg').props).toMatchObject({ 'data-wf-id': face, width: 24 })
       expect(tab.findByProps({ 'data-worker-tab-dot': 'muted' })).toBeTruthy()
       expect(avatar.findAllByProps({ 'data-worker-tab-dot': 'muted' })).toHaveLength(0)
     } finally {

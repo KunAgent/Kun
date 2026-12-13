@@ -137,6 +137,32 @@ describe('workbench task mode', () => {
     }
   })
 
+  it('retains opt-in through first submission, but never carries it to another Code board', () => {
+    const thread = codeThread()
+    const Harness = () => {
+      useWorkbenchTaskSurface({
+        activeThreadId: thread.id, threads: [thread], workspaceRoot: '/workspace',
+        activeSkillWorkspace: '/workspace', createThread: vi.fn(), deleteThread: vi.fn(),
+        setComposerMode: vi.fn(), setComposerOrchestration: vi.fn()
+      })
+      return null
+    }
+    const initial = useDesignWorkspaceStore.getState()
+    let renderer!: ReactTestRenderer
+    try {
+      act(() => { renderer = create(createElement(Harness)) })
+      useDesignWorkspaceStore.setState({ drawingCreationSubmitting: true, designContext: { patternChoice: { mode: 'auto' } } })
+      act(() => useCodeCanvasDesignSurface.getState().showDesignDocument(thread.id, '/workspace', 'first'))
+      expect(useDesignWorkspaceStore.getState().designContext.patternChoice?.mode).toBe('auto')
+      useDesignWorkspaceStore.setState({ drawingCreationSubmitting: false })
+      act(() => useCodeCanvasDesignSurface.getState().showDesignDocument(thread.id, '/workspace', 'second'))
+      expect(useDesignWorkspaceStore.getState().designContext.patternChoice).toBeUndefined()
+    } finally {
+      act(() => renderer?.unmount())
+      useDesignWorkspaceStore.setState(initial)
+    }
+  })
+
   it('does not inherit an empty-workspace Design draft into an existing thread', () => {
     writeWorkbenchTaskIntent(workbenchTaskIntentScope(null, '/workspace'), {
       surface: 'design',

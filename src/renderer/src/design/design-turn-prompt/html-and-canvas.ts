@@ -16,6 +16,7 @@ import { takeLastLintFindings } from "../canvas/design-lint"
 import type { DesignHtmlElementContext } from "../design-composer-context"
 import { formatDesignHtmlQualityFindings } from "../design-html-quality"
 import type { DesignFrameContext, DesignTurnOptions, ScreenTurnOptions } from './shared'
+import { htmlPatternLines } from './pattern'
 import { RUNTIME_PAGE_POLICY_LINE, formatCanvasTargetFrameLines, formatContextLocationLines, formatDerivedTokenLines, formatDesignTargetFrameLines, formatScreenManifestLines } from './shared'
 import {
   DESIGN_CANVAS_EXAMPLE_LINES,
@@ -102,6 +103,7 @@ export function buildScreenTurnPrompt(options: ScreenTurnOptions): string {
   if (contextLocationLines.length > 0) {
     lines.push('', ...contextLocationLines)
   }
+  lines.push(...htmlPatternLines(options))
   const htmlElementLines = formatHtmlElementContextLines(options.htmlElementContext)
   if (htmlElementLines.length > 0) {
     lines.push('', ...htmlElementLines)

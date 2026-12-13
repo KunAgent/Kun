@@ -567,7 +567,7 @@ export function Workbench(): ReactElement {
     startNewWriteAssistantConversation, pickWriteAssistantWorkspace, applySddFramework,
     startNewSddAssistantConversation, devPreviewBlocks, latestDevPreviewUrl,
     extensionWorkspaceRoot, selectedPreviewElementCount, selectedModelSupportsImageInput,
-    attachDevPreviewContext, clearDevPreviewContexts, activeCodeCanvasWorkspace,
+    attachDevPreviewContext, clearDevPreviewContexts, addComposerImageBase64, activeCodeCanvasWorkspace,
     filePreviewTarget, openFilePreviewTargets, openWorkspaceFilePreviewTarget,
     closeWorkspaceFilePreviewTarget, pinnedFilePreviewTargetKeys, preserveFilePreviewTargets,
     togglePinnedFilePreviewTarget, closeOtherFilePreviewTargets, togglePreserveFilePreviewTargets,

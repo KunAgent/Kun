@@ -15,6 +15,9 @@
   "usagePanelModeLabel": "Показывать лимиты как",
   "usagePanelModeUsed": "Израсходовано",
   "usagePanelModeLeft": "Осталось",
+  "trayQuotaProviderWindow": "Сервис / период",
+  "trayQuotaResetCount": "Сброс / кол-во",
+  "trayQuotaRemaining": "Остаток",
   "usagePanelShowUsedHint": "Показать, сколько израсходовано в каждом окне",
   "usagePanelShowLeftHint": "Показать, сколько осталось в каждом окне",
   "usagePanelUsedPercent": "израсх. {{percent}}",
@@ -114,5 +117,16 @@
   "usagePanelByModel": "По моделям",
   "usagePanelByAgent": "По Agent",
   "usagePanelAgentUsage": "Использование по Agent",
-  "usagePanelAgentsEmpty": "В этом периоде нет использования Agent."
+  "usagePanelAgentsEmpty": "В этом периоде нет использования Agent.",
+  "usagePanelAllTokens": "Всего токенов",
+  "usagePanelShare": "Доля",
+  "usagePanelShareOfTotal": "{{percent}} от общего объёма",
+  "usagePanelDetails": "Подробности использования",
+  "usagePanelModelCount": "Моделей: {{count}}",
+  "usagePanelViewAccount": "Посмотреть лимиты аккаунта",
+  "usagePanelShortCost": "Стоимость",
+  "usagePanelIncludesSide": "Включая субагентов",
+  "usagePanelNoEstimate": "Нет оценки по тарифам API",
+  "usagePanelReportedLabel": "Стоимость по данным провайдера",
+  "usagePanelEstimatedLabel": "Оценка по тарифам API"
 }

@@ -12,6 +12,7 @@ import { AssistantEnrollmentFlow } from './AssistantEnrollmentFlow'
 import { AssistantLogo } from './AssistantLogo'
 import { useAssistantHistory } from './use-assistant-history'
 import { AssistantThread } from './AssistantThread'
+import { assistantComposerCompletion } from './assistant-composer-prediction'
 import { assistantProductLabel } from './assistant-catalog'
 import { recentlySeen, relativeTime } from './assistant-format'
 import { assistantMailbox, startAssistantMailbox, useAssistantMailboxStore } from './assistant-mailbox-store'
@@ -62,6 +63,14 @@ export function AssistantConversationStage({ selection, onToggleLeftSidebar }: {
     ? status?.assistants.find((item) => item.id === selection.id)
     : enrollment ? undefined : status?.assistants.find((item) => item.enrollmentId === selection.id)
   const history = useAssistantHistory(assistant?.id, status)
+  const predictionScope = useRef<{ id?: string; since: number }>({ since: Date.now() })
+  if (predictionScope.current.id !== assistant?.id) {
+    predictionScope.current = { id: assistant?.id, since: Date.now() }
+  }
+  const visibleSince = predictionScope.current.since
+  const predictionCompletion = useMemo(() => assistant && status && !taskCenter
+    ? assistantComposerCompletion({ assistantId: assistant.id, tasks: status.tasks,
+      notes: status.notes, visibleSince }) : null, [assistant, status, taskCenter, visibleSince])
   // Approving turns the enrollment into an assistant; follow it into its conversation.
   useEffect(() => {
     if (selection.kind === 'enrollment' && assistant) openAssistantConversation({ kind: 'assistant', id: assistant.id })
@@ -183,7 +192,8 @@ export function AssistantConversationStage({ selection, onToggleLeftSidebar }: {
     </div>
     <footer className="flex shrink-0 justify-center px-5 pb-4 pt-2">
       {assistant && assistant.keyAvailable && allowed ? <AssistantComposer assistant={assistant} draft={draft} onDraft={setDraft} replyTo={replyTo}
-        onClearReply={() => setReplyTo(null)} busy={busy} onSend={send} focusSignal={focusSignal} />
+        onClearReply={() => setReplyTo(null)} busy={busy} onSend={send} focusSignal={focusSignal}
+        predictionCompletion={predictionCompletion} predictionAvailable={!taskCenter} />
         : <AssistantComposerPlaceholder text={!allowed ? membershipMessage : assistant ? t('assistantMailboxKeyMissing') : enrollment?.requests.length ? t('assistantComposerAfterApprove') : t('assistantComposerAfterConnect')} />}
     </footer>
   </section>

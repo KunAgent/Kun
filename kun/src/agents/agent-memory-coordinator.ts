@@ -1,4 +1,5 @@
 import { agentMemoryCaptureInput } from './agent-memory-forgetting.js'
+import { planAgentFact } from './agent-memory-facts.js'
 import type { RoomReview } from '../contracts/room-deliveries.js'
 import type { AgentHandoff } from '../contracts/agent-handoffs.js'
 import type { Room } from '../contracts/rooms.js'
@@ -232,19 +233,27 @@ export class AgentMemoryCoordinator {
           captureScope: { conversationId: job.memoryConversationId ?? job.roomId, taskId: job.taskScopeId,
             handoffId: job.memoryConversationId === job.roomId ? job.handoffId : undefined },
           runId: job.runId!, sourceMessageIds: job.messageIds }
-        if (decided.action === 'create' && !reviewReason) {
+        if (record.factKey) {
+          Object.assign(record, await planAgentFact(this.deps.agentMemory!, record))
+          if (record.changeKind === 'noop') continue
+          if (reviewReason) { record.changeKind = 'review'; record.reason = reviewReason }
+        }
+        if (record.action === 'create' && !reviewReason && (!record.factKey || record.changeKind === 'create')) {
           const id = agentStableId('mem-agent-auto', job.participantAgentId, job.memoryConversationId ?? job.roomId, job.taskScopeId ?? '', job.handoffId ?? '',
             decided.candidate.sources.map((source) => source.id + ':' + source.contentHash).sort().join('|'), decided.candidate.content)
           const store = this.deps.agentMemory!.store()
           if (!store.createWithId) throw new Error('idempotent memory storage unavailable')
           const salvage = evaluateDecisionSalvage(decided.candidate)
           const memory = await store.createWithId(id, { ...decided.candidate, scope: 'user',
+            factKey: record.factKey, normalizedValue: record.normalizedValue,
             agentContext: { schemaVersion: 1, agentId: job.participantAgentId, sourceConversationId: job.memoryConversationId ?? job.roomId,
               sourceHandoffId: job.memoryConversationId === job.roomId ? job.handoffId : undefined,
               sourceRootRequestId: job.rootRequestId, sourceTaskId: job.taskScopeId, shared: false, sharedConversationIds: [], sharedProjectRoots: [], locked: salvage.protected,
               originFingerprint: createHash('sha256').update(JSON.stringify(decided.candidate.sources)).digest('hex') },
             provenance: { kind: 'inference', origin: 'agent-memory-capture:' + job.runId } })
           record.status = 'completed'; record.memoryId = memory.id; saved++
+        } else if (record.factKey) {
+          pending++
         } else if (reviewReason) {
           // Held for human review (e.g. its comparisons were quarantined at
           // the extraction boundary): never auto-apply, even when the

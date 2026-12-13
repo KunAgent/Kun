@@ -24,6 +24,7 @@ import {
 } from './network-policy'
 import { resolveBrowserUseUpstreamProxy } from './browser-use-upstream-proxy'
 import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
+import { reconcileBrowserUsePreviewPointer } from './browser-use-preview-pointer'
 import {
   ACTION_DECISION_TIMEOUT_MS,
   BrowserUseOperationAbortedError,
@@ -638,6 +639,7 @@ export abstract class BrowserUseManagerFoundation {
     return defaultBrowserUseViewState(this.options.settings(), this.now())
   }
   protected publish(entry: BrowserSessionEntry): void {
+    reconcileBrowserUsePreviewPointer(entry)
     const state = this.state(entry)
     this.options.onState?.(state)
     const window = entry.mount?.window

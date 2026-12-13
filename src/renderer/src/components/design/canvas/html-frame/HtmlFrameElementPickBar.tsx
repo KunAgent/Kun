@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CornerDownRight, MessageSquareText, Type, X } from 'lucide-react'
+import { ArrowUp, Check, CornerDownRight, MessageSquareText, Shapes, Type, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 export type ElementPickBarRect = {
@@ -35,6 +35,7 @@ type HtmlFrameElementPickBarProps = {
   onAskKun: (promptSeed?: string) => void
   onSelectParent: () => void
   onSelectHit: () => void
+  onPickIcon?: () => void
   onToggleTextEditor: () => void
   onClear: () => void
 }
@@ -85,6 +86,7 @@ export function HtmlFrameElementPickBar({
   onAskKun,
   onSelectParent,
   onSelectHit,
+  onPickIcon,
   onToggleTextEditor,
   onClear
 }: HtmlFrameElementPickBarProps): React.JSX.Element {
@@ -146,6 +148,12 @@ export function HtmlFrameElementPickBar({
             <Type className="h-3.5 w-3.5" strokeWidth={2} />
           </button>
         ) : null}
+        {onPickIcon && (
+          <button type="button" onClick={onPickIcon} title={t('designIcons')} aria-label={t('designIcons')}
+            disabled={editor.statusKind === 'saving' || editor.changed} className={iconButtonClass}>
+            <Shapes className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        )}
         <label className="pointer-events-auto flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] bg-ds-hover/40 px-2 dark:bg-white/8">
           <MessageSquareText className="h-3 w-3 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
           <input

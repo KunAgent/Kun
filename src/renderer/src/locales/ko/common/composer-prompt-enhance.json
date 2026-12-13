@@ -1,4 +1,5 @@
 {
+  "composerPredictionAccept": "제안 적용",
   "composerPromptEnhance": "프롬프트 개선",
   "composerPromptEnhanceHint": "프롬프트 개선 · {{model}}(으)로 초안을 다시 씁니다",
   "composerPromptEnhanceHintDefault": "프롬프트 개선 · Kun 기본 모델로 초안을 다시 씁니다",

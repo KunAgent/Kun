@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { foldedRanges, syntaxTree } from '@codemirror/language'
 import { markdown as cmMarkdown, markdownLanguage as cmMarkdownLang } from '@codemirror/lang-markdown'
-import { EditorSelection, EditorState, Prec, StateEffect, Transaction, type Range } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect, Transaction, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type {
   DailyNoteLinkSummary,
@@ -14,6 +14,7 @@ import type { DailyNotesCopy } from './copy'
 import { createNoteAttachmentEditor, refreshAttachmentsEffect } from './attachment-editor'
 import type { NoteAttachmentSession, useNoteAttachmentInput } from './attachments'
 import { MentionPopover, type MentionTriggerState } from './mention-menu'
+import { convertSelectedNoteLine, literalTitleStart, originalConversion } from './original-editing'
 import {
   dailyNoteFoldingExtension,
   isTaskSubtreeFolded,
@@ -41,6 +42,7 @@ type EditorCallbacks = {
   canSend: boolean
   canStartSession: boolean
   canZoom: boolean
+  original?: OriginalEditorOptions
   onSendLine: (line: number, draftOnly: boolean) => void
   onStartSessionLine?: (line: number) => void
   onZoomLine?: (line: number) => void
@@ -238,6 +240,27 @@ class InlineTaskActionsWidget extends WidgetType {
   ignoreEvent(): boolean { return true }
 }
 
+type OriginalEditorOptions = {
+  source: boolean
+  detailLabel: string
+  onUpdate: (update: ViewUpdate) => void
+}
+
+class OriginalTaskDetail extends WidgetType {
+  constructor(readonly label: string, readonly task: string, readonly callbacks: RefObject<EditorCallbacks>) { super() }
+  eq(other: OriginalTaskDetail): boolean { return this.label === other.label && this.task === other.task }
+  toDOM(view: EditorView): HTMLElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'note-original-task-detail'
+    button.textContent = `${this.label} ›`
+    button.setAttribute('aria-label', `${this.task}: ${this.label}`)
+    button.addEventListener('mousedown', event => event.preventDefault())
+    button.addEventListener('click', () => this.callbacks.current.onZoomLine?.(view.state.doc.lineAt(view.posAtDOM(button)).number - 1))
+    return button
+  }
+}
+
 function decorateLineTask(
   view: EditorView,
   ranges: Range<Decoration>[],
@@ -305,12 +328,17 @@ function decorateLineTask(
       decoration: Decoration.replace({ widget: chip })
     })
   }
-  if (parsed.idRange) {
-    metaDecorations.push({ from: rel(parsed.idRange.from), to: rel(parsed.idRange.to), decoration: Decoration.replace({}) })
-  }
   metaDecorations.sort((a, b) => a.from - b.from)
   for (const item of metaDecorations) {
     ranges.push(item.decoration.range(item.from, item.to))
+  }
+
+  const original = callbacks.current.original
+  if (original && view.state.field(originalConversion, false)?.from === lineFrom) {
+    ranges.push(Decoration.line({ class: 'note-original-converted' }).range(lineFrom))
+    if (canZoom && onZoomLine) ranges.push(Decoration.widget({
+      widget: new OriginalTaskDetail(original.detailLabel, taskLabel, callbacks), side: 2
+    }).range(rel(parsed.end)))
   }
 
   if (!parsed.link && !parsed.done && parsed.text.length > 0 && (canSend || canStartSession)) {
@@ -327,25 +355,54 @@ function decorateLineTask(
   }
 }
 
-function taskDecorations(view: EditorView, callbacks: RefObject<EditorCallbacks>): DecorationSet {
+function taskDecorations(view: EditorView, callbacks: RefObject<EditorCallbacks>) {
   const ranges: Range<Decoration>[] = []
+  const atomic: Range<Decoration>[] = []
+  const hideMetadata = (from: number, to: number) => {
+    const range = Decoration.replace({}).range(from, to)
+    ranges.push(range)
+    atomic.push(range)
+  }
   const tasksByLine = new Map(parseTasks(view.state.doc.toString()).map(task => [task.line, task]))
   for (const task of tasksByLine.values()) {
     if (!task.taskId) continue
-    const title=view.state.doc.sliceString(task.bodyFrom,task.metaFrom)
-    const token=' <!--kun:literal-->'
-    if(title.endsWith(token))ranges.push(Decoration.replace({}).range(task.metaFrom-token.length,task.metaFrom))
-    for(let line=task.line+2;line<=view.state.doc.lines;line++){
-      const note=view.state.doc.line(line)
-      if(note.from>task.blockEnd)break
-      const prefix=/^(\s*)<!--kun:note-->/.exec(note.text)
-      if(prefix)ranges.push(Decoration.replace({}).range(note.from+prefix[1].length,note.from+prefix[0].length))
+    const literal = literalTitleStart(task, view.state.doc.line(task.line + 1).text)
+    if (literal !== null) hideMetadata(literal, task.metaFrom)
+    if (task.idRange) hideMetadata(task.idRange.from, task.idRange.to)
+    for (let index = task.line + 2; index <= view.state.doc.lines; index++) {
+      const note = view.state.doc.line(index)
+      if (note.from > task.blockEnd) break
+      const prefix = /^(\s*)<!--kun:note-->/.exec(note.text)
+      if (prefix) hideMetadata(note.from + prefix[1].length, note.from + prefix[0].length)
     }
   }
+  const original = callbacks.current.original
+  const pack = () => ({ decorations: Decoration.set(ranges, true), atomic: Decoration.set(atomic, true) })
+  if (original?.source) return pack()
+  const seen = new Set<string>()
   for (const visible of view.visibleRanges) {
     syntaxTree(view.state).iterate({
       ...visible,
       enter({ name, from, to }) {
+        if (original) {
+          const key = `${name}:${from}:${to}`
+          if (seen.has(key)) return
+          seen.add(key)
+          const line = view.state.doc.lineAt(from)
+          const selected = view.state.selection.main
+          const active = selected.from <= line.to && selected.to >= line.from
+          if (/^ATXHeading[1-6]$/.test(name)) {
+            ranges.push(Decoration.line({ class: `note-original-heading h${name.slice(-1)}` }).range(line.from))
+          } else if (name === 'QuoteMark') {
+            ranges.push(Decoration.line({ class: 'note-original-quote' }).range(line.from))
+          } else if (name === 'StrongEmphasis' || name === 'Emphasis' || name === 'Link') {
+            ranges.push(Decoration.mark({ class: `note-original-${name}` }).range(from, to))
+          }
+          if (!active && (name === 'HeaderMark' || name === 'QuoteMark' || name === 'EmphasisMark')) {
+            const end = name === 'EmphasisMark' ? to : to + (/^[ \t]+/.exec(view.state.doc.sliceString(to, line.to))?.[0].length ?? 0)
+            ranges.push(Decoration.replace({}).range(from, end))
+          }
+        }
         if (name !== 'TaskMarker') return
         const line = view.state.doc.lineAt(from)
         const prefix = view.state.doc.sliceString(line.from, from)
@@ -356,22 +413,24 @@ function taskDecorations(view: EditorView, callbacks: RefObject<EditorCallbacks>
       }
     })
   }
-  return Decoration.set(ranges, true)
+  return pack()
 }
 
 function markdownTasks(callbacks: RefObject<EditorCallbacks>) {
-  return ViewPlugin.fromClass(class {
-    decorations: DecorationSet
-    constructor(view: EditorView) { this.decorations = taskDecorations(view, callbacks) }
+  const plugin = ViewPlugin.fromClass(class {
+    ranges: ReturnType<typeof taskDecorations>
+    constructor(view: EditorView) { this.ranges = taskDecorations(view, callbacks) }
     update(update: ViewUpdate): void {
       const refreshed = update.transactions.some(tr => tr.effects.some(e => e.is(refreshLinksEffect)))
       const foldChanged = foldedRanges(update.startState) !== foldedRanges(update.state)
       if (refreshed || foldChanged || update.docChanged || update.viewportChanged ||
+          (callbacks.current.original && update.selectionSet) ||
           syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = taskDecorations(update.view, callbacks)
+        this.ranges = taskDecorations(update.view, callbacks)
       }
     }
-  }, { decorations: plugin => plugin.decorations })
+  }, { decorations: instance => instance.ranges.decorations })
+  return [plugin, EditorView.atomicRanges.of(view => view.plugin(plugin)?.ranges.atomic ?? Decoration.none)]
 }
 
 class LineHint extends WidgetType {
@@ -465,6 +524,7 @@ type EditorProps = {
   api?: DailyNotesApi
   attachmentSession?: NoteAttachmentSession
   attachmentInput?: ReturnType<typeof useNoteAttachmentInput>
+  original?: OriginalEditorOptions
   viewRef: RefObject<EditorView | null>
   onEdit: (day: string, text: string) => void
   onSendLine: (line: number, draftOnly: boolean) => void
@@ -494,13 +554,16 @@ export function NoteEditor({
   onStartSessionLine,
   onZoomLine,
   onZoomOut,
-  onOpenLink
+  onOpenLink,
+  original
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const editorHost = useRef<HTMLDivElement>(null)
   const startDoc = useRef(value)
   startDoc.current = value
   const syncingExternal = useRef(false)
+  const folding = useRef(new Compartment())
+  const source = original?.source
   const editRef = useRef(onEdit)
   editRef.current = onEdit
   const [mention, setMention] = useState<MentionTriggerState | null>(null)
@@ -511,7 +574,7 @@ export function NoteEditor({
     onSendLine, onStartSessionLine, onZoomLine, onZoomOut, onOpenLink
   })
   callbacks.current = {
-    copy, summaries, canSend, canStartSession, canZoom,
+    copy, summaries, canSend, canStartSession, canZoom, original,
     onSendLine, onStartSessionLine, onZoomLine, onZoomOut, onOpenLink
   }
 
@@ -569,7 +632,20 @@ export function NoteEditor({
 
   useLayoutEffect(() => {
     const outlinerKeys = Prec.high(keymap.of([
-      { key: 'Mod-Enter', run: cycleDailyNoteTodo },
+      { key: 'Mod-Enter', run: view => {
+        if (!callbacks.current.original) return cycleDailyNoteTodo(view)
+        if (view.composing) return false
+        const { doc, selection } = view.state
+        const line = doc.lineAt(selection.main.from)
+        if (selection.ranges.length !== 1 || selection.main.to > line.to) return false
+        const task = parseTasks(doc.toString()).find(item => item.line === line.number - 1)
+        if (task) {
+          if (!task.taskId) return cycleDailyNoteTodo(view)
+          view.dispatch({ changes: toggleDailyNoteTaskChange(task, !task.done), userEvent: 'input' })
+          return true
+        }
+        return line.length ? convertSelectedNoteLine(view) : cycleDailyNoteTodo(view)
+      } },
       { key: 'Enter', run: handleDailyNoteEnter },
       { key: 'Tab', run: indentDailyNoteLine },
       { key: 'Shift-Tab', run: outdentDailyNoteLine },
@@ -606,7 +682,8 @@ export function NoteEditor({
           EditorView.clipboardInputFilter.of(stripDailyTodoIds),
           createNoteAttachmentEditor(attachmentSessionRef),
           cmMarkdown({ base: cmMarkdownLang }),
-          dailyNoteFoldingExtension(foldCallbacks),
+          folding.current.of(callbacks.current.original?.source ? [] : dailyNoteFoldingExtension(foldCallbacks)),
+          callbacks.current.original ? originalConversion : [],
           markdownTasks(callbacks),
           history(),
           taskShortcut,
@@ -624,6 +701,7 @@ export function NoteEditor({
             if (update.docChanged && !syncingExternal.current) {
               editRef.current(day, update.state.doc.toString())
             }
+            callbacks.current.original?.onUpdate(update)
             if (api?.listTargets && (update.docChanged || update.selectionSet || update.focusChanged)) {
               setMention(detectMention(update.view, host.current))
             }
@@ -654,6 +732,14 @@ export function NoteEditor({
       syncingExternal.current = false
     }
   }, [value, viewRef])
+
+  useLayoutEffect(() => {
+    if (source === undefined) return
+    viewRef.current?.dispatch({ effects: [
+      folding.current.reconfigure(source ? [] : dailyNoteFoldingExtension(foldCallbacks)),
+      refreshLinksEffect.of(null)
+    ] })
+  }, [source, viewRef])
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: refreshLinksEffect.of(null) })

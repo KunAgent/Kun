@@ -187,6 +187,7 @@ describe('ClawRuntime', () => {
   it('handles webhook /help as an IM command before starting a Kun turn', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.channels = [buildChannel({ provider: 'weixin' as const, id: 'channel_weixin' })]
     const { store } = mutableSettingsStore(settings)
     const runtimeRequest = vi.fn()
@@ -197,11 +198,11 @@ describe('ClawRuntime', () => {
       logError: () => undefined,
       createScheduledTaskFromText
     })
-    const body = JSON.stringify({ text: '/help', provider: 'weixin', channelId: 'channel_weixin' })
+    const body = JSON.stringify({ text: '/help', chatId: 'wx_1', senderId: 'wx_1', messageId: 'msg_1', provider: 'weixin', channelId: 'channel_weixin' })
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -233,6 +234,7 @@ describe('ClawRuntime', () => {
   it('records WeChat webhook conversations and returns the GUI-generated reply', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
@@ -289,7 +291,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -336,6 +338,7 @@ describe('ClawRuntime', () => {
   it('passes non-default agent approval/sandbox settings through the WeChat webhook path without downgrading', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.agents.kun.approvalPolicy = 'untrusted'
     settings.agents.kun.sandboxMode = 'read-only'
@@ -394,7 +397,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -432,19 +435,23 @@ describe('ClawRuntime', () => {
     })
   })
 
-  it('backfills a WeChat conversation when an existing channel thread handles the webhook', async () => {
+  it('creates a fresh private binding instead of inheriting a channel-only thread', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_500
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
       id: 'channel_weixin',
       label: 'WeChat',
-      threadId: 'thr_weixin',
+      threadId: 'thr_unverified',
       conversations: []
     })]
     const { current, store } = mutableSettingsStore(settings)
     const runtimeRequest = vi.fn(async (_settings, path, init) => {
+      if (path === '/v1/threads' && init.method === 'POST') {
+        return { ok: true, status: 201, body: JSON.stringify({ id: 'thr_weixin' }) }
+      }
       if (path === '/v1/threads/thr_weixin/turns' && init?.method === 'POST') {
         return { ok: true, status: 202, body: JSON.stringify({ turnId: 'turn_weixin' }) }
       }
@@ -485,7 +492,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -505,6 +512,7 @@ describe('ClawRuntime', () => {
       handleWebhook: (request: typeof req, response: typeof res) => Promise<void>
     }).handleWebhook(req, res)
 
+    expect(runtimeRequest.mock.calls.map((call) => call[1])).not.toContain('/v1/threads/thr_unverified/turns')
     expect(status).toBe(200)
     expect(JSON.parse(responseBody)).toMatchObject({
       ok: true,

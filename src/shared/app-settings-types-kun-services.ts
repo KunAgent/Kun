@@ -124,6 +124,12 @@ export type KunTextToSpeechSettingsV1 = {
   timeoutMs: number
 }
 
+export type KunComposerPredictionSettingsV1 = {
+  enabled: boolean
+  providerId: string
+  model: string
+}
+
 export type KunPromptOptimizationSettingsV1 = {
   /** Shows the composer's prompt-enhance button. */
   enabled: boolean
@@ -374,7 +380,7 @@ export type KunWorktreeSettingsPatchV1 = {
 export type KunRuntimeSettingsPatchV1 = Partial<
   Omit<
     KunRuntimeSettingsV1,
-    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
+    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'composerPrediction' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
   >
 > & {
   mcpSearch?: Partial<KunMcpSearchSettingsV1>
@@ -390,6 +396,7 @@ export type KunRuntimeSettingsPatchV1 = Partial<
   speechToText?: Partial<KunSpeechToTextSettingsV1>
   speak?: Partial<KunSpeakSettingsV1>
   textToSpeech?: Partial<KunTextToSpeechSettingsV1>
+  composerPrediction?: Partial<KunComposerPredictionSettingsV1>
   promptOptimization?: Partial<KunPromptOptimizationSettingsV1>
   musicGeneration?: Partial<KunMusicGenerationSettingsV1>
   videoGeneration?: Partial<KunVideoGenerationSettingsV1>

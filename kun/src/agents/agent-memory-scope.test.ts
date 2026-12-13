@@ -44,6 +44,29 @@ describe.each([false, true])('agent memory ownership (fallback=%s)', (fallback) 
       .map((record) => record.id).sort()).toEqual([peer.id, common.id].sort())
   })
 
+  it('intersects Code project, conversation and Agent before ranking even with legacy sharing flags', async () => {
+    const store = await fixture(fallback)
+    const project = join(tmpdir(), 'allowed'), other = join(tmpdir(), 'other')
+    const agent = { agentId: 'ada', conversationId: 'room' }
+    const add = (root: string, room = 'room') => store.create({ scope: 'user', content: 'project deploy procedure ' + root + room,
+      agentContext: AgentMemoryOwnershipSchema.parse({ schemaVersion: 1, agentId: 'ada', sourceConversationId: room,
+        codeProject: root, shared: true, sharedConversationIds: ['room', 'another'], sharedProjectRoots: [project, other] }) })
+    const record = await add(project)
+    await add(other)
+    await add(project, 'private')
+    const allowed = { agent, project: project + '/.' }
+    expect((await store.retrieve({ ...allowed, query: 'deploy procedure', limit: 1 })).map((r) => r.id)).toEqual([record.id])
+    expect((await store.list({ ...allowed, all: true })).map((r) => r.id)).toEqual([record.id])
+    for (const denied of [{ agent }, { agent, workspace: project }, { agent, project: join(project, 'child') },
+      { agent: { ...agent, excludeCode: true }, project }, { agent: { ...agent, conversationId: 'another' }, project },
+      { agent: { ...agent, agentId: 'other' }, project }]) {
+      expect(await store.list({ ...denied, all: true })).toEqual([])
+      expect(await store.retrieve({ ...denied, query: 'deploy procedure', limit: 1 })).toEqual([])
+      await expect(store.getById!(record.id, denied)).rejects.toThrow('not found')
+    }
+    expect(await store.list({ agent: { ...agent, manage: true } })).toHaveLength(2)
+  })
+
   it('rejects unauthorized reads and mutations by ID and honors explicit sharing/revocation', async () => {
     const store = await fixture(fallback)
     const owner = AgentMemoryOwnershipSchema.parse({ schemaVersion: 1, agentId: 'ada', sourceConversationId: 'private' })

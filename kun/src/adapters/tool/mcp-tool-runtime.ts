@@ -1,3 +1,4 @@
+import { allowWorkflowTool } from './im-workflow-policy.js'
 import type { McpCapabilityConfig, McpServerConfig } from '../../contracts/capabilities.js'
 import { mcpAppToolOutputMeta } from '../../contracts/mcp-apps.js'
 import { assertBuiltinGitHubMcpCallAllowed } from '../../contracts/builtin-mcp.js'
@@ -118,8 +119,9 @@ export function createMcpLocalTool(
       : {}),
     policy: policyFromAnnotations(descriptor.annotations),
     shouldAdvertise: (context: ToolHostContext) => canUseMcpServer(state.server, context.workspace) &&
-      canUseMcpBrowserTool(descriptor.name, context),
+      allowWorkflowTool(descriptor.name, context) && canUseMcpBrowserTool(descriptor.name, context),
     execute: async (args, context) => {
+      if (!allowWorkflowTool(descriptor.name, context)) return { output: { error: 'Use an authorized IM command.' }, isError: true }
       if (!canUseMcpBrowserTool(descriptor.name, context)) {
         return { output: { error: DESIGN_PREVIEW_INSTRUCTION }, isError: true }
       }

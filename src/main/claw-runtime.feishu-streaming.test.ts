@@ -829,6 +829,7 @@ describe('ClawRuntime handleFeishuMessage streaming', () => {
     // feishu streaming bridge is touched.
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.im.responseTimeoutMs = 2_000
     settings.claw.channels = [
       buildChannel({
@@ -893,7 +894,7 @@ describe('ClawRuntime handleFeishuMessage streaming', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }

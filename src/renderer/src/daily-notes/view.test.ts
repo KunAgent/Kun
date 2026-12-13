@@ -132,9 +132,10 @@ describe('DailyNotesView title-first navigation and editing', () => {
     })
     await act(async () => { root.render(createElement(DailyNotesView, { api })) })
     await flush()
+    await act(async () => { host.querySelector<HTMLElement>('.note-quick-history summary')!.click() })
     const unfinished = () => host.querySelector('section[aria-label="此前未完成"]')!
     expect(unfinished().textContent).toContain('Older unfinished task')
-    expect(host.querySelector('.note-compact-empty-line')).not.toBeNull()
+    expect(host.querySelector('.note-quick-empty')).not.toBeNull()
     const failed = () => unfinished().querySelector(`[data-stream-day="${missing}"]`)
     expect(failed()?.querySelector('[role="alert"]')).not.toBeNull()
     fails = false
@@ -210,6 +211,52 @@ describe('DailyNotesView title-first navigation and editing', () => {
     expect(host.querySelector('.ct-popover')?.textContent).not.toContain('当前账号没有待办云同步权限')
   })
 
+  it('moves a task using the source revision and notebook identity, then refreshes the list', async () => {
+    const day = '2026-11-27', next = '2026-11-28', markdown = '- [ ] Check prints'
+    const { api, files } = createMemoryApi({ [day]: markdown })
+    api.cloudStatus = async () => localCloudStatus('confirmed')
+    api.moveTask = vi.fn(async () => {
+      files.set(day, '')
+      files.set(next, markdown)
+      return true
+    })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
+    await flush()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-current-rows .note-task-open')!.click() })
+    const date = host.querySelector<HTMLInputElement>('.note-task-detail input[type=date]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, next)
+      date.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    expect(api.moveTask).toHaveBeenCalledWith(day, next, { line: 0, taskId: undefined }, markdown, 'confirmed')
+    expect(host.querySelector('.note-task-detail')).toBeNull()
+    expect(host.querySelector('.note-current-rows .note-task-open')).toBeNull()
+  })
+
+  it('adds from the always-visible composer and undoes a completion in the original note', async () => {
+    const day = '2026-11-27'
+    const { api, files } = createMemoryApi({ [day]: '# Notes' })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
+    await flush()
+    const title = host.querySelector<HTMLInputElement>('.note-quick-title input')!
+    await act(async () => {
+      title.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Check prints')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-quick-input button[type="submit"]')!.click() })
+    await flush()
+    expect(title.value).toBe('')
+    expect(files.get(day)).toContain('- [ ] Check prints')
+    await act(async () => { host.querySelector<HTMLInputElement>('.note-current-rows input')!.click() })
+    await flush()
+    expect(files.get(day)).toContain('- [x] Check prints')
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-task-undo button')!.click() })
+    await flush()
+    expect(files.get(day)).toContain('- [ ] Check prints')
+  })
+
   it('renders continuous day stream, drills into Focus View, launches direct session, and docks to workbench', async () => {
     const today = '2026-11-27'
     const yesterday = '2026-11-26'
@@ -232,13 +279,13 @@ describe('DailyNotesView title-first navigation and editing', () => {
     const overview = host.querySelector<HTMLElement>('.note-overview')!
     expect(overview.textContent).not.toContain('保留纯 Markdown 存储')
     expect(host.querySelector('.cm-editor')).toBeNull()
-    const title = overview.querySelector<HTMLButtonElement>('[aria-label="重构大纲组件: 查看待办详情"]')!
-    const box = overview.querySelector<HTMLInputElement>('input[aria-label="重构大纲组件"]')!
-    await act(async () => { box.click() })
-    expect(box.checked).toBe(true)
+    const box = () => overview.querySelector<HTMLInputElement>('input[aria-label="重构大纲组件"]')!
+    await act(async () => { box().click() })
+    expect(box().checked).toBe(true)
     expect(host.querySelector('.note-task-detail')).toBeNull()
-    await act(async () => { box.click() })
+    await act(async () => { box().click() })
     overview.scrollTop = 32
+    const title = overview.querySelector<HTMLButtonElement>('[aria-label="重构大纲组件: 查看待办详情"]')!
     await act(async () => { title.click() })
 
     const detail = host.querySelector('.note-task-detail')!
@@ -281,7 +328,9 @@ describe('DailyNotesView title-first navigation and editing', () => {
     expect(overview.scrollTop).toBe(32)
     expect(document.activeElement).toBe(title)
 
-    // Dock-to-workbench forwards current day & viewMode.
+    // The compact toolbar groups docking under More.
+    const toolbarMore = host.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')
+    if (toolbarMore) await act(async () => { toolbarMore.click() })
     const dockBtn = host.querySelector<HTMLButtonElement>('[aria-label="停靠到工作台"]')
     await act(async () => { dockBtn!.click() })
     await flush()
@@ -460,6 +509,7 @@ describe('DailyNotesView title-first navigation and editing', () => {
     await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
     await flush()
     const overview = host.querySelector<HTMLElement>('.note-overview')!
+    await act(async () => { overview.querySelector<HTMLElement>('.note-quick-history summary')!.click() })
     const row = overview.querySelector<HTMLButtonElement>(`[data-stream-day="${previous}"] .note-task-open`)!
     expect(overview.textContent).not.toMatch(/paragraph|Child title|Child notes/)
     overview.scrollTop = 48

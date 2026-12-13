@@ -139,9 +139,9 @@ export class ComputerAccessService {
     await this.initialize()
     await this.requireMax()
     const generation = this.generation, value = await this.api!.request('/desktop/devices'); this.current(generation)
-    if (!Array.isArray(value.devices) || value.devices.length > 16) throw Error('INVALID_COMPUTER_DIRECTORY')
+    if (!Array.isArray(value.devices)) throw Error('INVALID_COMPUTER_DIRECTORY')
     this.devices = value.devices.map((device: ComputerDevice) => {
-      if (!uuid(device.id) || !uuid(device.installationId) || typeof device.name !== 'string' || device.name.length > 80 ||
+      if (!uuid(device.id) || !uuid(device.installationId) || typeof device.name !== 'string' || Array.from(device.name).length > 80 ||
           typeof device.enabled !== 'boolean' || typeof device.supported !== 'boolean' ||
           !isDesktopPlatform(device.platform) || ![true, false, null].includes(device.online) ||
           device.grantId !== null && !uuid(device.grantId)) throw Error('INVALID_COMPUTER_DIRECTORY')

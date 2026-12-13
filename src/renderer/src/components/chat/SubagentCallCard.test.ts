@@ -25,6 +25,7 @@ vi.mock('react-i18next', () => {
     subagentStatusRunning: 'Running',
     subagentStatusDone: 'Done',
     subagentStatusFailed: 'Failed',
+    subagentStatusStopped: 'Stopped',
     subagentStatusAwaiting: 'Awaiting approval',
     subagentOpenSession: 'Open sub-session',
     subagentOpenSessionShort: 'Open',
@@ -53,6 +54,9 @@ vi.mock('react-i18next', () => {
         }
         if (typeof fallback === 'object' && fallback && 'count' in fallback && key === 'subagentSteps') {
           return `${fallback.count} steps`
+        }
+        if (typeof fallback === 'object' && fallback?.count != null && labels[key]) {
+          return labels[key].replace('{{count}}', String(fallback.count))
         }
         return labels[key] ?? (typeof fallback === 'string' ? fallback : fallback?.defaultValue) ?? key
       }
@@ -194,6 +198,23 @@ describe('SubagentCallCard route metadata', () => {
     expect(instanceText(metadata)).not.toContain('Model')
   })
 
+  it('times overlapping children by wall clock and separates failed and stopped outcomes', async () => {
+    const blocks = [
+      childBlock({ attemptDurationMs: 60_000 }, {}, 'first'),
+      childBlock({ attemptStartedAt: '2026-07-22T00:00:10Z', attemptDurationMs: 58_000, childStatus: 'failed' }, {}, 'second'),
+      childBlock({ childStatus: 'aborted', childTerminationReason: 'user_stop' }, {}, 'third')
+    ]
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    expect(instanceText(toggle)).toContain('1 done · 1 Failed · 1 Stopped')
+    expect(instanceText(toggle)).toContain('1m 08s')
+    await act(async () => renderer!.update(createElement(SubagentGroup, {
+      blocks: [...blocks, childBlock({}, { durationMs: undefined }, 'unknown')]
+    })))
+    expect(instanceText(toggle)).not.toContain('1m 08s')
+    expect(instanceText(toggle)).toContain('+1')
+  })
+
   it('shows independently comparable route metadata for every grouped child row', async () => {
     await act(async () => {
       renderer = create(createElement(SubagentGroup, {
@@ -218,6 +239,10 @@ describe('SubagentCallCard route metadata', () => {
       }))
     })
 
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    expect(toggle.props['aria-expanded']).toBe(false)
+    expect(instanceText(toggle)).toContain('2 done')
+    await act(async () => toggle.props.onClick())
     const rows = renderer!.root.findAllByProps({ 'data-testid': 'subagent-route-metadata' })
     expect(rows).toHaveLength(2)
     expect(rows.map((row) => row.props['data-agent-id'])).toEqual(['general', 'explore'])

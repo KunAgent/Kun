@@ -9,6 +9,19 @@ function result(toolName: string, output: unknown, isError = false) {
 const write = (content: string) => ({ callId: 'call', toolName: 'write', arguments: { path: 'file.txt', content } })
 
 describe('goal outcome evidence', () => {
+  it('grants finite grace only to matching running polls without crediting progress', () => {
+    const tracker = new GoalProgressEvidence()
+    const poll = (session: string) => tracker.note('turn', 'background_shell',
+      result('background_shell', { status: 'running', session_id: session }),
+      { callId: 'poll', toolName: 'background_shell', arguments: { action: 'poll', session_id: 'job' } })
+    poll('other')
+    for (let i = 0; i < 8; i++) poll('job')
+    expect(tracker.withoutProgress('turn')).toBe(1)
+    poll('job')
+    expect(tracker.withoutProgress('turn')).toBe(2)
+    expect(tracker.hasProgress('turn')).toBe(false)
+  })
+
   it('does not treat reads, searches, successful commands, bookkeeping or arbitrary success as progress', () => {
     const tracker = new GoalProgressEvidence()
     for (const tool of ['read', 'grep', 'web_search', 'exec_command', 'get_goal', 'update_goal', 'create_goal', 'task_create', 'task_update', 'task_get', 'task_list', 'unknown']) {

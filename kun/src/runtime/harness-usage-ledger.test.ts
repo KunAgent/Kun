@@ -56,6 +56,7 @@ describe('withHarnessUsageLedger', () => {
     const bucket = aggregate(r.recorded)
     expect(bucket.input_tokens).toBe(1_500 + 800)
     expect(bucket.output_tokens).toBe(45)
+    expect(bucket.turns).toBe(2)
     expect(r.recorded).toHaveLength(3)
   })
 

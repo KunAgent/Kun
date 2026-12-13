@@ -1,0 +1,58 @@
+.daily-notes.note-host {
+  --accent: light-dark(#4269df, #8aa7ff);
+  --accent-soft: light-dark(#edf2ff, #26345a);
+  --task-accent: light-dark(#4269df, #a4baff);
+  --task-primary: #4269df;
+  --list-gutter: 22px;
+  --list-surface: light-dark(#fff, #191b22);
+  --list-chrome: light-dark(#f4f7ff, #222633);
+  --list-subtle: light-dark(#f3f6fc, #232734);
+}
+.daily-notes .note-overview.is-compact-list { padding-block-start: 12px; }
+.daily-notes .note-quick-input {
+  margin: 6px 0 13px; border: 1px solid transparent; border-radius: 9px; background: var(--list-subtle);
+}
+.daily-notes .note-quick-input.is-expanded {
+  background: var(--paper); border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.daily-notes .note-quick-title {
+  display: flex; align-items: center; gap: 10px; color: var(--task-accent); padding: 0 12px; min-height: 40px;
+}
+.daily-notes .note-quick-title input {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); outline: 0; min-height: 38px;
+}
+.daily-notes .note-quick-title kbd {
+  font: inherit; font-size: 11px; padding-inline: 5px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--muted);
+}
+.daily-notes .note-quick-options { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 6px 12px; }
+.daily-notes .note-quick-options label {
+  display: flex; align-items: center; gap: 4px; min-height: 29px; padding: 0 6px;
+  max-width: 100%; border-radius: 6px; background: var(--list-subtle); color: var(--task-accent);
+}
+.daily-notes .note-quick-options :is(input, select) { max-width: 145px; padding: 0; border: 0; background: transparent; }
+.daily-notes .note-quick-options button { margin-inline-start: auto; min-height: 29px; padding: 0 10px; color: #fff; background: var(--task-primary); border-radius: 6px; }
+.daily-notes .note-quick-input textarea { display: block; width: calc(100% - 44px); margin: 0 12px 5px 32px; min-height: 48px; resize: vertical; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+.daily-notes .note-quick-input .note-quick-notes { margin: 0 12px 5px 32px; max-width: calc(100% - 44px); color: var(--muted); min-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-notes .note-quick-hint, .daily-notes .note-quick-error { margin: 4px 12px 8px; color: var(--task-muted); font-size: 11.5px; }
+.daily-notes .note-quick-error { color: var(--danger); }
+.daily-notes .note-quick-group, .daily-notes .note-quick-fold > summary { display: flex; align-items: center; gap: 7px; min-height: 34px; }
+.daily-notes .note-quick-group > span, .daily-notes .note-quick-fold > summary > span { color: var(--task-muted); font-size: 12px; }
+.daily-notes .note-quick-group .note-hero-actions { margin: 0 0 0 auto; gap: 6px; }
+.daily-notes .note-quick-fold { margin-top: 12px; }
+.daily-notes .note-quick-fold > summary { cursor: pointer; list-style: none; color: var(--muted); }
+.daily-notes .note-quick-fold > summary::-webkit-details-marker { display: none; }
+.daily-notes .note-quick-fold[open] > summary > svg:last-of-type { transform: rotate(90deg); }
+.daily-notes .note-quick-history { border-top: 1px solid var(--line); }
+.daily-notes .note-quick-history > summary > svg:last-child { margin-inline-start: auto; }
+.daily-notes .note-quick-empty { display: flex; flex-direction: column; align-items: center; text-align: center; background: none; border: 0; gap: 6px; margin: 35px 0 20px; }
+.daily-notes .note-quick-empty strong { font-size: 16px; }
+.daily-notes .note-quick-empty .note-quiet-button { color: var(--task-accent); }
+.daily-notes .note-task-undo {
+  position: absolute; z-index: 5; inset-inline: 22px; bottom: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 12px; border-radius: 9px; background: #28334a; color: #fff;
+  box-shadow: 0 5px 20px rgb(23 37 69 / 18%);
+}
+.daily-notes .note-task-undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-notes .note-task-undo button { min-height: 30px; color: #c4d6ff; flex: none; }

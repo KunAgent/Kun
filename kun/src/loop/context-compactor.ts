@@ -297,18 +297,20 @@ export class ContextCompactor {
         replacedTokens: 0
       }
     }
-    let head = history.slice(0, tailStart)
-    let tail = history.slice(tailStart)
-    // The pinch above can pull the fold boundary past the active turn's own
-    // instruction so its completed dispatches become foldable head. That
-    // instruction is the request the model is still executing, so it is lifted
-    // back to the front of the retained tail instead of being demoted to
-    // summary text.
-    const liftedInstruction = activeTurnInstructionItem(history, input.turnId)
-    if (liftedInstruction && head.some((item) => item.id === liftedInstruction.id)) {
-      head = head.filter((item) => item.id !== liftedInstruction.id)
-      tail = [liftedInstruction, ...tail]
+    // Releasing completed batches can move the fold past the live request
+    // and its context deltas. A later delta contains only changed blocks, so
+    // lift every active-turn capsule in order, outside the summary sources.
+    const instruction = activeTurnInstructionItem(history, input.turnId)
+    const head: TurnItem[] = []
+    const lifted: TurnItem[] = []
+    for (const item of history.slice(0, tailStart)) {
+      if (item === instruction || (item.kind === 'model_context' && item.turnId === input.turnId)) {
+        lifted.push(item)
+      } else {
+        head.push(item)
+      }
     }
+    const tail = lifted.concat(history.slice(tailStart))
     // Re-summarizing only the previous summary cannot reclaim any conversation
     // history. Provider usage counters can remain above a threshold after a
     // successful compaction (notably when cached tokens are cumulative), which

@@ -185,8 +185,13 @@ export const kunRuntimeAdapter = {
     return reclaimKunPort(port)
   },
 
-  resolveAvailablePort(port: number): Promise<{ port: number; changed: boolean; message?: string }> {
-    return resolveAvailableKunPort(port)
+  async resolveAvailablePort(port: number, settings: AppSettingsV1): Promise<{ port: number; changed: boolean; message?: string }> {
+    const resolved = await resolveAvailableKunPort(port)
+    if (!resolved.changed || port <= 0) return resolved
+    const dataDir = expandDataDir(getKunRuntimeSettings(settings).dataDir)
+    const inspected = await inspectSharedRuntime(dataDir, fetch, sharedRuntimeScope(dataDir))
+    // A registered owner is an election conflict, not a reason to move the endpoint.
+    return inspected ? { port, changed: false } : resolved
   }
 }
 

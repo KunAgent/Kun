@@ -121,7 +121,7 @@ describe('settings runtime diagnostics refresh', () => {
 
     await act(async () => {
       renderer = create(createElement(Harness, {
-        category: 'laboratory',
+        category: 'agents',
         setRuntimeInfo
       }))
     })
@@ -129,7 +129,7 @@ describe('settings runtime diagnostics refresh', () => {
 
     await act(async () => {
       renderer?.update(createElement(Harness, {
-        category: 'laboratory',
+        category: 'agents',
         setRuntimeInfo
       }))
       await Promise.resolve()
@@ -156,7 +156,7 @@ describe('settings runtime diagnostics refresh', () => {
 
     await act(async () => {
       renderer = create(createElement(Harness, {
-        category: 'laboratory',
+        category: 'agents',
         setRuntimeInfo
       }))
     })
@@ -186,7 +186,7 @@ describe('settings runtime diagnostics refresh', () => {
 
     await act(async () => {
       renderer = create(createElement(Harness, {
-        category: 'laboratory',
+        category: 'agents',
         setRuntimeInfo
       }))
     })
@@ -225,7 +225,7 @@ describe('settings runtime diagnostics refresh', () => {
 
     await act(async () => {
       renderer = create(createElement(Harness, {
-        category: 'laboratory',
+        category: 'agents',
         setRuntimeInfo
       }))
     })

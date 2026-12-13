@@ -385,7 +385,13 @@ async finalizePersistedOpenItems(this: TurnService,
       const item = items[index]
       const finalized = finalizedItems[index]
       if (!item || !finalized || finalized === item) continue
-      await this.updateItem(threadId, item.id, finalized)
+      if (finalized.kind === 'user_message' && finalized.turnChangedPaths) {
+        await this.mergeTurnPaths(threadId, turnId, finalized.turnChangedPaths)
+        if (finalized.status === item.status) continue
+        await this.updateItem(threadId, item.id, { status: finalized.status, finishedAt: finalized.finishedAt })
+      } else {
+        await this.updateItem(threadId, item.id, finalized)
+      }
     }
   },
 

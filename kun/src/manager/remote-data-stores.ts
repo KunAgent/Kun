@@ -18,7 +18,7 @@ import {
   AttachmentMetadata,
   AttachmentUploadRequest
 } from '../contracts/attachments.js'
-import { RuntimeEvent, type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
+import { RuntimeEvent, UsageEvent, type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
 import {
   GraphCommandResultV1Schema,
   GraphEventEnvelopeV1Schema,
@@ -112,9 +112,12 @@ const UsageRecordSchema = z.object({
   turnId: z.string().optional(),
   model: z.string().optional(),
   providerId: z.string().optional(),
+  accountId: z.string().optional(),
+  workspace: z.string().optional(),
   completedAt: z.string(),
   usage: z.record(z.string(), z.unknown())
 })
+const UsageCheckpointRecordSchema = UsageEvent.pick({ seq: true, usage: true, usageCheckpoint: true, providerId: true, accountId: true, harnessId: true })
 const LatestUsageSchema = z.object({
   threadId: z.string(),
   seq: z.number().int().nonnegative(),
@@ -439,6 +442,10 @@ export class ManagerRemoteSessionStore implements SessionStore {
     return SessionUsageAggregateResponseSchema.parse(
       await this.call('aggregateUsage', { query, liveRecords }, signal)
     )
+  }
+
+  async loadUsageCheckpoints(threadId: string, sinceSeq: number) {
+    return UsageCheckpointRecordSchema.array().parse(await this.call('loadUsageCheckpoints', { threadId, sinceSeq }))
   }
 
   async loadLatestUsageSnapshots(

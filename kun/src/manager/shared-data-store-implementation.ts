@@ -8,6 +8,7 @@ import { AgentMemoryAccessSchema } from '../memory/agent-memory-scope.js'
 import { PendingMemoryCandidate } from '../contracts/memory-distillation-runtime.js'
 import { MemoryDistillationConflictError } from '../memory/memory-distillation-apply.js'
 import { z } from 'zod'
+import { collectSessionEventsOfKind } from '../adapters/session-event-query.js'
 import { HybridSessionStore } from '../adapters/hybrid/hybrid-session-store.js'
 import { HybridThreadStore } from '../adapters/hybrid/hybrid-thread-store.js'
 import {
@@ -191,6 +192,7 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
         case 'relations':
           if (!store.relations) throw new Error('Memory relations are unavailable')
           return store.relations(MemoryRelationCommand.parse(body.value), signal)
+        case 'previewImpact':
         case 'erasureReceipt':
         case 'history':
         case 'isForgotten': return executeMemoryLifecycleOperation(store, operation, body.value)
@@ -689,6 +691,13 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
           throw new Error('usage_index_unavailable: aggregate usage is unsupported')
         }
         return this.sessionStore.aggregateUsage(request.query, request.liveRecords, signal)
+      }
+      case 'loadUsageCheckpoints': {
+        const { threadId, sinceSeq } = z.object({ threadId: ThreadIdSchema, sinceSeq: z.number().int().nonnegative() }).strict().parse(value)
+        if (this.sessionStore.loadUsageCheckpoints) return this.sessionStore.loadUsageCheckpoints(threadId, sinceSeq)
+        const events = await collectSessionEventsOfKind(this.sessionStore, threadId, 'usage', sinceSeq)
+        return events.map(({ seq, providerId, accountId, harnessId, usageCheckpoint, usage }) =>
+          ({ seq, providerId, accountId, harnessId, usageCheckpoint, usage }))
       }
       case 'loadLatestUsageSnapshots': {
         const body = z.object({ threadIds: z.array(ThreadIdSchema).optional() }).strict().parse(value ?? {})

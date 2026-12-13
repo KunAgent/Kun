@@ -500,6 +500,8 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
               requiredKeys={actions.sheet.requiredKeys}
               requiredHeaders={actions.sheet.requiredHeaders}
               lockLaunch={Boolean(actions.sheet.hub)}
+              lockRemoteUrl={Boolean(actions.sheet.fixedRemoteUrl)}
+              headerHint={actions.sheet.headerHint}
               sourceBadge={actions.sheet.sourceBadge}
               statusPill={actions.sheet.statusPill}
               pinned={actions.sheet.pinned}

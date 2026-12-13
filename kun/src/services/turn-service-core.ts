@@ -268,6 +268,26 @@ export type TurnCapacitySnapshot = {
  */
 export class TurnService {
   private deps: TurnServiceDeps
+  // Detached shells can settle concurrently with one another or the turn.
+  private readonly pathUpdates = new Map<string, Promise<void>>()
+
+  async mergeTurnPaths(threadId: string, turnId: string, paths: string[]): Promise<void> {
+    const prior = this.pathUpdates.get(turnId) ?? Promise.resolve()
+    const update = prior.catch(() => undefined).then(async () => {
+      const items = await this.deps.sessionStore.loadItems(threadId)
+      const anchor = items.find(item => item.turnId === turnId && item.kind === 'user_message')
+      if (anchor?.kind !== 'user_message') return
+      const merged = new Set([...(anchor.turnChangedPaths ?? []), ...paths])
+      if (merged.size > (anchor.turnChangedPaths?.length ?? 0)) {
+        await this.updateItem(threadId, anchor.id, { turnChangedPaths: [...merged] })
+      }
+    })
+    this.pathUpdates.set(turnId, update)
+    try { await update } finally {
+      if (this.pathUpdates.get(turnId) === update) this.pathUpdates.delete(turnId)
+    }
+  }
+
   private readonly leasedTurns = new Map<string, ThreadExecutionLease>()
   private readonly inflightTurns = new Map<string, AbortController>()
   private readonly pendingTurnAborts = new Map<string, unknown>()

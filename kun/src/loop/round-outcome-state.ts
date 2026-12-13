@@ -66,13 +66,12 @@ export type RoundOutcomeCoordinatorDeps = {
   suppressToolCalls: (input: ToolDispatchInput, reason: string) => Promise<void>
   rememberFailure: (turnId: string, failure: TurnExecutionFailure) => void
   hasTurnMadeProgress: (turnId: string) => boolean
-  suppressGoalResume: (turnId: string) => void
+  suppressGoalResume: (turnId: string, reason?: 'stalled') => void
   /** Two-phase design tool receipts; awaited after dispatch so the model sees the real outcome. */
   receipts?: CanvasReceiptRegistry
 }
 
 export abstract class RoundOutcomeState {
-  protected readonly lastNoToolTextByTurn = new Map<string, string>()
   protected readonly goalNoToolRecoveryStepsByTurn = new Map<string, number>()
   protected readonly emptyPostToolRecoveryStepsByTurn = new Map<string, number>()
   protected readonly toolSuppressionRecoveryStepsByTurn = new Map<string, number>()
@@ -126,7 +125,6 @@ export abstract class RoundOutcomeState {
   }
 
   clearTurn(turnId: string): void {
-    this.lastNoToolTextByTurn.delete(turnId)
     this.goalNoToolRecoveryStepsByTurn.delete(turnId)
     this.emptyPostToolRecoveryStepsByTurn.delete(turnId)
     this.toolSuppressionRecoveryStepsByTurn.delete(turnId)

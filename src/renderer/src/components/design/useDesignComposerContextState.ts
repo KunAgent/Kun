@@ -145,7 +145,13 @@ export function useDesignComposerContextState({
     (context: DesignHtmlElementContext | null, promptSeed?: string): void => {
       setHtmlElementContext(context)
       if (promptSeed) {
-        setInput((current) => (current.trim() ? current : promptSeed))
+        setInput((current) => {
+          if (!current.trim()) return promptSeed
+          if (context && promptSeed.includes('<svg ') && promptSeed.includes('data-kun-icon-instance=')) {
+            return `${current}\n${promptSeed}`
+          }
+          return current
+        })
         requestAnimationFrame(() => {
           focusActiveDesignComposer()
         })

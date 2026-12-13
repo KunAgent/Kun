@@ -144,6 +144,7 @@ export function buildServiceManagerRouter(input: {
         capability !== ATTACHMENT_BINARY_CAPABILITY &&
         capability !== 'artifact-memory-data-v1' &&
         capability !== 'memory-lifecycle-v1' &&
+        capability !== 'memory-project-facts-v1' &&
         capability !== 'atomic-json-v1' &&
         capability !== 'history-reference-cleanup-v1' &&
         capability !== 'history-reference-recovery-v1' &&

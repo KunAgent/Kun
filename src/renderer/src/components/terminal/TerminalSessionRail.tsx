@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { History, Plus, Search } from 'lucide-react'
+import { History, Plus, Search, X } from 'lucide-react'
 import { statusDot, type ClosedTerminal, type TerminalSessionStatus, type TerminalTab, type WorkspaceTerminals } from './terminal-dock-model'
 import { ptySessionIdFor, type DockScope } from './terminal-dock-actions'
 import { tabDot, tabTitle } from './TerminalDockHeader'
@@ -40,6 +40,7 @@ export function TerminalSessionRail({
   workspace,
   status,
   onSelect,
+  onCloseTab,
   onNew,
   onReopen,
   t
@@ -48,6 +49,7 @@ export function TerminalSessionRail({
   workspace: WorkspaceTerminals
   status: Record<string, TerminalSessionStatus>
   onSelect: (tabId: string) => void
+  onCloseTab: (tab: TerminalTab) => void
   onNew: (anchor: DOMRect) => void
   onReopen: (paneId: string) => void
   t: T
@@ -87,20 +89,20 @@ export function TerminalSessionRail({
             const meta = rowMeta(scope, tab, status, t)
             const pane = tab.panes[0]!
             const session = status[ptySessionIdFor(scope.workspaceRoot, pane)]
+            const title = tabTitle(scope, tab, status, t)
+            const close = t('termDockCloseNamed', { title })
             return (
-              <button
-                key={tab.id}
-                type="button"
-                className="kun-terminal-rail-row"
-                data-active={tab.id === workspace.activeTabId ? 'true' : undefined}
-                aria-current={tab.id === workspace.activeTabId ? 'true' : undefined}
-                title={session?.cwd ?? undefined}
-                onClick={() => onSelect(tab.id)}
-              >
-                <TerminalTargetIcon target={pane.target} dot={statusDot(session) ?? tabDot(scope, tab, status)} />
-                <span className={`kun-terminal-rail-title ${pane.target.kind === 'kun-process' ? 'kun-terminal-mono' : ''}`}>{tabTitle(scope, tab, status, t)}</span>
-                {meta.text ? <small data-tone={meta.tone}>{meta.text}</small> : null}
-              </button>
+              <div key={tab.id} className="kun-terminal-choice-row" data-active={tab.id === workspace.activeTabId}>
+                <button type="button" className="kun-terminal-rail-row" style={{ minWidth: 0, flex: 1 }}
+                  aria-current={tab.id === workspace.activeTabId} title={session?.cwd ?? title} onClick={() => onSelect(tab.id)}>
+                  <TerminalTargetIcon target={pane.target} dot={statusDot(session) ?? tabDot(scope, tab, status)} />
+                  <span className={`kun-terminal-rail-title ${pane.target.kind === 'kun-process' ? 'kun-terminal-mono' : ''}`}>{title}</span>
+                  {meta.text ? <small data-tone={meta.tone}>{meta.text}</small> : null}
+                </button>
+                <button type="button" className="kun-terminal-tab-close" aria-label={close} title={close} onClick={() => onCloseTab(tab)}>
+                  <X size={15} aria-hidden />
+                </button>
+              </div>
             )
           })}
         </div>

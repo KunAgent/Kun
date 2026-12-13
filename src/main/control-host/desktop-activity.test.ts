@@ -41,6 +41,18 @@ async function activeHost() {
   return { host, stop, emit, handle, authority }
 }
 
+it('records a signaling outage only for the peer that owns the current desktop', async () => {
+  const { host } = await activeHost()
+  const stop = vi.spyOn(host, 'stopAll')
+  host.peerDisconnected('other')
+  expect(stop).not.toHaveBeenCalled()
+  expect(desktopActivityGate.busy()).toBe(true)
+  host.peerDisconnected('peer')
+  expect(stop).toHaveBeenCalledExactlyOnceWith('signaling_lost')
+  await stop.mock.results[0].value
+  expect(desktopActivityGate.busy()).toBe(false)
+})
+
 it('runs cleanup and releases ownership after an RPC failure while preserving that error', async () => {
   const { host, stop, handle, emit } = await activeHost(), error = new Error('stop RPC failed')
   stop.mockRejectedValueOnce(error)

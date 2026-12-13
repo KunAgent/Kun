@@ -1,3 +1,4 @@
+import { validClaudeToken } from './provider-subscription-quota-metrics.js'
 import { scopedQuotaFetch, providerQuotaIdentity } from './provider-quota-security.js'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -13,7 +14,7 @@ import {
   type SubscriptionQuotaProbeKind,
   type SubscriptionQuotaRuntime
 } from './provider-subscription-quota.js'
-import { isSubscriptionQuotaProbe, mapWithConcurrency, proxyAwareFetch, runProbe } from './provider-quota-service-probe.js'
+import { isSubscriptionQuotaProbe, proxyAwareFetch, runProbe } from './provider-quota-service-probe.js'
 import { exactHostname, quotaErrorMessage } from './provider-quota-service-metrics.js'
 import { queryComposerSubscriptionQuota, type NativeSubscriptionProfileResolver } from './composer-subscription-quota.js'
 import type { ComposerSubscriptionQuotaQuery, ComposerSubscriptionQuotaResponse } from '../contracts/composer-subscription-quota.js'
@@ -29,9 +30,19 @@ export const QUOTA_CONCURRENCY = 4
 
 /** Per-provider cache retention; the route refresh and the GUI share it. */
 export const QUOTA_CACHE_TTL_MS = 5 * 60_000
-const ANTIGRAVITY_FAILURE_CACHE_TTL_MS = 30_000
+export const QUOTA_STALE_TTL_MS = 15 * 60_000
+const QUOTA_FAILURE_CACHE_TTL_MS = 30_000
+
+type QuotaSnapshot = { entry: ProviderQuotaEntry; fetchedAt: number }
+type CachedQuota = QuotaSnapshot & { lastAvailable?: QuotaSnapshot; boundObservation?: boolean }
+
+function liveQuotaMetrics(entry: ProviderQuotaEntry, now: number) {
+  return entry.metrics.filter((metric) => !metric.resetsAt || Date.parse(metric.resetsAt) > now)
+}
 
 export type ProviderQuotaListOptions = {
+  /** Exact connection ID for a targeted read; never aggregates local costs. */
+  providerId?: string
   /** Restrict probing to these provider ids (matched case-insensitively). */
   providerIds?: readonly string[]
   /** Aggregate local cost summaries; pass false for routing refreshes. */
@@ -71,6 +82,8 @@ export type ProviderQuotaSourceSnapshot = {
   profiles: ProviderQuotaProbeProfile[]
   defaultProviderId?: string
   nativeAntigravityProfile?: ProviderQuotaProbeProfile
+  /** null means the runtime explicitly uses ambient Claude login. */
+  legacyClaudeDefault?: { id: string } | null
   /** Retained for legacy callers only; Provider profiles never inherit it. */
   proxyUrl?: string
 }
@@ -88,10 +101,18 @@ export type ProbeContext = {
 export type JsonRecord = Record<string, unknown>
 
 export class ProviderQuotaRequestError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly transient =
+    status === 408 || status === 429 || (status !== undefined && status >= 500)) {
     super(message)
     this.name = 'ProviderQuotaRequestError'
   }
+}
+
+function hasBoundQuotaCredential(profile: ProviderQuotaProbeProfile, kind: ProviderQuotaProbeKind): boolean {
+  // Ambient/native resolvers can observe a different login without changing the profile.
+  if (profile.kind === 'antigravity-cli' || !profile.apiKey.trim()) return false
+  if (kind === 'claude-subscription') return validClaudeToken(profile.apiKey)
+  return kind !== 'gemini-cli-subscription' && kind !== 'opencode-go-local'
 }
 
 export class ProviderQuotaService {
@@ -99,13 +120,17 @@ export class ProviderQuotaService {
   private readonly nowIso: () => string
   private readonly now: () => number
   private readonly subscriptionRuntime: Partial<SubscriptionQuotaRuntime>
-  private readonly cache = new Map<string, { entry: ProviderQuotaEntry; fetchedAt: number }>()
+  private readonly cache = new Map<string, CachedQuota>()
   private readonly inflight = new Map<string, Promise<ProviderQuotaEntry>>()
+  private readonly identities = new Map<string, string>()
+  private activeProbes = 0
+  private readonly waitingProbes: Array<() => void> = []
   private readonly antigravityInflight = new Map<string, Promise<Awaited<ReturnType<typeof readAntigravityCliQuota>>>>()
   private readonly subscriptionScopes = new Map<string, string>()
 
   constructor(private readonly options: {
-    loadSource: (harnessAccountId?: string) => Promise<ProviderQuotaSourceSnapshot>
+    loadSource: (harnessAccountId?: string, legacyClaudeDefault?: boolean) => Promise<ProviderQuotaSourceSnapshot>
+    legacyClaudeAccountId?: () => string | undefined
     fetcher?: ProviderQuotaFetch
     nowIso?: () => string
     now?: () => number
@@ -125,21 +150,20 @@ export class ProviderQuotaService {
     const wanted = listOptions.providerIds
       ? new Set(listOptions.providerIds.map((id) => id.trim().toLowerCase()))
       : undefined
-    const profiles = wanted
-      ? source.profiles.filter((profile) => wanted.has(profile.id.trim().toLowerCase()))
-      : source.profiles
+    const target = listOptions.providerId
+    const selected = target === undefined ? undefined : source.profiles.find((profile) => profile.id === target)
+    const profiles = target !== undefined ? (selected ? [selected] : [])
+      : wanted ? source.profiles.filter((profile) => wanted.has(profile.id.trim().toLowerCase())) : source.profiles
     const localCostsPromise: Promise<Readonly<Record<
       string,
       ProviderLocalCostSummary | undefined
-    >>> = listOptions.includeLocalCosts !== false && this.options.loadLocalCosts
+    >>> = target === undefined && listOptions.includeLocalCosts !== false && this.options.loadLocalCosts
       ? this.options.loadLocalCosts(profiles).catch(() => ({}))
       : Promise.resolve({})
     const [probedEntries, localCosts] = await Promise.all([
-      mapWithConcurrency(
-        profiles,
-        QUOTA_CONCURRENCY,
-        async (profile) => this.cachedRefreshProfile(profile, listOptions.forceRefresh === true)
-      ),
+      Promise.all(profiles.map((profile) => this.cachedRefreshProfile(
+        profile, listOptions.forceRefresh === true, target !== undefined
+      ))),
       localCostsPromise
     ])
     const entries = probedEntries.map((entry) => {
@@ -155,7 +179,18 @@ export class ProviderQuotaService {
     const loadHarnessAccount = (query.harnessId === 'claude-code' || query.harnessId === 'cursor') &&
       query.credentialMode !== 'kun-gateway'
     return queryComposerSubscriptionQuota(query, {
-      loadSource: () => this.options.loadSource(loadHarnessAccount ? query.providerId : undefined), native,
+      loadSource: async () => {
+        const id = query.providerId?.trim()
+        const resolveLegacy = query.harnessId === 'claude-code' &&
+          (query.credentialMode === undefined || query.credentialMode === 'native-login') && (!id || id === 'default')
+        const legacyId = resolveLegacy ? this.options.legacyClaudeAccountId?.() : undefined
+        const source = legacyId
+          ? await this.options.loadSource(legacyId, true)
+          : await this.options.loadSource(loadHarnessAccount ? id : undefined)
+        return resolveLegacy && this.options.legacyClaudeAccountId
+          ? { ...source, legacyClaudeDefault: legacyId ? { id: legacyId } : null }
+          : source
+      }, native,
       refresh: (profile) => this.cachedRefreshProfile(profile, query.forceRefresh === true),
       nowIso: this.nowIso,
       publicScopeKey: (identity) => {
@@ -171,50 +206,96 @@ export class ProviderQuotaService {
   }
 
   /**
-   * Probes a profile through the shared TTL cache. Concurrent callers share
-   * one in-flight request; a failed refresh keeps the previous snapshot so
-   * routing never stalls on a transient probe error.
+   * Shares probes by credential identity across full, targeted and subscription reads.
    */
   private cachedRefreshProfile(
     profile: ProviderQuotaProbeProfile,
-    forceRefresh: boolean
+    forceRefresh: boolean,
+    requireBoundObservation = false
   ): Promise<ProviderQuotaEntry> {
-    const prefix = `${profile.id.trim().toLowerCase()}:`
-    const key = `${prefix}${providerQuotaIdentity(profile)}`
-    for (const previous of this.cache.keys()) if (previous.startsWith(prefix) && previous !== key) this.cache.delete(previous)
-    while (this.cache.size > 1_024) this.cache.delete(this.cache.keys().next().value!)
-    const cached = this.cache.get(key)
-    const isAntigravity = profile.kind === 'antigravity-cli'
-    const ttl = isAntigravity && cached?.entry.status !== 'available'
-      ? ANTIGRAVITY_FAILURE_CACHE_TTL_MS : QUOTA_CACHE_TTL_MS
-    if (!forceRefresh && cached && this.now() - cached.fetchedAt < ttl) {
-      return Promise.resolve(cached.entry)
+    const key = providerQuotaIdentity(profile)
+    const previousKey = this.identities.get(profile.id)
+    if (previousKey && previousKey !== key) {
+      this.cache.delete(previousKey)
+      this.inflight.delete(previousKey)
     }
+    this.identities.set(profile.id, key)
     const pending = this.inflight.get(key)
     if (pending) return pending
-    const request = this.refreshProfile(profile, profile.proxyUrl ?? '')
-      .then((entry) => {
-        const previous = this.cache.get(key)
-        // agy can change its signed-in account outside Kun. A failed current read
-        // cannot confirm the previous window still belongs to the local login.
-        const stored = entry.status === 'error' && previous && !isAntigravity ? previous.entry : entry
-        this.cache.set(key, { entry: stored, fetchedAt: this.now() })
-        return stored
+    const cached = this.cache.get(key)
+    const now = this.now()
+    const ttl = cached?.entry.status === 'error' ||
+      (profile.kind === 'antigravity-cli' && cached?.entry.status !== 'available')
+      ? QUOTA_FAILURE_CACHE_TTL_MS : QUOTA_CACHE_TTL_MS
+    // A targeted read must recheck native/ambient logins that are not in the key.
+    if (!forceRefresh && cached && now - cached.fetchedAt < ttl &&
+      (!requireBoundObservation || cached.entry.status !== 'available' || cached.boundObservation) &&
+      (cached.entry.status !== 'available' || !cached.entry.metrics.some(({ resetsAt }) => {
+        const reset = Date.parse(resetsAt ?? '')
+        return reset > cached.fetchedAt && reset <= now
+      }))) {
+      return Promise.resolve(this.visibleQuota(cached, now))
+    }
+    const request: Promise<ProviderQuotaEntry> = this.withProbeSlot(() => this.refreshProfile(profile, profile.proxyUrl ?? ''))
+      .then(({ transientError, boundObservation, ...entry }): ProviderQuotaEntry => {
+        if (this.inflight.get(key) !== request) return {
+          providerId: profile.id, providerName: profile.name, status: 'error', metrics: [],
+          message: 'The provider quota identity changed during refresh.'
+        }
+        const fetchedAt = this.now()
+        const previous = cached?.lastAvailable
+        const lastAvailable = transientError && previous && fetchedAt - previous.fetchedAt < QUOTA_STALE_TTL_MS
+          ? previous : undefined
+        const observed = entry.status === 'available' && boundObservation && entry.metrics.length > 0
+          ? { entry, fetchedAt } : undefined
+        const snapshot = { entry, fetchedAt, boundObservation, lastAvailable: observed ?? lastAvailable }
+        this.cache.set(key, snapshot)
+        while (this.cache.size > 1_024) {
+          const oldest = this.cache.keys().next().value!
+          const id = this.cache.get(oldest)!.entry.providerId
+          this.cache.delete(oldest)
+          if (this.identities.get(id) === oldest && !this.inflight.has(oldest)) this.identities.delete(id)
+        }
+        return this.visibleQuota(snapshot, fetchedAt)
       })
       .finally(() => {
-        this.inflight.delete(key)
+        if (this.inflight.get(key) === request) this.inflight.delete(key)
+        if (this.identities.get(profile.id) === key && !this.inflight.has(key) && !this.cache.has(key)) this.identities.delete(profile.id)
       })
     this.inflight.set(key, request)
     return request
   }
 
+  private visibleQuota(snapshot: CachedQuota, now: number): ProviderQuotaEntry {
+    const { entry, lastAvailable } = snapshot
+    if (entry.status === 'available') return entry
+    const previous = lastAvailable?.entry
+    if (!lastAvailable || !previous?.updatedAt || now - lastAvailable.fetchedAt >= QUOTA_STALE_TTL_MS) return entry
+    const metrics = liveQuotaMetrics(previous, now)
+    return metrics.length ? { ...entry, stale: true, metrics, updatedAt: previous.updatedAt } : entry
+  }
+
+  private async withProbeSlot<T>(probe: () => Promise<T>): Promise<T> {
+    if (this.activeProbes >= QUOTA_CONCURRENCY) {
+      await new Promise<void>((resolve) => this.waitingProbes.push(resolve))
+    } else this.activeProbes++
+    try {
+      return await probe()
+    } finally {
+      const next = this.waitingProbes.shift()
+      if (next) next()
+      else this.activeProbes--
+    }
+  }
+
   private async refreshProfile(
     provider: ProviderQuotaProbeProfile,
     proxyUrl: string
-  ): Promise<ProviderQuotaEntry> {
+  ): Promise<ProviderQuotaEntry & { transientError?: boolean; boundObservation?: boolean }> {
     const baseEntry = {
       providerId: provider.id,
       providerName: provider.name,
+      ...(provider.accountId && provider.kind !== 'antigravity-cli' ? { accountId: provider.accountId } : {}),
       ...(provider.presetId ? { presetId: provider.presetId } : {})
     }
     if (provider.kind === 'antigravity-cli') {
@@ -249,11 +330,24 @@ export class ProviderQuotaService {
         message: 'Connect a provider credential before refreshing quota.'
       }
     }
+    let boundObservation = hasBoundQuotaCredential(provider, probe.kind)
+    let attempted = false
+    const fetcher = scopedQuotaFetch((url, init, proxy) => {
+      attempted = true
+      // Codex/Grok can resolve or replace the token inside the probe. The
+      // profile key only identifies a raw bearer used by this very request.
+      if (probe.kind === 'codex-subscription' || probe.kind === 'grok-subscription') {
+        const headers = new Headers(init?.headers)
+        boundObservation &&= headers.get('authorization') === `Bearer ${apiKey}` &&
+          (probe.kind !== 'codex-subscription' || headers.get('chatgpt-account-id') === new Headers(provider.headers).get('chatgpt-account-id'))
+      }
+      return this.fetcher(url, init, proxy)
+    }, provider, probe.kind)
     try {
       const result = await runProbe(
         probe.kind,
         provider,
-        { fetcher: scopedQuotaFetch(this.fetcher, provider, probe.kind), proxyUrl, apiKey },
+        { fetcher, proxyUrl, apiKey },
         this.subscriptionRuntime
       )
       return {
@@ -263,7 +357,8 @@ export class ProviderQuotaService {
         dashboardUrl: probe.dashboardUrl,
         metrics: result.metrics,
         ...(result.summary ? { summary: result.summary } : {}),
-        updatedAt: this.nowIso()
+        updatedAt: this.nowIso(),
+        boundObservation
       }
     } catch (error) {
       if (error instanceof ProviderQuotaMissingCredentialError) {
@@ -283,7 +378,8 @@ export class ProviderQuotaService {
         dashboardUrl: probe.dashboardUrl,
         metrics: [],
         message: quotaErrorMessage(error),
-        updatedAt: this.nowIso()
+        updatedAt: this.nowIso(),
+        transientError: attempted && boundObservation && error instanceof ProviderQuotaRequestError && error.transient
       }
     }
   }

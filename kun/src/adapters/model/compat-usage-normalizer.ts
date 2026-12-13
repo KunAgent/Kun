@@ -70,17 +70,8 @@ export function normalizeCompatUsage(input: {
     cacheWriteTokens: pricingCacheWrite,
     outputTokens: completionTokens
   })
-  const reportedCostUsd = Number(usage.cost_usd ?? usage.costUsd)
-  const reportedCostCny = Number(usage.cost_cny ?? usage.costCny)
-  const subscriptionEstimate = subscription
-    ? estimateCatalogCost({
-        pricing: catalogPricing,
-        inputTokens: pricingInputTokens,
-        cacheReadTokens: pricingCacheRead,
-        cacheWriteTokens: pricingCacheWrite,
-        outputTokens: completionTokens
-      })
-    : null
+  const reportedCostUsd = providerCost(usage.cost_usd ?? usage.costUsd)
+  const reportedCostCny = providerCost(usage.cost_cny ?? usage.costCny)
   return {
     ...emptyUsageSnapshot(),
     promptTokens,
@@ -94,15 +85,25 @@ export function normalizeCompatUsage(input: {
     turns: 1,
     actualModelId: model,
     billingKind: subscription ? 'subscription' : 'api',
-    costUsd: Number.isFinite(reportedCostUsd) ? reportedCostUsd : estimatedCost?.costUsd,
-    costCny: Number.isFinite(reportedCostCny) ? reportedCostCny : estimatedCost?.costCny,
-    ...(subscriptionEstimate
-      ? {
-          valueEstimateUsd: subscriptionEstimate.costUsd,
-          valueEstimateCny: subscriptionEstimate.costCny
-        }
-      : {})
+    costUsd: reportedCostUsd,
+    costCny: reportedCostCny,
+    ...(reportedCostUsd !== undefined || reportedCostCny !== undefined ? {
+      reportedCost: {
+        ...(reportedCostUsd !== undefined ? { USD: reportedCostUsd } : {}),
+        ...(reportedCostCny !== undefined ? { CNY: reportedCostCny } : {})
+      }
+    } : {}),
+    ...(estimatedCost ? {
+      valueEstimateUsd: estimatedCost.costUsd,
+      valueEstimateCny: estimatedCost.costCny
+    } : {})
   }
+}
+
+function providerCost(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined
+  const amount = Number(value)
+  return Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
 function numberValue(value: unknown, fallback = 0): number {

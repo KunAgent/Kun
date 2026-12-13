@@ -5,6 +5,7 @@ export const BUILTIN_RIGHT_PANEL_IDS = {
   plan: 'builtin:right-panel-plan',
   changes: 'builtin:right-panel-changes',
   browser: 'builtin:right-panel-browser',
+  simulator: 'builtin:right-panel-simulator',
   terminal: 'builtin:right-panel-terminal',
   files: 'builtin:right-panel-files',
   file: 'builtin:right-panel-file',
@@ -81,6 +82,7 @@ export function workerIdFromSessionTab(value: string): string | null {
 export function isRightPanelContributionId(value: unknown): value is RightPanelContributionId {
   return typeof value === 'string' &&
     (value !== BUILTIN_RIGHT_PANEL_IDS.wardrobe || isRemoteWeb()) &&
+    (value !== BUILTIN_RIGHT_PANEL_IDS.simulator || !isRemoteWeb()) &&
     (BUILTIN_RIGHT_PANEL_ID_SET.has(value) || isExtensionContributionId(value) || isWorkerSessionTabId(value))
 }
 

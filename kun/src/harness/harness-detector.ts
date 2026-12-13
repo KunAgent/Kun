@@ -69,6 +69,8 @@ export type SpawnCapturedOptions = {
   timeoutMs: number
   signal?: AbortSignal
   env?: Record<string, string | undefined>
+  /** Complete environment for an isolated adapter, without inherited harness credentials. */
+  isolatedEnv?: NodeJS.ProcessEnv
   cwd?: string
   /** Bounded stdout collected so far, for probes that can settle on complete output. */
   onStdout?: (stdout: string) => void
@@ -97,7 +99,8 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
     pending = spawnOwnedProcess(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       cwd: options.cwd,
-      env: buildHarnessEnv({ base: harnessExecutableEnv(sdkProcessBaseEnv()), add: options.env })
+      env: options.isolatedEnv ?? buildHarnessEnv({ base: harnessExecutableEnv(sdkProcessBaseEnv()), add: options.env }),
+      beforeLaunch: async () => { signal.throwIfAborted() }
     })
     child = await raceProbeAbort(pending, signal)
     signal.throwIfAborted()

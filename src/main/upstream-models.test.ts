@@ -508,6 +508,25 @@ describe('upstream model picker list', () => {
     }
   })
 
+  it('keeps Token Plan mode in both live and configured model groups', async () => {
+    const minimax = getModelProviderPreset('minimax')!
+    const plan = modelProviderPresetAccountProfile(minimax, 'token-plan', [])!
+    const api = modelProviderPresetAccountProfile(minimax, 'api', [])!
+    const profiles = [{ ...plan, id: 'team-plan' }, { ...api, id: 'team-api' }]
+    const configured = settings(mkdtempSync(join(tmpdir(), 'deepseek-gui-models-')))
+    configured.provider.providers.push(...profiles)
+    const live = modelListFromSharedConnections({ schemaVersion: 1, providers: profiles.map((profile) => ({
+      id: profile.id, name: profile.name, configured: true, models: profile.models,
+      presetSource: 'minimax', presetMode: profile.presetSource?.mode
+    })) })
+    for (const result of [live, await fetchUpstreamModelIds(configured, '')]) {
+      expect(result).toMatchObject({ ok: true, modelGroups: expect.arrayContaining([
+        expect.objectContaining({ providerId: 'team-plan', presetMode: 'token-plan' }),
+        expect.objectContaining({ providerId: 'team-api', presetMode: 'api' })
+      ]) })
+    }
+  })
+
   it('keeps duplicate subscription accounts as separate composer provider groups', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'deepseek-gui-models-'))
     await mkdir(dataDir, { recursive: true })

@@ -20,7 +20,6 @@ import { WorkerMoreMenu, type WorkerMenuItem } from './WorkerMoreMenu'
  */
 export function WorkerRow({
   row,
-  seat,
   now,
   busyAction,
   onOpen,
@@ -30,8 +29,6 @@ export function WorkerRow({
   onDetach
 }: {
   row: WorkerRowData
-  /** The member's seat in its team (see workerSeatMap). */
-  seat: number
   now: number
   busyAction: 'stop' | 'detach' | 'answer' | null
   onOpen: (row: WorkerRowData) => void
@@ -75,7 +72,7 @@ export function WorkerRow({
           data-worker-open={row.workerId}
           className="flex min-w-0 flex-1 gap-[11px] text-left outline-none"
         >
-          <WorkerAvatar seat={seat} />
+          <WorkerAvatar workerId={row.workerId} />
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-[13.5px] font-semibold leading-[18px] text-ds-ink" title={row.label}>

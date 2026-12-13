@@ -49,7 +49,7 @@ type ProviderAccumulator = {
  */
 export function aggregateCodexProviderLocalCosts(input: {
   profiles: readonly ProviderLocalCostProfile[]
-  records: readonly ProviderLocalCostUsageRecord[]
+  records: Iterable<ProviderLocalCostUsageRecord>
   now?: Date
 }): Readonly<Record<string, ProviderLocalCostSummary | undefined>> {
   const codexProfiles = input.profiles.filter(isCodexProfile)

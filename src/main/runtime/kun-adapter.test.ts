@@ -470,6 +470,25 @@ describe('runtimeRequestViaHost', () => {
   })
 })
 
+describe('kunRuntimeAdapter.resolveAvailablePort', () => {
+  it('preserves a registered owner’s occupied port without claiming an unrelated listener', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-port-owner-'))
+    try {
+      const port = await listen((_req, res) => { res.writeHead(503); res.end() })
+      const settings = settingsForPort(port)
+      settings.agents.kun.dataDir = dataDir
+      await expect(kunRuntimeAdapter.resolveAvailablePort(port, settings)).resolves.toMatchObject({ changed: true })
+      await publishRuntimeDiscovery(dataDir, {
+        instanceId: 'port-owner', pid: process.pid, startedAt: new Date().toISOString(),
+        host: '127.0.0.1', port, baseUrl: `http://127.0.0.1:${port}`, runtimeToken: 'test',
+        insecure: false, launchMode: 'gui', clientOwnerKind: 'gui'
+      })
+      await expect(kunRuntimeAdapter.resolveAvailablePort(port, settings)).resolves.toEqual({ port, changed: false })
+      expect(kunRuntimeAdapter.isChildRunning()).toBe(false)
+    } finally { await rm(dataDir, { recursive: true, force: true }) }
+  })
+})
+
 describe('kunRuntimeAdapter.resolveConnection', () => {
   it.each(['gui', 'tui'] as const)(
     'classifies a %s-owned Runtime as foreign even when its build differs',

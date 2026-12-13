@@ -8,6 +8,7 @@ import { recoverWorkSessionTitle } from './work-session-title.js'
 import { assertRoomTurnAdmission } from './room-thread-admission-policy.js'
 import { promotePendingExecutionConfig } from './thread-service-execution-config.js'
 import type { ThreadRecord } from '../contracts/threads.js'
+import { goalRevision } from '../domain/remote-policy-revision.js'
 import type {
   RewindThreadResponse,
   StartTurnRequest,
@@ -58,6 +59,7 @@ async startTurn(this: TurnService, input: {
     runtimeContext?: import('../domain/internal-turn-runtime-context.js').InternalTurnRuntimeContext
     /** Atomically bind an automatic restart continuation to its proven failed source. */
     expectedLatestFailedTurnId?: string
+    expectedGoalRevision?: string
     /** Runs only for a newly admitted turn, never for an idempotent replay. */
     onAdmitted?: (response: StartTurnResponse) => void | Promise<void>
   } = {}): Promise<StartTurnResponse> {
@@ -108,6 +110,12 @@ async startTurn(this: TurnService, input: {
             // path. An idle transition is safe: enqueue commits and wakes.
             return { kind: 'queued' as const }
           }
+        }
+        if (options.expectedGoalRevision !== undefined && (
+          thread.goal?.status !== 'active' || thread.queueControl?.reason === 'user_stop' ||
+          thread.status === 'archived' || goalRevision(thread.goal, thread.goalPolicyRevision) !== options.expectedGoalRevision
+        )) {
+          throw new TurnConflictError('goal continuation is no longer current')
         }
         if (options.expectedLatestFailedTurnId) {
           if (!restartSourceIsCurrent(thread, options.expectedLatestFailedTurnId)) {

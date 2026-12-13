@@ -346,6 +346,8 @@ describe('ContextCompactor long-turn reclaim', () => {
     expect(result.replacedTokens).toBeGreaterThan(0)
     const sourceIds = foldedIds(result.summaryItem)
     expect(sourceIds).not.toContain('item_first_turn_user')
+    expect(sourceIds).not.toContain('item_first_turn_context')
+    expect(result.next.filter((item) => item.kind === 'model_context')).toEqual([history[1]])
     expect(sourceIds).toContain('item_call_0')
     expect(sourceIds).toContain('item_result_0')
     expect(sourceIds).not.toContain('item_call_3')
@@ -354,6 +356,32 @@ describe('ContextCompactor long-turn reclaim', () => {
     expect(result.next.some((item) => item.id === 'item_call_3')).toBe(true)
     expect(result.next.some((item) => item.id === 'item_result_3')).toBe(true)
     expect(repairModelHistoryItems([...result.next])).toEqual(result.next)
+  })
+
+  it('does not reclaim a mode or tool instruction as if it were a completed batch', () => {
+    const history = [
+      makeUserItem({ id: 'user', threadId, turnId: longTurnId, text: originalUserText }),
+      makeModelContextItem({
+        id: 'mode', threadId, turnId: longTurnId, stepIndex: 0,
+        contentDigest: 'mode-digest', blocks: [], text: 'Plan mode'
+      }),
+      ...toolBatch(0),
+      makeModelContextItem({
+        id: 'tools', threadId, turnId: longTurnId, stepIndex: 1,
+        contentDigest: 'tools-digest', blocks: [], text: 'Updated tool guidance'
+      })
+    ]
+    const compact = (items: TurnItem[]) => new ContextCompactor().compact({
+      threadId, turnId: longTurnId, history: items, prefix: createImmutablePrefix(),
+      keepRecent: 1, mode: 'force'
+    })
+
+    expect(compact(history)).toMatchObject({ replacedTokens: 0, next: history })
+    const nextBatch = toolBatch(1)
+    const result = compact([...history, ...nextBatch])
+    expect(foldedIds(result.summaryItem)).toEqual(['item_call_0', 'item_result_0'])
+    expect(result.next).toEqual([result.summaryItem, history[0], history[1], history[4], ...nextBatch])
+    expect(compact(result.next)).toMatchObject({ replacedTokens: 0, next: result.next })
   })
 
   it('returns noop instead of emitting an empty compaction when lifting the instruction empties head', () => {

@@ -1,5 +1,6 @@
 import { AgentDispatchPreparationError } from './agent-dispatch-preparation.js'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   AgentDispatchIntentSchema,
   AgentDispatchRecommendationSchema,
@@ -38,6 +39,22 @@ export type AgentDispatchReconciliation = {
   error?: string
   resultSummary?: string
 } | { state: 'absent' } | { state: 'resume' }
+
+type TargetUpdate = Exclude<AgentDispatchReconciliation, { state: 'absent' | 'resume' }>
+
+function changedTargetState(intent: AgentDispatchIntent, update: TargetUpdate): AgentDispatchState | undefined {
+  if (!active.has(intent.state) && intent.state !== 'queued') return
+  const next = intent.cancellationRequested && !terminal.has(update.state) ? 'stopping' : update.state
+  if (intent.state === next &&
+      (!update.target || isDeepStrictEqual(intent.target, { ...intent.target, ...update.target })) &&
+      (!update.error || intent.error === update.error) &&
+      (!update.resultSummary || intent.resultSummary === update.resultSummary)) return
+  return next
+}
+
+function awaitingReview(intent: AgentDispatchIntent): boolean {
+  return intent.state === 'awaiting_parent' && !intent.cancellationRequested && !intent.takenOver
+}
 
 export type AgentDispatchHandler = {
   validate(intent: AgentDispatchIntent, signal: AbortSignal): Promise<void>
@@ -239,18 +256,13 @@ export class AgentDispatchService {
    * the next scan recomputes it from the current card.
    */
   async updateTarget(
-    intentId: string, update: Exclude<AgentDispatchReconciliation, { state: 'absent' | 'resume' }>,
+    intentId: string, update: TargetUpdate,
     expectedRevision?: number
   ): Promise<AgentDispatchIntent | null> {
     return this.mutate(intentId, (intent) => {
       if (expectedRevision !== undefined && intent.revision !== expectedRevision) return false
-      if (terminal.has(intent.state)) return false
-      // Outcome hooks cannot revive a paused/unapproved card.
-      if (!active.has(intent.state) && intent.state !== 'queued') return false
-      const next = intent.cancellationRequested && !terminal.has(update.state) ? 'stopping' : update.state
-      if (intent.state === next && (!update.target || JSON.stringify(intent.target) === JSON.stringify(update.target)) &&
-          (update.error === undefined || intent.error === update.error) &&
-          (update.resultSummary === undefined || intent.resultSummary === update.resultSummary)) return false
+      const next = changedTargetState(intent, update)
+      if (!next) return false
       intent.state = next
       if (update.target) intent.target = { ...intent.target, ...update.target }
       if (update.error) intent.error = update.error
@@ -378,26 +390,28 @@ export class AgentDispatchService {
     const scan = this.list().then((intents) => {
       const pending = intents.filter((intent) =>
         !terminal.has(intent.state) && intent.state !== 'paused' && intent.state !== 'pending_confirmation')
-      this.idle = pending.length === 0
-      return pending.map((intent) => this.launch(intent.intentId))
+      // Settled workers waiting only for a verdict need no per-card reread of
+      // the entire dispatch file. Actions (including takeover) still read fresh.
+      this.idle = pending.every(awaitingReview)
+      return pending.map((intent) => this.launch(intent.intentId, awaitingReview(intent) ? intent : undefined))
     }).finally(() => { this.scan = undefined })
     this.scan = scan
     return scan
   }
 
-  private launch(intentId: string): Promise<void> {
+  private launch(intentId: string, snapshot?: AgentDispatchIntent): Promise<void> {
     if (!this.accepting || !this.started) return Promise.resolve()
     const existing = this.inFlight.get(intentId)
     if (existing) return existing
-    const operation = runWithoutTurnMutationFence(() => this.drive(intentId)).catch((error) => {
+    const operation = runWithoutTurnMutationFence(() => this.drive(intentId, snapshot)).catch((error) => {
       console.warn(`[kun] dispatch reconciliation failed intent=${intentId}: ${message(error)}`)
     }).finally(() => this.inFlight.delete(intentId))
     this.inFlight.set(intentId, operation)
     return operation
   }
 
-  private async drive(intentId: string): Promise<void> {
-    let intent = await this.get(intentId)
+  private async drive(intentId: string, snapshot?: AgentDispatchIntent): Promise<void> {
+    let intent = snapshot ?? await this.get(intentId)
     if (!intent || !this.accepting || terminal.has(intent.state)) return
     if (intent.takenOver && !intent.takeoverApplied) {
       await this.applyTakeover(intentId)
@@ -488,7 +502,11 @@ export class AgentDispatchService {
         })
       } else if (result?.state === 'absent' && intent.cancellationRequested) {
         await this.updateTarget(intentId, { state: 'cancelled' })
-      } else if (result && result.state !== 'absent') await this.updateTarget(intentId, result, revision)
+      } else if (result && result.state !== 'absent' && changedTargetState(intent, result)) {
+        // Skip the Manager lease and full-file transaction for an unchanged poll.
+        // Real changes are checked again under the lock against the original revision.
+        await this.updateTarget(intentId, result, revision)
+      }
     }
   }
 

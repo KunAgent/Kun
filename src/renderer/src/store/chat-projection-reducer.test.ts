@@ -644,3 +644,13 @@ describe('chat projection reducer', () => {
   })
 
 })
+
+it('attaches late shell paths without restarting the old turn or replacing the current user', () => {
+  const initial = state()
+  initial.blocks = [{ kind: 'user', id: 'old', turnId: 'previous', text: 'original' }]
+  initial.currentTurnId = 'next'
+  const patch = reduceChatProjection(initial, { type: 'user_message_received', payload: {
+    itemId: 'old', turnId: 'previous', text: 'stale', meta: { turnChangedPaths: ['image.png'] }
+  } }, context)
+  expect(patch).toEqual({ blocks: [{ ...initial.blocks[0], meta: { turnChangedPaths: ['image.png'] } }] })
+})

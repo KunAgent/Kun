@@ -39,7 +39,11 @@ export function prependOlderHistoryBlocks(
     const existing = currentNonToolById.get(block.id)
     if (existing) {
       relocatedNonToolIds.add(block.id)
-      nextOlder.push(existing)
+      if (existing.kind === 'user' && block.kind === 'user' && block.meta?.turnChangedPaths && !existing.meta?.turnChangedPaths) {
+        nextOlder.push({ ...existing, meta: { ...existing.meta, turnChangedPaths: block.meta.turnChangedPaths } })
+      } else {
+        nextOlder.push(existing)
+      }
     } else {
       nextOlder.push(block)
     }

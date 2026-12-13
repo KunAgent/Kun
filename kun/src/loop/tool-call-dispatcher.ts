@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { ToolCallLike, ToolHostContext, ToolHostResult } from '../ports/tool-host.js'
 import { makeToolResultItem } from '../domain/item.js'
 import { exclusiveNewContextBatchError } from '../services/context-window-transition-coordinator.js'
@@ -157,6 +158,7 @@ export class ToolCallDispatcher {
         index += 1
       }
 
+      const parallelBatchId = batch.length >= 2 ? randomUUID() : undefined
       const settled = await Promise.allSettled(
         batch.map((entry) => executeWithFastContextSlot(this.toolExecution, {
           threadId: dispatch.threadId,
@@ -166,6 +168,7 @@ export class ToolCallDispatcher {
             input.context,
             input.context.fastContext ? dispatch.calls : batch
           ),
+          ...(parallelBatchId ? { parallelBatchId } : {}),
           deferSettledPresentation: true
         }))
       )

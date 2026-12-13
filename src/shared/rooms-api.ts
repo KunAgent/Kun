@@ -27,6 +27,7 @@ export type {
 } from '../../kun/src/contracts/rooms'
 export type { RoomTask } from '../../kun/src/contracts/room-tasks'
 export { ROOM_APP_CATALOG, isHiddenRoomGoogleApp } from '../../kun/src/contracts/room-app-catalog'
+export { KUN_DEFAULT_AGENT_ID } from '../../kun/src/contracts/agent-identities'
 export type {
   WorkbenchLink, WorkbenchLinkEntry, WorkbenchLinkKind, WorkbenchLinkStatus, WorkbenchWaitReason, WorkbenchRequest, WorkbenchResult,
   WorkbenchDirectory, ConfirmWorkbenchLink, SnoozeWorkbenchLink, WorkbenchExecution, WorkbenchSchedule

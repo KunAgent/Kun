@@ -6,7 +6,7 @@ import type {
   ThreadRecord
 } from '../contracts/threads.js'
 import type { ExtensionProviderBinding } from '../contracts/extension-providers.js'
-import type { ModelReasoningEffort } from '../contracts/capabilities.js'
+import { ModelReasoningEffort } from '../contracts/capabilities.js'
 import { TurnConflictError } from './turn-service.js'
 import { bufferEvent, compareBufferedEvents, enqueueBufferedEvent, ExtensionBrokerError, iterateSessionEventsSince, loadLatestUsageTokens, ManifestExtensionAgentAuthorizer, summarizeRunEvents } from './extension-agent-service-event-usage.js'
 import { listExtensionRunEvents, pageExtensionOwnedThreads } from './extension-agent-service-listing.js'
@@ -561,6 +561,7 @@ export class ExtensionAgentService {
       thread.id,
       runId
     )
+    const reasoningEffort = ModelReasoningEffort.safeParse(turn.reasoningEffort).data
     return {
       id: runId,
       threadId: thread.id,
@@ -576,7 +577,7 @@ export class ExtensionAgentService {
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
         modelId: turn.model ?? thread.model
       },
-      ...(turn.reasoningEffort ? { reasoningEffort: turn.reasoningEffort } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       effectiveBudget: thread.extensionBudget ?? this.defaultBudget,
       visibility: thread.extensionVisibility ?? 'private',
       ...(thread.toolCatalogEpoch ? { toolCatalogEpoch: structuredClone(thread.toolCatalogEpoch) } : {}),

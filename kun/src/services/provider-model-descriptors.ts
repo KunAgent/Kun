@@ -25,13 +25,15 @@ export type ModelDiscoveryResult = {
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-const EFFORTS: Record<string, ModelReasoningEffort> = {
+const STANDARD_EFFORTS: Record<string, ModelReasoningEffort> = {
   auto: 'auto', none: 'off', off: 'off', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max'
 }
 
 /** Preserve wire values separately; choosing max must not turn Codex xhigh into low. */
 export function parseNativeReasoning(values: unknown, defaultValue: unknown,
-  protocol: ModelReasoningCapabilityMetadata['requestProtocol']): ModelReasoningCapabilityMetadata | undefined {
+  protocol: ModelReasoningCapabilityMetadata['requestProtocol'], allowPersistent = false): ModelReasoningCapabilityMetadata | undefined {
+  const EFFORTS: Record<string, ModelReasoningEffort> = allowPersistent && protocol === 'openai-responses'
+    ? { ...STANDARD_EFFORTS, persistent: 'persistent' } : STANDARD_EFFORTS
   if (!Array.isArray(values)) return undefined
   const native = [...new Set(values.slice(0, 32).flatMap((entry) => {
     const value = typeof entry === 'string' ? entry : record(entry).effort
@@ -48,7 +50,7 @@ export function parseNativeReasoning(values: unknown, defaultValue: unknown,
 }
 
 /** Only explicit provider fields become observations; absent capabilities remain absent. */
-export function parseProviderModelDescriptor(value: unknown, protocol: ModelReasoningCapabilityMetadata['requestProtocol'] = 'none'): DiscoveredModelProfile {
+export function parseProviderModelDescriptor(value: unknown, protocol: ModelReasoningCapabilityMetadata['requestProtocol'] = 'none', codexSubscription = false): DiscoveredModelProfile {
   const row = record(value), limits = record(row.limit), profile: DiscoveredModelProfile = {}
   const issues: NonNullable<DiscoveredModelProfile['metadataIssues']> = []
   if (typeof row.name === 'string' && row.name.trim() && row.name.length <= 256) profile.name = row.name.trim()
@@ -85,7 +87,8 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
   const parsedReasoning = parseNativeReasoning(
     row.supported_reasoning_levels ?? row.reasoning_efforts ?? effort.supported_levels,
     row.default_reasoning_level ?? row.default_reasoning_effort ?? effort.default_level,
-    reasoningProtocol
+    reasoningProtocol,
+    codexSubscription && profile.supportsReasoning !== false && Array.isArray(row.supported_reasoning_levels)
   )
   const reasoning = parsedReasoning && hasEffortLevels && parsedReasoning.requestProtocol === 'deepseek-chat-completions' &&
     !parsedReasoning.supportedEfforts.includes('off')
@@ -154,8 +157,17 @@ export function parseCodexModelDescriptors(body: string): ModelDiscoveryResult {
     if (typeof row.slug !== 'string' || row.visibility !== 'list') continue
     const id = row.slug.trim()
     if (!id || id.length > 512 || profiles[id]) continue
-    const profile = parseProviderModelDescriptor(row, 'openai-responses')
+    const profile = parseProviderModelDescriptor(row, 'openai-responses', true)
     if (row.use_responses_lite === true) profile.responsesMode = 'lite'
+    // Keep numeric timing only. Catalog text is not trusted developer guidance.
+    if (profile.reasoning?.supportedEfforts.includes('persistent')) {
+      const budget = record(record(row.model_messages).persistent_turn_budget)
+      const valid = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 0xffffffff
+      if (valid(budget.budget_seconds)) profile.reasoning.persistentBudget = {
+        seconds: budget.budget_seconds,
+        ...(valid(budget.refresh_interval_seconds) ? { refreshSeconds: budget.refresh_interval_seconds } : {})
+      }
+    }
     // Newer catalog rows can omit the level list; Responses accepts these for every listed model, so don't leave the picker on Auto alone.
     if (!profile.reasoning && profile.supportsReasoning !== false) {
       profile.reasoning = parseNativeReasoning(CODEX_DEFAULT_REASONING_LEVELS, 'medium', 'openai-responses')

@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+export const ProviderQuotaTargetIdSchema = z.string().min(1).max(128)
+  .refine((id) => id === id.trim() && !/[\p{Cc}\p{Cs}\uFFFD]/u.test(id))
+
 export const ProviderQuotaStatusSchema = z.enum([
   'available',
   'unsupported',
@@ -44,8 +47,11 @@ export const ProviderLocalCostSummarySchema = z.object({
 export const ProviderQuotaEntrySchema = z.object({
   providerId: z.string().min(1).max(128),
   providerName: z.string().min(1).max(120),
+  accountId: z.string().min(1).max(128).optional(),
   presetId: z.string().min(1).max(128).optional(),
   status: ProviderQuotaStatusSchema,
+  /** An errored refresh whose metrics and updatedAt come from the last successful probe. */
+  stale: z.literal(true).optional(),
   source: z.string().min(1).max(256).optional(),
   dashboardUrl: z.string().url().max(2_048).optional(),
   summary: z.string().min(1).max(512).optional(),

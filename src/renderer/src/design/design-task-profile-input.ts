@@ -6,7 +6,9 @@ import type {
   DesignTaskProfileInput,
   DesignSystemPreset
 } from '../agent/design-task-profile'
+import { cloneDesignTaskProfile } from '../agent/design-task-profile'
 import type { DesignContext } from './design-context'
+import { selectPatterns } from './patterns'
 import { parseProjectDesignMd } from './design-md/design-md-adapter'
 import { PROJECT_DESIGN_MD_PATH } from './design-md/design-md-paths'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -78,13 +80,18 @@ function snapshotDesignContext(context: DesignContext): DesignTaskProfileInput['
 }
 
 export function designContextFromTaskProfile(
-  profile: Pick<DesignTaskProfileInput, 'target' | 'preset' | 'context'>
+  profile: Pick<DesignTaskProfileInput, 'target' | 'preset' | 'context' | 'patternSnapshot' | 'canvasEngine'> &
+    Partial<Pick<DesignTaskProfileInput, 'outputMedium'>>
 ): DesignContext {
   return {
     designTarget: profile.target,
     designSystemPreset: profile.preset,
     ...profile.context,
-    tone: [...profile.context.tone]
+    tone: [...profile.context.tone],
+    // Restoration merges a patch, so explicitly clear a previous task's snapshot too.
+    patternSnapshot: profile.outputMedium !== 'image' && profile.canvasEngine !== 'excalidraw' && profile.patternSnapshot
+      ? structuredClone(profile.patternSnapshot)
+      : undefined
   }
 }
 
@@ -143,6 +150,7 @@ export function buildDesignTaskProfileInput(options: {
   selection: DesignTaskProfileSelection
   documentTarget: DesignDocumentTarget
   designContext: DesignContext
+  brief?: string
   lockedProfile?: DesignTaskProfile | null
   canvasEngine?: 'kun' | 'excalidraw'
 }): DesignTaskProfileInput {
@@ -153,16 +161,13 @@ export function buildDesignTaskProfileInput(options: {
     ) {
       throw new Error('This Design task is locked to a different whiteboard document.')
     }
-    const { lockedAtTurnId: _lockedAtTurnId, ...submitted } = options.lockedProfile
-    return {
-      ...submitted,
-      documentTarget: { ...submitted.documentTarget },
-      ...(submitted.styleSnapshot
-        ? { styleSnapshot: { ...submitted.styleSnapshot } }
-        : {}),
-      context: { ...submitted.context, tone: [...submitted.context.tone] }
-    }
+    const { lockedAtTurnId: _lockedAtTurnId, ...submitted } = cloneDesignTaskProfile(options.lockedProfile)
+    return submitted
   }
+  // A workspace may still display a previous lock. Only the new brief and choice participate.
+  const patternSnapshot = options.brief && options.selection.outputMedium === 'html' && options.canvasEngine !== 'excalidraw'
+    ? selectPatterns(options.brief, options.designContext.patternChoice ?? { mode: 'off' })
+    : undefined
   return {
     version: 1,
     documentTarget: { ...options.documentTarget },
@@ -176,6 +181,7 @@ export function buildDesignTaskProfileInput(options: {
       ? { styleSnapshot: { ...options.selection.styleSnapshot } }
       : {}),
     ...(options.canvasEngine === 'excalidraw' ? { canvasEngine: 'excalidraw' as const } : {}),
+    ...(patternSnapshot ? { patternSnapshot } : {}),
     context: snapshotDesignContext(options.designContext)
   }
 }
@@ -202,7 +208,8 @@ export function applyDesignTaskProfileContract(
   prompt: string,
   profile: DesignTaskProfileInput
 ): string {
-  const context = designContextFromTaskProfile(profile)
+  // The HTML prompt owns the pattern block; never serialize it into visual context.
+  const context = designContextFromTaskProfile({ ...profile, patternSnapshot: undefined })
   const sourceInstruction = profile.presetSource === 'root-design-md' && profile.styleSnapshot
     ? [
         `Use the immutable root DESIGN.md snapshot captured at admission (name: ${profile.styleSnapshot.sourceName}; hash: ${profile.styleSnapshot.sourceHash}).`,

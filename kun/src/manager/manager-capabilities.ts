@@ -5,6 +5,7 @@ export const KUN_MANAGER_CAPABILITIES = [
   'attachment-binary-v1',
   'artifact-memory-data-v1',
   'memory-lifecycle-v1',
+  'memory-project-facts-v1',
   'atomic-json-v1',
   'history-reference-cleanup-v1',
   'history-reference-recovery-v1',

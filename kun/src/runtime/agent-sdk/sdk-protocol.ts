@@ -237,7 +237,8 @@ export interface SdkHookMatcher {
 
 export interface SdkQueryOptions {
   model?: string
-  effort?: 'low' | 'medium' | 'high' | 'max'
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  settings?: { ultracode?: boolean }
   thinking?: { type: 'adaptive' } | { type: 'disabled' }
   cwd?: string
   /** Extra canonical directories Claude Code may reach besides `cwd`. */
@@ -275,6 +276,9 @@ export interface SdkQueryInput {
 export interface SdkQueryResult extends AsyncIterableIterator<SdkMessage> {
   interrupt?: () => Promise<void>
   setPermissionMode?: (mode: SdkPermissionMode) => Promise<void>
+  setModel?: (model: string) => Promise<void>
+  applyFlagSettings?: (settings: { effortLevel: 'xhigh'; ultracode: true }) => Promise<void>
+  getSettings?: () => Promise<{ applied?: { ultracode?: boolean } }>
   /** Control request listing the CLI's available models (used by probing). */
   supportedModels?: () => Promise<
     Array<{ value?: string; resolvedModel?: string } & Record<string, unknown>>

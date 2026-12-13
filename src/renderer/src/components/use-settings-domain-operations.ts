@@ -299,7 +299,7 @@ export function useSettingsDomainOperations(scope: Record<string, any>): Record<
   }, [category, refreshKunDiagnostics])
 
   useEffect(() => {
-    if (category !== 'laboratory' || typeof window === 'undefined') return
+    if (category !== 'agents' || typeof window === 'undefined') return
     let mounted = true
     let latestGeneration = -1
     let latestPhase: 'idle' | 'syncing' | 'terminal' | null = null

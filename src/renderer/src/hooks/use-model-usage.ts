@@ -28,6 +28,7 @@ export type ModelUsageSummary = {
   timezone: string
   buckets: ModelUsageBucket[]
   agents?: AgentUsageBucket[]
+  projects?: Array<Omit<DailyUsageBucket, 'date'> & { workspace: string | null }>
   days: DailyUsageBucket[]
   totals: Omit<DailyUsageBucket, 'date'> & {
     days: number
@@ -53,6 +54,8 @@ type RawUsageCounters = {
   total_tokens?: unknown
   cost_usd?: unknown
   cost_cny?: unknown
+  reported_cost_usd?: unknown
+  reported_cost_cny?: unknown
   value_estimate_usd?: unknown
   value_estimate_cny?: unknown
   value_estimate_coverage?: unknown
@@ -84,6 +87,7 @@ type RawModelUsageResponse = {
   timezone?: unknown
   buckets?: unknown
   agents?: unknown
+  projects?: unknown
   days?: unknown
   totals?: unknown
 }
@@ -117,6 +121,8 @@ function normalizeCounters(raw: RawUsageCounters): Omit<DailyUsageBucket, 'date'
     totalTokens,
     costUsd: usageNumber(raw.cost_usd),
     costCny: usageOptionalNumber(raw.cost_cny),
+    ...(typeof raw.reported_cost_usd === 'number' ? { reportedCostUsd: raw.reported_cost_usd } : {}),
+    ...(typeof raw.reported_cost_cny === 'number' ? { reportedCostCny: raw.reported_cost_cny } : {}),
     valueEstimateUsd: usageNumber(raw.value_estimate_usd),
     valueEstimateCny: usageOptionalNumber(raw.value_estimate_cny),
     valueEstimateCoverage: usageEstimateCoverage(raw.value_estimate_coverage),
@@ -197,6 +203,10 @@ export function normalizeModelUsageResponse(raw: RawModelUsageResponse): ModelUs
     timezone: typeof raw.timezone === 'string' && raw.timezone.trim() ? raw.timezone : '',
     buckets,
     agents,
+    projects: Array.isArray(raw.projects) ? raw.projects.map((item) => {
+      const project = (item ?? {}) as RawUsageCounters & { workspace?: unknown }
+      return { ...normalizeCounters(project), workspace: typeof project.workspace === 'string' ? project.workspace : null }
+    }) : undefined,
     days,
     totals: normalizeTotals((raw.totals ?? {}) as RawUsageCounters & { days?: unknown; active_days?: unknown })
   }
@@ -223,43 +233,48 @@ export function useModelUsageState(
   enabled: boolean,
   refreshKey: unknown,
   days: number,
-  scope: ModelUsageScope
+  scope: ModelUsageScope,
+  day?: string | null
 ): ModelUsageState {
-  const [state, setState] = useState<ModelUsageState>({
-    usage: null,
-    loading: false,
-    loaded: false,
-    error: null,
-    stale: false
-  })
+  const selected = day?.trim() ?? ''
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(selected) ? new Date(`${selected}T00:00:00Z`) : null
+  const pinned = date && Number.isFinite(date.getTime()) && date.toISOString().startsWith(selected)
+  const range = defaultDailyUsageRange(new Date(), pinned ? 1 : days, 1)
+  const from = pinned ? selected : range.from
+  const to = pinned ? selected : range.to
+  const timezone = range.timezone
+  const path = buildModelUsagePath({ from, to, timezone }, scope)
+  const [snapshot, setSnapshot] = useState<{
+    path: string
+    refreshKey: unknown
+    state: ModelUsageState
+  } | null>(null)
   const previousRefreshKey = useRef(refreshKey)
 
   useEffect(() => {
+    if (!enabled) return
     let cancelled = false
-    if (!enabled) {
-      setState((current) => ({ ...current, loading: false, error: null }))
-      return
+    const setState = (state: ModelUsageState): void => {
+      if (!cancelled) setSnapshot({ path, refreshKey, state })
     }
-    const explicitRefresh = previousRefreshKey.current !== refreshKey
+    const explicitRefresh = !Object.is(previousRefreshKey.current, refreshKey)
     previousRefreshKey.current = refreshKey
-    // A one-day range is today's models; the daily views keep their week floor.
-    const range = defaultDailyUsageRange(new Date(), days, 1)
-    const path = buildModelUsagePath(range, scope)
     const cached = readUsageSummaryCache<ModelUsageSummary>(path)
-    if (cached) {
+    if (cached && !explicitRefresh) {
       setState({
         usage: cached.value,
-        loading: cached.stale || explicitRefresh,
+        loading: cached.stale,
         loaded: true,
         error: null,
         updatedAt: cached.updatedAt,
         stale: cached.stale
       })
-      if (!cached.stale && !explicitRefresh) return
+      if (!cached.stale) return
     } else {
-      setState((current) => ({ ...current, loading: true, error: null }))
+      // The previous period/scope must not appear under the new selection.
+      setState({ usage: null, loading: true, loaded: false, error: null, stale: false })
     }
-    void loadModelUsage(range, scope, String(refreshKey))
+    void loadModelUsage({ from, to, timezone }, scope, String(refreshKey))
       .then((usage) => {
         if (cancelled) return
         if (!usage) {
@@ -279,19 +294,24 @@ export function useModelUsageState(
       .catch((error) => {
         if (!cancelled) {
           const message = error instanceof Error ? error.message : String(error)
-          setState((current) => ({
-            ...current,
+          setState({
+            usage: cached?.value ?? null,
             loading: false,
-            loaded: current.loaded,
+            loaded: Boolean(cached),
             error: message,
-            stale: Boolean(current.usage)
-          }))
+            ...(cached ? { updatedAt: cached.updatedAt } : {}),
+            stale: Boolean(cached)
+          })
         }
       })
     return () => {
       cancelled = true
     }
-  }, [days, enabled, refreshKey, scope])
+  }, [enabled, from, path, refreshKey, scope, timezone, to])
 
-  return state
+  // Effects run after render: never expose another selection even for one frame.
+  if (snapshot?.path !== path || !Object.is(snapshot.refreshKey, refreshKey)) {
+    return { usage: null, loading: enabled, loaded: false, error: null, stale: false }
+  }
+  return enabled ? snapshot.state : { ...snapshot.state, loading: false, error: null }
 }

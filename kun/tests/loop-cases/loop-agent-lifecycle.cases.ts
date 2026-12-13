@@ -100,7 +100,8 @@ describe('AgentLoop', () => {
     expect(request.tools.map((tool) => tool.name)).toContain('bash')
     expect(modelRequestContextText(request)).toContain('<shell_environment>')
     expect(modelRequestContextText(request)).toContain('<syntax>')
-    expect(modelRequestContextText(request)).not.toContain('Specialized MCP tools are available')
+    expect(request.tools.some((tool) => tool.providerKind === 'mcp')).toBe(false)
+    expect(modelRequestContextText(request)).not.toMatch(/source MCP tools|`mcp_semantic_find_symbol`/)
   })
 
   it('prefers specialized MCP tools only when they are advertised', async () => {
@@ -143,9 +144,10 @@ describe('AgentLoop', () => {
     const request = observedRequest as ModelRequest | null
     if (!request) throw new Error('expected model request')
     const instructions = modelRequestContextText(request)
-    expect(instructions).toContain('Specialized source-code MCP tools are available')
-    expect(instructions).toContain('`mcp_semantic_find_symbol`')
-    expect(instructions).toContain('before broad scans')
+    expect(request.tools).toContainEqual(expect.objectContaining({
+      name: 'mcp_semantic_find_symbol', providerKind: 'mcp'
+    }))
+    expect(instructions).toMatch(/MCP tools.*before broad scans.*`mcp_semantic_find_symbol`/)
     expect(instructions).toContain(
       'Use `read`, `grep`, `glob`, `ls`, `repo_map` for unsupported files'
     )

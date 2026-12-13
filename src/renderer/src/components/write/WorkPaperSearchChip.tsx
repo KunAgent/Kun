@@ -1,15 +1,11 @@
 import { useEffect, useRef, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
-import { Compass, X } from 'lucide-react'
+import { ChevronRight, Compass, X } from 'lucide-react'
 import { useWorkPaperSearchMode } from '../../write/work-paper-search-mode'
 
-/**
- * 找论文 above the Work composer. Off, it is one quiet chip; on, it turns
- * accent with a remove button and offers 深度调研 for the full research
- * method. Results land in the conversation and the rail's 论文 panel.
- */
-export function WorkPaperSearchChip(): ReactElement {
+/** One search control, either a home shortcut or a chip above the conversation composer. */
+export function WorkPaperSearchChip({ onHomeStart }: { onHomeStart?: () => Promise<void> } = {}): ReactElement {
   const { t } = useTranslation('common')
   const { enabled, depth, focusRequest, setEnabled, setDepth } = useWorkPaperSearchMode(useShallow((state) => ({
     enabled: state.enabled,
@@ -41,7 +37,8 @@ export function WorkPaperSearchChip(): ReactElement {
   }, [focusRequest])
 
   return (
-    <div ref={rowRef} className="work-paper-search-row" data-work-paper-search={enabled ? depth : 'off'}>
+    <div ref={rowRef} className={onHomeStart ? 'work-home-search' : 'work-paper-search-row'}
+      data-work-paper-search={enabled ? depth : 'off'}>
       {enabled ? (
         <>
           <span className="work-paper-search-chip is-on">
@@ -58,6 +55,13 @@ export function WorkPaperSearchChip(): ReactElement {
             {t('workPaperSearchDeep')}
           </button>
         </>
+      ) : onHomeStart ? (
+        <button ref={toggleRef} type="button" className="work-home-quick" data-work-home-action="search"
+          title={t('workPaperSearchHint')} onClick={() => void onHomeStart()}>
+          <Compass size={27} strokeWidth={1.55} aria-hidden />
+          <span>{t('workPaperSearchChip')}</span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
       ) : (
         <button ref={toggleRef} type="button" className="work-paper-search-chip" onClick={() => toggleFromChip(true)}
           title={t('workPaperSearchHint')}>

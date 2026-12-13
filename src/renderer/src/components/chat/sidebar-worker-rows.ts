@@ -24,8 +24,8 @@ function workerActivity(row: ActivityRow, now: number): SidebarThreadActivity | 
 
 /**
  * Dispatch workers are side threads the sidebar thread list never loads, so
- * their rows come from the activity feed instead, grouped by parent thread in
- * start order.
+ * their rows come from the activity feed instead, grouped by parent thread with
+ * running workers first and newest updates first within each group.
  */
 export function selectSidebarWorkerRows(
   rows: Readonly<Record<string, ActivityRow>>,
@@ -46,7 +46,7 @@ export function selectSidebarWorkerRows(
   }
   const result = new Map<string, SidebarWorkerRow[]>()
   for (const [parentId, siblings] of byParent) {
-    siblings.sort((left, right) => left.stateSince.localeCompare(right.stateSince) || left.unitId.localeCompare(right.unitId))
+    siblings.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.unitId.localeCompare(right.unitId))
     const listed: SidebarWorkerRow[] = []
     for (const row of siblings) {
       const activity = workerActivity(row, now)
@@ -61,6 +61,7 @@ export function selectSidebarWorkerRows(
         detail: (row.progressNote ?? row.currentTool ?? '').trim()
       })
     }
+    listed.sort((a, b) => Number(b.activity === 'running') - Number(a.activity === 'running'))
     if (listed.length) result.set(parentId, listed)
   }
   return result

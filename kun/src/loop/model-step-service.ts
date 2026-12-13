@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto'
 import type { CacheRequestSignature } from '../cache/cache-diagnostics.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
-import { kunAgentTransfer } from '../ports/model-client.js'
+import { kunAgentTransfer, kunUltraMode } from '../ports/model-client.js'
+import { supportsUltraParallelTools } from './kun-ultra.js'
 import { resolveWorkspacePath } from '../adapters/tool/builtin-tool-utils.js'
 import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
 import { filterGoalContextsForActiveGoal } from './continuation-instructions.js'
@@ -344,8 +345,15 @@ export class ModelStepService extends ModelStepPreparationService {
       fallbackCompactionApplied
     })
     const { request: composedModelRequest, rawInputTokens, sentInputTokens, tokenEconomy } = composedRequest
+    const allowUltraParallelTools = maxToolCallsPerStep > 1 && composedModelRequest.tools.length > 0 &&
+      !composedModelRequest.requiredToolName && !softRequiredToolName && composedModelRequest.parallelToolCalls !== false
     const request = {
       ...composedModelRequest,
+      ...(turn.reasoningEffort === 'persistent' ? { persistentTurnStartedAt: turn.startedAt ?? turn.createdAt } : {}),
+      ...(turn.reasoningEffort === 'kun-ultra' ? {
+        [kunUltraMode]: { allowParallelTools: allowUltraParallelTools },
+        ...(allowUltraParallelTools && supportsUltraParallelTools(modelCapabilities) ? { parallelToolCalls: true } : {})
+      } : {}),
       trace: { roundId: this.deps.ids.next('round_model'), step: stepIndex, purpose: 'assistant' as const },
       [kunAgentTransfer]: (transport: 'HTTP' | 'WebSocket') => {
         if (signal.aborted) return
@@ -561,7 +569,7 @@ export class ModelStepService extends ModelStepPreparationService {
       ...(effectiveActingModelRoute.providerId
         ? { modelProviderId: effectiveActingModelRoute.providerId }
         : {}),
-      modelReasoningEffort: modelRoute.reasoningEffort ?? turn.reasoningEffort ?? 'auto',
+      modelReasoningEffort: modelRoute.reasoningEffort ?? 'auto',
       sourceResultBudgetTokens,
       toolProviderMetadata,
       toolKinds,

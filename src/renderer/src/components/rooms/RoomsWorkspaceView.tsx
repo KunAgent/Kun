@@ -14,7 +14,7 @@ import { RoomDirectEmptyWelcome } from './RoomDirectEmptyWelcome'
 import { RoomInlineMemoryBar } from './RoomInlineMemoryBar'
 import { useRoomCompanionState } from './useRoomCompanionState'
 import { agentPath, useAgentResource } from './agent-client'
-import type { AgentIdentity } from '@shared/rooms-api'
+import { KUN_DEFAULT_AGENT_ID, type AgentIdentity } from '@shared/rooms-api'
 import { roomRequestId, roomsRequest } from './rooms-client'
 import { useEffect, useMemo, useState, useRef, type ReactElement, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -336,6 +336,13 @@ export function RoomsWorkspaceView({
     [privateChat, topicState.topics])
   const waitingIds = useMemo(() => privateChat ? [] : roomWaitingMemberIds(topicState.topics),
     [privateChat, topicState.topics])
+  const predictionActivity = {
+    ready: !state.loading && (privateChat ? Boolean(direct.data) : !topicState.loading && !topicState.error),
+    responding: busy || waitingForReply || Boolean(privateChat && (direct.data?.active || direct.data?.pendingCount ||
+      direct.data?.approvals.length || choiceInputs.length)),
+    direct: privateChat ? direct.data ?? undefined : undefined,
+    topics: privateChat ? undefined : topicState.topics
+  }
   const directActivityKey = privateChat ? directActivityLabelKey(direct.data, waitingForReply) : null
   const activity = room ? (directActivityKey ? { label: t(directActivityKey) }
     : room.conversationKind === 'group' ? groupActivity(room, respondingIds, waitingIds, waitingForReply, t) : null) : null
@@ -517,6 +524,7 @@ export function RoomsWorkspaceView({
               key={room.id + '-composer'}
               room={room}
               tasks={state.tasks}
+              predictionSource={{ ...predictionActivity, messages }}
               topicChoices={topicState.topics.map((topic) => ({
                 rootRequestId: topic.rootRequestId,
                 title: topic.title
@@ -646,6 +654,7 @@ export function RoomsWorkspaceView({
           if (target.kind === 'task') return <RoomDrawerTask key={key} roomId={room.id} taskId={target.taskId} tasks={state.tasks}
             onClose={drawer.back} onRun={openRun} onOpenThread={onOpenThread} onUpdated={() => void state.refresh()} />
           if (target.kind === 'reply') return <RoomReplyThread key={key} room={room} messageId={target.messageId} tasks={state.tasks} active={active}
+            predictionActivity={predictionActivity}
             onSend={send} onPin={pin} onTask={openTask} onRun={openRun} onMember={openMember} onOpenContent={openContent} />
           if (target.kind === 'content') {
             const isCurrent = () => mounted.current && selectedRoomRef.current === room.id && panelScopeRef.current === panelScope &&
@@ -686,7 +695,8 @@ export function RoomsWorkspaceView({
           return <RoomTaskStrip key={key} stacked room={room} tasks={state.tasks} selectedId={null} onTask={openTask}
             cursor={state.taskCursor} moreBusy={state.moreBusy} loadMore={state.loadMoreTasks} />
         }} /> : null} />
-      {appsOpen ? <RoomAppsPanel onClose={() => { setAppsOpen(false); companion.refreshApps() }} onOpenPlugins={() => { setAppsOpen(false); onOpenPlugins() }} /> : null}
+      {appsOpen ? <RoomAppsPanel showX={privateChat && agentId === KUN_DEFAULT_AGENT_ID && !isExternalAgent}
+        onClose={() => { setAppsOpen(false); companion.refreshApps() }} onOpenPlugins={() => { setAppsOpen(false); onOpenPlugins() }} /> : null}
       {removal.dialog}
     </div>
   )

@@ -532,7 +532,9 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
 
     expect(html).toContain('data-generated-document-card="true"')
     expect(html).toContain('summary.docx')
-    expect(html).toContain('data-generated-document-all="true"')
+    expect(html).toContain('data-turn-artifacts="2"')
+    expect(html.indexOf('The report is ready.')).toBeLessThan(html.indexOf('data-turn-artifacts'))
+    expect(html).not.toContain('data-generated-document-all="true"')
     expect(html).toContain('data-generated-media-carousel')
     expect(html).toContain('chart.png')
   })

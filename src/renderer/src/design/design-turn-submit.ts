@@ -1,4 +1,6 @@
 import { validateHtmlElementReference } from './html-element-reference-validation'
+import { bindPatternVersion } from './patterns/binding'
+import { patternForBrief } from './design-turn-prompt/pattern'
 import type { AttachmentReference } from '../agent/types'
 import type { SendMessageOverrides } from '../store/chat-store-types'
 import { canvasOpErrorKey, takeLastCanvasOpErrors } from './canvas/apply-shape-ops'
@@ -264,15 +266,21 @@ export async function submitDesignTurn(
   }
 
   const livePromptState = getDesignState()
+  const snapshot = designProfile && !resolvedTarget.svgArtifactId &&
+    (resolvedTarget.target === 'html' || resolvedTarget.target === 'screen')
+    ? patternForBrief(turnDesignContext.patternSnapshot, options.promptText)
+    : undefined
   const promptState = designProfile
     ? {
         ...livePromptState,
-        designContext: turnDesignContext,
+        designContext: { ...turnDesignContext, patternSnapshot: snapshot },
         // This mutable workspace preference is intentionally not allowed to
         // restyle an already profiled task.
         generationPrompt: ''
       }
-    : livePromptState
+    : livePromptState.designContext.patternSnapshot
+      ? { ...livePromptState, designContext: { ...livePromptState.designContext, patternSnapshot: undefined } }
+      : livePromptState
   const projectDesignMd = useProjectDesignSystemStore.getState()
   const canvasErrorKey = canvasOpErrorKey(options.workspaceRoot, promptState.activeDocumentId, boardArtifact.id)
   const excalidrawScene = canvasEngine === 'excalidraw' && turnContext.documentId
@@ -373,11 +381,12 @@ export async function submitDesignTurn(
     return failAfterResolve(error instanceof Error ? error.message : String(error))
   }
   if (!sent) return failAfterResolve('Design turn could not be sent.')
-  return sent
-    ? {
-        status: 'sent',
-        target: resolvedTarget.target,
-        clearAttachments: (options.attachmentIds?.length ?? 0) > 0
-      }
-    : { status: 'send-failed', target: resolvedTarget.target }
+  if (snapshot && contextMatches(boardArtifact.id)) {
+    bindPatternVersion(getDesignState(), turnContext.documentId, resolvedTarget.artifactRelativePath, snapshot)
+  }
+  return {
+    status: 'sent',
+    target: resolvedTarget.target,
+    clearAttachments: (options.attachmentIds?.length ?? 0) > 0
+  }
 }

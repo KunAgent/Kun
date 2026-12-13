@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { CompatModelClient } from '../../adapters/model/compat-model-client.js'
+import { MultiProviderModelClient } from '../../adapters/model/multi-provider-model-client.js'
+import { RoutePoolModelClient } from '../../adapters/model/route-pool-model-client.js'
+import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import { Router } from '../router.js'
 import { registerModelUtilityRoutes } from './model-utility.js'
 import type { ServerRuntime } from './server-runtime.js'
@@ -24,5 +28,61 @@ describe('runtime text utilities', () => {
     expect(seen[0]).toMatchObject({ providerId: 'one', model: 'model', tools: [] })
     expect((await call('runtime-token', { providerId: 'removed' })).status).toBe(409)
     expect(seen).toHaveLength(1)
+  })
+
+  it('dispatches predictions to the pinned connection without exporting it, recording transcript diagnostics, or trying fallbacks', async () => {
+    const debugSink = new LlmDebugRecorder({ shouldCapture: () => true })
+    const primary = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: '验收手机。' } }]
+    }), { headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response('private prompt echoed by provider', { status: 503 }))
+    const backup = vi.fn<typeof fetch>()
+    const http = (providerId: string, fetchImpl: typeof fetch) => new CompatModelClient({
+      providerId, baseUrl: `https://${providerId}.example`, model: 'model', apiKey: 'key', nonStreaming: true, debugSink, fetchImpl
+    })
+    const pinned = http('default', primary)
+    const ambient = http('backup', backup)
+    const direct = new MultiProviderModelClient({
+      default: ambient, providers: new Map([['default', pinned], ['backup', ambient]])
+    })
+    const routed = new RoutePoolModelClient(direct, [], () => undefined)
+    routed.replaceFailoverGroups([{ providerId: 'default', strategy: 'order',
+      members: [{ providerId: 'default', enabled: true, models: ['model'] }],
+      fallbackTargets: [{ providerId: 'backup', modelId: 'model' }] }])
+
+    let enabled = true
+    const recorder = { observe: vi.fn(), finish: vi.fn(async () => undefined), attribution: { threadId: 'utility', turnId: 'prediction' } }
+    const begin = vi.fn(async () => recorder)
+    const runtime = { runtimeToken: 'runtime-token', modelClient: routed,
+      modelGateway: { usage: { begin } }, modelConnections: {
+        snapshot: async () => ({ revision: 1, providers: [{ id: 'default', configured: true, enabled, models: ['model'] }] }),
+        assertActiveConfiguration: async () => undefined
+      }
+    } as unknown as ServerRuntime
+    const router = new Router()
+    registerModelUtilityRoutes(router, runtime)
+    const route = router.match('POST', '/v1/model-requests')!
+    const call = () => route.handler(new Request('http://127.0.0.1/v1/model-requests', {
+      method: 'POST', headers: { authorization: 'Bearer runtime-token' }, body: JSON.stringify({
+        purpose: 'composer-prediction', providerId: 'default', model: 'model', maxOutputTokens: 128, timeoutMs: 8_000,
+        messages: [{ role: 'user', content: 'private visible conversation' }]
+      })
+    }), { params: {} }) as Promise<JsonResponse>
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(JSON.parse((await call()).body)).toEqual({ ok: true, text: '验收手机。' })
+      expect(JSON.parse((await call()).body)).toMatchObject({ ok: false })
+      enabled = false
+      expect((await call()).status).toBe(409)
+      expect(primary).toHaveBeenCalledTimes(2)
+      expect(backup).not.toHaveBeenCalled()
+      expect(debugSink.snapshot()).toEqual([])
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private prompt echoed by provider')
+      expect(begin).toHaveBeenCalledWith(expect.objectContaining({
+        source: 'utility', client: expect.objectContaining({ name: 'composer-prediction' })
+      }))
+      expect(recorder.finish).toHaveBeenCalledWith('completed')
+      expect(recorder.finish).toHaveBeenCalledWith('failed')
+    } finally { warn.mockRestore() }
   })
 })

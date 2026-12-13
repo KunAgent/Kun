@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, Folder, LayoutGrid, List, Monitor, PanelLeft, Pin, Plus, SlidersHorizontal, Tag, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronRight, Folder, History, LayoutGrid, List, Minimize2, Monitor, PanelLeft, Pin, Plus, SlidersHorizontal, Tag, X } from 'lucide-react'
 import { TODO_COMPLETE_EXIT_DELAY_MS, useListExitMotion } from '../../components/sidebar/use-list-exit-motion'
+import { noteDate } from '../calendar'
 import type { Quadrant } from '../tasks'
 import type { DailyNotesDesktopProps, DesktopLayout, DesktopOperationResult, DesktopViewMode } from './contract'
 import { desktopCopy } from './copy'
@@ -11,7 +12,7 @@ import { ManageOrganizationDialog } from './organization-dialogs'
 import { MoveTaskPopover, TaskTagsPopover } from './task-organization-popovers'
 import { DateTaskSections, DesktopTaskQuadrants, EmptyTasks } from './task-views'
 import {
-  desktopListPath, desktopScopeKey, filterDesktopTasks, taskOrganization,
+  desktopListColor, desktopListPath, desktopScopeKey, filterDesktopTasks, taskOrganization,
   type DesktopDateOrder, type DesktopOrganizationChange, type DesktopScope, type DesktopTask
 } from './model'
 import '../notes.css'
@@ -64,6 +65,9 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
   const mainRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const navToggleRef = useRef<HTMLButtonElement>(null)
+  const addInputRef = useRef<HTMLInputElement>(null)
+  const draftRevision = useRef(0)
+  const composingDraft = useRef(false)
   const moveAnchor = useRef<HTMLButtonElement>(null)
   const tagsAnchor = useRef<HTMLButtonElement>(null)
   const rowPickerAnchor = useRef<HTMLButtonElement | null>(null)
@@ -85,11 +89,14 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
   const [dialog, setDialog] = useState<DesktopDialogState | null>(null)
   const [picker, setPicker] = useState<PickerState | null>(null)
   const [navOpen, setNavOpen] = useState(false)
+  const [navCollapsed, setNavCollapsed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [undo, setUndo] = useState<MoveUndo | null>(null)
   const [pending, setPending] = useState(false)
   const [organizationPending, setOrganizationPending] = useState(false)
   const [draft, setDraft] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [focusScopeHeading, setFocusScopeHeading] = useState(false)
   const detailId = useId()
   const navigationId = useId()
   const moveId = useId()
@@ -117,20 +124,46 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
   const inspected = selected && mode === 'list' && props.focusedTask?.day === selected.day ? props.focusedTask : selected
   const pickerTask = picker ? findTask(picker.taskId) : undefined
   const detailOpen = Boolean(selected) && layout !== 'wide' && !(layout === 'compact' && renderCompact)
-  const showInspector = detailOpen || (layout === 'wide' && (mode !== 'list' || Boolean(selected)))
+  const showInspector = detailOpen || layout === 'wide'
+  const showNavigation = layout === 'compact' ? navOpen : !navCollapsed
   const organizationBusy = organizationDisabled || organizationPending || loading
   const tasksBusy = taskActionsDisabled || pending || loading
   const selectedOrganization = inspected?.parentLine === null ? taskOrganization(organization, inspected.id) : null
+  const detailListColor = selectedOrganization && desktopListColor(selectedOrganization.listId)
   const openPicker = picker && pickerTask && (picker.source === 'row' || inspected?.id === pickerTask.id) ? picker : null
   const inspectorPicker = openPicker?.source === 'inspector' ? openPicker : null
   const rowPicker = openPicker?.source === 'row' ? openPicker : null
   const rowPickerOrganization = rowPicker && pickerTask ? taskOrganization(organization, pickerTask.id) : null
-  const order = dateOrder ?? (scope.kind === 'completed' ? 'desc' : 'asc')
+  const order = dateOrder ?? (scope.kind === 'completed' || scope.kind === 'earlier' ? 'desc' : 'asc')
   const SortIcon = order === 'asc' ? ArrowUp : ArrowDown
   const title = scopeName(copy, organization, scope)
   const selectedList = scope.kind === 'list' ? organization.lists.find(list => list.id === scope.id) : undefined
   const group = selectedList && organization.groups.find(item => item.id === selectedList.groupId)
   const completedCount = visibleTasks.filter(task => task.done).length
+  const earlierCount = mode === 'list' && scope.kind === 'today' && !loading
+    ? filterDesktopTasks(tasks, organization, { kind: 'earlier' }, activeTags, today).length : 0
+  const canAdd = mode === 'list' && scope.kind !== 'completed' && scope.kind !== 'earlier'
+  const addUnavailable = tasksBusy || Boolean(selectedList && organizationBusy)
+  const macShortcut = /Mac/.test(globalThis.navigator?.platform ?? '')
+  const focusQuickAdd = useCallback((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || event.altKey || event.shiftKey
+      || event.key.toLowerCase() !== 'n' || !(macShortcut ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+      || !canAdd || (!adding && addUnavailable) || dialog || openPicker || detailOpen || !addInputRef.current) return
+    event.preventDefault()
+    setNavOpen(false)
+    addInputRef.current.focus()
+  }, [addUnavailable, adding, canAdd, detailOpen, dialog, macShortcut, openPicker])
+
+  useEffect(() => {
+    // In the standalone window the body has focus until the first interaction.
+    const doc = shellRef.current?.ownerDocument
+    if (!doc?.documentElement.classList.contains('daily-notes-standalone')) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target === doc.body) focusQuickAdd(event)
+    }
+    doc.addEventListener('keydown', onKeyDown)
+    return () => doc.removeEventListener('keydown', onKeyDown)
+  }, [focusQuickAdd])
   const undoAvailable = undo && tasks.some(task => task.id === undo.taskId)
     && taskOrganization(organization, undo.taskId).listId === undo.to
     && (undo.from === null || organization.lists.some(list => list.id === undo.from)) ? undo : null
@@ -158,6 +191,16 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
   }, [detailOpen, mode])
 
   useEffect(() => () => detailRequest.current?.abort(), [])
+
+  useLayoutEffect(() => {
+    if (!focusScopeHeading) return
+    const main = mainRef.current
+    if (main) {
+      main.scrollTop = 0
+      main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true })
+    }
+    setFocusScopeHeading(false)
+  }, [focusScopeHeading])
 
   useLayoutEffect(() => {
     if (detailOpen && !shellRef.current?.querySelector('.dnt-popover')) closeRef.current?.focus({ preventScroll: true })
@@ -293,10 +336,20 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
   async function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const title = draft.trim()
-    if (!title) return
+    if (!title || composingDraft.current || addUnavailable || uiBusy.current) return
     const listId = scope.kind === 'list' ? scope.id : null
-    if (listId !== null && organizationBusy) return
-    if (await runTask(() => onAddTask({ title, day: today, listId }))) setDraft('')
+    const submittedRevision = draftRevision.current
+    // Keep focus when the submit button becomes disabled, without stealing it after the save.
+    addInputRef.current?.focus({ preventScroll: true })
+    setAdding(true)
+    await runTask(async () => {
+      const result = await onAddTask({ title, day: today, listId })
+      if (result === false) return false
+      if (draftRevision.current === submittedRevision && !composingDraft.current) setDraft('')
+      if (result === 'saved-to-inbox') setError(copy.savedToInbox)
+      return true
+    })
+    setAdding(false)
   }
 
   async function toggleTask(task: T, done: boolean) {
@@ -399,64 +452,94 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
     <button type="button" className="dnt-icon" aria-label={copy.close} onClick={() => setUndo(null)}><X size={16} /></button>
   </div>
 
-  return <div className="dnt-shell" data-layout={layout} ref={shellRef}>
+  return <div className="dnt-shell" data-layout={layout} ref={shellRef} onKeyDown={event => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return
+    if (event.key === 'Escape' && layout === 'compact' && navOpen && !dialog && !openPicker && !detailOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      setNavOpen(false)
+      navToggleRef.current?.focus({ preventScroll: true })
+      return
+    }
+    focusQuickAdd(event.nativeEvent)
+    if (event.nativeEvent.defaultPrevented) event.stopPropagation()
+  }}>
     {layout === 'compact' && renderCompact ? renderCompact() : <>
       <header className="dnt-header" inert={detailOpen}>
         <div className="dnt-brand" data-reserve-native={Boolean(reserveNativeWindowControls && !nativeWindowControls)}>
           {nativeWindowControls}
-          {layout === 'compact' && <button type="button" className="dnt-icon" ref={navToggleRef}
-            aria-label={copy.navigation} aria-expanded={navOpen} aria-controls={navigationId}
-            onClick={() => setNavOpen(open => !open)}><PanelLeft size={16} /></button>}
-          <strong>{copy.title}</strong>
+          <button type="button" className="dnt-icon" ref={navToggleRef} aria-label={copy.navigation} title={copy.navigation}
+            aria-expanded={showNavigation} aria-controls={navigationId} onClick={() => {
+              if (layout === 'compact') setNavOpen(open => !open)
+              else setNavCollapsed(collapsed => !collapsed)
+            }}><PanelLeft size={17} /></button>
         </div>
-        <nav className="dnt-views" aria-label={copy.views}>
-          {viewOptions.map(({ mode: next, label, Icon }) => <button type="button" key={next} aria-pressed={mode === next}
-            title={label} onClick={() => switchMode(next)}><Icon size={16} /><span>{label}</span></button>)}
-        </nav>
+        <div className="dnt-workspace-label"><List size={15} aria-hidden="true" /><strong>{copy.title}</strong></div>
         <div className="dnt-window-actions">
           {syncControl ?? <span className="dnt-local"><Monitor size={16} /><span>{copy.local}</span></span>}
           {pin && <button type="button" className="dnt-icon" aria-label={copy.pin} title={copy.pin} aria-pressed={pin.pinned}
             disabled={tasksBusy} onClick={() => { void runTask(() => pin.onChange(!pin.pinned)) }}><Pin size={16} /></button>}
-          {onCollapseToQuickNote && <button type="button" className="dnt-button"
-            disabled={tasksBusy || organizationPending} onClick={() => { if (!orgBusy.current) void runTask(onCollapseToQuickNote) }}>{copy.collapse}</button>}
+          {onCollapseToQuickNote && <button type="button" className="dnt-icon" aria-label={copy.collapse} title={copy.collapse}
+            disabled={tasksBusy || organizationPending} onClick={() => { if (!orgBusy.current) void runTask(onCollapseToQuickNote) }}><Minimize2 size={16} /></button>}
         </div>
       </header>
-      <div className="dnt-body" data-task-list={mode === 'list'} data-inspector={showInspector}>
+      <div className="dnt-body" data-task-list={mode === 'list'} data-navigation={showNavigation}>
         <DesktopNavigation copy={copy} snapshot={organization} tasks={tasks} today={today} scope={scope} tags={activeTags}
-          id={navigationId} inert={detailOpen} hidden={layout === 'compact' && !navOpen} disabled={organizationBusy}
+          id={navigationId} inert={detailOpen} hidden={!showNavigation} disabled={organizationBusy}
           onScope={chooseScope} onTag={id => toggleTag(id, true)}
           onManage={(section, create) => setDialog({ type: 'manage', section, create })} />
-        <div className={`dnt-main${mode === 'calendar' ? ' dnt-calendar-host' : mode === 'list' ? ' dnt-list-main' : ''}`}
+        <div className={`dnt-main${mode === 'list' ? ' dnt-list-main' : ''}`} role={mode !== 'calendar' ? 'main' : undefined}
           inert={detailOpen} ref={mainRef}>
           {!detailOpen && <><DesktopError error={error} />{moveNotice}</>}
-          {mode === 'calendar' ? <div className="dnt-native-view daily-notes">{renderCalendar(selectTask)}</div> : <main>
-            <div className="dnt-list-header">
+          <div className="dnt-list-content">
+            {mode !== 'calendar' && <div className="dnt-list-header">
+              {group && <div className="dnt-crumb"><Folder size={14} aria-hidden="true" />{group.name} / {copy.list}</div>}
               <div className="dnt-list-title">
-                {group && <div className="dnt-crumb"><Folder size={14} />{group.name} / {copy.list}</div>}
-                <h1>{title}</h1>
-                {(!loading || (mode === 'list' && hasVisibleTasks)) && <p>{copy.count(visibleTasks.length - completedCount, completedCount)}</p>}
+                <h1 tabIndex={-1}>{title}</h1>
+                {scope.kind === 'today' ? <time dateTime={today}>{noteDate(today).toLocaleDateString(locale, { month: 'long', day: 'numeric', weekday: 'short' })}</time>
+                  : (!loading || (mode === 'list' && hasVisibleTasks)) && <span>{copy.count(visibleTasks.length - completedCount, completedCount)}</span>}
               </div>
-              <div className="dnt-list-actions">
-                <button type="button" className="dnt-button" aria-haspopup="dialog" onClick={() => setDialog({ type: 'filter' })}>
-                  <SlidersHorizontal size={16} />{copy.filter}
+            </div>}
+            <div className="dnt-list-toolbar">
+              <nav className="dnt-views" aria-label={copy.views}>
+                {viewOptions.map(({ mode: next, label, Icon }) => <button type="button" key={next} aria-pressed={mode === next}
+                  title={label} onClick={() => switchMode(next)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
+              </nav>
+              {mode !== 'calendar' && <div className="dnt-list-actions">
+                <button type="button" className="dnt-button" aria-label={copy.filter} title={copy.filter} aria-haspopup="dialog" onClick={() => setDialog({ type: 'filter' })}>
+                  <SlidersHorizontal size={16} /><span>{copy.filter}</span>
+                  {activeTags.length > 0 && <span className="dnt-filter-count" aria-hidden="true">{activeTags.length}</span>}
                 </button>
-                {mode === 'list' && <button type="button" className="dnt-button" aria-pressed={order === 'desc'}
+                {mode === 'list' && <button type="button" className="dnt-icon" aria-label={copy.byDate} aria-pressed={order === 'desc'}
                   title={order === 'asc' ? copy.oldestFirst : copy.newestFirst} onClick={() => setDateOrder(order === 'asc' ? 'desc' : 'asc')}>
-                  {copy.byDate}<SortIcon size={14} />
+                  <SortIcon size={16} />
                 </button>}
-              </div>
+              </div>}
             </div>
-            <ActiveTagFilters copy={copy} snapshot={organization} ids={activeTags} onTag={toggleTag} clear={() => setTagIds([])} />
-            {mode === 'list' && scope.kind !== 'completed' && <form className="dnt-add" onSubmit={addTask}>
-              <Plus size={18} /><input aria-label={addLabel} placeholder={addLabel} value={draft}
-                onChange={event => setDraft(event.currentTarget.value)} disabled={tasksBusy || Boolean(selectedList && organizationBusy)} />
-              <button type="submit" className="dnt-button" aria-label={copy.add} disabled={!draft.trim() || tasksBusy || Boolean(selectedList && organizationBusy)}>{copy.add}</button>
+            {mode !== 'calendar' && <ActiveTagFilters copy={copy} snapshot={organization} ids={activeTags} onTag={toggleTag} clear={() => setTagIds([])} />}
+            {canAdd && <form className="dnt-add" onSubmit={addTask} aria-busy={adding}>
+              <Plus size={18} aria-hidden="true" /><input ref={addInputRef} aria-label={addLabel} placeholder={addLabel} value={draft}
+                aria-keyshortcuts={macShortcut ? 'Meta+N' : 'Control+N'} disabled={!adding && addUnavailable}
+                onChange={event => {
+                  draftRevision.current += 1
+                  setDraft(event.currentTarget.value)
+                }}
+                onCompositionStart={() => { composingDraft.current = true }} onCompositionEnd={() => { composingDraft.current = false }}
+                onBlur={() => { composingDraft.current = false }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && (composingDraft.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat)) event.preventDefault()
+                }} />
+              <button type="submit" className="dnt-icon" aria-label={copy.add} title={copy.add}
+                disabled={!draft.trim() || addUnavailable || adding} hidden={!draft.trim()}><Plus size={16} /></button>
+              {!draft.trim() && !addUnavailable && <kbd aria-hidden="true">{macShortcut ? '⌘ N' : 'Ctrl+N'}</kbd>}
             </form>}
-            {loading && (mode !== 'list' || !hasVisibleTasks) ? <p className="dnt-muted" role="status">{copy.loading}</p>
+            {mode === 'calendar' ? <div className="dnt-native-view daily-notes">{renderCalendar(selectTask)}</div>
+              : loading && (mode !== 'list' || !hasVisibleTasks) ? <p className="dnt-muted" role="status">{copy.loading}</p>
               : !hasVisibleTasks && (mode === 'list' || activeTags.length > 0)
                 ? <EmptyTasks copy={copy} filtered={activeTags.length > 0} onClear={() => setTagIds([])} />
               : mode === 'list' ? <DateTaskSections {...rows} locale={locale} today={today} completedOnly={scope.kind === 'completed'}
-                order={order} completedOrder={dateOrder ?? 'desc'} notebookTasks={tasks} collapsedGroups={collapsedGroups} expandedTasks={expandedTasks}
+                todayOnly={scope.kind === 'today'} order={order} completedOrder={dateOrder ?? 'desc'} notebookTasks={tasks}
+                collapsedGroups={collapsedGroups} expandedTasks={expandedTasks}
                 onToggleGroup={key => {
                   if (rowPicker) dismissPicker(rowPicker, false)
                   setCollapsedGroups(current => toggleDisclosure(current, key))
@@ -465,7 +548,15 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
               : renderQuadrants ? <div className="dnt-native-view daily-notes">{renderQuadrants({ tasks: visibleTasks,
               selectedTaskId: rows.selectedTaskId, onSelectTask: selectTask, onToggleTask: toggleTask, onChangeQuadrant: changeQuadrant })}</div>
               : <DesktopTaskQuadrants {...rows} locale={locale} onChangeQuadrant={changeQuadrant} />}
-          </main>}
+            {earlierCount > 0 && <footer className="dnt-list-footer">
+              <span><History size={16} aria-hidden="true" />{copy.earlierCount(earlierCount)}</span>
+              <button type="button" className="dnt-button" onClick={() => {
+                void chooseScope({ kind: 'earlier' }).then(chosen => {
+                  if (chosen) setFocusScopeHeading(true)
+                })
+              }}>{copy.viewEarlier}<ChevronRight size={15} aria-hidden="true" /></button>
+            </footer>}
+          </div>
           {rowPicker && pickerTask && rowPickerOrganization && pickerProps && (
             rowPicker.kind === 'move'
               ? <MoveTaskPopover key={`row-move:${pickerTask.id}`} {...pickerProps} id={rowMoveId} anchor={rowPickerAnchor}
@@ -489,29 +580,35 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
               else if (!orgBusy.current) dismissPicker(openPicker, true)
             }
           }}>
-          <div className="dnt-inspector-header"><h2 id={detailId}>{copy.details}</h2>
-            {selected && <button ref={closeRef} type="button" className="dnt-icon" aria-label={copy.close} onClick={() => closeDetail()}><X size={16} /></button>}</div>
-          {detailOpen && <div className="dnt-inspector-notices"><DesktopError error={error} />{moveNotice}</div>}
-          {inspected ? <>
-            {selectedOrganization && <dl className="dnt-detail-fields" key={`fields:${inspected.id}`}>
-              <dt>{copy.list}</dt><dd><button type="button" ref={moveAnchor} className="dnt-field" aria-label={copy.moveTask} aria-haspopup="dialog"
+          <div className="dnt-inspector-header">
+            {selected && <button ref={closeRef} type="button" className="dnt-icon dnt-inspector-close" aria-label={copy.close} title={copy.close}
+              onClick={() => closeDetail()}><X size={17} /></button>}
+            <h2 id={detailId} className={selectedOrganization ? 'dnt-sr-only' : undefined}>{copy.details}</h2>
+            {inspected && selectedOrganization && <div className="dnt-inspector-list" key={`list:${inspected.id}`}>
+              <button type="button" ref={moveAnchor} className="dnt-field" aria-label={copy.moveTask} aria-haspopup="dialog"
                 aria-expanded={inspectorPicker?.kind === 'move'} aria-controls={inspectorPicker?.kind === 'move' ? moveId : undefined}
                 aria-disabled={organizationBusy || undefined} onClick={event => togglePicker('move', event.currentTarget)}>
-                <Folder size={16} /><span>{desktopListPath(organization, selectedOrganization.listId, copy.inbox)}</span><ChevronDown size={14} />
+                {detailListColor ? <span className="dnt-list-dot" data-list-color={detailListColor} aria-hidden="true" /> : <Folder size={15} aria-hidden="true" />}
+                <span className="dnt-ellipsis">{desktopListPath(organization, selectedOrganization.listId, copy.inbox)}</span><ChevronDown size={14} aria-hidden="true" />
               </button>
               {inspectorPicker?.kind === 'move' && pickerProps && <MoveTaskPopover {...pickerProps} id={moveId} anchor={moveAnchor}
-                from={selectedOrganization.listId} move={to => moveTask(inspected, selectedOrganization.listId, to)} />}</dd>
-              <dt>{copy.tags}</dt><dd><button type="button" ref={tagsAnchor} className="dnt-field" aria-label={copy.editTags} aria-haspopup="dialog"
+                from={selectedOrganization.listId} move={to => moveTask(inspected, selectedOrganization.listId, to)} />}
+            </div>}
+          </div>
+          {detailOpen && <div className="dnt-inspector-notices"><DesktopError error={error} />{moveNotice}</div>}
+          {inspected ? <>
+            {selectedOrganization && <div className="dnt-detail-fields" key={`fields:${inspected.id}`}>
+              <button type="button" ref={tagsAnchor} className="dnt-field dnt-detail-tags" aria-label={copy.editTags} aria-haspopup="dialog"
                 aria-expanded={inspectorPicker?.kind === 'tags'} aria-controls={inspectorPicker?.kind === 'tags' ? tagsId : undefined}
                 aria-disabled={organizationBusy || undefined} onClick={event => togglePicker('tags', event.currentTarget)}>
-                <Tag size={16} /><span className="dnt-chips">{selectedOrganization.tagIds.length ? organization.tags.filter(tag => selectedOrganization.tagIds.includes(tag.id))
-                  .map(tag => <span className="dnt-chip" key={tag.id}>{tag.name}</span>) : copy.noTags}</span><ChevronDown size={14} />
+                <Tag size={15} aria-hidden="true" /><span className="dnt-chips">{selectedOrganization.tagIds.length ? organization.tags.filter(tag => selectedOrganization.tagIds.includes(tag.id))
+                  .map(tag => <span className="dnt-chip" key={tag.id}>{tag.name}</span>) : copy.noTags}</span><ChevronDown size={14} aria-hidden="true" />
               </button>
               {inspectorPicker?.kind === 'tags' && pickerProps && <TaskTagsPopover {...pickerProps} id={tagsId} anchor={tagsAnchor}
                 current={selectedOrganization.tagIds} saveTags={ids => saveTaskTags(inspected, ids)}
-                createTag={onCreateAndSelectTaskTag && (name => classifyTask(inspected, taskId => onCreateAndSelectTaskTag({ taskId, name })))} />}</dd>
-            </dl>}
-            <div className="dnt-native-detail daily-notes" key={inspected.id}>
+                createTag={onCreateAndSelectTaskTag && (name => classifyTask(inspected, taskId => onCreateAndSelectTaskTag({ taskId, name })))} />}
+            </div>}
+            <div className="dnt-native-detail daily-notes" key={inspected.id} data-quadrant={inspected.quadrant ?? undefined}>
               {loading && mode === 'list' ? <p className="dnt-inspector-empty" role="status">{copy.loading}</p> : renderTaskDetail(inspected, closeDetail)}
             </div>
           </> : <p className="dnt-inspector-empty">{copy.pickTask}</p>}

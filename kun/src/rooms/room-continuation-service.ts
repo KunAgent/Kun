@@ -140,7 +140,7 @@ export async function enqueuePrivateContinuation(deps: RoomRuntimeDeps, input: R
     id, roomId: room.id, rootRequestId: root.id, privateProtocol: 'direct-v1',
     privateInput: input.prompt, privateWorkspace: thread.workspace,
     privateModel: model,
-    clientSurface: base.value.clientSurface, imConnectionId: base.value.imConnectionId,
+    clientSurface: base.value.imConnectionId ? 'im' : base.value.clientSurface, imConnectionId: base.value.imConnectionId,
     privateContinuation: { sourceTurnId: source.id, kind: input.kind, ...(inboxId ? { inboxId } : {}),
       route: { ...model, harnessId: source.harnessId ?? thread.harnessId,
         credentialMode: source.credentialMode ?? thread.executionConfig?.route.credentialMode, gatewayBinding: source.gatewayBinding,

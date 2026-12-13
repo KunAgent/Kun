@@ -249,6 +249,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.agents.kun.imageGeneration = {
         enabled: true,
@@ -338,7 +339,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }
@@ -381,6 +382,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.claw.channels = [
         buildChannel({
@@ -459,7 +461,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }
@@ -500,6 +502,7 @@ describe('ClawRuntime', () => {
   it('acks a long-running turn and pushes the result back to WeChat once it finishes', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     // Tiny window so the synchronous wait times out on the first poll.
     settings.claw.im.responseTimeoutMs = 10
     settings.claw.channels = [buildChannel({
@@ -561,7 +564,7 @@ describe('ClawRuntime', () => {
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -597,6 +600,7 @@ describe('ClawRuntime', () => {
   it('mirrors local Claw thread messages back to the bundled WeChat bridge', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
     settings.claw.channels = [buildChannel({
       provider: 'weixin' as const,
       id: 'channel_weixin',
@@ -609,6 +613,7 @@ describe('ClawRuntime', () => {
       },
       conversations: [buildConversation({
         chatId: 'wx_user_1',
+        senderId: 'wx_user_1',
         localThreadId: 'thr_weixin'
       })]
     })]

@@ -3,6 +3,8 @@ import type { AttachmentReference } from '../agent/types'
 import { createDefaultShape, createEmptyDocument } from './canvas/canvas-types'
 import { createEmptyDesignSystem } from './canvas/design-system-types'
 import { submitDesignTurn } from './design-turn-submit'
+import { selectPatterns } from './patterns'
+import type { SendMessageOverrides } from '../store/chat-store-types'
 import type { DesignArtifact } from './design-types'
 import type { DesignWorkspaceState } from './design-workspace-store-types'
 import type {
@@ -69,6 +71,51 @@ function resolvedTarget(patch: Partial<ResolvedDesignTurnTarget> = {}): Resolved
 }
 
 describe('submitDesignTurn', () => {
+  it.each([
+    ['html', '完善刷新交互', true, true],
+    ['screen', '完善刷新交互', true, true],
+    ['html', '仅改文案', true, false],
+    ['html', '完善刷新交互', false, true],
+    ['canvas', '完善刷新交互', true, false],
+    ['svg', '完善刷新交互', true, false]
+  ] as const)('applies the lock only to HTML and binds after success: %s %s sent=%s', async (target, promptText, sent, applies) => {
+    const patternSnapshot = selectPatterns('模型来源选择器，展示额度')!
+    const relativePath = '.kun-design/doc/page/v2.html'
+    const setVersionPattern = vi.fn()
+    const state = makeDesignState({
+      artifacts: [boardArtifact, { ...boardArtifact, id: 'page', kind: 'html', relativePath }],
+      setVersionPattern
+    })
+    const guidelines = 'a'.repeat(4000)
+    const sendMessage = vi.fn(async (_text: string, _mode?: string, _overrides?: SendMessageOverrides) => {
+      expect(setVersionPattern).not.toHaveBeenCalled()
+      return sent
+    })
+    const result = await submitDesignTurn({
+      promptText, displayText: 'Edit', source: 'user', workspaceRoot: '/workspace', sendMessage,
+      getDesignState: () => state, resolveProviderId: () => 'deepseek',
+      designTaskProfileForTarget: (documentTarget) => ({
+        version: 1, outputMedium: 'html', target: 'web', documentTarget, preset: 'none',
+        context: { tone: [], designGuidelines: guidelines }, patternSnapshot
+      }),
+      resolveTarget: async () => resolvedTarget({
+        target, artifactRelativePath: relativePath, htmlArtifactId: 'page',
+        basePath: '.kun-design/doc/page/v1.html',
+        ...(target === 'screen' ? { selectedFrame: createDefaultShape('frame', 0, 0) } : {})
+      }),
+      prepareTurnFiles: async () => ({ ok: true, notesWritten: false })
+    })
+    expect(result.status).toBe(sent ? 'sent' : 'file-error')
+    const [text, , overrides] = sendMessage.mock.calls[0]
+    expect(overrides?.designProfile?.patternSnapshot).toEqual(patternSnapshot)
+    expect(text).toContain(guidelines)
+    expect(text).not.toContain('patternSnapshot')
+    expect(text.split(patternSnapshot.cards[0].body)).toHaveLength(applies ? 2 : 1)
+    if (applies) expect(text).toContain('inside the selected scope')
+    if (applies && sent) expect(setVersionPattern).toHaveBeenCalledWith('page', relativePath, patternSnapshot.hash)
+    else expect(setVersionPattern).not.toHaveBeenCalled()
+  })
+
   it('resolves the target, builds the prompt payload, and sends the design turn', async () => {
     const designState = makeDesignState()
     const canvasDocument = createEmptyDocument()

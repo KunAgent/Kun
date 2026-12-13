@@ -21,7 +21,7 @@ type UsageThreadSource = {
 
 type UsageAttributionThread = Pick<
   ThreadRecord,
-  'id' | 'model' | 'providerId' | 'updatedAt' | 'relation'
+  'id' | 'model' | 'providerId' | 'updatedAt' | 'relation' | 'workspace'
 > & {
   turns: Array<Pick<ThreadRecord['turns'][number], 'id' | 'model' | 'providerId'>>
 }
@@ -112,6 +112,7 @@ function usageAttributionFromThread(thread: ThreadRecord): UsageAttributionThrea
     model: thread.model,
     ...(thread.providerId ? { providerId: thread.providerId } : {}),
     updatedAt: thread.updatedAt,
+    workspace: thread.workspace,
     relation: thread.relation,
     turns: (thread.turns ?? []).map((turn) => ({
       id: turn.id,
@@ -207,6 +208,7 @@ export async function loadLiveUsageRemainders(
       ...(turnId ? { turnId } : {}),
       model: usageRecordModel(thread, { turnId }),
       ...(providerId ? { providerId } : {}),
+      workspace: thread.workspace,
       relation: thread.relation,
       completedAt,
       usage: reconcileInWorker ? candidate.cumulativeUsage : candidate.remainder,
@@ -297,14 +299,16 @@ async function loadUsageRecords(
       const thread = explicitThread?.id === record.threadId
         ? explicitThread
         : hydrated.get(record.threadId) ?? summariesById.get(record.threadId)
-      const providerId = usageRecordProvider(thread, record)
+      const providerId = record.usage.actualProviderId ?? usageRecordProvider(thread, record)
       return {
         threadId: record.threadId,
         ...(record.turnId ? { turnId: record.turnId } : {}),
-        ...(record.model ? { model: record.model } : {}),
+        model: thread ? usageRecordModel(thread, record) : record.model ?? 'unknown',
         ...(providerId ? { providerId } : {}),
+        ...(record.accountId && record.providerId === providerId ? { accountId: record.accountId } : {}),
         ...(record.source ? { source: record.source } : {}),
         ...(record.harnessId ? { harnessId: record.harnessId } : {}),
+        workspace: thread?.workspace ?? record.workspace,
         relation: thread?.relation ?? record.relation ?? 'primary',
         completedAt: record.completedAt,
         usage: record.usage
@@ -434,18 +438,19 @@ async function loadUsageRecordsForSource(
 
   for (const event of usageEvents) {
     const legacy = isLegacyHarnessUsage(event, delegatedTurns)
-    const delta = fold.next(event.usage, legacy)
+    const delta = fold.next(event.usage, legacy, event.seq)
     if (!delta || !timestampInUsageRange(event.timestamp, options)) continue
+    const providerId = delta.actualProviderId ?? usageRecordProvider(thread, event)
     records.push({
       threadId: thread.id,
       ...(event.turnId ? { turnId: event.turnId } : {}),
-      model: usageRecordModel(thread, event),
-      ...(usageRecordProvider(thread, event)
-        ? { providerId: usageRecordProvider(thread, event) }
-        : {}),
+      model: delta.actualModelId ?? usageRecordModel(thread, event),
+      ...(providerId ? { providerId } : {}),
+      ...(event.accountId && event.providerId === providerId ? { accountId: event.accountId } : {}),
       ...(legacy ? { source: 'harness-reported' as const } : event.source ? { source: event.source } : {}),
       ...(event.harnessId ?? (legacy ? delegatedTurns.get(event.turnId!) : undefined)
         ? { harnessId: event.harnessId ?? delegatedTurns.get(event.turnId!) } : {}),
+      workspace: thread.workspace,
       relation: thread.relation,
       completedAt: event.timestamp,
       usage: delta
@@ -463,6 +468,7 @@ async function loadUsageRecordsForSource(
       ...(usageRecordProvider(thread, { turnId })
         ? { providerId: usageRecordProvider(thread, { turnId }) }
         : {}),
+      workspace: thread.workspace,
       relation: thread.relation,
       completedAt: thread.updatedAt || source.nowIso(),
       usage: liveRemainder
@@ -502,7 +508,7 @@ function usageRecordProvider(
     const turnProvider = thread.turns?.find((turn) => turn.id === turnId)?.providerId?.trim()
     if (turnProvider) return turnProvider
   }
-  return thread.providerId?.trim() || undefined
+  return undefined
 }
 
 function usageRecordModel(
@@ -516,9 +522,5 @@ function usageRecordModel(
     const turnModel = thread.turns?.find((turn) => turn.id === turnId)?.model?.trim()
     if (turnModel) return turnModel
   }
-  const latestTurnModel = [...(thread.turns ?? [])]
-    .reverse()
-    .find((turn) => turn.model?.trim())
-    ?.model?.trim()
-  return latestTurnModel || thread.model?.trim() || 'unknown'
+  return 'unknown'
 }

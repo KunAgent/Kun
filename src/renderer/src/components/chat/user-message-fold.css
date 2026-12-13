@@ -1,0 +1,22 @@
+.ds-user-text-preview {
+  overflow: clip;
+  mask-image: linear-gradient(to bottom, black calc(100% - 3lh), transparent);
+}
+
+/* Keep the floating control inside narrow messages with many explicit breaks. */
+.ds-user-message-bubble:has(.ds-user-text-toggle) {
+  min-width: min(10rem, 72%);
+}
+
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .ds-user-message:not(:hover):not(:focus-within) .ds-user-text-toggle[aria-expanded='false'] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .ds-user-text-toggle {
+    min-height: 40px;
+  }
+}

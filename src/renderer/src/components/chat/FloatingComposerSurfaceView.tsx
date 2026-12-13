@@ -23,10 +23,13 @@ import { ComposerAgentOnlyProviders } from './ComposerAgentOnlyProviders'
 import { ComposerHandoffBanner } from './ComposerHandoffBanner'
 import { FloatingComposerNativeAgentPicker } from './FloatingComposerNativeAgentPicker'
 import { FloatingComposerAgentSettings } from './FloatingComposerAgentSettings'
+import { MODEL_REASONING_EFFORTS } from '@shared/app-settings-types-provider'
+import { hasWorkbenchCapabilityConstraints } from '../../../../../kun/src/contracts/thread-workbench-origin'
 import { composerToolbarFitRef } from './composer-toolbar-fit'
 import { composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
 import { FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
 import { FloatingComposerInterruptSlot } from './FloatingComposerInterruptSlot'
+import { ComposerPredictionPreview } from './composer-prediction-preview'
 import { FloatingComposerModeBadges } from './FloatingComposerModeBadges'
 import type { ComposerInterrupt } from './use-composer-interrupt'
 import { resolveComposerTrayPlaceholder } from './composer-tray/composer-tray-placeholder'
@@ -41,10 +44,12 @@ import type { TrayKindId } from './composer-tray/tray-kind'
 export function FloatingComposerSurfaceView({
   context,
   aboveInput,
+  topicControls,
   openTrayKind
 }: {
   context: FloatingComposerRenderContext
   aboveInput?: ReactNode
+  topicControls?: ReactNode
   openTrayKind?: TrayKindId | null
 }): ReactElement {
   const {
@@ -69,13 +74,14 @@ export function FloatingComposerSurfaceView({
     onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange, onInterrupt,
     onRemoveAttachment, onRemoveContextChip, onRemoveFileReference, onToggleWorktreeMode,
     onWorktreeBranchChange, openSettings, placeholder, primaryActionDisabled,
-    primaryActionKind, primaryActionLabel, primaryActionLoading, promptEnhance, queuedMessages,
+    primaryActionKind, primaryActionLabel, primaryActionLoading, prediction, promptEnhance, queuedMessages,
     route, runtimeReady, showComposerMenuButton,
     showExecutionSettingsPicker, showProviderInModelLabel, showToolbarStartControls,
     showVoiceDictation, showWorkspaceControls, side, stretchModelPicker, t, useWorktreePool,
     taskSurface, taskSurfaceLocked, emptyTaskLayout, onTaskSurfaceChange, onNewRequirement,
     agentSwitcher, worktreeBranch, composerSendKey
   } = context
+  const hasToolbarStart = showToolbarStartControls || Boolean(topicControls)
   const interrupt = (context.composerInterrupt ?? null) as ComposerInterrupt | null
   const composerHarnessId = useChatStore((state) => state.composerHarnessId)
   const rawProviderId = useChatStore((state) => state.composerProviderId)
@@ -129,6 +135,9 @@ export function FloatingComposerSurfaceView({
     hasTrayReference: !side && contextChips.some((chip: { kind: string }) => chip.kind === 'tray-reference'),
     openTrayKind: side ? null : openTrayKind, t
   })
+  const textareaPlaceholder = messageQuoteAttached
+    ? t(side ? 'messageQuoteSidePlaceholder' : 'messageQuoteComposerPlaceholder')
+    : documentQuoteAttached ? t('composerDocumentQuotePlaceholder') : trayPlaceholder ?? placeholder
   // "continue local session" is offered only on a fresh thread when
   // the picked harness exposes a matching historySource + lab flag.
   const [continueDialogOpen, setContinueDialogOpen] = useState(false)
@@ -282,32 +291,42 @@ export function FloatingComposerSurfaceView({
           {contextChips.length > 0 ? (
             <FloatingComposerContextChips chips={contextChips} onRemove={onRemoveContextChip} t={t} />
           ) : null}
-          <textarea
-            ref={draft.textareaRef}
-            rows={1}
-            className={`ds-composer-textarea ds-no-drag block w-full min-w-0 resize-none break-words bg-transparent px-1 py-2.5 text-[15px] leading-[1.45] text-ds-ink placeholder:text-ds-faint focus:outline-none [overflow-wrap:anywhere] ${
-              canEditComposer ? '' : 'opacity-80'
-            } ${promptEnhance?.running ? 'text-ds-muted' : ''} ${compact ? 'text-[14px] py-2' : emptyTaskLayout ? 'min-h-[64px]' : 'min-h-[40px]'}`}
-            placeholder={messageQuoteAttached
-              ? t(side ? 'messageQuoteSidePlaceholder' : 'messageQuoteComposerPlaceholder')
-              : documentQuoteAttached ? t('composerDocumentQuotePlaceholder') : trayPlaceholder ?? placeholder}
-            value={input}
-            disabled={!canEditComposer}
-            readOnly={promptEnhance?.running === true}
-            aria-busy={promptEnhance?.running === true || undefined}
-            onChange={(e) => {
-              fileMentions.updateInput(
-                e.target.value,
-                e.target.selectionStart ?? e.target.value.length
-              )
-            }}
-            onSelect={(e) => fileMentions.syncCursor(e.currentTarget)}
-            onFocus={draft.onFocus}
-            onBlur={draft.onBlur}
-            onCompositionStart={draft.onCompositionStart}
-            onCompositionEnd={draft.onCompositionEnd}
-            onKeyDown={handleComposerKeyDown}
-          />
+          <div className="grid min-w-0">
+            <textarea
+              ref={draft.textareaRef}
+              rows={1}
+              className={`ds-composer-textarea ds-no-drag col-start-1 row-start-1 block w-full min-w-0 resize-none break-words bg-transparent px-1 py-2.5 text-[15px] leading-[1.45] text-ds-ink placeholder:text-ds-faint focus:outline-none [overflow-wrap:anywhere] ${
+                canEditComposer ? '' : 'opacity-80'
+              } ${promptEnhance?.running ? 'text-ds-muted' : ''} ${compact ? 'text-[14px] py-2' : emptyTaskLayout ? 'min-h-[64px]' : 'min-h-[40px]'}`}
+              aria-label={prediction?.suggestion ? textareaPlaceholder : undefined}
+              placeholder={prediction?.suggestion ? '' : textareaPlaceholder}
+              value={input}
+              disabled={!canEditComposer}
+              readOnly={promptEnhance?.running === true}
+              aria-busy={promptEnhance?.running === true || undefined}
+              onChange={(e) => {
+                prediction?.dismiss()
+                fileMentions.updateInput(
+                  e.target.value,
+                  e.target.selectionStart ?? e.target.value.length
+                )
+              }}
+              onSelect={(e) => fileMentions.syncCursor(e.currentTarget)}
+              onFocus={draft.onFocus}
+              onBlur={draft.onBlur}
+              onCompositionStart={() => {
+                prediction?.dismiss()
+                draft.onCompositionStart()
+              }}
+              onCompositionEnd={draft.onCompositionEnd}
+              onKeyDown={handleComposerKeyDown}
+            />
+            {prediction?.suggestion ? (
+              <div className={`pointer-events-none col-start-1 row-start-1 min-w-0 px-1 leading-[1.45] [overflow-wrap:anywhere] ${compact ? 'py-2 text-[14px]' : 'py-2.5 text-[15px]'}`}>
+                <ComposerPredictionPreview text={prediction.suggestion} onAccept={prediction.accept} />
+              </div>
+            ) : null}
+          </div>
           {fileReferences.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2 px-1">
             {fileReferences.map((reference: ComposerFileReference) => {
@@ -376,10 +395,10 @@ export function FloatingComposerSurfaceView({
           {runtimeReady ? <div
             ref={side ? undefined : composerToolbarFitRef}
             className={`ds-composer-toolbar flex min-h-9 min-w-0 items-center gap-2 ${
-              showToolbarStartControls ? 'justify-between' : 'justify-end'
+              hasToolbarStart ? 'justify-between' : 'justify-end'
             }`}
           >
-            {showToolbarStartControls ? (
+            {hasToolbarStart ? (
               <div className="ds-composer-toolbar-start flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden">
                 {sideAgentControls ? (
                   <FloatingComposerAgentModePicker
@@ -441,11 +460,12 @@ export function FloatingComposerSurfaceView({
                     onOpenPermissionSettings={() => openSettings('agents')}
                   />
                 ) : null}
+                {topicControls}
               </div>
             ) : null}
             <div
               className={`ds-composer-toolbar-actions flex min-w-0 items-center justify-end gap-1.5 ${
-                showToolbarStartControls || stretchModelPicker || dictation.status === 'recording' || side
+                hasToolbarStart || stretchModelPicker || dictation.status === 'recording' || side
                   ? 'flex-1'
                   : 'shrink-0'
               }`}
@@ -467,7 +487,9 @@ export function FloatingComposerSurfaceView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => dictation.stop('send')}
+                    data-composer-send
+                    disabled={context.sourceConfirming === true}
+                    onClick={context.onVoiceSend ?? (() => dictation.stop('send'))}
                     className="ds-no-drag flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-control text-control-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint/30"
                     aria-label={t('composerVoiceSend')}
                     title={t('composerVoiceSend')}
@@ -504,7 +526,9 @@ export function FloatingComposerSurfaceView({
                   ) : null}
                   {hideModelPicker ? null : (
                     <FloatingComposerModelPicker
-                      agentHarnessId={modelAgent?.credentialMode === 'native-login' ? modelAgent.harnessId : undefined}
+                      agentHarnessId={modelAgent
+                        ? (modelAgent.harnessId === 'kun' || modelAgent.credentialMode === 'native-login' ? modelAgent.harnessId : undefined)
+                        : adeComposer?.harnessId || activeThread?.harnessId || 'kun'}
                       compact={compact}
                       mode={modelPickerMode}
                       composerModel={composerModel}
@@ -517,14 +541,18 @@ export function FloatingComposerSurfaceView({
                         : kunComposer && modelCatalogStatus !== 'ready'
                           ? modelCatalogStatus === 'error' ? 'unavailable' : 'loading' : undefined}
                       emptyModelReason={modelAgent?.modelsError}
-                      allowedReasoningEfforts={modelAgent?.harnessId === 'claude-code' && modelAgent.credentialMode === 'kun-gateway' ? ['off'] : undefined}
+                      allowedReasoningEfforts={modelAgent?.harnessId !== 'claude-code' ? undefined
+                        : modelAgent.credentialMode === 'kun-gateway' ? ['off']
+                        : context.mode === 'plan' || context.orchestration === 'graph' || activeThread?.roomContext ||
+                          hasWorkbenchCapabilityConstraints(activeThread?.workbenchOrigin?.capabilityCeiling)
+                          ? MODEL_REASONING_EFFORTS : undefined}
                       composerReasoningEffort={composerReasoningEffort}
                       composerFastMode={composerFastMode}
                       composerSpeedTier={composerSpeedTier}
                       onComposerSpeedTierChange={onComposerSpeedTierChange}
                       showProviderInModelLabel={showProviderInModelLabel}
                       canChangeModel={canChangeModel}
-                      stretch={stretchModelPicker || showToolbarStartControls}
+                      stretch={stretchModelPicker || hasToolbarStart}
                       onOpenChange={externalAgent ? adeComposer?.onModelPickerOpen : undefined}
                       onComposerModelChange={onComposerModelChange}
                       onComposerReasoningEffortChange={onComposerReasoningEffortChange}
@@ -586,7 +614,7 @@ export function FloatingComposerSurfaceView({
                     </button>
                   ) : null}
                   {!side && promptEnhance?.visible ? <ComposerPromptEnhanceButton enhance={promptEnhance} t={t} /> : null}
-                  {primaryActionKind === 'queue' && !compact && composerSendKey !== 'shiftEnter' ? (
+                  {primaryActionKind === 'queue' && !context.sourceConfirming && !compact && composerSendKey !== 'shiftEnter' ? (
                     <span className="ds-composer-queue-hint shrink-0 whitespace-nowrap px-1 text-[12px] text-ds-faint">
                       {t('composerDock.enterToQueue')}
                     </span>

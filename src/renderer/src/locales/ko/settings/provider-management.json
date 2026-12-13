@@ -110,6 +110,7 @@
   "modelProviderRefKind_fastContext": "Fast Ctx",
   "modelProviderRefKind_graph": "Graph",
   "modelProviderRefKind_promptOptimization": "프롬프트",
+  "modelProviderRefKind_composerPrediction": "메시지 제안",
   "modelProviderRefKind_autoPlanBuild": "Plan",
   "modelProviderRefKind_contextCompaction": "압축",
   "modelProviderRefKind_approvalReview": "리뷰",

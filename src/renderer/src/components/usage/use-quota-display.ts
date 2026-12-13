@@ -45,7 +45,9 @@ function readExpanded(): string[] {
  * one reaches the other through the storage event; the same window hears it
  * through a local event, since storage events skip the window that wrote.
  */
-export function useQuotaDisplayMode(): [QuotaDisplayMode, (mode: QuotaDisplayMode) => void] {
+export function useQuotaDisplayMode(
+  defaultMode: QuotaDisplayMode = 'used'
+): [QuotaDisplayMode, (mode: QuotaDisplayMode) => void] {
   const [state, setModeState] = useState(readModeState)
 
   useEffect(() => {
@@ -76,7 +78,7 @@ export function useQuotaDisplayMode(): [QuotaDisplayMode, (mode: QuotaDisplayMod
     window.dispatchEvent(new Event(MODE_EVENT))
   }, [])
 
-  return [state.mode, setMode]
+  return [state.explicit ? state.mode : defaultMode, setMode]
 }
 
 /** Card deck or compact accordion rows, synced across quota surfaces. */

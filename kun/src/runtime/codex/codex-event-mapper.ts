@@ -48,8 +48,6 @@ export class CodexEventMapper {
   private readonly textOffsets = new Map<string, number>()
   private readonly reasoningOffsets = new Map<string, number>()
   private latestTurnDiff = ''
-  /** Thread total at the last counted report; a repeat carries no new usage. */
-  private lastCountedTotalTokens?: number
   private readonly toolItemIds = new Map<string, string>()
   private readonly subagents?: CodexSubagentTracker
 
@@ -397,37 +395,35 @@ export class CodexEventMapper {
       | undefined
     const last = usage?.last
     if (!last) return []
-    const prompt = Math.max(0, Math.trunc(last.inputTokens ?? 0))
-    const completion = Math.max(0, Math.trunc(last.outputTokens ?? 0))
-    const total = Math.max(0, Math.trunc(last.totalTokens ?? 0))
-    if (prompt + completion + total <= 0) return []
-    // `last` is one model call and is summed by the harness usage ledger; a
-    // re-sent notification for the same call must not be counted twice.
-    const threadTotal = usage?.total?.totalTokens
-    const repeated = typeof threadTotal === 'number' && threadTotal === this.lastCountedTotalTokens
-    if (typeof threadTotal === 'number') this.lastCountedTotalTokens = threadTotal
-    const drafts: RuntimeEventDraft[] = repeated ? [] : [
+    const normalize = (raw: typeof last) => {
+      const count = (n: number | undefined) => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+      const prompt = count(raw.inputTokens)
+      const completion = count(raw.outputTokens)
+      const cached = Math.min(prompt, count(raw.cachedInputTokens))
+      return {
+        promptTokens: prompt,
+        completionTokens: completion,
+        totalTokens: raw.totalTokens === undefined ? prompt + completion : count(raw.totalTokens),
+        reasoningTokens: count(raw.reasoningOutputTokens),
+        cachedTokens: cached,
+        cacheHitTokens: cached,
+        cacheMissTokens: prompt - cached,
+        cacheHitRate: prompt ? cached / prompt : null,
+        turns: 0
+      }
+    }
+    const latest = normalize(last)
+    if (latest.totalTokens <= 0) return []
+    const drafts: RuntimeEventDraft[] = [
       {
         kind: 'usage',
         threadId: this.ctx.threadId,
         turnId: this.ctx.turnId,
         model: this.ctx.model,
-        usage: {
-          promptTokens: prompt,
-          completionTokens: completion,
-          totalTokens: total,
-          cacheHitRate: null,
-          turns: 0,
-          ...(last.reasoningOutputTokens
-            ? { reasoningTokens: Math.trunc(last.reasoningOutputTokens) }
-            : {}),
-          ...(last.cachedInputTokens
-            ? {
-                cachedTokens: Math.trunc(last.cachedInputTokens),
-                cacheHitTokens: Math.trunc(last.cachedInputTokens)
-              }
-            : {})
-        }
+        ...(usage.total && typeof usage.total.totalTokens === 'number' && Number.isFinite(usage.total.totalTokens)
+          ? { usageCheckpoint: { mode: 'session-cumulative', id: this.ctx.codexThreadId, counters: normalize(usage.total) } }
+          : {}),
+        usage: latest
       }
     ]
     // Occupancy is the latest call, never the thread total (consumption).

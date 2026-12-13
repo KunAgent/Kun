@@ -33,6 +33,7 @@ import {
   designRailHeaderTitle
 } from './design-ai-rail-history'
 import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import { DesignPatternControl } from './DesignPatternControl'
 import {
   useWorkbenchLiveAssistant,
   useWorkbenchLiveReasoning
@@ -365,6 +366,7 @@ export function DesignConversationContent({
       </div>
 
       <div data-design-rail-composer className="ds-sidebar-surface-chrome shrink-0 border-t border-ds-border-muted px-4 pb-4 pt-3">
+        {!viewingChildThread && <DesignPatternControl brief={input} disabled={effectiveBusy} />}
         {!viewingChildThread ? (
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <DesignTargetToggle
@@ -465,6 +467,7 @@ export function DesignConversationContent({
         ) : (
           <FloatingComposer
             variant="compact"
+            predictionContext={{ threadId: timelineThreadId, blocks: timelineBlocks }}
             disabled={composerDisabled}
             workspaceRootOverride={workspaceRoot}
             input={input}

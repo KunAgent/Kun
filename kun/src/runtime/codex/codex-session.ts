@@ -585,5 +585,6 @@ function toCodexWireInput(
  */
 export function codexEffort(effort: string | undefined): string | undefined {
   const value = effort?.trim().toLowerCase()
+  if (value === 'ultracode') throw new Error('Ultracode requires Claude Code.')
   return value && value !== 'auto' && value !== 'off' ? value : undefined
 }

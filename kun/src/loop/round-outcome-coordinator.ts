@@ -156,11 +156,10 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
         // A non-empty answer is the successful terminal outcome of suppression
         // recovery. Do not clear the phase and then fall through to active-goal
         // continuation: that would advertise tools again and let the same
-        // suppressed calls restart an unbounded loop. Keep the goal itself
-        // active, but require an explicit future turn to resume it.
+        // suppressed calls restart an unbounded loop.
         this.toolSuppressionRecoveryStepsByTurn.delete(input.turnId)
         if (input.prepared.activeGoalInstruction) {
-          this.deps.suppressGoalResume(input.turnId)
+          this.deps.suppressGoalResume(input.turnId, 'stalled')
         }
         return 'stop'
       }
@@ -232,9 +231,8 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
       return 'stop'
     }
 
-    // Tool calls mean the turn is making progress again; reset the no-tool
-    // repetition window so unrelated later status texts are not compared.
-    this.lastNoToolTextByTurn.delete(input.turnId)
+    // Tool activity ends a text-only streak, but does not by itself reset
+    // the separate outcome-evidence budget.
     this.goalNoToolRecoveryStepsByTurn.delete(input.turnId)
     this.emptyPostToolRecoveryStepsByTurn.delete(input.turnId)
     this.outputTruncationRecoveryStepsByTurn.delete(input.turnId)
@@ -273,6 +271,7 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
       this.toolDispatchInput(input, dispatchableToolCalls, true)
     )
     if (dispatched === 'aborted') return 'aborted'
+    if (dispatched === 'goal_stopped') return 'stop'
     if (dispatched === 'budget_exhausted') return 'failed'
     if (await this.acceptedFinalRoomSubmission(input, dispatchableToolCalls)) return 'stop'
     const publicationCalls = dispatchableToolCalls.filter((call) => PRIVATE_PUBLICATION_TOOL_NAMES.includes(

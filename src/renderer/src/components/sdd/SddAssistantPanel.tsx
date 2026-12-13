@@ -30,6 +30,7 @@ import type { AttachmentReference, ChatBlock, RuntimeConnectionStatus } from '..
 import type { QueuedUserMessage } from '../../store/chat-store-types'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
+import { sddThreadIdsForDraft } from '../../sdd/sdd-thread-registry'
 import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
 import {
   useWorkbenchLiveAssistant,
@@ -167,6 +168,8 @@ export function SddAssistantPanel({
   )
   const selectThread = useChatStore((s) => s.selectThread)
   const quotedSelections = useSddDraftStore((s) => s.assistantQuotedSelections)
+  const predictionThreadId = activeThreadId && !quotedSelections.length && sddThreadIdsForDraft(draft).includes(activeThreadId)
+    ? activeThreadId : null
   const removeQuotedSelection = useSddDraftStore((s) => s.removeAssistantQuotedSelection)
   const contextChips = quotedSelections.map((selection) => ({
     id: selection.id,
@@ -302,6 +305,7 @@ export function SddAssistantPanel({
         ) : (
           <FloatingComposer
             variant="compact"
+            predictionContext={{ threadId: predictionThreadId, blocks }}
             workspaceRootOverride={draft.workspaceRoot}
             activeThreadIdOverride={activeThreadId}
             userInputBlocksOverride={blocks}

@@ -23,6 +23,7 @@ export class UsageCompactionDebtTracker {
   ) {}
 
   record(threadId: string, event: UsageEvent, recordBytes: number, fileBytes: number): boolean {
+    if (keepsUsageEventDetail(event)) return false
     const state = this.state(threadId)
     const bucket = usageBucket(event)
     const previousBytes = state.latestBucketBytes.get(bucket)
@@ -76,6 +77,11 @@ export class UsageCompactionDebtTracker {
     }
     return created
   }
+}
+
+export function keepsUsageEventDetail(event: UsageEvent): boolean {
+  return Boolean(event.usageCheckpoint || event.accountId || event.usage.reportedCost ||
+    event.usage.valueEstimateUsd !== undefined)
 }
 
 function usageBucket(event: UsageEvent): string {

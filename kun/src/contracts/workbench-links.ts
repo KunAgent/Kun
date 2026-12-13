@@ -29,7 +29,7 @@ export const WorkbenchLinkStatusSchema = z.enum([
   'awaiting_confirmation', 'queued', 'running', 'waiting', 'needs_attention',
   'completed', 'failed', 'cancelled', 'dismissed', 'recovery_required', 'scheduled', 'missed', 'plan_ready', 'active', 'paused', 'ended'
 ])
-export const WorkbenchWaitReasonSchema = z.enum(['usage_limit', 'rate_limit', 'external'])
+export const WorkbenchWaitReasonSchema = z.enum(['usage_limit', 'rate_limit', 'disconnect', 'external'])
 export type WorkbenchLinkKind = z.infer<typeof WorkbenchLinkKindSchema>
 export type WorkbenchLinkStatus = z.infer<typeof WorkbenchLinkStatusSchema>
 export type WorkbenchWaitReason = z.infer<typeof WorkbenchWaitReasonSchema>
@@ -187,6 +187,10 @@ export const WorkbenchLinkSchema = z.object({
   waitDetail: z.string().max(400).optional(),
   /** Bounded count of automatic usage/rate-limit resumes already consumed. */
   usageLimitRetries: z.number().int().nonnegative().max(10).optional(),
+  /** Explicit source turns for same-thread transport recovery; length is the retry budget consumed. */
+  disconnectTurnIds: z.array(ThreadId).max(3).optional(),
+  /** Deadline for observing a runtime-owned restart continuation, not a request to start one. */
+  restartWaitUntil: Timestamp.optional(),
   /** Suppresses attention badges until this instant; cleared automatically on expiry. */
   snoozedUntil: Timestamp.optional(),
   phase: z.enum(['plan', 'build']).optional(),

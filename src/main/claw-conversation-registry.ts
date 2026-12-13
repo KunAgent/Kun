@@ -3,7 +3,8 @@ import type {
   ClawImConversationV1,
   ClawImRemoteSessionV1
 } from '../shared/app-settings'
-import { clawConversationKey } from './claw-runtime-helpers'
+import { clawGrantMatches, type AppSettingsV1 } from '../shared/app-settings'
+import { parseAllowedChatIds } from './telegram-runtime-support'
 
 export type ClawConversationSession = Pick<
   ClawImRemoteSessionV1,
@@ -12,34 +13,87 @@ export type ClawConversationSession = Pick<
 
 export function findClawConversation(
   channel: ClawImChannelV1,
-  session: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'>
+  session: Pick<ClawConversationSession, 'chatId' | 'threadId' | 'senderId'>
 ): ClawImConversationV1 | undefined {
-  const targetKey = clawConversationKey(session.chatId, session.threadId)
-  return channel.conversations.find((conversation) =>
-    clawConversationKey(conversation.chatId, conversation.remoteThreadId) === targetKey
-  )
+  if (!session.chatId?.trim() || !session.senderId?.trim()) return undefined
+  return channel.conversations.find((conversation) => conversation.chatId === session.chatId &&
+    conversation.remoteThreadId === session.threadId && conversation.senderId === session.senderId)
 }
 
 export function currentClawThreadId(input: {
   channel?: ClawImChannelV1
   conversation?: ClawImConversationV1
-  remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'>
+  remoteSession?: ClawConversationSession
 }): string {
   const { channel, conversation, remoteSession } = input
-  const legacyChannelThreadId = remoteSession && !conversation && (channel?.conversations.length ?? 0) === 0
-    ? channel?.threadId.trim()
-    : ''
-  return conversation?.localThreadId.trim() ||
-    legacyChannelThreadId ||
-    (remoteSession ? '' : channel?.threadId.trim()) ||
-    ''
+  if (!channel || !remoteSession || !conversation || conversation.homeThreadId !== undefined) return ''
+  return findClawConversation(channel, remoteSession) === conversation ? conversation.localThreadId.trim() : ''
+}
+
+export type ClawAccess = {
+  channel: ClawImChannelV1
+  session: ClawConversationSession
+  conversation?: ClawImConversationV1
+  current: string
+  home: string
+  threads: Map<string, string>
+}
+
+/** Only called for private transport events. A channel pointer or last recipient is never ownership. */
+export function resolveClawAccess(
+  settings: AppSettingsV1,
+  source?: ClawImChannelV1,
+  session?: ClawConversationSession
+): ClawAccess | undefined {
+  if (!settings.claw.enabled || !source?.id || !session?.chatId?.trim() || !session.senderId?.trim() ||
+      !session.messageId?.trim() || typeof session.threadId !== 'string') return
+  const matches = settings.claw.channels.filter((item) => item.id === source.id)
+  const channel = matches[0]
+  if (matches.length !== 1 || !channel.enabled || channel.provider !== source.provider) return
+  if (channel.provider !== 'feishu' && session.senderId !== session.chatId) return
+  if (channel.provider === 'weixin' && !settings.claw.im.secret.trim()) return
+  if (channel.provider === 'telegram') {
+    const credential = channel.platformCredential
+    if (credential?.kind !== 'telegram' || !/^[1-9]\d*$/.test(session.chatId)) return
+    if (credential.allowedChatIds.trim() && !parseAllowedChatIds(credential.allowedChatIds).has(Number(session.chatId))) return
+  }
+  const conversation = findClawConversation(channel, session)
+  // A private chat cannot change owner. Do not attach a second identity to its workspace.
+  if (channel.conversations.some((item) => item !== conversation && (
+    (item.chatId === session.chatId && (item.remoteThreadId === session.threadId || item.senderId !== session.senderId)) ||
+    item.id === conversation?.id
+  ))) return
+  const threads = new Map<string, string>()
+  const home = conversation?.homeThreadId ?? currentClawThreadId({ channel, conversation, remoteSession: session })
+  const current = conversation?.localThreadId ?? ''
+  if (conversation) {
+    const heldElsewhere = (id: string): boolean => settings.claw.channels.some((other) =>
+      other.conversations.some((entry) => entry !== conversation &&
+        (entry.localThreadId === id || entry.homeThreadId === id)))
+    if (home && /^[a-zA-Z0-9_-]{1,128}$/.test(home) && !heldElsewhere(home)) threads.set(home, 'home')
+    for (const grant of settings.claw.im.desktopThreadGrants ?? []) {
+      if (clawGrantMatches(grant, channel, conversation) && grant.threadId !== home && !heldElsewhere(grant.threadId)) {
+        threads.set(grant.threadId, grant.id)
+      }
+    }
+  }
+  return { channel, session, conversation, current, home, threads }
+}
+
+export function recheckClawAccess(settings: AppSettingsV1, original: ClawAccess, threadId = original.current): ClawAccess {
+  const latest = resolveClawAccess(settings, original.channel, original.session)
+  if (!latest || latest.conversation?.id !== original.conversation?.id || latest.current !== original.current ||
+      (threadId && (!original.threads.has(threadId) || latest.threads.get(threadId) !== original.threads.get(threadId)))) {
+    throw new Error('IM access changed. Check permissions on the desktop.')
+  }
+  return latest
 }
 
 export function resolveClawConversation(
   channel: ClawImChannelV1,
   input: {
     conversationId?: string
-    remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'>
+    remoteSession?: ClawConversationSession
   }
 ): ClawImConversationV1 | undefined {
   if (input.remoteSession) return findClawConversation(channel, input.remoteSession)
@@ -61,7 +115,7 @@ export function clearClawThreadBinding(input: {
   })
   return {
     ...input.channel,
-    threadId: '',
+    threadId: input.channel.threadId === currentConversation?.localThreadId ? '' : input.channel.threadId,
     conversations: currentConversation
       ? input.channel.conversations.map((conversation) =>
           conversation.id === currentConversation.id
@@ -71,6 +125,7 @@ export function clearClawThreadBinding(input: {
                 senderId: input.remoteSession?.senderId || conversation.senderId,
                 senderName: input.remoteSession?.senderName || conversation.senderName,
                 localThreadId: '',
+                homeThreadId: undefined,
                 updatedAt: input.now
               }
             : conversation
@@ -85,6 +140,7 @@ export function bindClawConversationToThread(input: {
   conversation?: ClawImConversationV1
   remoteSession?: ClawConversationSession
   threadId: string
+  homeThreadId?: string
   workspaceRoot: string
   providerId: string
   model: string
@@ -104,6 +160,7 @@ export function bindClawConversationToThread(input: {
           senderId: input.remoteSession.senderId || currentConversation.senderId,
           senderName: input.remoteSession.senderName || currentConversation.senderName,
           localThreadId: input.threadId,
+          homeThreadId: input.homeThreadId,
           workspaceRoot: input.workspaceRoot || currentConversation.workspaceRoot,
           providerId: currentConversation.providerId?.trim() || input.providerId,
           model: currentConversation.model?.trim() || input.model,

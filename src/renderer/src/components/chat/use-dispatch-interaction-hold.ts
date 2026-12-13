@@ -36,6 +36,7 @@ export function useDispatchInteractionHold(intent: AgentDispatchIntentView | und
   onUpdatedRef.current = onUpdated
   // Rows whose Agent pick still waits for a model catalog; the hold stays open for them.
   const pendingRef = useRef(new Set<number>())
+  const [picking, setPicking] = useState(false)
 
   const setHeld = (next: AgentDispatchAssignmentRoute[] | undefined): void => {
     routesRef.current = next
@@ -113,6 +114,7 @@ export function useDispatchInteractionHold(intent: AgentDispatchIntentView | und
     if (pending === rows.has(index)) return
     if (pending) rows.add(index)
     else rows.delete(index)
+    setPicking(rows.size > 0)
     if (routesRef.current) arm()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -145,6 +147,7 @@ export function useDispatchInteractionHold(intent: AgentDispatchIntentView | und
 
   return {
     holding: Boolean(routes),
+    picking,
     routes,
     secondsLeft: resumeAt === undefined ? 0 : Math.max(0, Math.ceil((resumeAt - now) / 1000)),
     touch,

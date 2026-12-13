@@ -77,6 +77,13 @@ describe('orphaned application Manager recovery', () => {
     await next.release()
   })
 
+  it('does not signal a different orphan if the session changed before reacquiring the locks', async () => {
+    const f = await fixture()
+    const expectedOwner = { ...f.owner, ownerSessionId: randomUUID() }
+    await expect(retireOrphanedAppSessionManager({ ...f.profile, expectedOwner })).rejects.toThrow('session changed')
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
+  })
+
   it('allows graceful exit before escalation', async () => {
     const f = await fixture()
     await f.recover()

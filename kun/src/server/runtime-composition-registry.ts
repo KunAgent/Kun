@@ -29,6 +29,7 @@ import type { createRuntimeServices } from './runtime-composition-services.js'
 import { diffUsage, hasUsage } from '../domain/usage.js'
 import { roomResultProvider } from '../rooms/room-result-tools.js'
 import { buildHistoryReferenceToolProvider } from '../adapters/tool/history-reference-tool.js'
+import { buildXGrokToolProvider } from '../adapters/tool/x-grok-tool-provider.js'
 import { buildPaperSearchToolProvider, resolvePaperSearchCredentials } from '../adapters/tool/paper-search-tool-provider.js'
 import { buildColabToolProviders } from '../adapters/tool/colab-tool-provider.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
@@ -414,6 +415,7 @@ export function createRuntimeRegistry(
     buildHistoryReferenceToolProvider(core.historyReferences),
     roomResultProvider(threadStore),
     ...services.baseToolProviders,
+    buildXGrokToolProvider(model.xGrok, threadStore),
     // Host control is available to the top-level agent only, never to
     // delegated subagents (which use childRegistry/baseToolProviders).
     ...services.computerUseProviders.providers,

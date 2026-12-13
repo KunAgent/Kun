@@ -140,6 +140,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   if (!link) return <section className="rooms-workbench-card" aria-busy="true"><p>{message.body}</p></section>
 
   const { request, status, kind } = link
+  const reconnecting = status === 'waiting' && link.waitReason === 'disconnect'
   const Icon = KIND_ICON[kind]
   const project = basename(request.workspaceRoot)
   const opens = taskWorkspace && taskWorkspacePathUnavailable(taskWorkspace) ? null : workbenchOpenTarget(link)
@@ -205,7 +206,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         {status === 'needs_attention' ? <ShieldAlert size={12} aria-hidden="true" /> : null}
         {status === 'completed' ? <Check size={12} aria-hidden="true" /> : null}
         {status === 'failed' || status === 'recovery_required' ? <AlertCircle size={12} aria-hidden="true" /> : null}
-        {link.dispatchIntentId && status === 'awaiting_confirmation' ? null : t(`roomsWorkbenchStatus_${status}`)}
+        {link.dispatchIntentId && status === 'awaiting_confirmation' ? null : t(reconnecting ? 'roomsWorkbenchReconnectPending' : `roomsWorkbenchStatus_${status}`)}
       </span>
     </header>
     {editing && draft ? <div className="rooms-workbench-edit">
@@ -252,7 +253,9 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     {status === 'waiting' && link.waitUntil ? <p className="rooms-workbench-waiting" role="status">
       <Clock size={14} aria-hidden="true" />
       <span>
-        <strong>{t('roomsWorkbenchWaitingUntil', { time: new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</strong>
+        <strong>{t(reconnecting ? 'roomsWorkbenchReconnectAt' : 'roomsWorkbenchWaitingUntil', {
+          time: new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: reconnecting ? '2-digit' : undefined })
+        })}</strong>
         {link.waitDetail ? ` · ${link.waitDetail}` : ''}
       </span>
     </p> : null}

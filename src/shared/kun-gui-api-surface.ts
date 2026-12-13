@@ -210,6 +210,7 @@ import {
   ModelsDevCatalogRequest,
   ModelsDevCatalogResult,
   PathOpenResult,
+  ComposerPredictionRequest,
   PromptOptimizationRequest,
   PromptOptimizationResult,
   GatewayCredentialResult,
@@ -377,8 +378,12 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   restartKunServe: () => Promise<{ accepted: boolean; error?: string }>
   fetchUpstreamModels: () => Promise<UpstreamModelsResult>
   probeModelProvider: (payload: ModelProviderProbeRequest) => Promise<ModelProviderProbeResult>
-  listProviderQuotas: (payload?: { forceRefresh?: boolean }) => Promise<ProviderQuotaListResult>
+  listProviderQuotas: (payload?: { forceRefresh?: boolean; providerId?: string }) => Promise<ProviderQuotaListResult>
   fetchModelsDevCatalog: (payload: ModelsDevCatalogRequest) => Promise<ModelsDevCatalogResult>
+  composerPrediction: {
+    predict: (payload: ComposerPredictionRequest) => Promise<{ suggestion: string | null }>
+    cancel: (payload: { requestId: string }) => Promise<void>
+  }
   optimizePrompt: (payload: PromptOptimizationRequest) => Promise<PromptOptimizationResult>
   cancelPromptOptimization: (payload: { requestId: string }) => Promise<void>
   getClawStatus: () => Promise<ClawRuntimeStatus>
@@ -670,6 +675,7 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   getLogPath: () => Promise<string>
   openLogDir: () => Promise<{ ok: boolean; message?: string }>
   pets: import('./pets').PetDesktopBridge
+  localSimulator?: import('./local-simulator').LocalSimulatorApi
   dailyNotes?: import('./daily-notes').DailyNotesWorkbenchBridge
 }
 

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppSessionOwner } from '../contracts/app-session-owner.js'
 import { stopOwnedProcess } from '../process/owned-process.js'
 import { requireRuntimeProcessIdentity } from '../server/runtime-process-identity.js'
-import { acquireAppSessionReservation, type AppSessionReservation } from './app-session-reservation.js'
+import { retireOrphanedAppSessionManager } from './app-session-recovery.js'
+import { acquireAppSessionReservation, orphanedReservationError, type AppSessionReservation } from './app-session-reservation.js'
 import { KUN_MANAGER_PROTOCOL_VERSION, removeManagerDiscovery, type ManagerDiscoveryRecord } from './manager-discovery.js'
 import { launchServiceManagerProcess } from './manager-launch.js'
 import { inspectServiceManager } from './manager-resolution.js'
@@ -16,10 +17,11 @@ import {
 
 vi.mock('../process/owned-process.js', () => ({ stopOwnedProcess: vi.fn() }))
 vi.mock('../server/runtime-process-identity.js', () => ({ requireRuntimeProcessIdentity: vi.fn() }))
-vi.mock('./app-session-reservation.js', () => ({
+vi.mock('./app-session-recovery.js', () => ({ retireOrphanedAppSessionManager: vi.fn() }))
+vi.mock('./app-session-reservation.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./app-session-reservation.js')>(),
   acquireAppSessionReservation: vi.fn(),
-  canonicalSessionPath: async (path: string) => path,
-  AppSessionConflictError: class extends Error {}
+  canonicalSessionPath: async (path: string) => path
 }))
 vi.mock('./manager-discovery.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./manager-discovery.js')>(),
@@ -120,6 +122,43 @@ function fixture() {
 }
 
 describe('owned Service Manager identity admission', () => {
+  const previous: AppSessionOwner = {
+    ownerKind: 'gui', ownerPid: 12345, ownerSessionId: 'previous', ownerStartedAt: new Date().toISOString(),
+    ownerProcessIdentity: 'previous-identity', generation: 1
+  }
+
+  it('only retries the profile election once and keeps its deadline', async () => {
+    const f = fixture()
+    const conflict = orphanedReservationError('/old', previous, [])
+    vi.mocked(acquireAppSessionReservation).mockRejectedValue(conflict)
+    await expect(f.ensure()).rejects.toBe(conflict)
+    const calls = vi.mocked(acquireAppSessionReservation).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[1]![0].lockOptions).toBe(calls[0]![0].lockOptions)
+    expect(retireOrphanedAppSessionManager).toHaveBeenCalledExactlyOnceWith({
+      ...profile, expectedOwner: previous, signal: calls[0]![0].signal
+    })
+    expect(launchServiceManagerProcess).not.toHaveBeenCalled()
+  })
+
+  it('preserves the manual recovery path when ownership verification fails', async () => {
+    const f = fixture()
+    const conflict = orphanedReservationError('/old', previous, [])
+    vi.mocked(acquireAppSessionReservation).mockRejectedValueOnce(conflict)
+    vi.mocked(retireOrphanedAppSessionManager).mockRejectedValueOnce(new Error('identity changed'))
+    await expect(f.ensure()).rejects.toBe(conflict)
+    expect(acquireAppSessionReservation).toHaveBeenCalledOnce()
+    expect(launchServiceManagerProcess).not.toHaveBeenCalled()
+  })
+
+  it('never retires a terminal session automatically', async () => {
+    const f = fixture()
+    const conflict = orphanedReservationError('/old', { ...previous, ownerKind: 'tui' }, [])
+    vi.mocked(acquireAppSessionReservation).mockRejectedValueOnce(conflict)
+    await expect(f.ensure()).rejects.toBe(conflict)
+    expect(retireOrphanedAppSessionManager).not.toHaveBeenCalled()
+  })
+
   it('includes profile preflight in the deadline and never launches after delayed completion', async () => {
     const f = fixture()
     const original = vi.mocked(acquireAppSessionReservation).getMockImplementation()!

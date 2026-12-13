@@ -262,6 +262,11 @@ export type CursorSubscriptionModel = {
 
 export type { ModelsDevCatalogModelHint, ModelsDevCatalogMetadataIssue, ModelsDevCatalogPricing, ModelsDevCatalogModel, ModelsDevCatalogRequest, ModelsDevCatalogMatchMode, ModelsDevCatalogSource, ModelsDevCatalogResult } from '../../kun/src/contracts/public-model-catalog'
 
+export type ComposerPredictionRequest = {
+  requestId: string
+  messages: Array<{ role: 'user' | 'assistant'; text: string }>
+}
+
 export type PromptOptimizationRequest = {
   text: string
   /** Renderer-chosen id; `cancelPromptOptimization` aborts the matching request. */

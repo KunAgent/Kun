@@ -1,7 +1,7 @@
 import { newAgentExecutionPolicy } from './agent-permission-snapshot.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { AgentIdentitySchema, AgentModelRef } from '../contracts/agent-identities.js'
+import { AgentIdentitySchema, AgentModelRef, KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
 import { RoomSchema } from '../contracts/rooms.js'
 import { agentStableId, type AgentIdentityService } from './agent-identity-service.js'
 import { DEFAULT_AGENT_TEMPLATES, DIAGNOSTICIAN_AGENT_TEMPLATE } from './agent-defaults.js'
@@ -32,7 +32,7 @@ export async function quickCreateAgent(directory: AgentIdentityService, raw: unk
   if (!(await directory.features()).identities) throw new RoomStoreConflictError('Agent conversations are disabled')
   const selected = defaultEntry ? kun : input.templateId ? [...DEFAULT_AGENT_TEMPLATES, DIAGNOSTICIAN_AGENT_TEMPLATE].find((item) => item.templateId === input.templateId) : undefined
   if (input.templateId && !selected) throw new Error('Agent template not found')
-  const now = new Date().toISOString(), id = defaultEntry ? 'agent-default-kun' : 'agent-' + randomUUID()
+  const now = new Date().toISOString(), id = defaultEntry ? KUN_DEFAULT_AGENT_ID : 'agent-' + randomUUID()
   const { examples: _examples, ...template } = { examples: [] as string[], ...selected }
   const agent = AgentIdentitySchema.parse({ ...template, ...(input.modelRef ? { modelRef: input.modelRef } : {}), id, schemaVersion: 1, name: input.name ?? selected?.name ?? '新 Agent',
     instructions: selected?.instructions ?? kun.instructions.replace('你是小 Kun，', '你是'), createdAt: now, updatedAt: now, revision: 0,

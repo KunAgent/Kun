@@ -552,6 +552,12 @@ export const GraphPlanningRuntimeEvent = RuntimeEventBase.extend({
 }).strict()
 export type GraphPlanningRuntimeEvent = z.infer<typeof GraphPlanningRuntimeEvent>
 
+export const UsageCheckpointSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('increment'), id: z.string().min(1) }),
+  z.object({ mode: z.literal('response-snapshot'), id: z.string().min(1), counters: UsageSnapshotSchema }),
+  z.object({ mode: z.literal('session-cumulative'), id: z.string().min(1), counters: UsageSnapshotSchema })
+])
+
 export const UsageEvent = RuntimeEventBase.extend({
   kind: z.literal('usage'),
   model: z.string().optional(),
@@ -560,6 +566,8 @@ export const UsageEvent = RuntimeEventBase.extend({
   attribution: z.enum(['agent-turn', 'approval-review', 'memory-distillation']).optional(),
   source: UsageEventSourceSchema.optional(),
   harnessId: HarnessIdSchema.optional(),
+  /** Source checkpoint; `usage` stays cumulative in the Kun thread ledger. */
+  usageCheckpoint: UsageCheckpointSchema.optional(),
   usage: UsageSnapshotSchema
 })
 export type UsageEvent = z.infer<typeof UsageEvent>

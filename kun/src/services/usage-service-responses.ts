@@ -1,6 +1,5 @@
 import {
   aggregateCodexReferencePriceBreakdown,
-  aggregateCodexReferenceValue,
   isLegacyCodexModel,
   type CodexReferencePriceBreakdown,
   type CodexSubscriptionValueInput
@@ -21,7 +20,7 @@ import { addUsageCounters, emptyAgentBucket, emptyCounters, emptyDailyBucket, em
 type SummedCounters = Pick<DailyUsageResponse['totals'],
   | 'input_tokens' | 'output_tokens' | 'reasoning_tokens' | 'cached_tokens' | 'cache_write_tokens' | 'cache_miss_tokens'
   | 'total_tokens' | 'cost_usd' | 'cost_cny' | 'value_estimate_usd' | 'value_estimate_cny'
-  | 'value_estimate_priced_requests' | 'value_estimate_unpriced_requests'
+  | 'reported_cost_usd' | 'reported_cost_cny' | 'value_estimate_priced_requests' | 'value_estimate_unpriced_requests'
   | 'cache_savings_usd' | 'cache_savings_cny' | 'token_economy_savings_tokens'
   | 'token_economy_savings_usd' | 'token_economy_savings_cny' | 'turns'
 >
@@ -36,6 +35,8 @@ function addFinalCounters(target: ReturnType<typeof emptyCounters>, bucket: Summ
   target.total_tokens += bucket.total_tokens
   target.cost_usd += bucket.cost_usd
   target.cost_cny += bucket.cost_cny
+  if (bucket.reported_cost_usd !== undefined) target.reported_cost_usd = (target.reported_cost_usd ?? 0) + bucket.reported_cost_usd
+  if (bucket.reported_cost_cny !== undefined) target.reported_cost_cny = (target.reported_cost_cny ?? 0) + bucket.reported_cost_cny
   target.value_estimate_usd += bucket.value_estimate_usd
   target.value_estimate_cny += bucket.value_estimate_cny
   target.value_estimate_priced_requests += bucket.value_estimate_priced_requests
@@ -48,7 +49,7 @@ function addFinalCounters(target: ReturnType<typeof emptyCounters>, bucket: Summ
   target.turns += bucket.turns
 }
 
-export function buildThreadUsageResponse(records: readonly ThreadUsageRecord[]): ThreadUsageResponse {
+export function buildThreadUsageResponse(records: Iterable<ThreadUsageRecord>): ThreadUsageResponse {
   const buckets = new Map<string, ThreadUsageAccumulator>()
   for (const record of records) {
     const bucket = buckets.get(record.threadId) ?? emptyThreadBucket(record.threadId)
@@ -58,6 +59,9 @@ export function buildThreadUsageResponse(records: readonly ThreadUsageRecord[]):
     bucket.hasCacheTelemetry ||= added.hasCacheTelemetry
     if (record.completedAt >= bucket.lastCompletedAt) {
       bucket.lastCompletedAt = record.completedAt
+      const providerId = resolveUsageProviderId(record)
+      bucket.quota_account = record.accountId && providerId && providerId === record.providerId
+        ? { provider_id: providerId, account_id: record.accountId } : undefined
       bucket.last_turn_cache_hit_rate = record.usage.cacheHitRate ?? null
       bucket.last_turn_cacheable_hit_rate = record.usage.cacheableTokenHitRate ?? null
       bucket.last_turn_total_input_hit_rate = record.usage.totalInputTokenHitRate ?? null
@@ -79,7 +83,7 @@ export function buildThreadUsageResponse(records: readonly ThreadUsageRecord[]):
   }
 }
 
-export function buildDailyUsageResponse(records: readonly ThreadUsageRecord[], query: DailyUsageQuery): DailyUsageResponse {
+export function buildDailyUsageResponse(records: Iterable<ThreadUsageRecord>, query: DailyUsageQuery): DailyUsageResponse {
   const days = inclusiveDayCount(query.from, query.to)
   assertValidTimezone(query.timezone)
   const buckets = new Map<string, DailyUsageAccumulator>()
@@ -112,7 +116,7 @@ export function buildDailyUsageResponse(records: readonly ThreadUsageRecord[], q
   return { group_by: 'day', from: query.from, to: query.to, timezone: query.timezone, buckets: finalized, totals: finalizeCacheRate(totalsBase, [...buckets.values()].some((bucket) => bucket.hasCacheTelemetry)) }
 }
 
-export function buildModelUsageResponse(records: readonly ThreadUsageRecord[], query: ModelUsageQuery): ModelUsageResponse {
+export function buildModelUsageResponse(records: Iterable<ThreadUsageRecord>, query: ModelUsageQuery): ModelUsageResponse {
   const days = inclusiveDayCount(query.from, query.to)
   const scope = query.scope ?? 'all'
   assertValidTimezone(query.timezone)
@@ -120,6 +124,7 @@ export function buildModelUsageResponse(records: readonly ThreadUsageRecord[], q
   const dayBuckets = new Map<string, DailyUsageAccumulator>()
   const modelBuckets = new Map<string, ModelUsageAccumulator>()
   const agentBuckets = new Map<string, AgentUsageAccumulator>()
+  const projectBuckets = new Map<string | null, DailyUsageAccumulator>()
   for (let offset = 0; offset < days; offset += 1) dayBuckets.set(dateString(addUtcDays(start, offset)), emptyDailyBucket(dateString(addUtcDays(start, offset))))
   for (const record of records) {
     if (!relationMatchesScope(scope, record.relation)) continue
@@ -132,10 +137,14 @@ export function buildModelUsageResponse(records: readonly ThreadUsageRecord[], q
     const modelBucket = modelBuckets.get(model) ?? emptyModelBucket(model)
     const agentBucket = agentBuckets.get(harnessId) ?? emptyAgentBucket(harnessId)
     if (record.harnessId && record.harnessId !== 'kun') modelBucket.harnessIds.add(record.harnessId)
-    for (const bucket of [dayBucket, modelBucket, agentBucket]) {
-      const added = addUsageCounters(
-        bucket, record.usage, model, record.completedAt, providerId
-      )
+    const workspace = record.workspace?.trim() || null
+    const projectBucket = projectBuckets.get(workspace) ?? emptyDailyBucket('')
+    projectBuckets.set(workspace, projectBucket)
+    // Price this response once, then roll the same delta into each dimension.
+    const delta = emptyCounters()
+    const added = addUsageCounters(delta, record.usage, model, record.completedAt, providerId)
+    for (const bucket of [dayBucket, modelBucket, agentBucket, projectBucket]) {
+      addFinalCounters(bucket, delta)
       bucket.threadIds.add(record.threadId)
       bucket.thread_count = bucket.threadIds.size
       bucket.hasCacheTelemetry ||= added.hasCacheTelemetry
@@ -156,7 +165,11 @@ export function buildModelUsageResponse(records: readonly ThreadUsageRecord[], q
   const ids = new Set<string>()
   for (const bucket of modelBuckets.values()) for (const id of bucket.threadIds) ids.add(id)
   totalsBase.thread_count = ids.size
-  return { group_by: 'model', scope, from: query.from, to: query.to, timezone: query.timezone, buckets: finalizedModels, agents: finalizedAgents, days: finalizedDays, totals: finalizeCacheRate(totalsBase, [...modelBuckets.values()].some((bucket) => bucket.hasCacheTelemetry)) }
+  const projects = [...projectBuckets].map(([workspace, bucket]) => {
+    const { date: _date, ...counters } = finalizeDailyBucket(bucket)
+    return { workspace, ...counters }
+  }).sort((a, b) => b.total_tokens - a.total_tokens)
+  return { group_by: 'model', scope, from: query.from, to: query.to, timezone: query.timezone, buckets: finalizedModels, agents: finalizedAgents, projects, days: finalizedDays, totals: finalizeCacheRate(totalsBase, [...modelBuckets.values()].some((bucket) => bucket.hasCacheTelemetry)) }
 }
 
 /**
@@ -187,6 +200,7 @@ type TurnAccumulator = {
   cacheWriteTokens: number
   totalTokens: number
   actualCosts: Map<string, number>
+  counters: ReturnType<typeof emptyCounters>
   referenceInputs: CodexSubscriptionValueInput[]
   providerIds: Set<string>
   models: Set<string>
@@ -194,7 +208,7 @@ type TurnAccumulator = {
 }
 
 export function buildTurnUsageResponse(
-  records: readonly ThreadUsageRecord[],
+  records: Iterable<ThreadUsageRecord>,
   query: TurnUsageQuery
 ): TurnUsageResponse {
   const buckets = new Map<string, TurnAccumulator>()
@@ -230,6 +244,7 @@ function emptyTurnAccumulator(turnId: string): TurnAccumulator {
     cacheWriteTokens: 0,
     totalTokens: 0,
     actualCosts: new Map(),
+    counters: emptyCounters(),
     referenceInputs: [],
     providerIds: new Set(),
     models: new Set(),
@@ -249,13 +264,15 @@ function foldTurnRecord(target: TurnAccumulator, record: ThreadUsageRecord): voi
   target.cacheWriteTokens += usage.cacheWriteTokens ?? 0
   target.totalTokens += usage.totalTokens
   const model = resolveUsageModel(record)
+  const providerId = resolveUsageProviderId(record)
+  addUsageCounters(target.counters, usage, model, record.completedAt, providerId)
   if (model) target.models.add(model)
-  if (usage.actualProviderId?.trim()) target.providerIds.add(usage.actualProviderId.trim())
+  if (providerId) target.providerIds.add(providerId)
   if (record.source) target.sources.add(record.source)
   const referenceValue = usage.billingKind === 'subscription' || (
     usage.billingKind == null && isLegacyCodexModel(model)
   )
-  if (!referenceValue) addActualCosts(target.actualCosts, usage)
+  addActualCosts(target.actualCosts, usage)
   if (referenceValue) {
     target.referenceInputs.push({
       model,
@@ -272,7 +289,7 @@ function foldTurnRecord(target: TurnAccumulator, record: ThreadUsageRecord): voi
 }
 
 function finalizeTurnCounters(bucket: TurnAccumulator): TurnUsageCounters {
-  const reference = aggregateCodexReferenceValue(bucket.referenceInputs)
+  const counters = bucket.counters
   return {
     requests: bucket.requests,
     input_tokens: bucket.inputTokens,
@@ -282,8 +299,8 @@ function finalizeTurnCounters(bucket: TurnAccumulator): TurnUsageCounters {
     cache_write_tokens: bucket.cacheWriteTokens,
     total_tokens: bucket.totalTokens,
     actual_cost: singleActualCost(bucket.actualCosts),
-    reference_estimate_usd: reference.amountUsd,
-    estimate_coverage: reference.coverage,
+    reference_estimate_usd: counters.value_estimate_priced_requests > 0 ? counters.value_estimate_usd : null,
+    estimate_coverage: counters.value_estimate_coverage,
     provider_ids: [...bucket.providerIds].sort(),
     models: [...bucket.models].sort()
   }
@@ -325,18 +342,14 @@ function mapReferencePriceBreakdown(
 }
 
 function addActualCosts(target: Map<string, number>, usage: UsageSnapshot): void {
-  const reported = Object.entries(usage.costByCurrency ?? {})
+  const reported = Object.entries(usage.reportedCost ?? usage.costByCurrency ?? {})
   if (reported.length > 0) {
     for (const [currency, amount] of reported) {
       target.set(currency, (target.get(currency) ?? 0) + amount)
     }
     return
   }
-  if (usage.costUsd !== undefined) {
-    target.set('USD', (target.get('USD') ?? 0) + usage.costUsd)
-  } else if (usage.costCny !== undefined) {
-    target.set('CNY', (target.get('CNY') ?? 0) + usage.costCny)
-  }
+  // Old USD/CNY counters mixed estimates with reports and cannot prove a charge.
 }
 
 function singleActualCost(costs: Map<string, number>): TurnUsageActualCost | null {

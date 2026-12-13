@@ -315,6 +315,25 @@ export function useTimelineScroll({
     })
   }, [activeThreadId, busy, invalidateScrollOperations, pageSize, totalTurns])
 
+  // Let replies fill the latest turn's reserved space before the bottom moves.
+  // Only viewport resizes (not streaming deltas) change this measurement.
+  const [reserveLatestTurn, setReserveLatestTurn] = useState(false)
+  useLayoutEffect(() => {
+    const viewport = containerRef.current
+    if (!reserveLatestTurn || !viewport) return
+    const resize = (): void => {
+      viewport.style.setProperty('--timeline-viewport-height', `${viewport.clientHeight}px`)
+      if (stickToBottomRef.current && !pendingPrependRef.current) snapToBottom()
+    }
+    resize()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize)
+    observer?.observe(viewport)
+    return () => {
+      observer?.disconnect()
+      viewport.style.removeProperty('--timeline-viewport-height')
+    }
+  }, [containerRef, reserveLatestTurn, snapToBottom])
+
   // A freshly submitted user turn should become visible even if the user was
   // reading older history before pressing Enter. Runs as a layout effect so the
   // stick-to-bottom intent is set before the snap effect below pins (issue #603).
@@ -322,16 +341,18 @@ export function useTimelineScroll({
   // per-thread expansion survives switching away and back.
   useLayoutEffect(() => {
     if (lastThreadIdRef.current !== activeThreadId) {
+      setReserveLatestTurn(!lastThreadIdRef.current && totalTurns === 1 && !!userTurnKey && busy)
       lastThreadIdRef.current = activeThreadId
       lastUserTurnKeyRef.current = userTurnKey
       return
     }
     if (!userTurnKey || lastUserTurnKeyRef.current === userTurnKey) return
     lastUserTurnKeyRef.current = userTurnKey
+    setReserveLatestTurn(true)
     resumeFollowing()
     forgetExpandedTurns(activeThreadId)
     historyExpansionRequestedRef.current = false
-  }, [activeThreadId, resumeFollowing, userTurnKey])
+  }, [activeThreadId, busy, resumeFollowing, totalTurns, userTurnKey])
 
   // Invalidate every delayed write before the new thread can reuse the same
   // DOM nodes. This layout effect intentionally runs before the snap effect.
@@ -383,11 +404,13 @@ export function useTimelineScroll({
       if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput(event.target)
       touchY = y
     }
+    el.addEventListener('kun:timeline-manual-resize', pauseFollowing)
     el.addEventListener('scroll', onScroll, { passive: true })
     el.addEventListener('wheel', onWheel, { passive: true })
     el.addEventListener('touchstart', onTouchStart, { passive: true })
     el.addEventListener('touchmove', onTouchMove, { passive: true })
     return () => {
+      el.removeEventListener('kun:timeline-manual-resize', pauseFollowing)
       el.removeEventListener('scroll', onScroll)
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('touchstart', onTouchStart)
@@ -411,7 +434,7 @@ export function useTimelineScroll({
       cancelScheduledScroll()
       snapToBottom()
     }
-  }, [cancelScheduledScroll, contentKey, visibleTurnCount, streaming, snapToBottom, scheduleBottomSnap, userTurnKey])
+  }, [cancelScheduledScroll, contentKey, visibleTurnCount, streaming, snapToBottom, scheduleBottomSnap, userTurnKey, reserveLatestTurn])
 
   // Restore any remembered expansion when switching threads; delayed scroll
   // writes were already fenced synchronously by the layout effect above.

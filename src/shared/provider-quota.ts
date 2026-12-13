@@ -40,8 +40,11 @@ export type ProviderLocalCostSummary = {
 export type ProviderQuotaEntry = {
   providerId: string
   providerName: string
+  accountId?: string
   presetId?: string
   status: ProviderQuotaStatus
+  /** True when a failed refresh retained metrics and updatedAt from the last successful probe. */
+  stale?: true
   source?: string
   dashboardUrl?: string
   summary?: string

@@ -177,6 +177,15 @@ describe('AgentSdkRuntime.runTurn', () => {
     await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
   })
 
+  test('gates Workflow on an Ultracode turn and scopes its file input like other SDK reads', () => {
+    const ctx = { workspace: '/ws', sandboxMode: 'workspace-write' as const, reasoningEffort: 'ultracode' }
+    expect(decideSdkBuiltinSandbox('Workflow', { script: 'log(1)' }, ctx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Workflow', { scriptPath: '/outside/workflow.js' }, ctx)).toMatchObject({ allow: false })
+    for (const restricted of [{ reasoningEffort: 'max' }, { planMode: true }, { allowSdkBuiltins: false }]) {
+      expect(decideSdkBuiltinSandbox('Workflow', {}, { ...ctx, ...restricted })).toMatchObject({ allow: false })
+    }
+  })
+
   test('decideSdkBuiltinSandbox limits SDK reads to the workspace in workspace-write mode', () => {
     expect(decideSdkBuiltinSandbox('Bash', { command: 'pwd' }, {
       workspace: '/ws',

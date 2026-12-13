@@ -22,6 +22,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.agents.kun.musicGeneration = {
         enabled: true,
@@ -108,7 +109,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }
@@ -152,6 +153,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.agents.kun.imageGeneration = {
         enabled: true,
@@ -247,7 +249,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }
@@ -286,6 +288,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.agents.kun.textToSpeech = {
         enabled: true,
@@ -373,7 +376,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }
@@ -421,6 +424,7 @@ describe('ClawRuntime', () => {
     try {
       const settings = buildSettings()
       settings.claw.im.enabled = true
+      settings.claw.im.secret = 'test-secret'
       settings.claw.im.responseTimeoutMs = 2_000
       settings.agents.kun.videoGeneration = {
         enabled: true,
@@ -509,7 +513,7 @@ describe('ClawRuntime', () => {
       const req = {
         method: 'POST',
         url: settings.claw.im.path,
-        headers: {},
+        headers: { authorization: 'Bearer test-secret' },
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(body)
         }

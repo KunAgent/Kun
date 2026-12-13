@@ -27,7 +27,7 @@ export type GoalResumeTimer = { cancel: () => void }
 
 export type GoalResumeCoordinatorDeps = {
   /** Launch a fresh continuation turn for the thread's active goal. */
-  launch: (threadId: string) => Promise<void>
+  launch: (threadId: string, goalKey: string) => Promise<void>
   /**
    * Re-read the thread's goal and return a stable key for it when (and only
    * when) it is still `active`; return `null` otherwise. Letting the
@@ -47,7 +47,8 @@ export type GoalResumeCoordinatorDeps = {
   maxDelayMs?: number
 }
 
-export const DEFAULT_MAX_GOAL_RESUME_NO_PROGRESS_ATTEMPTS = 5
+/** Two retries after the initial attempt = three consecutive stalls. */
+export const DEFAULT_MAX_GOAL_RESUME_NO_PROGRESS_ATTEMPTS = 2
 export const DEFAULT_GOAL_RESUME_BASE_DELAY_MS = 2_000
 export const DEFAULT_GOAL_RESUME_MAX_DELAY_MS = 60_000
 
@@ -122,9 +123,7 @@ export class GoalResumeCoordinator {
       this.maxDelayMs,
       this.baseDelayMs * 2 ** Math.max(0, entry.attempts - 1)
     )
-    entry.timer = this.setTimer(() => {
-      void this.fire(threadId, goalKey)
-    }, delayMs)
+    this.schedule(threadId, entry, delayMs)
     return 'scheduled'
   }
 
@@ -141,7 +140,8 @@ export class GoalResumeCoordinator {
       if (await this.deps.isThreadBusy(threadId)) return false
       this.state.get(threadId)?.timer?.cancel()
       this.state.set(threadId, { goalKey, attempts: 0 })
-      await this.deps.launch(threadId)
+      if (this.shuttingDown) return false
+      await this.deps.launch(threadId, goalKey)
       return true
     } catch (error) {
       this.log(`goal resume on startup failed for ${threadId}: ${String(error)}`)
@@ -168,10 +168,7 @@ export class GoalResumeCoordinator {
     const entry = this.state.get(threadId)
     if (!entry) return
     entry.timer?.cancel()
-    const { goalKey } = entry
-    entry.timer = this.setTimer(() => {
-      void this.fire(threadId, goalKey)
-    }, this.baseDelayMs)
+    this.schedule(threadId, entry, this.baseDelayMs)
   }
 
   /** Cancel all pending resumes; called on runtime shutdown. */
@@ -181,14 +178,20 @@ export class GoalResumeCoordinator {
     this.state.clear()
   }
 
-  private async fire(threadId: string, goalKey: string): Promise<void> {
-    if (this.shuttingDown) return
+  private schedule(threadId: string, entry: ThreadResumeState, delayMs: number): void {
+    const timer = this.setTimer(() => { void this.fire(threadId, timer) }, delayMs)
+    entry.timer = timer
+  }
+
+  private async fire(threadId: string, timer: GoalResumeTimer): Promise<void> {
+    // Cancellation cannot retract a callback already awaiting a store read.
+    const current = () => this.state.get(threadId)?.timer === timer
     const entry = this.state.get(threadId)
-    if (!entry || entry.goalKey !== goalKey) return
-    entry.timer = undefined
+    if (!entry || !current()) return
     try {
       const currentKey = await this.deps.getActiveGoalKey(threadId)
-      if (currentKey !== goalKey) {
+      if (!current()) return
+      if (currentKey !== entry.goalKey) {
         // Goal completed, blocked, paused, cleared, or replaced while we waited.
         this.state.delete(threadId)
         return
@@ -197,7 +200,9 @@ export class GoalResumeCoordinator {
         // Another turn is already running; its completion re-drives resume.
         return
       }
-      await this.deps.launch(threadId)
+      if (!current()) return
+      entry.timer = undefined
+      await this.deps.launch(threadId, entry.goalKey)
     } catch (error) {
       this.log(`goal resume launch failed for ${threadId}: ${String(error)}`)
     }

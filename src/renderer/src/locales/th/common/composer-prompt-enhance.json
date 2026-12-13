@@ -1,4 +1,5 @@
 {
+  "composerPredictionAccept": "ใช้คำแนะนำ",
   "composerPromptEnhance": "ปรับปรุงพรอมต์",
   "composerPromptEnhanceHint": "ปรับปรุงพรอมต์ · เขียนร่างใหม่ด้วย {{model}}",
   "composerPromptEnhanceHintDefault": "ปรับปรุงพรอมต์ · เขียนร่างใหม่ด้วยโมเดลเริ่มต้นของ Kun",

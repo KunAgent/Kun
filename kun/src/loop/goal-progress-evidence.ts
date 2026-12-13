@@ -9,7 +9,7 @@ import type { ToolCallLike, ToolHostResult } from '../ports/tool-host.js'
 export function goalProgressEvidence(
   toolName: string, result: ToolHostResult, call?: ToolCallLike
 ): string | null {
-  if (result.item.kind !== 'tool_result' || result.item.isError) return null
+  if (result.item.kind !== 'tool_result' || result.item.status !== 'completed' || result.item.isError) return null
   const output = result.item.output
   if (!output || typeof output !== 'object' || Array.isArray(output)) return null
   const value = output as Record<string, unknown>
@@ -21,6 +21,17 @@ export function goalProgressEvidence(
     if (checks.some((check) => check.exitCode !== 0)) return null
     return fingerprint([toolName, [...value.changed_files].sort(),
       checks.map((check) => [check.command, check.args, check.cwd, check.label, check.exitCode])])
+  }
+  // The host may rewrite arguments or offload large patches. Prefer the
+  // resulting file revision over a model-supplied body or a display diff.
+  const file = result.item.meta?.fileState
+  const changed = (toolName === 'write' && value.changed === true) ||
+    (toolName === 'edit' && ((typeof value.patch === 'string' && value.patch.trim()) ||
+      (value.truncated === true && typeof value.artifactId === 'string')))
+  if (changed && file && typeof file === 'object' &&
+    'path' in file && typeof file.path === 'string' && file.path &&
+    'afterSha256' in file && typeof file.afterSha256 === 'string' && /^[a-f0-9]{64}$/.test(file.afterSha256)) {
+    return fingerprint(['file', file.path, file.afterSha256])
   }
   const path = value.path ?? value.relative_path
   if (typeof path !== 'string' || !path.trim()) return null
@@ -43,7 +54,7 @@ function fingerprint(value: unknown): string {
 /** Remember the whole bounded run rather than just its previous result, so
  * alternating A/B edits cannot repeatedly replenish the no-progress budget. */
 export class GoalProgressEvidence {
-  private readonly turns = new Map<string, { progress: boolean; withoutProgress: number }>()
+  private readonly turns = new Map<string, { progress: boolean; withoutProgress: number; waits: number }>()
   private readonly goals = new Map<string, { key: string; fingerprints: Set<string> }>()
 
   begin(threadId: string, key: string): void {
@@ -53,7 +64,19 @@ export class GoalProgressEvidence {
   }
 
   note(turnId: string, toolName: string, result: ToolHostResult, call?: ToolCallLike): void {
-    const state = this.turns.get(turnId) ?? { progress: false, withoutProgress: 0 }
+    const state = this.turns.get(turnId) ?? { progress: false, withoutProgress: 0, waits: 0 }
+    // A blocking poll can legitimately return before the job finishes. A
+    // bounded grace period must never buy a fresh progress window.
+    if (toolName === 'background_shell' && call?.arguments.action === 'poll' && state.waits < 8 &&
+      result.item.kind === 'tool_result' && !result.item.isError) {
+      const job = result.item.output
+      if (job && typeof job === 'object' && 'status' in job && job.status === 'running' &&
+        'session_id' in job && typeof job.session_id === 'string' && job.session_id === call.arguments.session_id) {
+        state.waits += 1
+        this.turns.set(turnId, state)
+        return
+      }
+    }
     const evidence = goalProgressEvidence(toolName, result, call)
     const threadId = result.item.threadId
     this.begin(threadId, this.goals.get(threadId)?.key ?? '')
@@ -66,6 +89,7 @@ export class GoalProgressEvidence {
       seen.add(evidence)
       state.progress = true
       state.withoutProgress = 0
+      state.waits = 0
     } else {
       state.withoutProgress += 1
     }
