@@ -11,26 +11,47 @@ function Resolve-SmokeExpectedVersion([string]$Value) {
   return $Value.Trim()
 }
 
+function Get-SmokeDirectoryAcl([string]$Path) {
+  $sections = [Security.AccessControl.AccessControlSections]::Access
+  $method = [IO.Directory].GetMethod('GetAccessControl', [Type[]]@([string], [Security.AccessControl.AccessControlSections]))
+  if ($null -ne $method) {
+    return [IO.Directory]::GetAccessControl($Path, $sections)
+  }
+  return [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($Path), $sections)
+}
+
+function Set-SmokeDirectoryAcl([string]$Path, [Security.AccessControl.DirectorySecurity]$Acl) {
+  $method = [IO.Directory].GetMethod(
+    'SetAccessControl',
+    [Type[]]@([string], [Security.AccessControl.DirectorySecurity])
+  )
+  if ($null -ne $method) {
+    [IO.Directory]::SetAccessControl($Path, $Acl)
+    return
+  }
+  [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Path), $Acl)
+}
+
 function Invoke-SmokeManualOverwriteWithRestrictedParent {
   $source = $script:installLocation
   Assert-True ($source.StartsWith($script:root + '\', [StringComparison]::OrdinalIgnoreCase)) `
     'The manual overwrite smoke must own its temporary installation.'
   Find-KunRegistration
   $parent = Split-Path -Parent $source
-  $originalAcl = Get-Acl -LiteralPath $parent
-  $restrictedAcl = Get-Acl -LiteralPath $parent
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
   # This-directory-only deny: the child remains writable without granting elevation.
-  $restrictedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+  $denyRule = [Security.AccessControl.FileSystemAccessRule]::new(
     $sid, [Security.AccessControl.FileSystemRights]::CreateDirectories,
     [Security.AccessControl.AccessControlType]::Deny
-  ))
+  )
+  $restrictedAcl = Get-SmokeDirectoryAcl $parent
+  $restrictedAcl.AddAccessRule($denyRule)
   $probe = Join-Path $parent ('denied-probe-' + [Guid]::NewGuid().ToString('N'))
   $sentinel = Join-Path $source 'smoke-manual-user-file.txt'
   $contents = 'manual overwrite user bytes ' + [Guid]::NewGuid().ToString('N')
   $beforeLog = (Get-Content -LiteralPath $script:diagnosticPath -Raw).Length
   try {
-    Set-Acl -LiteralPath $parent -AclObject $restrictedAcl
+    Set-SmokeDirectoryAcl $parent $restrictedAcl
     $denied = $false
     try {
       [IO.Directory]::CreateDirectory($probe) | Out-Null
@@ -51,7 +72,9 @@ function Invoke-SmokeManualOverwriteWithRestrictedParent {
     Assert-True ($log -match $stagePattern) 'Manual overwrite did not stage inside its existing target.'
     Assert-True (@(Get-ChildItem -LiteralPath $source -Force -Filter '.kun-*').Count -eq 0) 'Manual overwrite left staging or preservation data.'
   } finally {
-    Set-Acl -LiteralPath $parent -AclObject $originalAcl
+    $restoredAcl = Get-SmokeDirectoryAcl $parent
+    $restoredAcl.RemoveAccessRuleSpecific($denyRule)
+    Set-SmokeDirectoryAcl $parent $restoredAcl
   }
 }
 

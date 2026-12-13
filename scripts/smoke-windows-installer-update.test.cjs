@@ -35,6 +35,10 @@ test('covers the compiled manual overwrite with an ACL-denied parent and restore
     support.indexOf('function Invoke-SmokeAutomaticUpdate')
   )
   assert.ok(driver.indexOf('  Invoke-SmokeManualOverwriteWithRestrictedParent') > driver.indexOf('$existingKun.Count -eq 0'))
+  assert.match(driver, /\$PSVersionTable\['PSEdition'\] -eq 'Desktop'[\s\S]*\$desktopModules = Join-Path \$PSHOME 'Modules'[\s\S]*\$env:PSModulePath = \$orderedModules -join ';'/)
+  assert.doesNotMatch(support, /\b(?:Get|Set)-Acl\b/)
+  assert.match(support, /\[IO\.Directory\]::GetAccessControl\(\$Path, \$sections\)/)
+  assert.match(support, /\[IO\.Directory\]::SetAccessControl\(\$Path, \$Acl\)/)
   assert.match(manual, /WindowsIdentity\]::GetCurrent\(\)\.User/)
   assert.match(manual, /FileSystemRights\]::CreateDirectories,\s*\[Security.AccessControl.AccessControlType\]::Deny/)
   assert.match(manual, /Assert-True \$denied/)
@@ -42,7 +46,7 @@ test('covers the compiled manual overwrite with an ACL-denied parent and restore
   assert.match(manual, /ReadAllText\(\$sentinel\) -ceq \$contents/)
   assert.match(manual, /SUCCESS action=Prepare.*SUCCESS action=FallbackCleanup.*SUCCESS action=Restore/)
   assert.match(manual, /CLEANUP_STAGING path=.*insideSource=True/)
-  assert.match(manual, /finally \{\s*Set-Acl -LiteralPath \$parent -AclObject \$originalAcl/)
+  assert.match(manual, /finally \{\s*\$restoredAcl = Get-SmokeDirectoryAcl \$parent\s*\$restoredAcl\.RemoveAccessRuleSpecific\(\$denyRule\)\s*Set-SmokeDirectoryAcl \$parent \$restoredAcl/)
 })
 
 test('keeps the manual cleanup log and gates recursive uninstall before PATH changes', () => {

@@ -338,6 +338,7 @@
     "node-gyp": {
       "undici": "8.10.2"
     },
+    "protobufjs": "7.6.6",
     "proxy-addr": "2.0.8",
     "qs": "6.16.1",
     "terser": "5.51.4",

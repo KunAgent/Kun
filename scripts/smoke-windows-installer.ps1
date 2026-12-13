@@ -6,6 +6,29 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+
+# GitHub Actions Windows runners run workflow steps in pwsh (PowerShell 7),
+# which prepends its .NET Core Modules directory to PSModulePath. When npm
+# spawns Windows PowerShell 5.1 (`powershell.exe`), auto-loading system modules
+# (e.g. CimCmdlets or Microsoft.PowerShell.Security) fails if PowerShell 7's
+# incompatible assemblies appear ahead of $PSHOME\Modules.
+if ($PSVersionTable.ContainsKey('PSEdition') -and $PSVersionTable['PSEdition'] -eq 'Desktop' -and -not [string]::IsNullOrWhiteSpace($env:PSModulePath)) {
+  $desktopModules = Join-Path $PSHOME 'Modules'
+  $filteredModules = @(
+    $env:PSModulePath -split ';' |
+      Where-Object {
+        -not [string]::IsNullOrWhiteSpace($_) -and
+          $_ -notmatch '(?i)(?:^|\\)PowerShell\\(?:7|[89]|[1-9]\d+)(?:\\|$)'
+      }
+  )
+  $orderedModules = @($desktopModules) + @(
+    $filteredModules | Where-Object {
+      -not [string]::Equals($_.TrimEnd('\'), $desktopModules.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+    }
+  )
+  $env:PSModulePath = $orderedModules -join ';'
+}
+
 . (Join-Path $PSScriptRoot 'windows-installer-registration.ps1')
 . (Join-Path $PSScriptRoot 'smoke-windows-installer-update.ps1')
 
