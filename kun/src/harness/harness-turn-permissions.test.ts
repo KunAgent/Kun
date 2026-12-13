@@ -41,6 +41,14 @@ describe('native permission mapping', () => {
     expect(harnessTurnPermissionMode(def, { ...approveForMe, requested: 'bypass' })).not.toBe('bypass')
     expect(harnessTurnPermissionMode(def, { ...full, ...kunToolPermissionModeSettings('ask-for-approval') })).toBe('normal')
   })
+  it('applies the base provider permissionMode hook for derived Agents', () => {
+    const derived = { ...catalog.get('devin')!, id: 'devin-custom', derivedFrom: 'devin' }
+    const approveForMe = { ...full, ...kunToolPermissionModeSettings('approve-for-me') }
+    const ask = { ...full, ...kunToolPermissionModeSettings('ask-for-approval') }
+    expect(harnessTurnPermissionMode(derived, approveForMe)).toBe('smart')
+    expect(harnessTurnPermissionMode(derived, ask)).toBe('normal')
+    expect(harnessTurnPermissionMode(derived, full)).toBe('bypass')
+  })
   it('never falls back to a wider first entry from a custom Agent', () => {
     const definition = catalog.get('devin')!
     const wideFirst = { ...definition, permissionModes: [...definition.permissionModes].reverse() }

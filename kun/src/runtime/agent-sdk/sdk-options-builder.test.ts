@@ -204,6 +204,7 @@ describe('assembleSdkOptions', () => {
     expect(opts.allowedTools).toEqual(base.bridgedToolModelNames)
     expect(opts.includePartialMessages).toBe(true)
     expect(opts.permissionMode).toBe('default')
+    expect(opts.allowDangerouslySkipPermissions).toBeUndefined()
     expect((opts.systemPrompt as { append: string }).append).toBe('You are kun.')
     expect(opts.env?.ANTHROPIC_API_KEY).toBeUndefined()
     expect(opts.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-z')
@@ -224,6 +225,7 @@ describe('assembleSdkOptions', () => {
       sandboxMode: 'danger-full-access'
     })
     expect(full.permissionMode).toBe('bypassPermissions')
+    expect(full.allowDangerouslySkipPermissions).toBe(true)
     expect(full.tools).toEqual(DEFAULT_SDK_BUILTIN_TOOLS)
     expect(full.allowedTools).toEqual([
       ...DEFAULT_SDK_BUILTIN_TOOLS,
@@ -236,7 +238,18 @@ describe('assembleSdkOptions', () => {
       sandboxMode: undefined
     })
     expect(incomplete.permissionMode).toBe('default')
+    expect(incomplete.allowDangerouslySkipPermissions).toBeUndefined()
     expect(incomplete.allowedTools).toEqual(base.bridgedToolModelNames)
+
+    const plan = assembleSdkOptions({
+      ...base,
+      approvalPolicy: 'auto',
+      sandboxMode: 'danger-full-access',
+      planMode: true
+    })
+    expect(plan.permissionMode).toBe('plan')
+    expect(plan.allowDangerouslySkipPermissions).toBeUndefined()
+    expect(plan.allowedTools).toEqual(base.bridgedToolModelNames)
   })
 
   test('optional fields only present when provided', () => {

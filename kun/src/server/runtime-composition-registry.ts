@@ -33,6 +33,7 @@ import { buildXGrokToolProvider } from '../adapters/tool/x-grok-tool-provider.js
 import { buildPaperSearchToolProvider, resolvePaperSearchCredentials } from '../adapters/tool/paper-search-tool-provider.js'
 import { buildColabToolProviders } from '../adapters/tool/colab-tool-provider.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
+import { harnessDefaultsFor } from '../harness/harness-defaults.js'
 import { acpHarnessBinaryOverride } from '../harness/harness-runtime.js'
 import { claudeCodeSdkExecutable } from '../harness/claude-code-executable.js'
 import { buildCodexAppServerDeps, type CodexRuntimeSharedDeps } from './runtime-composition-codex.js'
@@ -226,6 +227,8 @@ export function createRuntimeRegistry(
       approvalReview: approvalReviewService,
       kunToolsMcp,
       credentialEnv: services.acpCredentialEnv,
+      resolveSecretEnv: services.harnesses.resolveSecretEnv,
+      harnessDefaults: (id: string) => harnessDefaultsFor(core.activeOptions.harnesses, id),
       ...(services.attachmentStore
         ? { attachmentStore: services.attachmentStore }
         : {}),

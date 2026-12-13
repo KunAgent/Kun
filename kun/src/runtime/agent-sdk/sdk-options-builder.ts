@@ -251,9 +251,12 @@ export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOp
   }
   const builtins = params.allowSdkBuiltins === false ? [] :
     ultracode ? [...DEFAULT_SDK_BUILTIN_TOOLS, 'Workflow'] : DEFAULT_SDK_BUILTIN_TOOLS
-  const fullAccess =
-    params.approvalPolicy === 'auto' &&
-    params.sandboxMode === 'danger-full-access'
+  const permissionMode = mapApprovalPolicyToPermissionMode(
+    params.approvalPolicy,
+    params.planMode,
+    params.sandboxMode
+  )
+  const fullAccess = permissionMode === 'bypassPermissions'
   // Kun-bridged MCP tools remain safe to auto-allow at the SDK layer because
   // their handler crosses LocalToolHost and performs the real Kun gate. Native
   // tools must stay out of this list in restricted modes: the Agent SDK defines
@@ -275,11 +278,8 @@ export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOp
     strictMcpConfig: true,
     allowedTools,
     disallowedTools: [...DEFAULT_SDK_DISALLOWED_TOOLS],
-    permissionMode: mapApprovalPolicyToPermissionMode(
-      params.approvalPolicy,
-      params.planMode,
-      params.sandboxMode
-    ),
+    permissionMode,
+    ...(fullAccess ? { allowDangerouslySkipPermissions: true } : {}),
     includePartialMessages: true,
     env: buildScopedEnv(params.baseEnv, params.gateway ? undefined : params.oauthToken, params.gateway),
     // Only load kun-provided config; don't auto-absorb the host's ~/.claude.

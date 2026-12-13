@@ -252,6 +252,8 @@ export interface SdkQueryOptions {
   strictMcpConfig?: boolean
   mcpServers?: Record<string, SdkMcpServerConfig>
   permissionMode?: SdkPermissionMode
+  /** Required by the Agent SDK whenever `permissionMode` is `bypassPermissions`. */
+  allowDangerouslySkipPermissions?: boolean
   canUseTool?: SdkCanUseTool
   hooks?: Partial<Record<string, SdkHookMatcher[]>>
   agents?: Record<string, SdkAgentDefinition>
