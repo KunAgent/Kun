@@ -1,6 +1,33 @@
 # Dot-sourced only by the clean-CI installer smoke. These tests exercise the
 # compiled installer, not a real cross-version upgrade or normal desktop launch.
 # Runtime health data is temporary; Electron may write disposable CI-profile caches.
+#
+# GitHub Actions Windows runners execute workflow steps in pwsh (PowerShell 7),
+# which prepends its .NET Core Modules directory to PSModulePath. When npm
+# spawns Windows PowerShell 5.1 (`powershell.exe`), auto-loading system modules
+# (e.g. CimCmdlets or Microsoft.PowerShell.Security) fails if PowerShell 7's
+# incompatible assemblies appear ahead of $PSHOME\Modules.
+function Initialize-SmokeDesktopModulePath {
+  if (-not $PSVersionTable.ContainsKey('PSEdition') -or $PSVersionTable['PSEdition'] -ne 'Desktop') {
+    return
+  }
+  if ([string]::IsNullOrWhiteSpace($env:PSModulePath)) {
+    return
+  }
+  $desktopModules = [IO.Path]::Combine($PSHOME, 'Modules')
+  $orderedModules = [Collections.Generic.List[string]]::new()
+  $orderedModules.Add($desktopModules)
+  foreach ($entry in ($env:PSModulePath -split ';')) {
+    if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+    if ($entry -match '(?i)(?:^|\\)PowerShell\\(?:7|[89]|[1-9]\d+)(?:\\|$)') { continue }
+    if ([string]::Equals($entry.TrimEnd('\'), $desktopModules.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $orderedModules.Add($entry)
+  }
+  $env:PSModulePath = $orderedModules.ToArray() -join ';'
+}
+
+Initialize-SmokeDesktopModulePath
+
 function Resolve-SmokeExpectedVersion([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:DEEPSEEK_GUI_APP_VERSION }
