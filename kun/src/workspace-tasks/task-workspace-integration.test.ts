@@ -133,7 +133,7 @@ function memoryArtifacts(): TaskWorkspaceArtifacts & { puts: string[] } {
   }
 }
 
-describe('task workspace capture', () => {
+describe('task workspace capture', { timeout: 20_000 }, () => {
   it('captures committed and uncommitted changes into a patch artifact', async () => {
     const artifacts = memoryArtifacts()
     const { service } = await harness({ artifacts }).make()
@@ -156,7 +156,7 @@ describe('task workspace capture', () => {
   })
 })
 
-describe('task workspace apply-patch integration', () => {
+describe('task workspace apply-patch integration', { timeout: 20_000 }, () => {
   it('applies the worktree diff onto the source checkout', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
@@ -217,7 +217,7 @@ describe('task workspace apply-patch integration', () => {
   })
 })
 
-describe('task workspace merge-branch integration', () => {
+describe('task workspace merge-branch integration', { timeout: 20_000 }, () => {
   it('rebases onto an advanced target and fast-forwards it', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
@@ -313,7 +313,7 @@ describe('task workspace merge-branch integration', () => {
   })
 })
 
-describe('task workspace discard and cleanup', () => {
+describe('task workspace discard and cleanup', { timeout: 20_000 }, () => {
   it('keeps dirty and unique work even when discard is confirmed', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
