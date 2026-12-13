@@ -670,7 +670,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         sandboxMode: ctx.sandboxMode,
         approvalReviewer: ctx.approvalReviewer
       }),
-      approvalPolicy: ctx.approvalPolicy ?? 'ask', sandboxMode: ctx.sandboxMode
+      approvalPolicy: ctx.approvalPolicy ?? 'on-request', sandboxMode: ctx.sandboxMode
     }
   }
 

@@ -1,7 +1,12 @@
 import { PassThrough } from 'node:stream'
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { HarnessesConfigSchema } from '../config/kun-config-harnesses.js'
 import { HarnessCatalog } from './harness-catalog.js'
+import { HarnessReadinessService } from './harness-readiness.js'
 import { acpLaunchArgs, acpLaunchIdentity } from './acp-launch-args.js'
 import { probeAcpHandshake } from './acp-handshake-probe.js'
 import { startHarnessProcess, type HarnessProcess } from '../session/harness-process.js'
@@ -108,5 +113,46 @@ describe('Qoder 1.1.79 permission startup', () => {
     expect(error.message).toContain('unknown permission_mode: yolo')
     expect(error.message).not.toContain('private-secret')
     expect(error.message.length).toBeLessThan(600)
+  })
+  it('honors legacy defaultPermissionMode in ACP readiness handshake and fingerprint', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kun-qoder-legacy-perm-'))
+    try {
+      const command = join(dir, 'qodercli')
+      await writeFile(command, '#!/bin/sh\nexit 0\n')
+      const options = {
+        approvalPolicy: 'auto' as const,
+        sandboxMode: 'danger-full-access' as const,
+        harnesses: HarnessesConfigSchema.parse({
+          binaryPaths: { qoder: command },
+          defaultPermissionMode: { qoder: 'default' }
+        })
+      }
+      const service = new HarnessReadinessService({
+        options: () => options,
+        catalog,
+        detector: {
+          status: async () => ({
+            harnessId: 'qoder', installed: 'yes' as const, login: 'unknown' as const,
+            ready: 'yes' as const, resolvedCommand: command, checkedAt: '2026-10-03T00:00:00.000Z'
+          })
+        }
+      })
+      const route = { harnessId: 'qoder', credentialMode: 'native-login' as const, model: 'default' }
+      const sigDefault = service.configurationSignature(route)
+      const child = fixture('default')
+      vi.mocked(startHarnessProcess).mockResolvedValueOnce(child.process)
+      const res = await service.test(qoder, { level: 'handshake', ...route })
+      expect(res.ok).toBe(true)
+      expect(startHarnessProcess).toHaveBeenLastCalledWith(
+        expect.objectContaining({ args: ['--acp', '--permission-mode', 'default'] })
+      )
+      options.harnesses = HarnessesConfigSchema.parse({
+        binaryPaths: { qoder: command },
+        defaultPermissionMode: { qoder: 'bypass_permissions' }
+      })
+      expect(service.configurationSignature(route)).not.toBe(sigDefault)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -1,6 +1,6 @@
 import { customAcpPermission } from './acp-launch-args.js'
 import { HarnessPermissionModePreferenceSchema } from '../contracts/harness-permission-preference.js'
-import { providerModule } from './providers/registry.js'
+import { providerModuleFor } from './providers/registry.js'
 import { KUN_TOOL_PERMISSION_MODES, kunToolPermissionModeFromSettings, type ApprovalPolicy,
   type ApprovalReviewer, type KunToolPermissionMode, type SandboxMode } from '../contracts/policy.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
@@ -30,7 +30,7 @@ export function harnessTurnPermissionMode(definition: HarnessDefinition, input: 
   // forbid writes while default still allows them after an external approval.
   if (readOnly) return allowed[0]!.id
   // An engine may map the writable scope onto its own native modes first.
-  const native = providerModule(definition.id)?.permissionMode?.({ requested, ceiling })
+  const native = providerModuleFor(definition)?.permissionMode?.({ requested, ceiling })
   if (native) return native
   if (requested) {
     const resolved = resolvePermissionMode(definition, requested, input.unattended, input.allowUnattendedFullAccess)

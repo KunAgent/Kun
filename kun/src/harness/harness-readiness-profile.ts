@@ -12,6 +12,7 @@ import { nativeAgentCredentialFiles, nativeAgentCredentialsConfigured } from './
 import { providerBinaryEnvKeys, providerModule } from './providers/registry.js'
 import { homeOf, readBoundedFile } from './providers/support.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
+import { harnessDefaultsFor } from './harness-defaults.js'
 
 export type ReadinessOptions = Partial<Pick<KunServeRuntimeOptions,
   'providers' | 'harnessAccounts' | 'legacyHarnessAccountId' | 'routePools' | 'harnesses' | 'apiKey' | 'baseUrl' | 'model' | 'credentialSourceId' | 'approvalPolicy' | 'sandboxMode' | 'approvalReviewer'>>
@@ -100,7 +101,7 @@ export function readinessFingerprint(input: {
     definition, route, network: nativeAgentNetworkIdentity(definition),
     binaryPath: harnessCommandOverride(options.harnesses, definition.id), binary,
     runtimeBinaryEnv: [...providerBinaryEnvKeys().map((key) => process.env[key]), process.env.KUN_RUNTIME_PROVIDER_KIND],
-    defaults: options.harnesses?.defaults?.[definition.id],
+    defaults: harnessDefaultsFor(options.harnesses, definition.id),
     permissionPolicy: [options.approvalPolicy, options.sandboxMode, options.approvalReviewer],
     engine: providerModule(definition.id)?.credentials?.fingerprint?.({ ...process.env, ...definition.launch?.env, ...input.secretEnv }),
     provider: effectiveReadinessProvider(options, definition, route), secretEnv: input.secretEnv,

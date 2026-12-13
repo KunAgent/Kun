@@ -22,6 +22,7 @@ import { effectiveReadinessProvider, harnessProfile, harnessProfileKey, nativeHa
 import { readinessProbeEnvironment } from './harness-readiness-env.js'
 import { cursorAccountListedModel } from './cursor-subscription-catalog.js'
 import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake, runAgyModelsProbe } from './antigravity-readiness-probe.js'
+import { harnessDefaultsFor } from './harness-defaults.js'
 import { harnessTurnPermissionMode } from './harness-turn-permissions.js'
 import { HarnessReadinessProofFile, type PersistedReadinessProof } from './harness-readiness-store.js'
 
@@ -641,7 +642,7 @@ export class HarnessReadinessService {
       // those checks to the actual turn instead of creating a history entry.
       case 'acp': return probeAcpHandshake(definition, command, { ...options,
         launchPermissionMode: harnessTurnPermissionMode(definition, { ...this.deps.options(),
-          requested: this.deps.options().harnesses?.defaults?.[definition.id]?.permissionMode,
+          requested: harnessDefaultsFor(this.deps.options().harnesses, definition.id)?.permissionMode,
           unattended: false, allowUnattendedFullAccess: false }) })
       case 'codex-app-server': return probeCodexHandshake(definition, command, { ...options,
         includeModels: snapshot.route.credentialMode === 'native-login' && snapshot.route.model !== 'default' })
