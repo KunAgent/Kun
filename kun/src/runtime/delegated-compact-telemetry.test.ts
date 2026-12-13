@@ -29,7 +29,7 @@ const baseTurnInput = (userText: string) => ({
   fileReferences: [],
   workspacePath: '/tmp/w',
   model: 'test-model',
-  kunPermissionMode: 'default',
+  kunPermissionMode: 'ask-for-approval' as const,
   approvalPolicy: 'auto'
 })
 

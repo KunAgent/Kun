@@ -2,7 +2,7 @@ import { customAcpPermission } from './acp-launch-args.js'
 import { HarnessPermissionModePreferenceSchema } from '../contracts/harness-permission-preference.js'
 import { providerModule } from './providers/registry.js'
 import { KUN_TOOL_PERMISSION_MODES, kunToolPermissionModeFromSettings, type ApprovalPolicy,
-  type ApprovalReviewer, type SandboxMode } from '../contracts/policy.js'
+  type ApprovalReviewer, type KunToolPermissionMode, type SandboxMode } from '../contracts/policy.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
 import { resolvePermissionMode } from './harness-admission.js'
 import { HarnessTransportError } from '../session/harness-session.js'
@@ -39,6 +39,42 @@ export function harnessTurnPermissionMode(definition: HarnessDefinition, input: 
   // No native override: honor the permission the user selected in the composer,
   // instead of always forcing the first (often read-only) harness mode.
   return allowed.at(-1)!.id
+}
+
+/**
+ * Map a resolved native harness permission mode id back to Kun's canonical
+ * permission ladder (`KUN_TOOL_PERMISSION_MODES`), clamped by the turn's
+ * captured host policy ceiling (and fail-closed on read-only or unmapped ids).
+ */
+export function harnessTurnKunPermissionMode(
+  definition: Pick<HarnessDefinition, 'permissionModes'>,
+  input: {
+    permissionModeId?: string
+    approvalPolicy?: ApprovalPolicy
+    sandboxMode?: SandboxMode
+    approvalReviewer?: ApprovalReviewer
+  }
+): KunToolPermissionMode {
+  if (input.sandboxMode === 'read-only') return 'ask-for-approval'
+  const host = kunToolPermissionModeFromSettings({
+    approvalPolicy: input.approvalPolicy ?? 'on-request',
+    sandboxMode: input.sandboxMode ?? 'workspace-write',
+    approvalReviewer: input.approvalReviewer
+  })
+  const modes = definition.permissionModes
+  const mapped = input.permissionModeId
+    ? modes?.find((mode) => mode.id === input.permissionModeId)?.kunPermissionMode
+    : undefined
+  const candidate =
+    mapped ??
+    (!modes?.length &&
+    input.permissionModeId &&
+    (KUN_TOOL_PERMISSION_MODES as readonly string[]).includes(input.permissionModeId)
+      ? (input.permissionModeId as KunToolPermissionMode)
+      : 'ask-for-approval')
+  const candidateRank = KUN_TOOL_PERMISSION_MODES.indexOf(candidate)
+  const hostRank = KUN_TOOL_PERMISSION_MODES.indexOf(host)
+  return candidateRank <= hostRank ? candidate : host
 }
 
 /**

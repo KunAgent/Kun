@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { HarnessCatalog } from './harness-catalog.js'
-import { harnessTurnNativeAgent, harnessTurnPermissionMode } from './harness-turn-permissions.js'
+import {
+  harnessTurnKunPermissionMode,
+  harnessTurnNativeAgent,
+  harnessTurnPermissionMode
+} from './harness-turn-permissions.js'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
 
 const catalog = new HarnessCatalog()
@@ -54,6 +58,32 @@ describe('native permission mapping', () => {
     expect(harnessTurnPermissionMode(definition, { ...full, sandboxMode: 'read-only', requested: 'default' })).toBe('plan')
     expect(harnessTurnPermissionMode(definition, { ...full, unattended: true, requested: 'default' })).toBe('plan')
     expect(harnessTurnPermissionMode(definition, { ...full, approvalPolicy: 'on-request', sandboxMode: 'workspace-write' })).toBe('default')
+  })
+  it('maps Pi native permission ids back to Kun modes without widening beyond the host ceiling', () => {
+    const pi = catalog.get('pi')!
+    const approveForMe = { ...full, ...kunToolPermissionModeSettings('approve-for-me') }
+    const ask = { ...full, ...kunToolPermissionModeSettings('ask-for-approval') }
+
+    expect(harnessTurnPermissionMode(pi, full)).toBe('bypass')
+    expect(harnessTurnPermissionMode(pi, approveForMe)).toBe('auto')
+    expect(harnessTurnPermissionMode(pi, ask)).toBe('ask')
+
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'bypass', ...full })).toBe('full-access')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'auto', ...approveForMe })).toBe('approve-for-me')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'ask', ...ask })).toBe('ask-for-approval')
+
+    // Narrower harness override stays narrower under a wider host policy.
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'auto', ...full })).toBe('approve-for-me')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'ask', ...full })).toBe('ask-for-approval')
+
+    // Native ids never widen above the captured host policy or read-only sandbox.
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'bypass', ...approveForMe })).toBe('approve-for-me')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'bypass', ...ask })).toBe('ask-for-approval')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'bypass', ...full, sandboxMode: 'read-only' })).toBe('ask-for-approval')
+
+    // Missing or unrecognized native ids fail closed.
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: undefined, ...full })).toBe('ask-for-approval')
+    expect(harnessTurnKunPermissionMode(pi, { permissionModeId: 'unknown', ...full })).toBe('ask-for-approval')
   })
 })
 

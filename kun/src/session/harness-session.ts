@@ -12,6 +12,7 @@ import type { RuntimeEventDraft } from '../services/runtime-event-recorder.js'
 import type { TurnItem, UserFileReference } from '../contracts/items.js'
 import type { TurnRunOutcome } from '../loop/turn-execution-types.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
+import type { KunToolPermissionMode } from '../contracts/policy.js'
 import type { DelegatedSessionPreparation } from '../runtime/delegated-session-binding.js'
 import type { McpServer } from '../runtime/acp/acp-schema.js'
 import type { SpawnOwnedProcessOptions } from '../process/owned-process.js'
@@ -134,7 +135,7 @@ export type HarnessTurnInput = {
   historyTranscript?: string
   clientSurfaceInstruction?: string
   /** Kun permission ceiling for approvalPolicy/sandbox mapping. */
-  kunPermissionMode: string
+  kunPermissionMode: KunToolPermissionMode
   approvalPolicy: string
   sandboxMode?: string
 }

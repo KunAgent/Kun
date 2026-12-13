@@ -1,4 +1,5 @@
 import { harnessExecutableIdentity } from '../harness/harness-executable-identity.js'
+import { harnessTurnKunPermissionMode } from '../harness/harness-turn-permissions.js'
 import { sessionInstructions } from './session-instructions.js'
 import { isPureCompactSlashCommand } from './native-slash-command.js'
 import { ObservedModelWindows, shouldRebaseForShrinkingWindow } from '../runtime/shrinking-window-rebase.js'
@@ -663,7 +664,12 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       } : {}),
       ...(handoffBrief ? { handoffBrief } : {}),
       historyTranscript,
-      kunPermissionMode: ctx.permissionModeId ?? 'default',
+      kunPermissionMode: harnessTurnKunPermissionMode(ctx.definition, {
+        permissionModeId: ctx.permissionModeId,
+        approvalPolicy: ctx.approvalPolicy,
+        sandboxMode: ctx.sandboxMode,
+        approvalReviewer: ctx.approvalReviewer
+      }),
       approvalPolicy: ctx.approvalPolicy ?? 'ask', sandboxMode: ctx.sandboxMode
     }
   }

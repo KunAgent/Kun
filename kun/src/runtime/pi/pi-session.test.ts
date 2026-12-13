@@ -505,6 +505,24 @@ describe('PiSession', () => {
     await run
   })
 
+  it('writes auto and ask modes for approve-for-me and ask-for-approval turns', async () => {
+    const first = setup()
+    const firstRun = startRun(first.session, makeSink().sink, first.writes, first.emit, {
+      kunPermissionMode: 'approve-for-me'
+    })
+    expect(first.permissionWrites).toEqual(['auto'])
+    first.emit({ type: 'agent_settled' })
+    await firstRun
+
+    const second = setup()
+    const secondRun = startRun(second.session, makeSink().sink, second.writes, second.emit, {
+      kunPermissionMode: 'ask-for-approval'
+    })
+    expect(second.permissionWrites).toEqual(['ask'])
+    second.emit({ type: 'agent_settled' })
+    await secondRun
+  })
+
   it('writes read-only mode when the sandbox is read-only', async () => {
     const { writes, emit, session, permissionWrites } = setup()
     const { sink } = makeSink()
