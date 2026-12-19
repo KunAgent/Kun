@@ -13,6 +13,7 @@ beforeEach(() => {
   useCanvasUndoStore.getState().clear()
   useCanvasSelectionStore.getState().clearSelection()
   const viewport = useCanvasViewportStore.getState()
+  viewport.resetView()
   if (!viewport.snapEnabled) viewport.toggleSnap()
   if (viewport.gridVisible) viewport.toggleGrid()
 })

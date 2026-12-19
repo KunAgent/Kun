@@ -397,15 +397,23 @@ test('classifyGuiTestFiles creates disjoint tiers and reuses mtime cache', () =>
     write('src/b.test.ts', "import { vi } from 'vitest'\nvi.mock('./x', () => ({}))\n")
     write('src/c.test.ts', "// @vitest-environment jsdom\nimport { it, vi } from 'vitest'\nvi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)\n")
     write('src/d.test.ts', "// @vitest-environment jsdom\nimport { vi } from 'vitest'\nvi.stubGlobal('foo', 1)\n")
+    write('src/disk.test.ts', "import '../tests/support/disk-space-test-support'\n")
+    write('src/manager.test.ts', 'configureKunManagerDataPlaneForCurrentProcess(manager)\n')
+    write('src/runtime.test.ts', 'await createKunServeRuntime(options)\n')
+    write('src/shutdown.test.ts', 'await shutdownOwnedProcesses()\n')
+    write('src/renderer/src/components/chat/stream-decode.test.ts',
+      "// @vitest-environment jsdom\nimport './stream-decode.test.jsx'\n")
     write('src/skip.test.ts', 'export {}\n')
 
     const cachePath = join(root, 'tiers.json')
     const first = classifyGuiTestFiles(root, cachePath, ['src/skip.test.ts'])
     assert.deepEqual(first, {
       nodeShared: ['src/a.test.ts'],
-      nodeIsolated: ['src/b.test.ts'],
+      nodeIsolated: [
+        'src/b.test.ts', 'src/disk.test.ts', 'src/manager.test.ts', 'src/runtime.test.ts', 'src/shutdown.test.ts'
+      ],
       jsdomShared: ['src/c.test.ts'],
-      jsdomIsolated: ['src/d.test.ts']
+      jsdomIsolated: ['src/d.test.ts', 'src/renderer/src/components/chat/stream-decode.test.ts']
     })
     const second = classifyGuiTestFiles(root, cachePath, ['src/skip.test.ts'])
     assert.deepEqual(second, first)

@@ -11,6 +11,7 @@ import {
   randomUUID
 } from 'node:crypto'
 import {
+  lstat,
   realpath,
   stat
 } from 'node:fs/promises'
@@ -605,8 +606,13 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     let watchReady = false
     let watchFatalMessage = ''
     try {
+      // Capture identity before subscribing, without blocking Electron's main thread.
+      const startupStat = process.platform === 'darwin'
+        ? await lstat(watchedPath).catch(() => undefined)
+        : undefined
       const watcher = startWorkspaceFileWatcher({
         targetPath: watchedPath,
+        startupStat,
         onChange: () => scheduleWorkspaceFileChange(watchId),
         onFallback: ({ reason, error }) => {
           const code = (error as NodeJS.ErrnoException | undefined)?.code

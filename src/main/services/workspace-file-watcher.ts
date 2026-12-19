@@ -4,6 +4,7 @@ import {
   unwatchFile as nodeUnwatchFile,
   type Stats
 } from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 
 export const WORKSPACE_FILE_POLL_INTERVAL_MS = 1_000
@@ -52,6 +53,7 @@ export type WorkspaceFileWatcherHandle = {
 
 type StartWorkspaceFileWatcherOptions = {
   targetPath: string
+  startupStat?: Stats
   onChange: () => void
   onFallback: (fallback: WorkspaceFileWatcherFallback) => void
   onFatalError: (error: Error) => void
@@ -106,6 +108,12 @@ export function startWorkspaceFileWatcher(
   let nativeWatcher: NativeWatcher | null = null
   let nativeErrorListener: ((error: Error) => void) | null = null
   let pollingListener: PollingWatchListener | null = null
+  let startupCheck: NodeJS.Timeout | undefined
+
+  const cancelStartupCheck = (): void => {
+    if (startupCheck) clearTimeout(startupCheck)
+    startupCheck = undefined
+  }
 
   const reportFallback = (fallback: WorkspaceFileWatcherFallback): void => {
     try {
@@ -116,6 +124,7 @@ export function startWorkspaceFileWatcher(
   }
 
   const closeNative = (swallowFutureErrors: boolean): void => {
+    cancelStartupCheck()
     const watcher = nativeWatcher
     const errorListener = nativeErrorListener
     nativeWatcher = null
@@ -171,6 +180,7 @@ export function startWorkspaceFileWatcher(
       { persistent: false },
       (_eventType, filename) => {
         if (filename && basename(filename.toString()) !== watchedName) return
+        cancelStartupCheck()
         if (!closed) options.onChange()
       }
     )
@@ -181,6 +191,22 @@ export function startWorkspaceFileWatcher(
     nativeWatcher = watcher
     nativeErrorListener = onError
     watcher.on('error', onError)
+
+    // macOS can silently drop a rename while a new directory watch starts.
+    // Reconcile once if the target hasn't already delivered a native event.
+    const before = options.startupStat
+    if (before && dependencies.platform === 'darwin') {
+      startupCheck = setTimeout(async () => {
+        const after = await lstat(options.targetPath).catch(() => undefined)
+        if (!startupCheck) return
+        startupCheck = undefined
+        if (!after || before.dev !== after.dev || before.ino !== after.ino ||
+            before.mtimeMs !== after.mtimeMs || before.size !== after.size) {
+          options.onChange()
+        }
+      }, 500)
+      startupCheck.unref()
+    }
   }
 
   if (isWindowsNetworkPath(options.targetPath, dependencies.platform)) {
