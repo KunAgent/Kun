@@ -113,9 +113,10 @@ describe('Rooms run inspector', () => {
     api.stop.mockReset().mockResolvedValue(true)
     api.event = null
     api.error = null
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('document', {
       hidden: false,
-      documentElement: { getAttribute: () => null }
+      documentElement: { dataset: {}, getAttribute: () => null }
     })
     vi.stubGlobal('window', {
       kunGui: { startSse: vi.fn() },
@@ -187,8 +188,10 @@ describe('Rooms run inspector', () => {
 
   it('shows the request and reply as a read-only stream without execution controls', async () => {
     await render()
+    // The loading and error fallbacks also contain the reply text, but neither renders Markdown.
+    await act(async () => { await vi.dynamicImportSettled() })
     expect(texts()).toContain('Original requirement run-a')
-    expect(texts()).toContain('Recorded response')
+    expect(renderer!.root.findAllByType('p').flatMap((node) => node.children)).toContain('Recorded response')
     expect(texts()).toContain('Read-only · follows the live conversation')
     expect(button('Open this run in Code')).toBeUndefined()
     expect(button('Allow')).toBeUndefined()

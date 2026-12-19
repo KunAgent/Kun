@@ -4,6 +4,7 @@
   "whatsNewDriveKundiveTitle": "KunDive · 음성 화면 도우미",
   "whatsNewDriveKundiveBody": "시스템 받아쓰기, 말한 뒤 전송, 중간 수정이 가능한 Drive를 지원합니다. 민감 정보 제외 컨트롤이나 창 이미지를 공유해 읽기 전용 안내·연습을 받으세요.",
   "whatsNewDriveKundiveAction": "KunDive 열기",
+  "whatsNewDriveKundivePlatforms": "macOS 및 Windows 데스크톱 앱에서만 지원",
   "whatsNewDriveScheduleTitle": "입력창 · 예약 전송과 분산 실행",
   "whatsNewDriveScheduleBody": "빠른 프리셋, 심야 00:35 또는 최대 30일 뒤까지 예약할 수 있으며, 트레이에서 자동 전송하고 15분 초과 지연 시 자동 일시정지합니다.",
   "whatsNewDriveScheduleAction": "입력창으로 이동",

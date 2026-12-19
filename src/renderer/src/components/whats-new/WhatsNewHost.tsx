@@ -95,7 +95,8 @@ export function WhatsNewHost(): ReactElement | null {
               } else if (destination === 'code-simulator') {
                 chat.setRoute('chat')
               } else if (destination === 'kundive') {
-                if (localKundivePlatform() && typeof window.kundiveLauncher?.open === 'function') {
+                if (!localKundivePlatform()) return
+                if (typeof window.kundiveLauncher?.open === 'function') {
                   void window.kundiveLauncher.open().catch(() => chat.openSettings('laboratory'))
                 } else {
                   chat.openSettings('laboratory')

@@ -58,6 +58,28 @@ test('Windows release jobs outlive their installer smoke timeout', () => {
   }
 })
 
+test('release builds exercise native Windows KunDive and the Linux distributables before upload', () => {
+  const { jobs } = readWorkflow('release.yml')
+  const beforeUpload = (job, name, upload) => {
+    const index = job.steps.findIndex(step => step.name === name)
+    assert.ok(index >= 0 && index < job.steps.findIndex(step => step.name === upload), name)
+    const step = job.steps[index]
+    assert.equal(step['continue-on-error'], undefined)
+    assert.ok(step['timeout-minutes'] > 0)
+    return step.run
+  }
+  assert.equal(beforeUpload(jobs['build-windows'], 'Smoke Windows KunDive in isolated Electron', 'Upload Windows artifacts'),
+    'node scripts/smoke-kundive-windows.cjs')
+  assert.equal(beforeUpload(jobs['build-linux'], 'Smoke final Linux AppImage desktop Chromium', 'Upload Linux artifacts'),
+    'npm run smoke:packaged-extension-appimage')
+  for (const [jobId, arch, deb] of [['build-linux', 'x64', 'amd64'], ['build-linux-arm64', 'ARM64', 'arm64']]) {
+    const command = beforeUpload(jobs[jobId], `Smoke Linux ${arch} CLI and deb`,
+      arch === 'x64' ? 'Upload Linux artifacts' : 'Upload Linux ARM64 artifacts')
+    assert.ok(command.includes(`--deb "dist/Kun-\${KUN_APP_VERSION}-linux-${deb}.deb"`))
+    assert.ok(command.includes('--expected-version "$KUN_APP_VERSION"'))
+  }
+})
+
 test('stable release reruns quality gates on the merge commit before preparation', () => {
   const workflow = readWorkflow('release.yml')
   const quality = workflow.jobs.quality

@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowRight, Clock, Eye, FolderUp, Mic, Moon, Send, Wifi } from 'lucide-react'
+import { localKundivePlatform } from '../../kundive/platform'
 import './whats-new-drive-previews.css'
 
 export type WhatsNewDriveDestination = 'kundive' | 'scheduled-send' | 'remote-center'
@@ -163,15 +164,19 @@ export function WhatsNewDriveHighlights({
             <div className="kun-wn-drive-copy">
               <h3>{t(title)}</h3>
               <p>{t(body)}</p>
-              <button
-                type="button"
-                className="kun-wn-drive-action"
-                data-whats-new-action={id}
-                onClick={() => onSelect(id)}
-              >
-                <span>{t(action)}</span>
-                <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
-              </button>
+              {id === 'kundive' && !localKundivePlatform() ? (
+                <small className="kun-wn-drive-platforms">{t('whatsNewDriveKundivePlatforms')}</small>
+              ) : (
+                <button
+                  type="button"
+                  className="kun-wn-drive-action"
+                  data-whats-new-action={id}
+                  onClick={() => onSelect(id)}
+                >
+                  <span>{t(action)}</span>
+                  <ArrowRight size={13} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              )}
             </div>
           </li>
         ))}

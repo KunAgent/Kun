@@ -73,6 +73,10 @@ Job 观察要求 `jobs.manage`。`jobs.subscribe()` 从可选的不透明 cursor
 
 以 `Schema` 结尾的导出是 runtime validation 值；同名或相邻的 TypeScript type/interface 描述通过验证后的静态形状。例如 `AgentRunSchema`/`AgentRun`、`ToolResultSchema`/`ToolResult`。输入使用 `z.input` 推导时可能允许 Schema 默认字段省略，输出类型则反映规范化结果。
 
+`contributes.authentication[]` 可通过 `secretLabel` 自定义密钥输入框标签，通过 `helpText` 提供填写说明。两者均为可公开显示的非空单行纯文本，长度上限分别为 128 和 1024 个 UTF-16 码元。切勿在这些字段中填写凭据。
+
+`AgentReasoningEffort` 支持 `auto`、`off`、`low`、`medium`、`high`、`max` 和 `persistent`。调用 `context.agent.createRun()` 前，先从 `context.agent.getRunOptions()` 读取目标模型的 `reasoningEfforts`，只传入该列表中的值。省略 `reasoningEffort` 可使用默认设置。
+
 Manifest 工具的 `outputSchema` 描述并验证 `ToolResult.content`，不是整个 `ToolResult` envelope。省略它表示只应用通用 JSON、大小和策略限制，并不关闭输出上限。
 
 `ToolResult` 和 terminal `JobResult` 可以在顶层提供 `generatedArtifacts`。每个 artifact 包含 durable opaque ownership、completion、media-handle、MIME、size、availability 和 provenance metadata；不包含绝对路径或临时播放 URL。`ResultPreviewSource` 可引用 artifact 和 media handle，同时保留 v1.0 attachment/relative-path source 字段。
@@ -92,9 +96,9 @@ Manifest 工具的 `outputSchema` 描述并验证 `ToolResult.content`，不是�
 <!-- BEGIN GENERATED SDK EXPORTS -->
 | SDK 包 | 版本 | 公开入口 | 公开导出数 | 公开 surface SHA-256 |
 | --- | --- | --- | --- | --- |
-| `@kun/extension-api` | `1.5.0` | `.`<br>`./manifest.schema.json` | 574 | `83d29fd3f39d9b829928cae18f2bbe1bcaf252eed26ad608637da95fd78484d9` |
+| `@kun/extension-api` | `1.5.0` | `.`<br>`./manifest.schema.json` | 574 | `b5282cc0224474c3dd8fb06de8e5e6139f390d9be9939352ea589780b61f47ef` |
 | `@kun/extension-react` | `1.4.0` | `.` | 22 | `e2099a64dc22c05056dca0c599bafdfb22702b6d57e9b60edd2154b165323322` |
-| `@kun/extension-test` | `1.4.0` | `.` | 17 | `87b36b78592c71f40af301fa77140636db41583e94b35c12a81307ae6cfb65a5` |
+| `@kun/extension-test` | `1.4.0` | `.` | 17 | `c15d9afd4e0df621ad772c1399ae3d90b666edd6485ea63b9d1a3af909a58cac` |
 
 | SDK 包 | 源码模块 | 运行时导出 | 类型导出 |
 | --- | --- | --- | --- |

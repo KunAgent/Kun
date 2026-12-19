@@ -151,6 +151,14 @@
   line-height: 1.6;
 }
 
+.kun-wn-drive-platforms {
+  margin-top: auto;
+  padding-top: 10px;
+  color: var(--wn-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .kun-wn-drive-action {
   display: inline-flex;
   align-self: flex-start;
