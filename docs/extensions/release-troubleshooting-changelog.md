@@ -196,9 +196,9 @@ Changelog 记录公开 Extension API，而不是 Kun 内部重构。每项包含
 下面的 public surface 快照由文档门禁从 package 入口、公开 export 和可达 `.d.ts` 计算。只有在本节已经解释兼容性影响后才更新快照；不能把更新 hash 当成 Changelog 条目。
 
 <!-- BEGIN GENERATED SDK PUBLIC SURFACE SNAPSHOTS -->
-<!-- sdk-surface-snapshot @kun/extension-api@1.5.0 sha256:83d29fd3f39d9b829928cae18f2bbe1bcaf252eed26ad608637da95fd78484d9 -->
+<!-- sdk-surface-snapshot @kun/extension-api@1.5.0 sha256:b5282cc0224474c3dd8fb06de8e5e6139f390d9be9939352ea589780b61f47ef -->
 <!-- sdk-surface-snapshot @kun/extension-react@1.4.0 sha256:e2099a64dc22c05056dca0c599bafdfb22702b6d57e9b60edd2154b165323322 -->
-<!-- sdk-surface-snapshot @kun/extension-test@1.4.0 sha256:87b36b78592c71f40af301fa77140636db41583e94b35c12a81307ae6cfb65a5 -->
+<!-- sdk-surface-snapshot @kun/extension-test@1.4.0 sha256:79390d315113996c27782a768a9c3d7930c5558cc5ef98d36a0b269dd43d4bee -->
 <!-- END GENERATED SDK PUBLIC SURFACE SNAPSHOTS -->
 
 ### v1.5.0 — 全局容量与只读 Rooms
@@ -211,6 +211,8 @@ Added：
 - `context.rooms` 新增 `list`、`listMessages`、`listTasks` 和 `listEvents`，使用 strict schema、有界分页和独立 `rooms.read` 权限。
 - 扩展可通过 `contributes.agentProviders` 和 `agents.register` 声明本地 ACP 可执行文件，用户仍需在 Agent Center 启用。模型提供商可声明 `gatewayExport`，但只有用户在网关设置中选定账号后才会对外提供。
 - 视图可通过 `mobile` 声明[原生移动端预览](./mobile-views.md)。桌面入口仍为必填项，未声明该字段的视图行为不变。
+- Kun 0.4.10 为 `AgentReasoningEffort` 增加了 `persistent`。每个模型的 `reasoningEfforts` 最多可列出七个值。
+- Kun 0.4.11 为 `contributes.authentication[]` 增加了可选的 `secretLabel` 和 `helpText`，供账号管理界面显示密钥标签和填写说明。这两个字段只能包含可公开显示的单行纯文本。
 
 Security：
 
@@ -220,6 +222,7 @@ Security：
 Migration：
 
 - `@kun/extension-api` 升级到 `1.5.0`；既有 v1.4 至 v1.0 Manifest 继续兼容。新调用需要声明对应权限；可选容量调用者可通过 `context.agent.capacity?.()` 兼容旧 Host。
+- 继续支持 Kun 0.4.10 及更早版本的扩展应省略这两个认证字段，旧版 Host 会拒绝未知字段。仅当目标模型的 `reasoningEfforts` 包含 `persistent` 时才可请求该值。对推理强度做穷举匹配的代码也应处理新增值。
 
 ### v1.4.0 — 可恢复的 Agent 会话历史
 

@@ -73,6 +73,10 @@ Job observation requires `jobs.manage`. `jobs.subscribe()` replays retained even
 
 Exports ending in `Schema` are runtime validation values. Adjacent TypeScript types/interfaces describe validated static shapes, such as `AgentRunSchema`/`AgentRun` and `ToolResultSchema`/`ToolResult`. Inputs derived with `z.input` can omit fields with Schema defaults, while output types reflect normalized results.
 
+Entries in `contributes.authentication[]` can use `secretLabel` for the key input label and `helpText` for instructions. Both fields take nonblank, single-line plain text for public display, limited to 128 and 1024 UTF-16 code units respectively. Never put credentials in either field.
+
+`AgentReasoningEffort` accepts `auto`, `off`, `low`, `medium`, `high`, `max`, and `persistent`. Before calling `context.agent.createRun()`, read the target model’s `reasoningEfforts` from `context.agent.getRunOptions()` and select a value from that list. Omit `reasoningEffort` to use the default.
+
 A Manifest tool's `outputSchema` describes and validates `ToolResult.content`, not the complete `ToolResult` envelope. Omitting it applies generic JSON, size, and policy constraints; it never disables output limits.
 
 `ToolResult` and terminal `JobResult` may expose top-level `generatedArtifacts`. Each artifact contains durable opaque ownership, completion, media-handle, MIME, size, availability, and provenance metadata; it contains neither an absolute path nor an ephemeral playback URL. `ResultPreviewSource` can reference the artifact and media handle while retaining the v1.0 attachment/relative-path source fields.
@@ -92,9 +96,9 @@ The following region is calculated by `node scripts/generate-extension-api-refer
 <!-- BEGIN GENERATED SDK EXPORTS -->
 | SDK package | Version | Public entry points | Public exports | Public surface SHA-256 |
 | --- | --- | --- | --- | --- |
-| `@kun/extension-api` | `1.5.0` | `.`<br>`./manifest.schema.json` | 574 | `83d29fd3f39d9b829928cae18f2bbe1bcaf252eed26ad608637da95fd78484d9` |
+| `@kun/extension-api` | `1.5.0` | `.`<br>`./manifest.schema.json` | 574 | `b5282cc0224474c3dd8fb06de8e5e6139f390d9be9939352ea589780b61f47ef` |
 | `@kun/extension-react` | `1.4.0` | `.` | 22 | `e2099a64dc22c05056dca0c599bafdfb22702b6d57e9b60edd2154b165323322` |
-| `@kun/extension-test` | `1.4.0` | `.` | 17 | `87b36b78592c71f40af301fa77140636db41583e94b35c12a81307ae6cfb65a5` |
+| `@kun/extension-test` | `1.4.0` | `.` | 17 | `79390d315113996c27782a768a9c3d7930c5558cc5ef98d36a0b269dd43d4bee` |
 
 | SDK package | Source module | Runtime exports | Type exports |
 | --- | --- | --- | --- |
