@@ -192,7 +192,7 @@ test('automated release workflows use build gates while local release paths reta
     for (const [label, workflow, commands] of [
       ['PR', pr, ['npm run dist:linux', 'npm run dist:mac', 'npm run dist:win']],
       ['stable release', release, ['npm run dist:mac:signed', 'npm run dist:win', 'npm run dist:linux']],
-      ['daily prerelease', daily, ['npm run dist:mac', 'npm run dist:win', 'npm run dist:linux']]
+      ['daily prerelease', daily, ['npm run dist:mac:signed', 'npm run dist:win', 'npm run dist:linux']]
     ]) {
       const serialized = JSON.stringify(workflow)
       assert.ok(serialized.includes(updateHandoffCommand), `${label} must run ${updateHandoffCommand}`)

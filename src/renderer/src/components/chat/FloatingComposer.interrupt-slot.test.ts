@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBlock } from '../../agent/types'
 import i18n from '../../i18n'
 import { useChatStore } from '../../store/chat-store'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 import type { FloatingComposerProps } from './floating-composer-policy'
 import { resolveComposerInterrupt, type ComposerApprovalBlock } from './use-composer-interrupt'
@@ -85,7 +86,7 @@ describe('FloatingComposer interrupt slot', () => {
   it('shows the approval card in the shell slot and keeps the hidden editor mounted', async () => {
     // Store-driven blocks need a client render (server snapshots read the initial store).
     useChatStore.setState({ blocks: [...useChatStore.getState().blocks, approval] })
-    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),

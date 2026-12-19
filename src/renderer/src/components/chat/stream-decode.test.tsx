@@ -37,7 +37,7 @@ describe('stream decode', () => {
   it('selects reproducible substitutes from the matching width pool', () => {
     for (let tick = 0; tick < 20; tick++) {
       expect(decodeGlyph('中', 4, tick)).toMatch(/\p{Script=Han}/u)
-      expect('il1!:;|.').toContain(decodeGlyph('!', 4, tick))
+      for (const glyph of '![]-') expect('il1!:;|.').toContain(decodeGlyph(glyph, 4, tick))
       expect('acenorsuvxz0235689=+*').toContain(decodeGlyph('Q', 4, tick))
       expect(decodeGlyph('Q', 4, tick)).toBe(decodeGlyph('Q', 4, tick))
     }

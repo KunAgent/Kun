@@ -134,6 +134,20 @@ describe('next-message prediction', () => {
     expect(preview()).toBeNull()
   })
 
+  it('checks focus only for eligible visible completions', async () => {
+    await render()
+    await render('blocked-before-focus', { blocked: true })
+    expect(document.hasFocus).not.toHaveBeenCalled()
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await render('finished-while-hidden')
+    expect(predict).not.toHaveBeenCalled()
+
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(predict).toHaveBeenCalledTimes(1)
+  })
+
   it('allows only one request for a turn shown in two composers', async () => {
     const renderPair = (turn?: string) => act(async () => root.render(createElement(Fragment, null,
       createElement(Input, { target: 'thread:shared', turn }),

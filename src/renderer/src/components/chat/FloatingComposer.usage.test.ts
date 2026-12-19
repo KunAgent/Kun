@@ -5,6 +5,7 @@ import type { ThreadUsageSnapshot } from '../../agent/thread-runtime-types'
 import { resetUsageRequestCacheForTests } from '../../hooks/usage-request-cache'
 import i18n from '../../i18n'
 import { useChatStore } from '../../store/chat-store'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 
 const threadId = 'thr_composer_usage'
@@ -58,7 +59,7 @@ describe('FloatingComposer usage wiring', () => {
       body: JSON.stringify(path === usagePath ? { buckets } : { sessions: [] })
     }))
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    vi.stubGlobal('document', { activeElement: null, body: {} })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       innerWidth: 1280,

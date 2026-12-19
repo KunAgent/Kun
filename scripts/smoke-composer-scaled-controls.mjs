@@ -215,6 +215,28 @@ async function exercisePrediction(url) {
   assert.equal(await field.inputValue(), text)
   assert.equal((await calls()).predictions, 4)
   assert.deepEqual((await calls()).sent, ['先验证手机的线路切换。'])
+  if (electron) {
+    await clearDraft()
+    await page.waitForFunction(() => document.querySelector('.ds-composer-textarea').value === '')
+    // Playwright normally forces document.hasFocus() to stay true in background pages.
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+    await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
+    await page.waitForFunction(() => !document.hasFocus(), null, { polling: 50, timeout: 5_000 })
+    await page.evaluate(() => window.composerPredictionFixture.finish('background'))
+    await page.waitForFunction(() => window.composerPredictionFixture.turn === 'background', null, { polling: 50 })
+    assert.equal((await calls()).predictions, 4)
+    await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
+    await page.bringToFront()
+    // Restore Playwright's foreground behavior even on runners without a window manager.
+    await session.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await page.waitForFunction(() => document.hasFocus() && !document.hidden, null, { timeout: 5_000 })
+    await preview.waitFor({ state: 'visible', timeout: 5_000 })
+    await session.detach()
+    assert.equal((await calls()).predictions, 5)
+    assert.equal(await field.inputValue(), '')
+    console.log('Electron: deferred prediction until the window regained focus PASS')
+  }
   console.log('Desktop textarea: IME, Tab, click, and explicit send PASS')
 }
 

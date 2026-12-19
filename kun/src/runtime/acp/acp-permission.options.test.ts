@@ -119,6 +119,18 @@ describe('ACP execution detail', () => {
       .toBe(acpEnvDigest([{ name: 'A', value: '0' }, { name: 'A', value: '1' }, { name: 'B', value: '2' }]))
   })
 
+  it.each([
+    { cwd: 42 },
+    { cwd: '   ' },
+    { envNames: ['MODE'], envDigest: acpEnvDigest([{ name: 'MODE', value: 'test' }]) }
+  ])('does not grant the default cwd and empty env for incomplete command inputs %o', async (fields) => {
+    await expect(acpPermissionTargets({
+      sessionId: 'sess',
+      toolCall: { toolCallId: 't-incomplete', kind: 'execute', title: 'run', rawInput: { command: 'run', ...fields } },
+      options: []
+    }, async (path) => path, { defaultCwd: '/repo' })).resolves.toEqual([])
+  })
+
   it('consumes once memo entries while preserving always entries for the turn', () => {
     const memo = new AcpApprovalMemo()
     memo.mark('turn-1', 'file_write', '/repo/a.ts', 'once')
@@ -179,7 +191,7 @@ describe('ACP execution detail', () => {
     ])
   })
 
-  it('surfaces envNames and envDigest before 16 KiB truncation and refuses memoizing truncated env commands', async () => {
+  it.each(['before', 'after'])('summarizes env %s the 16 KiB preview cutoff without exposing values or caching approval', async (position) => {
     const padding = 'x'.repeat(20 * 1024)
     const env = [{ name: 'CUSTOM_FLAG', value: 'secret-value' }, { name: 'ALPHA', value: '1' }]
     const params = {
@@ -188,7 +200,7 @@ describe('ACP execution detail', () => {
         toolCallId: 't-big',
         kind: 'execute',
         title: 'run tool',
-        rawInput: { command: 'echo', args: ['hi'], padding, env }
+        rawInput: { command: 'echo', args: ['hi'], ...(position === 'before' ? { env, padding } : { padding, env }) }
       },
       options: []
     } as unknown as Parameters<typeof acpPermissionTargets>[0]

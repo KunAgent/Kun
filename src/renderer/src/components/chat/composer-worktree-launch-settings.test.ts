@@ -5,6 +5,7 @@ import type { GitBranchesResult } from '@shared/git-branches'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
 import i18n from '../../i18n'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 import { GitBranchPicker } from './GitBranchPicker'
 import { calculateComposerPopoverPlacement } from './floating-composer-popover-placement'
@@ -29,7 +30,7 @@ const BRANCH_RESULT: GitBranchesResult = {
 }
 
 function installWindow(overrides: Record<string, unknown> = {}): void {
-  vi.stubGlobal('document', { activeElement: null, body: {} })
+  vi.stubGlobal('document', createComposerTestDocument())
   vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('window', {
     innerWidth: 1440,
