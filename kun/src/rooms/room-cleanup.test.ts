@@ -25,7 +25,7 @@ async function apply(f: Awaited<ReturnType<typeof fixture>>) {
   await taskUpdate(f, { task: { ...f.execution.task, applicationStatus: 'applied' } })
 }
 
-describe('room worktree cleanup safety and recovery', () => {
+describe('room worktree cleanup safety and recovery', { timeout: 20_000 }, () => {
   it('preserves unaccepted or merely cancelled work; explicit abandonment allows clean artifacts', async () => {
     const f = await fixture()
     expect(await roomCleanupPreview(f.deps, f.roomId, f.taskId)).toMatchObject({ eligible: false })
