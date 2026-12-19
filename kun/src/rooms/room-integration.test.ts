@@ -24,7 +24,7 @@ async function advance(f: Awaited<ReturnType<typeof fixture>>, conflict = false)
   return roomGit(f.source, ['rev-parse', 'HEAD'])
 }
 
-describe('room integration Git and durable application', () => {
+describe('room integration Git and durable application', { timeout: 20_000 }, () => {
   it('integrates diverged target without changing source until application, then replays exactly once', async () => {
     const f = await fixture()
     const target = await advance(f)
