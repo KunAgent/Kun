@@ -98,7 +98,7 @@ The following region is calculated by `node scripts/generate-extension-api-refer
 | --- | --- | --- | --- | --- |
 | `@kun/extension-api` | `1.5.0` | `.`<br>`./manifest.schema.json` | 574 | `b5282cc0224474c3dd8fb06de8e5e6139f390d9be9939352ea589780b61f47ef` |
 | `@kun/extension-react` | `1.4.0` | `.` | 22 | `e2099a64dc22c05056dca0c599bafdfb22702b6d57e9b60edd2154b165323322` |
-| `@kun/extension-test` | `1.4.0` | `.` | 17 | `79390d315113996c27782a768a9c3d7930c5558cc5ef98d36a0b269dd43d4bee` |
+| `@kun/extension-test` | `1.4.0` | `.` | 17 | `c15d9afd4e0df621ad772c1399ae3d90b666edd6485ea63b9d1a3af909a58cac` |
 
 | SDK package | Source module | Runtime exports | Type exports |
 | --- | --- | --- | --- |
