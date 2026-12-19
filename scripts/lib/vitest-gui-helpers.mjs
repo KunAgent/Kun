@@ -36,6 +36,13 @@ export const GUI_ALWAYS_ISOLATED = new Set([
   'src/main/services/git-checkpoint-service.storage.test.ts',
   // Large base64 data-URL regex hits worker_threads' smaller default V8 stack limit.
   'src/main/kun-account/share-poster-save.test.ts',
+  // Runtime shutdown closes process admission for the entire worker.
+  'src/main/runtime-data-dir-migration-lock.test.ts',
+  'src/main/services/latex/process.test.ts',
+  'src/main/services/latex/real-tex.integration.test.ts',
+  'src/main/services/latex/toolchain-install.integration.test.ts',
+  // The .ts entry imports a .tsx suite that mocks the shared animation clock.
+  'src/renderer/src/components/chat/stream-decode.test.ts',
   // Mutates and asserts module-level lucide lazy-barrel loaded state.
   'src/renderer/src/components/lucide-icon-by-name.test.ts',
   'src/renderer/src/components/lucide-icon-catalog.test.ts'
