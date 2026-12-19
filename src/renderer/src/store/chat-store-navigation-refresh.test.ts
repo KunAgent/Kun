@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
 import type { ThreadRuntimeStateBatchResult } from '../agent/provider-types'
@@ -24,19 +26,6 @@ const registryMock = vi.hoisted(() => ({
 vi.mock('../agent/registry', () => ({
   getProvider: registryMock.getProvider
 }))
-
-const applyThemeLibMock = vi.hoisted(() => ({
-  applyCursorSpotlight: vi.fn(),
-  applyCursorSpotlightColor: vi.fn(),
-  applyDarkUiColors: vi.fn(),
-  applyTheme: vi.fn(),
-  applyUiFontScale: vi.fn(),
-  applyChatContentMaxWidth: vi.fn(),
-  applyDocumentLocale: vi.fn(),
-  applyWriteTypography: vi.fn()
-}))
-
-vi.mock('../lib/apply-theme', () => applyThemeLibMock)
 
 import {
   createNavigationActions
@@ -611,7 +600,6 @@ describe('onClawChannelActivity routes through subscribeThreadEventsLive (not se
 
   it('calls subscribeThreadEventsLive when activeThreadId differs from the bot thread', async () => {
     const subscribeThreadEventsLive = vi.fn(async () => undefined)
-    const selectThread = vi.fn(async () => undefined)
     const recoverActiveTurn = vi.fn(async () => true)
 
     // Capture the callback registered via window.kunGui.onClawChannelActivity
@@ -657,6 +645,7 @@ describe('onClawChannelActivity routes through subscribeThreadEventsLive (not se
 
     const harness = buildHarness({ subscribeThreadEventsLive, recoverActiveTurn })
     await harness.actions.boot()
+    expect(harness.state.error).toBeNull()
     expect(typeof capturedClawActivityCallback).toBe('function')
     expect(onClawChannelActivity).toHaveBeenCalledTimes(1)
     expect(onTrayAction).toHaveBeenCalledTimes(1)
@@ -677,15 +666,12 @@ describe('onClawChannelActivity routes through subscribeThreadEventsLive (not se
     harness.state.route = 'claw'
     harness.state.activeClawChannelId = 'ch_1'
     harness.state.activeThreadId = 'thr_default'
+    harness.selectThread.mockClear()
 
     // Trigger the captured callback with a Feishu bot event.
-    await capturedClawActivityCallback!({ channelId: 'ch_1', threadId: 'thr_bot' })
-    // Allow the void(async()) microtask inside the callback to flush.
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-
-    expect(subscribeThreadEventsLive).toHaveBeenCalledWith('thr_bot')
-    expect(selectThread).not.toHaveBeenCalled()
+    capturedClawActivityCallback!({ channelId: 'ch_1', threadId: 'thr_bot' })
+    await vi.waitFor(() => expect(subscribeThreadEventsLive).toHaveBeenCalledWith('thr_bot'))
+    expect(harness.selectThread).not.toHaveBeenCalled()
   })
 })
 

@@ -7,7 +7,7 @@ const optOut = /\b(?:no|not|never|don['’]t|without|skip|avoid|disable)\b[^,.!?
 
 const sourceFile = /\b\w[\w.-]{0,200}\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|html|json|ya?ml|toml|md|py|rb|rs|go|java|kt|swift|php|sql|c|cpp|h|cs)\b/gi
 const logLevel = /^(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\s/
-const logLine = /^\s*(?:>|\/\/|at\s+\S+\s*\(|\[?\d{4}-\d\d-\d\d|\[(?:trace|debug|info|warn(?:ing)?|error|fatal)\]|(?:trace|debug|info|warn(?:ing)?|error|fatal)\s*[:\-]|(?:日志|错误)[:：])/i
+const logLine = /^\s*(?:>|\/\/|at\s+\S+\s*\(|\[?\d{4}-\d\d-\d\d|\[(?:trace|debug|info|warn(?:ing)?|error|fatal)\]|(?:trace|debug|info|warn(?:ing)?|error|fatal)\s*[:-]|(?:日志|错误)[:：])/i
 
 function requestText(prompt: string): string {
   return prompt

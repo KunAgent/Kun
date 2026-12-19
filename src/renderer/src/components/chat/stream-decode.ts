@@ -19,7 +19,7 @@ export function decodeTail(text: string) {
 }
 
 export function decodeGlyph(text: string, position: number, tick: number): string {
-  const pool = /^[ijl ftrI1!.,;:'"|()\[\]-]$/.test(text) ? 'il1!:;|.'
+  const pool = /^[ijl ftrI1!.,;:'"|()[\]-]$/.test(text) ? 'il1!:;|.'
     : /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)
       ? '的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分'
       : 'acenorsuvxz0235689=+*'

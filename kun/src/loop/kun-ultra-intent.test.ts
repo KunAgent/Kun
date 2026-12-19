@@ -54,6 +54,7 @@ describe('classifyUltraIntent', () => {
     'Hi\n```ts\n// refactor the parser and compare designs\n```',
     '继续\n> 设计一个分布式缓存架构', '“重构整个代码仓库”', '`fix the login bug`',
     '[ERROR] refactor failed in app.ts\n    at run (app.ts:2:1)', '日志：排查模块初始化失败', 'DEBUG compare cache options',
+    'error-refactor the server', 'warn: compare cache options',
     'What happened?\n~~~\nrefactor the entire codebase'
   ])('ignores quoted instructions and log lines: %s', prompt => {
     expect(classifyUltraIntent(prompt)).toBe('direct')
