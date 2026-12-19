@@ -125,6 +125,7 @@ function Fixture() {
   const predictionThread = 'prediction-fixture'
   if (predictionVariant) Object.assign(window, {
     composerPredictionFixture: {
+      turn: predictionBlocks.at(-1)?.turnId,
       finish: (turnId: string) => {
         setPredictionBlocks([
           { kind: 'user', id: `${turnId}-user`, turnId, text: '先验证桌面，再看真机。' },

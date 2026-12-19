@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, create as createRenderer } from 'react-test-renderer'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 import { COMPOSER_INPUT_HISTORY_STORAGE_KEY } from './use-composer-input-history'
 import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
@@ -47,10 +48,7 @@ describe('FloatingComposer input history and footer hints', () => {
       removeEventListener: vi.fn(),
       kunGui: undefined
     })
-    vi.stubGlobal('document', {
-      activeElement: null,
-      body: {}
-    })
+    vi.stubGlobal('document', createComposerTestDocument())
   }
 
   afterEach(async () => {

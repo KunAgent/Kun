@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, create as createRenderer } from 'react-test-renderer'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
 import { FloatingComposerExecutionPicker } from './FloatingComposerExecutionPicker'
@@ -35,7 +36,7 @@ describe('FloatingComposer capability controls', () => {
       setActiveThreadGoal
     })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),
