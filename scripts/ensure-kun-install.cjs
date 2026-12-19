@@ -74,7 +74,7 @@ function remoteProtocolMatchesLock() {
 function patchedDependenciesMatchLock() {
   try {
     const lock = JSON.parse(readFileSync('kun/package-lock.json', 'utf8'))
-    for (const name of ['babel-plugin-module-resolver', 'follow-redirects', 'glob', 'minimatch']) {
+    for (const name of ['babel-plugin-module-resolver', 'follow-redirects', 'glob', 'minimatch', 'semver']) {
       const expected = lock.packages?.[`node_modules/${name}`]?.version
       const installed = JSON.parse(readFileSync(`kun/node_modules/${name}/package.json`, 'utf8'))
       if (typeof expected !== 'string' || installed.version !== expected) return false

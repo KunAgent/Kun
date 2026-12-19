@@ -110,7 +110,7 @@
     "pdfjs-dist": "5.4.394",
     "proxy-agent": "^8.0.2",
     "safe-regex2": "5.1.1",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "smol-toml": "1.9.1",
     "solid-js": "1.9.12",
     "typescript": "5.9.3",
@@ -153,6 +153,9 @@
     "ip-address": "10.7.4",
     "proxy-addr": "2.0.8",
     "qs": "6.16.1",
+    "semver@^5": "5.7.3",
+    "semver@^6": "6.3.2",
+    "semver@^7": "$semver",
     "@connectrpc/connect-node": {
       "undici": "6.29.1"
     },
