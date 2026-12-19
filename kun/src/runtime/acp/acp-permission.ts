@@ -216,6 +216,8 @@ export class AcpApprovalMemo {
 export type AcpPendingSlot = {
   /** Resolves when `cancelAll` fires — race this against the approval. */
   cancelled: Promise<void>
+  /** Check again after awaits in case cancellation raced a resolved promise. */
+  isCancelled: () => boolean
   /** Resolves the cancelled promise (used by cancelAll). */
   cancel: () => void
   /** Detach the slot once the handler answered — idempotent. */
@@ -232,6 +234,7 @@ export class AcpPendingPermissions {
 
   track(sessionId: string): AcpPendingSlot {
     let cancel!: () => void
+    let wasCancelled = false
     const cancelled = new Promise<void>((resolve) => {
       cancel = resolve
     })
@@ -242,7 +245,11 @@ export class AcpPendingPermissions {
     }
     const slot: AcpPendingSlot = {
       cancelled,
-      cancel,
+      isCancelled: () => wasCancelled,
+      cancel: () => {
+        wasCancelled = true
+        cancel()
+      },
       done: () => {
         set.delete(slot)
         if (set.size === 0 && this.slots.get(sessionId) === set) {
@@ -481,6 +488,14 @@ function parseAcpExecutionInput(raw: unknown): {
     return { argv: [], env: [] }
   }
   const record = raw as { command?: unknown; args?: unknown; cwd?: unknown; env?: unknown }
+  // A malformed cwd or a display-only env summary cannot authorize a
+  // terminal with the default cwd and no overrides.
+  if (
+    (record.cwd != null && (typeof record.cwd !== 'string' || !record.cwd.trim())) ||
+    (record.env == null && ('envNames' in raw || 'envDigest' in raw))
+  ) {
+    return { argv: [], env: [] }
+  }
   const commandParts = typeof record.command === 'string'
     ? (record.command.length > 0 ? [record.command] : [])
     : Array.isArray(record.command) && record.command.every((part): part is string => typeof part === 'string')
@@ -577,6 +592,12 @@ function truncateForApproval(
   envSummary?: { envNames: string[]; envDigest: string }
 ): unknown {
   try {
+    // Strip values before producing either the full display copy or a JSON
+    // preview. The original input is still needed for the exact memo key.
+    if (raw && typeof raw === 'object' && 'env' in raw) {
+      const { env: _env, ...rest } = raw
+      raw = { ...rest, ...envSummary }
+    }
     const serialized = JSON.stringify(raw)
     if (serialized.length <= MAX_APPROVAL_RAW_INPUT_CHARS) return raw
     return {

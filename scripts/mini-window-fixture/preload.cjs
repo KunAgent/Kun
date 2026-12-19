@@ -1,6 +1,7 @@
 'use strict'
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('kunGui', {
+  platform: process.platform,
   runDesktopCommand: (command) => ipcRenderer.invoke('mini-command', command),
   getWindowMiniMode: async () => (await ipcRenderer.invoke('mini-state')).mini,
   getTestState: () => ipcRenderer.invoke('mini-state'),

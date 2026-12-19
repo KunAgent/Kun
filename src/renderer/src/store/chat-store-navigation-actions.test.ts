@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_STREAMING_TEXT_EFFECT } from '@shared/streaming-text-effect'
 import type { NormalizedThread } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
@@ -20,19 +23,6 @@ const registryMock = vi.hoisted(() => ({
 vi.mock('../agent/registry', () => ({
   getProvider: registryMock.getProvider
 }))
-
-const applyThemeLibMock = vi.hoisted(() => ({
-  applyCursorSpotlight: vi.fn(),
-  applyCursorSpotlightColor: vi.fn(),
-  applyDarkUiColors: vi.fn(),
-  applyTheme: vi.fn(),
-  applyUiFontScale: vi.fn(),
-  applyChatContentMaxWidth: vi.fn(),
-  applyDocumentLocale: vi.fn(),
-  applyWriteTypography: vi.fn()
-}))
-
-vi.mock('../lib/apply-theme', () => applyThemeLibMock)
 
 import {
   REMOVED_CODE_WORKSPACES_STORAGE_KEY
@@ -366,6 +356,7 @@ describe('chat-store navigation workspace selection', () => {
     const setSettings = vi.fn()
     vi.stubGlobal('window', {
       kunGui: {
+        platform: 'win32',
         getSettings: vi.fn(async () => ({
           workspaceRoot: 'E:\\missing-project',
           write: {
@@ -377,6 +368,7 @@ describe('chat-store navigation workspace selection', () => {
           theme: 'dark',
           uiFontScale: 1,
           chatContentMaxWidthPx: 896,
+          streamingTextEffect: 'off',
           composerSendKey: 'enter',
           locale: 'en',
           agents: { kun: { apiKey: 'test-key', model: 'deepseek-v4-pro', baseUrl: '' } },
@@ -391,26 +383,34 @@ describe('chat-store navigation workspace selection', () => {
 
     await harness.actions.boot()
 
+    expect(harness.state.error).toBeNull()
+    expect(document.documentElement.dataset.streamingTextEffect).toBe('off')
     expect(harness.state.workspaceRoot).toBe('E:\\missing-project')
     expect(setSettings).not.toHaveBeenCalled()
     expect(workspaceDirectoryExists).not.toHaveBeenCalled()
     expect(alertDialog).not.toHaveBeenCalled()
-    expect(harness.state.error).toBeNull()
   })
 
-  it('does not restore a removed settings workspace during boot', async () => {
+  it.each([
+    { platform: 'darwin', removed: '/Users/zxy/removed', workspaceRoot: '/Users/zxy/removed', restore: false },
+    { platform: 'win32', removed: 'E:\\Project', workspaceRoot: 'e:/project', restore: false },
+    { platform: 'linux', removed: '/home/kun/Project', workspaceRoot: '/home/kun/project', restore: true }
+  ])('respects $platform path identity when restoring a workspace during boot', async ({
+    platform, removed, workspaceRoot, restore
+  }) => {
     const storage = new MemoryStorage()
     storage.setItem(REMOVED_CODE_WORKSPACES_STORAGE_KEY, JSON.stringify({
       version: 1,
-      removed: [{ projectPath: '/Users/zxy/removed', aliases: [], removedAt: 'now' }]
+      removed: [{ projectPath: removed, aliases: [], removedAt: 'now' }]
     }))
     vi.stubGlobal('window', {
       localStorage: storage,
       kunGui: {
+        platform,
         getSettings: vi.fn(async () => ({
           version: 1,
           initialSetupCompleted: true,
-          workspaceRoot: '/Users/zxy/removed',
+          workspaceRoot,
           conversationWorkspaceRoot: '~/Documents/Kun',
           write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] },
           claw: { channels: [] },
@@ -428,8 +428,11 @@ describe('chat-store navigation workspace selection', () => {
 
     await harness.actions.boot()
 
-    expect(harness.state.workspaceRoot).toBe('')
-    expect(harness.state.codeWorkspaceRoots).not.toContain('/Users/zxy/removed')
+    expect(harness.state.error).toBeNull()
+    expect(document.documentElement.dataset.streamingTextEffect).toBe(DEFAULT_STREAMING_TEXT_EFFECT)
+    expect(harness.state.workspaceRoot).toBe(restore ? workspaceRoot : '')
+    expect(harness.state.codeWorkspaceRoots).not.toContain(removed)
+    expect(harness.state.codeWorkspaceRoots.includes(workspaceRoot)).toBe(restore)
   })
 
   it('starts Kun without reopening completed onboarding when the active provider has no API key', async () => {
@@ -468,6 +471,7 @@ describe('chat-store navigation workspace selection', () => {
       const harness = buildHarness({ probeRuntime })
 
       await harness.actions.boot()
+      expect(harness.state.error).toBeNull()
       expect(harness.state.initialSetupOpen).not.toBe(true)
 
       await vi.advanceTimersByTimeAsync(900)
@@ -527,6 +531,7 @@ describe('chat-store navigation workspace selection', () => {
 
       await harness.actions.boot()
 
+      expect(harness.state.error).toBeNull()
       expect(harness.state.graphEnabled).toBe(enabled)
       expect(harness.state.composerOrchestration).toBe(expected)
       expect(harness.state.currentTurnOrchestration).toBe(expected === 'graph' ? 'direct' : 'graph')

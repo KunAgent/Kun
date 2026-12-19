@@ -115,7 +115,7 @@ export function MemoryExtractionSettings({ value, onChange, navigate = manage }:
       <span className="mr-auto text-[13px] font-medium">{t('memoryExtractionTitle')}</span>
       <div className="flex gap-1 rounded-lg bg-ds-hover p-1">
         {(['auto', 'custom'] as const).map(mode => <button key={mode} type="button" aria-pressed={manual === (mode === 'custom')}
-          className="rounded-md px-2 py-1 text-xs text-ds-muted aria-pressed:bg-ds-panel aria-pressed:text-ds-ink aria-pressed:shadow-sm"
+          className="rounded-md px-2 py-1 text-xs text-ds-muted aria-pressed:bg-ds-card aria-pressed:text-ds-ink aria-pressed:shadow-sm"
           onClick={() => { setChoosing(mode === 'custom'); if (mode === 'auto') onChange({ mode }) }}>
           {t(mode === 'auto' ? 'autoLabel' : 'memoryExtractionChoose')}
         </button>)}

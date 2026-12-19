@@ -100,7 +100,8 @@ function readSelection(settings: AppSettingsV1 | undefined): string {
 }
 
 function windowAvailable(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState !== 'hidden' && document.hasFocus()
+  return typeof document !== 'undefined' && document.visibilityState !== 'hidden' &&
+    typeof document.hasFocus === 'function' && document.hasFocus()
 }
 
 export function useComposerPrediction(options: Options) {
@@ -115,7 +116,7 @@ export function useComposerPrediction(options: Options) {
   const id = completion?.id
   const key = target && id ? JSON.stringify([target, id]) : ''
   const ready = Boolean(key && selection && available && !blocked && !value)
-  const focused = windowAvailable()
+  const focused = capable && ready && windowAvailable()
   const suggestion = ready && preview?.key === key && preview.selection === selection ? preview.text : null
 
   useEffect(() => {

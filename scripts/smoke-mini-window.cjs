@@ -9,6 +9,14 @@ const { build } = require('esbuild')
 const { _electron } = require('playwright-core')
 const { createIsolatedEnvironment } = require('./smoke-packaged-extension-desktop-runtime.cjs')
 
+function buildMiniWindowRenderer(outfile, write = true) {
+  return build({
+    entryPoints: [join(__dirname, 'mini-window-fixture/renderer.tsx')], bundle: true,
+    tsconfig: join(__dirname, '..', 'tsconfig.web.json'),
+    platform: 'browser', format: 'iife', jsx: 'automatic', outfile, write
+  })
+}
+
 async function main() {
   const root = resolve(__dirname, '..')
   const temporary = await mkdtemp(join(tmpdir(), 'kun-mini-window-'))
@@ -28,10 +36,7 @@ async function main() {
       entryPoints: [join(__dirname, 'mini-window-fixture/main.ts')], bundle: true,
       platform: 'node', format: 'cjs', external: ['electron'], outfile: join(temporary, 'main.cjs')
     })
-    await build({
-      entryPoints: [join(__dirname, 'mini-window-fixture/renderer.tsx')], bundle: true,
-      platform: 'browser', format: 'iife', jsx: 'automatic', outfile: join(temporary, 'renderer.js')
-    })
+    await buildMiniWindowRenderer(join(temporary, 'renderer.js'))
     await copyFile(join(__dirname, 'mini-window-fixture/preload.cjs'), join(temporary, 'preload.cjs'))
     await writeFile(join(temporary, 'index.html'), `<!doctype html><html><head>
       <meta charset="UTF-8"><link rel="stylesheet" href="renderer.css">
@@ -70,6 +75,15 @@ async function main() {
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25))
     await page.locator('[data-workbench-left-sidebar]').waitFor({ state: 'hidden' })
     await page.locator('[data-workbench-right-panel]').waitFor({ state: 'hidden' })
+    if (process.platform === 'win32') {
+      await page.waitForFunction(() => {
+        const button = document.querySelector('.ds-mini-restore-badge')
+        const root = document.documentElement
+        const inset = parseFloat(root.style.getPropertyValue('--ds-win-caption-width'))
+        return root.dataset.windowsFusedTitleBar === 'on' && inset > 0 &&
+          button && button.getBoundingClientRect().right <= root.clientWidth - inset
+      })
+    }
     await page.getByRole('textbox', { name: 'Message' }).click()
     await page.keyboard.type('Mini window input works')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -103,6 +117,7 @@ async function main() {
     await waitState(false, true)
     const result = { status: 'passed', platform: process.platform, original, restored,
       checks: ['typing', 'clicking', 'scrolling', 'zoom-125-percent', 'sidebar-layout',
+        ...(process.platform === 'win32' ? ['restore-button-clear-of-caption-controls'] : []),
         'restore', 'maximize-while-mini', 'maximized-transition'] }
     await writeFile(join(evidence, 'result.json'), JSON.stringify(result, null, 2) + '\n')
     console.log(JSON.stringify(result))
@@ -122,4 +137,5 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1 })
+module.exports = { buildMiniWindowRenderer }
+if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1 })

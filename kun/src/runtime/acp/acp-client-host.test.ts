@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { approvalTargetByteLimit } from '../../contracts/approvals.js'
 import type { ApprovalRequest, ApprovalResolution } from '../../domain/approval.js'
 import type { TurnItem } from '../../contracts/items.js'
 import { AcpClientHost, type AcpClientContext } from './acp-client-host.js'
@@ -444,6 +445,7 @@ describe('AcpClientHost', () => {
   test('request_permission accepts >4096-char tool titles and maps oversized command targets to policy_denied', async () => {
     const h = await makeHarness({ approve: async () => 'allow' })
     const longTitle = 'x'.repeat(7_496)
+    const command = 'echo '.padEnd(approvalTargetByteLimit('command'), 'a')
     const allowed = await h.call<{ outcome: { outcome: string; optionId?: string } }>(
       ACP_CLIENT_METHODS.requestPermission,
       {
@@ -452,13 +454,14 @@ describe('AcpClientHost', () => {
           toolCallId: 'qoder-long-title',
           kind: 'execute',
           title: longTitle,
-          rawInput: { command: 'npm test', description: 'Run test suite' }
+          rawInput: { command, description: 'Run test suite' }
         },
         options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
       }
     )
     expect(allowed.outcome).toEqual({ outcome: 'selected', optionId: 'once' })
     expect(h.approvals[0]?.action?.arguments.title).toHaveLength(1_024)
+    expect(h.approvals[0]?.action?.targets).toContainEqual({ kind: 'command', value: command })
 
     const oversizedTarget = await h
       .call(ACP_CLIENT_METHODS.requestPermission, {
@@ -467,7 +470,7 @@ describe('AcpClientHost', () => {
           toolCallId: 'qoder-oversized-cmd',
           kind: 'execute',
           title: longTitle,
-          rawInput: { command: `printf '%s' '${'a'.repeat(5_223)}'` }
+          rawInput: { command: command + 'a' }
         },
         options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
       })
@@ -477,11 +480,13 @@ describe('AcpClientHost', () => {
     expect(oversizedTarget?.code).toBe('policy_denied')
     expect(oversizedTarget?.rpcCode).toBe(-32001)
     expect(oversizedTarget?.message).toContain('command target exceeds')
+    expect(h.approvals).toHaveLength(1)
   })
 
   test.skipIf(process.platform === 'win32')('terminal/create parses >4096-char scripts without invalid-params and rejects bare-executable memo bypass', async () => {
     const spawnedArgs: Array<{ cmd: string; args: readonly string[] }> = []
     const h = await makeHarness({
+      approve: async (request) => request.action?.arguments.command === '/bin/sh' ? 'allow' : 'deny',
       spawnTerminal: async (cmd, args, opts) => {
         spawnedArgs.push({ cmd, args })
         return spawn(process.execPath, ['-e', "process.stdout.write('ok\\n')"], {
@@ -511,13 +516,108 @@ describe('AcpClientHost', () => {
       })
       .then(() => null)
       .catch((e: unknown) => e as AcpError)
-    // Wire schema accepts >4096 chars (not -32602), while bare `/bin/sh` memo
-    // does not authorize arbitrary `-c` arguments so approval enforces policy_denied.
+    // The script fits the approval budget but needs a separate decision for its exact argv.
+    expect(h.approvals).toHaveLength(2)
+    expect(h.approvals[1]?.action?.targets).toContainEqual({ kind: 'command', value: `/bin/sh -c ${longScript}` })
     expect(err).toBeInstanceOf(AcpError)
     expect(err?.code).toBe('policy_denied')
     expect(err?.rpcCode).toBe(-32001)
     expect(spawnedArgs).toEqual([])
     await h.host.turnEnded('turn_1')
+  })
+
+  test('terminal/create checks the UTF-8 byte limit on the whole command before approval', async () => {
+    const h = await makeHarness({ approve: async () => 'deny' })
+    const arg = '界' + 'a'.repeat(approvalTargetByteLimit('command') - Buffer.byteLength('echo 界'))
+    const create = (value: string) => h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1', command: 'echo', args: [value]
+    })
+    await expect(create(arg)).rejects.toMatchObject({ code: 'policy_denied', rpcCode: -32001 })
+    expect(h.approvals[0]?.action?.targets).toContainEqual({ kind: 'command', value: `echo ${arg}` })
+    await expect(create(arg + '!')).rejects.toMatchObject({
+      code: 'policy_denied', rpcCode: -32001, message: expect.stringContaining('command target exceeds')
+    })
+    expect(h.approvals).toHaveLength(1)
+    expect(h.checkpointCount()).toBe(0)
+  })
+
+  test('a changed argument boundary, resolved cwd or env value requires a fresh approval', async () => {
+    const h = await makeHarness({
+      approve: async (request) => request.action?.permissionOptions ? 'allow' : 'deny',
+      spawnTerminal: async () => spawn(process.execPath, ['-e', '']),
+      stopTerminal: async (child) => { child.kill() }
+    })
+    const cwd = join(h.workspace, 'sub')
+    await mkdir(cwd)
+    const sessionId = 'sess-1'
+    const execution = {
+      command: 'echo', args: ['a b'], cwd: 'sub',
+      env: [{ name: 'CUSTOM_FLAG', value: 'original-private-value' }]
+    }
+    await h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId,
+      toolCall: { toolCallId: 'cmd-with-env', kind: 'execute', title: 'echo a b', rawInput: execution },
+      options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+    })
+    expect(JSON.stringify(h.approvals[0])).not.toContain('original-private-value')
+    for (const change of [
+      { args: ['a', 'b'] },
+      { cwd: h.workspace },
+      { env: [{ name: 'CUSTOM_FLAG', value: 'different-value' }] }
+    ]) {
+      await expect(h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId, ...execution, ...change }))
+        .rejects.toMatchObject({ code: 'policy_denied', rpcCode: -32001 })
+    }
+    expect(h.approvals).toHaveLength(4)
+    const digest = h.approvals[0]?.action?.arguments.envDigest
+    expect(digest).toEqual(expect.any(String))
+    expect(h.approvals[1]?.action?.arguments.envDigest).toBe(digest)
+    expect(h.approvals[3]?.action?.arguments.envDigest).not.toBe(digest)
+    expect(h.checkpointCount()).toBe(0)
+    // An equivalent absolute cwd still matches. Failed attempts must not consume the grant.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId, ...execution, cwd })
+    expect(h.approvals).toHaveLength(4)
+    expect(h.checkpointCount()).toBe(1)
+    await h.host.turnEnded('turn_1')
+  })
+
+  test('a cwd symlink retargeted during approval does not authorize the new directory', async () => {
+    const h = await makeHarness({
+      approve: async (request) => {
+        if (!request.action?.permissionOptions) return 'deny'
+        const link = join(request.action.workspace, 'current')
+        await unlink(link)
+        await symlink(join(request.action.workspace, 'second'), link, 'junction')
+        return 'allow'
+      },
+      spawnTerminal: async () => { throw new Error('must not launch in a changed directory') }
+    })
+    await mkdir(join(h.workspace, 'first'))
+    await mkdir(join(h.workspace, 'second'))
+    await symlink(join(h.workspace, 'first'), join(h.workspace, 'current'), 'junction')
+    const sessionId = 'sess-1'
+    const execution = { command: 'pwd', cwd: 'current' }
+    await h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId,
+      toolCall: { toolCallId: 'cmd-symlink', kind: 'execute', title: 'pwd', rawInput: execution },
+      options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+    })
+    await expect(h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId, ...execution }))
+      .rejects.toMatchObject({ code: 'policy_denied' })
+    expect(h.approvals).toHaveLength(2)
+    expect(h.checkpointCount()).toBe(0)
+  })
+
+  test('cancelling during command cwd resolution skips approval', async () => {
+    const h = await makeHarness()
+    const pending = h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId: 'sess-1',
+      toolCall: { toolCallId: 'cmd-cancel', kind: 'execute', rawInput: { command: 'pwd', cwd: '.' } },
+      options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+    })
+    h.host.cancelPendingPermissions('sess-1')
+    await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(h.approvals).toHaveLength(0)
   })
 
   test('command memoization binds exact argv/cwd/env, consumes allow_once, and preserves allow_always', async () => {

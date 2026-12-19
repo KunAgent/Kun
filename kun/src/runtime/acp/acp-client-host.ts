@@ -275,10 +275,22 @@ export class AcpClientHost {
           approvalId: ctx.nextId?.('appr') ?? `appr_acp_${++this.counter}`
         }
       )
-      const decision = await Promise.race([
-        ctx.approve(approval),
-        slot.cancelled.then(() => 'cancelled' as const)
-      ])
+      const resolveTargets = () => acpPermissionTargets(
+        parsed,
+        (path) => resolveInside(ctx.writeRoots, path),
+        { defaultCwd: ctx.writeRoots[0] }
+      )
+      // Pin a command's physical cwd before prompting. A symlink can be
+      // retargeted while the reviewer is deciding.
+      const cancelled = slot.cancelled.then(() => 'cancelled' as const)
+      const commandTargets = parsed.toolCall.kind === 'execute'
+        ? await Promise.race([resolveTargets(), cancelled])
+        : undefined
+      if (commandTargets === 'cancelled' || slot.isCancelled()) {
+        return { outcome: { outcome: 'cancelled' } }
+      }
+      const decision = await Promise.race([ctx.approve(approval), cancelled])
+      if (slot.isCancelled()) return { outcome: { outcome: 'cancelled' } }
       const outcome = pickPermissionOutcome(parsed.options, decision)
       if (decision !== 'cancelled' && acpDecision(decision) === 'allow' && outcome.outcome.outcome === 'selected') {
         const selectedOptionId = outcome.outcome.optionId
@@ -288,11 +300,7 @@ export class AcpClientHost {
         if (selectedOption?.kind === 'allow_once' || selectedOption?.kind === 'allow_always') {
           const scope = selectedOption.kind === 'allow_always' ? 'always' : 'once'
           // Later mediated calls against these exact targets skip a second prompt.
-          const targets = await acpPermissionTargets(
-            parsed,
-            (path) => resolveInside(ctx.writeRoots, path),
-            { defaultCwd: ctx.writeRoots[0] }
-          )
+          const targets = commandTargets ?? await resolveTargets()
           for (const target of targets) {
             this.memo.mark(ctx.turnId, target.kind, target.target, scope)
           }
