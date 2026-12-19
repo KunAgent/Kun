@@ -1,0 +1,623 @@
+/* Miniature UI illustrations inside WhatsNewDriveHighlights (0.4.11). */
+
+/* 1. KunDive voice screen assistant card. */
+.kun-wn-preview--kundive {
+  background:
+    radial-gradient(circle at 80% 18%, var(--dr-teal-soft), transparent 60%),
+    var(--dr-canvas);
+}
+
+.kun-wn-kd-stage {
+  position: absolute;
+  inset: 11px 15px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.kun-wn-kd-capsule {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  align-self: center;
+  height: 24px;
+  padding: 0 9px 0 5px;
+  border: 1px solid color-mix(in srgb, var(--dr-teal) 36%, var(--dr-line));
+  border-radius: 999px;
+  background: var(--dr-paper);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--dr-teal) 14%, transparent);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.kun-wn-drive-card:hover .kun-wn-kd-capsule {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--dr-teal) 22%, transparent);
+}
+
+.kun-wn-kd-mic {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--dr-teal);
+  color: #fff;
+}
+
+.kun-wn-kd-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 12px;
+}
+
+.kun-wn-kd-wave > i {
+  display: block;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--dr-teal);
+  opacity: 0.82;
+}
+
+.kun-wn-kd-wave > i[data-h='1'] {
+  height: 5px;
+  opacity: 0.56;
+}
+
+.kun-wn-kd-wave > i[data-h='2'] {
+  height: 9px;
+  opacity: 0.78;
+}
+
+.kun-wn-kd-wave > i[data-h='3'] {
+  height: 12px;
+  opacity: 1;
+}
+
+.kun-wn-kd-live {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dr-emerald);
+  box-shadow: 0 0 0 2.5px var(--dr-emerald-soft);
+}
+
+.kun-wn-kd-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--dr-line);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--dr-paper);
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--ds-text) 8%, transparent);
+}
+
+.kun-wn-kd-bar {
+  display: flex;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--dr-line);
+  background: var(--ds-surface-subtle);
+}
+
+.kun-wn-kd-dots {
+  display: inline-flex;
+  gap: 3.5px;
+}
+
+.kun-wn-kd-dots > b {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--dr-line);
+}
+
+.kun-wn-kd-mode {
+  display: inline-flex;
+  height: 14px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dr-teal-soft);
+  color: var(--dr-teal);
+}
+
+.kun-wn-kd-mode > i {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.76;
+}
+
+.kun-wn-kd-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+}
+
+.kun-wn-kd-target {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--dr-teal-soft) 42%, var(--dr-paper));
+}
+
+.kun-wn-kd-target > i {
+  width: 74%;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-text) 46%, transparent);
+}
+
+.kun-wn-kd-target > em {
+  width: 48%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-kd-ring {
+  position: absolute;
+  inset: -1.5px;
+  border: 1.5px solid var(--dr-teal);
+  border-radius: 8px;
+  box-shadow: 0 0 0 2.5px var(--dr-teal-soft);
+}
+
+.kun-wn-kd-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kun-wn-kd-chips > span {
+  display: flex;
+  height: 16px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--dr-line);
+  border-radius: 6px;
+  background: var(--ds-surface-subtle);
+}
+
+.kun-wn-kd-chips > span[data-active='true'] {
+  border-color: color-mix(in srgb, var(--dr-teal) 42%, var(--dr-line));
+  background: var(--dr-teal-soft);
+}
+
+.kun-wn-kd-chips > span > b {
+  width: 4.5px;
+  height: 4.5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dr-line);
+}
+
+.kun-wn-kd-chips > span[data-active='true'] > b {
+  background: var(--dr-teal);
+}
+
+.kun-wn-kd-chips > span > i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+/* 2. Scheduled send & off-peak queue card. */
+.kun-wn-preview--schedule {
+  background:
+    radial-gradient(circle at 22% 16%, var(--dr-amber-soft), transparent 60%),
+    var(--dr-canvas);
+}
+
+.kun-wn-sc-popover {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  bottom: -6px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--dr-line);
+  border-radius: 10px 10px 0 0;
+  background: var(--dr-paper);
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--ds-text) 8%, transparent);
+}
+
+.kun-wn-sc-head {
+  display: flex;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--dr-line);
+  background: var(--ds-surface-subtle);
+}
+
+.kun-wn-sc-clock {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--dr-amber-soft);
+  color: var(--dr-amber);
+}
+
+.kun-wn-sc-title {
+  width: 42%;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-text) 40%, transparent);
+}
+
+.kun-wn-sc-badge {
+  display: inline-flex;
+  height: 14px;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dr-amber-soft);
+}
+
+.kun-wn-sc-badge > b {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-amber);
+  opacity: 0.82;
+}
+
+.kun-wn-sc-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 8px 9px 6px;
+}
+
+.kun-wn-sc-chip {
+  display: flex;
+  height: 20px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--dr-line);
+  border-radius: 6px;
+  background: var(--ds-surface-subtle);
+  color: var(--dr-amber);
+}
+
+.kun-wn-sc-chip[data-active='true'] {
+  border-color: color-mix(in srgb, var(--dr-amber) 48%, var(--dr-line));
+  background: color-mix(in srgb, var(--dr-amber-soft) 72%, var(--dr-paper));
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--dr-amber) 14%, transparent);
+}
+
+.kun-wn-sc-chip > i {
+  width: 68%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-sc-chip > i[data-short='true'] {
+  width: 50%;
+}
+
+.kun-wn-sc-chip[data-active='true'] > i {
+  background: var(--dr-amber);
+  opacity: 0.78;
+}
+
+.kun-wn-sc-queue {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 9px 8px;
+  padding: 6px 7px;
+  border: 1px solid color-mix(in srgb, var(--dr-amber) 28%, var(--dr-line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dr-amber-soft) 36%, var(--dr-paper));
+}
+
+.kun-wn-sc-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dr-amber);
+}
+
+.kun-wn-sc-meta {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3.5px;
+}
+
+.kun-wn-sc-meta > i {
+  width: 78%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-text) 42%, transparent);
+}
+
+.kun-wn-sc-meta > em {
+  width: 48%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-sc-send {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--dr-amber);
+  color: #fff;
+}
+
+/* 3. Remote Control Center, wireless extended display & file/mic card. */
+.kun-wn-preview--remote-center {
+  background:
+    radial-gradient(circle at 78% 18%, var(--dr-cobalt-soft), transparent 60%),
+    var(--dr-canvas);
+}
+
+.kun-wn-rc-stage {
+  position: absolute;
+  inset: 14px 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.kun-wn-rc-desktop {
+  display: flex;
+  width: 96px;
+  height: 88px;
+  flex: none;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--dr-line);
+  border-radius: 9px;
+  background: var(--dr-paper);
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--ds-text) 8%, transparent);
+}
+
+.kun-wn-rc-bar {
+  display: flex;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--dr-line);
+  background: var(--ds-surface-subtle);
+}
+
+.kun-wn-rc-bar > b {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-bar > i {
+  width: 28px;
+  height: 3px;
+  margin-left: auto;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-canvas {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px;
+}
+
+.kun-wn-rc-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 3.5px;
+  padding: 5px 6px;
+  border: 1px solid color-mix(in srgb, var(--dr-cobalt) 40%, var(--dr-line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dr-cobalt-soft) 50%, var(--dr-paper));
+}
+
+.kun-wn-rc-mini-bar {
+  width: 44%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-cobalt);
+  opacity: 0.72;
+}
+
+.kun-wn-rc-mini > i {
+  width: 82%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-text) 42%, transparent);
+}
+
+.kun-wn-rc-mini > em {
+  width: 56%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-badges {
+  display: flex;
+  gap: 4px;
+}
+
+.kun-wn-rc-badges > span {
+  display: grid;
+  width: 17px;
+  height: 16px;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--dr-line);
+  background: var(--ds-surface-subtle);
+}
+
+.kun-wn-rc-badges > span[data-tone='0'] {
+  color: var(--dr-cobalt);
+  border-color: color-mix(in srgb, var(--dr-cobalt) 34%, var(--dr-line));
+  background: var(--dr-cobalt-soft);
+}
+
+.kun-wn-rc-badges > span[data-tone='1'] {
+  color: var(--dr-emerald);
+  border-color: color-mix(in srgb, var(--dr-emerald) 34%, var(--dr-line));
+  background: var(--dr-emerald-soft);
+}
+
+.kun-wn-rc-bridge {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.kun-wn-rc-beam {
+  width: 6px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dr-cobalt) 48%, transparent);
+}
+
+.kun-wn-rc-wifi {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--dr-cobalt-soft);
+  color: var(--dr-cobalt);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dr-cobalt) 14%, transparent);
+}
+
+.kun-wn-rc-tablet {
+  display: flex;
+  width: 66px;
+  height: 92px;
+  flex: none;
+  flex-direction: column;
+  padding: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--dr-cobalt) 42%, var(--dr-line));
+  border-radius: 11px;
+  background: var(--dr-paper);
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--dr-cobalt) 12%, transparent);
+  transition: transform 180ms ease;
+}
+
+.kun-wn-drive-card:hover .kun-wn-rc-tablet {
+  transform: translateY(-1px);
+}
+
+.kun-wn-rc-cam {
+  width: 14px;
+  height: 3px;
+  margin: 0 auto 5px;
+  border-radius: 999px;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-ext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kun-wn-rc-ext-head {
+  width: 60%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: var(--dr-cobalt);
+  opacity: 0.65;
+}
+
+.kun-wn-rc-ext-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dr-cobalt-soft) 55%, var(--ds-surface-subtle));
+}
+
+.kun-wn-rc-ext-card > i {
+  width: 82%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-text) 40%, transparent);
+}
+
+.kun-wn-rc-ext-card > em {
+  width: 54%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-ext-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.kun-wn-rc-ext-bar > b {
+  height: 11px;
+  border-radius: 4px;
+  background: var(--dr-line);
+}
+
+.kun-wn-rc-ext-bar > b[data-tone='1'] {
+  background: var(--dr-cobalt-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dr-cobalt) 36%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kun-wn-kd-capsule,
+  .kun-wn-rc-tablet {
+    transition: none;
+  }
+  .kun-wn-drive-card:hover .kun-wn-kd-capsule,
+  .kun-wn-drive-card:hover .kun-wn-rc-tablet {
+    transform: none;
+  }
+}
