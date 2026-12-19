@@ -65,7 +65,7 @@ Object.assign(window.kunGui, {
 useChatStore.setState({ route: 'settings', settingsSection: 'general',
   workspaceRoot: '/fixture/workspace', activeThreadId: null, runtimeConnection: 'ready',
   threads: [], refreshThreads: async () => undefined, reloadUiSettings: async () => undefined,
-  probeRuntime: async () => undefined, applyI18nFromSettings: async () => undefined,
+  probeRuntime: async () => undefined,
   closeSettings: () => undefined, openCode: async () => undefined,
   openInitialSetup: () => undefined, openPlugins: () => undefined
 })

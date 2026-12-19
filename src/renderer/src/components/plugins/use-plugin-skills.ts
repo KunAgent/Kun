@@ -3,7 +3,7 @@ import type { SkillListItem, SkillRootListItem } from '@shared/kun-gui-api'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { loadPreferredSkillRootId, savePreferredSkillRootId, type SkillRootId } from '../../lib/skill-root-preference'
 import { useChatStore } from '../../store/chat-store'
-import { skillRootOptionsFromRoots } from '../plugin-marketplace-catalog'
+import { selectSkillRootOption, skillRootOptionsFromRoots } from '../plugin-marketplace-catalog'
 import { normalizeDisabledSkillIds, normalizeSkillId, type SkillRootOption } from '../plugin-marketplace-config'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
@@ -16,7 +16,8 @@ export function usePluginSkills({ t, workspaceRoot, active }: { t: Translate; wo
   const [roots, setRoots] = useState<SkillRootListItem[]>([])
   const [disabledIds, setDisabledIds] = useState<string[]>([])
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null)
-  const [rootId, setRootId] = useState<SkillRootId>(() => loadPreferredSkillRootId())
+  const [rootId, setRootIdState] = useState<SkillRootId>(() => loadPreferredSkillRootId())
+  const [manualSelection, setManualSelection] = useState(false)
 
   const refreshSkills = useCallback(async (): Promise<void> => {
     if (typeof window.kunGui?.listSkills !== 'function') {
@@ -79,19 +80,19 @@ export function usePluginSkills({ t, workspaceRoot, active }: { t: Translate; wo
   }, [active])
 
   const rootOptions = useMemo<SkillRootOption[]>(() => skillRootOptionsFromRoots(roots, t), [roots, t])
-  const selectedRoot = rootOptions.find((option) => option.id === rootId) ??
-    rootOptions.find((option) => option.enabled) ??
-    rootOptions[0]
+  const selectedRoot = useMemo(
+    () => selectSkillRootOption(rootOptions, rootId, { allowReadOnlyPreferred: manualSelection }),
+    [manualSelection, rootId, rootOptions]
+  )
 
-  useEffect(() => {
-    if (rootOptions.length === 0) return
-    if (rootOptions.some((option) => option.id === rootId)) {
-      savePreferredSkillRootId(rootId)
-      return
+  const setRootId = useCallback((nextId: SkillRootId): void => {
+    setRootIdState(nextId)
+    setManualSelection(true)
+    const target = rootOptions.find((option) => option.id === nextId)
+    if (!target || target.writable) {
+      savePreferredSkillRootId(nextId)
     }
-    const fallback = rootOptions.find((option) => option.enabled) ?? rootOptions[0]
-    if (fallback && fallback.id !== rootId) setRootId(fallback.id)
-  }, [rootId, rootOptions])
+  }, [rootOptions])
 
   /** Persists the enable state; throws so the caller can report the failure. */
   const setEnabled = useCallback(async (id: string, enabled: boolean): Promise<void> => {

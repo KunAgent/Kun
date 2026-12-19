@@ -205,7 +205,6 @@ export function SettingsViewLayout({ view }: { view: Record<string, any> }): Rea
           {!workspacePage ? (
             <SettingsPageHeader
               key={`header-${category}`}
-              category={category}
               title={categoryTitle}
               description={categoryDescription}
               status={autoApplyCategory ? (

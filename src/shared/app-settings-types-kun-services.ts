@@ -481,7 +481,7 @@ export type NotificationConfigV1 = {
   quotaReminders?: boolean
 }
 
-export const WINDOW_CLOSE_ACTIONS = ['quit'] as const
+export const WINDOW_CLOSE_ACTIONS = ['ask', 'tray', 'quit'] as const
 
 export type WindowCloseAction = typeof WINDOW_CLOSE_ACTIONS[number]
 
@@ -490,10 +490,12 @@ export type AppBehaviorConfigV1 = {
   startMinimized: boolean
   /** Keep the computer from sleeping while the Kun desktop host is running. */
   keepAwake?: boolean
+  /** macOS remote desktop sessions prevent idle sleep by default. */
+  remoteDesktopKeepAwake?: boolean
   /** Linux only. Use the desktop environment/window manager title bar after restart. */
   useSystemTitleBar?: boolean
   closeAction?: WindowCloseAction
-  /** Legacy migration input; normalization always writes false. */
+  /** Legacy compatibility field mirrored from closeAction === 'tray'. New code should use closeAction. */
   closeToTray: boolean
 }
 

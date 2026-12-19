@@ -3,10 +3,12 @@ import {
   DEFAULT_CURSOR_SPOTLIGHT_COLOR,
   normalizeDarkUiColors,
   normalizeChatContentMaxWidth,
+  normalizeStreamingTextEffect,
   normalizeUiFontScale,
   writeFontStackFor,
   type ChatContentMaxWidthPx,
   type DarkUiColorsPatchV1,
+  type StreamingTextEffect,
   type UiFontScale,
   type WriteTypographySettingsV1
 } from '@shared/app-settings'
@@ -95,6 +97,10 @@ export function applyChatContentMaxWidth(widthPx: ChatContentMaxWidthPx): void {
 
 export function applyCursorSpotlight(enabled: boolean): void {
   document.documentElement.dataset.cursorSpotlight = enabled ? 'on' : 'off'
+}
+
+export function applyStreamingTextEffect(effect?: StreamingTextEffect | null): void {
+  document.documentElement.dataset.streamingTextEffect = normalizeStreamingTextEffect(effect)
 }
 
 type Rgb = { r: number; g: number; b: number }

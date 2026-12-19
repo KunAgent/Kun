@@ -199,8 +199,8 @@ function emptyTimingAgg(): TimingAgg {
   }
 }
 
-/** Fold one request's timing fields into the thread aggregate. */
-function foldTiming(agg: TimingAgg, snapshot: UsageSnapshot): TimingAgg {
+/** Fold the same timed samples into thread and turn averages. TTFT is independent of TPS. */
+export function foldTiming(agg: TimingAgg, snapshot: UsageSnapshot): TimingAgg {
   const ttft = snapshot.requestTtftMs
   if (typeof ttft === 'number' && Number.isFinite(ttft) && ttft >= 0) {
     agg.ttftSumMs += ttft
@@ -211,7 +211,8 @@ function foldTiming(agg: TimingAgg, snapshot: UsageSnapshot): TimingAgg {
   if (
     typeof generation === 'number' &&
     Number.isFinite(generation) &&
-    generation >= 0 &&
+    generation > 0 &&
+    Number.isFinite(tokens) &&
     tokens > 0
   ) {
     agg.generationSumMs += generation

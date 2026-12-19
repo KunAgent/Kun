@@ -356,14 +356,6 @@ export function ProjectBoardView(props: Props): ReactElement {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
-      <ProjectBoardHeader
-        workspaceRoot={selected}
-        activeTab={board.activeTab}
-        leftSidebarCollapsed={props.leftSidebarCollapsed}
-        onToggleLeftSidebar={props.onToggleLeftSidebar}
-        onTab={board.setActiveTab}
-        onNewTask={() => setDialog({ status: 'pending' })}
-      />
       {!runtimeReady ? (
         <div className="ds-no-drag flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-6 py-2 text-xs text-amber-800 dark:text-amber-200">
           <WifiOff className="h-3.5 w-3.5" /> {t('projectBoardOffline')}
@@ -426,6 +418,14 @@ export function ProjectBoardView(props: Props): ReactElement {
           </div>
         )}
       </div>
+      <ProjectBoardHeader
+        workspaceRoot={selected}
+        activeTab={board.activeTab}
+        leftSidebarCollapsed={props.leftSidebarCollapsed}
+        onToggleLeftSidebar={props.onToggleLeftSidebar}
+        onTab={board.setActiveTab}
+        onNewTask={() => setDialog({ status: 'pending' })}
+      />
       {selection.status && selection.cardIds.length > 0 ? (
         <ProjectBoardSelectionToolbar
           count={selection.cardIds.length}

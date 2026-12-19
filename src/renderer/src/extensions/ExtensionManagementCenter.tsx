@@ -171,29 +171,6 @@ export function ExtensionManagementCenter({
 
   return (
     <section className="ds-extension-center flex h-full min-h-0 flex-1 flex-col bg-ds-main" aria-label={copy('Kun 扩展管理中心', 'Kun Extension Center')}>
-      <header className="ds-drag flex h-14 shrink-0 items-center gap-3 border-b border-ds-border-muted px-4">
-        <SidebarTitlebarToggleButton
-          onClick={onToggleLeftSidebar}
-          title={leftSidebarCollapsed ? copy('展开侧栏', 'Expand sidebar') : copy('收起侧栏', 'Collapse sidebar')}
-          ariaLabel={leftSidebarCollapsed ? copy('展开侧栏', 'Expand sidebar') : copy('收起侧栏', 'Collapse sidebar')}
-        />
-        <Puzzle className="h-5 w-5 text-accent" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-semibold text-ds-ink">{copy('扩展', 'Extensions')}</h1>
-          <div className="truncate text-[10.5px] text-ds-faint">{copy('完整应用、Agent、工具和 Provider 扩展', 'Full apps, Agent, tool, and Provider extensions')}</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={loading}
-          aria-busy={loading}
-          className="ds-no-drag inline-flex items-center gap-2 rounded-lg border border-ds-border px-2.5 py-1.5 text-[11px] font-semibold text-ds-muted hover:bg-ds-hover disabled:opacity-50"
-        >
-          <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
-          {copy('刷新', 'Refresh')}
-        </button>
-      </header>
-
       <div className="ds-no-drag border-b border-ds-border-muted px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">
           {([
@@ -433,6 +410,29 @@ export function ExtensionManagementCenter({
           )}
         </div>
       </div>
+
+      <header className="ds-drag -order-1 flex h-14 shrink-0 items-center gap-3 border-b border-ds-border-muted px-4">
+        <SidebarTitlebarToggleButton
+          onClick={onToggleLeftSidebar}
+          title={leftSidebarCollapsed ? copy('展开侧栏', 'Expand sidebar') : copy('收起侧栏', 'Collapse sidebar')}
+          ariaLabel={leftSidebarCollapsed ? copy('展开侧栏', 'Expand sidebar') : copy('收起侧栏', 'Collapse sidebar')}
+        />
+        <Puzzle className="h-5 w-5 text-accent" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[15px] font-semibold text-ds-ink">{copy('扩展', 'Extensions')}</h1>
+          <div className="truncate text-[10.5px] text-ds-faint">{copy('完整应用、Agent、工具和 Provider 扩展', 'Full apps, Agent, tool, and Provider extensions')}</div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={loading}
+          aria-busy={loading}
+          className="ds-no-drag inline-flex items-center gap-2 rounded-lg border border-ds-border px-2.5 py-1.5 text-[11px] font-semibold text-ds-muted hover:bg-ds-hover disabled:opacity-50"
+        >
+          <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
+          {copy('刷新', 'Refresh')}
+        </button>
+      </header>
     </section>
   )
 }

@@ -11,6 +11,7 @@ import type {
   PruneThreadResponse,
   RestoreSnapshotResponse,
   RewindThreadResponse,
+  ScheduleMissedPolicy,
   StartTurnRequest,
   StartTurnResponse,
   SteeringEntry,
@@ -80,6 +81,22 @@ export interface TurnServiceOperations {
     beforeTurnId?: string
     afterTurnId?: string
   }): Promise<{ threadId: string; turnId: string; queuedPosition: number }>;
+  /** Update the scheduled time of a queued turn or promote it immediately (`sendNow: true`). */
+  updateQueuedTurnSchedule(input: {
+    threadId: string
+    turnId: string
+    sendNow?: boolean
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: ScheduleMissedPolicy
+  }): Promise<{
+    threadId: string
+    turnId: string
+    status: TurnStatus
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: ScheduleMissedPolicy
+  }>;
   rewindThread(input: {
     threadId: string
     turnId: string

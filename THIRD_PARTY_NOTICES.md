@@ -152,10 +152,11 @@ GNU General Public License v3.0: https://www.gnu.org/licenses/gpl-3.0.html
 sanoTTS: https://github.com/Ampixa/sanoTTS
 espeak-ng: https://github.com/espeak-ng/espeak-ng/blob/master/COPYING
 
-## Kubai Icons (`kubai-line` subset)
+## Kubai Icons
 
-Kun includes a selected subset of the `icons-line` icon data and line motion
-runtime adapted from `kubai087/kubai-icons` under the MIT License
+Kun includes a subset of the `icons-line` data and line motion runtime for
+the workbench and layered icons from `kubai-icons-react` and `kubai-icons`
+for Settings. Kubai Icons is distributed under the MIT License
 (`LICENSE-ICONS`). Source: https://github.com/kubai087/kubai-icons
 
 MIT License
@@ -216,6 +217,35 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 The MIT License (MIT) (for portions derived from Feather)
 
 Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Supabase Agent Skills (`supabase` curated Skill)
+
+Kun bundles the `skills/supabase` curated skill package from
+[supabase/agent-skills](https://github.com/supabase/agent-skills), source
+revision `c9be0e931b7930f7d02126d04774d904c381e7d7` (v0.1.9), under the MIT
+License. Each installed copy includes `LICENSE` alongside `SKILL.md`.
+
+MIT License
+
+Copyright (c) 2026 Supabase
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

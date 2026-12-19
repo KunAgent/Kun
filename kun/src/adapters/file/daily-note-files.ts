@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { access, readFile, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isDailyNoteRevision, isNoteDay, type DailyNoteSaveResult, type DailyNoteSnapshot } from '../../contracts/daily-notes.js'
+import { isDailyNoteRevision, isNoteDay, isNotePageKey, UNDATED_NOTE_DAY, type DailyNoteSaveResult, type DailyNoteSnapshot } from '../../contracts/daily-notes.js'
 import { atomicWriteFile } from './atomic-write.js'
 import { withExclusiveFileLock } from './exclusive-file-lock.js'
 
@@ -66,8 +66,19 @@ export class DailyNoteFiles {
     }
   }
 
+  async listPageKeys(): Promise<string[]> {
+    const days = await this.listDays()
+    try {
+      await access(this.notePath(UNDATED_NOTE_DAY))
+      return [UNDATED_NOTE_DAY, ...days]
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return days
+      throw error
+    }
+  }
+
   async save(day: string, markdown: string, expectedRevision: string): Promise<DailyNoteSaveResult> {
-    if (!isNoteDay(day)) throw new Error('Invalid note date')
+    if (!isNotePageKey(day)) throw new Error('Invalid note date')
     if (typeof markdown !== 'string') throw new Error('Invalid note content')
     if (!isDailyNoteRevision(expectedRevision)) throw new Error('Invalid note revision')
     return this.mutate(async write => {
@@ -152,7 +163,7 @@ export class DailyNoteFiles {
   }
 
   private notePath(day: string): string {
-    if (!isNoteDay(day)) throw new Error('Invalid note date; expected YYYY-MM-DD')
+    if (!isNotePageKey(day)) throw new Error('Invalid note date; expected YYYY-MM-DD or inbox')
     return join(this.directory, `${day}.md`)
   }
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Check } from 'lucide-react'
 import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 import type { ChatBlock, UserInputQuestion } from '../../agent/types'
+import { AgentRose } from './AgentRose'
 import { answerDisplayValues, answersByQuestionId } from './user-input-panel-logic'
 import './timeline-records.css'
 
@@ -165,8 +166,8 @@ export function UserInputRecord({
   if (state.kind === 'waiting') {
     line = (
       <div className="ds-timeline-record" title={allQuestions || undefined}>
-        <RecordWaitingDot />
-        <span className="ds-timeline-record-label">
+        <AgentRose state="waiting" motionKey={block.turnId} />
+        <span className="ds-timeline-record-label" role="status" aria-live="polite">
           {state.questionCount > 1
             ? t('composerRecords.waitingCount', { count: state.questionCount })
             : t('composerRecords.waiting')}

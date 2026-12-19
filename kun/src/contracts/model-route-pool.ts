@@ -215,6 +215,8 @@ export type ModelFailureMetadata = {
   /** False only when this failed attempt stopped before invoking the transport. */
   requestSent?: boolean
   httpStatus?: number
+  /** Allowlisted response media type without parameters, or 'missing'/'other'. */
+  responseContentType?: string
   providerCode?: string
   retryAfterMs?: number
   /** Provider-declared quota reset instant (ISO 8601), when known. */

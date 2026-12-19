@@ -107,4 +107,34 @@ describe('queue row rules', () => {
     expect(queuedMessageStatus(message({ deliveryState: 'failed' }), false, t))
       .toEqual({ tone: 'danger', label: 'queuedMessageFailed' })
   })
+
+  it('treats scheduled messages separately from steering and surfaces missed warnings', () => {
+    const scheduled = message({
+      deliveryState: 'in_flight',
+      deliveryTurnId: 'turn_sched_1',
+      scheduledFor: '2026-12-17T00:35:00.000Z'
+    })
+    expect(queuedMessageRowState(scheduled, running, t)).toMatchObject({
+      scheduled: true,
+      missedSchedule: false,
+      canGuide: false,
+      guideHidden: true
+    })
+    expect(queuedMessageStatus(scheduled, false, t)).toBeNull()
+
+    const missed = {
+      ...scheduled,
+      scheduleMissedAt: '2026-12-17T01:05:00.000Z'
+    }
+    expect(queuedMessageRowState(missed, running, t)).toMatchObject({
+      scheduled: true,
+      missedSchedule: true,
+      canGuide: false,
+      guideHidden: true
+    })
+    expect(queuedMessageStatus(missed, false, t)).toEqual({
+      tone: 'warning',
+      label: 'scheduledSend.missedStatus'
+    })
+  })
 })

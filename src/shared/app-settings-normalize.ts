@@ -60,6 +60,7 @@ import {
 } from './app-settings-remote'
 import { normalizeDarkUiColors } from './app-settings-dark-ui'
 import { normalizeColorPaletteSettings } from './app-settings-color-palette'
+import { normalizeStreamingTextEffect } from './streaming-text-effect'
 
 export function normalizeAppSettings(settings: AppSettingsV1): AppSettingsV1 {
   const migrated = shouldMigrateLegacySettings(settings)
@@ -126,7 +127,8 @@ export function normalizeAppSettings(settings: AppSettingsV1): AppSettingsV1 {
     composerSendKey: normalizeComposerSendKey(maybeSettings.composerSendKey),
     cursorSpotlight: maybeSettings.cursorSpotlight !== false,
     cursorSpotlightColor: normalizeCursorSpotlightColor(maybeSettings.cursorSpotlightColor),
-    homeGlyphRipple: maybeSettings.homeGlyphRipple !== false,
+    streamingTextEffect: normalizeStreamingTextEffect(maybeSettings.streamingTextEffect),
+    homeGlyphRipple: maybeSettings.homeGlyphRipple === true,
     darkUiColors: normalizeDarkUiColors(maybeSettings.darkUiColors),
     colorPalette: normalizeColorPaletteSettings(maybeSettings.colorPalette, maybeSettings.darkUiColors),
     provider: providerSettings,
@@ -377,19 +379,21 @@ export function normalizeAppBehaviorSettings(
   settings?: Partial<AppBehaviorConfigV1>
 ): AppBehaviorConfigV1 {
   const openAtLogin = settings?.openAtLogin === true
-  const closeAction = normalizeWindowCloseAction(settings?.closeAction) ?? 'quit'
+  const closeAction = normalizeWindowCloseAction(settings?.closeAction)
+    ?? (settings?.closeToTray === true ? 'tray' : 'ask')
   return {
     openAtLogin,
     startMinimized: openAtLogin && settings?.startMinimized === true,
     keepAwake: settings?.keepAwake === true,
+    // Preserve the historical default and the shape of legacy settings.
+    ...(typeof settings?.remoteDesktopKeepAwake === 'boolean' ? { remoteDesktopKeepAwake: settings.remoteDesktopKeepAwake } : {}),
     useSystemTitleBar: settings?.useSystemTitleBar === true,
     closeAction,
-    closeToTray: false
+    closeToTray: closeAction === 'tray'
   }
 }
 
 export function normalizeWindowCloseAction(value: unknown): WindowCloseAction | null {
-  if (value === 'ask' || value === 'tray') return 'quit'
   return typeof value === 'string' && WINDOW_CLOSE_ACTIONS.includes(value as WindowCloseAction)
     ? value as WindowCloseAction
     : null
@@ -399,7 +403,14 @@ export function mergeAppBehaviorSettings(
   current: AppBehaviorConfigV1,
   patch?: Partial<AppBehaviorConfigV1>
 ): AppBehaviorConfigV1 {
-  return normalizeAppBehaviorSettings({ ...current, ...patch })
+  const translatedPatch: Partial<AppBehaviorConfigV1> | undefined =
+    patch && patch.closeAction === undefined && patch.closeToTray !== undefined
+      ? {
+          ...patch,
+          closeAction: patch.closeToTray ? 'tray' : 'quit'
+        }
+      : patch
+  return normalizeAppBehaviorSettings({ ...current, ...(translatedPatch ?? {}) })
 }
 
 function shouldMigrateLegacySettings(settings: AppSettingsV1): boolean {

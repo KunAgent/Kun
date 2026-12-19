@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 
 const state = vi.hoisted(() => {
   class FakeTray {
@@ -71,18 +71,20 @@ vi.mock('./main-app-context', () => ({
   mainState: {
     appBehavior: {}, tray: null, trayAvailable: false, trayMenu: null, trayMenuOpenPromise: null,
     trayQuotaWindow: null, trayQuotaWindowReady: null, trayQuotaToggleGeneration: 0,
-    mainWindow: null, createWindow: vi.fn(), store: { load: vi.fn() }
+    closeWindowPromptOpen: false, settledRuntimeSettings: null,
+    mainWindow: null, createWindow: vi.fn(), store: { load: vi.fn(), patch: vi.fn() }
   },
-  nativeDialogCoordinator: { run: vi.fn() },
+  nativeDialogCoordinator: { run: vi.fn((_wc, fn: () => unknown) => fn()) },
   trayIcon: { isEmpty: () => false }
 }))
 
-import { mainState } from './main-app-context'
+import { mainState, nativeDialogCoordinator } from './main-app-context'
 import { runtimeShutdown } from './main-lifecycle'
 import { notifyApplicationQuitting } from './app-quit-signal'
 import {
   handleMainWindowClose,
   hideTrayQuotaPopover,
+  resetHiddenToTrayNoticeForTests,
   syncTray,
   TRAY_QUOTA_IDLE_DESTROY_MS
 } from './main-tray'
@@ -102,7 +104,14 @@ describe('syncTray', () => {
     mainState.trayQuotaWindow = null
     mainState.trayQuotaWindowReady = null
     mainState.trayQuotaToggleGeneration = 0
+    mainState.closeWindowPromptOpen = false
+    mainState.settledRuntimeSettings = null
+    resetHiddenToTrayNoticeForTests()
     vi.mocked(app.quit).mockClear()
+    vi.mocked(dialog.showMessageBox).mockReset()
+    vi.mocked(mainState.store.load).mockReset()
+    vi.mocked(mainState.store.patch).mockReset()
+    vi.mocked(nativeDialogCoordinator.run).mockImplementation((_wc, fn: () => unknown) => fn() as never)
     vi.mocked(runtimeShutdown.requestQuit).mockClear()
     vi.mocked(notifyApplicationQuitting).mockClear()
     vi.mocked(resolveMainWindowCloseDecision).mockReset()
@@ -118,6 +127,67 @@ describe('syncTray', () => {
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(notifyApplicationQuitting).toHaveBeenCalledWith(window)
     expect(app.quit).toHaveBeenCalledOnce()
+  })
+
+  it('hides the main window and tray popover without quitting for a saved tray close action', () => {
+    vi.mocked(resolveMainWindowCloseDecision).mockReturnValue('hide-to-tray')
+    const quotaWindow = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      hide: vi.fn(),
+      destroy: vi.fn(),
+      webContents: { isDevToolsOpened: () => false }
+    }
+    mainState.trayQuotaWindow = quotaWindow as never
+    const event = { preventDefault: vi.fn() }
+    const window = { isDestroyed: () => false, hide: vi.fn() }
+
+    handleMainWindowClose(window as never, event as never)
+
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(quotaWindow.hide).toHaveBeenCalledOnce()
+    expect(window.hide).toHaveBeenCalledOnce()
+    expect(notifyApplicationQuitting).not.toHaveBeenCalled()
+    expect(app.quit).not.toHaveBeenCalled()
+  })
+
+  it('prompts on ask close action, remembers tray choice, and hides to tray', async () => {
+    vi.mocked(resolveMainWindowCloseDecision).mockReturnValue('prompt')
+    mainState.trayAvailable = true
+    vi.mocked(mainState.store.load).mockResolvedValueOnce(settings('ask'))
+    vi.mocked(mainState.store.patch).mockResolvedValueOnce(settings('tray'))
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+    const event = { preventDefault: vi.fn() }
+    const window = { isDestroyed: () => false, hide: vi.fn(), webContents: {} }
+
+    handleMainWindowClose(window as never, event as never)
+    await vi.waitFor(() => {
+      expect(window.hide).toHaveBeenCalledOnce()
+    })
+
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(mainState.store.patch).toHaveBeenCalledWith({ appBehavior: { closeAction: 'tray' } })
+    expect(app.quit).not.toHaveBeenCalled()
+    expect(mainState.closeWindowPromptOpen).toBe(false)
+  })
+
+  it('prompts on ask close action, remembers quit choice, and triggers real quit', async () => {
+    vi.mocked(resolveMainWindowCloseDecision).mockReturnValue('prompt')
+    mainState.trayAvailable = true
+    vi.mocked(mainState.store.load).mockResolvedValueOnce(settings('ask'))
+    vi.mocked(mainState.store.patch).mockResolvedValueOnce(settings('quit'))
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: true })
+    const event = { preventDefault: vi.fn() }
+    const window = { isDestroyed: () => false, hide: vi.fn(), webContents: {} }
+
+    handleMainWindowClose(window as never, event as never)
+    await vi.waitFor(() => {
+      expect(app.quit).toHaveBeenCalledOnce()
+    })
+
+    expect(mainState.store.patch).toHaveBeenCalledWith({ appBehavior: { closeAction: 'quit' } })
+    expect(notifyApplicationQuitting).toHaveBeenCalledWith(window)
+    expect(mainState.closeWindowPromptOpen).toBe(false)
   })
 
   it('creates a quota tray entry when closing the window quits the app', () => {

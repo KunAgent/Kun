@@ -250,7 +250,9 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
       !PRIVATE_PUBLICATION_TOOL_NAMES.includes(call.toolName as typeof PRIVATE_PUBLICATION_TOOL_NAMES[number]))
     if (forbidden.length) {
       await this.deps.suppressToolCalls(this.toolDispatchInput(input, forbidden, true),
-        'The private Room must publish a response before doing work. This call was not executed.')
+        `Private Room ${gate} gate: this call was not executed. This is not a service failure. ` +
+        `If still gated, call send_im_message alone with phase ${gate}, or phase final if complete. ` +
+        `After an accepted ${gate} message, retry still-needed work separately in the next model step.`)
     }
     const permittedCalls = forbidden.length ? completedToolCalls.filter((call) => !forbidden.includes(call)) : completedToolCalls
     if (gate !== 'none' && permittedCalls.length === 0) return this.recoverPrivatePublication(input)

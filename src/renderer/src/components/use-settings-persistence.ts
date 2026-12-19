@@ -17,6 +17,7 @@ import { parseSettingsSaveIssue } from './settings-save-error'
 
 export function useSettingsPersistence(scope: Record<string, any>): Record<string, any> {
   const { closeSettings, openInitialSetup, applyI18n, reloadUiSettings, probeRuntime, form, setForm, setSaveStatus, setSaveError, setSaveIssue, saveTimer, statusTimer, draftVersion, pendingSnapshotRef, persistedSettingsRef, flushOnUnmountRef, settingsPlatform, settingsHomeDir } = scope
+  const { rebaseKundive = (snapshot: AppSettingsV1) => snapshot } = scope
   const inFlight = useRef<Promise<boolean> | null>(null)
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current)
@@ -25,6 +26,7 @@ export function useSettingsPersistence(scope: Record<string, any>): Record<strin
     flushOnUnmountRef.current()
   }, [saveTimer, statusTimer, flushOnUnmountRef])
   const saveSnapshot = async (snapshot: AppSettingsV1, version: number): Promise<boolean> => {
+    snapshot = rebaseKundive(snapshot, version)
     if (!hasValidPort(snapshot)) return false
     setSaveStatus('saving')
     setSaveError(null)
@@ -42,11 +44,12 @@ export function useSettingsPersistence(scope: Record<string, any>): Record<strin
       // it would relabel the host UI, and re-applying the host locale would
       // clobber the device pick.
       if (isRemoteWeb()) delete patch.locale
-      const next = coerceRendererSettings(
+      const saved = coerceRendererSettings(
         Object.keys(patch).length > 0
           ? await rendererRuntimeClient.setSettings(patch)
           : await rendererRuntimeClient.getSettings({ forceRefresh: true })
       )
+      const next = rebaseKundive(saved, version)
       persistedSettingsRef.current = next
       if (version !== draftVersion.current) return false
       setForm(next)
@@ -69,7 +72,7 @@ export function useSettingsPersistence(scope: Record<string, any>): Record<strin
       setSaveError(message)
       setSaveIssue(parseSettingsSaveIssue(message, snapshot))
       setSaveStatus('error')
-      pendingSnapshotRef.current = snapshot
+      pendingSnapshotRef.current = rebaseKundive(snapshot, version)
       void window.kunGui?.logError?.('settings', 'Failed to apply settings', { message }).catch(() => undefined)
       return false
     }

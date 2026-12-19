@@ -13,6 +13,7 @@ import type { WaylandSession } from './wayland-session'
 import { SystemOutput } from './system-output'
 import { NativePrivacyScreen, privacyScreenSupported } from './privacy-screen'
 import { isKunMobileDisplay } from './virtual-display'
+import { bindDesktopFiles } from './desktop-files-host'
 function bounded(value: unknown, max: number) { try { return Buffer.byteLength(JSON.stringify(value)) <= max } catch { return false } }
 export interface DesktopCapturePort {
   start(iceServers: unknown[], quality: string, systemAudio?: boolean): Promise<{ type: 'offer'; sdp: string }>
@@ -25,6 +26,9 @@ export interface DesktopCapturePort {
 }
 /** A dedicated nonpersistent renderer. Main never accepts capture IPC from the workbench. */
 export class ElectronDesktopCapture implements DesktopCapturePort {
+  private fileAuthority?: () => boolean
+  private disposeFiles?: () => void
+  authorizeDesktopFiles(current: () => boolean) { this.fileAuthority = current }
   private window?: BrowserWindow
   private sequence = 0
   private calls = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>()
@@ -35,6 +39,12 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
   private processIdentity?: { pid: number; birth: string }
   private audio?: Pick<SystemOutput, 'start' | 'stop'>
   private loopbackAllowed = false
+  private outputUntil = 0
+  private outputAuthority?: () => boolean
+  authorizeVirtualOutput(current: () => boolean) { this.outputAuthority = current }
+  private outputAllowed() {
+    return !this.closing && performance.now() < this.outputUntil && this.outputAuthority?.() === true
+  }
   private curtain?: NativePrivacyScreen
   private privacyChanging = false
   private audioPending = 0
@@ -83,13 +93,15 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
     this.window = window
     markProtectedWindowContents(window.webContents)
     this.url = pathToFileURL(join(directory, 'capture/index.html')).href
+    if (this.fileAuthority) this.disposeFiles = bindDesktopFiles(window, 'capture', this.url, () =>
+      !this.closing && this.window === window && !this.curtain && this.fileAuthority?.() === true)
     const ses = window.webContents.session
     const trustedCapture = (contents: Electron.WebContents | null) => !this.closing && contents === window.webContents && contents.getURL() === this.url
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-      callback(trustedCapture(contents) && permitsDesktopCapture(String(permission), details, 'request', this.loopbackAllowed))
+      callback(trustedCapture(contents) && permitsDesktopCapture(String(permission), details, 'request', this.loopbackAllowed, this.outputAllowed()))
     })
     ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
-      return trustedCapture(contents) && permitsDesktopCapture(String(permission), details, 'check', this.loopbackAllowed)
+      return trustedCapture(contents) && permitsDesktopCapture(String(permission), details, 'check', this.loopbackAllowed, this.outputAllowed())
     })
     ses.setDisplayMediaRequestHandler(async (request, callback) => {
       if (this.closing || this.portal || !request.videoRequested || (request.audioRequested && !this.loopbackAllowed) || request.frame !== window.webContents.mainFrame || request.frame.url !== this.url) { callback({}); return }
@@ -158,6 +170,9 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
   async ice(candidates: unknown[]) { await this.command('ice', { candidates }) }
   async send(label: string, data: unknown, remainingMs = 0) {
     if ((data as { type?: string })?.type === 'probe') this.curtain?.lease(remainingMs)
+    if (label === 'kun.capture.microphone.v1') {
+      this.outputUntil = Number.isFinite(remainingMs) && remainingMs > 0 ? performance.now() + Math.min(remainingMs, 6000) : 0
+    }
     await this.command('send', { label, data, remainingMs })
   }
   async privacy(enabled?: boolean, authorize?: () => void): Promise<boolean> {
@@ -211,6 +226,9 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
   }
   async quality(quality: string) { await this.command('quality', { quality }) }
   async stop() {
+    this.outputAuthority = undefined; this.outputUntil = 0
+    this.fileAuthority = undefined
+    this.disposeFiles?.(); this.disposeFiles = undefined
     this.portal?.detach(this.portalFrame); this.nextFrame = undefined
     this.loopbackAllowed = false
     const helpers = Promise.allSettled([this.curtain?.stop(), this.audio?.stop()])

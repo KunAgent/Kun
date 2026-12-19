@@ -111,6 +111,36 @@ function input(sourceRoot: string, extra: Partial<CreateTaskWorkspaceRequest> = 
 }
 
 describe('TaskWorkspaceService', () => {
+  it('keeps independent worktrees pinned across branch movement, duplicate admission and reload', async () => {
+    const { service, store, dataDir } = await harness().make()
+    const repo = await mkdtemp(join(tmpdir(), 'kun-parallel-'))
+    roots.push(repo)
+    const sha = await initRepo(repo, { 'a.txt': 'base' })
+    const targetBranch = (await gitOutput(repo, ['branch', '--show-current'])).trim()
+    const signal = new AbortController().signal
+    const pin = await service.resolveParallelStart(repo, { kind: 'current-head' }, signal)
+    expect(pin).toMatchObject({ sha, targetBranch })
+    const group = { parallelGroupId: 'intent-1', targetBranch: pin.targetBranch }
+    const request = input(repo, { startFrom: { kind: 'commit', sha: pin.sha } })
+    const first = service.create(request, signal, group)
+    expect(service.create(request, signal, group).workspaceId).toBe(first.workspaceId)
+    const a = await waitState(service, first.workspaceId, ['ready'])
+    await git(repo, ['commit', '--allow-empty', '-m', 'move source'])
+    const second = service.create({ ...request, unitId: 'unit-2' }, signal, group)
+    const b = await waitState(service, second.workspaceId, ['ready'])
+    expect(b.path).not.toBe(a.path)
+    expect(b.branch).not.toBe(a.branch)
+    await store.flush()
+    const loaded = new TaskWorkspaceStore({ dataDir })
+    await loaded.load()
+    stores.push(loaded)
+    for (const record of [a, b]) {
+      expect((await gitOutput(record.path, ['rev-parse', 'HEAD'])).trim()).toBe(sha)
+      expect(loaded.get(record.workspaceId)).toMatchObject({ ...group, baseRevision: sha })
+    }
+    expect(() => service.create(request, signal, { ...group, targetBranch: 'other' })).toThrow(/baseline changed/)
+  }, 30_000)
+
   it('does not backfill a legacy checkout or infer delivery from a clean worktree', async () => {
     const { service, store } = await harness().make()
     const root = await mkdtemp(join(tmpdir(), 'kun-tws-identity-'))
@@ -163,6 +193,32 @@ describe('TaskWorkspaceService', () => {
       reclamation: { status: 'reclaimed', branchKept: true } })
     await expect(stat(ready.path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('preserve\n')
+  })
+
+  it('keeps an otherwise auto-eligible parallel result until a fresh manual confirmation', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service, store } = await harness({ nowIso: () => now }).make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-parallel-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'preserve\n' })
+    const { workspaceId: id } = service.create(input(repo))
+    const ready = await waitState(service, id, ['ready'])
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    await service.recordReclaimClosureEvidence(id)
+    const closed = await service.noteReclaimClosure(id)
+    // Keep the fixture marker out of writes through the pre-batch strict schema.
+    Object.defineProperty(store.get(id)!, 'parallelGroupId', { value: 'batch-1' })
+    now = closed.reclamation!.eligibleAt!
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
+    const preview = await service.previewReclaim(id)
+    expect(preview.classification).toBe('safe')
+    now = new Date(Date.parse(now) + 5 * 60_000).toISOString()
+    await expect(service.reclaim(id, preview.version)).rejects.toThrow(/preview expired/)
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
+    const fresh = await service.previewReclaim(id)
+    await expect(service.reclaim(id, fresh.version)).resolves.toMatchObject({ reclamation: { status: 'reclaimed' } })
   })
 
   it('binds research closure evidence to the verified external report bytes', async () => {

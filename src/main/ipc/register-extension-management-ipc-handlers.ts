@@ -1,6 +1,12 @@
+import { DEFAULT_WORKSPACE_ROOT } from '../settings-store-foundation'
+import {
+  listLocalProviderExtensionCandidates,
+  resolveSafeLocalProviderDirectory
+} from '../extensions/local-provider-candidates'
 import {
   dialog,
-  ipcMain
+  ipcMain,
+  shell
 } from 'electron'
 import {
   join
@@ -16,6 +22,7 @@ import {
   extensionLoadConfigurationRequestSchema,
   extensionNotificationResponseRequestSchema,
   extensionPermissionGrantRequestSchema,
+  extensionPermissionReviewRequestSchema,
   extensionReloadRequestSchema,
   extensionRollbackRequestSchema,
   extensionScopedRequestSchema,
@@ -104,6 +111,24 @@ export function registerExtensionManagementIpcHandlers(
           properties: ['openDirectory']
         })
     return { canceled: result.canceled, path: result.canceled ? null : result.filePaths[0] ?? null }
+  })
+
+  ipcMain.handle('extension:list-local-provider-candidates', async (event) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return listLocalProviderExtensionCandidates(DEFAULT_WORKSPACE_ROOT)
+  })
+
+  ipcMain.handle('extension:open-local-provider-directory', async (event, payload: unknown) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    if (typeof payload !== 'string' || !payload.trim() || payload.length > 4096) {
+      return { ok: false, error: 'Invalid directory path.' }
+    }
+    const safeDirectory = await resolveSafeLocalProviderDirectory(DEFAULT_WORKSPACE_ROOT, payload)
+    if (!safeDirectory) {
+      return { ok: false, error: 'Directory must be inside the local-providers folder.' }
+    }
+    const openError = await shell.openPath(safeDirectory)
+    return openError ? { ok: false, error: openError } : { ok: true }
   })
 
   ipcMain.handle('extension:workbench:get', async (event, payload: unknown) => {
@@ -236,7 +261,15 @@ export function registerExtensionManagementIpcHandlers(
     const request = parsePayload('extension:install', extensionInstallRequestSchema, payload)
     const { consentRequestId, ...inputBody } = request
     const identity = await resolveInstallIdentity(inputBody, options.runtimeRequest)
-    const body = {
+    const workspaceRoot = inputBody.source === 'development' ? inputBody.workspaceRoot : undefined
+    if (workspaceRoot && !identity.modelProvider) throw new Error('Expected a model provider extension.')
+    const body = workspaceRoot && inputBody.source === 'development' ? {
+      source: inputBody.source,
+      path: inputBody.path,
+      grantedPermissions: identity.requestedPermissions,
+      enable: false,
+      providerReview: { workspaceRoot, extensionId: identity.extensionId, expectedVersion: identity.extensionVersion }
+    } : {
       ...inputBody,
       grantedPermissions: inputBody.grantedPermissions ?? identity.requestedPermissions
     }
@@ -244,11 +277,14 @@ export function registerExtensionManagementIpcHandlers(
       extensionId: identity.extensionId,
       extensionVersion: identity.extensionVersion,
       operationKind: 'extension.install',
+      workspaceRoot,
       parameters: body,
       senderId: event.sender.id
-    }, consentRequestId, {
-      title: 'Install extension',
-      message: `Install ${identity.extensionId} ${identity.extensionVersion}?`,
+    }, workspaceRoot ? undefined : consentRequestId, {
+      title: workspaceRoot ? 'Install and trust model provider' : 'Install extension',
+      message: workspaceRoot
+        ? `Install ${identity.extensionId} ${identity.extensionVersion}, grant the listed permissions and activate it only in this workspace?`
+        : `Install ${identity.extensionId} ${identity.extensionVersion}?`,
       detail: formatInstallReviewDetail(identity)
     }, () => options.runtimeRequest('/v1/extensions/install', 'POST', JSON.stringify(body)))
     if (!result.ok) throw runtimeResultError(result)
@@ -415,43 +451,41 @@ export function registerExtensionManagementIpcHandlers(
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     const request = parsePayload(
       'extension:review-permissions',
-      extensionScopedRequestSchema,
+      extensionPermissionReviewRequestSchema,
       payload
     )
-    const extension = await options.descriptors.resolvePackage(
-      request.extensionId,
-      request.workspaceRoot
-    )
-    const permissions = [...extension.grantedPermissions].sort()
-    const parameters = {
-      extensionId: request.extensionId,
-      extensionVersion: extension.extensionVersion,
-      permissions,
-      ...(request.workspaceRoot ? { workspaceRoot: request.workspaceRoot } : {})
+    const { extensionId, workspaceRoot } = request
+    const extension = await options.descriptors.resolveForReview(extensionId, workspaceRoot)
+    const { manifest, extensionVersion: expectedVersion, development } = extension
+    if (!manifest.contributes.modelProviders.length) throw new Error('Expected a model provider extension.')
+    const permissions = [...manifest.permissions].sort()
+    const body = {
+      workspaceRoot, expectedVersion, permissions,
+      ...(development ? { expectedPath: extension.packageRoot } : { enableAfterApply: true })
     }
-    const authorization = await options.protectedActions.authorize({
-      extensionId: request.extensionId,
-      extensionVersion: extension.extensionVersion,
+    const result = await performProtectedRuntimeOperation(options, event, {
+      extensionId, extensionVersion: expectedVersion, workspaceRoot,
       operationKind: 'extension.permissions',
-      parameters,
-      workspaceRoot: request.workspaceRoot,
+      parameters: body,
       senderId: event.sender.id
-    }, {
-      title: 'Review extension permissions',
-      message: `Review permissions for ${request.extensionId} ${extension.extensionVersion}.`,
-      detail: permissions.length > 0
-        ? `Requested broker permissions:\n${permissions.map((permission) => `• ${permission}`).join('\n')}\n\nNode extensions execute with your operating-system user privileges; this permission list is not an OS sandbox.`
-        : 'This version requests no broker permissions. Node code still executes with your operating-system user privileges.'
-    })
-    return authorization.approved
-      ? {
-          approved: true,
-          consentRequestId: authorization.requestId,
-          expiresAt: new Date(authorization.expiresAt).toISOString(),
-          extensionVersion: extension.extensionVersion,
-          permissions
-        }
-      : { approved: false }
+    }, undefined, {
+      title: 'Review permissions and enable extension',
+      message: `Grant the listed permissions to ${extensionId} ${expectedVersion} and activate it only in this workspace?`,
+      detail: [
+        'After approval, Kun will apply these permissions and enable the extension in the selected workspace.',
+        ...(development ? [`Development directory: ${extension.packageRoot}`] : []),
+        formatPermissionChangeReviewDetail(extension.grantedPermissions, permissions)
+      ].join('\n\n')
+    }, () => options.runtimeRequest(
+      `/v1/extensions/${encodeURIComponent(extensionId)}/${development ? 'reload' : 'permissions'}`,
+      development ? 'POST' : 'PUT', JSON.stringify(body)
+    ))
+    if (result.ok) {
+      const scope = development ? undefined : workspaceRoot
+      disposeViewSessions(options, extensionId, scope)
+      await revokeContentScripts(options, event.sender, extensionId, 'permission-change', scope)
+    }
+    return result
   })
 
   ipcMain.handle('extension:rollback', async (event, payload: unknown) => {
@@ -516,12 +550,18 @@ export function registerExtensionManagementIpcHandlers(
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     const request = parsePayload('extension:reload', extensionReloadRequestSchema, payload)
     const { consentRequestId, ...body } = request
-    const extension = await options.descriptors.resolvePackage(request.extensionId)
+    const extension = request.workspaceRoot
+      ? await options.descriptors.resolveForReview(request.extensionId, request.workspaceRoot)
+      : await options.descriptors.resolvePackage(request.extensionId)
+    const reload = request.workspaceRoot ? {
+      workspaceRoot: request.workspaceRoot, expectedVersion: extension.extensionVersion, expectedPath: extension.packageRoot
+    } : {}
     const result = await performProtectedRuntimeOperation(options, event, {
       extensionId: request.extensionId,
       extensionVersion: extension.extensionVersion,
       operationKind: 'extension.reload',
-      parameters: body,
+      workspaceRoot: request.workspaceRoot,
+      parameters: { ...body, ...reload },
       senderId: event.sender.id
     }, consentRequestId, {
       title: 'Reload development extension',
@@ -530,7 +570,7 @@ export function registerExtensionManagementIpcHandlers(
     }, () => options.runtimeRequest(
       `/v1/extensions/${encodeURIComponent(request.extensionId)}/reload`,
       'POST',
-      '{}'
+      JSON.stringify(reload)
     ))
     if (result.ok) {
       options.viewSessions.disposeForExtension(request.extensionId)

@@ -33,10 +33,10 @@
 .rooms-archived-filter { display: flex; align-items: center; gap: .375rem; align-self: flex-start;
   margin: 0 1.125rem .75rem; padding: .25rem .625rem; border-radius: 999px;
   background: var(--ds-surface-hover); color: var(--ds-text-muted); font-size: .75rem; }
-.rooms-header { display: flex; align-items: center; gap: .625rem; flex-shrink: 0;
+.rooms-header { order: -1; display: flex; align-items: center; gap: .625rem; flex-shrink: 0;
   min-height: 4.5rem; padding: .75rem 1.375rem; border-bottom: 1px solid var(--rooms-divider);
-  background: var(--rooms-chat-surface); }
-.rooms-header-title { min-width: 0; flex: 1; -webkit-app-region: drag; }
+  background: var(--rooms-chat-surface); -webkit-app-region: drag; app-region: drag; }
+.rooms-header-title { min-width: 0; flex: 1; -webkit-app-region: drag; app-region: drag; }
 .rooms-header-title h1 { display: flex; align-items: center; gap: .4rem; font-size: 1.0625rem;
   font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rooms-header-title h1 svg { flex-shrink: 0; color: var(--ds-accent); }
@@ -58,7 +58,8 @@
   outline: none; -webkit-app-region: no-drag;
 }
 .rooms-header-rename:focus { border-bottom-color: var(--ds-accent); }
-.rooms-header-members { flex-shrink: 0; margin-right: .125rem; }
+.rooms-header-members { flex-shrink: 0; margin-right: .125rem; -webkit-app-region: no-drag; app-region: no-drag; }
+.rooms-header .rooms-mode-control { -webkit-app-region: no-drag; app-region: no-drag; }
 .rooms-mode-control { position: relative; max-width: 9.25rem; flex-shrink: 0; }
 .rooms-mode-control select { width: 100%; appearance: none; padding: .375rem 1.4rem .375rem .625rem;
   border: 1px solid var(--ds-border); border-radius: 999px; outline: none; background: var(--ds-surface-card);

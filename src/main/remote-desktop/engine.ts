@@ -10,6 +10,7 @@ import { getComputerUsePermissions } from '../services/computer-use-permissions'
 import { privacyScreenSupported } from './privacy-screen'
 import { DesktopUnlockCoordinator, desktopUnlockSupported, readDesktopLockState } from './desktop-unlock'
 import { DesktopShareIndicator } from './indicator'
+import { guardFileConsent } from './file-consent'
 import { bindDesktopDisplayStops, bindDesktopPrivacyStops } from './host-lifecycle'
 import { logInfo } from '../logger'
 import { stopComputerSessions } from '../computer-access/lifecycle'
@@ -39,13 +40,16 @@ export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promis
     gameSupported: desktopHelperAvailable,
     mobileOriginSupported: () => true,
     diagnostic: value => logInfo('remote-desktop', 'Desktop session state.', value),
+    // The v1 helper can only create/resize a secondary display. The layout
+    // capability would also advertise window gathering and other native modes.
+    virtualLayoutSupported: () => false,
     virtualSupported: mobileDisplaySupported, virtualDisplay: lost => new NativeMobileDisplay(lost),
     displays: () => portal ? (portal.selection ? [{ id: PORTAL_DISPLAY, primary: true,
       fingerprint: JSON.stringify(portal.selection), label: 'Wayland · Portal', pixelWidth: portal.selection.width,
       pixelHeight: portal.selection.height, rotation: 0 }] : []) : screen.getAllDisplays().filter(display => !isKunMobileDisplay(display.id)).map(display => ({ id: display.id, primary: display.id === screen.getPrimaryDisplay().id, fingerprint: displayFingerprint(display), label: display.label || `Display ${display.id}`,
       pixelWidth: Math.round(display.size.width * display.scaleFactor), pixelHeight: Math.round(display.size.height * display.scaleFactor), rotation: display.rotation })),
     capture: (id, receive) => new ElectronDesktopCapture(id, receive, () => controlRuntimeHost().captureDirectory(), portal),
-    input: lost => portal ? portal.input() : new NativeDesktopInput(lost), ice,
+    input: lost => guardFileConsent(portal ? portal.input() : new NativeDesktopInput(lost)), ice,
     authorizeOrigin: async (authority, origin) => {
       if (origin.kind === 'device') {
         if (!authority.hostId || origin.id !== authority.hostId || !authority.current() || !authority.scopes.includes('desktop.view'))

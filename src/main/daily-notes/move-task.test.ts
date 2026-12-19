@@ -63,6 +63,9 @@ vi.mock('electron', () => ({
     async loadURL(url: string) { this.webContents.mainFrame.url = url }
   },
   dialog: {},
+  net: { fetch: vi.fn() },
+  safeStorage: { isEncryptionAvailable: () => false },
+  shell: { openExternal: vi.fn(async () => undefined) },
   ipcMain: { handle: (name: string, fn: (event: unknown, ...args: unknown[]) => unknown) => harness.handlers.set(name, fn), on: vi.fn() },
   nativeTheme: { shouldUseDarkColors: false },
   screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }), on: vi.fn() },
@@ -256,5 +259,19 @@ describe('cross-day task move IPC', () => {
       { taskId: parentId, patch: { day: to } }, { taskId: childId, patch: { day: to } }
     ] })
     await vi.waitFor(() => expect(owner.webContents.send).toHaveBeenCalledTimes(2))
+  })
+
+  it('moves a task between a dated page and the undated inbox pool over IPC', async () => {
+    await expect(workbench.moveTask!(from, 'inbox', task, initialRevision, scope)).resolves.toBe(true)
+    const inboxSnap = await files.read('inbox')
+    expect(parseDailyNoteTasks(inboxSnap.markdown).map(t => t.taskId)).toEqual([parentId, childId])
+    expect((await files.read(from)).markdown).not.toContain(parentId)
+
+    const movedBack = parseDailyNoteTasks(inboxSnap.markdown)[0]!
+    await expect(
+      workbench.moveTask!('inbox', to, { line: movedBack.line, taskId: parentId }, inboxSnap.revision, scope)
+    ).resolves.toBe(true)
+    expect(parseDailyNoteTasks((await files.read(to)).markdown).map(t => t.taskId)).toContain(parentId)
+    expect((await files.read('inbox')).markdown).not.toContain(parentId)
   })
 })

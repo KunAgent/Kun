@@ -42,6 +42,28 @@ describe('live tool action labels', () => {
     expect(html).not.toContain('/private/file')
     await i18n.changeLanguage('en')
   })
+  it.each([
+    ['x_search_posts', '搜索 X 帖子', 'Searching X posts'],
+    ['x_get_thread', '查看 X 讨论串', 'Viewing X thread'],
+    ['x_get_user', '查询 X 账号', 'Looking up X account']
+  ])('names the native %s action without disclosing the query', async (toolName, zh, en) => {
+    const tool = toolBlock({ summary: 'private-search', detail: 'private-result', meta: { toolName } })
+    for (const [language, action] of [['zh', `正在${zh}（Grok CLI）`], ['en', `${en} (Grok CLI)`]]) {
+      await i18n.changeLanguage(language)
+      const html = renderToStaticMarkup(createElement(LiveTurnProgressRow, { thinking: false, tool }))
+      expect(html).toContain(action)
+      expect(html).not.toContain('private-')
+    }
+  })
+
+  it('does not infer a Grok operation from summaries, lookalike names or another harness', () => {
+    for (const meta of [{ toolName: 'browser_use' }, { toolName: 'web_fetch' }, { toolName: 'grep' },
+      { toolName: 'x_search_posts_extra' }, { toolName: 'x_search_posts', acpKind: 'search' }]) {
+      const tool = toolBlock({ summary: 'x_search_posts: https://x.com', meta })
+      expect(summarizeToolLiveAction(tool, t)).not.toContain('toolBuiltinX')
+    }
+  })
+
   it('uses ACP categories without using its freeform title', () => {
     expect(summarizeToolLiveAction(toolBlock({ meta: { acpKind: 'search', acpTitle: 'grep /private/file' } }), t)).toBe('Searching')
     expect(summarizeToolLiveAction(toolBlock({ summary: 'read: /private/file' }), t)).toBe('Working')

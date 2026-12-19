@@ -161,6 +161,12 @@ export class GeminiCodeAssistModelClient implements ModelClient {
     }
 
     let result = await this.post(url, body, accessToken, request)
+    if (request.disableHttpRecovery && result.kind === 'response' && !result.response.ok) {
+      void result.response.body?.cancel().catch(() => {})
+      yield { kind: 'error', code: 'upstream_error', message: 'The model request failed.',
+        failure: { category: 'unknown', httpStatus: result.response.status, failoverAllowed: false } }
+      return
+    }
     if (result.kind === 'response' && result.response.status === 401 && requestAuth.refreshToken) {
       await result.response.body?.cancel().catch(() => {})
       try {

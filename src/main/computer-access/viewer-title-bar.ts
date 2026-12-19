@@ -11,5 +11,7 @@ export async function viewerTitleBar(entry: string, platform: NodeJS.Platform = 
     ...(mac ? { trafficLightPosition: { x: 20, y: 14 } }
       : { titleBarOverlay: { color: '#d8dde1', symbolColor: '#36434b', height: 40 } })
   }
-  return { frame: mac ? 'mac' as const : 'overlay' as const, options }
+  // Older integrated title bars have no way to leave a compact window.
+  const mini = html.includes('id="mini-toggle"') && html.includes('data-mini="false"')
+  return { frame: mac ? 'mac' as const : 'overlay' as const, options, mini }
 }

@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { highlightCodeHtml, languageFromFilePath, renderFallbackCodeHtml } from '../../lib/code-highlighting'
+import { highlightCodeHtml, languageFromFilePath } from '../../lib/code-highlighting'
 import { sliceToolEvidence } from './tool-evidence-content'
+import {
+  buildStreamingCodeHtml,
+  type HighlightedCodeSnapshot
+} from './streaming-code-html'
+import './assistant-stream-fade.css'
 
 export function ToolCodeEvidence({ text, filePath, language, startLine = 1, numbered = false, expanded = false }: {
   text: string; filePath?: string; language?: string; startLine?: number; numbered?: boolean; expanded?: boolean
@@ -12,18 +17,42 @@ export function ToolCodeEvidence({ text, filePath, language, startLine = 1, numb
   const [copied, setCopied] = useState(false)
   const preview = useMemo(() => sliceToolEvidence(text, (expanded ? 800 : 120) * pages, (expanded ? 100_000 : 20_000) * pages), [text, expanded, pages])
   const codeLanguage = language ?? (filePath ? languageFromFilePath(filePath) : '')
-  const [highlight, setHighlight] = useState<{ text: string; language: string; html: string } | null>(null)
-  const html = highlight?.text === preview.text && highlight.language === codeLanguage
-    ? highlight.html : renderFallbackCodeHtml(preview.text)
+  const [highlight, setHighlight] = useState<HighlightedCodeSnapshot | null>(null)
+  const prevPreviewRef = useRef<{ text: string; language: string }>({ text: preview.text, language: codeLanguage })
+  const isGrowing =
+    prevPreviewRef.current.language === codeLanguage &&
+    preview.text.length > prevPreviewRef.current.text.length &&
+    preview.text.startsWith(prevPreviewRef.current.text)
+  const prevLength = isGrowing ? prevPreviewRef.current.text.length : 0
+
+  const html = useMemo(
+    () =>
+      buildStreamingCodeHtml({
+        code: preview.text,
+        language: codeLanguage,
+        base: highlight,
+        previousVisibleLength: prevLength,
+        animateTail: isGrowing
+      }),
+    [preview.text, codeLanguage, highlight, prevLength, isGrowing]
+  )
+
+  useEffect(() => {
+    const prev = prevPreviewRef.current
+    const replaced = prev.language !== codeLanguage || !preview.text.startsWith(prev.text)
+    prevPreviewRef.current = { text: preview.text, language: codeLanguage }
+    if (replaced) setHighlight(null)
+  }, [preview.text, codeLanguage])
+
   useEffect(() => {
     let cancelled = false
-    // Streaming tools can replace a partial result rapidly. Highlight only a
-    // settled, bounded preview; the escaped plain-text fallback is immediate.
+    // Streaming tools can replace a partial result rapidly. Preserve the last
+    // highlighted snapshot via tail grafting while waiting for the next pass.
     const timer = window.setTimeout(() => {
       void highlightCodeHtml(preview.text, codeLanguage).then((result) => {
-        if (!cancelled) setHighlight({ text: preview.text, language: codeLanguage, html: result })
+        if (!cancelled) setHighlight({ code: preview.text, language: codeLanguage, html: result })
       })
-    }, 100)
+    }, 120)
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [preview.text, codeLanguage])
   useEffect(() => { if (!copied) return; const timer = window.setTimeout(() => setCopied(false), 1_500); return () => window.clearTimeout(timer) }, [copied])

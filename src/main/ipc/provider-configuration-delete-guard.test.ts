@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeAppSettings, defaultKunRuntimeSettings, defaultModelProviderSettings, defaultScheduleSettings, normalizeScheduledTask, type AppSettingsV1, type ModelProviderProfileV1 } from '../../shared/app-settings'
+import { kunLabPatchSchema } from './app-ipc-schemas/settings-lab'
 import { ProviderConfigurationDeleteGuard } from './provider-configuration-delete-guard'
 const profile: ModelProviderProfileV1 = { id: 'one', name: 'One', apiKey: '', baseUrl: 'https://one.test', endpointFormat: 'chat_completions', useProxy: false, models: ['coding'], modelProfiles: {} }
 function settings(providerId: string) {
@@ -10,6 +11,24 @@ function settings(providerId: string) {
 }
 const preview = { path: '/v1/provider-config/transactions/preview', method: 'POST', body: JSON.stringify({ operations: [{ kind: 'remove-connection', connectionId: 'one' }] }) }
 describe('provider configuration deletion authority in Main', () => {
+  it('accepts only a non-sensitive kundive pin and protects it even while disabled', async () => {
+    const kundive = { providerId: 'one', accountId: 'account', model: 'raw/model', enabled: false }
+    expect(kunLabPatchSchema.parse({ kundive })).toEqual({ kundive })
+    for (const invalid of [{ windowId: 5 }, { apiKey: 'secret' }, { enabled: 1 }, { model: 'x'.repeat(513) }]) {
+      expect(kunLabPatchSchema.safeParse({ kundive: invalid }).success).toBe(false)
+    }
+    const guard = new ProviderConfigurationDeleteGuard()
+    const app = settings('other')
+    await guard.run(preview, async () => app, async () => ({ ok: true, status: 200,
+      body: JSON.stringify({ previewId: 'p', expiresAt: new Date(Date.now() + 60_000).toISOString() }) }))
+    app.agents.kun.lab.kundive = kundive
+    const send = vi.fn()
+    for (const request of [preview, { method: 'DELETE', path: '/v1/model-connections/one' },
+      { method: 'POST', path: '/v1/provider-config/transactions/commit', body: JSON.stringify({ previewId: 'p' }) }]) {
+      await expect(guard.run(request, async () => app, send)).rejects.toThrow('kundive')
+    }
+    expect(send).not.toHaveBeenCalled()
+  })
   it('rejects deleting a provider used by scheduled tasks before forwarding to Runtime', async () => {
     const send = vi.fn()
     await expect(new ProviderConfigurationDeleteGuard().run(preview, async () => settings('one'), send)).rejects.toThrow('Nightly')

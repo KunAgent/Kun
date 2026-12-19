@@ -390,6 +390,33 @@ describe('ApprovalReviewService', () => {
       expect(JSON.stringify(events)).not.toContain('sk-summary-secret')
     })
 
+  it('sends the full 2113-character target to the reviewer and honors its denial', async () => {
+    const command = `echo ${'a'.repeat(2_108)}`
+    const action = createApprovalActionEnvelope({
+      toolName: 'bash', toolKind: 'command_execution', workspace: '/workspace',
+      arguments: { command }, reason: command
+    })
+    const requests: ModelRequest[] = []
+    const reviewer = service({
+      events: [],
+      stream: (request) => {
+        requests.push(request)
+        return stream([{
+          kind: 'assistant_text_delta',
+          text: '{"decision":"deny","riskLevel":"medium","rationale":"Not requested."}'
+        }])
+      }
+    })
+    await expect(reviewer.review({
+      approval: { ...approval(), action }, route: { model: 'selected-model' },
+      intent: 'Inspect dependencies', signal: new AbortController().signal
+    })).resolves.toMatchObject({ decision: 'deny', reviewStatus: 'denied' })
+    expect(requests).toHaveLength(1)
+    const { text, payload } = reviewDataPayload(requests[0]!)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16 * 1024)
+    expect(payload.action).toMatchObject({ targets: [{ kind: 'command', value: command }] })
+  })
+
   it('keeps review data valid while preserving critical fields and marking bounded arguments', async () => {
       const requests: ModelRequest[] = []
       const events: RuntimeEventDraft[] = []

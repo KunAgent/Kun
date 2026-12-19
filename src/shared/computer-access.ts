@@ -1,5 +1,14 @@
 import type { MobileLinkStatus } from './mobile-link'
-export type { ComputerViewerBridge, ComputerViewerConfiguration, ComputerViewerEvent, DesktopIceConfiguration } from '@kun/control-runtime/viewer'
+import type { ComputerViewerBridge as RuntimeBridge, ComputerViewerConfiguration as RuntimeConfiguration } from '@kun/control-runtime/viewer'
+export type { ComputerViewerEvent, DesktopIceConfiguration } from '@kun/control-runtime/viewer'
+
+// The installed runtime declarations may predate this optional shell capability.
+export type ComputerViewerConfiguration = RuntimeConfiguration & { startMini?: boolean }
+export type ComputerViewerBridge = Omit<RuntimeBridge, 'configuration' | 'mini'> & {
+  configuration(): Promise<ComputerViewerConfiguration | { mode: 'probe' }>
+  mini?(active: boolean): Promise<boolean>
+}
+export type ComputerOpenOptions = { startMini?: boolean }
 export type SystemLoginProtocol = 'vnc' | 'rdp'
 export function systemLoginProtocol(platform?: string): SystemLoginProtocol | undefined {
   if (platform === 'macos') return 'vnc'
@@ -15,7 +24,7 @@ export type ComputerAccessApi = {
   status(): Promise<ComputerAccessStatus>
   refresh(): Promise<ComputerAccessStatus>
   pair(hostId: string): Promise<ComputerAccessStatus>
-  open(hostId: string): Promise<ComputerAccessStatus>
+  open(hostId: string, options?: ComputerOpenOptions): Promise<ComputerAccessStatus>
   systemLogin(hostId: string, address: string): Promise<void>
   close(): Promise<ComputerAccessStatus>
   confirmClosed(): Promise<ComputerAccessStatus>

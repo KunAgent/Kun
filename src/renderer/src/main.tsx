@@ -11,21 +11,41 @@ import './styles/startup-gate.css'
 import './styles/kun-loader.css'
 import './styles/markdown-code.css'
 import './styles/neutral-polish.css'
-import { applyCursorSpotlight, applyDocumentLocale, initializeStartupTheme } from './lib/apply-theme'
+import {
+  applyCursorSpotlight,
+  applyDocumentLocale,
+  applyStreamingTextEffect,
+  initializeStartupTheme
+} from './lib/apply-theme'
 import { isAppLocale } from '@shared/app-locales'
 import { applyCachedColorPalette } from './lib/color-palettes'
 import { installCursorSpotlightTracking } from './lib/cursor-spotlight'
 import { installDataMigrationRendererRpc } from './data-migration/renderer-state-rpc'
-import { resolveDesktopTitleBarMode } from '@shared/desktop-title-bar'
+import { resolveDesktopTitleBarMode, usesWindowsFusedTitleBar } from '@shared/desktop-title-bar'
 import { whenDesktopStartupReady } from './lib/desktop-startup-ready'
 import { StartupGate } from './StartupGate'
 import { installProviderMutationFlushHandler } from './services/provider-mutation-flush-service'
 
-document.documentElement.dataset.platform = window.kunGui?.platform ?? 'unknown'
-document.documentElement.dataset.desktopTitleBar = window.kunGui?.desktopTitleBarMode
-  ?? resolveDesktopTitleBarMode(window.kunGui?.platform ?? 'unknown', false)
+const resolvedPlatform = window.kunGui?.platform ?? 'unknown'
+const resolvedDesktopTitleBarMode = window.kunGui?.desktopTitleBarMode
+  ?? resolveDesktopTitleBarMode(resolvedPlatform, false)
+document.documentElement.dataset.platform = resolvedPlatform
+document.documentElement.dataset.desktopTitleBar = resolvedDesktopTitleBarMode
 if (window.kunGui?.isRemoteWeb === true) document.documentElement.dataset.remoteWeb = 'true'
 const widgetAppId = new URLSearchParams(window.location.search).get('widgetApp')
+const storageRelocationMode = new URLSearchParams(window.location.search).get('storageRelocation') === '1'
+const runtimeMigrationRecoveryMode = new URLSearchParams(window.location.search).get('runtimeMigrationRecovery') === '1'
+const missionControlPopoutMode = new URLSearchParams(window.location.search).get('popout') === '1'
+if (
+  window.kunGui?.isRemoteWeb !== true &&
+  !widgetAppId &&
+  !storageRelocationMode &&
+  !runtimeMigrationRecoveryMode &&
+  !missionControlPopoutMode &&
+  usesWindowsFusedTitleBar(resolvedPlatform, resolvedDesktopTitleBarMode)
+) {
+  document.documentElement.dataset.windowsFusedTitleBar = 'on'
+}
 if (!widgetAppId) void whenDesktopStartupReady()
   .then(() => import('./components/rooms/art-asset-store'))
   .then(({ startArtUpdates }) => startArtUpdates())
@@ -33,10 +53,8 @@ if (!widgetAppId) void whenDesktopStartupReady()
 initializeStartupTheme()
 applyCachedColorPalette()
 applyCursorSpotlight(true)
+applyStreamingTextEffect()
 installCursorSpotlightTracking()
-const storageRelocationMode = new URLSearchParams(window.location.search).get('storageRelocation') === '1'
-const runtimeMigrationRecoveryMode = new URLSearchParams(window.location.search).get('runtimeMigrationRecovery') === '1'
-const missionControlPopoutMode = new URLSearchParams(window.location.search).get('popout') === '1'
 if (!storageRelocationMode && !runtimeMigrationRecoveryMode && !missionControlPopoutMode && !widgetAppId) {
   installDataMigrationRendererRpc()
   window.kunGui?.widgetApps?.onCompose?.(request => {

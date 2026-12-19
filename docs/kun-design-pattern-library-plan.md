@@ -36,7 +36,7 @@
 | `review-decision` · affectUI | 执行结论、验证边界、证据、决定 | 执行和验收分开；要求补充保留草稿 | 执行失败仍可通过；答复送达即判完成 |
 | `artifact-disclosure` · Motion Primitives | 标题与计数、单件预览或多件列表、独立操作 | 折叠保留摘要；隐藏区不可聚焦；用户手动开合优先 | 点击预览导致折起；新缩略图到达擅自展开 |
 
-**第二批按任务扩展**：Animate UI 用于选中反馈，Cult UI 用于上下文工具栏，21st Dev 用于同题方案比较，Magic UI 用于主次展示布局。Libraries.dev 的状态指示和 React Bits 的局部主视觉仅在有明确需求时启用。首批后优先验证一个非 Kun 场景，例如电商订单筛选，防止最终只会生成 Kun 自己的界面。
+**第二批按任务扩展**：Animate UI 用于选中反馈，Cult UI 用于上下文工具栏，21st Dev 用于同题方案比较，Magic UI 用于主次展示布局。Libraries.dev 的状态指示和 React Bits 的局部主视觉仅在有明确需求时启用。首批后优先验证一个非 Kun 场景，例如电商订单筛选，防止最终只会生成 Kun 自己的界面。交互式数据图表卡参考 `mebius.design Charts` 提炼为 `metric-trend-chart`、`breakdown-composition-chart`、`target-progress-chart` 三张 `pattern-only` 卡片，仅抽象信息架构、对比探针、焦点降噪与无障碍/减少动态约束，不复制外站源码、Figma 文件或引入 React/Anime.js 运行时。
 
 ## 4. 数据设计
 
@@ -154,4 +154,5 @@ reference: { source: shadcn/ui, usage: pattern-only }
 - 设计、画板、配置交互与运行时兼容回归：256 个 GUI 测试文件、2,205 项通过；Kun 协议与任务准入的 16 项测试通过。
 - `scripts/smoke-design-pattern-quota.mjs` 使用本地手写 HTML，在 Chromium 验证 320/390/768/1280px、亮暗两种配色、键盘操作与 390px 减少动态设置。检查带时效旧值、原币种、逐行重试不改变选择或草稿、切换后清除旧值，以及 Esc 焦点返回。不使用模型生成产物或真实额度服务。
 - Web 全量类型检查未通过，最后一次报错来自 `kun/src/agents/` 与 `kun/src/memory/` 的 `codeProject` 类型不一致；Kun 全量检查另有与模式无关的测试类型报错。未将这些检查记为通过。
+- M4 图表卡扩展（`mebius.design Charts` · `pattern-only`）：新增 `metric-trend-chart`、`breakdown-composition-chart`、`target-progress-chart`（与并行新增的 3 张 Agent UI 卡合计目录共 17 张内置卡），并在 `src/renderer/src/design/html-quality/pattern-chart-structure.ts` 补齐图表可访问上下文、文字图例、键盘聚焦、目标进度语义与 `prefers-reduced-motion` 静态结构检查（悬停差值计算、汇总一致性、阈值运行态保持 `manual`）。回归：模式库与相关测试（7 文件、128 项）、`src/renderer/src/design/` 与 `src/renderer/src/components/design/` 回归套件、Kun `design-task-profile.test.ts`、ESLint、文件行数限制及 `tsconfig.web.json` 全量类型检查均已通过。
 - 仍须使用同一模型、原稿、输入和视口跑真实开关对照，记录关键行为、越界改动和实际成本，再决定是否默认开启；现在可手动选择「自动」或「指定」试用。

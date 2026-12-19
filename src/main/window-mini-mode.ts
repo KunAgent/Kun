@@ -1,4 +1,5 @@
 import { screen, type BrowserWindow, type Rectangle } from 'electron'
+import { applyWindowsTitleBarOverlay } from './windows-title-bar-overlay'
 
 const MINI_WINDOW_WIDTH = 380
 const MINI_WINDOW_HEIGHT = 480
@@ -62,6 +63,7 @@ export function toggleMiniWindowMode(window: BrowserWindow | null): boolean {
     )
     window.setBounds(bounds)
     window.setAlwaysOnTop(entering || saved.alwaysOnTop)
+    applyWindowsTitleBarOverlay(window, { mini: entering })
     if (!entering && saved.maximized) window.maximize()
   }
 

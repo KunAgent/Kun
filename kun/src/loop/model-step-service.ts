@@ -6,6 +6,8 @@ import type { TurnItem } from '../contracts/items.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
 import { kunAgentTransfer, kunUltraMode } from '../ports/model-client.js'
 import { supportsUltraParallelTools } from './kun-ultra.js'
+import { ultraBatch } from './kun-ultra-workflow.js'
+import { makeToolCallItem } from '../domain/item.js'
 import { resolveWorkspacePath } from '../adapters/tool/builtin-tool-utils.js'
 import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
 import { filterGoalContextsForActiveGoal } from './continuation-instructions.js'
@@ -93,6 +95,27 @@ export class ModelStepService extends ModelStepPreparationService {
       skillContextInstructions,
       modeInstruction, recordMemoryRetrieved
     } = preparation
+    if (turn.reasoningEffort === 'kun-ultra' && !hardRequiredToolName && !softRequiredToolName &&
+        !boundedFinalSynthesis && !forceToolSuppressionFinalAnswerRecovery && !this.deps.readOnlyChild &&
+        !contextOverflowRetryAttempt && stepIndex + 1 < (this.deps.turnLimits?.maxSteps ?? Infinity)) {
+      const calls = ultraBatch({ thread, turn, prepared, tools: requestToolSpecs, step: stepIndex,
+        limit: maxToolCallsPerStep, nextId: prefix => this.deps.ids.next(prefix) })
+      if (calls.length) {
+        // Share permission, approval, cancellation and result handling without a fictional model request.
+        if (signal.aborted) return 'aborted'
+        for (const [index, call] of calls.entries()) {
+          const itemId = `item_tool_${turnId}_${call.callId}`
+          await this.deps.turns.applyItem(threadId, makeToolCallItem({ ...call, id: itemId, threadId, turnId,
+            meta: { origin: 'kun-ultra' } }))
+          await this.deps.events.record({ kind: 'tool_call_ready', threadId, turnId, itemId,
+            callId: call.callId, toolName: call.toolName, readyCount: index + 1 })
+        }
+        return this.deps.roundOutcome.resolve({ threadId, turnId, turn, prepared,
+          streamed: { kind: 'tool_calls', snapshot: { text: '', reasoning: '', stopReason: 'tool_calls', toolCalls: calls } },
+          modelProviderId: providerId, modelReasoningEffort: modelRoute.reasoningEffort ?? 'auto',
+          toolProviderMetadata, toolKinds, toolProviderKinds, svgCompletion })
+      }
+    }
     const clientDiagnostics = modelClientDiagnostics(this.deps.model, providerId)
     const threadProfileInstruction = buildThreadProfileInstruction(thread.systemPrompt)
     const promptCachePartition = buildPromptCachePartition({

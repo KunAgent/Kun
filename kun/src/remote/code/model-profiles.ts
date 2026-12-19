@@ -7,7 +7,7 @@ import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 /** Reasoning levels per listed model of one route; a model without levels has no entry. */
 export type ModelProfiles = Record<string, RemoteModelProfile>
 
-/** Keeps only the wire's six levels, in host order; native-only names (`minimal`, `xhigh`) are dropped. */
+/** Keep wire levels in host order without conflating xhigh and max. */
 export function modelProfile(efforts: readonly string[] | undefined, defaultEffort?: string): RemoteModelProfile | undefined {
   const allowed = REASONING_EFFORTS.filter((effort) => efforts?.includes(effort))
   if (!allowed.length) return undefined
@@ -63,8 +63,5 @@ export function checkedProfiles<T extends { models: string[]; label: string; pro
 export function allowsEffort(route: { profiles?: ModelProfiles }, model: string, effort: TurnReasoningEffort | undefined) {
   if (effort === undefined) return true
   const profile = route.profiles && Object.hasOwn(route.profiles, model) ? route.profiles[model] : undefined
-  // The published remote protocol has no distinct xhigh tier; remote routes keep the
-  // historical xhigh → max alias. Local desktop paths still send xhigh verbatim.
-  const wireEffort = effort === 'xhigh' ? 'max' : effort
-  return Boolean(profile?.efforts.some((entry) => entry === wireEffort))
+  return Boolean(profile?.efforts.includes(effort))
 }

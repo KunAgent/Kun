@@ -79,6 +79,7 @@ import {
 } from '../../kun/src/manager/manager-discovery.js'
 import { configureManagerAtomicJsonClient } from '../../kun/src/extensions/atomic-json.js'
 import { kunManagerLaunchEnvironment } from './runtime/kun-manager-launch-environment'
+import { enrichKunLaunchPath } from './runtime/kun-launch-path'
 import { handoffExistingKunServiceManagerForDataDir } from './runtime/service-manager-build-handoff'
 import type { HandoffEventListener } from './runtime/kun-handoff-events'
 import { assertSupportedSettingsVersion } from './settings-store-foundation'
@@ -498,7 +499,7 @@ async function prepareKunLaunch(
   return {
     command,
     args,
-    env,
+    env: enrichKunLaunchPath(env),
     dataDir,
     runAsNode: true,
     ...(expectedBuildId ? { expectedBuildId } : {})
@@ -595,7 +596,14 @@ async function startKunChildOnce(
     startedLogCapture.logLifecycle(`startup failed before ready: ${message}`)
     if (processController.child === startedChild) {
       const attempt = desktopProcessStack.startupAttempt
-      await stopKunChildAndWait(attempt ? { deadline: Date.now() + attempt.cleanupMs() } : {})
+      try {
+        await stopKunChildAndWait(attempt ? { deadline: Date.now() + attempt.cleanupMs() } : {})
+      } catch (cleanupError) {
+        if (!attempt?.signal.aborted || attempt.signal.reason !== error) throw cleanupError
+        // Keep the startup deadline and stage visible in the recovery window.
+        const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+        startedLogCapture.logLifecycle(`cleanup after startup cancellation failed: ${detail}`)
+      }
     }
     throw error
   }

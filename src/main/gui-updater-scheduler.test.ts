@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   GUI_UPDATE_BUSY_STATE_DELAY_MS,
+  GUI_UPDATE_DAILY_CHECK_INTERVAL_MS,
   GUI_UPDATE_MIN_BACKGROUND_DELAY_MS,
   type GuiUpdateScheduleState
 } from '../shared/gui-update-schedule'
@@ -34,6 +35,28 @@ describe('GUI update scheduler', () => {
       random: () => 0.5
     })
   }
+
+  it('checks asynchronously despite a recent success, then resumes daily checks', async () => {
+    state = { lastSuccessAt: Date.now() - 1000 }
+    scheduler().scheduleStartupCheck()
+    expect(reads).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runCheck).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(GUI_UPDATE_DAILY_CHECK_INTERVAL_MS - 1)
+    expect(runCheck).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(runCheck).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes checking after a busy startup', async () => {
+    busy = true
+    scheduler().scheduleStartupCheck()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runCheck).not.toHaveBeenCalled()
+    busy = false
+    await vi.advanceTimersByTimeAsync(GUI_UPDATE_BUSY_STATE_DELAY_MS)
+    expect(runCheck).toHaveBeenCalledTimes(1)
+  })
 
   it('does not schedule or read while an update remains downloaded for 48 hours', async () => {
     suspended = true

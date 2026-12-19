@@ -97,6 +97,9 @@ export type CoreThreadSummaryJson = {
   forkedFromTurnId?: string
   goal?: CoreThreadGoalJson | null
   todos?: CoreThreadTodoListJson | null
+  scheduledTurnCount?: number
+  nextScheduledTurnAt?: string
+  missedScheduledTurnCount?: number
   createdAt: string
   updatedAt: string
 }

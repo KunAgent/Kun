@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultKunRuntimeSettings, mergeKunRuntimeSettings } from '../../shared/app-settings'
+import {
+  defaultKunRuntimeSettings,
+  getModelProviderPreset,
+  mergeKunRuntimeSettings,
+  modelProviderTokenPlanProfile
+} from '../../shared/app-settings'
 import type { ComposerPredictionRequest } from '../../shared/kun-gui-api'
 import { composerPredictionPayloadSchema } from '../ipc/app-ipc-schemas/runtime'
 import { cancelComposerPrediction, predictComposerMessage } from './composer-prediction-service'
@@ -47,7 +52,7 @@ describe('composer prediction model utility', () => {
     try {
       expect(await predictComposerMessage(1, request, async () => configured())).toEqual({ suggestion: '接下来验证手机。' })
       expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        purpose: 'composer-prediction', providerId: 'provider', model: 'model', timeoutMs: 8_000, maxOutputTokens: 128
+        purpose: 'composer-prediction', providerId: 'provider', model: 'model', timeoutMs: 15_000, maxOutputTokens: 512
       }), { signal: expect.any(AbortSignal) })
       expect(execute.mock.calls[0][0].messages.at(-1)?.content).toBe(JSON.stringify(request.messages))
       expect(await predictComposerMessage(1, request, async () => createSettings())).toEqual({ suggestion: null })
@@ -55,6 +60,63 @@ describe('composer prediction model utility', () => {
       missing.provider.providers.pop()
       expect(await predictComposerMessage(1, request, async () => missing)).toEqual({ suggestion: null })
       expect(execute).toHaveBeenCalledTimes(1)
+    } finally { restore() }
+  })
+
+  it('picks lowest reasoning effort and thinking token budget for MiniMax-M3.1-Flash and disables thinking when supported', async () => {
+    const minimax = modelProviderTokenPlanProfile(getModelProviderPreset('minimax')!, 'sk-test')!
+    const minimaxSettings = createSettings({
+      composerPrediction: { enabled: true, providerId: minimax.id, model: 'MiniMax-M3.1-Flash' }
+    })
+    minimaxSettings.provider.providers.push(minimax)
+
+    const offCapableSettings = createSettings({
+      composerPrediction: { enabled: true, providerId: minimax.id, model: 'MiniMax-M3' }
+    })
+    offCapableSettings.provider.providers.push(minimax)
+
+    const execute = vi.fn<RuntimeModelExecutor>(async () => ({ ok: true, text: '<think>reasoning</think>\n接下来验证手机。' }))
+    const restore = configureRuntimeModelExecutor(execute)
+    try {
+      expect(await predictComposerMessage(1, request, async () => minimaxSettings)).toEqual({ suggestion: '接下来验证手机。' })
+      expect(execute).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        providerId: minimax.id,
+        model: 'MiniMax-M3.1-Flash',
+        reasoningEffort: 'low',
+        maxOutputTokens: 1_536,
+        timeoutMs: 15_000
+      }), { signal: expect.any(AbortSignal) })
+
+      expect(await predictComposerMessage(1, request, async () => offCapableSettings)).toEqual({ suggestion: '接下来验证手机。' })
+      expect(execute).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        providerId: minimax.id,
+        model: 'MiniMax-M3',
+        reasoningEffort: 'off',
+        maxOutputTokens: 256,
+        timeoutMs: 15_000
+      }), { signal: expect.any(AbortSignal) })
+    } finally { restore() }
+  })
+
+  it('rejects unclosed think tags and logs redacted failure diagnostics without message content', async () => {
+    const info = vi.fn()
+    const error = vi.fn()
+    const execute = vi.fn<RuntimeModelExecutor>()
+      .mockResolvedValueOnce({ ok: true, text: '<think>unclosed draft' })
+      .mockResolvedValueOnce({ ok: false, message: 'Model response stopped before completion (length).' })
+    const restore = configureRuntimeModelExecutor(execute)
+    try {
+      expect(await predictComposerMessage(1, request, async () => configured(), { log: { info, error } })).toEqual({ suggestion: null })
+      expect(info).toHaveBeenCalledWith('composer-prediction', 'Composer prediction filtered', expect.objectContaining({
+        providerId: 'provider', model: 'model', rawChars: 21
+      }))
+      expect(JSON.stringify(info.mock.calls)).not.toContain('unclosed draft')
+      expect(JSON.stringify(info.mock.calls)).not.toContain('先验证 Windows')
+
+      expect(await predictComposerMessage(1, request, async () => configured(), { log: { info, error } })).toEqual({ suggestion: null })
+      expect(error).toHaveBeenCalledWith('composer-prediction', 'Composer prediction failed', expect.objectContaining({
+        providerId: 'provider', model: 'model', message: 'Model response stopped before completion (length).'
+      }))
     } finally { restore() }
   })
 
@@ -81,7 +143,7 @@ describe('composer prediction model utility', () => {
       cancelComposerPrediction(2, request.requestId)
       expect(upstreamSignal?.aborted).toBe(false)
       if (mode === 'cancel') cancelComposerPrediction(1, request.requestId)
-      else await vi.advanceTimersByTimeAsync(8000)
+      else await vi.advanceTimersByTimeAsync(15_000)
       expect(await pending).toEqual({ suggestion: null })
       expect(upstreamSignal?.aborted).toBe(true)
     } finally { restore() }

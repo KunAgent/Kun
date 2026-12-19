@@ -7,7 +7,7 @@ export const INLINE_AGENT_GAP = 8
 export const INLINE_AGENT_VIEWPORT_MARGIN = 16
 export const WRITE_EXPORT_NOTICE_MS = 3_600
 export const INLINE_EDIT_RECENT_CONTEXT_CHARS = 180
-export const WRITE_EXPORT_FORMATS: WriteExportFormat[] = ['html', 'pdf', 'png', 'doc', 'docx']
+export const WRITE_EXPORT_FORMATS: WriteExportFormat[] = ['html', 'docx', 'doc', 'png', 'pdf']
 export const WRITE_RICH_CLIPBOARD_ACTION = 'clipboard'
 
 export type WriteNotice = {

@@ -45,6 +45,10 @@ export class DailyNotesStore {
     return this.files.listDays()
   }
 
+  listPageKeys(): Promise<string[]> {
+    return this.files.listPageKeys()
+  }
+
   async read(day: string): Promise<DailyNoteSnapshot> {
     await this.pending.get(day)?.catch(() => undefined)
     return this.files.read(day)

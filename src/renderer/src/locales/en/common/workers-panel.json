@@ -2,6 +2,15 @@
   "workersEmptyTitle": "No members yet",
   "workersUnavailableTitle": "Can't read the team right now",
   "workersRetry": "Retry",
+  "parallelResults": {
+    "title": "Parallel results",
+    "review": "Preview and review",
+    "base": "Base revision",
+    "unknown": "Unknown",
+    "skipped": "Skipped",
+    "partial": "Partial",
+    "changed": "The result changed or could not be verified. Refresh and select it again."
+  },
   "workersHeader": {
     "members": "Team of {{n}}",
     "usageTitle": "Tokens used by the whole team",

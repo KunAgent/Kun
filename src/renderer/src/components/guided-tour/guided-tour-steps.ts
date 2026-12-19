@@ -88,7 +88,7 @@ export const GUIDED_TOURS: Record<GuidedTourId, GuidedTourDefinition> = {
       { id: 'list', selector: '.sidebar-agent-chats', side: 'right', art: 'clip' },
       { id: 'newChat', selector: '[data-agent-chats-new]', side: 'right', art: 'magic' },
       { id: 'stage', selector: '[data-agent-chat-stage]', side: 'left', art: 'laptop' },
-      { id: 'phone', selector: '.kun-sidebar-phone-button', side: 'right', art: 'search' },
+      { id: 'phone', selector: '[data-phone-im]', side: 'left', art: 'search' },
       { id: 'bot', kind: 'last', selector: '[data-agent-chats-new]', side: 'right', art: 'cheer' }
     ]
   }

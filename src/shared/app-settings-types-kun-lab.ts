@@ -1,4 +1,5 @@
 // Lab (experimental feature) settings of the Kun runtime section.
+import type { KundiveSettings } from './kundive'
 import type { ScheduleReasoningEffort } from './app-settings-types-provider'
 
 /**
@@ -47,6 +48,8 @@ export type KunLabAutoPlanBuildSettingsV1 = {
 
 /** Experimental Lab feature settings written into Kun config `lab`. */
 export type KunLabSettingsV1 = {
+  /** Desktop-only model pin; does not grant access to the microphone or desktop. */
+  kundive: KundiveSettings
   pptAgent: KunLabPptAgentSettingsV1
   conversationVisualization: KunLabConversationVisualizationSettingsV1
   autoPlanBuild: KunLabAutoPlanBuildSettingsV1
@@ -60,6 +63,7 @@ export type KunLabSettingsV1 = {
 
 /** Partial settings patch for the Lab section and the PPT image asset preference. */
 export type KunLabSettingsPatchV1 = {
+  kundive?: Partial<KundiveSettings>
   pptAgent?: Partial<KunLabPptAgentSettingsV1>
   conversationVisualization?: Partial<KunLabConversationVisualizationSettingsV1>
   autoPlanBuild?: Partial<Omit<KunLabAutoPlanBuildSettingsV1, 'scheduledDefaults'>> & {

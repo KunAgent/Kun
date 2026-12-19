@@ -14,6 +14,7 @@ import type {
   CoreMcpOAuthDiagnosticJson,
   CoreQueuedTurnsResponseJson,
   CoreResumeSessionMetadataJson,
+  CoreRuntimeEventJson,
   CoreRuntimeInfoJson,
   CoreRuntimeSkillJson,
   CoreRuntimeToolDiagnosticsJson
@@ -185,6 +186,8 @@ export type ThreadEventSink = {
   onConnected?(): void
   /** Persisted replay reached the server's fixed synchronization boundary. */
   onReplaySynchronized?(cursor: number): void
+  /** Ephemeral activity only: observe parent identity before status projection drops it. */
+  onTurnActivity?(event: CoreRuntimeEventJson): void
   onSeq(seq: number): void
   /** Pure SSE heartbeat reusing the current seq without new turn output. */
   onHeartbeat?(seq: number): void
@@ -233,6 +236,16 @@ export type ThreadEventSink = {
   onGraphEvent?(event: unknown): void
   /** Raw versioned Graph planning lifecycle; the Graph projection owns reconciliation. */
   onGraphPlanningEvent?(event: unknown): void
+  /** Scheduled-turn lifecycle update (rescheduled, send-now, or marked missed). */
+  onTurnScheduleEvent?(event: {
+    kind: 'turn_schedule_updated' | 'turn_schedule_missed'
+    threadId: string
+    turnId: string
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: 'pause' | 'send_immediately'
+    scheduleMissedAt?: string
+  }): void
 }
 
 export interface AgentProvider {
@@ -438,6 +451,12 @@ export interface AgentProvider {
       clientRequestId?: string
       /** Queue this turn durably when the thread already has an active turn. */
       enqueueIfBusy?: boolean
+      /** Optional ISO-8601 UTC timestamp to delay execution until a scheduled time. */
+      scheduledFor?: string
+      /** Optional IANA time zone captured when scheduling the turn. */
+      scheduleTimeZone?: string
+      /** Policy when the host wakes after the missed-schedule grace window. */
+      scheduleMissedPolicy?: 'pause' | 'send_immediately'
       mode?: string
       orchestration?: 'direct' | 'graph'
       model?: string
@@ -492,6 +511,9 @@ export interface AgentProvider {
     userMessageItemId?: string
     status?: 'queued' | 'running' | 'completed' | 'failed' | 'aborted'
     queuedPosition?: number
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: 'pause' | 'send_immediately'
     agentSurface?: 'code' | 'write' | 'design'
     /** Durable thread ownership; agentSurface above is only this turn's intent. */
     threadAgentSurface?: 'code' | 'write' | 'design'
@@ -599,6 +621,23 @@ export interface AgentProvider {
     turnId: string,
     position: { beforeTurnId?: string; afterTurnId?: string }
   ): Promise<void>
+  updateQueuedTurnSchedule?(
+    threadId: string,
+    turnId: string,
+    input: {
+      sendNow?: boolean
+      scheduledFor?: string
+      scheduleTimeZone?: string
+      scheduleMissedPolicy?: 'pause' | 'send_immediately'
+    }
+  ): Promise<{
+    threadId: string
+    turnId: string
+    status: 'queued' | 'running' | 'completed' | 'failed' | 'aborted'
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: 'pause' | 'send_immediately'
+  }>
   resumeQueuedTurns?(threadId: string): Promise<{ started: boolean; turnId?: string }>
   cancelToolCall?(
     threadId: string,

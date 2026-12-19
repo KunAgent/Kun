@@ -21,6 +21,7 @@ import {
   normalizeDesignSettings,
   normalizeCheckpointCleanupSettings,
   normalizeCursorSpotlightColor,
+  normalizeStreamingTextEffect,
   normalizeGuiUpdateChannel,
   normalizeGitBranchPrefix,
   normalizeKeyboardShortcuts,
@@ -79,6 +80,7 @@ const SETTINGS_CLEAR_SENTINELS: Readonly<Record<string, string>> = {
 // The main-process merger replaces these records whole (`patch.x ?? base.x`),
 // so a key-level diff would drop deleted keys and wipe untouched siblings.
 const SETTINGS_WHOLE_RECORDS: ReadonlySet<string> = new Set([
+  'agents.kun.memoryExtraction',
   'agents.kun.harnesses.defaults',
   'agents.kun.harnesses.providers',
   'agents.kun.ade.projectDefaults'
@@ -153,7 +155,15 @@ export function mergeSettings(current: AppSettingsV1, patch: SettingsPatch): App
 
 export function diffSettingsPatch(base: AppSettingsV1, next: AppSettingsV1): AppSettingsPatch {
   const diff = diffSettingsValue(base, next, [])
-  return diff === SETTINGS_DIFF_NO_CHANGE ? {} : diff as AppSettingsPatch
+  const patch = diff === SETTINGS_DIFF_NO_CHANGE ? {} : diff as AppSettingsPatch
+  // Rebinding clears inherited fields in Main. Include even identical model/account IDs
+  // when explicitly choosing a new destination, but never repin on a toggle alone.
+  const pin = patch.agents?.kun?.lab?.kundive
+  if (pin && (pin.providerId !== undefined || pin.accountId !== undefined || pin.model !== undefined)) {
+    const { providerId, accountId, model } = next.agents.kun.lab.kundive
+    Object.assign(pin, { providerId, accountId, model })
+  }
+  return patch
 }
 
 export function coerceRendererSettings(settings: AppSettingsV1): AppSettingsV1 {
@@ -174,7 +184,8 @@ export function coerceRendererSettings(settings: AppSettingsV1): AppSettingsV1 {
     composerSendKey: normalizeComposerSendKey(raw.composerSendKey),
     cursorSpotlight: raw.cursorSpotlight !== false,
     cursorSpotlightColor: normalizeCursorSpotlightColor(raw.cursorSpotlightColor),
-    homeGlyphRipple: raw.homeGlyphRipple !== false,
+    streamingTextEffect: normalizeStreamingTextEffect(raw.streamingTextEffect),
+    homeGlyphRipple: raw.homeGlyphRipple === true,
     darkUiColors: normalizeDarkUiColors(raw.darkUiColors),
     colorPalette: normalizeColorPaletteSettings(raw.colorPalette, raw.darkUiColors),
     provider: normalizeModelProviderSettings(raw.provider),

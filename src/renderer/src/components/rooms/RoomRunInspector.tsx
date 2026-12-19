@@ -7,14 +7,12 @@ import { RoomMessageBody } from './RoomMessageBody'
 import { RoomRunContextPanel, RoomRunFooterMetrics, RoomRunUsagePanel } from './RoomRunInspectorPanels'
 import { buildRoomRunConversation, buildRoomRunTranscript } from './room-run-conversation'
 import { loadRunItemContent, truncatedContentField } from './room-run-content'
-import { presentRoomRunItems } from './room-run-presentation'
+import { presentRoomRunItems, roomRunTimelineBlocks } from './room-run-presentation'
 import { useRoomRun } from './useRoomRun'
 import { formatDuration } from '../chat/message-timeline-tools'
 import { TimelineFilePreviewWorkspaceProvider } from '../chat/timeline-file-preview-workspace'
 import { ConversationTurn } from '../chat/MessageTimeline'
 import { groupTurns, stableTurnKey } from '../chat/message-timeline-turns'
-import { chatBlockFromItem } from '../../agent/kun-mapper-events'
-import type { ChatBlock } from '../../agent/types'
 import './rooms-runs.css'
 
 const RUNNING_STATUSES = new Set(['queued', 'running', 'recovery_required'])
@@ -86,14 +84,7 @@ export function RoomRunInspector({
   )
   const conversation = buildRoomRunConversation(displayItems)
   const transcript = buildRoomRunTranscript(conversation, run?.input)
-  const blocks = useMemo(() => {
-    const mapped: ChatBlock[] = []
-    for (const item of displayItems) {
-      const block = chatBlockFromItem(item)
-      if (block) mapped.push(block)
-    }
-    return mapped
-  }, [displayItems])
+  const blocks = useMemo(() => roomRunTimelineBlocks(displayItems), [displayItems])
   const turns = useMemo(() => groupTurns(blocks), [blocks])
   const hasUserBubble = turns.some((turn) => turn.user)
   const truncatedItems = useMemo(

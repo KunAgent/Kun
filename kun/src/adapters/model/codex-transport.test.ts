@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { zstdDecompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem, makeUserItem } from '../../domain/item.js'
@@ -329,6 +330,58 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(http).toHaveLength(0)
   })
 
+  it('keeps a recovered WebSocket for the next tool result after a transient disconnect', async () => {
+    const ws = await server((socket, n) => {
+      if (n === 0) socket.terminate()
+      else respond(socket, n - 1)
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 1, initialDelayMs: 0 } })
+    const recovered = await run(client, request())
+    expect(recovered.at(-1)).toMatchObject({ kind: 'completed' })
+    const next = await run(client, request(1))
+    expect(next.at(-1)).toMatchObject({ kind: 'completed' })
+    expect(http).toHaveLength(0)
+    expect(ws.headers).toHaveLength(2)
+    expect(ws.frames.map(frame => frame.previous_response_id)).toEqual([undefined, undefined, 'r0'])
+  })
+
+  it('keeps another thread on its healthy socket during reconnect backoff', async () => {
+    const ws = await server((socket, n) => {
+      if (n === 1) socket.terminate()
+      else respond(socket, n === 2 ? 1 : 0)
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 1, initialDelayMs: 0 } })
+    await run(client, request())
+    for await (const chunk of client.stream({ ...request(), threadId: 'other' })) {
+      if (chunk.kind === 'retrying') await run(client, request(1))
+    }
+    expect(http).toHaveLength(0)
+    expect(ws.frames.map(frame => frame.previous_response_id)).toEqual([undefined, undefined, 'r0', undefined])
+  })
+
+  it('cools down only the thread that exhausted reconnects, even when HTTP also fails', async () => {
+    const ws = await server((socket, n) => {
+      if (n === 1 || n === 2) socket.terminate()
+      else respond(socket, n === 3 ? 1 : 0)
+    })
+    const http = httpStub()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 1, initialDelayMs: 0 } })
+    await run(client, request())
+    const other = { ...request(), threadId: 'other' }
+    expect((await run(client, other)).at(-1)).toMatchObject({ kind: 'error' })
+    await run(client, request(1))
+    expect(ws.frames[3]?.previous_response_id).toBe('r0')
+    await run(client, { ...request(), threadId: 'new' })
+    expect(ws.frames).toHaveLength(5)
+    expect(http).toHaveLength(0)
+    await run(client, other)
+    expect(http).toHaveLength(1)
+    expect(ws.frames).toHaveLength(5)
+  })
+
   it('skips handshake retries when the request retry budget is zero', async () => {
     const http = httpStub()
     const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
@@ -337,6 +390,131 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(open).toHaveBeenCalledOnce()
     expect(http).toHaveLength(1)
     expect(chunks.some(c => c.kind === 'retrying')).toBe(false)
+  })
+
+  it('switches to one HTTP recovery after repeated long disconnects instead of five more uploads', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const ws = await server(socket => {
+      now += 80_000
+      socket.terminate()
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(ws.frames).toHaveLength(2)
+    expect(http).toHaveLength(1)
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+    expect(chunks.filter(chunk => chunk.kind === 'tool_call_complete')).toHaveLength(1)
+  })
+
+  it('gives a reconnect just the remaining first-frame wait and a full idle interval for streaming', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const send = vi.spyOn(wire, 'sendCodexFrame')
+    await server((socket, n) => {
+      if (n === 0) { now += 80_000; socket.terminate() }
+      else respond(socket, 0)
+    })
+    const client = new CompatModelClient({ ...config, streamIdleTimeoutMs: 100_000,
+      retry: { maxAttempts: 1, initialDelayMs: 0 } })
+    expect((await run(client, request())).at(-1)).toMatchObject({ kind: 'completed' })
+    expect(send.mock.calls.map(args => [args[4], args[6]])).toEqual([[100_000, 100_000], [100_000, 20_000]])
+  })
+
+  it('shares the idle budget across slow HTTP headers timeouts and cancels the last pending request', async () => {
+    vi.useFakeTimers()
+    try {
+      const post = vi.fn((_url, _init: RequestInit) => new Promise<Response>(() => {}))
+        .mockImplementationOnce(async () => {
+          await new Promise(resolve => setTimeout(resolve, 300_000))
+          throw new Error('Headers Timeout Error')
+        })
+      vi.stubGlobal('fetch', post)
+      const client = new CompatModelClient({ ...config, codexTransport: 'http',
+        streamIdleTimeoutMs: 450_000, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+      const result = run(client, request())
+      await vi.advanceTimersByTimeAsync(449_999)
+      expect(post).toHaveBeenCalledTimes(2)
+      const signal = post.mock.calls[1][1].signal!
+      expect(signal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(signal.aborted).toBe(true)
+      expect((await result).at(-1)).toMatchObject({ kind: 'error', failure: { category: 'timeout' } })
+      expect(post).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not replay a lost HTTP request with a potentially executed hosted tool', async () => {
+    const post = vi.fn(async (_url, _init: RequestInit) => { throw new Error('Headers Timeout Error') })
+    vi.stubGlobal('fetch', post)
+    const client = new CompatModelClient({ ...config, model: 'gpt-5.5', codexTransport: 'http',
+      retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    const chunks = await run(client, { ...request(), model: client.model })
+    expect(JSON.parse(String(post.mock.calls[0][1].body)).tools).toContainEqual({ type: 'image_generation' })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(chunks).toMatchObject([{ kind: 'error', failure: { category: 'timeout', failoverAllowed: false } }])
+  })
+
+  it('respects a disabled idle timeout and aborts an unresponsive HTTP request on user stop', async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = new AbortController()
+      const post = vi.fn((_url, _init: RequestInit) => new Promise<Response>(() => {}))
+      vi.stubGlobal('fetch', post)
+      const client = new CompatModelClient({ ...config, codexTransport: 'http', streamIdleTimeoutMs: 0 })
+      const result = run(client, { ...request(), abortSignal: stop.signal })
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(post.mock.calls[0][1].signal?.aborted).toBe(false)
+      stop.abort()
+      await expect(result).resolves.toEqual([])
+      expect(post.mock.calls[0][1].signal?.aborted).toBe(true)
+      expect(post).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('compresses large text-only HTTP fallback bodies without changing the request or the trace JSON', async () => {
+    const history = [makeUserItem({ ...ids, id: 'long', text: '长上下文 for many tool steps. '.repeat(5000) })]
+    const input = { ...request(), history }
+    const plain = httpStub()
+    await run(new CompatModelClient({ ...config, codexTransport: 'http' }), input)
+    vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
+    const debugSink = new LlmDebugRecorder({ shouldCapture: () => false })
+    const post = vi.fn(async (_url, _init: RequestInit) => new Response(
+      frames(0).map(f => 'data: ' + JSON.stringify(f) + '\n\n').join(''),
+      { headers: { 'content-type': 'text/event-stream' } }))
+    vi.stubGlobal('fetch', post)
+    const result = await run(new CompatModelClient({ ...config, debugSink }), input)
+    expect(result.at(-1)).toMatchObject({ kind: 'completed' })
+    expect(post).toHaveBeenCalledOnce()
+    const init = post.mock.calls[0][1]
+    expect(new Headers(init.headers).get('content-encoding')).toBe('zstd')
+    const compressed = init.body as Buffer
+    const json = JSON.stringify(plain[0])
+    expect(zstdDecompressSync(compressed).toString()).toBe(json)
+    expect(compressed.length).toBeLessThan(Buffer.byteLength(json))
+    expect(debugSink.snapshot()[0].exchanges[0].codexTransfer).toMatchObject({
+      fullBytes: Buffer.byteLength(json), sentBytes: compressed.length
+    })
+  })
+
+  it('leaves HTTP bodies with images and custom transports uncompressed', async () => {
+    vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
+    const http = httpStub()
+    const history = [makeUserItem({ ...ids, id: 'long', text: 'long context '.repeat(6000) })]
+    const image = request(1, true)
+    await run(new CompatModelClient(config), { ...image, history: [...history, ...image.history] })
+    await run(new CompatModelClient({ ...config, fetchImpl: fetch }), { ...request(), history })
+    expect(http).toHaveLength(2)
+    expect(JSON.stringify(http[0])).toContain('input_image')
+    for (const [, init] of vi.mocked(fetch).mock.calls) {
+      expect(typeof init?.body).toBe('string')
+      expect(new Headers(init?.headers).has('content-encoding')).toBe(false)
+    }
   })
 
   it('cancels during WebSocket backoff without reconnecting or switching to HTTP', async () => {
@@ -510,6 +688,46 @@ describe('Kun ChatGPT subscription transport', () => {
       [1, 5], [2, 5], [3, 5], [4, 5], [5, 5], [1, 1]
     ])
     expect(chunks.filter(c => c.kind === 'tool_call_complete')).toMatchObject([{ callId: 'c0' }])
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+  })
+
+  it.each(['Text/Event-Stream; charset=UTF-8', 'text/plain', 'application/octet-stream', 'application/json', undefined])(
+    'recovers a real event stream after a refused handshake (Content-Type %s)', async contentType => {
+      vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade refused'))
+      const payload = frames(0).map(frame => `data: ${JSON.stringify(frame)}\r\n\r\n`).join('')
+      const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(new ReadableStream({
+        start(controller) {
+          for (const part of ['\ufeff', 'da', 'ta:', payload.slice(5)]) controller.enqueue(Buffer.from(part))
+          controller.close()
+        }
+      }), { headers: contentType ? { 'content-type': contentType } : {} }))
+      vi.stubGlobal('fetch', fetch)
+      const chunks = await run(new CompatModelClient(config), request())
+      expect(chunks.filter(c => c.kind === 'error')).toEqual([])
+      expect(chunks.filter(c => c.kind === 'assistant_text_delta')).toMatchObject([{ text: 'reading' }])
+      expect(chunks.filter(c => c.kind === 'tool_call_complete')).toMatchObject([{ callId: 'c0' }])
+      expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+      expect(fetch).toHaveBeenCalledOnce()
+      const init = fetch.mock.calls[0][1]
+      expect(new Headers(init.headers).get('accept')).toBe('text/event-stream')
+      expect(JSON.parse(String(init.body)).stream).toBe(true)
+    }
+  )
+
+  it('decodes mislabeled SSE after a broken WebSocket, not the abandoned tool call', async () => {
+    const ws = await server(socket => {
+      for (const frame of frames(0, false).slice(0, 2)) socket.send(JSON.stringify(frame))
+      socket.close()
+    })
+    const payload = frames(1).map(f => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join('')
+    const fetch = vi.fn(async () => new Response(': heartbeat\n\n' + payload, { headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetch)
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 1, initialDelayMs: 0 },
+      debugSink: new LlmDebugRecorder({ shouldCapture: () => true }) })
+    const chunks = await run(client, request())
+    expect(ws.frames).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(chunks.filter(c => c.kind === 'tool_call_complete')).toMatchObject([{ callId: 'c1' }])
     expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
   })
 

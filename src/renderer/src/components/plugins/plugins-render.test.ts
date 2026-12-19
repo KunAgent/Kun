@@ -149,6 +149,56 @@ describe('PluginsInstalledMcp', () => {
     expect(html).toContain('pluginsInstalledEmpty')
     expect(html).toContain('pluginsGoDiscover')
   })
+
+  it('offers browser OAuth authorization for unauthorized OAuth MCP rows', () => {
+    const oauthRow: InstalledMcpRow = {
+      ...ROW,
+      id: 'supabase',
+      title: 'Supabase',
+      source: 'kun',
+      sourceLabel: undefined,
+      status: 'unauthorized',
+      group: 'attention',
+      missingKeys: [],
+      enabled: true,
+      oauth: true,
+      launch: 'https://mcp.supabase.com/mcp'
+    }
+    const html = renderToStaticMarkup(createElement(PluginsInstalledMcp, {
+      t,
+      rows: [oauthRow],
+      summary: { services: 1, connected: 0, tools: 0, attention: 1, runtimeAvailable: true, loading: false },
+      toggleBusyId: null,
+      oauthBusyId: null,
+      onRefreshStatus: vi.fn(),
+      onToggle: vi.fn(),
+      onAuthorize: vi.fn(),
+      onConfigure: vi.fn(),
+      onDelete: vi.fn(),
+      onCopy: vi.fn(),
+      onManageBuiltin: vi.fn(),
+      onDiscover: vi.fn()
+    }))
+    expect(html).toContain('pluginsStatusUnauthorized')
+    expect(html).toContain('pluginsActionAuthorize')
+
+    const busyHtml = renderToStaticMarkup(createElement(PluginsInstalledMcp, {
+      t,
+      rows: [oauthRow],
+      summary: { services: 1, connected: 0, tools: 0, attention: 1, runtimeAvailable: true, loading: false },
+      toggleBusyId: null,
+      oauthBusyId: 'supabase',
+      onRefreshStatus: vi.fn(),
+      onToggle: vi.fn(),
+      onAuthorize: vi.fn(),
+      onConfigure: vi.fn(),
+      onDelete: vi.fn(),
+      onCopy: vi.fn(),
+      onManageBuiltin: vi.fn(),
+      onDiscover: vi.fn()
+    }))
+    expect(busyHtml).toContain('pluginsAuthorizing')
+  })
 })
 
 function card(index: number): DiscoverCardModel {

@@ -7,6 +7,8 @@ import type { ReviewRevision } from './review-revision'
 
 export type ReviewCommentAnchor = {
   lineText: string
+  /** 2–100 consecutive same-side lines, including lineText. Context is outside the range. */
+  rangeLines?: string[]
   before: string[]
   after: string[]
 }
@@ -21,7 +23,7 @@ export type ReviewComment = {
   dispatchId?: string
   path: string
   side: ReviewCommentSide
-  /** Current line; may move after reanchoring. */
+  /** Current 1-based start; inclusive end = line + (anchor.rangeLines?.length ?? 1) - 1. */
   line: number
   anchor: ReviewCommentAnchor
   body: string

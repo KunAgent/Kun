@@ -1,10 +1,8 @@
 import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ListChecks, Loader2 } from 'lucide-react'
-import {
-  KubaiDownload as Download,
-  KubaiFileText as FileText
-} from './icons/kubai-main-icons'
+import { KubaiDownload as Download } from './icons/kubai-main-icons'
+import { ExportMenu, ExportMenuItem, ExportMenuLabel, ExportMenuSeparator } from './export-menu'
 import { useTranslation } from 'react-i18next'
 import {
   CONVERSATION_EXPORT_MAX_MARKDOWN_CHARS,
@@ -181,47 +179,35 @@ export function SessionExportMenu({
       </button>
 
       {open ? (
-        <div
-          role="menu"
-          aria-label={t('conversationExportMenu')}
-          className="ds-no-drag ds-card-strong absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-[18px] border border-ds-border py-1.5 shadow-[0_18px_52px_rgba(20,47,95,0.18)] backdrop-blur-xl dark:shadow-[0_22px_58px_rgba(0,0,0,0.38)]"
-        >
-          <div className="border-b border-ds-border-muted px-3 pb-2 pt-1.5 text-[11px] font-semibold text-ds-faint">
-            {t('exportDialogMenuCurrent')}
-          </div>
+        <ExportMenu label={t('conversationExportMenu')} width={244} onDismiss={() => {
+            setOpen(false)
+            setError('')
+          }}>
+          <ExportMenuLabel>{t('exportDialogMenuCurrent')}</ExportMenuLabel>
           {(['md', 'pdf'] as const).map((format) => (
-            <button
+            <ExportMenuItem
               key={format}
-              type="button"
-              role="menuitem"
-              disabled={exportingFormat !== null || currentEmpty}
+              format={format}
+              aria-label={formatLabel(format)}
+              hint={exportingFormat === format ? <Loader2 size={16} className="animate-spin" /> : `.${format}`}
+              disabled={disabled || currentEmpty}
               onClick={() => void exportFormat(format)}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] text-ds-muted transition hover:bg-ds-hover/70 hover:text-ds-ink disabled:opacity-50"
             >
-              {format === 'md' ? (
-                <FileText className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-              ) : (
-                <Download className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-              )}
-              <span className="min-w-0 flex-1">{formatLabel(format)}</span>
-              {exportingFormat === format ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin" strokeWidth={1.8} />
-              ) : null}
-            </button>
+              {format === 'md' ? 'Markdown' : 'PDF'}
+            </ExportMenuItem>
           ))}
-          <button
-            type="button"
-            role="menuitem"
+          <ExportMenuSeparator />
+          <ExportMenuItem
+            icon={<ListChecks size={16} strokeWidth={1.8} />}
+            disabled={disabled}
             onClick={() => {
               setOpen(false)
               setError('')
               setDialogOpen(true)
             }}
-            className="flex w-full items-center gap-3 border-t border-ds-border-muted px-3 py-2.5 text-left text-[13px] text-ds-muted transition hover:bg-ds-hover/70 hover:text-ds-ink"
           >
-            <ListChecks className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-            <span className="min-w-0 flex-1">{t('exportDialogMenuMulti')}</span>
-          </button>
+            {t('exportDialogMenuMulti')}
+          </ExportMenuItem>
           {busy ? (
             <p className="border-t border-ds-border-muted px-3 py-2 text-[11px] leading-4 text-ds-faint">
               {t('conversationExportBusyHint')}
@@ -232,7 +218,7 @@ export function SessionExportMenu({
               {error}
             </p>
           ) : null}
-        </div>
+        </ExportMenu>
       ) : null}
       {dialogOpen ? <ConversationExportDialog onClose={() => setDialogOpen(false)} /> : null}
     </div>

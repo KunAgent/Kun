@@ -163,6 +163,11 @@ describe('General, Appearance, Notifications and Code settings pages', () => {
     expect(html).toContain('colorPaletteCustomReset')
     expect(html).toContain('colorPalettePackFirst')
     expect(html).not.toContain('darkUiColorsTitle')
+    for (const effect of ['blur-in', 'soft-edge', 'fade', 'off']) {
+      expect(html).toContain(`data-streaming-effect-choice="${effect}"`)
+    }
+    expect(html).toMatch(/data-streaming-effect-choice="blur-in"[^>]*aria-checked="true"|aria-checked="true"[^>]*data-streaming-effect-choice="blur-in"/)
+    expect(html).toContain('data-streaming-effect-preview')
   })
 
   it('keeps General free of nested tabs and moves folders, checkpoints and logs to their pages', () => {
@@ -182,11 +187,11 @@ describe('General, Appearance, Notifications and Code settings pages', () => {
     expect(renderToStaticMarkup(createElement(LocalLogSettingsCard, { view: baseCtx() }))).toContain('logTitle')
   })
 
-  it('explains main-window quit without exposing legacy background options', () => {
+  it('exposes ask, minimize to tray, and quit close-action choices in General settings', () => {
     const html = renderToStaticMarkup(createElement(GeneralSettingsSection, { ctx: baseCtx() }))
+    expect(html).toContain('desktopCloseAction_ask')
+    expect(html).toContain('desktopCloseAction_tray')
     expect(html).toContain('desktopCloseAction_quit')
-    expect(html).not.toContain('desktopCloseAction_ask')
-    expect(html).not.toContain('desktopCloseAction_tray')
   })
 
   it('shows the keep-awake preference in desktop behavior', () => {
@@ -198,6 +203,21 @@ describe('General, Appearance, Notifications and Code settings pages', () => {
     expect(html).toContain('Prevent sleep while Kun is running.')
     expect(toggleIndex).toBeGreaterThan(-1)
     expect(toggle).toContain('aria-checked="true"')
+  })
+
+  it('shows a default-on, independent remote sleep toggle on macOS only', () => {
+    const ctx = baseCtx()
+    const render = (platform: string) => {
+      vi.stubGlobal('window', { kunGui: { platform } })
+      return renderToStaticMarkup(createElement(GeneralSettingsSection, { ctx }))
+    }
+    const label = 'aria-label="remoteDesktopKeepAwake"'
+    expect(render('darwin')).toContain(`${label} aria-checked="true"`)
+    const form = ctx.form as { appBehavior: { remoteDesktopKeepAwake?: boolean } }
+    form.appBehavior.remoteDesktopKeepAwake = false
+    expect(render('darwin')).toContain(`${label} aria-checked="false"`)
+    expect(render('linux')).not.toContain(label)
+    expect(render('win32')).not.toContain(label)
   })
 
   it('shows the restart-scoped system title bar switch only on Linux', () => {

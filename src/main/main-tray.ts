@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   Menu,
   nativeImage,
   Notification,
@@ -29,8 +30,9 @@ import {
   resolveTrayQuotaWorkspaceOptions
 } from './tray-quota-window-options'
 import { TRAY_PROVIDER_QUOTA_CHANNELS } from '../shared/tray-provider-quota'
+import { syncLoginItemSettings } from './desktop-behavior'
 import { resolveNamedPreloadPath } from './main-paths'
-import type { AppSettingsV1 } from '../shared/app-settings'
+import type { AppSettingsV1, WindowCloseAction } from '../shared/app-settings'
 import type {
   TrayActionPayload,
   TurnCompleteNotificationPayload
@@ -49,6 +51,7 @@ import {
   appIcon,
   developmentRendererUrl,
   mainState,
+  nativeDialogCoordinator,
   trayIcon
 } from './main-app-context'
 import { runtimeShutdown } from './main-lifecycle'
@@ -347,6 +350,7 @@ function showTrayMenu(): void {
 
 export function syncTray(settings: AppSettingsV1): void {
   mainState.appBehavior = settings.appBehavior
+  lastTrayLocale = settings.locale
 
   try {
     if (!mainState.tray) {
@@ -387,15 +391,157 @@ export function syncTray(settings: AppSettingsV1): void {
   }
 }
 
+function windowCloseLabels(locale: AppSettingsV1['locale']): {
+  title: string
+  message: string
+  detail: string
+  minimizeToTray: string
+  quit: string
+  cancel: string
+  remember: string
+  trayUnavailable: string
+  hiddenToTrayTitle: string
+  hiddenToTrayBody: string
+} {
+  if (locale === 'zh') {
+    return {
+      title: '关闭窗口',
+      message: '关闭窗口时要怎么处理？',
+      detail: '隐藏到托盘会让 Kun 和当前 Runtime 继续在后台运行，正在执行的任务和定时发送不会中断。退出应用会停止桌面端拥有的 Runtime，运行中的任务和待审批操作会中断；已保存的对话、设置和工作区文件不会被删除。',
+      minimizeToTray: '隐藏到托盘',
+      quit: '退出应用',
+      cancel: '取消',
+      remember: '记住我的选择，不再询问',
+      trayUnavailable: '系统托盘当前不可用。为避免窗口消失后无法恢复，本次只能退出或取消。',
+      hiddenToTrayTitle: 'Kun 正在后台运行',
+      hiddenToTrayBody: '已隐藏到系统托盘，任务将继续执行。双击或右键托盘图标可随时恢复或退出。'
+    }
+  }
+  return {
+    title: 'Close window',
+    message: 'What should Kun do when this window closes?',
+    detail: 'Minimize to tray keeps Kun and its current Runtime running in the background so active tasks and scheduled sends continue. Quitting stops the Runtime owned by this desktop app, interrupting running work and pending approvals. Saved conversations, settings, and workspace files are not deleted.',
+    minimizeToTray: 'Minimize to tray',
+    quit: 'Quit app',
+    cancel: 'Cancel',
+    remember: 'Remember my choice and do not ask again',
+    trayUnavailable: 'The system tray is unavailable. To keep the window recoverable, this close can only quit or be cancelled.',
+    hiddenToTrayTitle: 'Kun is running in the background',
+    hiddenToTrayBody: 'Minimized to the system tray so tasks can continue. Double-click or right-click the tray icon to reopen or quit.'
+  }
+}
+
+let hiddenToTrayNoticeShown = false
+let lastTrayLocale: AppSettingsV1['locale'] | undefined
+
+export function resetHiddenToTrayNoticeForTests(): void {
+  hiddenToTrayNoticeShown = false
+  lastTrayLocale = undefined
+}
+
+function hideMainWindowToTray(window: BrowserWindow, locale?: AppSettingsV1['locale']): void {
+  hideTrayQuotaPopover()
+  if (!window.isDestroyed()) window.hide()
+  if (hiddenToTrayNoticeShown || process.platform === 'darwin') return
+  hiddenToTrayNoticeShown = true
+  try {
+    if (!Notification.isSupported()) return
+    const labels = windowCloseLabels(locale ?? 'en')
+    const notification = new Notification({
+      title: labels.hiddenToTrayTitle,
+      body: labels.hiddenToTrayBody,
+      ...notificationIconOptions(appIcon)
+    })
+    notification.on('click', revealMainWindow)
+    void displayNotification(notification).catch(() => undefined)
+  } catch {
+    // Best-effort hint; never block hiding to tray.
+  }
+}
+
+async function saveWindowCloseActionPreference(closeAction: WindowCloseAction): Promise<void> {
+  const saved = await mainState.store.patch({ appBehavior: { closeAction } })
+  syncLoginItemSettings(saved)
+  syncTray(saved)
+}
+
+async function promptWindowCloseAction(window: BrowserWindow): Promise<void> {
+  if (mainState.closeWindowPromptOpen || window.isDestroyed()) return
+  mainState.closeWindowPromptOpen = true
+  try {
+    const settings = await mainState.store.load().catch(() => null)
+    const locale = settings?.locale ?? 'en'
+    const labels = windowCloseLabels(locale)
+    const trayAvailable = mainState.trayAvailable
+    const result = await nativeDialogCoordinator.run(window.webContents, async () => {
+      if (window.isDestroyed()) {
+        throw new Error('Close-window prompt parent was destroyed.')
+      }
+      return dialog.showMessageBox(window, {
+        type: 'question',
+        title: labels.title,
+        message: labels.message,
+        detail: trayAvailable ? labels.detail : labels.trayUnavailable,
+        buttons: trayAvailable
+          ? [labels.minimizeToTray, labels.quit, labels.cancel]
+          : [labels.quit, labels.cancel],
+        defaultId: trayAvailable ? 0 : 1,
+        cancelId: trayAvailable ? 2 : 1,
+        noLink: true,
+        checkboxLabel: trayAvailable ? labels.remember : undefined,
+        checkboxChecked: false
+      })
+    })
+    if (!trayAvailable) {
+      if (result.response === 0) {
+        notifyApplicationQuitting(window)
+        app.quit()
+      }
+      return
+    }
+    if (result.response === 0) {
+      if (result.checkboxChecked) {
+        await saveWindowCloseActionPreference('tray')
+      }
+      hideMainWindowToTray(window, locale)
+      return
+    }
+    if (result.response === 1) {
+      if (result.checkboxChecked) {
+        await saveWindowCloseActionPreference('quit')
+      }
+      notifyApplicationQuitting(window)
+      app.quit()
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.warn('[kun-gui] failed to handle close-window prompt:', error)
+    logWarn('desktop-behavior', 'Failed to handle close-window prompt.', { message })
+  } finally {
+    mainState.closeWindowPromptOpen = false
+  }
+}
+
 export function handleMainWindowClose(window: BrowserWindow, event: Electron.Event): void {
   const decision = resolveMainWindowCloseDecision({
+    closeAction: mainState.appBehavior.closeAction,
     isQuitting: runtimeShutdown.isQuitRequested,
-    isUpdateInstallQuitting: runtimeShutdown.isUpdateInstallQuit
+    isUpdateInstallQuitting: runtimeShutdown.isUpdateInstallQuit,
+    isStorageRelocationQuitting: runtimeShutdown.isStorageRelocationQuit,
+    trayAvailable: mainState.trayAvailable
   })
   if (decision === 'allow') return
   event.preventDefault()
-  notifyApplicationQuitting(window)
-  app.quit()
+  if (decision === 'hide-to-tray') {
+    hideMainWindowToTray(window, mainState.settledRuntimeSettings?.locale ?? lastTrayLocale)
+    return
+  }
+  if (decision === 'quit-app') {
+    notifyApplicationQuitting(window)
+    app.quit()
+    return
+  }
+  void promptWindowCloseAction(window)
 }
 
 function normalizeNotificationText(raw: string | undefined, fallback: string, maxLength: number): string {

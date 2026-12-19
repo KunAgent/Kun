@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
+import { AgentRose } from './AgentRose'
 import { ApprovalActions } from './ApprovalActions'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'
@@ -9,7 +10,7 @@ import { ApprovalKindIcon, approvalKind, approvalQuestion } from './approval-kin
 import { useIsApprovalDocked } from './approval-dock-registry'
 import { MemoryApprovalHint } from './memory-approval-hint'
 import { useTimelineSurface } from './timeline-surface'
-import { ApprovalSettledRecord, ApprovalWaitingRecord } from './timeline-approval-record'
+import { ApprovalSettledRecord, ApprovalWaitingRecord, useLiveApprovalTurn } from './timeline-approval-record'
 
 type ApprovalBlock = Extract<ChatBlock, { kind: 'approval' }>
 
@@ -31,8 +32,9 @@ export function TimelineApprovalCard({ block, allowThreadActions }: {
   const submitting = block.status === 'submitting'
   const pending = block.status === 'pending' || submitting
 
+  const live = useLiveApprovalTurn(allowThreadActions && block.status === 'pending' ? block.turnId : undefined)
   if (!pending) return <ApprovalSettledRecord block={block} />
-  if (docked && allowThreadActions) return <ApprovalWaitingRecord block={block} />
+  if (docked && allowThreadActions) return <ApprovalWaitingRecord block={block} waiting={live} />
 
   const kind = approvalKind(block.action)
   const email = kind.kind === 'email' ? kind.email : null
@@ -50,8 +52,13 @@ export function TimelineApprovalCard({ block, allowThreadActions }: {
       <div className="flex min-w-0 items-center gap-3">
         <ApprovalKindIcon kind={kind.kind} size="sm" />
         <p className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ds-ink">{title}</p>
-        {showActions ? null : (
-          <span className="shrink-0 rounded-[7px] bg-ds-warning-soft px-2 py-0.5 text-[12px] font-medium text-ds-status-warning">
+        {live ? <AgentRose state="waiting" motionKey={block.turnId} /> : null}
+        {showActions && !live ? null : (
+          <span
+            role={live ? 'status' : undefined}
+            aria-live={live ? 'polite' : undefined}
+            className={showActions ? 'sr-only' : 'shrink-0 rounded-[7px] bg-ds-warning-soft px-2 py-0.5 text-[12px] font-medium text-ds-status-warning'}
+          >
             {submitting ? t('approvalSubmitting') : t('approvalPending')}
           </span>
         )}

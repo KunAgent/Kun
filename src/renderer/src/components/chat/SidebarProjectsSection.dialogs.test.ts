@@ -5,6 +5,12 @@ import type { NormalizedThread } from '../../agent/types'
 import type { SddDraftHistoryItem } from '../../sdd/sdd-draft-history'
 import { SidebarConversationsSection } from './SidebarConversationsSection'
 import {
+  clampSidebarContextMenuPosition,
+  FolderContextMenu,
+  ThreadContextMenu,
+  WorkspaceContextMenu
+} from './SidebarProjectOverlays'
+import {
   MoveThreadDialog,
   resolveThreadPreviewPosition,
   sidebarOverlayPortalHost,
@@ -97,6 +103,91 @@ describe('SidebarActionDialog', () => {
     expect(html).toContain('bg-[var(--surface-3)]')
     expect(html).not.toContain('bg-ds-elevated')
     expect(html).not.toContain('bg-ds-card/96')
+  })
+})
+
+describe('Sidebar context menus', () => {
+  it('renders workspace, thread, and folder menus on an opaque elevated surface so sidebar text cannot bleed through', () => {
+    const workspaceHtml = renderToStaticMarkup(
+      createElement(WorkspaceContextMenu, {
+        state: { workspacePath: '/Users/zxy/project-a', x: 120, y: 140 },
+        onClose: vi.fn(),
+        onNewThread: vi.fn(),
+        onNewFolder: vi.fn(),
+        onOpenInSystem: vi.fn(),
+        onArchiveThreads: vi.fn(),
+        onRemove: vi.fn(),
+        archiveDisabled: false,
+        t: (key: string) => key
+      })
+    )
+    const threadHtml = renderToStaticMarkup(
+      createElement(ThreadContextMenu, {
+        state: {
+          thread: thread({ id: 'thr_ctx', title: 'Context thread', workspace: '/Users/zxy/project-a' }),
+          x: 120,
+          y: 140
+        },
+        busy: false,
+        moveDisabled: false,
+        onClose: vi.fn(),
+        onMove: vi.fn(),
+        onPin: vi.fn(),
+        onRename: vi.fn(),
+        onSummarize: vi.fn(),
+        onPrune: vi.fn(),
+        onCopyId: vi.fn(),
+        onArchive: vi.fn(),
+        onDelete: vi.fn(),
+        onRestore: vi.fn(),
+        t: (key: string) => key
+      })
+    )
+    const folderHtml = renderToStaticMarkup(
+      createElement(FolderContextMenu, {
+        state: {
+          workspacePath: '/Users/zxy/project-a',
+          folder: { id: 'fld_1', name: 'Subfolder', parentId: null, threadIds: [] },
+          x: 120,
+          y: 140
+        },
+        onClose: vi.fn(),
+        onNewThread: vi.fn(),
+        onNewFolder: vi.fn(),
+        onRename: vi.fn(),
+        onDelete: vi.fn(),
+        t: (key: string) => key
+      })
+    )
+
+    for (const html of [workspaceHtml, threadHtml, folderHtml]) {
+      expect(html).toContain('role="menu"')
+      expect(html).toContain('bg-[var(--surface-3)]')
+      expect(html).toContain('[box-shadow:var(--kun-shadow-lift,0_16px_40px_rgba(16,24,40,0.16))]')
+      expect(html).toContain('z-[1000]')
+      expect(html).toContain('hover:bg-ds-hover')
+      expect(html).toContain('dark:hover:bg-white/[0.08]')
+      expect(html).not.toContain('bg-ds-card/95')
+      expect(html).not.toContain('backdrop-blur')
+    }
+  })
+
+  it('clamps context menu coordinates inside the viewport edges', () => {
+    expect(
+      clampSidebarContextMenuPosition(
+        { x: 920, y: 740 },
+        { width: 240, height: 260 },
+        { width: 1000, height: 800 }
+      )
+    ).toEqual({ left: 752, top: 532 })
+
+    expect(
+      clampSidebarContextMenuPosition(
+        { x: -12, y: 2 },
+        { width: 240, height: 260 },
+        { width: 1000, height: 800 }
+      )
+    ).toEqual({ left: 8, top: 8 })
   })
 })
 

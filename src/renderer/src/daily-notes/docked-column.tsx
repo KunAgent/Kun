@@ -51,6 +51,7 @@ export function DailyNotesDockedColumn() {
     return {
       attachments: bridge.attachments,
       organization: bridge.organization,
+      didaSync: bridge.didaSync,
       cloudStatus: bridge.cloudStatus, configureCloud: bridge.configureCloud, onCloudScopeChanged: bridge.onCloudScopeChanged,
       context: async () => ({
         locale,

@@ -103,6 +103,7 @@ export type AgentDispatchAction = 'start_now' | 'pause' | 'update' | 'resume' | 
 export type AgentDispatchRecommendationEdit = Partial<Pick<AgentDispatchIntentView['recommendation'],
   'title' | 'task' | 'agentId' | 'model' | 'workspace' | 'acceptanceCriteria'>> & {
   assignments?: AgentDispatchAssignmentRoute[]
+  isolateBatch?: true
 }
 export const agentDispatchPath = (intentId: string): string =>
   `/v1/agent-dispatch-intents/${encodeURIComponent(intentId)}`

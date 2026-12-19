@@ -15,6 +15,12 @@ export function normalizeCompatUsage(input: {
   const { usage, model, providerBaseUrl, billingKind, catalogPricing } = input
   const subscription = billingKind === 'subscription' || isCodexEndpoint(providerBaseUrl)
   const completionTokens = numberValue(usage.completion_tokens ?? usage.eval_count ?? usage.output_tokens)
+  // OpenAI reports reasoning as a subset of output, unlike providers that
+  // bill thoughts separately. Keep the full bill but time only the answer.
+  const reasoning = recordValue(usage.output_tokens_details).reasoning_tokens ??
+    recordValue(usage.completion_tokens_details).reasoning_tokens
+  const reasoningTokens = typeof reasoning === 'number' && Number.isSafeInteger(reasoning) &&
+    reasoning >= 0 && reasoning <= completionTokens ? reasoning : undefined
   const promptDetails = recordValue(usage.prompt_tokens_details)
   const inputDetails = recordValue(usage.input_tokens_details)
   const nativeHit = numberValue(usage.prompt_cache_hit_tokens)
@@ -76,6 +82,8 @@ export function normalizeCompatUsage(input: {
     ...emptyUsageSnapshot(),
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(reasoningTokens ? { requestGenerationTokens: completionTokens - reasoningTokens } : {}),
     totalTokens,
     cachedTokens: cacheHit || cachedTokens || cacheRead || 0,
     cacheHitTokens: cacheHit,

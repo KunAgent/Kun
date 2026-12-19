@@ -23,6 +23,11 @@ export class ControlDesktop {
   private gameCapable = false
   private gameEnabled = false
   private systemAudio = false
+  private microphoneCapable = false
+  private microphoneEnabled = false
+  private phoneMicrophoneEnabled = false
+  private filesCapable = false
+  private filesEnabled = false
   private virtualCapable = false
   private virtualEnabled = false
   private unlockEnabled = false
@@ -33,9 +38,15 @@ export class ControlDesktop {
   constructor(readonly deps: DesktopEngineDependencies, private ready: (required: boolean) => Promise<RpcPeer | undefined>) {
     this.ports = new DesktopPorts(this.id, deps, () => this.rpc, id => this.contexts.get(id), id => this.enabled && this.selected.has(id),
       reason => { void this.stopAll(reason).catch(() => {}) }, () => this.enabled && this.virtualCapable && this.virtualEnabled,
-      () => this.enabled && this.gameCapable && this.gameEnabled && this.admittedGame, () => this.systemAudio)
+      () => this.enabled && this.gameCapable && this.gameEnabled && this.admittedGame, () => this.systemAudio,
+      () => this.enabled && this.microphoneCapable && this.microphoneEnabled,
+      () => this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
+      () => this.enabled && this.filesCapable && this.filesEnabled)
   }
   private snapshot() { return { supported: this.deps.supported(), privacySupported: this.deps.privacySupported?.() === true, gameSupported: this.gameCapable && this.gameEnabled, systemAudioAllowed: this.systemAudio, displays: this.deps.displays(),
+    microphoneAllowed: this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
+    desktopMicrophoneAllowed: this.enabled && this.microphoneCapable && this.microphoneEnabled,
+    desktopFilesAllowed: this.enabled && this.filesCapable && this.filesEnabled,
     virtualSupported: this.deps.virtualSupported?.() === true, mobileOriginSupported: this.deps.mobileOriginSupported?.() === true } }
   private selectedIds(status: DesktopAccessStatus) {
     const allowed = new Set(status.displays.filter(value => value.allowed).map(value => value.revision))
@@ -51,6 +62,12 @@ export class ControlDesktop {
     this.deviceOrigins = Array.isArray(features) && (features as string[]).includes(DESKTOP_DEVICE_CAPABILITY)
     this.mobileOrigins = snapshot.mobileOriginSupported && Array.isArray(features) && features.includes(DESKTOP_MOBILE_ORIGIN_CAPABILITY)
     this.gameCapable = this.deps.gameSupported?.() === true && Array.isArray(features) && features.includes(DESKTOP_GAME_CAPABILITY)
+    this.microphoneCapable = ['darwin', 'win32'].includes(process.platform) && Array.isArray(features) &&
+      (features as string[]).includes('desktop.microphone.v1')
+    this.microphoneEnabled &&= this.microphoneCapable
+    this.phoneMicrophoneEnabled &&= this.microphoneCapable
+    this.filesCapable = Array.isArray(features) && features.includes('desktop.files.v1')
+    this.filesEnabled &&= this.filesCapable
     this.virtualCapable = snapshot.virtualSupported && Array.isArray(features) && (features as string[]).includes(DESKTOP_VIRTUAL_CAPABILITY)
     this.virtualEnabled &&= this.virtualCapable
     if (this.enabled) {
@@ -80,6 +97,10 @@ export class ControlDesktop {
     const unlockSupported = this.deps.unlockSupported?.() === true
     return {
       ...status,
+      microphoneSupported: this.microphoneCapable,
+      ...(this.filesCapable ? { desktopFilesSupported: true, desktopFilesEnabled: this.enabled && this.filesEnabled } : {}),
+      phoneMicrophoneEnabled: this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
+      microphoneEnabled: this.enabled && this.microphoneCapable && this.microphoneEnabled,
       ...(this.gameCapable ? { gameSupported: true, gameEnabled: this.gameEnabled, systemAudioEnabled: this.systemAudio } : {}),
       ...(unlockSupported ? { unlockSupported: true, unlockEnabled: this.unlockEnabled } : {})
     }
@@ -90,14 +111,22 @@ export class ControlDesktop {
     const known = this.cached ?? await this.status()
     if (!value || typeof value.enabled !== 'boolean' || !Array.isArray(value.displayTokens) || value.displayTokens.some(token => !known.displays.some(item => item.token === token))) throw Error('INVALID_REQUEST')
     if (value.allowVirtual && !this.virtualCapable) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
-    const { allowGame, allowSystemAudio, allowUnlock, ...settings } = value
-    if ([allowGame, allowSystemAudio, allowUnlock].some(flag => flag !== undefined && typeof flag !== 'boolean')) throw Error('INVALID_REQUEST')
+    const { allowGame, allowSystemAudio, allowUnlock, allowMicrophone, allowPhoneMicrophone, allowDesktopFiles, ...settings } = value
+    if ([allowGame, allowSystemAudio, allowUnlock, allowMicrophone, allowPhoneMicrophone, allowDesktopFiles]
+      .some(flag => flag !== undefined && typeof flag !== 'boolean')) throw Error('INVALID_REQUEST')
+    if (allowDesktopFiles && (!this.filesCapable || !this.enabled)) throw Error('DESKTOP_FILES_UNAVAILABLE')
+    const files = value.enabled && (allowDesktopFiles ?? this.filesEnabled)
+    if ((allowMicrophone === true || allowPhoneMicrophone === true) && (!this.microphoneCapable || !this.enabled)) throw Error('DESKTOP_MICROPHONE_UNAVAILABLE')
+    const phoneMicrophone = value.enabled && (allowPhoneMicrophone ?? this.phoneMicrophoneEnabled)
+    const microphone = value.enabled && (allowMicrophone ?? this.microphoneEnabled)
     const unlockSupported = this.deps.unlockSupported?.() === true
     if (allowUnlock === true && !unlockSupported) throw Error('DESKTOP_UNLOCK_UNAVAILABLE')
     const game = value.enabled && (allowGame ?? this.gameEnabled)
     if (game && !this.gameCapable) throw Error('DESKTOP_GAME_UNAVAILABLE')
     const audio = game && (allowSystemAudio ?? this.systemAudio)
     const unlock = value.enabled && unlockSupported && (allowUnlock ?? this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
+    this.filesEnabled = false
+    this.phoneMicrophoneEnabled = this.microphoneEnabled = false
     this.enabled = false
     this.ports.beginStop()
     this.deps.unlock?.clear()
@@ -108,12 +137,17 @@ export class ControlDesktop {
       this.unlockConfigured = allowUnlock
     }
     this.gameEnabled = game; this.systemAudio = audio; this.unlockEnabled = status.enabled && unlock
+    this.phoneMicrophoneEnabled = status.enabled && this.microphoneCapable && phoneMicrophone
+    this.microphoneEnabled = status.enabled && this.microphoneCapable && microphone
+    this.filesEnabled = status.enabled && this.filesCapable && files
     this.selected = this.selectedIds(status)
     this.virtualEnabled = status.virtualEnabled === true
     this.enabled = status.enabled; this.cached = status; this.ports.reopen(); return this.localStatus(status)
   }
   async configureRemoteAccess(enabled: boolean, current: () => boolean = () => true, source?: 'computer' | 'computer-auto') {
     const revision = ++this.revision
+    this.filesEnabled = false
+    this.phoneMicrophoneEnabled = this.microphoneEnabled = false
     this.enabled = false
     this.ports.beginStop()
     this.deps.unlock?.clear()
@@ -263,6 +297,10 @@ export class ControlDesktop {
     const authority = this.contexts.get(handle); if (authority?.current()) authority.emit(event)
   }
   stopAll(reason = 'host_stopped'): Promise<void> {
+    if (['host_stopped', 'application_quit', 'account_changed', 'membership_changed'].includes(reason)) {
+      this.filesEnabled = false
+      this.phoneMicrophoneEnabled = this.microphoneEnabled = false; ++this.revision
+    }
     this.ports.beginStop()
     this.deps.unlock?.clear()
     if (this.stopping) return this.stopping
@@ -306,6 +344,8 @@ export class ControlDesktop {
     }
   }
   detach() {
+    this.filesCapable = this.filesEnabled = false
+    this.microphoneCapable = this.phoneMicrophoneEnabled = this.microphoneEnabled = false
     this.privacyCapable = false
     this.deps.unlock?.clear()
     this.rpc = undefined; this.contexts.clear(); this.deviceOrigins = false; this.mobileOrigins = false; this.virtualCapable = false

@@ -2,7 +2,11 @@ import { useProductAnalyticsLifecycle } from './product-analytics/lifecycle'
 import { lazy, Suspense, useEffect } from 'react'
 import { useQuotaReminderNotifications } from './hooks/useQuotaReminderNotifications'
 import { appWindowTitleForFlavor } from '@shared/app-environment'
-import { resolveDesktopTitleBarMode, usesCustomDesktopTitleBar } from '@shared/desktop-title-bar'
+import {
+  resolveDesktopTitleBarMode,
+  usesCustomDesktopTitleBar,
+  usesWindowsFusedTitleBar
+} from '@shared/desktop-title-bar'
 import { installSidebarActivityLifecycle } from './sidebar-activity-lifecycle'
 import { useChatStore } from './store/chat-store'
 import { startBackgroundThreadSync } from './store/chat-background-sync'
@@ -125,6 +129,8 @@ export default function AppShell(): React.ReactElement {
     ? window.kunGui?.desktopTitleBarMode ?? resolveDesktopTitleBarMode(platform, false)
     : resolveDesktopTitleBarMode(platform, false)
   const hasDesktopTitleBar = surface === 'desktop' && usesCustomDesktopTitleBar(platform, desktopTitleBarMode)
+  const hasWindowsFusedTitleBar = surface === 'desktop' && usesWindowsFusedTitleBar(platform, desktopTitleBarMode)
+  const showChromeTitleBar = hasDesktopTitleBar && (!hasWindowsFusedTitleBar || route === 'settings')
   const WorkbenchView = preparedWorkbench ?? Workbench
   const SettingsRouteView = preparedSettingsView ?? SettingsView
   const InitialSetupView = preparedInitialSetupDialog ?? InitialSetupDialog
@@ -233,6 +239,15 @@ export default function AppShell(): React.ReactElement {
   }, [])
 
   useEffect(() => {
+    if (typeof document === 'undefined') return
+    if (hasWindowsFusedTitleBar) {
+      document.documentElement.dataset.windowsFusedTitleBar = 'on'
+    } else {
+      delete document.documentElement.dataset.windowsFusedTitleBar
+    }
+  }, [hasWindowsFusedTitleBar])
+
+  useEffect(() => {
     if (!appEnvironment?.flavor || typeof document === 'undefined') return
     document.title = appWindowTitleForFlavor(appEnvironment.flavor)
   }, [appEnvironment?.flavor])
@@ -240,10 +255,10 @@ export default function AppShell(): React.ReactElement {
   return (
     <ExtensionSettingsServiceProvider service={extensionSettingsService}>
       <div className={hasDesktopTitleBar ? 'ds-windows-app-frame flex h-full min-h-0 flex-col bg-ds-main' : 'flex h-full min-h-0 flex-col bg-transparent'}>
-        {surface === 'desktop' ? <Suspense fallback={hasDesktopTitleBar
+        {surface === 'desktop' ? <Suspense fallback={showChromeTitleBar
           ? <div className="ds-windows-titlebar" aria-hidden />
           : null}>
-          <DesktopShellChrome platform={platform} titleBar={hasDesktopTitleBar} />
+          <DesktopShellChrome platform={platform} titleBar={showChromeTitleBar} />
         </Suspense> : null}
         <div className="flex min-h-0 flex-1 flex-col">
           <DataMigrationActivityIndicator />

@@ -1,196 +1,177 @@
-[data-wait-model] {
-  --wait-cycle: 2.4s;
-  --brand-pulse: #267bee;
-  --wait-ink: color-mix(in srgb, var(--brand-pulse) 72%, #10182b);
-  --wait-glow: var(--brand-pulse);
-  --wait-flash: var(--brand-flash, var(--brand-pulse));
-  --wait-surface: var(--ds-bg-canvas, #fcfcfd);
-  --wait-text-base: #5d6e8a;
-  --wait-text-peak: color-mix(in srgb, var(--brand-pulse) 80%, #0b1220);
-  --wait-time-color: #8b97aa;
-  --wait-track: color-mix(in srgb, var(--brand-pulse) 15%, transparent);
-  --wait-ink-ghost: color-mix(in srgb, var(--brand-pulse) 20%, transparent);
+/* Keep row rhythm balanced when a post-label model/agent identity is shown. */
+[data-turn-live-status-owner='generic'][data-wait-model] {
+  column-gap: 0.375rem;
 }
 
-/* Primary brand hue drives the orbit/halo/ink; secondary flash adds tonal depth. */
-[data-wait-model='openai'], [data-wait-model='codex'] { --wait-ink: #283852; --brand-flash: #1b7dff; }
-[data-wait-model='claude'], [data-wait-model='anthropic'] { --brand-pulse: #e56125; --brand-flash: #ff9325; }
-[data-wait-model='deepseek'] { --brand-pulse: #4166f5; --brand-flash: #239aff; }
-[data-wait-model='gemini'], [data-wait-model='antigravity'] { --brand-pulse: #3976ef; --brand-flash: #a455ef; }
-[data-wait-model='grok'], [data-wait-model='xai'] { --brand-pulse: #475569; --brand-flash: #83a6bc; }
-[data-wait-model='kimi'] { --brand-pulse: #4443da; --brand-flash: #4c86ff; }
-[data-wait-model='alibaba'] { --brand-pulse: #773eee; --brand-flash: #aa65ff; }
-[data-wait-model='zhipu'], [data-wait-model='zai'] { --brand-pulse: #254ec9; --brand-flash: #29afbf; }
-[data-wait-model='mistral'] { --brand-pulse: #ec540c; --brand-flash: #f6a400; }
-[data-wait-model='minimax'] { --brand-pulse: #dc2646; --brand-flash: #ff6273; }
-[data-wait-model='doubao'] { --brand-pulse: #087cbe; --brand-flash: #12aaca; }
-[data-wait-model='mimo'] { --brand-pulse: #f3620c; --brand-flash: #ff7935; }
-[data-wait-model='stepfun'] { --brand-pulse: #008577; --brand-flash: #0bbfa5; }
-
-[data-theme='dark'] [data-wait-model] {
-  --wait-ink: color-mix(in srgb, var(--brand-pulse) 42%, white);
-  --wait-glow: color-mix(in srgb, var(--brand-pulse) 72%, white);
-  --wait-flash: color-mix(in srgb, var(--brand-flash, var(--brand-pulse)) 76%, white);
-  --wait-surface: var(--ds-bg-canvas, #0f1218);
-  --wait-text-base: #8796ad;
-  --wait-text-peak: color-mix(in srgb, var(--brand-flash, var(--brand-pulse)) 35%, white);
-  --wait-time-color: #5f6d82;
-  --wait-track: color-mix(in srgb, var(--brand-pulse) 28%, transparent);
-  --wait-ink-ghost: color-mix(in srgb, var(--wait-glow) 28%, transparent);
-}
-
-/* Fixed 18px box inside the 22px slot prevents layout shift across A/B/C swaps. */
-.ds-model-pulse {
-  position: relative;
-  display: grid;
+.ds-turn-identity {
+  appearance: none;
+  display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
-  color: var(--wait-ink);
-  isolation: isolate;
+  width: 24px;
+  height: 24px;
+  margin: -1.5px -3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  flex: none;
+  background: transparent;
+  color: color-mix(in srgb, var(--ds-text-muted) 84%, transparent);
+  cursor: pointer;
+  line-height: 1;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.ds-model-pulse-mark {
-  position: relative;
-  z-index: 2;
+.ds-turn-identity:hover,
+.ds-turn-identity:focus-visible,
+.ds-turn-identity[aria-pressed='true'] {
+  background-color: color-mix(in srgb, var(--ds-text) 7%, transparent);
+  color: var(--ds-text);
+}
+
+[data-theme='dark'] .ds-turn-identity:hover,
+[data-theme='dark'] .ds-turn-identity:focus-visible,
+[data-theme='dark'] .ds-turn-identity[aria-pressed='true'] {
+  background-color: color-mix(in srgb, var(--ds-text) 10%, transparent);
+}
+
+.ds-turn-identity:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 1px;
+}
+
+.ds-turn-identity-mark {
   display: block;
-  width: 11px;
-  height: 11px;
-  mask-position: center;
-  mask-size: contain;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
+  width: 13.5px;
+  height: 13.5px;
   background-color: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
 }
 
-/* Variant A · Orbit: static logo inside a fine track with a comet arc. */
-.ds-model-pulse[data-wait-variant='orbit']::before,
-.ds-model-pulse[data-wait-variant='orbit']::after {
+.ds-turn-identity img {
+  opacity: 0.8;
+  transition: opacity 140ms ease;
+}
+
+.ds-turn-identity:hover img,
+.ds-turn-identity:focus-visible img,
+.ds-turn-identity[aria-pressed='true'] img {
+  opacity: 1;
+}
+
+.ds-turn-identity-tip {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px 10px 7px;
+  border-radius: 8px;
+  background: #243044;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(22, 38, 67, 0.14);
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.ds-turn-identity-tip[data-ready='true'] {
+  visibility: visible;
+  opacity: 1;
+}
+
+.ds-turn-identity-tip::after {
   content: '';
   position: absolute;
-  inset: 0;
+  left: var(--tip-pointer, 50%);
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.ds-turn-identity-tip[data-placement='bottom']::after {
+  top: -3px;
+  bottom: auto;
+}
+
+.ds-turn-identity-tip-primary {
+  flex: none;
+}
+
+.ds-turn-identity-tip-primary:only-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-turn-identity-tip-dot {
+  width: 3px;
+  height: 3px;
+  flex: none;
   border-radius: 50%;
+  background: currentColor;
+  opacity: 0.56;
+}
+
+.ds-turn-identity-tip-secondary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.86;
+}
+
+[data-theme='dark'] .ds-turn-identity-tip {
+  background: #e4ebfa;
+  color: #1b2534;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+
+/* Use the bottom progress position without adding a flex item or gap. */
+.ds-turn-rose-result {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  display: flex;
+  font-size: 14px;
   pointer-events: none;
 }
 
-.ds-model-pulse[data-wait-variant='orbit']::before {
-  border: 1.25px solid var(--wait-track);
-  transition: border-color 120ms ease-out;
-}
-
-.ds-model-pulse[data-wait-variant='orbit']::after {
-  background: conic-gradient(
-    transparent 0 38%,
-    var(--wait-flash) 82%,
-    var(--wait-glow) 99.6%,
-    transparent 0
-  );
-  -webkit-mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 1.5px),
-    #000 calc(100% - 1.25px)
-  );
-  mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 1.5px),
-    #000 calc(100% - 1.25px)
-  );
-  transition: opacity 120ms ease-out;
-}
-
-/* Variant B · Aura: static logo on a canvas-matched disc over a soft dual-tone halo. */
-.ds-model-pulse[data-wait-variant='aura'] .ds-model-pulse-mark {
-  width: 10.5px;
-  height: 10.5px;
-}
-
-.ds-model-pulse[data-wait-variant='aura']::before {
-  content: '';
-  position: absolute;
-  inset: -2px;
-  z-index: 0;
-  border-radius: 50%;
-  background: conic-gradient(
-    var(--wait-glow),
-    var(--wait-flash),
-    color-mix(in srgb, var(--wait-glow) 8%, transparent),
-    var(--wait-flash),
-    var(--wait-glow)
-  );
-  filter: blur(3px);
-  pointer-events: none;
-  transition: opacity 120ms ease-out;
-}
-
-.ds-model-pulse[data-wait-variant='aura']::after {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: 1;
-  border-radius: 50%;
-  background-color: var(--wait-surface);
+[data-turn-live-status-owner='generic'][aria-hidden='true'] {
   pointer-events: none;
 }
 
-/* Variant C · Ink Fill: full-size silhouette filled cleanly from bottom to top. */
-.ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark {
-  width: 16px;
-  height: 16px;
-  color: var(--wait-ink-ghost);
+.ds-wait-elapsed {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.93em;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.006em;
+  color: color-mix(in srgb, var(--ds-text-muted) 84%, transparent);
 }
 
-.ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
-  position: absolute;
-  inset: 1px;
-  z-index: 3;
-  width: 16px;
-  height: 16px;
-  color: var(--wait-ink);
-}
-
-/* Label treatment per variant. */
-[data-wait-model] .ds-shiny-text {
-  background-color: transparent;
-  background-repeat: no-repeat;
-  background-size: 300% 100%;
-  background-position: 100% 0;
-}
-
-[data-wait-model][data-wait-variant='orbit'] .ds-shiny-text {
-  background-image: linear-gradient(
-    90deg,
-    var(--wait-text-base) 0 38%,
-    var(--wait-text-peak) 50%,
-    var(--wait-text-base) 62% 100%
-  );
-}
-
-[data-wait-model][data-wait-variant='aura'] .ds-shiny-text {
-  background-image: linear-gradient(
-    90deg,
-    var(--wait-text-base) 0 34%,
-    var(--wait-glow) 46%,
-    var(--wait-flash) 54%,
-    var(--wait-text-base) 66% 100%
-  );
-}
-
-[data-wait-model][data-wait-variant='ink'] .ds-shiny-text {
-  background-image: none;
-  background-size: auto;
-  background-position: 0 0;
-  -webkit-background-clip: border-box;
-  background-clip: border-box;
-  -webkit-text-fill-color: currentColor;
-  color: var(--wait-text-base);
-  animation: none;
-}
-
-/* Quiet elapsed readout with subtle per-digit roll on tick. */
-[data-wait-model] .ds-wait-elapsed {
-  color: var(--wait-time-color);
+.ds-wait-elapsed::before {
+  content: '';
+  display: block;
+  flex: none;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  margin-inline-end: 0.55em;
+  background: color-mix(in srgb, var(--ds-text-faint) 88%, transparent);
 }
 
 [data-wait-model] .ds-wait-elapsed > .tabular-nums {
@@ -204,136 +185,35 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ds-model-pulse {
-    animation: ds-model-variant-in 220ms ease-out both;
+  .ds-turn-identity-tip[data-ready='true'] {
+    animation: ds-turn-tip-in 120ms ease-out;
   }
-
-  .ds-model-pulse[data-wait-variant='orbit']::after {
-    animation: ds-model-orbit 1.2s linear infinite;
+  .ds-turn-identity-tip[data-ready='true'][data-placement='bottom'] {
+    animation-name: ds-turn-tip-in-bottom;
   }
-
-  .ds-model-pulse[data-wait-variant='aura']::before {
-    animation:
-      ds-model-orbit 4.8s linear infinite,
-      ds-model-aura-glow var(--wait-cycle) ease-in-out infinite;
-  }
-
-  .ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
-    animation: ds-model-ink-fill var(--wait-cycle) cubic-bezier(0.65, 0, 0.35, 1) infinite;
-  }
-
-  [data-wait-model][data-wait-variant='orbit'] .ds-shiny-text,
-  [data-wait-model][data-wait-variant='aura'] .ds-shiny-text {
-    animation: ds-model-shine var(--wait-cycle) cubic-bezier(0.45, 0, 0.25, 1) infinite;
-  }
-
-  [data-wait-model][data-wait-variant='ink'] .ds-model-wave-char {
-    animation: ds-model-char-wave var(--wait-cycle) ease-in-out infinite;
-    animation-delay: calc(var(--char-index, 0) * var(--wave-step, 65ms));
-  }
-
   [data-wait-model] .ds-elapsed-digit-roll {
     animation: ds-elapsed-roll 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 }
 
-[data-turn-live-status-owner='generic'][aria-hidden='true'] {
-  pointer-events: none;
-}
-
-[data-turn-live-status-owner='generic'][aria-hidden='true'] :is(
-  .ds-shiny-text,
-  .ds-model-pulse,
-  .ds-model-pulse-mark,
-  .ds-model-pulse-mark-fill,
-  .ds-model-wave-char
-),
-[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse::before,
-[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse::after {
-  animation-play-state: paused;
-}
-
-[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='orbit']::before {
-  border-color: var(--wait-glow);
-}
-
-[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='orbit']::after,
-[data-turn-live-status-owner='generic'][aria-hidden='true'] .ds-model-pulse[data-wait-variant='aura']::before {
-  opacity: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  [data-turn-live-status-owner='generic'] .ds-work-logo {
-    transform: none;
+  .ds-turn-identity,
+  .ds-turn-identity img {
     transition: none;
   }
-
-  [data-turn-live-status-owner='generic'] .ds-shiny-text {
-    animation: none;
-  }
-
-  [data-wait-model][data-wait-variant] .ds-shiny-text {
-    background-image: none;
-    -webkit-background-clip: border-box;
-    background-clip: border-box;
-    -webkit-text-fill-color: currentColor;
-    color: var(--wait-text-base);
-    animation: none;
-  }
-
-  .ds-model-pulse[data-wait-variant='orbit']::after {
-    rotate: 40deg;
-  }
-
-  .ds-model-pulse[data-wait-variant='aura']::before {
-    opacity: 0.55;
-  }
-
-  .ds-model-pulse[data-wait-variant='ink'] .ds-model-pulse-mark-fill {
-    clip-path: inset(0 0 0 0);
-    opacity: 1;
-  }
 }
 
-@keyframes ds-model-variant-in {
-  from { opacity: 0.28; }
-  to { opacity: 1; }
+@keyframes ds-turn-tip-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
 }
 
-@keyframes ds-model-orbit {
-  to { rotate: 360deg; }
-}
-
-@keyframes ds-model-aura-glow {
-  0%, 100% { opacity: 0.32; scale: 0.9; }
-  50% { opacity: 0.82; scale: 1.08; }
-}
-
-@keyframes ds-model-ink-fill {
-  0% { clip-path: inset(100% 0 0 0); opacity: 1; }
-  50%, 78% { clip-path: inset(0 0 0 0); opacity: 1; }
-  100% { clip-path: inset(0 0 0 0); opacity: 0; }
-}
-
-@keyframes ds-model-shine {
-  from { background-position: 100% 0; }
-  to { background-position: 0 0; }
-}
-
-@keyframes ds-model-char-wave {
-  0%, 55%, 100% { opacity: 0.42; }
-  22% { opacity: 1; }
+@keyframes ds-turn-tip-in-bottom {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes ds-elapsed-roll {
-  from {
-    transform: translateY(45%);
-    opacity: 0;
-    filter: blur(1.2px);
-  }
-  to {
-    transform: none;
-    opacity: 1;
-    filter: none;
-  }
+  from { transform: translateY(45%); opacity: 0; filter: blur(1.2px); }
+  to { transform: none; opacity: 1; filter: none; }
 }

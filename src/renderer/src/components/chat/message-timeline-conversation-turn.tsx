@@ -1,5 +1,11 @@
+import { FreshAnswer } from './stream-prose-mode'
+import { FirstTokenRose } from './FirstTokenRose'
+import { AgentRose } from './AgentRose'
+import { useTurnRoseSignal } from './use-turn-rose-signal'
+import { useTurnRoseToolFailure } from './turn-rose-tool-failure'
 import { GitHubRequestedCards } from './github-tool-card'
 import { memo, useMemo, useState, type ReactElement, type RefObject } from 'react'
+import { xLookupSummary } from './message-timeline-process-summary'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock, RuntimeChildActivity, ToolBlock } from '../../agent/types'
 import { childActivityLiveAction } from './message-timeline-tool-action'
@@ -30,7 +36,6 @@ import { sameConversationTurnProps } from './message-timeline-turn-equality'
 import { extractPlanMetadataFromBlock, type GuiPlanToolMeta } from '../../plan/plan-tool'
 import { planDisplayNameFromRelativePath } from '../../plan/plan-path'
 import type { PlanBuildOrchestration } from '../../plan/plan-build'
-import { TimelineRuntimeError } from './message-timeline-jump-preview'
 import { useTurnRuntimeErrorActions } from './use-turn-runtime-error-actions'
 import type { TurnUsageSummary } from '../../hooks/use-turn-usage'
 import { TurnUsageRow } from './TurnUsageRow'
@@ -143,8 +148,6 @@ export function ConversationTurn({
     processTimelineBlocks,
     assistantContentBlocks,
     runtimeErrorBlocks,
-    runtimeErrorsBeforeFinalContent,
-    runtimeErrorsAfterFinalContent,
     componentPrototypeBlocks,
     designOpenBlocks,
     reportOpenBlocks,
@@ -279,7 +282,17 @@ export function ConversationTurn({
       (block.kind === 'user_input' && block.status === 'pending' && block.live === true)
     )
   )
-  const showLiveProgress = isProcessing && !hasDedicatedLiveOwner
+  const roseTurnId = turn.turnId?.trim() || turn.user?.turnId?.trim() || turn.user?.meta?.turnId?.trim() ||
+    turn.blocks.find((block) => block.turnId?.trim())?.turnId?.trim()
+  const signal = useTurnRoseSignal(threadId, roseTurnId, isProcessing)
+  const terminal = signal === 'done' || signal === 'error' ? signal : undefined
+  const showLiveProgress = isProcessing && !hasDedicatedLiveOwner && !terminal
+  const toolFailed = useTurnRoseToolFailure(roseTurnId, turn.blocks, showLiveProgress)
+  const firstTokenWait = showLiveProgress && !liveContent && !liveProcessText && !latestWorkBlock &&
+    !liveChildActivityLabel && !liveToolBlock && !turn.blocks.length
+  // Only a turn observed before its first chunk may pace the initial snapshot.
+  const [startedHere] = useState(firstTokenWait)
+  const directReply = Boolean(liveContent && !liveProcessText && !turn.blocks.length)
   const showWorkMeta = hasProcess && !isProcessing
   const showProcessSection = !hasOrderedTimeline && (showWorkMeta || processTimelineEntries.length > 0)
   const showLiveThinking = Boolean(liveProcessText.trim()) && !liveChildActivityLabel && !liveToolBlock
@@ -324,14 +337,21 @@ export function ConversationTurn({
   }
 
   return (
-    <div className={`flex min-w-0 flex-col ${compactCards ? 'gap-2.5' : 'gap-4'}`}>
+    <FreshAnswer.Provider value={startedHere && directReply}>
+    <div className={`flex min-w-0 flex-col ${compactCards ? 'gap-2.5' : 'gap-4'}${terminal ? ' relative' : ''}`}>
       {turn.user ? (
         <MessageBubble block={turn.user} allowThreadActions={allowMainThreadActions} />
       ) : null}
 
+      {showLiveProgress && (firstTokenWait || directReply) && (
+        <FirstTokenRose waiting={firstTokenWait} started={liveStartedAtMs} turnId={roseTurnId}
+          state={signal === 'waiting' ? 'waiting' : 'thinking'} />
+      )}
       {hasOrderedTimeline ? (
         <OrderedTurnTimeline
           entries={timelineEntries}
+          turnUsage={turnUsage}
+          turnUsageStale={turnUsageStale}
           isProcessing={isProcessing}
           expanded={workExpanded}
           onToggle={() => setWorkExpandedOverride((value) => !(value ?? false))}
@@ -371,6 +391,7 @@ export function ConversationTurn({
         <div className="flex flex-col gap-1 pb-2">
           {showWorkMeta ? (
             <WorkMetaRow
+              summary={workExpanded ? undefined : xLookupSummary(workProcessBlocks, t)}
               processing={false}
               durationMs={durationMs}
               expanded={workExpanded}
@@ -402,12 +423,6 @@ export function ConversationTurn({
       {!hasOrderedTimeline && !isProcessing && !workExpanded ? (
         <AgentDispatchGroup blocks={workProcessBlocks} readOnly={!allowMainThreadActions} />
       ) : null}
-
-      {!hasOrderedTimeline
-        ? runtimeErrorsBeforeFinalContent.map((block) => (
-            <TimelineRuntimeError key={block.id} block={block} />
-          ))
-        : null}
 
       {componentPrototypeBlocks.map((block) => (
         <ComponentPrototypeCard
@@ -492,20 +507,6 @@ export function ConversationTurn({
         <ReviewSummaryCard key={review.id} review={review} />
       ))}
 
-      {!hasOrderedTimeline
-        ? runtimeErrorsAfterFinalContent.map((block) => (
-            <TimelineRuntimeError
-              key={block.id}
-              block={block}
-              onContinue={
-                !isProcessing && allowMainThreadActions && allowRecoveryContinue
-                  ? () => continueInterruptedTask(block.code)
-                  : undefined
-              }
-            />
-          ))
-        : null}
-
       {!isProcessing && devPreviewCard ? devPreviewCard : null}
 
       {planResult ? (
@@ -562,8 +563,11 @@ export function ConversationTurn({
         </div>
       ) : null}
 
-      {showLiveProgress ? (
+      {showLiveProgress && !firstTokenWait && !directReply ? (
         <LiveTurnProgressRow
+          turnId={roseTurnId}
+          backoff={signal === 'waiting'}
+          toolFailed={toolFailed}
           tool={liveToolBlock}
           thinking={showLiveThinking}
           modelLabel={turn.user?.modelLabel}
@@ -576,7 +580,14 @@ export function ConversationTurn({
           threadId={threadId}
         />
       ) : null}
+      {terminal && !hasDedicatedLiveOwner && (
+        <div className="ds-turn-rose-result" role="status" aria-live="polite">
+          <AgentRose state={terminal} motionKey={roseTurnId} />
+          <span className="sr-only">{t(terminal === 'done' ? 'executionTaskStatus.succeeded' : 'executionTaskStatus.failed')}</span>
+        </div>
+      )}
     </div>
+    </FreshAnswer.Provider>
   )
 }
 

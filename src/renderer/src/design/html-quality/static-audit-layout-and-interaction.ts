@@ -183,4 +183,26 @@ export function auditLayoutAndInteractionQuality(
         suggestion: 'Add required/optional markers, helper text, aria-describedby, error/success messages, or inline validation states so the form feels implementation-ready.'
       })
     }
+    const hasKeyframesOrAnimation = /@keyframes\s+[a-z0-9_-]+/i.test(ctx.styles)
+      || /\banimation(?:-name)?\s*:\s*(?!none\b)[^;}{]+/i.test(ctx.styles)
+    if (hasKeyframesOrAnimation && !/prefers-reduced-motion\s*:\s*reduce/i.test(ctx.styles)) {
+      pushFinding(findings, {
+        code: 'motion-missing-reduced-motion',
+        severity: 'warning',
+        message: 'Animated CSS keyframes or animations are defined without a prefers-reduced-motion fallback.',
+        suggestion: 'Add `@media (prefers-reduced-motion: reduce)` to disable or simplify non-essential animations and transitions.'
+      })
+    }
+    const keyframeBlocks = ctx.styles.match(/@keyframes\s+[a-z0-9_-]+\s*\{[\s\S]*?\}\s*\}/gi) ?? []
+    const hasLayoutThrashingKeyframe = keyframeBlocks.some((block) => (
+      /(?:^|[{;\s])(?:top|left|right|bottom|width|height|margin(?:-(?:top|right|bottom|left))?|padding(?:-(?:top|right|bottom|left))?)\s*:/i.test(block)
+    ))
+    if (hasLayoutThrashingKeyframe) {
+      pushFinding(findings, {
+        code: 'motion-layout-thrashing-keyframes',
+        severity: 'warning',
+        message: 'CSS @keyframes animate layout-triggering properties (such as width, height, top, left, margin, or padding).',
+        suggestion: 'Animate GPU-composited properties (`transform`, `opacity`, `clip-path`, `stroke-dashoffset`) instead to keep 60fps smooth motion.'
+      })
+    }
 }

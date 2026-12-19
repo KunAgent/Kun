@@ -1,6 +1,13 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { BookOpen, CalendarDays, ChevronRight, Flag, Pencil, Plus } from 'lucide-react'
-import { isNoteDay, localNoteDay, type DailyNoteLinkSummary, type DailyNotesApi } from '@shared/daily-notes'
+import {
+  UNDATED_NOTE_DAY,
+  isNotePageKey,
+  isUndatedNoteDay,
+  localNoteDay,
+  type DailyNoteLinkSummary,
+  type DailyNotesApi
+} from '@shared/daily-notes'
 import { MAX_DAILY_NOTE_TASK_ATTACHMENTS } from '@shared/daily-notes-attachments'
 import { readDailyNoteAttachmentId } from '../../../../kun/src/contracts/daily-notes-attachments'
 import { protectedTodoNote, protectedTodoTitle } from '../../../../kun/src/contracts/daily-notes-markdown'
@@ -118,8 +125,13 @@ export function FocusTaskView({
   const locate = zh ? '定位到笔记' : 'Locate in note'
   const addChild = zh ? '添加子任务' : 'Add subtask'
   const moveDate = zh ? '调整日期' : 'Change date'
-  const dateLabel = locale ? noteDate(day).toLocaleDateString(resolvedLocale, { month: 'short', day: 'numeric', year: 'numeric' }) : dayTitle
-  const shownDate = day === localNoteDay() ? `${copy.today} · ${dateLabel}` : dateLabel
+  const clearDateLabel = zh ? '设为无日期' : 'Remove date'
+  const undatedText = zh ? '无日期（任务池）' : 'No date (Pool)'
+  const isUndated = isUndatedNoteDay(day)
+  const dateLabel = isUndated
+    ? undatedText
+    : (locale ? noteDate(day).toLocaleDateString(resolvedLocale, { month: 'short', day: 'numeric', year: 'numeric' }) : dayTitle)
+  const shownDate = isUndated ? undatedText : (day === localNoteDay() ? `${copy.today} · ${dateLabel}` : dateLabel)
   const attachmentInput = useNoteAttachmentInput(
     attachmentSession,
     locked,
@@ -223,7 +235,7 @@ export function FocusTaskView({
 
   async function moveTo(next: string): Promise<void> {
     if (!onMoveDate || locked || movingRef.current || attachmentInput.importing || next === day ||
-        !isNoteDay(next) || !finishEdit()) return
+        !isNotePageKey(next) || !finishEdit()) return
     movingRef.current = true
     setMoveError(false)
     setMoving(true)
@@ -280,10 +292,16 @@ export function FocusTaskView({
         <div className="note-detail-meta">
           <label className="note-focus-date">
             <CalendarDays size={14} aria-hidden />
-            <time dateTime={day} title={shownDate}>{shownDate}</time>
-            {onMoveDate && <input ref={dateInput} type="date" aria-label={moveDate} value={day}
+            {isUndated
+              ? <span title={shownDate}>{shownDate}</span>
+              : <time dateTime={day} title={shownDate}>{shownDate}</time>}
+            {onMoveDate && <input ref={dateInput} type="date" aria-label={moveDate} value={isUndated ? '' : day}
               disabled={locked || attachmentInput.importing} onChange={event => void moveTo(event.currentTarget.value)} />}
           </label>
+          {onMoveDate && !isUndated && (
+            <button type="button" className="note-quiet-button" disabled={locked || attachmentInput.importing}
+              onClick={() => void moveTo(UNDATED_NOTE_DAY)}>{clearDateLabel}</button>
+          )}
           <label className={'note-focus-quadrant' + (task.quadrant ? ` note-q${task.quadrant}` : '')}>
             <Flag size={14} aria-hidden />
             <select className="note-detail-quadrant" aria-label={copy.changeQuadrant} disabled={locked}

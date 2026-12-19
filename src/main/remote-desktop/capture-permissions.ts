@@ -5,8 +5,9 @@ type CapturePermissionDetails = {
 }
 
 /** Only used in the isolated, approved-display capture renderer's session. */
-export function permitsDesktopCapture(permission: string, details: CapturePermissionDetails, phase: 'request' | 'check', systemLoopback = false): boolean {
+export function permitsDesktopCapture(permission: string, details: CapturePermissionDetails, phase: 'request' | 'check', systemLoopback = false, virtualOutput = false): boolean {
   if (details.isMainFrame === false) return false
+  if (permission === 'speaker-selection') return virtualOutput && details.isMainFrame === true
   if (permission === 'display-capture') return systemLoopback || !details.mediaTypes?.includes('audio')
   if (permission !== 'media') return false
   // Electron 45+ reports display capture as display-capture. Keep the narrow

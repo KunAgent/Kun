@@ -26,16 +26,23 @@ export function kunUltraInstruction(input: {
   const tools = new Set(input.tools.map((tool) => tool.name))
   let failedTool = false
   let receivedDelegation = false
+  let checks = 0
+  let reviewed = false
+  let explored = false
   let verification: ToolResultTurnItem | undefined
   for (const item of input.history) {
     if (item.kind !== 'tool_result' || item.turnId !== input.turnId) continue
     if (item.isError) failedTool = true
-    if (item.toolName === 'verify_changes') verification = item
+    if (item.toolName === 'verify_changes') { verification = item; checks++ }
+    if (item.callId.startsWith('call_kun_ultra_review_')) reviewed = true
+    if (item.callId.startsWith('call_kun_ultra_alternatives_')) explored = true
     if (item.toolName === 'delegate_task') receivedDelegation = true
   }
   const instructions = [
     'Kun Ultra is active. Answer straightforward requests directly. For substantive tasks, identify the acceptance criteria, investigate the uncertainties that could change the result, and check the deliverable against those criteria.'
   ]
+  if (explored) instructions.push('Compare the available alternatives against acceptance criteria and risk, choose a plan and avoid duplicating completed research.')
+  if (reviewed) instructions.push('Inspect the independent review result. Resolve confirmed in-scope findings, check later edits separately, and disclose any review failure or remaining risks.')
   if (receivedDelegation) {
     instructions.push('A delegation response is available. Inspect what it actually completed, reconcile overlapping findings and verify material claims against the source. A queued child still needs a result.')
   } else if (tools.has('delegate_task')) {
@@ -51,7 +58,11 @@ export function kunUltraInstruction(input: {
   if (verification) {
     const output = verification.output
     const status = output && typeof output === 'object' && 'status' in output ? output.status : undefined
-    if (verification.isError || status === 'failed' || status === 'skipped') {
+    if (status === 'failed' && checks < 3 && !input.unverifiedSourceChanges) {
+      instructions.push('Diagnose the failing check now. Repair only confirmed in-scope causes before finishing. Never weaken tests or change unrelated work. If blocked, report the failure and reason.')
+    } else if (checks >= 3 && (status !== 'passed' || input.unverifiedSourceChanges)) {
+      instructions.push('The Ultra verification budget is exhausted. Stop retrying, disclose unresolved failures or unverified edits and do not claim success.')
+    } else if (verification.isError || status === 'failed' || status === 'skipped') {
       instructions.push('The latest verify_changes attempt failed or skipped checks. Resolve the gap within scope or report it explicitly.')
     }
   }

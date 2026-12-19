@@ -80,6 +80,30 @@ describe('MessageTimeline turn rail', () => {
     await render(3, 'mobile')
     expect(host.querySelector('.timeline-jump-rail')).toBeNull()
   })
+
+  it('does not show runtime error markers in the jump rail', async () => {
+    const blocks: ChatBlock[] = [
+      { kind: 'user', id: 'user-0', turnId: 'turn-0', text: 'Question 0' },
+      { kind: 'system', runtimeError: true, id: 'err-inline', turnId: 'turn-0', text: 'Timeout' },
+      { kind: 'assistant', id: 'reply-0', turnId: 'turn-0', text: 'Answer 0' },
+      { kind: 'system', runtimeError: true, id: 'err-standalone', turnId: 'turn-err', text: 'Connection failed' },
+      { kind: 'user', id: 'user-1', turnId: 'turn-1', text: 'Question 1' },
+      { kind: 'assistant', id: 'reply-1', turnId: 'turn-1', text: 'Answer 1' }
+    ]
+    await act(async () => root.render(createElement(MessageTimeline, {
+      blocks,
+      activeThreadId: 'thread-rail-errors',
+      surface: 'desktop',
+      live: '',
+      liveReasoning: '',
+      runtimeConnection: 'ready',
+      onRetryConnection: () => undefined,
+      onOpenSettings: () => undefined
+    })))
+    const marks = host.querySelectorAll<HTMLButtonElement>('.timeline-jump-rail button')
+    expect(marks).toHaveLength(2)
+    expect(host.querySelector('.timeline-jump-rail [data-error]')).toBeNull()
+  })
 })
 
 describe('TimelineJumpPreviewTitle', () => {

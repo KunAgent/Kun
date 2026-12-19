@@ -126,7 +126,7 @@ it('rejects tool execution from the extraction model', async () => {
   } } } } as unknown as RoomRuntimeDeps
   const snapshot = { model: 'fixture', input: '{}', observedAt: at, sources: [], comparisonRecords: [] } as unknown as AgentMemoryCaptureSnapshot
   expect(await extractAgentMemories(deps, snapshot, 'run', new AbortController().signal)).toMatchObject({
-    candidates: [], error: 'memory extraction attempted a tool call'
+    candidates: [], error: 'memory_invalid_output'
   })
 })
 

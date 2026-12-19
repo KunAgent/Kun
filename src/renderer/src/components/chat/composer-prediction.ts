@@ -22,6 +22,8 @@ type Options = {
 const CONTEXT_CHAR_LIMIT = 6_000
 // A completion can become visible before the final text is reconciled from the runtime.
 const PROJECTION_WINDOW_MS = 3_000
+// Replies often finish while the user looks at another app; trigger once when they return.
+const FOCUS_RESUME_WINDOW_MS = 10 * 60_000
 const recordedRequests = new Set<string>()
 
 function reserveRequest(key: string): boolean {
@@ -105,17 +107,19 @@ export function useComposerPrediction(options: Options) {
   const { target, completion, value, available, blocked, beforeRequest, onAccept } = options
   const bridge = typeof window === 'undefined' ? undefined : window.kunGui?.composerPrediction
   const [selection, setSelection] = useState('')
+  const [, setFocusEpoch] = useState(0)
   const [preview, setPreview] = useState<{ key: string; selection: string; text: string } | null>(null)
-  const observation = useRef({ target, id: completion?.id, consumed: true, startedAt: 0 })
+  const observation = useRef({ target, id: completion?.id, consumed: true, waitingForFocus: false, startedAt: 0 })
   const pending = useRef<{ id: string; key: string; cancel: () => void } | null>(null)
   const capable = Boolean(target && bridge)
   const id = completion?.id
   const key = target && id ? JSON.stringify([target, id]) : ''
-  const eligible = Boolean(key && selection && available && !blocked && !value && windowAvailable())
-  const suggestion = eligible && preview?.key === key && preview.selection === selection ? preview.text : null
+  const ready = Boolean(key && selection && available && !blocked && !value)
+  const focused = windowAvailable()
+  const suggestion = ready && preview?.key === key && preview.selection === selection ? preview.text : null
 
   useEffect(() => {
-    if (!capable) return
+    if (!bridge) return
     let active = true
     let receivedEvent = false
     const changed = (event: Event): void => {
@@ -130,30 +134,30 @@ export function useComposerPrediction(options: Options) {
       active = false
       window.removeEventListener(SETTINGS_CHANGED_EVENT, changed)
     }
-  }, [capable])
+  }, [bridge])
 
-  const dismissRef = useRef<() => boolean>(() => false)
   const dismiss = (): boolean => {
     const hadPrediction = Boolean(pending.current || suggestion)
     observation.current.consumed = true
+    observation.current.waitingForFocus = false
     pending.current?.cancel()
     pending.current = null
     setPreview(null)
     return hadPrediction
   }
-  dismissRef.current = dismiss
 
   useEffect(() => {
     if (!capable) return
-    const blur = (): void => { dismissRef.current() }
-    const invalidate = (): void => { if (document.visibilityState === 'hidden') blur() }
-    window.addEventListener('blur', blur)
-    document.addEventListener('visibilitychange', invalidate)
+    const syncFocus = (): void => { setFocusEpoch((epoch) => epoch + 1) }
+    window.addEventListener('focus', syncFocus)
+    window.addEventListener('blur', syncFocus)
+    document.addEventListener('visibilitychange', syncFocus)
     return () => {
       pending.current?.cancel()
       pending.current = null
-      window.removeEventListener('blur', blur)
-      document.removeEventListener('visibilitychange', invalidate)
+      window.removeEventListener('focus', syncFocus)
+      window.removeEventListener('blur', syncFocus)
+      document.removeEventListener('visibilitychange', syncFocus)
     }
   }, [capable])
 
@@ -163,21 +167,40 @@ export function useComposerPrediction(options: Options) {
     // Busy projections can temporarily hide the last completion. Keep its identity so
     // revealing it again does not turn an old reply into a new prediction candidate.
     if (targetChanged || (id && current.id !== id)) {
-      observation.current = { target, id, consumed: targetChanged || !eligible, startedAt: Date.now() }
+      observation.current = {
+        target,
+        id,
+        consumed: targetChanged || !ready,
+        waitingForFocus: !targetChanged && ready && !focused,
+        startedAt: Date.now()
+      }
     }
-    if (!eligible || pending.current?.key !== key) {
+    if (!ready || pending.current?.key !== key) {
       if (pending.current) {
         pending.current.cancel()
         pending.current = null
       }
     }
-    if (preview && (!eligible || preview.key !== key || preview.selection !== selection)) setPreview(null)
+    if (preview && (!ready || preview.key !== key || preview.selection !== selection)) setPreview(null)
     const next = observation.current
-    if (!eligible || !bridge) {
+    if (!ready || !bridge) {
       next.consumed = true
+      next.waitingForFocus = false
       return
     }
     if (next.consumed) return
+    if (!focused) {
+      next.waitingForFocus = true
+      return
+    }
+    if (next.waitingForFocus) {
+      next.waitingForFocus = false
+      if (Date.now() - next.startedAt > FOCUS_RESUME_WINDOW_MS) {
+        next.consumed = true
+        return
+      }
+      next.startedAt = Date.now()
+    }
     const messages = boundComposerPredictionMessages(completion?.messages ?? [])
     if (!messages.some(({ role }) => role === 'user') || messages.at(-1)?.role !== 'assistant') return
     next.consumed = true
@@ -202,13 +225,13 @@ export function useComposerPrediction(options: Options) {
       dispatched = true
       const { suggestion: text } = await bridge.predict({ requestId, messages })
       if (pending.current?.id !== requestId) return
-      if (text && windowAvailable()) setPreview({ key, selection, text })
+      if (text) setPreview({ key, selection, text })
     }
     void request().catch(() => undefined).finally(() => {
       window.clearTimeout(guardTimer)
       if (pending.current?.id === requestId) pending.current = null
     })
-  }, [target, id, key, eligible, selection, bridge, completion, preview, beforeRequest])
+  }, [target, id, key, ready, focused, selection, bridge, completion, preview, beforeRequest])
 
   // Editing the setting invalidates an in-flight result associated with the old model.
   useEffect(() => () => {
@@ -217,7 +240,7 @@ export function useComposerPrediction(options: Options) {
   }, [selection])
 
   const accept = (): boolean => {
-    if (!suggestion || !windowAvailable()) return false
+    if (!suggestion) return false
     dismiss()
     onAccept(suggestion)
     return true

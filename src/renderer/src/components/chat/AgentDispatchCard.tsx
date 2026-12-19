@@ -177,6 +177,15 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
       readOnly={locked} editable={canEditRoutes} busy={busy && !hold.holding} onRouteChange={changeRoute} onInteract={hold.touch}
       onPendingChange={hold.setPending} onOpenWorker={openWorker} board={board}
       status={<AgentDispatchStatusBadge intent={intent} dispatches={overview?.dispatches} />} />
+    {batch && pending && intent.kind === 'worker' && recommendation.assignments && !isolated && !localRoutes ? (
+      <div className="flex flex-wrap items-center gap-2 border-t border-ds-border-muted px-4 py-2 text-xs">
+        <span className="flex-1 text-ds-status-warning">{t('dispatchIntent.sharedBatchWarning')}</span>
+        {canEditRoutes && <button type="button" disabled={busy || hold.picking} className="rounded px-2 py-1 text-accent hover:bg-ds-hover disabled:opacity-50"
+          onClick={() => void act('update', { recommendation: { isolateBatch: true } })}>
+          {t('dispatchIntent.isolateBatch')}
+        </button>}
+      </div>
+    ) : null}
     {loadFailed || loadError ? <div role="status" className="flex items-center gap-2 border-t border-ds-border-muted px-4 py-2 text-[12px] text-ds-status-warning">
       <span className="min-w-0 flex-1">{t('dispatchIntent.group.stale')}</span>
       <button type="button" className="shrink-0 rounded px-2 py-1 text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"

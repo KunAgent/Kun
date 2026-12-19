@@ -93,6 +93,7 @@ type CreateAppActionsOptions = {
   applyChatContentMaxWidth: (widthPx: AppSettingsV1['chatContentMaxWidthPx']) => void
   applyCursorSpotlight: (enabled: boolean) => void
   applyCursorSpotlightColor: (color: AppSettingsV1['cursorSpotlightColor']) => void
+  applyStreamingTextEffect?: (effect: AppSettingsV1['streamingTextEffect']) => void
   applyDarkUiColors: (colors: AppSettingsV1['darkUiColors']) => void
   applyWriteTypography: (typography: AppSettingsV1['write']['typography']) => void
   applyDocumentLocale: (locale: AppSettingsV1['locale']) => void
@@ -153,6 +154,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
     applyChatContentMaxWidth,
     applyCursorSpotlight,
     applyCursorSpotlightColor,
+    applyStreamingTextEffect,
     applyDarkUiColors,
     applyWriteTypography,
     applyDocumentLocale,
@@ -593,6 +595,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       applyChatContentMaxWidth(settings.chatContentMaxWidthPx)
       applyCursorSpotlight(settings.cursorSpotlight !== false)
       applyCursorSpotlightColor(settings.cursorSpotlightColor)
+      applyStreamingTextEffect?.(settings.streamingTextEffect)
       applyDarkUiColors(settings.darkUiColors)
       applyColorPalette(settings.colorPalette, settings.darkUiColors)
       if (settings.write?.typography) applyWriteTypography(settings.write.typography)

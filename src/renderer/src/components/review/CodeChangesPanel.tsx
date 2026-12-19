@@ -152,9 +152,13 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
       return <ReviewPanel key={selected.workspaceId} workspace={selected} threadId={selected.unitId ?? selected.ownerThreadId} className="h-full" />
     }
     if (pathUnavailable) return <p className="px-4 py-6 text-[12px] text-ds-muted">{t('workspaceReclaimHistory')}</p>
-    if (selectedId === 'conversation') return <ChangeInspector {...changes} className="h-full max-h-full w-full flex-col" />
-    if (selectedId === 'last-turn') {
-      return <ChangeInspector {...changes} blocks={turnBlocks} isolated className="h-full max-h-full w-full flex-col" />
+    if (selectedId === 'conversation' || selectedId === 'last-turn') {
+      const inspector = {
+        ...changes,
+        ...(selectedId === 'last-turn' ? { blocks: turnBlocks, isolated: true } : {}),
+        reviewThreadId: threadId ?? undefined
+      }
+      return <ChangeInspector key={JSON.stringify([threadId, selectedId])} {...inspector} className="h-full max-h-full w-full flex-col" />
     }
     if (isGitSource(selectedId)) {
       if (!workspaceRoot || (git.state && !git.state.ok)) {

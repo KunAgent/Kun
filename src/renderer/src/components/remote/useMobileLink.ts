@@ -19,12 +19,14 @@ export function useMobileLink() {
     api = window.kunGui?.mobileLink
   const account = useKunAccount(),
     signedIn = hasKunAccountSession(account.state)
-  const [state, setState] = useState<MobileLinkStatus>(),
+  const [snapshot, setState] = useState<MobileLinkStatus>(),
     [busy, setBusy] = useState<MobileLinkBusy>(null),
     [error, setError] = useState('')
+  const [statusFailed, setStatusFailed] = useState(false)
   const operation = useRef(0),
     owner = useRef<string | null>(null),
     accountId = signedIn ? account.state.user?.id ?? null : null
+  const state = owner.current === accountId ? snapshot : undefined
   owner.current = accountId
   const membership = useAccountEntitlements(accountId, true)
   const mobileAllowed = membership.value?.features.mobileRemote === true
@@ -51,12 +53,15 @@ export function useMobileLink() {
     return unavailable
   }
   useEffect(() => {
+    // A second surface still loading must not clear the app-wide pairing badge.
+    if (account.state.status === 'loading' || (signedIn && !snapshot)) return
     publishMobilePairings(signedIn && state?.enabled ? state.pairings.filter(pairing => pairing.purpose !== 'desktop') : [])
-  }, [signedIn, state])
+  }, [account.state.status, signedIn, snapshot, state])
   useEffect(() => {
     let active = true
     ++operation.current
     setState(undefined)
+    setStatusFailed(false)
     setError('')
     setBusy(null)
     if (!api || !signedIn) return
@@ -64,8 +69,13 @@ export function useMobileLink() {
       const current = operation.current
       try {
         const next = await api!.status(true)
-        if (active && current === operation.current) setState(next)
-      } catch { /* keep the last known status */ }
+        if (active && current === operation.current) {
+          setState(next)
+          setStatusFailed(false)
+        }
+      } catch {
+        if (active && current === operation.current) setStatusFailed(true)
+      }
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5000)
@@ -85,7 +95,7 @@ export function useMobileLink() {
     setError('')
     try {
       const next = await run()
-      if (current()) { setState(next); return true }
+      if (current()) { setState(next); setStatusFailed(false); return true }
     } catch (failure) {
       if (current()) setError(failureMessage(String(failure)))
     } finally {
@@ -108,6 +118,7 @@ export function useMobileLink() {
     canStop,
     enabled,
     connectionError,
+    statusFailed,
     membershipState,
     mobileAllowed,
     computerAllowed,

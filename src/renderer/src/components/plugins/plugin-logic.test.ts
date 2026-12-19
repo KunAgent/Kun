@@ -120,6 +120,117 @@ describe('discover cards', () => {
       translate: (entry) => ({ title: entry.id, description: '' })
     })).toMatchObject([{ id: 'x-api', status: 'needs-config', enabled: false, missingKeys: ['Authorization'] }])
   })
+
+  it('offers official Supabase and Tripo 3D remote OAuth MCP servers as Kun picks', () => {
+    const supabase = RECOMMENDED_ITEMS.find((entry) => entry.kind === 'mcp' && entry.id === 'supabase')!
+    const tripo = RECOMMENDED_ITEMS.find((entry) => entry.kind === 'mcp' && entry.id === 'tripo')!
+
+    expect(filterDiscoverItems([supabase, tripo], { t, source: 'builtin', category: 'developer', query: 'supabase' })).toEqual([supabase])
+    expect(filterDiscoverItems([supabase, tripo], { t, source: 'builtin', category: 'design', query: 'tripo' })).toEqual([tripo])
+    expect(buildPluginDetail(supabase, { t, state: 'new', categoryLabels: new Map([['developer', '开发工具']]) })).toMatchObject({
+      requiredKeys: [],
+      launch: 'https://mcp.supabase.com/mcp',
+      remote: true,
+      originUrl: 'https://supabase.com/docs/guides/getting-started/mcp'
+    })
+    expect(buildPluginDetail(tripo, { t, state: 'new', categoryLabels: new Map([['design', '设计与 3D']]) })).toMatchObject({
+      requiredKeys: [],
+      launch: 'https://msapi.tripo3d.ai/mcp',
+      remote: true,
+      originUrl: 'https://studio.tripo3d.ai/mcp'
+    })
+    expect(buildInstalledMcpRows({
+      configText: JSON.stringify({
+        servers: {
+          ...(supabase.mcpConfig!('').servers as Record<string, unknown>),
+          ...(tripo.mcpConfig!('').servers as Record<string, unknown>)
+        }
+      }),
+      diagnostics: {
+        mcpServers: [
+          { id: 'supabase', status: 'authorization_required' },
+          { id: 'tripo', status: 'connected', toolCount: 40 }
+        ]
+      },
+      builtins: [],
+      kunPicks: [supabase, tripo],
+      market: () => undefined,
+      translate: (entry) => ({ title: entry.id, description: '' })
+    })).toMatchObject([
+      { id: 'supabase', status: 'unauthorized', group: 'attention', oauth: true, enabled: true },
+      { id: 'tripo', status: 'connected', group: 'enabled', oauth: true, toolCount: 40, enabled: true }
+    ])
+  })
+
+  it('offers ego-browser (ego lite) as a Kun curated browser skill pick', () => {
+    const item = RECOMMENDED_ITEMS.find((entry) => entry.id === 'ego-browser')!
+    expect(item).toMatchObject({
+      id: 'ego-browser',
+      kind: 'skill',
+      categories: ['browser'],
+      curatedPackageId: 'ego-browser',
+      version: '2.2.1',
+      originUrl: 'https://lite.ego.app/'
+    })
+    expect(filterDiscoverItems([item], { t, source: 'builtin', category: 'browser', query: 'ego' })).toEqual([item])
+    const labels = new Map([['browser', '浏览器']])
+    expect(buildDiscoverCard(item, { t, state: 'new', categoryLabels: labels })).toMatchObject({
+      key: 'kun:skill:ego-browser',
+      sourceBadge: { tone: 'kun', label: 'pluginsSourceKun' },
+      meta: '浏览器 · v2.2.1',
+      action: { label: 'pluginsActionInstall', tone: 'soft' }
+    })
+    expect(buildPluginDetail(item, { t, state: 'new', categoryLabels: labels })).toMatchObject({
+      id: 'ego-browser',
+      kind: 'skill',
+      version: '2.2.1',
+      originUrl: 'https://lite.ego.app/',
+      sourceBadge: { tone: 'kun', label: 'pluginsSourceKun' },
+      primaryLabel: 'pluginsActionInstall'
+    })
+  })
+
+  it('offers Supabase and Tripo 3D Studio as Kun curated skill packages', () => {
+    const supabaseSkill = RECOMMENDED_ITEMS.find((entry) => entry.kind === 'skill' && entry.id === 'supabase')!
+    const tripoSkill = RECOMMENDED_ITEMS.find((entry) => entry.kind === 'skill' && entry.id === 'tripo-studio-mcp')!
+
+    expect(supabaseSkill).toMatchObject({
+      id: 'supabase',
+      kind: 'skill',
+      categories: ['development'],
+      curatedPackageId: 'supabase',
+      version: '0.1.9',
+      originUrl: 'https://github.com/supabase/agent-skills'
+    })
+    expect(tripoSkill).toMatchObject({
+      id: 'tripo-studio-mcp',
+      kind: 'skill',
+      categories: ['design'],
+      curatedPackageId: 'tripo-studio-mcp',
+      version: '1.0.0',
+      originUrl: 'https://github.com/Tripo-Developer/Tripo-Studio-MCP'
+    })
+    const labels = new Map([['development', '开发'], ['design', '设计与 3D']])
+    expect(filterDiscoverItems([supabaseSkill, tripoSkill], { t, source: 'builtin', category: 'development', query: 'supabase' })).toEqual([supabaseSkill])
+    expect(filterDiscoverItems([supabaseSkill, tripoSkill], { t, source: 'builtin', category: 'design', query: 'tripo' })).toEqual([tripoSkill])
+    expect(buildDiscoverCard(supabaseSkill, { t, state: 'new', categoryLabels: labels })).toMatchObject({
+      key: 'kun:skill:supabase',
+      meta: '开发 · v0.1.9',
+      action: { label: 'pluginsActionInstall', tone: 'soft' }
+    })
+    expect(buildDiscoverCard(tripoSkill, { t, state: 'new', categoryLabels: labels })).toMatchObject({
+      key: 'kun:skill:tripo-studio-mcp',
+      meta: '设计与 3D · v1.0.0',
+      action: { label: 'pluginsActionInstall', tone: 'soft' }
+    })
+    expect(buildPluginDetail(tripoSkill, { t, state: 'new', categoryLabels: labels })).toMatchObject({
+      id: 'tripo-studio-mcp',
+      kind: 'skill',
+      version: '1.0.0',
+      originUrl: 'https://github.com/Tripo-Developer/Tripo-Studio-MCP',
+      primaryLabel: 'pluginsActionInstall'
+    })
+  })
 })
 
 describe('installed rows', () => {

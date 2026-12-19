@@ -304,6 +304,7 @@ async function writeGuiManagedKunConfig(
       ),
       memory: {
         ...objectValue(capabilities.memory),
+        extraction: runtime.memoryExtraction ?? { mode: 'auto' },
         enabled: runtime.memoryEnabled,
         relationContextEnabled: runtime.memoryRelationContextEnabled === true,
         distillation: {
@@ -422,7 +423,7 @@ type KunRuntimeConfigSettings = Pick<KunRuntimeSettingsV1,
   'tokenEconomy' | 'toolOutputLimits' | 'storage' | 'contextCompaction' |
   'runtimeTuning' | 'llmDebug' | 'imageGeneration' | 'textToSpeech' | 'musicGeneration' |
   'videoGeneration' | 'computerUse' | 'browserUse' | 'modelProfiles' | 'memoryEnabled' |
-  'memoryDistillationEnabled' | 'memoryDirectivesEnabled' | 'memoryRelationContextEnabled' |
+  'memoryDistillationEnabled' | 'memoryDirectivesEnabled' | 'memoryRelationContextEnabled' | 'memoryExtraction' |
   'instructions' | 'quality' | 'subagents' | 'graph' | 'fastContext' | 'lab' | 'githubMcp' | 'smallModel' |
   'harnesses' | 'ade' | 'worktrees' |
   'smallModelProviderId' | 'smallModelAccountId' |
@@ -462,6 +463,7 @@ export function buildManagedRuntimeHotApplyBody(
       ...config.capabilities,
       memory: {
         ...config.capabilities?.memory,
+        extraction: runtime.memoryExtraction,
         enabled: runtime.memoryEnabled,
         relationContextEnabled: runtime.memoryRelationContextEnabled === true,
         distillation: {

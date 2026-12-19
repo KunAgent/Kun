@@ -1,3 +1,5 @@
+import { kunFetch } from '../kun-client-http'
+import { personalRemoteFetch, resetRegionalApi, routePersonalRelay } from '../regional-api'
 import { desktopHelperAvailable } from '../remote-desktop/native-input'
 import { desktopPlatform } from '../remote-desktop/platform'
 import { controlRuntimeHost } from '../control-host/runtime-host'
@@ -51,6 +53,7 @@ const DIAGNOSTIC_CODES = new Set([
   'NOTIFICATIONS_UNAVAILABLE', 'NOTIFICATION_POST_FAILED', 'NOTIFICATION_STREAM_RETRY',
   'SHARE_CAPABILITIES_UNAVAILABLE', 'SHARE_METADATA_UNAVAILABLE', 'SHARE_AUTHORIZATION_UNAVAILABLE', 'SHARE_CONNECTED', 'SHARE_RENEWED', 'SHARE_PONG_TIMEOUT', 'SHARE_RENEW_RETRY',
   'WSS_PROXY', 'WSS_DIRECT', 'WSS_PROXY_RESOLUTION_FAILED',
+  'RELAY_PATH_SELECTED', 'RELAY_PATH_DEFAULT', 'RELAY_PATH_OBSERVE_FASTER', 'RELAY_PATH_OBSERVE_DEFAULT',
   'RELAY_RESUMED', 'RELAY_RESUME_RETRY', 'RELAY_PREFERENCE_FAILED', 'DEVICE_AUTHORIZATION_REQUIRED', 'COMPUTER_HOST_START_FAILED'
 ])
 export function registerMobileLink(
@@ -64,7 +67,7 @@ export function registerMobileLink(
     for (const key of ['attempt', 'elapsedMs', 'delayMs'] as const)
       if (Number.isFinite(details?.[key]) && details![key]! >= 0)
         safe[key] = Math.min(1e9, details![key]!)
-    const log = ['CONNECTING', 'TICKET_READY', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
+    const log = code.startsWith('RELAY_PATH_') || ['CONNECTING', 'TICKET_READY', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
     log('mobile-link', code, Object.keys(safe).length ? safe : undefined)
   }
   registerControlPackage(options, account)
@@ -74,7 +77,7 @@ export function registerMobileLink(
   const desktopSchedules = new MobileDesktopSchedules(options)
   const desktopIce = new DesktopIceClient({ account, origin: 'https://api-kun-server.com',
     identity: owner => loadIdentity(join(links, owner, 'identity.enc')),
-    fetch: (input, init) => net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init),
+    fetch: personalRemoteFetch,
     diagnostic: value => (value.event === 'ice_ready' ? logInfo : logWarn)('remote-desktop', 'Desktop ICE request.', value)
   })
   const desktop = createDesktopEngine(authority => desktopIce.request(authority), async (authority, resource) => {
@@ -104,9 +107,9 @@ export function registerMobileLink(
   let completionAttention: WorkboardCompletionAttention = {}
   const serviceDependencies: LinkDependencies = {
     simulator,
-    createClient: deps => controlRuntimeHost().relay(deps),
+    createClient: deps => controlRuntimeHost().relay(routePersonalRelay(deps)),
     account,
-    requireMembership: (owner) => requireAccountFeature(account, (input, init) => net.fetch(String(input), init), 'mobileRemote', owner),
+    requireMembership: (owner) => requireAccountFeature(account, personalRemoteFetch, 'mobileRemote', owner),
     origin: 'https://api-kun-server.com',
     name: hostname(),
     appVersion: app.getVersion(),
@@ -114,15 +117,8 @@ export function registerMobileLink(
     computerPreferences,
     platform: desktopPlatform(),
     identity: (owner) => loadIdentity(join(links, owner, 'identity.enc')),
-    fetch: (input, init) =>
-      net.fetch(
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url,
-        init
-      ),
+    fetch: personalRemoteFetch,
+    sharedFetch: personalRemoteFetch === kunFetch ? undefined : kunFetch,
     socket: (url, headers) => sockets.open(url, headers),
     lease: options.acquireRuntimeRequestLease,
     completionAttention: () => completionAttention,
@@ -189,11 +185,12 @@ export function registerMobileLink(
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     return changeIdentity(() => accountComputers.remove(id))
   })
-  const direct = registerDirectLink(options, serviceDependencies, links)
+  const direct = registerDirectLink(options, { ...serviceDependencies, fetch: kunFetch }, links)
   registerDesktopHtmlFileSync(options, service, direct)
   const recovery = new MobileLinkRecovery({
     online: () => net.isOnline(), network: networkKey,
     suspend: () => service.suspend(), reconnect: (reason) => {
+      resetRegionalApi()
       service.reconnect(reason)
       resume.recover()
     },
@@ -214,7 +211,7 @@ export function registerMobileLink(
   })
   ipcMain.handle(channels.entitlements, (event, mode?: unknown) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    const request: typeof fetch = (input, init) => net.fetch(String(input), init)
+    const request: typeof fetch = personalRemoteFetch
     if (mode !== undefined && mode !== 'display') throw new Error('INVALID_VALUE')
     const read = mode === 'display' ? readMembershipDisplay : readAccountEntitlements
     return read(account, request).then(value => {

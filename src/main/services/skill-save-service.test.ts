@@ -1,8 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { saveGuiSkillPackage } from './skill-save-service'
+import { SkillRootPermissionError } from './skill-root-access'
+
+const canEnforcePosixReadOnly = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0
 
 describe('saveGuiSkillPackage', () => {
   let tempRoot = ''
@@ -45,5 +48,20 @@ describe('saveGuiSkillPackage', () => {
       skillName: '../escape',
       content: '# Nope\n'
     })).rejects.toThrow('Skill name cannot contain path separators.')
+  })
+
+  it.skipIf(!canEnforcePosixReadOnly)('wraps permission errors when the destination skill directory is read-only', async () => {
+    const readOnlyRoot = join(tempRoot, 'readonly')
+    await mkdir(readOnlyRoot, { recursive: true })
+    await chmod(readOnlyRoot, 0o555)
+    try {
+      await expect(saveGuiSkillPackage({
+        rootPath: readOnlyRoot,
+        skillName: 'review',
+        content: '# Review\n'
+      })).rejects.toBeInstanceOf(SkillRootPermissionError)
+    } finally {
+      await chmod(readOnlyRoot, 0o755).catch(() => undefined)
+    }
   })
 })

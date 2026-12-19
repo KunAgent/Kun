@@ -21,6 +21,7 @@ export type ModelProviderReferenceKind =
   | 'subagent'
   | 'fastContext'
   | 'graph'
+  | 'kundive'
   | 'composerPrediction'
   | 'promptOptimization'
   | 'autoPlanBuild'
@@ -54,10 +55,13 @@ export function listModelProviderReferences(
   settings: AppSettingsV1,
   providerId: string
 ): ModelProviderReference[] {
-  const id = normalizeModelProviderId(providerId)
-  if (!id) return []
   const references: ModelProviderReference[] = []
   const kun = settings.agents?.kun as Record<string, any> | undefined
+  // Registry connection IDs are not the lossy 64-character profile slugs.
+  const connectionId = providerId.trim()
+  if (connectionId && kun?.lab?.kundive?.providerId === connectionId) push(references, 'kundive')
+  const id = normalizeModelProviderId(providerId)
+  if (!id) return references
   if (matches(kun?.providerId, id)) push(references, 'chat')
   if (matches(kun?.smallModelProviderId, id)) push(references, 'smallModel')
   if (matches(kun?.titleModelProviderId, id)) push(references, 'titleModel')

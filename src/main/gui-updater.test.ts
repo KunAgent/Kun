@@ -127,6 +127,7 @@ describe('checkGuiUpdate feed URL', { timeout: 20_000 }, () => {
 
   it('prefers the kun-agent update feed when metadata is reachable', async () => {
     process.env.DEEPSEEK_GUI_ALLOW_UNSIGNED_UPDATES = '1'
+    Object.assign(updater, { requestHeaders: { 'X-Test': 'preserved' } })
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('fetch', fetchMock)
     updater.checkForUpdates.mockResolvedValue({
@@ -144,8 +145,11 @@ describe('checkGuiUpdate feed URL', { timeout: 20_000 }, () => {
     })
     expect(fetchMock).toHaveBeenCalledWith(
       `https://www.kun-agent.com/api/r2/deepseek-gui/channels/stable/latest/${platformManifestName()}`,
-      expect.objectContaining({ method: 'HEAD' })
+      expect.objectContaining({ method: 'HEAD', headers: expect.objectContaining({ 'X-Kun-Version': appVersion }) })
     )
+    expect(updater).toMatchObject({
+      requestHeaders: { 'X-Kun-Version': appVersion, 'X-Kun-Client': 'desktop', 'X-Test': 'preserved' }
+    })
     expect(updater.setFeedURL).toHaveBeenLastCalledWith({
       provider: 'generic',
       url: 'https://www.kun-agent.com/api/r2/deepseek-gui/channels/stable/latest/'

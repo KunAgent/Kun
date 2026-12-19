@@ -6,7 +6,7 @@ import { parse } from 'yaml'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const skillsRoot = join(root, 'resources', 'bundled-skills')
 const runtimeModule = join(root, 'kun', 'dist', 'skills', 'skill-runtime.js')
-const expectedCount = 39
+const expectedCount = 44
 const maxManifestBytes = 64 * 1024
 const maxEntryBytes = 256 * 1024
 

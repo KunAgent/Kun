@@ -6,6 +6,7 @@ import { normalizeGraphRelativePath } from '../contracts/graph-path.js'
 import { graphHostRelativePathsOverlap } from '../graph/graph-platform-path.js'
 import {
   workingTreeChangedFiles,
+  withSnapshotIndex,
   type workspaceCommitGit,
   type workspaceGit
 } from './workspace-git.js'
@@ -172,7 +173,12 @@ export function createWorktreeLifecycle(deps: WorktreeLifecycleDeps) {
     ])
   }
 
-  return { create, capture, snapshot, diffSince, applyPatch, remove }
+  return {
+    create, applyPatch, remove,
+    capture: (record: Parameters<typeof capture>[0]) => withSnapshotIndex(record.path, () => capture(record)),
+    snapshot: (path: string) => withSnapshotIndex(path, () => snapshot(path)),
+    diffSince: (input: Parameters<typeof diffSince>[0]) => withSnapshotIndex(input.path, () => diffSince(input))
+  }
 }
 
 export type WorktreeLifecycle = ReturnType<typeof createWorktreeLifecycle>

@@ -528,7 +528,7 @@
   "sidebarFolderDeleteConfirmButton": "Delete folder",
   "sidebarFolderAriaLabel": "{{name}}, {{count}} thread(s)",
   "sidebarFolderEmpty": "Drag threads here",
-  "sidebarWorkspaceShowMore": "Show next {{count}}",
+  "sidebarWorkspaceShowMore": "Show more",
   "sidebarWorkspaceShowLess": "Show less",
   "sidebarWorkspaceArchiveThreads": "Archive all threads in this project",
   "sidebarWorkspaceArchiveDialogTitle": "Archive threads in {{name}}?",

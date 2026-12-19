@@ -16,6 +16,7 @@ import { requestProviderMutationFlush } from './provider-mutation-barrier'
 import { exitSecondaryDesktopInstance, startMainApp } from './main-ready'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { notifyApplicationQuitting } from './app-quit-signal'
+import { desktopSessionPower } from './remote-desktop/session-power'
 import { beginOwnedProcessShutdown } from '../../kun/src/process/owned-process.js'
 import { installMacosNativeExitGuard } from './runtime/macos-native-exit-guard'
 import {
@@ -66,6 +67,7 @@ export function startDesktopMainEntry(): void {
     event.preventDefault()
     if (quitBarrierPromise) return
     notifyApplicationQuitting()
+    desktopSessionPower.shutdown()
     desktopProcessStack.beginStop(true)
     beginOwnedProcessShutdown()
     stopRuntimeWatchdog()

@@ -26,23 +26,23 @@ describe('Code reasoning depth from a phone', () => {
       expect(catalog.capabilities).toContain(REASONING_EFFORT_CAPABILITY)
       expect(hasReasoningEffort(catalog)).toBe(true)
       expect(catalog.agents[0].routes[0]).toMatchObject({ providerId: 'deepseek', models: ['fake', 'plain'],
-        profiles: { fake: { efforts: ['off', 'high', 'max'], defaultEffort: 'high' } } })
-      expect(Object.keys(catalog.agents[0].routes[0].profiles)).toEqual(['fake'])
+        profiles: { fake: { efforts: ['off', 'high', 'max', 'kun-ultra'], defaultEffort: 'high' } } })
+      expect(Object.keys(catalog.agents[0].routes[0].profiles)).toEqual(['fake', 'plain'])
     } finally { await f.close() }
   })
 
-  it('stores the depth at create, echoes it in settings and applies it to phone turns', async () => {
+  it.each(['max', 'kun-ultra'])('stores %s as the depth at create, echoes it in settings and applies it to phone turns', async (effort) => {
     const f = await fixture()
     try {
-      const created = await f.create('fake', 'max')
+      const created = await f.create('fake', effort)
       expect(created.status).toBe('applied')
       const id = created.result.thread.id
-      expect((await f.h.threads.getMetadata(id))?.executionConfig?.route).toEqual(route('fake', 'max'))
+      expect((await f.h.threads.getMetadata(id))?.executionConfig?.route).toEqual(route('fake', effort))
       const settings = await f.call('code.settings.get', { threadId: id })
-      expect(settings.effective).toEqual(route('fake', 'max'))
-      expect(settings.next).toEqual(route('fake', 'max'))
+      expect(settings.effective).toEqual(route('fake', effort))
+      expect(settings.next).toEqual(route('fake', effort))
       await f.call('code.turn.start', { threadId: id, text: 'think hard' })
-      expect((await f.h.threads.get(id))?.turns[0].reasoningEffort).toBe('max')
+      expect((await f.h.threads.get(id))?.turns[0].reasoningEffort).toBe(effort)
     } finally { await f.close() }
   })
 

@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import {
   KubaiActivity as Activity,
@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next'
 import { useActiveThreadMayHaveUsage, useChatStore } from '../store/chat-store'
 import { hasLivePendingUserInput } from '../store/chat-store-runtime-helpers'
 import { formatRelativeTime } from '../lib/format-relative-time'
-import { GIT_BRANCH_STATUS_CHANGED_EVENT } from '../lib/git-branch-status-event'
+import { useWorkspaceGitBranch } from '../hooks/use-workspace-git-branch'
 import { middleEllipsize } from '../lib/middle-ellipsize'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
 import { resolveProjectWorkspacePath } from '../lib/worktree-project-path'
@@ -47,55 +47,7 @@ const COMPACT_BRANCH_LABEL_MAX_LENGTH = 30
 
 function CompactGitBranch({ workspaceRoot }: { workspaceRoot: string }): ReactElement | null {
   const { t } = useTranslation('common')
-  const root = workspaceRoot.trim()
-  const [branch, setBranch] = useState<string | null>(null)
-  const [isRepository, setIsRepository] = useState(false)
-
-  const load = useCallback(async (): Promise<void> => {
-    if (
-      !root ||
-      typeof window === 'undefined' ||
-      typeof window.kunGui?.getGitBranches !== 'function'
-    ) {
-      setBranch(null)
-      setIsRepository(false)
-      return
-    }
-    try {
-      const result = await window.kunGui.getGitBranches(root)
-      if (!result.ok) {
-        setBranch(null)
-        setIsRepository(false)
-        return
-      }
-      setBranch(result.currentBranch)
-      setIsRepository(true)
-    } catch {
-      setBranch(null)
-      setIsRepository(false)
-    }
-  }, [root])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const refreshForWorkspace = (event: Event): void => {
-      const changedRoot = (event as CustomEvent<string>).detail?.trim()
-      if (!changedRoot || changedRoot === root) void load()
-    }
-    const refreshOnFocus = (): void => {
-      void load()
-    }
-    window.addEventListener(GIT_BRANCH_STATUS_CHANGED_EVENT, refreshForWorkspace)
-    window.addEventListener('focus', refreshOnFocus)
-    return () => {
-      window.removeEventListener(GIT_BRANCH_STATUS_CHANGED_EVENT, refreshForWorkspace)
-      window.removeEventListener('focus', refreshOnFocus)
-    }
-  }, [load, root])
+  const { branch, isRepository } = useWorkspaceGitBranch(workspaceRoot)
 
   if (!isRepository) return null
 

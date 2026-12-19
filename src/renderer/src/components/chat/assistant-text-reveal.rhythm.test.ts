@@ -69,7 +69,7 @@ describe('assistant reveal rhythm', () => {
   })
 
   it('finishes the buffered tail within the finish deadline once the stream stops', () => {
-    const { state } = simulate(steadyArrivals(20, 6, 40), 820, 820 + MAX_FINISH_MS + 400)
+    const { state } = simulate(steadyArrivals(20, 6, 40), 820, 820 + MAX_FINISH_MS + STREAM_FADE_MS + 2 * FRAME_MS)
     expect(state.visibleLength).toBe(state.text.length)
     expect(state.fading).toHaveLength(0)
     expect(state.endedAt).toBeNull()
@@ -118,15 +118,21 @@ describe('assistant reveal rhythm', () => {
     expect(offsets).not.toContain(1)
   })
 
-  it('shows large single appends at once and catch-up snapshots without fading', () => {
+  it('paces large appends but shows catch-up snapshots without fading', () => {
     const base = createTextReveal('start ', true, 0)
-    const wave = retargetTextReveal(base, `start ${'y'.repeat(300)}`, true, 10, false)
-    expect(wave.visibleLength).toBe(wave.text.length)
-    expect(wave.fading.length).toBeGreaterThan(0)
-
-    const block = retargetTextReveal(base, `start ${'y'.repeat(900)}`, true, 10, false)
-    expect(block.visibleLength).toBe(block.text.length)
-    expect(block.fading).toHaveLength(0)
+    for (const size of [300, 900, MAX_REVEAL_BACKLOG - 1]) {
+      const wave = retargetTextReveal(base, `start ${'字'.repeat(size)}`, true, 10, false)
+      expect(wave.visibleLength).toBe(base.visibleLength)
+      const first = advanceTextReveal(wave, 30)
+      expect(first.visibleLength).toBeGreaterThan(base.visibleLength)
+      expect(first.visibleLength).toBeLessThan(wave.text.length)
+      expect(advanceTextReveal(first, 30)).toBe(first)
+      const stopped = retargetTextReveal(first, first.text, false, 30, false)
+      const half = advanceTextReveal(stopped, 180)
+      expect(half.visibleLength).toBeGreaterThanOrEqual(Math.floor(wave.text.length / 2))
+      expect(half.visibleLength).toBeLessThan(wave.text.length)
+      expect(advanceTextReveal(half, 330).visibleLength).toBe(wave.text.length)
+    }
 
     const snapshot = retargetTextReveal(base, `start ${'y'.repeat(MAX_REVEAL_BACKLOG)}`, true, 10, false)
     expect(snapshot.visibleLength).toBe(snapshot.text.length)

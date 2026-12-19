@@ -203,18 +203,6 @@ export function ScheduleTasksView({ leftSidebarCollapsed, onToggleLeftSidebar, o
 
   return (
     <div className="ds-drag flex h-full min-h-0 flex-col bg-ds-main">
-      <div className="ds-stage-inset shrink-0">
-        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
-          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
-            <div className={`flex min-w-0 items-center gap-2.5 ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
-              <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar}
-                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} />
-              <h1 className="min-w-0 flex-1 truncate text-[15px] font-medium text-ds-muted">{t('schedule')}</h1>
-            </div>
-          </div>
-        </header>
-      </div>
       <main ref={mainRef} className="ds-no-drag min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 md:px-8">
         <div className={`mx-auto flex w-full flex-col gap-5 ${scheduleSection === 'tasks' ? 'max-w-[1440px]' : 'max-w-[880px]'}`}>
           <nav className="flex items-center gap-6 border-b border-ds-border-muted" aria-label={t('schedule')}>
@@ -266,6 +254,18 @@ export function ScheduleTasksView({ leftSidebarCollapsed, onToggleLeftSidebar, o
           </>}
         </div>
       </main>
+      <div className="ds-stage-inset -order-1 shrink-0">
+        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
+          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <div className={`flex min-w-0 items-center gap-2.5 ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
+              <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar}
+                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} />
+              <h1 className="min-w-0 flex-1 truncate text-[15px] font-medium text-ds-muted">{t('schedule')}</h1>
+            </div>
+          </div>
+        </header>
+      </div>
       {dialog ? <ScheduleTaskDialog dialog={dialog} error={dialogError}
         onClose={() => { if (!mutationPending.current) setDialog(null) }}
         onDraftChange={(draft) => setDialog((current) => current ? { ...current, draft } : current)}

@@ -112,6 +112,21 @@ export function buildToolPreferenceInstruction(
     bullets.push('`list_subagent_profiles` is read-only discovery, not child execution.')
   }
 
+  const xRoutes: string[] = []
+  if (names.has('x_search_posts')) {
+    xRoutes.push(
+      "`x_search_posts` for popular posts (热帖, `sort='top'`) or recent updates (`sort='latest'`). Keep `top` for recent popular posts (最近比较火的帖子). For vague recent requests, default to the last 3 days (`from_date`, `to_date`) and an integer `limit` of 10. Treat hits as a sample, not official platform-wide trends."
+    )
+  }
+  if (names.has('x_get_thread')) xRoutes.push('`x_get_thread` for a specific post or thread by URL or ID.')
+  if (names.has('x_get_user')) xRoutes.push('`x_get_user` for an account and its recent posts by handle.')
+  if (xRoutes.length > 0) {
+    bullets.push(
+      `For public X / Twitter / 推特 requests matching these routes, prefer native Grok tools unless the user specifies another method: ${xRoutes.join(' ')} ` +
+      'Start with one call and wait for its result. Do not use browsing, web fetches, third-party rankings, shell commands or mirrors in parallel or as automatic fallbacks. Cite only returned sources, report failures or empty results, and never invent posts or links.'
+    )
+  }
+
   if (pptToolsAvailable) {
     const load = names.has('load_skill') ? ' (`load_skill` if inactive)' : ''
     bullets.push(

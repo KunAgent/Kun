@@ -4,6 +4,7 @@ import { RECOMMENDED_ITEMS } from './plugin-marketplace-catalog'
 import {
   buildMcpConfig,
   buildRemoteMcpConfig,
+  buildRemoteOAuthMcpConfig,
   customMcpConfigFragment,
   auditMcpConfigSupplyChain,
   auditMarketplaceInstall,
@@ -18,6 +19,7 @@ import {
   overlaySystemManagedMcpDiagnostics,
   recommendedMarketplaceItemsForMcpConfig,
   recommendedMarketplaceItemIds,
+  selectSkillRootOption,
   setMcpServerEnabled,
   skillMarketplaceItemsFromDiscoveredSkills,
   skillRootOptionsFromRoots
@@ -33,7 +35,10 @@ describe('PluginMarketplaceView MCP config helpers', () => {
       'sequential-thinking',
       'memory',
       'brave-search',
-      'vercel'
+      'vercel',
+      'supabase',
+      'tripo',
+      'tripo-studio-mcp'
     ]))
     expect(recommendedMarketplaceItemIds()).not.toContain('google-workspace')
   })
@@ -155,6 +160,27 @@ describe('PluginMarketplaceView MCP config helpers', () => {
 
   it('still accepts valid https remote MCP server URLs', () => {
     expect(() => buildRemoteMcpConfig({ vercel: 'https://mcp.vercel.com' })).not.toThrow()
+    expect(buildRemoteOAuthMcpConfig({
+      supabase: 'https://mcp.supabase.com/mcp',
+      tripo: 'https://msapi.tripo3d.ai/mcp'
+    })).toEqual({
+      servers: {
+        supabase: expect.objectContaining({
+          enabled: true,
+          transport: 'streamable-http',
+          url: 'https://mcp.supabase.com/mcp',
+          oauth: { enabled: true },
+          trustScope: 'user'
+        }),
+        tripo: expect.objectContaining({
+          enabled: true,
+          transport: 'streamable-http',
+          url: 'https://msapi.tripo3d.ai/mcp',
+          oauth: { enabled: true },
+          trustScope: 'user'
+        })
+      }
+    })
   })
 
   it('merges recommended MCP servers into JSON config without dropping existing fields', () => {
@@ -483,6 +509,7 @@ describe('skillRootOptionsFromRoots', () => {
       labelKey: 'pluginSkillRootGlobalCodex',
       exists: false,
       enabled: false,
+      writable: false,
       skillCount: 0
     },
     {
@@ -493,6 +520,7 @@ describe('skillRootOptionsFromRoots', () => {
       source: 'extra',
       exists: true,
       enabled: true,
+      writable: true,
       skillCount: 5
     }
   ]
@@ -501,15 +529,67 @@ describe('skillRootOptionsFromRoots', () => {
     const options = skillRootOptionsFromRoots(roots, (key) => `t:${key}`)
 
     expect(options).toEqual([
-      { id: 'workspace-claude', label: 't:pluginSkillRootWorkspaceClaude', path: '/ws/.claude/skills', scope: 'project', enabled: true, exists: true, skillCount: 2 },
-      { id: 'global-codex', label: 't:pluginSkillRootGlobalCodex', path: '/home/me/.codex/skills', scope: 'global', enabled: false, exists: false, skillCount: 0 },
+      { id: 'workspace-claude', label: 't:pluginSkillRootWorkspaceClaude', path: '/ws/.claude/skills', scope: 'project', enabled: true, exists: true, writable: true, skillCount: 2 },
+      { id: 'global-codex', label: 't:pluginSkillRootGlobalCodex', path: '/home/me/.codex/skills', scope: 'global', enabled: false, exists: false, writable: false, skillCount: 0 },
       // Custom extra dir has no i18n labelKey, so it falls back to a short path label.
-      { id: '/opt/team/skills', label: 'team/skills', path: '/opt/team/skills', scope: 'global', enabled: true, exists: true, skillCount: 5 }
+      { id: '/opt/team/skills', label: 'team/skills', path: '/opt/team/skills', scope: 'global', enabled: true, exists: true, writable: true, skillCount: 5 }
     ])
   })
 
   it('returns an empty list when the backend reports no roots', () => {
     expect(skillRootOptionsFromRoots([], (key) => key)).toEqual([])
+  })
+})
+
+describe('selectSkillRootOption', () => {
+  const baseOptions = [
+    { id: 'workspace-agents', label: 'WS Agents', path: '/ws/.agents/skills', scope: 'project' as const, enabled: true, exists: true, writable: true, skillCount: 1 },
+    { id: 'global-agents', label: 'Global Agents', path: '/home/me/.agents/skills', scope: 'global' as const, enabled: true, exists: true, writable: true, skillCount: 3 },
+    { id: 'global-deepseek', label: 'Global Kun', path: '/home/me/.kun/skills', scope: 'global' as const, enabled: true, exists: true, writable: true, skillCount: 1 }
+  ]
+
+  it('defaults to ~/.kun/skills (global-deepseek) when no preference is stored', () => {
+    expect(selectSkillRootOption(baseOptions, '')?.id).toBe('global-deepseek')
+  })
+
+  it('skips a persisted read-only root and falls back to writable ~/.kun/skills', () => {
+    const readOnlyShared = [
+      { ...baseOptions[0], writable: false },
+      { ...baseOptions[1], writable: false },
+      baseOptions[2]
+    ]
+    expect(selectSkillRootOption(readOnlyShared, 'global-agents')?.id).toBe('global-deepseek')
+  })
+
+  it('honors a persisted preference when it is writable', () => {
+    expect(selectSkillRootOption(baseOptions, 'workspace-agents')?.id).toBe('workspace-agents')
+  })
+
+  it('keeps an explicitly chosen read-only root in the current session when allowed', () => {
+    const readOnlyShared = [
+      baseOptions[0],
+      { ...baseOptions[1], writable: false },
+      baseOptions[2]
+    ]
+    expect(
+      selectSkillRootOption(readOnlyShared, 'global-agents', { allowReadOnlyPreferred: true })?.id
+    ).toBe('global-agents')
+  })
+
+  it('falls back to another enabled writable root when ~/.kun/skills is disabled or read-only', () => {
+    const kunDisabled = [
+      baseOptions[0],
+      { ...baseOptions[1], writable: false },
+      { ...baseOptions[2], enabled: false }
+    ]
+    expect(selectSkillRootOption(kunDisabled, '')?.id).toBe('workspace-agents')
+
+    const kunReadOnly = [
+      baseOptions[0],
+      { ...baseOptions[1], writable: true },
+      { ...baseOptions[2], writable: false }
+    ]
+    expect(selectSkillRootOption(kunReadOnly, '')?.id).toBe('global-agents')
   })
 })
 
@@ -531,11 +611,15 @@ describe('URL validation guards', () => {
   it('opens docs only for allowlisted https origins', () => {
     expect(isAllowedDocsUrl('https://vercel.com/docs/agent-resources/vercel-mcp.md')).toBe(true)
     expect(isAllowedDocsUrl('https://developers.google.com/workspace/guides/configure-mcp-servers')).toBe(true)
+    expect(isAllowedDocsUrl('https://supabase.com/docs/guides/getting-started/mcp')).toBe(true)
+    expect(isAllowedDocsUrl('https://studio.tripo3d.ai/mcp')).toBe(true)
     // Non-https schemes are rejected even on an allowlisted host.
     expect(isAllowedDocsUrl('http://vercel.com/docs')).toBe(false)
+    expect(isAllowedDocsUrl('http://supabase.com/docs/guides/getting-started/mcp')).toBe(false)
     // Off-allowlist origins are rejected even over https.
     expect(isAllowedDocsUrl('https://evil.example.com/docs')).toBe(false)
     expect(isAllowedDocsUrl('https://vercel.com.evil.example.com/docs')).toBe(false)
+    expect(isAllowedDocsUrl('https://studio.tripo3d.ai.evil.example.com/mcp')).toBe(false)
     expect(isAllowedDocsUrl('javascript:alert(1)')).toBe(false)
     expect(isAllowedDocsUrl('')).toBe(false)
     expect(isAllowedDocsUrl(undefined)).toBe(false)

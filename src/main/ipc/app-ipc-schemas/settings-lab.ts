@@ -9,8 +9,16 @@ export const kunFastContextPatchSchema = z.object({
   fast: z.boolean().optional()
 }).strict()
 
+const kundiveReference = (max: number) => z.string().trim().max(max).regex(/^[^\p{Cc}\p{Cf}]*$/u).optional()
+
 /** Lab (experimental) settings patch accepted by the settings:set IPC. */
 export const kunLabPatchSchema = z.object({
+  kundive: z.object({
+    enabled: z.boolean().optional(),
+    providerId: kundiveReference(128),
+    accountId: kundiveReference(128),
+    model: kundiveReference(512)
+  }).strict().optional(),
   pptAgent: z.object({
     enabled: z.boolean().optional(),
     imageAssets: z.boolean().optional()

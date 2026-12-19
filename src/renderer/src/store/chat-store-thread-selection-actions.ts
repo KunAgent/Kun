@@ -136,7 +136,7 @@ export function createThreadSelectionActions(
         busy: cached.busy,
         turnId: cached.currentTurnId ?? undefined,
         blocks: cached.blocks
-      }, durableQueuedMessages.length > 0
+      }, durableQueuedMessages.length > 0 || (targetThread?.scheduledTurnCount ?? 0) > 0
         ? await fetchRuntimeQueuedTurnsBestEffort(p, id)
         : undefined)
       if (selectionGeneration !== runtime.threadSelectionGeneration || options?.selectionGuard?.() === false) return

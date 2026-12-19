@@ -1,5 +1,7 @@
 import { useEffect, useMemo, type ReactElement } from 'react'
+import { resolveDesktopTitleBarMode, usesWindowsFusedTitleBar } from '@shared/desktop-title-bar'
 import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
+import { PhoneImContext } from '../chat/PhoneImContext'
 import { WorkbenchLeftSidebar } from './WorkbenchLeftSidebar'
 import { useWorkbenchTurnActions } from './useWorkbenchTurnActions'
 import { CodeWorkspaceProjectDialog } from '../chat/CodeWorkspaceProjectDialog'
@@ -22,6 +24,14 @@ import { ensureThreadBinding, useReviewStore } from '../../store/review-store'
 import { useActivityStore } from '../../store/activity-store'
 import { selectWorkerRowsForParent } from '../../store/activity-selectors'
 import { selectSessionExecutionSummary } from '../../store/session-execution-summary'
+import { useRemoteMobileLayout } from '../../lib/remote-mobile'
+import { useWindowMiniMode } from '../../lib/use-window-mini-mode'
+import { WindowsFusedTopBar } from '../windows-titlebar/WindowsFusedTopBar'
+
+const NON_CONVERSATION_ROUTES = new Set([
+  'agent-chat', 'extensions', 'plugins', 'schedule', 'board', 'workflow',
+  'wardrobe', 'write', 'papers', 'artifacts', 'colab'
+])
 
 type Context = Record<string, any>
 
@@ -54,9 +64,42 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
     extensionRightRailItems, selectRightRailExtension, imageAnnotationHost, planOverlay,
     openManagedExtensionView, activeExtensionAuxiliaryPanel, workspaceContextMenu, activeGuiPlan,
     focusedCanvasWorkspace, openGeneratedDocuments, openGeneratedDocumentPreview,
-    writeAssistantStageProps
+    writeAssistantStageProps, onOpenCommandPalette
   } = context
+  const remoteMobile = useRemoteMobileLayout()
+  const miniWindowMode = useWindowMiniMode()
+  const platform = typeof window !== 'undefined' ? window.kunGui?.platform ?? 'unknown' : 'unknown'
+  const desktopTitleBarMode = typeof window !== 'undefined'
+    ? window.kunGui?.desktopTitleBarMode ?? resolveDesktopTitleBarMode(platform, false)
+    : resolveDesktopTitleBarMode(platform, false)
+  const isRemoteWeb = typeof window !== 'undefined' && window.kunGui?.isRemoteWeb === true
+  const windowsFusedTopBar =
+    !isRemoteWeb &&
+    !remoteMobile &&
+    !miniWindowMode &&
+    usesWindowsFusedTitleBar(platform, desktopTitleBarMode)
   const normalizedRoute = normalizeWorkbenchRoute(route)
+  const effectiveLeftSidebarCollapsed =
+    leftSidebarCollapsed || activeExtensionCenterView?.point === 'views.fullPage'
+  const isChatSurface =
+    !activeExtensionCenterView &&
+    !activeSddDraft &&
+    !NON_CONVERSATION_ROUTES.has(normalizedRoute)
+  const handleExtensionCommand = async (commandId: string, commandContext: any) => {
+    const result = await extensionWorkbenchClient.invokeCommand(
+      commandId,
+      commandContext,
+      extensionWorkspaceRoot || undefined
+    )
+    const view = resolveCommandOpenView(
+      commandId,
+      result,
+      extensionCommands,
+      extensionSurfaceItems
+    )
+    if (view) openExtensionSurface(view)
+    return result
+  }
   const activeConversationThread = threads.find((thread: any) => thread.id === activeThreadId)
   const externalSource = activeThreadRelation === 'side' ? externalSubagentSourceForThread(activeThreadId) : undefined
   const reviewEnabled = useReviewStore((s) =>
@@ -81,37 +124,10 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
   useEffect(() => {
     if (activeThreadId) void ensureThreadBinding(activeThreadId)
   }, [activeThreadId])
-  return (
-    <div
-      ref={shellRef}
-      className="ds-workbench-shell flex h-full min-h-0 w-full min-w-0 bg-ds-main"
-      onContextMenu={(event) => {
-        if (
-          event.defaultPrevented ||
-          extensionHostContextMenus.length === 0 ||
-          !canOpenHostContextMenuForTarget(event.target)
-        ) return
-        const target = event.target instanceof Element ? event.target : null
-        if (target?.closest('[data-extension-message-context]')) return
-        const viewRoot = target?.closest<HTMLElement>('.ds-extension-view')
-        const location = viewRoot
-          ? 'view'
-          : activeExtensionCenterView || route === 'design' || route === 'write'
-            ? 'editor'
-            : 'workspace'
-        if (!extensionHostContextMenus.some((item: any) => item.payload.location === location)) return
-        event.preventDefault()
-        setWorkspaceContextMenu({
-          position: { x: event.clientX, y: event.clientY },
-          location,
-          ...(viewRoot?.dataset.contributionId
-            ? { contributionId: viewRoot.dataset.contributionId }
-            : {})
-        })
-      }}
-    >
+  const workbenchBody = (
+    <>
       <WorkbenchLeftSidebar
-        collapsed={leftSidebarCollapsed || activeExtensionCenterView?.point === 'views.fullPage'}
+        collapsed={effectiveLeftSidebarCollapsed}
         width={leftSidebarWidth}
         route={normalizedRoute}
         codeThreads={codeThreads}
@@ -154,6 +170,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         onNewConversation={startNewConversation}
         onBeginResize={beginLeftResize}
         onBackdropClose={toggleLeftSidebar}
+        windowsFusedTopBar={windowsFusedTopBar}
       />
       <CodeWorkspaceProjectDialog />
       <DailyNotesDockedColumn />
@@ -173,6 +190,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
       ) : (
       <WriteAssistantStageContext.Provider value={writeAssistantStageProps ?? null}>
       <ConversationBoardOpenContext.Provider value={codeRightTabs.expanded && rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board}>
+      <PhoneImContext.Provider value={toggleConnectPhone}>
       <WorkbenchStageRouter
         route={normalizedRoute}
         adeDraftOpen={adeDraftOpen === true}
@@ -262,7 +280,9 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             onBeginTerminalResize: beginTerminalResize,
             onToggleTerminal: toggleTerminal,
             onToggleRightWorkspace: toggleCodeRightWorkspace,
+            onOpenCommandPalette,
             onOpenRequirementDraft: linkedSddDraft ? openLinkedSddDraft : undefined,
+            windowsFusedTopBar,
             extensionTopBarActions,
             extensionComposerActions,
             extensionMessageActions,
@@ -271,21 +291,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             extensionCommands,
             extensionResultPreviews,
             messageContributionsForSurface,
-            onExtensionCommand: async (commandId, context) => {
-              const result = await extensionWorkbenchClient.invokeCommand(
-                commandId,
-                context,
-                extensionWorkspaceRoot || undefined
-              )
-              const view = resolveCommandOpenView(
-                commandId,
-                result,
-                extensionCommands,
-                extensionSurfaceItems
-              )
-              if (view) openExtensionSurface(view)
-              return result
-            }
+            onExtensionCommand: handleExtensionCommand
           },
           rightPanel,
           sideRail: {
@@ -322,6 +328,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
           onOpenView: openManagedExtensionView
         }}
       />
+      </PhoneImContext.Provider>
       </ConversationBoardOpenContext.Provider>
       </WriteAssistantStageContext.Provider>
       )}
@@ -338,6 +345,66 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
       </div>
       <RailSlot />
       </div>
+    </>
+  )
+  return (
+    <div
+      ref={shellRef}
+      data-windows-fused={windowsFusedTopBar ? 'true' : undefined}
+      className="ds-workbench-shell relative flex h-full min-h-0 w-full min-w-0 bg-ds-main"
+      onContextMenu={(event) => {
+        if (
+          event.defaultPrevented ||
+          extensionHostContextMenus.length === 0 ||
+          !canOpenHostContextMenuForTarget(event.target)
+        ) return
+        const target = event.target instanceof Element ? event.target : null
+        if (target?.closest('[data-extension-message-context]')) return
+        const viewRoot = target?.closest<HTMLElement>('.ds-extension-view')
+        const location = viewRoot
+          ? 'view'
+          : activeExtensionCenterView || route === 'design' || route === 'write'
+            ? 'editor'
+            : 'workspace'
+        if (!extensionHostContextMenus.some((item: any) => item.payload.location === location)) return
+        event.preventDefault()
+        setWorkspaceContextMenu({
+          position: { x: event.clientX, y: event.clientY },
+          location,
+          ...(viewRoot?.dataset.contributionId
+            ? { contributionId: viewRoot.dataset.contributionId }
+            : {})
+        })
+      }}
+    >
+      {windowsFusedTopBar ? (
+        <>
+          <div className="ds-workbench-fused-body relative flex min-h-0 min-w-0 flex-1">
+            {workbenchBody}
+          </div>
+          <WindowsFusedTopBar
+            leftSidebarCollapsed={effectiveLeftSidebarCollapsed}
+            leftSidebarWidth={leftSidebarWidth}
+            onToggleLeftSidebar={toggleLeftSidebar}
+            activeView={sidebarView}
+            onCodeOpen={openCodeMode}
+            onWriteOpen={openWriteMode}
+            isChatSurface={isChatSurface}
+            busy={busy}
+            terminalOpen={terminalOpen}
+            onToggleTerminal={toggleTerminal}
+            rightWorkspaceExpanded={codeRightTabs.expanded}
+            onToggleRightWorkspace={toggleCodeRightWorkspace}
+            onOpenCommandPalette={onOpenCommandPalette}
+            onOpenRequirementDraft={linkedSddDraft ? openLinkedSddDraft : undefined}
+            extensionTopBarActions={extensionTopBarActions}
+            onExtensionCommand={handleExtensionCommand}
+          />
+        </>
+      ) : (
+        workbenchBody
+      )}
+      <div aria-hidden="true" className="ds-workbench-top-drag-gutter" />
       <DeclarativeContextMenuOverlay
         contributions={extensionHostContextMenus.filter(
           (contribution: any) => contribution.payload.location === workspaceContextMenu?.location)}

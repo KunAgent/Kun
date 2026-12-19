@@ -3,7 +3,6 @@ import {
   BookOpen,
   Bot,
   Copy,
-  Images,
   FileCode2,
   FileText,
   Loader2,
@@ -18,6 +17,7 @@ import type { WriteExportFormat } from '@shared/write-export'
 import type { WriteSaveStatus } from '../../write/write-workspace-store'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { WriteFontSizeControl } from './WriteFontSizeControl'
+import { ExportMenu, ExportMenuItem, ExportMenuSeparator, formatHints } from '../export-menu'
 import { sendWorkFileToBot } from '../rooms/workbench-bridge-actions'
 import {
   WRITE_EXPORT_FORMATS,
@@ -253,89 +253,58 @@ export function WriteWorkspaceToolbar({
                 : <Share className="h-4 w-4" strokeWidth={1.9} />}
             </button>
             {exportMenuOpen ? (
-              <div
-                role="menu"
-                className="absolute right-0 top-full z-30 mt-2 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-ds-border bg-ds-card/95 p-1.5 shadow-[0_22px_48px_rgba(20,47,95,0.16)] backdrop-blur-xl"
-              >
-                {activeFileIsText && isMarkdown ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
+              <ExportMenu
+                label={t('writeExport')}
+                width={202}
+                onDismiss={() => setExportMenuOpen(false)}
+                initialGroup="export"
+                groups={[
+                  {
+                    id: 'export', label: t('exportMenuAs'), icon: <Share size={16} />,
+                    content: WRITE_EXPORT_FORMATS.map(format => (
+                      <ExportMenuItem key={format} format={format} hint={t(formatHints[format])}
+                        aria-label={exportFormatLabel(format, t)} onClick={() => onExportFile(format)}>
+                        {format.toUpperCase()}
+                      </ExportMenuItem>
+                    ))
+                  },
+                  {
+                    id: 'copy', label: t('exportMenuCopyAs'), icon: <Copy size={16} />,
+                    content: <>
+                      <ExportMenuItem format="docx" aria-label={t('writeCopyRichText')} onClick={onCopyRichText}>
+                        {t('exportCopyOnline')}
+                      </ExportMenuItem>
+                      {activeFileIsText && isMarkdown && onCopyMarkdown ? (
+                        <ExportMenuItem format="md" aria-label={t('writeCopyMarkdown')} onClick={() => {
+                          onCopyMarkdown()
+                          setExportMenuOpen(false)
+                        }}>Markdown</ExportMenuItem>
+                      ) : null}
+                      <ExportMenuItem icon={<FileText size={16} />} aria-label={t('writeCopyXArticle')} onClick={onCopyXArticle}>
+                        {t('exportCopyArticle')}
+                      </ExportMenuItem>
+                      <ExportMenuItem format="png" disabled={xArticleImageCount <= 0} onClick={onCopyXArticleImage}
+                        hint={xArticleImageCount > 0 ? `${xArticleImageIndex + 1} / ${xArticleImageCount}` : undefined}
+                        aria-label={xArticleImageCount > 0
+                          ? t('writeCopyXArticleImage', { current: xArticleImageIndex + 1, total: xArticleImageCount })
+                          : t('writeCopyXArticleImageEmpty')}>
+                        {t('exportCopyImage')}
+                      </ExportMenuItem>
+                    </>
+                  }
+                ]}
+                afterGroups={activeFileIsText && isMarkdown ? (
+                  <>
+                    <ExportMenuSeparator />
+                    <ExportMenuItem icon={<FileCode2 size={16} />} onClick={() => {
                       onToggleSurface()
                       setExportMenuOpen(false)
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                  >
-                    <span>{t(surfacePlain ? 'writeOpenAsDocument' : 'writeOpenAsPlainText')}</span>
-                    <FileCode2 className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                  </button>
+                    }}>
+                      {t(surfacePlain ? 'writeOpenAsDocument' : 'writeOpenAsPlainText')}
+                    </ExportMenuItem>
+                  </>
                 ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={onCopyRichText}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                >
-                  <span>{t('writeCopyRichText')}</span>
-                  <Copy className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                </button>
-                {activeFileIsText && isMarkdown && onCopyMarkdown ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onCopyMarkdown()
-                      setExportMenuOpen(false)
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                  >
-                    <span>{t('writeCopyMarkdown')}</span>
-                    <Copy className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={onCopyXArticle}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                >
-                  <span>{t('writeCopyXArticle')}</span>
-                  <Copy className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={xArticleImageCount <= 0}
-                  onClick={onCopyXArticleImage}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                >
-                  <span>
-                    {xArticleImageCount > 0
-                      ? t('writeCopyXArticleImage', {
-                          current: xArticleImageIndex + 1,
-                          total: xArticleImageCount
-                        })
-                      : t('writeCopyXArticleImageEmpty')}
-                  </span>
-                  <Images className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                </button>
-                <div className="my-1 h-px bg-ds-border-muted" />
-                {WRITE_EXPORT_FORMATS.map((format) => (
-                  <button
-                    key={format}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => onExportFile(format)}
-                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                  >
-                    <span>{exportFormatLabel(format, t)}</span>
-                    <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-ds-faint">
-                      {format}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              />
             ) : null}
           </div>
           <button

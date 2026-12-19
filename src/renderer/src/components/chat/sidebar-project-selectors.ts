@@ -62,6 +62,44 @@ export type SidebarThreadActivityContext = {
  * unread during refresh races, so a live turn never appears as a completed
  * notification.
  */
+export function resolvedScheduledActivityForThread(
+  thread: Pick<NormalizedThread, 'id' | 'scheduledTurnCount' | 'nextScheduledTurnAt' | 'missedScheduledTurnCount'>,
+  scheduledThreadActivities?: Record<string, ScheduledThreadActivity>
+): ScheduledThreadActivity | undefined {
+  const existing = scheduledThreadActivities?.[thread.id.trim()]
+  const scheduledCount = typeof thread.scheduledTurnCount === 'number' && thread.scheduledTurnCount > 0
+    ? thread.scheduledTurnCount
+    : 0
+  const missedCount = typeof thread.missedScheduledTurnCount === 'number' && thread.missedScheduledTurnCount > 0
+    ? thread.missedScheduledTurnCount
+    : 0
+  if (scheduledCount <= 0) return existing
+  if (!existing) {
+    return {
+      state: 'scheduled',
+      taskCount: scheduledCount,
+      nextRunAt: thread.nextScheduledTurnAt ?? '',
+      queued: false,
+      ...(missedCount > 0 ? { missedCount } : {})
+    }
+  }
+  const existingMs = Date.parse(existing.nextRunAt)
+  const turnMs = Date.parse(thread.nextScheduledTurnAt ?? '')
+  const nextRunAt =
+    !Number.isFinite(turnMs)
+      ? existing.nextRunAt
+      : !Number.isFinite(existingMs) || turnMs < existingMs
+        ? (thread.nextScheduledTurnAt ?? '')
+        : existing.nextRunAt
+  return {
+    state: existing.state,
+    taskCount: existing.taskCount + scheduledCount,
+    nextRunAt,
+    queued: existing.queued,
+    ...(missedCount > 0 ? { missedCount: (existing.missedCount ?? 0) + missedCount } : {})
+  }
+}
+
 export function sidebarThreadActivity(
   thread: NormalizedThread,
   context: SidebarThreadActivityContext
@@ -82,7 +120,9 @@ export function sidebarThreadActivity(
     : completionAttentionForThread(context.unreadThreadIds, id)
   if (attention === 'failed') return 'failed'
   if (attention === 'completed') return 'unread'
-  if (context.scheduledThreadActivities?.[id]?.state === 'scheduled') return 'scheduled'
+  if (resolvedScheduledActivityForThread(thread, context.scheduledThreadActivities)?.state === 'scheduled') {
+    return 'scheduled'
+  }
   return 'read'
 }
 
@@ -104,15 +144,6 @@ export function sidebarThreadsHaveRunningActivity(
   context: SidebarThreadActivityContext
 ): boolean {
   return threads.some((thread) => sidebarThreadActivity(thread, context) === 'running')
-}
-
-export function workspaceContextLabel(workspacePath: string, folderName: string): string {
-  const normalized = workspacePath.replace(/[/\\]+$/, '')
-  const parts = normalized.split(/[/\\]/).filter(Boolean)
-  if (parts.length < 2) return ''
-  const parent = parts[parts.length - 2] ?? ''
-  if (!parent || parent.toLowerCase() === folderName.toLowerCase()) return ''
-  return parent
 }
 
 export function resolveThreadPreviewPosition(

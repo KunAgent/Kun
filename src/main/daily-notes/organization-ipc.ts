@@ -15,7 +15,7 @@ import {
 } from '../../shared/daily-notes-organization-ipc'
 import {
   DAILY_NOTES_CHANNELS as channels,
-  isNoteDay,
+  isNotePageKey,
   type DailyNoteSnapshot
 } from '../../shared/daily-notes'
 import { DailyNotesOrganizationStore } from './organization-store'
@@ -178,7 +178,7 @@ export function registerDailyNotesOrganizationIpc(
       const parsed = dailyNotesOrganizationAdoptTaskRequestSchema.safeParse(input)
       if (!parsed.success) throw new Error('Invalid organization request')
       const { scope, day, expectedRevision, task } = parsed.data
-      if (!isNoteDay(day)) throw new Error('Invalid note day')
+      if (!isNotePageKey(day)) throw new Error('Invalid note day')
       surface.verifyScope(scope)
       const notes = surface.notebook().notes
       const snapshot = await notes.read(day)

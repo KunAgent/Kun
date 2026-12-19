@@ -427,6 +427,10 @@ body.ds-workbench-resizing webview {
   opacity: 1;
 }
 
+.ds-message-timeline-content [data-timeline-error-id] {
+  scroll-margin-top: 1.5rem;
+}
+
 .timeline-jump-rail-button:focus-visible {
   outline: none;
 }

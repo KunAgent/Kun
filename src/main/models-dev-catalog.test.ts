@@ -651,7 +651,10 @@ describe('ModelsDevCatalogService', () => {
     expect(kunAgentCallsList.map((call) => call.index)).toEqual([1, 3])
     expect(fetcher.mock.calls[3]?.[1]?.headers).toEqual({
       Accept: 'application/json',
-      'If-None-Match': '"kun-agent-v1"'
+      'If-None-Match': '"kun-agent-v1"',
+      'X-Kun-Client': 'desktop',
+      'X-Kun-Platform': expect.stringMatching(/^(macos|windows|linux)$/),
+      'X-Kun-Version': expect.stringMatching(/^\d+\.\d+\.\d+/)
     })
   })
 

@@ -40,6 +40,30 @@ describe('MemoryDistillationCoordinator', () => {
     expect(await harness.pending.list()).toEqual([])
     expect(await harness.memory.list({ all: true })).toEqual([])
   })
+  it('uses the configured memory Agent rather than the Code turn, still requiring review', async () => {
+    const target = { kind: 'harness', harnessId: 'claude-code', model: 'claude-sonnet',
+      accountId: 'writing', reasoningEffort: 'medium' } as const
+    const requests: ModelRequest[] = []
+    const harnessClient = vi.fn(async (): Promise<ModelClient> => ({
+      provider: target.harnessId, model: target.model,
+      async *stream(request) {
+        requests.push(request)
+        yield { kind: 'assistant_text_delta', text: extraction({}) }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }))
+    const harness = await createHarness({ extraction: { memoryExtraction: {
+      settings: () => ({ mode: 'custom', primary: target }), harnessClient, assertProviderRevision: vi.fn()
+    } } })
+    const pending = await harness.coordinator.distill('thread_1', 'turn_1')
+    expect(harness.requests).toEqual([])
+    expect(harnessClient).toHaveBeenCalledWith(target, expect.any(AbortSignal))
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ providerId: 'harness:claude-code', model: target.model,
+      accountId: 'writing', reasoningEffort: 'medium', tools: [], privateModelUtility: true })
+    expect(pending).toHaveLength(1)
+    expect(await harness.memory.list({ all: true })).toEqual([])
+  })
   it('extracts after a completed non-empty turn without writing before approval', async () => {
     const harness = await createHarness()
     const pending = await harness.coordinator.distill('thread_1', 'turn_1')
@@ -460,6 +484,7 @@ describe('MemoryDistillationCoordinator', () => {
 })
 
 async function createHarness(options: {
+  extraction?: import('./memory-extraction-model.js').MemoryModelDependencies
   status?: 'completed' | 'failed' | 'aborted'
   prompt?: string
   assistant?: string
@@ -527,6 +552,7 @@ async function createHarness(options: {
   const pending = new MemoryDistillationPendingStore({ dataDir, nowIso })
   const diagnostics: string[] = []
   const coordinator = new MemoryDistillationCoordinator({
+    extraction: options.extraction,
     threads,
     model,
     pending,

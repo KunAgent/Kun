@@ -26,6 +26,8 @@ import { childSecurity } from '../adapters/tool/delegation-tool-context.js'
 import { guiCreateWorker } from './manager-gui-worker.js'
 import { buildManagerToolContext, type ManagerToolContextInput } from './manager-tool-context.js'
 import { reportWorkerCreateBatch, reportLanguage } from './user-report.js'
+import { workerBatchResult } from './worker-batch-result.js'
+import { isolatedBatchItem, resolveWorkerBaselines, type ParallelWorkerPin, type WorkerBaseline } from './manager-worker-baseline.js'
 import { ManagerWorkerLifecycle } from './manager-worker-lifecycle.js'
 import { refreshWorkerReviewActivity } from './worker-review-activity.js'
 
@@ -154,9 +156,10 @@ export class ManagerRuntime {
   /** Host-only admission used after the shared dispatch decision is claimed. */
   createWorkerNow(
     ctx: ManagerToolContext, rawInput: unknown, toolContext: Parameters<typeof childSecurity>[0],
-    allocation?: { workerId: string; dispatchId: string; intentId: string; selection?: WorkerRecord['selection']; profileId?: string; reasoningEffort?: WorkerRecord['reasoningEffort'] }
+    allocation?: { workerId: string; dispatchId: string; intentId: string; selection?: WorkerRecord['selection']; profileId?: string; reasoningEffort?: WorkerRecord['reasoningEffort'] },
+    parallel?: ParallelWorkerPin
   ): Promise<WorkerCreateResult> {
-    return this.workerCreator.create(ctx, rawInput, toolContext, allocation)
+    return this.workerCreator.create(ctx, rawInput, toolContext, allocation, parallel)
   }
 
   /**
@@ -187,6 +190,18 @@ export class ManagerRuntime {
       return this.workerDispatch.createBatch(ctx, rawInput, toolContext)
     }
     const input = WorkerCreateBatchInputSchema.parse(rawInput)
+    const refused = await newManagerWorkRefusal(this.deps, ctx.threadId, ctx.turnId)
+    if (refused) return workerBatchResult(this.deps, refused, undefined, input.items)
+    let baselines: WorkerBaseline[]
+    try {
+      input.items = input.items.map(isolatedBatchItem)
+      baselines = await resolveWorkerBaselines(this.deps, ctx, input.items)
+    } catch (error) {
+      return workerBatchResult(this.deps, { ok: false, refusal: 'workspace_unavailable',
+        userReport: error instanceof Error ? error.message : String(error) }, undefined, input.items)
+    }
+    // Legacy direct execution has no durable intent or shared approval decision.
+    const parallelGroupId = this.deps.ids.next('worker_batch')
     const items: Array<{ index: number; label: string; result: WorkerCreateResult | 'skipped' }> = []
     let created = 0
     let failed = 0
@@ -194,7 +209,7 @@ export class ManagerRuntime {
     let dispatched = 0
     for (let index = 0; index < input.items.length; index += 1) {
       const entry = input.items[index]
-      const result = await this.createWorker(ctx, entry, toolContext)
+      const result = await this.createWorkerNow(ctx, entry, toolContext, undefined, { ...baselines[index], parallelGroupId })
       items.push({ index, label: entry.label, result })
       if (result.ok) {
         created += 1

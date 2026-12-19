@@ -8,22 +8,44 @@ import { MobileScopeOptions } from './MobileScopeOptions'
 import { REMOTE_BUTTON_CLASS, RemoteCopyButton, RemoteGroup, RemoteSwitch } from './remote-panel-ui'
 import { RemoteCompactRow } from './remote-compact-ui'
 
-export function DirectMobileLink({ onRunningChange }: { onRunningChange?(running: boolean): void } = {}) {
-  const { i18n } = useTranslation(), zh = i18n.language.startsWith('zh')
+export function DirectMobileLink({ onRunningChange, onStatus, hidden }: {
+  onRunningChange?(running: boolean): void
+  onStatus?(status: DirectLinkStatus | null | undefined): void
+  hidden?: boolean
+} = {}) {
+  const { i18n, t } = useTranslation('common'), zh = i18n.language.startsWith('zh')
   const text = (cn: string, en: string) => zh ? cn : en
   const api = window.kunGui?.mobileLink?.direct
   const [state, setState] = useState<DirectLinkStatus>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [open, setOpen] = useState(false), [port, setPort] = useState('0'), [bind, setBind] = useState<'lan' | 'loopback'>('lan')
   const [allowVirtual, setAllowVirtual] = useState(false)
-  const [addresses, setAddresses] = useState(''), [ice, setIce] = useState(''), [pairing, setPairing] = useState<{ link: string; expiresAt: number }>()
+  const [addresses, setAddresses] = useState(''), [ice, setIce] = useState(''), [pairing, setPairing] = useState<{ link: string; expiresAt: number; previous: string[] }>()
   const [scopes, setScopes] = useState<MobileLinkScope[]>(DIRECT_MOBILE_DEFAULT_SCOPES), [now, setNow] = useState(Date.now())
   const alive = useRef(true), operation = useRef(0)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => { onStatus?.(failed ? null : state) }, [onStatus, state, failed])
+  const pairingSession = useRef(0)
+  useEffect(() => {
+    if (hidden) { setOpen(false); setIce('') }
+    if (hidden || !open) { pairingSession.current++; setPairing(undefined) }
+  }, [hidden, open])
+  useEffect(() => {
+    if (!pairing) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, pairing.expiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [pairing])
   const confirmedRunning = state?.running
   useEffect(() => { if (confirmedRunning !== undefined) onRunningChange?.(confirmedRunning) }, [confirmedRunning, onRunningChange])
   const refresh = useCallback(async () => {
     const version = operation.current
-    try { const value = await api?.status(); if (alive.current && version === operation.current && value) setState(value) }
-    catch { /* Keep the last confirmed state during an IPC failure. */ }
+    try {
+      const value = await api?.status()
+      if (alive.current && version === operation.current && value) {
+        setFailed(false)
+        setState(value)
+        setPairing(current => current && value.grants.some(g => !current.previous.includes(g.id)) ? undefined : current)
+      }
+    } catch { if (alive.current && version === operation.current) setFailed(true) }
   }, [api])
   useEffect(() => {
     if (!api) return
@@ -49,7 +71,7 @@ export function DirectMobileLink({ onRunningChange }: { onRunningChange?(running
     setOpen(!open)
   }
   const label = text('局域网与自建连接', 'Local network and private connections')
-  if (!api) return null
+  if (!api || hidden) return null
   const field = 'w-full rounded-lg border border-ds-border-muted bg-ds-elevated px-2.5 py-2 text-[12px] text-ds-ink outline-none focus:ring-2 focus:ring-[var(--ds-accent)]'
   return <RemoteGroup>
     <RemoteCompactRow icon={Network} title={label} onOpen={edit} subtitle={text(state?.running ? '已开启 · 数据直接传到电脑' : '支持局域网、Tailscale 和自己的隧道', state?.running ? 'On · data goes directly to this computer' : 'LAN, Tailscale and your own tunnel')}>
@@ -58,6 +80,7 @@ export function DirectMobileLink({ onRunningChange }: { onRunningChange?(running
         return api!.configure({ enabled: !state?.running, bind: state?.bind ?? 'lan', port: state?.port ?? 0, addresses: state?.addresses ?? [] })
       })} />
     </RemoteCompactRow>
+    {failed ? <button type="button" className={REMOTE_BUTTON_CLASS} onClick={() => void refresh()}>{t('remoteCompact.retry')}</button> : null}
     {error ? <p role="alert" className="px-3 pb-3 text-[12px] text-ds-danger">{error}</p> : null}
     {state && !state.ready ? <div className="space-y-2 px-3 pb-3 text-[12px] text-ds-muted"><p>{text('正在读取本机连接配置。若持续无法读取，请解锁系统安全存储后重试。', 'Loading local connection settings. If this persists, unlock system secure storage and retry.')}</p>
       <button className={REMOTE_BUTTON_CLASS} disabled={busy} onClick={() => void run(() => api.retry())}>{text('重新读取配置', 'Retry loading settings')}</button></div> : null}
@@ -91,16 +114,29 @@ export function DirectMobileLink({ onRunningChange }: { onRunningChange?(running
       {state?.running ? <>
         {state.localAddresses.map(address => <div key={address} className="flex items-center gap-2"><code className="min-w-0 flex-1 break-all">{address}</code><RemoteCopyButton text={address} /></div>)}
         <MobileScopeOptions zh={zh} value={scopes} disabled={busy} onChange={setScopes} persistent excludeScopes={['shares.manage']} />
-        <button className={REMOTE_BUTTON_CLASS} disabled={busy} onClick={() => void run(async () => { const value = await api!.pair(scopes); if (alive.current) setPairing(value) })}>{text('生成一次性配对码', 'Create one-time pairing code')}</button>
+        <button type="button" className={REMOTE_BUTTON_CLASS} disabled={busy || failed} onClick={() => void run(async () => {
+          const session = ++pairingSession.current
+          setPairing(undefined)
+          const value = await api.pair(scopes)
+          if (alive.current && session === pairingSession.current) {
+            setNow(Date.now())
+            setPairing({ ...value, previous: state.grants.map(g => g.id) })
+          }
+        })}>{text('生成一次性配对码', 'Create one-time pairing code')}</button>
         {pairing && pairing.expiresAt > now ? <div className="space-y-2 rounded-xl border border-ds-border-muted p-3">
+          <p role="status">{text('等待手机扫码…', 'Waiting for phone scan…')}</p>
           {pairing.link.length <= 2000 ? <div className="w-fit rounded-lg bg-white p-2"><QRCodeSVG value={pairing.link} size={200} /></div>
             : <p>{text('配对信息较长，请复制后粘贴到手机。', 'Pairing details are too long for a QR code. Copy and paste them into the phone.')}</p>}
           <p>{text('用手机系统相机扫描，或复制后粘贴到 App。配对信息 5 分钟内有效，仅能使用一次。', 'Scan with the phone camera or paste into the app. The pairing link lasts 5 minutes and works once.')}</p>
           <RemoteCopyButton text={pairing.link} />
         </div> : pairing ? <p>{text('配对码已过期，请重新生成。', 'Pairing code expired. Create a new one.')}</p> : null}
-        {state.grants.map(grant => <div key={grant.id} className="flex items-center gap-2 border-t border-ds-border-muted pt-2"><span className="min-w-0 flex-1">{grant.name} · {text(grant.online ? '在线' : '已配对', grant.online ? 'Online' : 'Paired')}</span>
-          <button className={REMOTE_BUTTON_CLASS} disabled={busy} onClick={() => void run(() => api!.revoke(grant.id))}>{text('撤销', 'Revoke')}</button></div>)}
       </> : null}
     </div> : null}
+    {(open || onStatus) && state?.grants.map(grant => <div key={grant.id} className="flex items-center gap-2 border-t border-ds-border-muted px-3 py-2 text-xs text-ds-muted">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{grant.name} · {grant.online ? text('在线', 'Online') : text('已配对 · 离线', 'Paired · Offline')}</span>
+        <button type="button" className={REMOTE_BUTTON_CLASS} disabled={busy} onClick={() => {
+          if (window.confirm(t('remoteCompact.revokeQuestion'))) void run(() => api.revoke(grant.id))
+        }}>{t('remoteCompact.revoke')}</button>
+      </div>)}
   </RemoteGroup>
 }

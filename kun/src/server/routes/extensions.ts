@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import {
   ManifestLocaleTagSchema,
+  hasPermission,
   resolveExtensionManifestLocale
 } from '@kun/extension-api'
 import { redactSecrets, redactSecretText } from '../../config/secret-redaction.js'
@@ -28,6 +29,7 @@ import { readJsonBody } from '../read-json-body.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 import { Router, type RouteContext, type RouteHandler } from '../router.js'
 import { ERRORS } from './runtime-error.js'
+import { providerActivationEvent } from './extension-public-providers.js'
 
 const MAX_EXTENSION_CONTROL_BODY_BYTES = 64 * 1024
 const MAX_PATH_LENGTH = 4_096
@@ -60,6 +62,9 @@ const InstallRequestSchema = z.discriminatedUnion('source', [
   z.strictObject({
     source: z.literal('development'),
     path: PathSchema,
+    providerReview: z.strictObject({
+      workspaceRoot: PathSchema.refine(isAbsolute), extensionId: ExtensionIdSchema, expectedVersion: VersionSchema
+    }).optional(),
     grantedPermissions: PermissionListSchema,
     select: z.boolean().default(true),
     enable: z.boolean().default(true)
@@ -81,8 +86,18 @@ const SelectRequestSchema = z.strictObject({ version: VersionSchema })
 const PermissionRequestSchema = z.strictObject({
   workspaceRoot: PathSchema,
   expectedVersion: VersionSchema,
-  permissions: PermissionListSchema.nullable()
+  permissions: PermissionListSchema.nullable(),
+  enableAfterApply: z.literal(true).optional()
 })
+const ReloadRequestSchema = z.union([
+  z.strictObject({
+    workspaceRoot: PathSchema.refine(isAbsolute),
+    expectedVersion: VersionSchema,
+    expectedPath: PathSchema.refine(isAbsolute),
+    permissions: PermissionListSchema.optional()
+  }),
+  z.strictObject({}).transform(() => undefined)
+])
 
 export type ExtensionManagementRoutes = {
   packageManager: ExtensionPackageManager
@@ -133,7 +148,7 @@ export function registerExtensionManagementRoutes(
   router.add('POST', '/v1/extensions/:id/disable', authenticated((request, context) => setExtensionEnabled(runtime, request, context, false)))
   router.add('PUT', '/v1/extensions/:id/permissions', authenticated((request, context) => setExtensionPermissions(runtime, request, context)))
   router.add('POST', '/v1/extensions/:id/rollback', authenticated((_request, context) => rollbackExtension(runtime, context)))
-  router.add('POST', '/v1/extensions/:id/reload', authenticated((_request, context) => reloadExtension(runtime, context)))
+  router.add('POST', '/v1/extensions/:id/reload', authenticated((request, context) => reloadExtension(runtime, request, context)))
   router.add('POST', '/v1/extensions/:id/retry', authenticated((_request, context) => retryExtension(runtime, context)))
   router.add('DELETE', '/v1/extensions/:id/versions/:version', authenticated((_request, context) => uninstallExtensionVersion(runtime, context)))
   router.add('DELETE', '/v1/extensions/:id', authenticated((_request, context) => uninstallExtension(runtime, context)))
@@ -238,8 +253,12 @@ async function installExtension(
     const development = await runtime.packageManager.registerDevelopment(input.path, {
       grantedPermissions: input.grantedPermissions,
       select: input.select,
-      enable: input.enable
+      enable: input.enable,
+      providerReview: input.providerReview
     })
+    if (input.providerReview) {
+      await activateWorkspaceProvider(runtime, input.providerReview.extensionId, input.providerReview.workspaceRoot)
+    }
     return jsonResponse({ schemaVersion: 1, extension: projectDevelopment(development) }, 201)
   }
   const installed = await runtime.indexClient.installExact(
@@ -287,6 +306,7 @@ async function setExtensionEnabled(
       enabled,
       body.data.workspaceRoot
     )
+    if (enabled) await activateWorkspaceProvider(runtime, extensionId, body.data.workspaceRoot)
   }
   return changedEntry(runtime, extensionId)
 }
@@ -305,8 +325,10 @@ async function setExtensionPermissions(
     workspaceKey,
     body.data.permissions ?? undefined,
     body.data.expectedVersion,
-    body.data.workspaceRoot
+    body.data.workspaceRoot,
+    body.data.enableAfterApply
   )
+  if (body.data.enableAfterApply) await activateWorkspaceProvider(runtime, extensionId, body.data.workspaceRoot)
   return changedEntry(runtime, extensionId)
 }
 
@@ -319,12 +341,47 @@ async function rollbackExtension(
   return changedEntry(runtime, extensionId)
 }
 
+async function activateWorkspaceProvider(
+  runtime: ExtensionManagementRoutes, extensionId: string, workspaceRoot: string
+): Promise<void> {
+  const key = runtime.packageManager.paths.workspaceKey(workspaceRoot)
+  const entry = await runtime.registry.get(extensionId)
+  if (!entry || !(entry.workspaceEnablement[key] ?? entry.globallyEnabled)) return
+  const grant = entry.workspacePermissionGrants[key]
+  const manifest = entry.useDevelopment ? entry.development?.manifest
+    : entry.selectedVersion ? entry.versions[entry.selectedVersion]?.manifest : undefined
+  if (!manifest?.main || !grant || !hasPermission(grant, 'providers.register') || !hasPermission(grant, 'accounts.read')) return
+  const provider = manifest.contributes.modelProviders.find(({ id }) => hasPermission(grant, `accounts.use:${id}`))
+  if (!provider) return
+  // The host registers both model and authentication providers during activation.
+  // A host failure is reported by diagnostics, not a failed registry transaction.
+  try {
+    const activate = () => runtime.manager.activate(extensionId, providerActivationEvent(manifest, provider.id), { workspaceRoot })
+    try {
+      await activate()
+    } catch (error) {
+      // An explicit enable/reload may recover a stopped host; passive catalog reads must not reset backoff.
+      if (!(error instanceof ExtensionError) || !['EXTENSION_HOST_CIRCUIT_OPEN', 'EXTENSION_HOST_RESTART_BACKOFF'].includes(error.code)) return
+      if ((await runtime.manager.diagnostic(extensionId)).active) return
+      await runtime.manager.retry(extensionId)
+      await activate()
+    }
+  } catch {
+    // Keep the approved installation available for troubleshooting and retry.
+  }
+}
+
 async function reloadExtension(
   runtime: ExtensionManagementRoutes,
+  request: Request,
   context: RouteContext
 ): Promise<JsonResponse> {
   const extensionId = parseExtensionId(context)
-  const development = await runtime.packageManager.reloadDevelopment(extensionId)
+  const body = request.body ? await parseBody(request, ReloadRequestSchema, 'invalid extension reload request') : undefined
+  if (body && !body.ok) return body.response
+  const scope = body?.data
+  const development = await runtime.packageManager.reloadDevelopment(extensionId, scope)
+  if (scope) await activateWorkspaceProvider(runtime, extensionId, scope.workspaceRoot)
   return jsonResponse({ schemaVersion: 1, extension: projectDevelopment(development) })
 }
 

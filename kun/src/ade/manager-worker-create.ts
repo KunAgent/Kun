@@ -10,7 +10,7 @@ import {
 import { workerCapacity, workerLimitReport } from './team-execution-policy.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { WorkerRecord, DispatchRecord } from '../contracts/ade.js'
-import type { StartFrom } from '../contracts/task-workspace.js'
+import type { ParallelWorkerPin } from './manager-worker-baseline.js'
 import type { HarnessId } from '../contracts/harness.js'
 import type { ManagerRuntimeDeps, ManagerToolContext } from './manager-runtime-deps.js'
 import type { WorkerCreateResult } from './manager-runtime.js'
@@ -45,7 +45,8 @@ export class ManagerWorkerCreator {
     rawInput: unknown,
     /** The calling turn's security view (tool context), for the worker ceiling. */
     toolContext: ToolHostContext,
-    allocation?: { workerId: string; dispatchId: string; intentId: string; selection?: WorkerRecord['selection']; profileId?: string; reasoningEffort?: WorkerRecord['reasoningEffort'] }
+    allocation?: { workerId: string; dispatchId: string; intentId: string; selection?: WorkerRecord['selection']; profileId?: string; reasoningEffort?: WorkerRecord['reasoningEffort'] },
+    parallel?: ParallelWorkerPin
   ): Promise<WorkerCreateResult> {
     const language = this.reportLanguage()
     const input = WorkerCreateInputSchema.parse(rawInput)
@@ -93,6 +94,9 @@ export class ManagerWorkerCreator {
     this.controls.notifyBudgetCheck(team, budgetCheck)
     const reuseId = input.workspace?.reuseTaskWorkspaceId
     const reused = reuseId ? this.deps.taskWorkspaces?.get(reuseId) : undefined
+    if (parallel && (input.workspace?.isolation !== 'worktree' || (reuseId && !parallel.replacement))) {
+      return { ok: false, refusal: 'workspace_unavailable', userReport: 'Parallel workers require independent worktrees.' }
+    }
     if (reuseId && (!reused || !['ready', 'captured', 'conflict'].includes(reused.state) ||
       reused.reclamation?.status === 'reclaiming' || reused.reclamation?.status === 'reclaimed')) {
       return {
@@ -220,8 +224,8 @@ export class ManagerWorkerCreator {
             label: input.label,
             sourceRoot: ctx.workspace,
             isolation,
-            startFrom: (input.workspace?.startFrom ?? { kind: 'default-branch' }) as StartFrom
-          }, ctx.signal)
+            startFrom: parallel ? { kind: 'commit', sha: parallel.sha } : input.workspace?.startFrom ?? { kind: 'default-branch' }
+          }, ctx.signal, ...(parallel ? [parallel] as const : [] as const))
         : null)
       if (tws && !reused) {
         if (isolation === 'worktree') {
@@ -247,6 +251,10 @@ export class ManagerWorkerCreator {
               : `Task workspace could not be created (${tws.lastError ?? tws.state}); worker not created.`
           }
         }
+      }
+      if (parallel && (!tws || tws.parallelGroupId !== parallel.parallelGroupId || tws.isolation !== 'worktree' ||
+          tws.baseRevision !== parallel.sha || tws.targetBranch !== parallel.targetBranch || resolve(tws.path) === resolve(ctx.workspace))) {
+        return { ok: false, refusal: 'workspace_unavailable', userReport: 'The isolated checkout does not match the pinned batch baseline.' }
       }
       if (isolation === 'worktree' && (!tws || resolve(tws.path) === resolve(tws.sourceRoot))) {
         return { ok: false, refusal: 'workspace_unavailable', userReport: 'An isolated checkout was not established.' }

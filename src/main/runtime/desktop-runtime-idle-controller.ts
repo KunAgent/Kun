@@ -17,6 +17,7 @@ export type DesktopRuntimeIdleControllerDeps<TSettings> = {
   isStartupReady(): boolean
   isStoppingForQuit(): boolean
   hasPendingLifecycleOperation(): boolean
+  hasPendingBackgroundWork?: () => Promise<boolean> | boolean
   isChildRunning(): boolean
   hasActiveWindow(): boolean
   canAutoStart(settings: TSettings): boolean
@@ -156,6 +157,10 @@ export class DesktopRuntimeIdleController<TSettings> {
       settings = await this.deps.loadSettings()
       if (!settings || !stillIdle()) return 'skipped'
       if (!this.deps.canAutoStart(settings)) {
+        this.lastActivityAt = this.now()
+        return 'skipped'
+      }
+      if (this.deps.hasPendingBackgroundWork && await this.deps.hasPendingBackgroundWork()) {
         this.lastActivityAt = this.now()
         return 'skipped'
       }

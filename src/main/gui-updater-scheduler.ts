@@ -18,6 +18,7 @@ export type GuiUpdateSchedulerDeps = {
 
 export type GuiUpdateScheduler = {
   clear: () => void
+  scheduleStartupCheck: () => void
   notifyStateChanged: () => Promise<void>
   scheduleNext: () => Promise<void>
 }
@@ -53,11 +54,8 @@ export function createGuiUpdateScheduler(deps: GuiUpdateSchedulerDeps): GuiUpdat
 
   async function runScheduledCheck(): Promise<void> {
     if (checkPromise) return checkPromise
+    if (deps.isSuspendedState() || deps.isBusyState()) return scheduleNext()
     checkPromise = (async () => {
-      if (deps.isSuspendedState() || deps.isBusyState()) {
-        await scheduleNext()
-        return
-      }
       const state = await deps.readState()
       const attemptedAt = now()
       await deps.writeState({ ...state, lastAttemptAt: attemptedAt, nextRetryAt: null })
@@ -75,5 +73,5 @@ export function createGuiUpdateScheduler(deps: GuiUpdateSchedulerDeps): GuiUpdat
     return checkPromise
   }
 
-  return { clear, notifyStateChanged: scheduleNext, scheduleNext }
+  return { clear, scheduleStartupCheck: () => arm(0), notifyStateChanged: scheduleNext, scheduleNext }
 }

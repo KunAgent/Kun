@@ -52,6 +52,19 @@ function proposal(mode: KunToolPermissionMode = 'full-access', options: Partial<
 }
 
 describe('durable dispatch decisions', () => {
+  it('upgrades every batch assignment to a worktree and keeps isolation across route edits', async () => {
+    const { service } = await setup()
+    const base = proposal('ask-for-approval')
+    const assignments = ['A', 'B'].map(label => ({ label, agentId: 'external-test', workspaceIsolation: 'local' as const }))
+    const card = await service.propose({ ...base, recommendation: { ...base.recommendation, assignments } })
+    const action = { action: 'update', expectedRevision: card.revision, requestId: 'isolate' }
+    expect(AgentDispatchActionSchema.safeParse({ ...action, recommendation: { isolateBatch: false } }).success).toBe(false)
+    const isolated = await service.act(card.intentId, AgentDispatchActionSchema.parse({ ...action, recommendation: { isolateBatch: true } }))
+    const updated = await service.act(card.intentId, { action: 'update', expectedRevision: isolated.revision, requestId: 'route',
+      recommendation: { assignments: [{ agentId: 'other' }, { agentId: 'external-test' }] } })
+    expect(updated.recommendation.assignments?.map(a => a.workspaceIsolation)).toEqual(['worktree', 'worktree'])
+  })
+
   it.each(['worker', 'workbench'] as const)('requires human confirmation for %s and uses the durable card', async (kind) => {
     const fixture = await setup()
     const intent = await fixture.service.propose(proposal('ask-for-approval', { kind }))

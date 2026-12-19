@@ -420,7 +420,7 @@ describe('app behavior settings', () => {
       startMinimized: false,
       keepAwake: false,
       useSystemTitleBar: false,
-      closeAction: 'quit',
+      closeAction: 'ask',
       closeToTray: false
     })
   })
@@ -442,8 +442,8 @@ describe('app behavior settings', () => {
       startMinimized: false,
       keepAwake: true,
       useSystemTitleBar: true,
-      closeAction: 'quit',
-      closeToTray: false
+      closeAction: 'tray',
+      closeToTray: true
     })
   })
 
@@ -460,7 +460,7 @@ describe('app behavior settings', () => {
 
     expect(current.appBehavior.keepAwake).toBe(true)
     expect(mergeAppBehaviorSettings(current.appBehavior, { keepAwake: false }))
-      .toMatchObject({ keepAwake: false, openAtLogin: false, closeAction: 'quit' })
+      .toMatchObject({ keepAwake: false, openAtLogin: false, closeAction: 'ask' })
   })
 
   it('maps legacy closeToTray patches to explicit close actions', () => {
@@ -469,9 +469,15 @@ describe('app behavior settings', () => {
       appBehavior: undefined
     } as unknown as AppSettingsV1)
 
-    expect(current.appBehavior.closeAction).toBe('quit')
-    expect(mergeAppBehaviorSettings(current.appBehavior, { closeToTray: true }).closeAction).toBe('quit')
-    expect(mergeAppBehaviorSettings(current.appBehavior, { closeToTray: false }).closeAction).toBe('quit')
+    expect(current.appBehavior.closeAction).toBe('ask')
+    expect(mergeAppBehaviorSettings(current.appBehavior, { closeToTray: true })).toMatchObject({
+      closeAction: 'tray',
+      closeToTray: true
+    })
+    expect(mergeAppBehaviorSettings(current.appBehavior, { closeToTray: false })).toMatchObject({
+      closeAction: 'quit',
+      closeToTray: false
+    })
   })
 
   it('preserves the Linux system title bar preference through patches', () => {
@@ -488,8 +494,9 @@ describe('app behavior settings', () => {
 })
 
 describe('home glyph ripple setting', () => {
-  it('defaults the Code home ripple field on and preserves an explicit opt-out', () => {
-    expect(normalizeAppSettings({ ...settings(), homeGlyphRipple: undefined }).homeGlyphRipple).toBe(true)
+  it('defaults the Code home ripple field off and preserves saved choices', () => {
+    expect(normalizeAppSettings({ ...settings(), homeGlyphRipple: undefined }).homeGlyphRipple).toBe(false)
+    expect(normalizeAppSettings({ ...settings(), homeGlyphRipple: true }).homeGlyphRipple).toBe(true)
     expect(normalizeAppSettings({ ...settings(), homeGlyphRipple: false }).homeGlyphRipple).toBe(false)
   })
 })

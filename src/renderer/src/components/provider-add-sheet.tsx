@@ -3,7 +3,7 @@ import type {
   ReactElement,
   RefObject
 } from 'react'
-import { Download, Plus, Search, X } from 'lucide-react'
+import { Download, FolderCode, Plus, Search, Sparkles, X } from 'lucide-react'
 import { ProviderIcon } from './provider-icon'
 import { SUBSCRIPTION_REGION_TABS } from './settings-section-providers-profile'
 import type { SubscriptionRegionFilter } from './settings-section-providers-profile'
@@ -22,6 +22,8 @@ type SheetProps = {
   clearImportLinkError: () => void
   onStageImportLink: () => Promise<void>
   onAddCustom: () => void
+  onAddLocalViaChat?: () => void
+  onLoadLocalExtensionDir?: () => void
   onAddDefault: () => void
   showDefaultProviderEntry: boolean
   freeAddEntries: any[]
@@ -46,7 +48,7 @@ export function ProviderAddSheet(props: SheetProps): ReactElement {
   const {
     t, dialogRef, onKeyDown, onClose, query, setQuery, onOpenExternalImport,
     importLinkInput, setImportLinkInput, importLinkError, clearImportLinkError,
-    onStageImportLink, onAddCustom, onAddDefault, showDefaultProviderEntry,
+    onStageImportLink, onAddCustom, onAddLocalViaChat, onLoadLocalExtensionDir, onAddDefault, showDefaultProviderEntry,
     freeAddEntries, planAddEntries, apiAddEntries, showPlanAddGroup,
     renderAddEntry, subscriptionRegion, setSubscriptionRegion, onRegionTabKeyDown
   } = props
@@ -137,6 +139,61 @@ export function ProviderAddSheet(props: SheetProps): ReactElement {
               ) : null}
             </div>
             <div className="min-h-0 flex-1 overscroll-contain overflow-y-auto px-5 py-4">
+              {onAddLocalViaChat ? (
+                <div
+                  data-testid="provider-add-sheet-local-card"
+                  className="mb-4 rounded-xl border border-accent/35 bg-accent/7 p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-accent/25 bg-ds-card text-accent">
+                        <Sparkles className="h-4 w-4" strokeWidth={1.9} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[13.5px] font-semibold text-ds-ink">
+                            {t('modelProviderAddLocalChat', { defaultValue: '通过 AI 对话接入本地供应商（扩展包）' })}
+                          </span>
+                          <span className="inline-flex items-center rounded-full border border-accent/30 bg-ds-card px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                            {t('modelProviderLocalOnlyBadge', { defaultValue: '仅本机 · 不上传' })}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[12px] leading-5 text-ds-muted">
+                          {t('modelProviderAddLocalChatDesc', { defaultValue: '跳回主会话并选择默认目录，注入提示词标签后用自然语言生成并管理本机扩展供应商。' })}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="provider-add-sheet-local-chat"
+                        onClick={() => {
+                          onClose()
+                          onAddLocalViaChat()
+                        }}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:opacity-90"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
+                        {t('modelProviderAddLocalChatStart', { defaultValue: '开始对话' })}
+                      </button>
+                      {onLoadLocalExtensionDir ? (
+                        <button
+                          type="button"
+                          data-testid="provider-add-sheet-load-local-dir"
+                          onClick={() => {
+                            onClose()
+                            onLoadLocalExtensionDir()
+                          }}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                        >
+                          <FolderCode className="h-3.5 w-3.5" strokeWidth={1.9} />
+                          {t('modelProviderLoadLocalDir', { defaultValue: '加载目录' })}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {

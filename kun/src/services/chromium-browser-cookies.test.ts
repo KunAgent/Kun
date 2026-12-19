@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import {
   decryptChromiumCookieValue,
@@ -13,6 +14,59 @@ import {
 } from './chromium-browser-cookies.js'
 
 describe('chromium-browser-cookies', () => {
+  it('restricts a site import to one profile, preserves scope and excludes stale and partitioned entries', async () => {
+    const databasePath = join(mkdtempSync(join(tmpdir(), 'kun-test-site-')), 'Cookies')
+    const db = new DatabaseSync(databasePath)
+    db.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO meta VALUES ('version', '24');
+      CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB,
+        path TEXT, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER,
+        has_expires INTEGER, expires_utc INTEGER, top_frame_site_key TEXT);
+      INSERT INTO cookies VALUES
+        ('docs.example.test','local','one',X'','/',1,0,1,0,0,''),
+        ('example.test','parent','two',X'','/',1,0,1,0,0,''),
+        ('notdocs.example.test','suffix','three',X'','/',1,0,1,0,0,''),
+        ('other.example.test','sibling','four',X'','/',1,0,1,0,0,''),
+        ('.example.test','partitioned','five',X'','/',1,1,2,0,0,'https://other.test'),
+        ('.example.test','expired','six',X'','/',1,1,2,1,1000,'');
+    `)
+    const password = 'fixture'
+    const expiry = Math.floor(Date.now() / 1000) + 3600
+    const blob = encryptV10Cookie('seven', deriveChromiumSafeStorageKey(password), '.example.test', 24)
+    db.prepare("INSERT INTO cookies VALUES ('.example.test','shared','',?,'/app',1,1,2,1,?,'')")
+      .run(blob, BigInt(expiry + 11644473600) * 1000000n)
+    db.prepare("INSERT INTO cookies VALUES ('.example.test','blank','',?,'/',1,0,-1,0,0,'')")
+      .run(encryptV10Cookie('', deriveChromiumSafeStorageKey(password), '.example.test', 24))
+    db.close()
+    const candidate = {
+      databasePath,
+      browser: {
+        id: 'fixture', displayName: 'Test', profileRootSegments: [],
+        safeStorageLabels: [{ service: 'fixture', account: 'fixture' }]
+      }
+    }
+    const siteHostKeys = ['docs.example.test', '.docs.example.test', '.example.test']
+    const result = await readChromiumCookiesForDomains({
+      platform: 'darwin', candidates: [candidate], siteHostKeys, readSafeStoragePassword: async () => password
+    })
+    expect(result).toEqual([
+      { name: 'local', value: 'one', hostKey: 'docs.example.test',
+        attributes: { path: '/', secure: true, httpOnly: false, sameSite: 'lax' } },
+      { name: 'shared', value: 'seven', hostKey: '.example.test',
+        attributes: { path: '/app', secure: true, httpOnly: true, sameSite: 'strict', expirationDate: expiry } },
+      { name: 'blank', value: '', hostKey: '.example.test',
+        attributes: { path: '/', secure: true, httpOnly: false, sameSite: 'unspecified' } }
+    ])
+    const denied = await readChromiumCookiesForDomainsWithDiagnosis({
+      platform: 'darwin', candidates: [candidate], siteHostKeys, readSafeStoragePassword: async () => undefined
+    })
+    expect(denied.cookies).toEqual([])
+    expect(denied.diagnosis.kind).toBe('decrypt_failed')
+    await expect(readChromiumCookiesForDomains({ siteHostKeys, candidates: [candidate, candidate] })).rejects.toThrow()
+    await expect(readChromiumCookiesForDomains({ siteHostKeys: [], candidates: [candidate] })).rejects.toThrow()
+  })
+
   it('lists Comet cookie databases and Chrome Beta/Canary on macOS', () => {
     const paths = listChromiumCookieDatabaseCandidates({
       platform: 'darwin',

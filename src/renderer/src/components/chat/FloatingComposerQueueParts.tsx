@@ -11,11 +11,13 @@ const MENU_ESTIMATED_HEIGHT = 84
 /** Caption above the rows: how many are waiting and when they go out. */
 export function QueueCaption({
   count,
+  scheduledCount = 0,
   running,
   confirming,
   showDragHint
 }: {
   count: number
+  scheduledCount?: number
   running: boolean
   /** A row is being handed to the runtime right now. */
   confirming: boolean
@@ -24,9 +26,11 @@ export function QueueCaption({
   const { t } = useTranslation('common')
   const label = confirming
     ? t('queuedMessagesConfirming', { count })
-    : running
-      ? t('composerQueue.caption', { count })
-      : t('queuedMessagesTitle', { count })
+    : scheduledCount === count && count > 0 && !running
+      ? t('scheduledSend.queueCaption', { count })
+      : running
+        ? t('composerQueue.caption', { count })
+        : t('queuedMessagesTitle', { count })
   return (
     <div className={css.caption} data-queued-message-caption>
       <span className={css.captionText}>{label}</span>

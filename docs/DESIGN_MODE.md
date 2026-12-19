@@ -234,9 +234,10 @@ dialog that defaults to the artifact title. Buttons live on the canvas toolbar.
 
 `src/main/skill-bundled.ts` seeds a built-in skill into `~/.kun/skills/design-system/`
 on first launch (idempotent marker, mirrors `ensureBundledUiPlugins`). Its `SKILL.md`
-carries design-system-first thinking and the anti-AI-slop craft baseline, so the agent
-auto-gets design guidance (triggers on design prompts, or via `load_skill`). Honors
-deletion; appears after the next runtime restart.
+carries design-system-first thinking, the anti-AI-slop craft baseline, and symptom-based
+self-critique (cramped / no focus / muddy / stiff), so the agent auto-gets design
+guidance (triggers on design prompts, or via `load_skill`). Honors deletion; appears
+after the next runtime restart.
 
 ---
 
@@ -247,10 +248,18 @@ deletion; appears after the next runtime restart.
   the implement turn, and the reverse-design turn.
 - **14 presets** (shadcn / radix / material / iOS / fluent / ant / chakra / carbon /
   polaris / bootstrap / geist / brutalism / editorial / none).
-- **Craft baseline** (`DESIGN_CRAFT_LINES`) — an anti-AI-slop rubric appended to every
-  generation prompt: avoid cream/sand backgrounds, purple→blue gradients, bounce easing,
-  nested cards, low-contrast gray-on-tint; verify contrast; provide a
-  `prefers-reduced-motion` fallback; use a real type scale and one spacing scale.
+- **Craft baseline** (`DESIGN_CRAFT_LINES`) — an anti-AI-slop and UI-craft rubric
+  appended to every generation prompt (shared via `kun/src/prompt/design-authoring-rules.ts`):
+  color semantics (tint-and-shade states, flat matte disabled, isolated destructive),
+  typography & data formatting (`tabular-nums`, baseline alignment, middle truncation,
+  keycaps), proximity spacing & geometry (concentric radii, hairline borders, layered
+  shadows, scroll edge fades, viewport-flipping overlays), GPU-composited layered motion
+  with `prefers-reduced-motion`, semantic control choices (Tooltip vs Popover, Modal vs
+  Drawer, Tabs vs Segmented, Switch vs Checkbox), and native AI UI patterns.
+- **Full vocabulary & symptom diagnosis spec**: see
+  [`DESIGN_CRAFT_VOCABULARY.md`](./DESIGN_CRAFT_VOCABULARY.md) for the complete 105-term
+  craft reference, 6-symptom critique rubric, control decision rules, and static-audit
+  alignment guardrails.
 
 ---
 

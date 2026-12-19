@@ -32,5 +32,8 @@ export function ProductAnalyticsConsent({ freshOnly = false }: { freshOnly?: boo
           : 'Collect future interaction steps, timing and error categories on this device; signed-in events belong to the current account. No prompts, code, replies, paths or credentials. Turn off at any time to clear pending data; received data is retained for up to 90 days.'}</span>
       </span>
     </label>
+    <p className="mt-3 text-sm text-ds-muted">{zh
+      ? '访问 Kun 服务时，应用会发送版本号和系统平台。登录后，服务端按账号统计各版本的每日活跃人数。这项统计独立于上方开关，账号与版本的对应记录保留 90 天。'
+      : 'Requests to Kun include the app version and operating system. For signed-in accounts, Kun counts daily active users by version independently of the switch above. Account-to-version records are kept for 90 days.'}</p>
   </section>
 }

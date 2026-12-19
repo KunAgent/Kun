@@ -1,10 +1,20 @@
 import type { AppLocale } from './app-locales'
 import type { DailyNoteSaveResult, DailyNoteSnapshot } from '../../kun/src/contracts/daily-notes'
 
-export { dayFromDailyNoteUrl, isNoteDay, localNoteDay } from '../../kun/src/contracts/daily-notes'
+export {
+  UNDATED_NOTE_DAY,
+  compareNotePageKeys,
+  dayFromDailyNoteUrl,
+  isNoteDay,
+  isNotePageKey,
+  isUndatedNoteDay,
+  localNoteDay,
+  type UndatedNoteDay
+} from '../../kun/src/contracts/daily-notes'
 export type { DailyNoteSaveResult, DailyNoteSnapshot }
 
 import type { DailyNotesAttachmentsBridge } from './daily-notes-attachments'
+import type { DailyNotesDidaSyncBridge } from './daily-notes-dida365'
 import type { DailyNotesOrganizationBridge } from './daily-notes-organization-ipc'
 import type { DailyNotesWindowModeBridge } from './daily-notes-window-mode'
 
@@ -110,6 +120,7 @@ export type DailyNoteTaskSelection = { taskId?: string; line: number }
 export interface DailyNotesApi extends DailyCloudBridge {
   attachments?: DailyNotesAttachmentsBridge
   organization?: DailyNotesOrganizationBridge
+  didaSync?: DailyNotesDidaSyncBridge
   windowMode?: DailyNotesWindowModeBridge
   context(): Promise<DailyNotesContext>
   listDays(scope?:string): Promise<string[]>
@@ -140,6 +151,7 @@ export type DailyNotesWorkbenchCommand =
 export interface DailyNotesWorkbenchBridge extends DailyCloudBridge {
   attachments?: DailyNotesAttachmentsBridge
   organization?: DailyNotesOrganizationBridge
+  didaSync?: DailyNotesDidaSyncBridge
   getDirectory(): Promise<string>
   toggleWindow(): Promise<{ open: boolean }>
   closeWindow(): Promise<void>
@@ -188,6 +200,17 @@ export const DAILY_NOTES_CHANNELS = {
   organizationMutate: 'daily-notes:org-mutate',
   organizationAdoptTask: 'daily-notes:org-adopt-task',
   organizationChanged: 'daily-notes:org-changed',
+  didaStatus: 'daily-notes:dida-status',
+  didaConnectToken: 'daily-notes:dida-connect-token',
+  didaStartOAuth: 'daily-notes:dida-start-oauth',
+  didaCompleteOAuthManual: 'daily-notes:dida-complete-oauth-manual',
+  didaCancelOAuth: 'daily-notes:dida-cancel-oauth',
+  didaUpdateConfig: 'daily-notes:dida-update-config',
+  didaRefreshProjects: 'daily-notes:dida-refresh-projects',
+  didaSyncNow: 'daily-notes:dida-sync-now',
+  didaResolveConflict: 'daily-notes:dida-resolve-conflict',
+  didaDisconnect: 'daily-notes:dida-disconnect',
+  didaStatusChanged: 'daily-notes:dida-status-changed',
   windowMode: 'daily-notes:window-mode',
   cloudStatus: 'daily-notes:cloud-status',
   configureCloud: 'daily-notes:cloud-configure',

@@ -16,7 +16,7 @@ const useRailSlotStore = create<RailSlotState>((set) => ({
 
 export function RailSlot(): ReactElement {
   const setElement = useRailSlotStore((state) => state.setElement)
-  return <div ref={setElement} className="kun-rail-slot ds-no-drag" data-rail-slot />
+  return <div ref={setElement} className="kun-rail-slot" data-rail-slot />
 }
 
 export function RailPortal({ children }: { children: ReactNode }): ReactElement {

@@ -404,20 +404,25 @@ export function intersectAllowedToolNames(
  */
 export function conversationDeliveryInstruction(recoveryStep = 0, maxSteps = 0,
   deliveryGate: 'start' | 'progress' | 'none' = 'none'): string {
+  if (deliveryGate === 'progress') {
+    return [
+      recoveryStep > 0
+        ? `The required update was not published (recovery ${recoveryStep}/${maxSteps}). Ordinary assistant text is internal.`
+        : 'A user-visible update is due during this long task.',
+      'Make send_im_message the only tool call this step: phase progress for a verified finding and next action, or phase final for the completed answer.',
+      'Do not send a generic waiting notice or batch work with the message.',
+      'After progress is accepted, resume work in the next model step. Reissue any still-needed suppressed calls separately; they never ran.'
+    ].join(' ')
+  }
   if (recoveryStep > 0) {
     return [
       `No user-visible reply was successfully published (recovery ${recoveryStep}/${maxSteps}).`,
       'Ordinary assistant text is internal and never reaches the user.',
-      deliveryGate === 'progress'
-        ? 'Call `send_im_message` with phase progress for a verified update, or phase final for the completed result.'
-        : 'Call `send_im_message` with phase start for a concrete next action, or phase final for a complete answer.'
+      'Call `send_im_message` with phase start for a concrete next action, or phase final for a complete answer.'
     ].join(' ')
   }
   if (deliveryGate === 'start') {
     return 'Respond to this user in their language before doing work. Call send_im_message with phase start and one concrete next action, or phase final for a complete answer. If you need the user to decide or connect an app, use the visible question or connection-card tool. Continue the task after a start message. Only the reply tools are listed for this first step; shell, file, and other tools are not revoked and unlock right after it, so never tell the user you lack terminal or tool permissions.'
-  }
-  if (deliveryGate === 'progress') {
-    return 'The user has not received an update during this long task. Call send_im_message with phase progress to report a verified finding and next action, or phase final if the work is complete. Avoid generic waiting notices; continue the task after progress.'
   }
   return [
     'This is an IM-style agent conversation. Your ordinary assistant text is internal working output the user never sees.',

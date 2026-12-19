@@ -1,6 +1,6 @@
 const en = {
   title: 'Tasks', views: 'Task views', navigation: 'Task navigation', listView: 'List', quadrants: 'Quadrants', calendar: 'Calendar',
-  today: 'Today', week: 'Next 7 days', inbox: 'Inbox', all: 'All lists', completed: 'Completed',
+  today: 'Today', week: 'Next 7 days', inbox: 'Inbox', undated: 'No date', all: 'All lists', completed: 'Completed',
   lists: 'My lists', list: 'List', groups: 'Groups', group: 'Group', tags: 'Tags', ungrouped: 'Ungrouped',
   pending: 'To do', progress: (done: number, total: number) => `${done} of ${total} completed`,
   earlier: 'Earlier tasks', earlierCount: (count: number) => `${count} open ${count === 1 ? 'task' : 'tasks'} from earlier days`, viewEarlier: 'View earlier tasks',
@@ -34,12 +34,16 @@ const en = {
   count: (open: number, done: number) => `${open} open · ${done} completed`,
   quadrant: 'Quadrant', unassigned: 'Unassigned', q1: 'Urgent & important', q2: 'Important, not urgent',
   q3: 'Urgent, not important', q4: 'Neither urgent nor important',
-  quadrantHint: 'Changing a quadrant does not change the list or day.'
+  quadrantHint: 'Changing a quadrant does not change the list or day.',
+  didaSyncTitle: 'Dida365 / TickTick Sync',
+  didaSyncConnected: 'Dida365 / TickTick',
+  didaSyncSyncing: 'Syncing Dida365…',
+  didaSyncError: 'Dida365 sync issue'
 }
 
 const zh: typeof en = {
   title: '待办', views: '待办视图', navigation: '待办导航', listView: '列表', quadrants: '四象限', calendar: '日历',
-  today: '今天', week: '未来 7 天', inbox: '收集箱', all: '所有清单', completed: '已完成',
+  today: '今天', week: '未来 7 天', inbox: '收集箱', undated: '无日期', all: '所有清单', completed: '已完成',
   lists: '我的清单', list: '清单', groups: '分组', group: '分组', tags: '标签', ungrouped: '未分组',
   pending: '待完成', progress: (done, total) => `已完成 ${done} / ${total}`,
   earlier: '之前的待办', earlierCount: count => `之前还有 ${count} 项未完成`, viewEarlier: '查看之前的待办',
@@ -72,7 +76,11 @@ const zh: typeof en = {
   expandSubtasks: name => `展开「${name}」的子任务`, collapseSubtasks: name => `收起「${name}」的子任务`,
   count: (open, done) => `${open} 项未完成 · ${done} 项已完成`,
   quadrant: '象限', unassigned: '未分配', q1: '重要且紧急', q2: '重要不紧急', q3: '紧急不重要', q4: '不重要不紧急',
-  quadrantHint: '切换象限不会改变任务所属清单或日期。'
+  quadrantHint: '切换象限不会改变任务所属清单或日期。',
+  didaSyncTitle: '滴答清单 / TickTick 同步',
+  didaSyncConnected: '滴答清单已关联',
+  didaSyncSyncing: '正在同步滴答清单…',
+  didaSyncError: '滴答清单同步异常'
 }
 
 export type DesktopCopy = typeof en

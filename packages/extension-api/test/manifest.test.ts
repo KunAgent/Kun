@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { toJSONSchema } from 'zod'
 import {
+  AuthenticationProviderDeclarationSchema,
   ExtensionManifestSchema,
   CURRENT_EXTENSION_API_VERSION,
   ModelUsageSchema,
@@ -295,6 +296,35 @@ describe('ExtensionManifestSchema', () => {
     }).success).toBe(false)
   })
 
+  it('keeps credential hints optional and preserves public text on parsed manifests', () => {
+    const declaration = { id: 'access', type: 'api-key', displayName: 'Acme access' }
+    expect(AuthenticationProviderDeclarationSchema.parse(declaration)).toEqual(declaration)
+    const parsed = parseExtensionManifest({
+      ...manifest,
+      activationEvents: [...manifest.activationEvents, 'onAuthentication:access'],
+      contributes: {
+        ...manifest.contributes,
+        authentication: [{ ...declaration, secretLabel: '  访问令牌  ', helpText: 'Copy from Keys & Tokens.' }]
+      }
+    })
+    expect(parsed.contributes.authentication).toEqual([
+      { ...declaration, secretLabel: '访问令牌', helpText: 'Copy from Keys & Tokens.' }
+    ])
+  })
+
+  it.each([['secretLabel', 128], ['helpText', 1024]] as const)(
+    'bounds %s and rejects non-text, markup, controls and bidi overrides', (field, max) => {
+      const accepts = (value: unknown) => AuthenticationProviderDeclarationSchema.safeParse({
+        id: 'access', type: 'api-key', displayName: 'Acme access', [field]: value
+      }).success
+      expect(accepts('x'.repeat(max))).toBe(true)
+      for (const invalid of [null, 5, {}, '', '   ', 'x'.repeat(max + 1), '<b>Key</b>',
+        'a\nb', 'key\u0000', '\u202eKey', 'key\u2028', '\ud800']) {
+        expect(accepts(invalid)).toBe(false)
+      }
+    }
+  )
+
   it('requires model Provider authentication references to resolve inside the Manifest', () => {
     expect(ExtensionManifestSchema.safeParse({
       ...manifest,
@@ -327,6 +357,7 @@ describe('ExtensionManifestSchema', () => {
       reused: 'ref'
     })
     expect(checkedIn.anyOf ?? checkedIn.oneOf).toEqual(generated.anyOf ?? generated.oneOf)
+    expect(checkedIn.$defs).toEqual(generated.$defs)
 
     const viewSchema = Object.values(checkedIn.$defs as Record<string, {
       properties?: Record<string, unknown>

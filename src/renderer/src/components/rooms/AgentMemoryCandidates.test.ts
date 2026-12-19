@@ -28,6 +28,30 @@ async function mount(value = candidate, target?: { content: string; fingerprint:
   api.resource.mockReturnValue({ data: { candidates: [{ candidate: value, revision: 0, target }], jobs: [] }, refresh: api.refresh })
   await act(async () => { renderer = create(createElement(AgentMemoryCandidates, { agentId: 'agent-a', active: true, onUpdated: updated })) })
 }
+it('redacts old errors and sends only blocked job revisions after saving a model change', async () => {
+  const jobs = [
+    { id: 'quota', revision: 7, status: 'deferred', error: 'memory_quota_exhausted' },
+    { id: 'legacy', revision: 5, status: 'failed', error: 'DO_NOT_DISPLAY' },
+    { id: 'streaming', revision: 3, status: 'running' },
+    { id: 'waiting', revision: 8, status: 'pending' }
+  ]
+  api.resource.mockReturnValue({ data: { candidates: [], jobs }, refresh: api.refresh })
+  const props = { agentId: 'agent-a', active: true, changeModel: vi.fn(), onUpdated: updated }
+  const view = (editingExtraction: boolean) => createElement(AgentMemoryCandidates, { ...props, editingExtraction })
+  await act(async () => { renderer = create(view(true)) })
+  const retry = () => renderer.root.findAllByType('button').find(node => node.children.includes('Retry now (2 batches)'))!
+  expect(JSON.stringify(renderer.toJSON())).not.toContain('DO_NOT_DISPLAY')
+  expect(JSON.stringify(renderer.toJSON())).toContain(i18n.t('memoryExtractionQuota'))
+  expect(retry().props.disabled).toBe(true)
+  await act(async () => renderer.update(view(false)))
+  const submit = retry().props.onClick
+  await act(async () => { submit(); submit() })
+  expect(api.request).toHaveBeenCalledOnce()
+  expect(api.request).toHaveBeenCalledWith('/v1/agents/agent-a/memory-work/retry', 'POST', {
+    clientRequestId: 'request-one', jobs: [{ id: 'quota', revision: 7 }, { id: 'legacy', revision: 5 }]
+  })
+  expect(updated).toHaveBeenCalledOnce()
+})
 it('offers scoped targetless acceptance, displays review reason and deduplicates repeated clicks', async () => {
   await mount()
   expect(accept().props.disabled).toBe(false)

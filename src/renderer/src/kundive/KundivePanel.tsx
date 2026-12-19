@@ -1,0 +1,309 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { DraftHud, ProgressHud, ResultHud } from './TaskHud'
+import { DiveFloat } from './DiveFloat'
+import { DriveHud } from './DriveHud'
+import { KundiveIcon } from './KundiveIcon'
+import { ArrowUp, AudioLines, ChevronUp, CircleStop, Compass, Hand, Radio, Route, X } from 'lucide-react'
+import { isAppLocale } from '@shared/app-locales'
+import type {
+  KundiveConfig, KundiveMode, KundivePanelApi, KundivePermissions, KundiveSelection,
+  KundiveState, KundiveTask, KundiveWindow
+} from '@shared/kundive'
+import { panelCopy } from './panel-copy'
+import { emptyScope, ModelPicker, Permissions, permitted, WindowPicker } from './PanelSetup'
+import { PanelStep, Sharing } from './PanelStep'
+import { PanelVoice } from './PanelVoice'
+import { usePanelVoice } from './use-panel-voice'
+
+const modes = { guide: Compass, rehearse: Route, operate: Hand }
+const active = (state: KundiveState) => !['idle', 'done', 'error', 'stopped'].includes(state.phase)
+
+export function KundivePanel({ api }: { api: KundivePanelApi }) {
+  const [config, setConfig] = useState<KundiveConfig>()
+  const [state, setState] = useState<KundiveState>({ phase: 'idle', step: 0 })
+  const [mode, setMode] = useState<KundiveMode>('guide')
+  const [target, setTarget] = useState<KundiveWindow>()
+  const [permissions, setPermissions] = useState<KundivePermissions>()
+  const [scope, setScope] = useState(emptyScope)
+  const [includePrevious, setIncludePrevious] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [useProvider, setUseProvider] = useState(false)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const [task, setTask] = useState<KundiveTask>()
+  const [failed, setFailed] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [stopping, setStopping] = useState(false)
+  const configVersion = useRef(0)
+  const eventVersion = useRef(0)
+  const command = useRef(0)
+  const consumed = useRef(new Set<string>())
+  const driveInstruction = useRef<string | undefined>(undefined)
+  const windows = config?.platform === 'win32'
+  const { lang, t } = panelCopy(config?.language || navigator.language, config?.platform)
+  const model = config?.models.find(item => item.providerId === config.selection.providerId &&
+    item.accountId === config.selection.accountId && item.model === config.selection.model)
+  const running = active(state) || pending || stopping
+  const canFollowUp = !!model && state.phase === 'done' && !!state.message && mode !== 'operate'
+  const handoff = canFollowUp && target && includePrevious ? { includePrevious: true as const } : {}
+  const provider = config?.speech.ready ? config.speech.recipient.trim() : ''
+  // Even if Windows has no installed recognizer, switching the audio recipient
+  // to a configured provider must be an explicit choice in this panel.
+  const hasSystemOption = windows || !!config?.speech.system
+  const system = hasSystemOption && !useProvider
+  const recipient = system ? t.system : provider
+  const available = !loading && (system ? !!config?.speech.system : !!model && !!provider)
+  const destination = !running && !loading && config && target && model &&
+    (mode !== 'operate' || config.canOperate) && permitted(scope, mode, model, permissions)
+    ? { mode, windowId: target.id, ...scope, ...handoff, selection: config.selection, revision: config.revision }
+    : undefined
+  // A one-shot voice command may only go to the destination displayed when armed.
+  const sendFor = destination && !draft.trim() ? JSON.stringify(destination) : undefined
+  const [view, setView] = useState<'compact' | 'draft' | 'expanded' | 'result'>('compact')
+  const expand = () => setView('expanded')
+  const collapse = () => setView('compact')
+  const edit = () => setView('draft')
+  const retaking = useRef(false)
+  const voice = usePanelVoice(api, t, lang, state, available, running, system, config?.speech.languages, (text, key) => {
+    if (key && key === sendFor) return startTask(text)
+    const replace = retaking.current
+    setDraft(old => !replace && old ? `${old} ${text}` : text)
+    if (view !== 'expanded') edit()
+  })
+  const preview = voice.partial ? [draft, voice.partial].filter(Boolean).join(' ') : draft
+  useEffect(() => {
+    if (voice.partial && editor.current) editor.current.scrollTop = editor.current.scrollHeight
+  }, [voice.partial])
+  useEffect(() => { if (!voice.busy) retaking.current = false }, [voice.busy])
+  useEffect(() => { if (voice.error) setView('expanded') }, [voice.error])
+  const { phase } = state
+  const progressing = phase === 'observing' || phase === 'planning' || phase === 'executing'
+  const layout = state.drive ? 'drive' : failed || voice.error ? 'expanded' : progressing ? 'progress'
+    : active(state) ? 'review' : running || voice.live ? 'expanded'
+    : voice.busy && view !== 'expanded' ? 'voice' : view
+  useEffect(() => {
+    void api.setLayout?.(layout).catch(() => setFailed(true))
+  }, [api, layout])
+  const cancelVoice = voice.cancel
+  const canSubmit = !!destination && !!draft.trim() && draft.trim().length <= 4000 &&
+    (!voice.busy || (!system && voice.live && (voice.status === 'idle' || voice.status === 'recording')))
+
+  const reload = useCallback(async (selection?: KundiveSelection) => {
+    const version = ++configVersion.current
+    const event = eventVersion.current
+    cancelVoice()
+    setUseProvider(false)
+    setLoading(true)
+    setFailed(false)
+    setIncludePrevious(false)
+    setScope(emptyScope)
+    setMode('guide')
+    setTask(undefined)
+    setTarget(undefined)
+    try {
+      const next = await (selection ? api.select(selection) : api.config())
+      if (version !== configVersion.current) return
+      setConfig(next)
+      if (event === eventVersion.current) setState(next.state)
+    } catch {
+      if (version === configVersion.current) { setConfig(undefined); setFailed(true) }
+    } finally {
+      if (version === configVersion.current) setLoading(false)
+    }
+  }, [api, cancelVoice])
+
+  useEffect(() => {
+    const offState = api.onState(next => {
+      eventVersion.current++
+      setState(next)
+      if (next.drive) {
+        // A partial hypothesis is a preview. Only restore the command Main accepted.
+        driveInstruction.current ??= ''
+        if (next.drive.instruction && !next.drive.tentative) driveInstruction.current = next.drive.instruction
+        return
+      }
+      if (!active(next)) {
+        if (driveInstruction.current !== undefined) {
+          command.current++
+          setPending(false)
+          setDraft(driveInstruction.current)
+          driveInstruction.current = undefined
+          setView('expanded')
+        } else if (next.phase === 'done') { setDraft(''); setView('result') }
+        else if (next.phase === 'error' || next.phase === 'stopped') setView('expanded')
+        setIncludePrevious(false)
+        setScope(emptyScope)
+        setMode('guide')
+        // Main retires every listed handle after a task, even on success.
+        setTarget(undefined)
+        setTask(undefined)
+        if (next.code === 'permissions') setPermissions(undefined)
+        if (next.phase !== 'done') cancelVoice()
+      }
+    })
+    const offConfig = api.onConfigChange(() => { void reload() })
+    void reload()
+    return () => { offState(); offConfig() }
+  }, [api, reload, cancelVoice])
+  useEffect(() => { document.documentElement.lang = lang }, [lang])
+
+  async function run(intent: () => Promise<void>) {
+    const token = ++command.current
+    setPending(true)
+    setFailed(false)
+    try { await intent() } catch {
+      if (token === command.current) {
+        if (!active(state)) setTask(undefined)
+        setFailed(true)
+        cancelVoice()
+      }
+    } finally {
+      if (token === command.current) setPending(false)
+    }
+  }
+  function startTask(instruction: string): void {
+    if (!destination || !instruction || instruction.length > 4000) return
+    const next: KundiveTask = { ...destination, instruction }
+    voice.resetCapture()
+    voice.replies.cancel()
+    voice.clearError()
+    consumed.current.clear()
+    setTask(next)
+    // Main can report a failed observation by state even when start resolves.
+    // Keep the instruction locally until a successful terminal state.
+    setDraft(instruction)
+    void run(() => api.start(next))
+  }
+  function startDrive() {
+    if (!system || !voice.ready || !destination || !sendFor || includePrevious || voice.busy || !isAppLocale(voice.language)) return
+    const { language } = voice
+    cancelVoice()
+    voice.clearError()
+    consumed.current.clear()
+    setTask({ ...destination, instruction: '' })
+    void run(() => api.startDrive({ ...destination, language }))
+  }
+  function approve(id: string) {
+    if (!config?.canOperate || consumed.current.has(id)) return
+    consumed.current.add(id)
+    void run(() => api.approve(id))
+  }
+  const resume = () => { void run(() => api.resume()) }
+  const stop = useCallback(async () => {
+    cancelVoice()
+    command.current++
+    setPending(false)
+    setStopping(true)
+    setTask(undefined)
+    setTarget(undefined)
+    setScope(emptyScope)
+    setMode('guide')
+    setFailed(false)
+    try { await api.stop(); return true } catch { setFailed(true); return false } finally { setStopping(false) }
+  }, [api, cancelVoice])
+  function close() {
+    cancelVoice()
+    void api.close().catch(() => setFailed(true))
+  }
+  function settings(section: 'providers' | 'speechToText') {
+    cancelVoice()
+    void api.openSettings(section).catch(() => setFailed(true))
+  }
+  useEffect(() => {
+    let last = 0
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.repeat || !running || stopping) return
+      const now = Date.now()
+      if (now - last <= 1000) void stop()
+      last = now
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [running, stopping, stop])
+
+  const record = () => {
+    if (!voice.ready) return expand()
+    retaking.current = view === 'draft'
+    voice.press('capsule')
+  }
+  if (layout === 'compact' || layout === 'voice') return <DiveFloat voice={voice} t={t} recipient={recipient} draft={draft}
+    change={setDraft} edit={edit} expand={expand} close={close} record={record} />
+  if (layout === 'draft') return <DraftHud t={t} target={target} draft={draft} change={setDraft} collapse={collapse}
+    recipient={recipient} record={record} preview={() => { if (mode !== 'operate') setMode('rehearse'); expand() }} />
+  if (layout === 'progress') return <ProgressHud t={t} state={state} stop={stop} stopping={stopping} />
+  if (layout === 'result') return <ResultHud t={t} state={state} expand={expand} collapse={collapse} />
+  if (state.drive) return <DriveHud t={t} words={voice.language === lang ? t.driveWords : panelCopy(voice.language).t.driveWords}
+    state={state} task={task} target={target} failed={failed} stopping={stopping}
+    pending={pending || stopping || loading} pause={() => void run(() => api.pauseDrive())}
+    stop={stop} approve={approve} resume={resume} />
+  const reviewing = layout === 'review'
+  return <div className={reviewing ? 'panel hud-review' : 'panel'}>
+    {!reviewing && <header className="line">
+      <div className="brand"><span><KundiveIcon /></span>KunDive <small>{t.title}</small></div>
+      {!running && !voice.busy && !failed && <button className="close dive-collapse" aria-label={t.collapse} onClick={() => { cancelVoice(); voice.clearError(); collapse() }}><ChevronUp /></button>}
+      {voice.busy && <button className="danger" aria-label={`${t.cancel} · ${voice.label}`} onClick={cancelVoice}><AudioLines />{t.cancel}</button>}
+      {running && <button className="danger" disabled={stopping} onClick={stop}><CircleStop />{t.stop}</button>}
+      <button className="close" aria-label={t.close} onClick={close}><X /></button>
+    </header>}
+    <main className="stack">
+      {(failed || config?.catalogUnavailable) && <div className="line" role="alert">{t.failed}
+        {!running && <button disabled={loading || voice.busy} onClick={() => reload()}>{t.retry}</button>}</div>}
+      {loading && <progress aria-label="kundive" />}
+      {state.phase !== 'idle' && <PanelStep state={state} t={t} task={task} target={target} pending={pending || stopping || loading}
+        stop={reviewing ? stop : undefined} edit={reviewing && task ? async () => {
+          const instruction = task.instruction
+          if (await stop()) { setDraft(instruction); edit() }
+        } : undefined}
+        approve={approve} resume={resume} />}
+      {!running && config && <>
+        {canFollowUp && !loading && (target
+          ? <label><input type="checkbox" disabled={voice.busy} checked={includePrevious} onChange={e => setIncludePrevious(e.target.checked)} />{t.followUp}</label>
+          : <small>{t.newWindow}</small>)}
+        <fieldset className="card" disabled={loading || (voice.busy && (system || !voice.live))}>
+          <ModelPicker config={config} model={model} t={t} select={reload} setup={() => settings('providers')} />
+          <WindowPicker key={JSON.stringify(config.selection)} api={api} t={t} disabled={!model || voice.status === 'transcribing'}
+            target={target} choose={item => { setTarget(item); setScope(emptyScope); setIncludePrevious(false) }} />
+        </fieldset>
+        <fieldset className="stack" disabled={loading || (system && voice.busy)}>
+          <div className="segments">
+            {(Object.keys(modes) as KundiveMode[]).map(key => {
+              const Icon = modes[key]
+              return <button key={key} aria-pressed={mode === key} disabled={key === 'operate' && !config.canOperate}
+                onClick={() => { setMode(key); if (key === 'operate') setIncludePrevious(false) }}><Icon />{t[key]}</button>
+            })}
+          </div>
+          <small>{!config.canOperate ? t.readonly : mode === 'operate' ? t.confirm : t.preview}</small>
+          <div className="card"><Permissions api={api} permissions={permissions} mode={mode} scope={scope} model={model} windows={windows}
+            change={setScope} t={t} update={p => { setPermissions(p); setScope(emptyScope) }} /></div>
+        </fieldset>
+        <section className="card composer stack">
+          <textarea autoFocus ref={editor} aria-label={t.prompt} value={preview} readOnly={system && voice.busy}
+            onChange={e => setDraft(e.target.value)}
+            placeholder={`${t.prompt}\n${t.example}`} spellCheck={false} />
+          {draft.trim().length > 4000 && <small role="alert">{draft.trim().length} / 4000</small>}
+          <PanelVoice voice={voice} t={t} windows={windows} recipient={recipient} setup={() => settings('speechToText')}
+            provider={provider} changeSource={hasSystemOption ? () => {
+              voice.clearError()
+              setUseProvider(system)
+            } : undefined} />
+          {model && <Sharing t={t} task={{ selection: config.selection, mode, ...scope, ...handoff }} />}
+          {voice.sending && <small role="status">{t.sendHint}</small>}
+          {system && voice.ready && !draft.trim() && !voice.busy
+            ? <>
+              <div className="drive-choices">
+                <button title={t.sendHint} disabled={!sendFor} onClick={() => sendFor && voice.beginCommand(sendFor)}>
+                  <AudioLines />{t.speakSend}
+                </button>
+                <button className="primary" aria-describedby="drive-hint" disabled={!sendFor || includePrevious} onClick={startDrive}>
+                  <Radio />{t.drive}
+                </button>
+              </div>
+              <small id="drive-hint">{includePrevious ? t.driveNoHistory : sendFor ? t.driveHint : t.driveSetup}</small>
+            </>
+            : !voice.sending && <button className="primary" disabled={!canSubmit}
+              onClick={() => canSubmit && startTask(draft.trim())}>{t.submit}<ArrowUp /></button>}
+        </section>
+      </>}
+    </main>
+  </div>
+}

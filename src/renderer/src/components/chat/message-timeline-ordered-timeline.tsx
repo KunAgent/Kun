@@ -1,5 +1,5 @@
 import { GitHubRequestedCards } from './github-tool-card'
-import type { ReactElement, RefObject } from 'react'
+import type { ComponentProps, ReactElement, RefObject } from 'react'
 import type { ToolBlock } from '../../agent/types'
 import type {
   TurnProcessTimelineEntry,
@@ -23,6 +23,8 @@ export type OrderedTurnTimelineProps = {
   workspaceRoot: string
   viewportRef: RefObject<HTMLDivElement | null>
   allowThreadActions: boolean
+  turnUsage?: ComponentProps<typeof MessageBubble>['turnUsage']
+  turnUsageStale?: boolean
   allowRecoveryContinue: boolean
   onContinueInterrupted: (code?: string) => void
   onOpenChildThread?: OpenChildThreadHandler
@@ -37,16 +39,8 @@ function isProcessEntry(
   return entry.kind === 'process'
 }
 
-function isRuntimeErrorEntry(
-  entry: TurnProcessTimelineEntry
-): entry is Extract<TurnProcessTimelineEntry, { kind: 'runtime_error' }> {
-  return entry.kind === 'runtime_error'
-}
-
 /**
- * Renders a turn that contains guided user inputs. User bubbles keep their
- * chronological position and every process run between two user messages folds
- * independently, so collapsing work never hides or reorders an input bubble.
+ * Only process segments fold. Errors, user inputs and answers remain visible.
  */
 export function OrderedTurnTimeline({
   entries,
@@ -59,6 +53,8 @@ export function OrderedTurnTimeline({
   viewportRef,
   allowThreadActions,
   allowRecoveryContinue,
+  turnUsage,
+  turnUsageStale,
   onContinueInterrupted,
   onOpenChildThread,
   onCancelToolCall,
@@ -71,12 +67,7 @@ export function OrderedTurnTimeline({
       : []
   )
   const lastFoldableSegmentId = foldableSegmentIds[foldableSegmentIds.length - 1]
-  const runtimeErrorIds = entries.flatMap((entry) =>
-    entry.kind === 'process'
-      ? entry.segment.entries.filter(isRuntimeErrorEntry).map((item) => item.block.id)
-      : []
-  )
-  const lastRuntimeErrorId = runtimeErrorIds[runtimeErrorIds.length - 1]
+  const lastResult = [...entries].reverse().find((entry) => entry.kind === 'runtime_error' || entry.kind === 'answer')
   const reasoningSectionCount = entries.reduce(
     (count, entry) =>
       entry.kind === 'process'
@@ -89,7 +80,24 @@ export function OrderedTurnTimeline({
 
   return (
     <>
+      {!isProcessing && !lastFoldableSegmentId && typeof durationMs === 'number' && entries.some((entry) => entry.kind === 'runtime_error') ? (
+        <WorkMetaRow processing={false} durationMs={durationMs} expanded={false} collapsible={false} onToggle={onToggle} />
+      ) : null}
       {entries.map((entry) => {
+        if (entry.kind === 'runtime_error') {
+          return (
+            <TimelineRuntimeError
+              key={`error-${entry.block.id}`}
+              block={entry.block}
+              repeats={entry.repeats}
+              onContinue={
+                !isProcessing && allowThreadActions && allowRecoveryContinue && entry === lastResult
+                  ? () => onContinueInterrupted(entry.block.code)
+                  : undefined
+              }
+            />
+          )
+        }
         if (entry.kind === 'user') {
           return (
             <MessageBubble
@@ -106,6 +114,8 @@ export function OrderedTurnTimeline({
           return (
             <MessageBubble
               key={`answer-${entry.block.id}`}
+              turnUsage={turnUsage}
+              turnUsageStale={turnUsageStale}
               block={entry.block}
               allowThreadActions={allowThreadActions}
               forkAction={fork ? { busy: fork.busy, onFork: fork.onFork } : undefined}
@@ -120,7 +130,6 @@ export function OrderedTurnTimeline({
 
         const { segment } = entry
         const sections = segment.entries.filter(isProcessEntry)
-        const runtimeErrors = segment.entries.filter(isRuntimeErrorEntry)
         const showFold = !isProcessing && sections.length > 0
         const showSections = sections.length > 0 && (isProcessing || expanded)
 
@@ -151,20 +160,6 @@ export function OrderedTurnTimeline({
             {!isProcessing && !expanded ? <><GmailRequestedCards blocks={segment.blocks} /><GitHubRequestedCards blocks={segment.blocks} /></> : null}
             {!isProcessing && !expanded
               ? <AgentDispatchGroup blocks={segment.blocks} readOnly={!allowThreadActions} /> : null}
-            {runtimeErrors.map((item) => (
-              <TimelineRuntimeError
-                key={item.block.id}
-                block={item.block}
-                onContinue={
-                  !isProcessing &&
-                  allowThreadActions &&
-                  allowRecoveryContinue &&
-                  item.block.id === lastRuntimeErrorId
-                    ? () => onContinueInterrupted(item.block.code)
-                    : undefined
-                }
-              />
-            ))}
           </div>
         )
       })}

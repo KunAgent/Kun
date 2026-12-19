@@ -357,6 +357,9 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   captureDevPreviewRegion: (
     request: DevPreviewCaptureRequest
   ) => Promise<DevPreviewCaptureResult>
+  openDevPreviewCookieMenu: (
+    request: import('./dev-preview-cookies').DevPreviewCookieMenuRequest
+  ) => Promise<import('./dev-preview-cookies').DevPreviewCookieResult>
   readLocalOfficeDocument: (
     options: LocalOfficeDocumentTarget
   ) => Promise<LocalOfficeDocumentReadResult>
@@ -449,6 +452,7 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
     content: string,
     manifestContent?: string
   ) => Promise<SkillSaveResult>
+  installCuratedSkill: (rootPath: string, skillId: string) => Promise<SkillSaveResult>
   importSkillsFromGitHub: (rootPath: string, url: string) => Promise<SkillGithubImportResult>
   openSkillRoot: (rootPath: string) => Promise<PathOpenResult>
   listUiPlugins: () => Promise<UiPluginListIpcResult>

@@ -34,6 +34,7 @@ import {
   GraphPlanningLifecycleEventV1Schema
 } from './graph.js'
 import {
+  ScheduleMissedPolicySchema,
   SteeringEntrySchema,
   TurnClientSurfaceSchema,
   TurnReasoningEffortSchema,
@@ -66,6 +67,8 @@ export const RuntimeEventKind = z.enum([
   'thread_restored',
   'turn_started',
   'turn_queued',
+  'turn_schedule_updated',
+  'turn_schedule_missed',
   'turn_completed',
   'turn_failed',
   'turn_aborted',
@@ -192,12 +195,18 @@ export const TurnLifecycleEvent = RuntimeEventBase.extend({
   kind: z.enum([
     'turn_started',
     'turn_queued',
+    'turn_schedule_updated',
+    'turn_schedule_missed',
     'turn_completed',
     'turn_failed',
     'turn_aborted',
     'turn_steered'
   ]),
   status: z.string().optional(),
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  scheduleTimeZone: z.string().optional(),
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional(),
+  scheduleMissedAt: z.string().datetime({ offset: true }).optional(),
   text: z.string().optional(),
   displayText: z.string().optional(),
   messageSource: UserMessageSource.optional(),

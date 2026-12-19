@@ -216,6 +216,26 @@ describe('taskWorkspaceIntegratePreview', () => {
       .rejects.toThrow(/preview expired/)
   })
 
+  it('requires a current review of the selected parallel workspace before either integration mode', async () => {
+    const { service, store } = await makeHarness()()
+    const repo = await makeRepo()
+    const { workspaceId: id, path } = await makeWorkspace(service, repo)
+    // Keep the fixture marker out of writes through the pre-batch strict schema.
+    Object.defineProperty(store.get(id)!, 'parallelGroupId', { value: 'batch-1' })
+    await writeFile(join(path, 'a.txt'), 'first alternative\n')
+    const preview = await service.integratePreview(id)
+    expect(preview.previewToken).toBeTruthy()
+    await writeFile(join(path, 'a.txt'), 'revised alternative\n')
+    for (const mode of ['apply-patch', 'merge-branch'] as const) {
+      await expect(service.integrate(id, mode)).rejects.toThrow(/requires a reviewed preview token/)
+      await expect(service.integrate(id, mode, preview.previewToken)).rejects.toThrow(/preview expired/)
+    }
+    expect((await workspaceGit(repo, ['status', '--porcelain'])).trim()).toBe('')
+    const fresh = await service.integratePreview(id)
+    await expect(service.integrate(id, 'apply-patch', fresh.previewToken))
+      .resolves.toMatchObject({ outcome: 'applied', previewTokenValidated: true })
+  })
+
   it('accepts a current preview token for apply-patch', async () => {
     const { service } = await makeHarness()()
     const repo = await makeRepo()

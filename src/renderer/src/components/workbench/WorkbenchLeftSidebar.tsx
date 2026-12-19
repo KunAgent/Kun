@@ -67,6 +67,8 @@ export type WorkbenchLeftSidebarProps = {
   onBeginResize: PointerEventHandler<HTMLDivElement>
   /** Remote-mobile drawer: backdrop tap or navigation action closes the drawer. */
   onBackdropClose?: () => void
+  /** Windows fused 52px topbar renders the top bar and mode tabs above the sidebar. */
+  windowsFusedTopBar?: boolean
 }
 
 function SidebarFallback(): ReactElement {
@@ -112,7 +114,8 @@ export function WorkbenchLeftSidebar({
   onWorkflowOpen,
   onNewConversation,
   onBeginResize,
-  onBackdropClose
+  onBackdropClose,
+  windowsFusedTopBar = false
 }: WorkbenchLeftSidebarProps): ReactElement | null {
   const { t } = useTranslation('common')
   const remoteMobile = useRemoteMobileLayout()
@@ -157,6 +160,7 @@ export function WorkbenchLeftSidebar({
             onOpenSettings={wrapClose(onOpenSettings)}
             onToggleConnectPhone={onToggleConnectPhone}
             onToggleTheme={onToggleTheme}
+            windowsFusedTopBar={windowsFusedTopBar && !remoteMobile}
           />
         </Suspense>
       ) : (
@@ -193,6 +197,7 @@ export function WorkbenchLeftSidebar({
           onBoardOpen={wrapCloseOpt(onBoardOpen)}
           onWorkflowOpen={wrapClose(onWorkflowOpen)}
           onNewConversation={wrapClose(onNewConversation)}
+          windowsFusedTopBar={windowsFusedTopBar && !remoteMobile}
         />
       )}
     </div>

@@ -10,7 +10,7 @@ import type { DesignArtifact } from './design-types'
 
 export type DesignComposerContext = {
   id: string
-  kind: 'design-target' | 'html-artifact' | 'html-screen-frame' | 'html-element' | 'svg-artifact' | 'svg-artifact-frame' | 'canvas-selection' | 'extension-context' | 'dev-preview-element' | 'dev-preview-issue' | 'document-quote' | 'message-quote' | 'terminal-output' | 'tray-reference'
+  kind: 'design-target' | 'html-artifact' | 'html-screen-frame' | 'html-element' | 'svg-artifact' | 'svg-artifact-frame' | 'canvas-selection' | 'extension-context' | 'dev-preview-element' | 'dev-preview-issue' | 'document-quote' | 'message-quote' | 'terminal-output' | 'tray-reference' | 'prompt-tag'
   label: string
   detail?: string
   removable?: boolean
@@ -30,6 +30,8 @@ export type DesignComposerContext = {
   terminalOutput?: import('../lib/terminal-output-attachment').TerminalOutputDisplay
   /** Collaborator or checklist item referenced from the composer tray. */
   trayReference?: import('../lib/tray-reference-attachment').TrayReferenceDisplay
+  /** Guided skill/prompt tag injected into the composer (e.g. local model provider creator). */
+  promptTag?: import('../lib/prompt-tag-attachment').PromptTagDisplay
 }
 
 export type DesignHtmlElementContext = {

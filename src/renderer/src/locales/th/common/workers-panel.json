@@ -2,6 +2,15 @@
   "workersEmptyTitle": "ยังไม่มีสมาชิก",
   "workersUnavailableTitle": "ยังอ่านข้อมูลทีมไม่ได้",
   "workersRetry": "ลองอีกครั้ง",
+  "parallelResults": {
+    "title": "ผลลัพธ์งานแบบขนาน",
+    "review": "ดูตัวอย่างและตรวจสอบ",
+    "base": "เวอร์ชันฐาน",
+    "unknown": "ไม่ทราบ",
+    "skipped": "ข้ามแล้ว",
+    "partial": "เสร็จบางส่วน",
+    "changed": "ผลลัพธ์เปลี่ยนไปหรือตรวจสอบไม่ได้ โปรดรีเฟรชแล้วเลือกอีกครั้ง"
+  },
   "workersHeader": {
     "members": "สมาชิก {{n}} คน",
     "usageTitle": "โทเค็นที่ทั้งทีมใช้",

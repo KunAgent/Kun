@@ -1,3 +1,4 @@
+import { kunFetch } from '../kun-client-http'
 import {allowTodoLogout} from '../daily-notes/account-sync'
 import { EngagementSync } from '../engagement/service'
 import { guestStorage } from '../engagement/guest-storage'
@@ -5,7 +6,7 @@ import type { AccountSessionEnding, ArtAccountAccess } from '../art-assets/accou
 import type { KunAccountState } from '../../shared/kun-account'
 import { writeFile } from 'node:fs/promises'
 import { validateSharePosterSave } from '../kun-account/share-poster-save'
-import { app, dialog, ipcMain, net, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, dialog, ipcMain, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { KUN_ACCOUNT_CHANNELS as channels } from '../../shared/kun-account'
 import { KUN_ACCOUNT_WARDROBE_CHANNELS as wardrobeChannels, type KunInviteSummary } from '../../shared/kun-account-economy'
@@ -46,7 +47,7 @@ export function registerKunAccountIpc(getMainWindow: () => BrowserWindow | null,
     if (service) return service
     wardrobe = new AccountWardrobeSync({
       economy: createEconomyClient({
-        fetch: (url, options) => net.fetch(url instanceof URL ? url.href : String(url), options),
+        fetch: kunFetch,
         token: (force) => account().accessToken(force),
         expire: () => account().expire()
       }),
@@ -55,7 +56,7 @@ export function registerKunAccountIpc(getMainWindow: () => BrowserWindow | null,
     })
     service = new KunAccountService({
       clientId: KUN_ACCOUNT_CLIENT_ID,
-      transport: createAccountTransport((url, options) => net.fetch(url instanceof URL ? url.href : url, options), KUN_ACCOUNT_CLIENT_ID),
+      transport: createAccountTransport(kunFetch, KUN_ACCOUNT_CLIENT_ID),
       storage: createAccountStorage(join(app.getPath('userData'), 'kun-account', KUN_ACCOUNT_CLIENT_ID, 'session.v1.json'), safeStorage),
       listen: listenForAccountCode,
       openBrowser: (url) => shell.openExternal(url),
@@ -72,7 +73,7 @@ export function registerKunAccountIpc(getMainWindow: () => BrowserWindow | null,
     engagement = new EngagementSync({ account: {
       getState: () => account().getState(), accessToken: force => account().accessToken(force), expire: () => account().expire(),
       onState: listener => { listeners.add(listener); return () => { listeners.delete(listener) } }
-    }, runtime: runtimeRequest, fetch: (url, options) => net.fetch(url instanceof URL ? url.href : String(url), options),
+    }, runtime: runtimeRequest, fetch: kunFetch,
       storage: guestStorage(join(app.getPath('userData'), 'kun-account', 'engagement-guest.v1.json')),
       log: code => console.warn('[kun-engagement]', code) })
     engagement.start()
@@ -96,7 +97,7 @@ export function registerKunAccountIpc(getMainWindow: () => BrowserWindow | null,
   })
 
   // Only the signed-in account's own photo URL is fetched; the renderer never names a URL.
-  const photo = createAccountPhotoReader((url, options) => net.fetch(url, options))
+  const photo = createAccountPhotoReader(kunFetch)
   ipcMain.handle(channels.photo, async (event) => {
     assertTrustedWorkbenchSender(event, getMainWindow)
     return photo((await account().getState()).user?.avatarUrl ?? null)

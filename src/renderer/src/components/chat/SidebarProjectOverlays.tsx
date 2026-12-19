@@ -1,5 +1,14 @@
-import { useEffect, type FormEvent, type ReactElement } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+  type ReactNode
+} from 'react'
 import { createPortal } from 'react-dom'
+import { bodyZoom } from '../../lib/body-zoom'
 import {
   Archive,
   ClipboardCopy,
@@ -89,6 +98,86 @@ export function sidebarOverlayPortalHost(
   currentDocument: Document | undefined = typeof document === 'undefined' ? undefined : document
 ): HTMLElement | null {
   return currentDocument?.body ?? null
+}
+
+const SIDEBAR_CONTEXT_MENU_EDGE = 8
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+function safeBodyZoom(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return 1
+  }
+  return bodyZoom()
+}
+
+export function clampSidebarContextMenuPosition(
+  point: { x: number; y: number },
+  menuSize: { width: number; height: number },
+  viewport: { width: number; height: number },
+  edge = SIDEBAR_CONTEXT_MENU_EDGE
+): { left: number; top: number } {
+  const maxLeft = Math.max(edge, viewport.width - menuSize.width - edge)
+  const maxTop = Math.max(edge, viewport.height - menuSize.height - edge)
+  return {
+    left: Math.max(edge, Math.min(point.x, maxLeft)),
+    top: Math.max(edge, Math.min(point.y, maxTop))
+  }
+}
+
+function SidebarContextMenuSurface({
+  ariaLabel,
+  className,
+  x,
+  y,
+  children
+}: {
+  ariaLabel: string
+  className: string
+  x: number
+  y: number
+  children: ReactNode
+}): ReactElement {
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const [placed, setPlaced] = useState({ left: x, top: y })
+
+  useIsomorphicLayoutEffect(() => {
+    setPlaced({ left: x, top: y })
+    const menu = menuRef.current
+    if (!menu || typeof window === 'undefined') return
+    const place = (): void => {
+      const zoom = safeBodyZoom()
+      const viewport = {
+        width: window.innerWidth / zoom,
+        height: window.innerHeight / zoom
+      }
+      const next = clampSidebarContextMenuPosition(
+        { x, y },
+        { width: menu.offsetWidth, height: menu.offsetHeight },
+        viewport
+      )
+      setPlaced((current) => (current.left === next.left && current.top === next.top ? current : next))
+    }
+    place()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(menu)
+    return () => observer?.disconnect()
+  }, [x, y])
+
+  return (
+    <SidebarOverlayPortal>
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={ariaLabel}
+        className={`${className} ds-no-drag fixed z-[1000] max-h-[min(80vh,560px)] overflow-y-auto rounded-[14px] border border-ds-border bg-[var(--surface-3)] p-1.5 text-[13px] text-ds-ink [box-shadow:var(--kun-shadow-lift,0_16px_40px_rgba(16,24,40,0.16))]`}
+        style={{ left: placed.left, top: placed.top }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {children}
+      </div>
+    </SidebarOverlayPortal>
+  )
 }
 
 function SidebarOverlayPortal({ children }: { children: ReactElement }): ReactElement {
@@ -362,12 +451,11 @@ export function ThreadContextMenu({
     action()
   }
   return (
-    <div
-      role="menu"
-      aria-label={state.thread.title}
-      className="ds-thread-context-menu ds-no-drag fixed z-50 min-w-[210px] rounded-[16px] border border-ds-border bg-ds-card/95 p-1.5 text-[13px] text-ds-ink shadow-[0_18px_52px_rgba(20,47,95,0.18)] backdrop-blur-xl dark:bg-ds-card"
-      style={{ left: state.x, top: state.y }}
-      onPointerDown={(event) => event.stopPropagation()}
+    <SidebarContextMenuSurface
+      ariaLabel={state.thread.title}
+      className="ds-thread-context-menu min-w-[210px]"
+      x={state.x}
+      y={state.y}
     >
       <MenuItem
         icon={pinned ? <PinOff className="h-3.5 w-3.5" strokeWidth={1.9} /> : <Pin className="h-3.5 w-3.5" strokeWidth={1.9} />}
@@ -400,7 +488,7 @@ export function ThreadContextMenu({
       />
       <div className="my-1 h-px bg-ds-border-muted" />
       <MenuItem icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarThreadDelete')} disabled={busy} danger onClick={() => run(onDelete)} />
-    </div>
+    </SidebarContextMenuSurface>
   )
 }
 
@@ -430,12 +518,11 @@ export function WorkspaceContextMenu({
     action()
   }
   return (
-    <div
-      role="menu"
-      aria-label={state.workspacePath}
-      className="ds-workspace-context-menu ds-no-drag fixed z-50 min-w-[230px] rounded-[16px] border border-ds-border bg-ds-card/95 p-1.5 text-[13px] text-ds-ink shadow-[0_18px_52px_rgba(20,47,95,0.18)] backdrop-blur-xl dark:bg-ds-card"
-      style={{ left: state.x, top: state.y }}
-      onPointerDown={(event) => event.stopPropagation()}
+    <SidebarContextMenuSurface
+      ariaLabel={state.workspacePath}
+      className="ds-workspace-context-menu min-w-[230px]"
+      x={state.x}
+      y={state.y}
     >
       <MenuItem icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarWorkspaceNewThread')} disabled={false} onClick={() => run(onNewThread)} />
       <MenuItem icon={<FolderPlus className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarFolderCreate')} disabled={false} onClick={() => run(onNewFolder)} />
@@ -444,7 +531,7 @@ export function WorkspaceContextMenu({
       <MenuItem icon={<Archive className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarWorkspaceArchiveThreads')} disabled={archiveDisabled} onClick={() => run(onArchiveThreads)} />
       <div className="my-1 h-px bg-ds-border-muted" />
       <MenuItem icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarWorkspaceRemove')} disabled={false} danger onClick={() => run(onRemove)} />
-    </div>
+    </SidebarContextMenuSurface>
   )
 }
 
@@ -470,12 +557,11 @@ export function FolderContextMenu({
     action()
   }
   return (
-    <div
-      role="menu"
-      aria-label={state.folder.name}
-      className="ds-folder-context-menu ds-no-drag fixed z-50 min-w-[190px] rounded-[16px] border border-ds-border bg-ds-card/95 p-1.5 text-[13px] text-ds-ink shadow-[0_18px_52px_rgba(20,47,95,0.18)] backdrop-blur-xl dark:bg-ds-card"
-      style={{ left: state.x, top: state.y }}
-      onPointerDown={(event) => event.stopPropagation()}
+    <SidebarContextMenuSurface
+      ariaLabel={state.folder.name}
+      className="ds-folder-context-menu min-w-[190px]"
+      x={state.x}
+      y={state.y}
     >
       <MenuItem
         icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.9} />}
@@ -504,7 +590,7 @@ export function FolderContextMenu({
         danger
         onClick={() => run(onDelete)}
       />
-    </div>
+    </SidebarContextMenuSurface>
   )
 }
 
@@ -615,8 +701,10 @@ function MenuItem({
       disabled={disabled}
       onClick={onClick}
       title={title}
-      className={`flex min-h-[30px] w-full items-center gap-2 rounded-md px-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-        danger ? 'text-red-600 hover:bg-red-500/10 dark:text-red-300' : 'text-ds-ink hover:bg-[var(--ds-sidebar-row-hover)]'
+      className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg px-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        danger
+          ? 'text-red-600 hover:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-400/15'
+          : 'text-ds-ink hover:bg-ds-hover dark:hover:bg-white/[0.08]'
       }`}
     >
       <span className="flex h-4 w-4 shrink-0 items-center justify-center text-current opacity-80">{icon}</span>

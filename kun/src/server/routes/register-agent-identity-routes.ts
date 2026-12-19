@@ -1,3 +1,4 @@
+import { memoryProviderModels, memoryErrorCode } from '../../memory/memory-extraction-model.js'
 import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
 import { agentOnboardingState, updateAgentOnboarding } from '../../agents/agent-onboarding.js'
 import { listAgentMemoryCandidates, decideAgentMemoryCandidate, decideAgentMemoryCandidatesBatch } from '../../agents/agent-memory-candidates.js'
@@ -74,6 +75,7 @@ const PrivateMemoryPatch = z.union([
 export function registerAgentIdentityRoutes(add: AgentRouteAdd): void {
   registerMemoryMaintenanceRoutes(add)
   registerMemoryImpactRoutes(add)
+  add('GET', '/v1/agents/memory-extraction-models', rooms => memoryProviderModels(rooms.deps))
   const imports = '/v1/agents/:agentId/memory-imports'
   add('GET', imports, (rooms, request, { params }) => {
     const query = new URL(request.url).searchParams
@@ -191,8 +193,11 @@ export function registerAgentIdentityRoutes(add: AgentRouteAdd): void {
     const rows = await rooms.deps.store.list<import('../../agents/agent-memory-capture-types.js').AgentMemoryCapture>('agent_memory_job', {
       participantAgentId: id, phase: 'capture', status: ['pending', 'running', 'deferred', 'failed'], limit: 50, summaryOnly: true })
     return { jobs: rows.map((row) => ({ id: row.id, roomId: row.roomId, status: row.value.status,
-      attempts: row.value.attempts, error: row.value.error, runId: row.value.runId })) }
+      revision: row.revision, attempts: row.value.attempts, retryAt: row.value.retryAt,
+      error: row.value.error ? memoryErrorCode(row.value.error) : undefined, runId: row.value.runId })) }
   })
+  add('POST', '/v1/agents/:agentId/memory-work/retry', async (rooms, request, { params }) =>
+    rooms.retryAgentMemory(ParticipantAgentId.parse(params.agentId), await body(request)))
   add('GET', '/v1/agents/:agentId/memories', (rooms, request, { params }) => {
     const query = new URL(request.url).searchParams
     return rooms.agentMemory.list(ParticipantAgentId.parse(params.agentId), AgentMemoryPage.parse({

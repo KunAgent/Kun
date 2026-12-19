@@ -470,6 +470,7 @@ export async function applyRuntimeProjectionAction(
     case 'usage_received': sink.onUsage?.(action.payload); return
     case 'turn_completed': sink.onTurnComplete(action.payload); return
     case 'turn_aborted': sink.onTurnComplete(action.payload); return
+    case 'turn_schedule_changed': sink.onTurnScheduleEvent?.(action.payload); return
     case 'turn_failed': {
       const { error, options, threadId, turnId, seq } = action.payload
       // Keep terminal identity on the error options so the store can reject a
@@ -565,6 +566,7 @@ export async function dispatchKunRuntimeEvent(
     sink.onGraphPlanningEvent?.(event.planning)
   }
   const actions = runtimeProjectionActionsFromEvent(event)
+  if (!event.child) sink.onTurnActivity?.(event)
   for (const action of actions) {
     await applyRuntimeProjectionAction(action, sink, handleApprovalRequest)
   }

@@ -371,6 +371,7 @@ export function publicAccountSession(
     extensionId: _extensionId,
     lastTouchedAt: _lastTouchedAt,
     transactionId: _transactionId,
+    workspaceRoots: _workspaceRoots,
     providerId: _providerId,
     kind: _kind,
     ...value

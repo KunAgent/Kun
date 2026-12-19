@@ -79,11 +79,13 @@ export const DESKTOP_COMMANDS = [
 
 export type DesktopCommand = typeof DESKTOP_COMMANDS[number]
 
-export type SkillSaveResult = { ok: true; path: string } | { ok: false; message: string }
+export type SkillSaveResult =
+  | { ok: true; path: string }
+  | { ok: false; code?: 'permission-denied'; message: string }
 
 export type SkillGithubImportResult =
   | { ok: true; count: number; names: string[]; paths: string[] }
-  | { ok: false; message: string }
+  | { ok: false; code?: 'permission-denied'; message: string }
 
 export type SkillListItem = {
   id: string
@@ -109,6 +111,7 @@ export type SkillRootListItem = {
   labelKey?: string
   exists: boolean
   enabled: boolean
+  writable?: boolean
   skillCount: number
 }
 

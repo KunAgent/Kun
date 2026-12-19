@@ -1,0 +1,9 @@
+canvas:where(.ds-agent-rose) {
+  width: 1.5em;
+  height: 1.5em;
+  flex: none;
+  translate: 0 1px;
+  color: var(--text-primary, currentColor);
+  /* Resolve the surface to a computed color without painting a background. */
+  border-top-color: var(--agent-rose-surface, var(--surface-1, Canvas));
+}

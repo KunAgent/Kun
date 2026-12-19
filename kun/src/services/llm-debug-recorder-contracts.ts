@@ -174,6 +174,7 @@ export type CaptureState = {
   text: StringBlockAccumulator
   reasoning: StringBlockAccumulator
   pendingCaptures: Promise<void>[]
+  stopResponseCaptures?: Set<() => void>
   lastCheckpointAt: number
 }
 

@@ -603,6 +603,7 @@ describe('shared model connection settings projection', () => {
     currentKun.imageGeneration = { ...currentKun.imageGeneration, providerId: deletedProviderId, model: 'removed-image' }
     currentKun.speechToText = { ...currentKun.speechToText, providerId: deletedProviderId, model: 'removed-speech' }
     currentKun.textToSpeech = { ...currentKun.textToSpeech, providerId: deletedProviderId, model: 'removed-tts' }
+    currentKun.lab.kundive = { enabled: false, providerId: deletedProviderId, accountId: 'old', model: 'removed' }
     currentKun.composerPrediction = { enabled: true, providerId: deletedProviderId, model: 'removed-prediction' }
     currentKun.promptOptimization = { ...currentKun.promptOptimization, providerId: deletedProviderId, model: 'removed-prompt' }
     currentKun.musicGeneration = { ...currentKun.musicGeneration, providerId: deletedProviderId, model: 'removed-music' }
@@ -638,6 +639,7 @@ describe('shared model connection settings projection', () => {
       imageGeneration: { providerId: '', model: '' },
       speechToText: { providerId: '', model: '' },
       textToSpeech: { providerId: '', model: '' },
+      lab: { kundive: { providerId: '', accountId: '', model: '' } },
       composerPrediction: { providerId: '', model: '' },
       promptOptimization: { providerId: '', model: '' },
       musicGeneration: { providerId: '', model: '' },
@@ -651,7 +653,9 @@ describe('shared model connection settings projection', () => {
       codeReviewModel: '', codeReviewProviderId: '', codeReviewAccountId: '',
       planModel: '', planProviderId: '', planAccountId: ''
     })
-    expect(patch).not.toHaveProperty('lab')
+    expect(patch.lab).toEqual({ kundive: { providerId: '', accountId: '', model: '' } })
+    expect(modelProviderDeletionKunPatch({ currentKun, deletedProviderIds: new Set(['unrelated']) }))
+      .not.toHaveProperty('lab')
     expect(patch.subagents?.profiles?.[0]).not.toHaveProperty('providerId')
     expect(patch.subagents?.profiles?.[0]).not.toHaveProperty('model')
     expect(modelProviderDeletionWritePatch({

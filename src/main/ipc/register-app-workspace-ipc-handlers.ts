@@ -23,6 +23,7 @@ import {
   defaultPathSchema,
   rootPathSchema,
   skillGithubImportPayloadSchema,
+  skillInstallCuratedPayloadSchema,
   skillListPayloadSchema,
   skillSaveFilePayloadSchema,
   workspaceCreationTimesPayloadSchema,
@@ -41,6 +42,13 @@ import {
 import {
   saveGuiSkillPackage
 } from '../services/skill-save-service'
+import {
+  installCuratedSkillPackage
+} from '../services/curated-skills'
+import {
+  formatSkillRootWriteError,
+  isSkillRootPermissionError
+} from '../services/skill-root-access'
 import {
   listGuiSkillRoots,
   listGuiSkills
@@ -197,14 +205,63 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   )
 
+  const syncRuntimeSkillsAfterInstall = async (rootExistedBefore: boolean): Promise<void> => {
+    try {
+      if (!rootExistedBefore && typeof options.applySettingsPatch === 'function') {
+        await options.applySettingsPatch({})
+        return
+      }
+      if (typeof options.runtimeRequest === 'function') {
+        await options.runtimeRequest('/v1/skills/refresh', 'POST')
+      }
+    } catch {
+      // Runtime may not be running yet; the installed files are already on disk.
+    }
+  }
+
   handleTrusted(
     'skill:save-file',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('skill:save-file', skillSaveFilePayloadSchema, payload)
+      const expandedRoot = expandHomePath(request.rootPath)
       try {
+        const rootExistedBefore = expandedRoot ? await pathExists(expandedRoot) : true
         const result = await saveGuiSkillPackage(request)
+        await syncRuntimeSkillsAfterInstall(rootExistedBefore)
         return { ok: true as const, path: result.path }
       } catch (error) {
+        if (isSkillRootPermissionError(error)) {
+          return {
+            ok: false as const,
+            code: 'permission-denied' as const,
+            message: formatSkillRootWriteError(expandedRoot || request.rootPath, error)
+          }
+        }
+        return {
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error)
+        }
+      }
+    }
+  )
+
+  handleTrusted(
+    'skill:install-curated',
+    async (_, payload: unknown) => {
+      const request = parseIpcPayload('skill:install-curated', skillInstallCuratedPayloadSchema, payload)
+      const expandedRoot = expandHomePath(request.rootPath)
+      try {
+        const result = await installCuratedSkillPackage(request)
+        await syncRuntimeSkillsAfterInstall(result.rootExistedBefore)
+        return { ok: true as const, path: result.path }
+      } catch (error) {
+        if (isSkillRootPermissionError(error)) {
+          return {
+            ok: false as const,
+            code: 'permission-denied' as const,
+            message: formatSkillRootWriteError(expandedRoot || request.rootPath, error)
+          }
+        }
         return {
           ok: false as const,
           message: error instanceof Error ? error.message : String(error)
@@ -215,7 +272,11 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
 
   handleTrusted('skill:import-github', async (_, payload: unknown) => {
     const request = parseIpcPayload('skill:import-github', skillGithubImportPayloadSchema, payload)
-    return importGithubSkillsToRoot(request)
+    const expandedRoot = expandHomePath(request.rootPath)
+    const rootExistedBefore = expandedRoot ? await pathExists(expandedRoot) : true
+    const result = await importGithubSkillsToRoot(request)
+    if (result.ok) await syncRuntimeSkillsAfterInstall(rootExistedBefore)
+    return result
   })
 
   handleTrusted('skill:list', async (_, payload: unknown) => {
@@ -232,17 +293,21 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
 
   handleTrusted('skill:open-root', async (_, rootPath: unknown) => {
     const normalizedRootPath = parseIpcPayload('skill:open-root', rootPathSchema, rootPath)
+    const target = expandHomePath(normalizedRootPath)
     try {
-      const target = expandHomePath(normalizedRootPath)
       if (!target) {
         return { ok: false as const, message: 'Skill directory is required.' }
       }
-      await mkdir(target, { recursive: true })
+      if (!(await pathExists(target))) {
+        await mkdir(target, { recursive: true })
+      }
       return openPathWithShell(target)
     } catch (error) {
       return {
         ok: false as const,
-        message: error instanceof Error ? error.message : String(error)
+        message: isSkillRootPermissionError(error)
+          ? formatSkillRootWriteError(target || normalizedRootPath, error)
+          : error instanceof Error ? error.message : String(error)
       }
     }
   })

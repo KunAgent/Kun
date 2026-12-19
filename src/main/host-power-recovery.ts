@@ -4,6 +4,7 @@ import { requestManagerJson } from '../../kun/src/manager/manager-client.js'
 import { mainState } from './main-app-context'
 import { runtimeSupervisor } from './main-runtime-health'
 import { logWarn } from './logger'
+import { wakeRuntimeScheduledTurns } from './scheduled-send-power-save'
 
 const HOST_RESUME_GRACE_MS = 20_000
 
@@ -54,6 +55,12 @@ export function installHostPowerRecovery(): () => void {
   const onResume = (): void => {
     runtimeSupervisor.noteHostResumed(HOST_RESUME_GRACE_MS)
     report('resume')
+    void (async () => {
+      const settings = mainState.settledRuntimeSettings ?? await mainState.store?.load().catch(() => null)
+      if (!settings || disposed) return
+      await wakeRuntimeScheduledTurns(settings)
+      await mainState.scheduledSendPowerSave?.refresh()
+    })().catch(() => undefined)
   }
   powerMonitor.on('suspend', onSuspend)
   powerMonitor.on('resume', onResume)

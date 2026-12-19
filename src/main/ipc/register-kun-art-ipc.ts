@@ -1,7 +1,8 @@
+import { kunFetch } from '../kun-client-http'
 import { ArtAccountSession } from '../art-assets/account-session'
 import { authenticatedArtFetch, type ArtAccountAccess } from '../art-assets/account-access'
 import { bindArtResourceReader } from '../art-assets/protocol'
-import { app, BrowserWindow, ipcMain, net } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { ART_CHANNELS as channels } from '../../shared/kun-art'
 import type { ArtState } from '../../shared/kun-art'
@@ -28,7 +29,7 @@ export function registerKunArtIpc(getMainWindow: () => BrowserWindow | null, run
     create: (changed, current) => new ArtAssetService({
       storage: new ArtStorage(join(app.getPath('userData'), 'art-assets')),
       failed: code => console.warn(`[kun-art] ${code}`),
-      fetch: authenticatedArtFetch(account, (input, options) => net.fetch(String(input), options), current),
+      fetch: authenticatedArtFetch(account, kunFetch, current),
       appVersion: app.getVersion(), activate, changed
     })
   })

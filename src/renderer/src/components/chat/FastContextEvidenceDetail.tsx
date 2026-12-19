@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next'
 import { FileTypeIcon } from '../FileTypeIcon'
 import type { NormalizedEvidenceItem, ParsedFastContextOutput } from './fast-context-view-model'
 import './fast-context-card.css'
+import './fast-context-evidence.css'
 
 export function FastContextEvidenceDetail({
   parsed,
@@ -83,11 +84,21 @@ function EvidenceDetailsList({
   label?: string
 }): ReactElement {
   const groupId = useId()
+  const directories = new Map<string, Set<string>>()
+  for (const { fileName, parentHint, directory } of items) {
+    if (!directory || !parentHint || !duplicateFileNames.has(fileName)) continue
+    const key = `${parentHint}/${fileName}`
+    const paths = directories.get(key) ?? new Set<string>()
+    paths.add(directory)
+    directories.set(key, paths)
+  }
   return (
     <div className={compact ? 'ds-fc-evidence-list' : 'overflow-hidden rounded-lg border border-ds-border-muted bg-ds-card'}
       role={compact ? 'group' : undefined} aria-label={label} data-testid={compact ? 'fast-context-evidence-detail' : undefined}>
       {items.map((item) => {
         const showParent = Boolean(item.parentHint && duplicateFileNames.has(item.fileName))
+        const ambiguous = (directories.get(`${item.parentHint}/${item.fileName}`)?.size ?? 0) > 1
+        const parent = ambiguous ? item.directory : item.parentHint
         return (
           <details
             key={item.key}
@@ -97,14 +108,16 @@ function EvidenceDetailsList({
           >
             <summary className="ds-fc-evidence-summary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent">
               {compact ? (
-                <FileTypeIcon path={item.path} size={14} />
+                <span className="ds-fc-evidence-icon" aria-hidden="true">
+                  <FileTypeIcon path={item.path} size={14} />
+                </span>
               ) : <FileCode2 size={14} className="shrink-0 text-ds-muted" aria-hidden="true" />}
               {compact ? (
                 <>
-                  <span className="min-w-0 truncate text-[13px] font-medium text-ds-ink" title={item.path}>
-                    {showParent ? <span className="text-ds-muted">{item.parentHint}/</span> : null}{item.fileName}
+                  <span className="ds-fc-path min-w-0 truncate text-[13px] font-medium text-ds-ink" title={item.path}>
+                    {showParent ? <span className="text-ds-muted">{parent}/</span> : null}{item.fileName}
                   </span>
-                  <code className="ds-fc-path min-w-0 shrink-0 max-w-[40%] truncate font-mono text-[11.5px] tabular-nums text-ds-muted"
+                  <code className="ds-fc-path min-w-0 truncate font-mono text-[11.5px] tabular-nums text-ds-muted"
                     title={`${item.path}:${item.rangesLabel}`}>
                     {item.ranges.map(([start, end]) => start === end ? `L${start}` : `L${start}–${end}`).join(', ')}
                   </code>
@@ -113,7 +126,7 @@ function EvidenceDetailsList({
                 className="ds-fc-path min-w-0 truncate font-mono text-[12px] text-ds-ink"
                 title={`${item.path}:${item.rangesLabel}`}
               >
-                {showParent ? <span className="text-ds-faint">{item.parentHint}/</span> : null}
+                {showParent ? <span className="text-ds-faint">{parent}/</span> : null}
                 <span className="font-medium">{item.fileName}</span>
                 <span className="text-ds-muted">:{item.rangesLabel}</span>
               </code>}
@@ -122,7 +135,7 @@ function EvidenceDetailsList({
                   {item.id}
                 </span>
               ) : null}
-              <ChevronRight size={14} className="ds-fc-chevron ml-auto text-ds-faint" aria-hidden="true" />
+              <ChevronRight size={14} className="ds-fc-chevron ms-auto text-ds-faint" aria-hidden="true" />
             </summary>
             <div className={`space-y-1.5 bg-ds-subtle px-3 py-2 text-[12px] leading-5 ${compact ? 'ds-fc-evidence-clip' : 'border-t border-ds-border-muted'}`}>
               <code className="ds-fc-path block break-all font-mono text-[11px] text-ds-muted">
@@ -131,7 +144,7 @@ function EvidenceDetailsList({
               {item.reason ? <p className="break-words text-ds-ink">{item.reason}</p> : null}
               {item.excerpt ? (
                 <pre className={`ds-fc-code max-h-48 overflow-auto font-mono text-[11.5px] leading-[1.5] text-ds-ink ${compact ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'rounded-md border border-ds-border-muted bg-ds-card px-2.5 py-2'}`}>
-                  {item.excerpt}
+                  {compact ? renderExcerpt(item.excerpt, item.ranges) : item.excerpt}
                 </pre>
               ) : null}
             </div>
@@ -140,6 +153,18 @@ function EvidenceDetailsList({
       })}
     </div>
   )
+}
+
+function renderExcerpt(excerpt: string, ranges: NormalizedEvidenceItem['ranges']): ReactElement[] | string {
+  const range = ranges[0]
+  // The view model caps excerpts at 2,000 characters; a snippet may cover only part of a hit.
+  if (!range || ranges.length !== 1 || excerpt.length >= 2_000 || !excerpt.includes('\n')) return excerpt
+  const [start, end] = range
+  const lines = excerpt.split(/(?<=\n)/)
+  if (!Number.isSafeInteger(end) || end - start + 1 !== lines.length) return excerpt
+  return lines.map((line, index) => (
+    <span key={start + index} className="ds-fc-evidence-line" data-line={start + index}>{line}</span>
+  ))
 }
 
 // Native evidence packs can record truncation in source uncertainties without a top-level flag.
@@ -161,10 +186,13 @@ export function FastContextCompactCoverage({ parsed, t }: {
       : []),
     ...parsed.missing
   ]
-  const indicator = <><CircleAlert size={13} aria-hidden="true" /><span>{label}</span></>
+  const indicator = <><CircleAlert size={13} aria-hidden="true" /><span className="truncate" title={label}>{label}</span></>
   return notes.length > 0 ? (
     <details className="ds-fc-coverage" data-testid="fast-context-missing">
-      <summary className="ds-fc-coverage-label">{indicator}</summary>
+      <summary className="ds-fc-coverage-label">
+        {indicator}
+        <ChevronRight size={12} className="ds-fc-chevron" aria-hidden="true" />
+      </summary>
       <ul>
         {notes.map((note) => <li key={note}>{note}</li>)}
       </ul>

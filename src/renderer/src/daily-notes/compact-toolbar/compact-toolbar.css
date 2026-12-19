@@ -306,6 +306,8 @@ html.daily-notes-standalone[data-platform="mac"] .ct-compact:not(.is-docked) .ct
   .ct-modes { gap: 14px; }
 }
 @container (max-width: 350px) {
+  html.daily-notes-standalone[data-platform="mac"] .ct-compact:not(.is-docked) .ct-chrome::before { min-width: 70px; }
+  .ct-compact .ct-chrome:has(.ct-dida-btn) :is(.ct-icon, .ct-sync) { width: 25px; }
   .ct-compact .ct-chrome .ct-sections button { padding-inline: 6px; }
   .ct-compact .ct-sections button svg { display: none; }
   .ct-compact .ct-modes button { gap: 4px; }

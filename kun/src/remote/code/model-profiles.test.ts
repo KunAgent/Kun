@@ -7,7 +7,8 @@ describe('mobile Code model profiles', () => {
   it('keeps wire levels in host order and drops a default outside them', () => {
     expect(modelProfile(['max', 'minimal', 'low', 'auto'], 'max')).toEqual({ efforts: ['auto', 'low', 'max'], defaultEffort: 'max' })
     expect(modelProfile(['low', 'high'], 'xhigh')).toEqual({ efforts: ['low', 'high'] })
-    expect(modelProfile(['xhigh'])).toBeUndefined()
+    expect(modelProfile(['xhigh'])).toEqual({ efforts: ['xhigh'] })
+    expect(allowsEffort({ profiles: { m: { efforts: ['max'] } } }, 'm', 'xhigh')).toBe(false)
     expect(modelProfile(undefined)).toBeUndefined()
     expect(routeProfiles(['a', 'b'], () => undefined)).toEqual({})
   })

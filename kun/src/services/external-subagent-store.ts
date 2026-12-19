@@ -27,6 +27,7 @@ const SOURCE_HARNESS: Record<ExternalSubagentSource, string> = {
   opencode2: 'opencode2',
   antigravity: 'antigravity',
   codemaker: 'codemaker',
+  'deveco-code': 'deveco-code',
   codex: 'codex',
   'claude-code': 'claude-code',
   devin: 'devin'

@@ -57,3 +57,67 @@ it('configures the curated X header before enabling the fixed read-only endpoint
     vi.unstubAllGlobals()
   }
 })
+
+it('installs curated OAuth MCP servers with oauth enabled and runs interactive authorization', async () => {
+  const item = RECOMMENDED_ITEMS.find((entry) => entry.id === 'tripo')!
+  const mcp: Pick<PluginMcpState, 'configText' | 'current' | 'write' | 'refreshOverlay'> = {
+    configText: JSON.stringify({ servers: {} }),
+    current: async () => mcp.configText,
+    write: vi.fn(async (text: string) => { mcp.configText = text; return { path: '/test/mcp.json' } }),
+    refreshOverlay: vi.fn(async () => null)
+  }
+  const market: Pick<MarketCatalogsState, 'mcpOriginInfo'> & {
+    hub: { account: { epoch: number }; currentEpoch: (epoch: number) => boolean }
+  } = {
+    hub: { account: { epoch: 0 }, currentEpoch: (epoch) => epoch === 0 },
+    mcpOriginInfo: () => undefined
+  }
+  const notify = vi.fn()
+  const authorizeMcpOAuth = vi.fn(async () => ({ serverId: 'tripo', status: 'authorized' as const, authorized: true }))
+  let actions!: ReturnType<typeof usePluginMcpActions>
+  function Harness() {
+    actions = usePluginMcpActions({
+      t: (key) => key,
+      workspaceRoot: '/test',
+      mcp: mcp as PluginMcpState,
+      market: market as MarketCatalogsState,
+      rows: [],
+      notify,
+      inspectGithub: vi.fn(),
+      authorizeMcpOAuth
+    })
+    return null
+  }
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => { root.render(createElement(Harness)) })
+    await act(async () => actions.startInstall(item, 'kun:mcp:tripo'))
+    expect(actions.oauthItem?.id).toBe('tripo')
+    expect(mcp.write).not.toHaveBeenCalled()
+
+    await act(async () => actions.confirmOauth(item))
+    expect(JSON.parse(mcp.configText).servers).toMatchObject({
+      tripo: {
+        enabled: true,
+        transport: 'streamable-http',
+        url: 'https://msapi.tripo3d.ai/mcp',
+        oauth: { enabled: true },
+        trustScope: 'user'
+      }
+    })
+    const addedToast = notify.mock.calls.at(-1)?.[0]
+    expect(addedToast).toMatchObject({ tone: 'info', message: 'pluginsToastMcpOAuthAdded' })
+    expect(addedToast.action?.label).toBe('pluginsActionAuthorize')
+
+    await act(async () => {
+      addedToast.action.run()
+    })
+    expect(authorizeMcpOAuth).toHaveBeenCalledWith('tripo')
+    expect(notify).toHaveBeenLastCalledWith({ tone: 'success', message: 'pluginsToastOAuthAuthorized' })
+  } finally {
+    await act(async () => { root.unmount() })
+    vi.unstubAllGlobals()
+  }
+})

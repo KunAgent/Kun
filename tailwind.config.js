@@ -1,3 +1,5 @@
+const alphaVar = (name) => `color-mix(in srgb, var(${name}) calc(<alpha-value> * 100%), transparent)`
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: ['selector', '[data-theme="dark"]'],
@@ -35,27 +37,27 @@ export default {
           foreground: 'var(--ds-control-foreground)'
         },
         ds: {
-          main: 'var(--ds-bg-main)',
-          sidebar: 'var(--ds-bg-sidebar)',
-          canvas: 'var(--ds-bg-canvas)',
-          card: 'var(--ds-surface-card)',
-          elevated: 'var(--ds-surface-elevated)',
-          subtle: 'var(--ds-surface-subtle)',
-          // Alpha-capable like `accent-tint`: these names were already used
-          // with `/NN` modifiers, which a plain var() color silently drops.
-          'surface-subtle': 'color-mix(in srgb, var(--ds-surface-subtle) calc(<alpha-value> * 100%), transparent)',
-          'card-muted': 'color-mix(in srgb, var(--ds-card-muted) calc(<alpha-value> * 100%), transparent)',
-          hover: 'var(--ds-surface-hover)',
-          border: 'var(--ds-border)',
-          'border-muted': 'var(--ds-border-muted)',
-          'border-strong': 'var(--ds-border-strong)',
-          ink: 'var(--ds-text)',
-          muted: 'var(--ds-text-muted)',
-          faint: 'var(--ds-text-faint)',
-          focus: 'var(--ds-focus-ring)',
-          success: 'var(--ds-success)',
+          // Alpha-capable via color-mix so `/NN` opacity modifiers work instead
+          // of being silently dropped by Tailwind 3.4 on plain `var(...)` values.
+          main: alphaVar('--ds-bg-main'),
+          sidebar: alphaVar('--ds-bg-sidebar'),
+          canvas: alphaVar('--ds-bg-canvas'),
+          card: alphaVar('--ds-surface-card'),
+          elevated: alphaVar('--ds-surface-elevated'),
+          subtle: alphaVar('--ds-surface-subtle'),
+          'surface-subtle': alphaVar('--ds-surface-subtle'),
+          'card-muted': alphaVar('--ds-card-muted'),
+          hover: alphaVar('--ds-surface-hover'),
+          border: alphaVar('--ds-border'),
+          'border-muted': alphaVar('--ds-border-muted'),
+          'border-strong': alphaVar('--ds-border-strong'),
+          ink: alphaVar('--ds-text'),
+          muted: alphaVar('--ds-text-muted'),
+          faint: alphaVar('--ds-text-faint'),
+          focus: alphaVar('--ds-focus-ring'),
+          success: alphaVar('--ds-success'),
           'success-soft': 'var(--ds-success-soft)',
-          danger: 'var(--ds-danger)',
+          danger: alphaVar('--ds-danger'),
           'danger-soft': 'var(--ds-danger-soft)',
           'warning-soft': 'var(--ds-warning-soft)',
           'diff-added': 'var(--ds-diff-added)',
@@ -90,6 +92,20 @@ export default {
         xl: '14px',
         '2xl': '18px',
         '3xl': '22px'
+      },
+      // High-opacity steps used by floating menus, popovers, toolbars and
+      // sticky headers (Tailwind 3.4 only ships multiples of 5 by default).
+      opacity: {
+        72: '0.72',
+        78: '0.78',
+        82: '0.82',
+        84: '0.84',
+        88: '0.88',
+        92: '0.92',
+        94: '0.94',
+        96: '0.96',
+        97: '0.97',
+        98: '0.98'
       }
     }
   },

@@ -1,4 +1,6 @@
 import type { SkillListItem, SkillRootListItem } from '@shared/kun-gui-api'
+import { DEFAULT_SKILL_INSTALL_ROOT_ID } from '@shared/skill-dirs'
+import type { SkillRootId } from '../lib/skill-root-preference'
 import {
   BUILTIN_GITHUB_MCP_MANAGED_BY,
   BUILTIN_GITHUB_MCP_SERVER_ID
@@ -7,7 +9,7 @@ import type { CoreRuntimeToolDiagnosticsJson } from '../agent/kun-contract'
 import {
   GUI_SCHEDULE_MCP_SERVER_ID,
   buildMcpConfig,
-  buildRemoteMcpConfig,
+  buildRemoteOAuthMcpConfig,
   buildRemoteMcpServer,
   isJsonRecord,
   mcpConfigHasServer,
@@ -67,8 +69,42 @@ export function skillRootOptionsFromRoots(
     scope: root.scope,
     enabled: root.enabled,
     exists: root.exists,
+    writable: root.writable !== false,
     skillCount: root.skillCount
   }))
+}
+
+/**
+ * Picks the active install target for skills.
+ * - Honors a saved preference only when it is still writable (or explicitly
+ *   chosen in the current session, e.g. to open a read-only folder).
+ * - Otherwise defaults to Kun's own `~/.kun/skills` (`global-deepseek`) when
+ *   enabled and writable, falling back to other enabled writable roots before
+ *   ever landing on a read-only directory.
+ */
+export function selectSkillRootOption(
+  options: readonly SkillRootOption[],
+  preferredId: SkillRootId,
+  config?: { allowReadOnlyPreferred?: boolean }
+): SkillRootOption | undefined {
+  if (options.length === 0) return undefined
+  const isWritable = (option: SkillRootOption): boolean => option.writable !== false
+  const preferred = preferredId
+    ? options.find((option) => option.id === preferredId)
+    : undefined
+  if (preferred && (isWritable(preferred) || config?.allowReadOnlyPreferred)) {
+    return preferred
+  }
+  return (
+    options.find((option) => option.id === DEFAULT_SKILL_INSTALL_ROOT_ID && option.enabled && isWritable(option)) ??
+    options.find((option) => option.scope === 'global' && option.enabled && isWritable(option)) ??
+    options.find((option) => option.enabled && isWritable(option)) ??
+    options.find((option) => option.id === DEFAULT_SKILL_INSTALL_ROOT_ID && isWritable(option)) ??
+    options.find((option) => isWritable(option)) ??
+    options.find((option) => option.id === DEFAULT_SKILL_INSTALL_ROOT_ID && option.enabled) ??
+    options.find((option) => option.enabled) ??
+    options[0]
+  )
 }
 
 export function mcpMarketplaceItemsFromConfigAndDiagnostics(
@@ -250,8 +286,71 @@ export const RECOMMENDED_ITEMS: MarketplaceItem[] = [
     },
     supplyChain: { source: 'remote-mcp', permissions: ['network', 'secret'] },
     mcpConfig: () =>
-      buildRemoteMcpConfig({
+      buildRemoteOAuthMcpConfig({
         vercel: 'https://mcp.vercel.com'
+      })
+  },
+  {
+    id: 'supabase',
+    kind: 'mcp',
+    categories: ['developer'],
+    titleKey: 'pluginMcpSupabaseTitle',
+    descriptionKey: 'pluginMcpSupabaseDesc',
+    group: 'recommended',
+    sourceLabel: 'OAuth',
+    statusTone: 'warning',
+    serverIds: ['supabase'],
+    originUrl: 'https://supabase.com/docs/guides/getting-started/mcp',
+    oauth: {
+      docsUrl: 'https://supabase.com/docs/guides/getting-started/mcp',
+      permissionKeys: [
+        'pluginOAuthSupabasePermissionProjects',
+        'pluginOAuthSupabasePermissionDatabase',
+        'pluginOAuthSupabasePermissionFunctions',
+        'pluginOAuthSupabasePermissionStorage'
+      ],
+      setupKeys: [
+        'pluginOAuthSetupInstall',
+        'pluginOAuthSupabaseSetupScope',
+        'pluginOAuthSetupAuthorize'
+      ],
+      noteKey: 'pluginOAuthSupabaseNote'
+    },
+    supplyChain: { source: 'remote-mcp', permissions: ['network', 'secret'] },
+    mcpConfig: () =>
+      buildRemoteOAuthMcpConfig({
+        supabase: 'https://mcp.supabase.com/mcp'
+      })
+  },
+  {
+    id: 'tripo',
+    kind: 'mcp',
+    categories: ['design'],
+    titleKey: 'pluginMcpTripoTitle',
+    descriptionKey: 'pluginMcpTripoDesc',
+    group: 'recommended',
+    sourceLabel: 'OAuth',
+    statusTone: 'warning',
+    serverIds: ['tripo'],
+    originUrl: 'https://studio.tripo3d.ai/mcp',
+    oauth: {
+      docsUrl: 'https://studio.tripo3d.ai/mcp',
+      permissionKeys: [
+        'pluginOAuthTripoPermissionAssets',
+        'pluginOAuthTripoPermissionTasks',
+        'pluginOAuthTripoPermissionCredits'
+      ],
+      setupKeys: [
+        'pluginOAuthSetupInstall',
+        'pluginOAuthSetupAuthorize',
+        'pluginOAuthTripoSetupSkill'
+      ],
+      noteKey: 'pluginOAuthTripoNote'
+    },
+    supplyChain: { source: 'remote-mcp', permissions: ['network', 'secret'] },
+    mcpConfig: () =>
+      buildRemoteOAuthMcpConfig({
+        tripo: 'https://msapi.tripo3d.ai/mcp'
       })
   },
   {
@@ -327,6 +426,48 @@ export const RECOMMENDED_ITEMS: MarketplaceItem[] = [
       'x-api': { ...buildRemoteMcpServer('https://api.x.com/mcp?read_only=true'), headers: { Authorization: '' }, enabled: false }
     } }),
     supplyChain: { source: 'remote-mcp', permissions: ['network', 'secret'] }
+  },
+  {
+    id: 'ego-browser',
+    kind: 'skill',
+    categories: ['browser'],
+    titleKey: 'pluginSkillEgoBrowserTitle',
+    descriptionKey: 'pluginSkillEgoBrowserDesc',
+    group: 'recommended',
+    curatedPackageId: 'ego-browser',
+    version: '2.2.1',
+    originUrl: 'https://lite.ego.app/',
+    supplyChain: { source: 'skill', permissions: ['command', 'network', 'file'] },
+    skillInstructions:
+      'Before any browser task, call ego_browser({ action: "skill" }) (or run `ego-browser skill`) and follow its live usage guide for the installed ego lite version. Use ego_browser({ action: "run", script }) to operate websites in ego lite using the user\'s logged-in sessions, task spaces, snapshots, screenshots, and seamless user handoff.'
+  },
+  {
+    id: 'supabase',
+    kind: 'skill',
+    categories: ['development'],
+    titleKey: 'pluginSkillSupabaseTitle',
+    descriptionKey: 'pluginSkillSupabaseDesc',
+    group: 'recommended',
+    curatedPackageId: 'supabase',
+    version: '0.1.9',
+    originUrl: 'https://github.com/supabase/agent-skills',
+    supplyChain: { source: 'skill', permissions: ['file', 'network'] },
+    skillInstructions:
+      'Follow the official Supabase skill guidelines: verify against supabase.com/changelog.md and MCP search_docs, enforce RLS and security checklists (avoid user_metadata in auth checks, use security_invoker views, pair USING and WITH CHECK), iterate with execute_sql or supabase db query before pulling migrations, and run advisors before committing schema changes.'
+  },
+  {
+    id: 'tripo-studio-mcp',
+    kind: 'skill',
+    categories: ['design'],
+    titleKey: 'pluginSkillTripoTitle',
+    descriptionKey: 'pluginSkillTripoDesc',
+    group: 'recommended',
+    curatedPackageId: 'tripo-studio-mcp',
+    version: '1.0.0',
+    originUrl: 'https://github.com/Tripo-Developer/Tripo-Studio-MCP',
+    supplyChain: { source: 'skill', permissions: ['file', 'network'] },
+    skillInstructions:
+      'Use with the connected Tripo 3D MCP server to generate, refine, segment, rig, animate, and export 3D models. Follow live tool schemas, space out asynchronous task polling, respect Tripo Studio account credit boundaries, verify local uploads and downloads, and decode Meshopt GLB exports when Blender compatibility requires it.'
   },
   {
     id: 'code-review',

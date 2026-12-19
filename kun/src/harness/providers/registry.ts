@@ -4,6 +4,7 @@ import { APPLICATION_MODULES } from './applications.js'
 import { CLAUDE_CODE_MODULE } from './claude-code.js'
 import { CODEX_MODULE } from './codex.js'
 import { DEEPSEEK_HARNESS_MODULE } from './deepseek-harness.js'
+import { DEVECO_CODE_MODULE } from './deveco-code.js'
 import { DEVIN_MODULE } from './devin.js'
 import { EXPANDED_CLI_MODULES } from './expanded-cli.js'
 import { KUN_MODULE } from './kun.js'
@@ -23,6 +24,7 @@ export const PROVIDER_MODULES: readonly AgentProviderModule[] = [
   OPENCODE_MODULE,
   CODEMAKER_MODULE,
   OPENCODE2_MODULE,
+  DEVECO_CODE_MODULE,
   DEVIN_MODULE,
   ...EXPANDED_CLI_MODULES,
   ...APPLICATION_MODULES

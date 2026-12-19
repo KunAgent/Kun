@@ -28,6 +28,12 @@ export type MarketplaceItem = {
   oauth?: OAuthConnectorInfo
   supplyChain?: SupplyChainInfo
   skillInstructions?: string
+  /** Trusted multi-file curated skill package id installed via `skill:install-curated`. */
+  curatedPackageId?: string
+  /** Optional version shown for Kun-curated picks that are not fetched from a remote market. */
+  version?: string
+  /** Optional HTTPS homepage/source link shown in the detail drawer for Kun picks. */
+  originUrl?: string
   /** Set on items that come from (or were installed from) a remote market. */
   market?: MarketItemInfo
   /** Category ids (market taxonomy) used by the discover rail. */
@@ -81,6 +87,7 @@ export type SkillRootOption = {
   scope: 'project' | 'global'
   enabled: boolean
   exists: boolean
+  writable: boolean
   skillCount: number
 }
 
@@ -161,7 +168,9 @@ export function validateMcpServersHttps(servers: JsonRecord): void {
 /** Origins whose docs links the OAuth connector preview may open externally. */
 export const OAUTH_DOCS_ALLOWED_ORIGINS: readonly string[] = [
   'https://vercel.com',
-  'https://developers.google.com'
+  'https://developers.google.com',
+  'https://supabase.com',
+  'https://studio.tripo3d.ai'
 ]
 
 /**
@@ -223,7 +232,10 @@ export function buildStdioMcpServer(
   }
 }
 
-export function buildRemoteMcpServer(url: string): JsonRecord {
+export function buildRemoteMcpServer(
+  url: string,
+  options: { oauth?: boolean } = {}
+): JsonRecord {
   // Remote MCP servers are written with trustScope "user", so reject anything
   // that is not an https:// endpoint before it lands in the config file.
   if (!isHttpsUrl(url)) {
@@ -235,6 +247,7 @@ export function buildRemoteMcpServer(url: string): JsonRecord {
     url,
     headers: {},
     env: {},
+    ...(options.oauth ? { oauth: { enabled: true } } : {}),
     trustScope: 'user',
     timeoutMs: 30_000
   }
@@ -334,6 +347,14 @@ export function buildRemoteMcpConfig(servers: Record<string, string>): JsonRecor
   return {
     servers: Object.fromEntries(
       Object.entries(servers).map(([id, url]) => [id, buildRemoteMcpServer(url)])
+    )
+  }
+}
+
+export function buildRemoteOAuthMcpConfig(servers: Record<string, string>): JsonRecord {
+  return {
+    servers: Object.fromEntries(
+      Object.entries(servers).map(([id, url]) => [id, buildRemoteMcpServer(url, { oauth: true })])
     )
   }
 }

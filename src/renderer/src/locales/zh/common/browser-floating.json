@@ -1,4 +1,17 @@
 {
+  "previewCookieMenu": "导入 Cookie",
+  "previewCookieHttps": "打开 HTTPS 网站后可导入 Cookie",
+  "previewCookieForSite": "导入或清除 {{host}} 的 Cookie",
+  "previewCookies": {
+    "imported": "已为 {{host}} 导入 {{total}} 个 Cookie",
+    "cleared": "已清除 {{host}} 在 Kun 中的 {{total}} 个 Cookie",
+    "empty": "未找到适用于 {{host}} 的有效 Cookie",
+    "locked": "无法解锁浏览器配置。请检查钥匙串授权，或从文件导入。",
+    "changed": "页面已变化，请在目标网站重新打开 Cookie 菜单。",
+    "invalidFile": "请选择不超过 2 MB 的 Cookie JSON 或 Netscape cookies.txt 文件。",
+    "failed": "未能更新 {{host}} 的 Cookie，请重试或更换来源。",
+    "partial": "未能恢复全部 Cookie。请刷新 {{host}} 并检查登录状态。"
+  },
   "browserUseMovePreview": "移动浏览器浮窗",
   "browserUseMovePreviewHint": "拖动可移动，方向键移动，Shift 加方向键调整大小。",
   "browserUseResizePreview": "调整浏览器浮窗大小",

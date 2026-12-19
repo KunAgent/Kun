@@ -1,3 +1,4 @@
+import { ScrollRail } from '../ScrollRail'
 import { useEffect, useRef, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { SlashCommand, SlashCommandId } from './floating-composer-commands'
@@ -35,8 +36,9 @@ export function FloatingComposerSlashCommandMenu({
       {commands.length > 0 ? (
         <div
           ref={menuRef}
-          className="flex max-h-[min(300px,calc(100vh-260px))] flex-col gap-0.5 overflow-y-auto pr-1"
+          className="relative flex max-h-[min(300px,calc(100vh-260px))] flex-col gap-0.5 overflow-y-auto pr-1"
         >
+          <ScrollRail compact />
           {commands.map((command) => {
             const active = highlightedId === command.id
             return (

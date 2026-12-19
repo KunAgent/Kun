@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ComputerViewerBridge, ComputerViewerEvent } from '../shared/computer-access'
 import { COMPUTER_VIEWER_CHANNELS as channels } from '../shared/computer-viewer-channels'
 import { mountMacRecovery } from './remote-desktop-recovery'
+import { exposeDesktopFiles } from './desktop-files-preload'
+import { installViewerMicrophone } from './viewer-microphone'
+
+if (process.isMainFrame) exposeDesktopFiles()
+installViewerMicrophone()
 
 const bridge: ComputerViewerBridge = {
   configuration: async () => {
@@ -24,6 +29,7 @@ const bridge: ComputerViewerBridge = {
   },
   heartbeat: () => ipcRenderer.send(channels.heartbeat),
   close: () => ipcRenderer.invoke(channels.close),
+  mini: active => ipcRenderer.invoke(channels.mini, active),
   fullscreen: (active?: boolean) => ipcRenderer.invoke(channels.fullscreen, active)
 }
 contextBridge.exposeInMainWorld('kunComputerViewer', bridge)

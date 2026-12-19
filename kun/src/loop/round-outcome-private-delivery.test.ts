@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolHostContext } from '../ports/tool-host.js'
-import { completed, harness, input, prepared, turnId } from '../../tests/loop-cases/round-outcome-support.cases.js'
+import { makeToolResultItem } from '../domain/item.js'
+import { privateDeliveryState } from '../rooms/room-im-delivery.js'
+import { conversationDeliveryInstruction } from './continuation-instructions.js'
+import { completed, harness, input, prepared, threadId, turnId } from '../../tests/loop-cases/round-outcome-support.cases.js'
 
 const roomContext = { roomStepKind: 'conversation', roomAgent: true } as ToolHostContext
 const delivery = (phase: 'start' | 'progress' | 'none', overrides: Record<string, unknown> = {}) => prepared({
@@ -22,6 +25,61 @@ describe('private Room public response boundary', () => {
     const [suppressed] = h.suppressToolCalls.mock.lastCall as unknown as [{ calls: unknown[] }]
     expect(suppressed.calls).toHaveLength(44)
     expect(h.dispatches.map((entry) => entry.calls.map((call) => call.toolName))).toEqual([['send_im_message']])
+  })
+
+  it.each([0, 1, 2])('requires a standalone progress or final message at recovery step %i', (step) => {
+    const instruction = conversationDeliveryInstruction(step, 2, 'progress')
+    if (step) expect(instruction).toContain(`recovery ${step}/2`)
+    expect(instruction).toContain('send_im_message')
+    expect(instruction).toContain('phase progress')
+    expect(instruction).toContain('phase final')
+    expect(instruction).toContain('only tool call')
+    expect(instruction).toContain('next model step')
+    expect(instruction).not.toContain('phase start')
+  })
+
+  it('blocks X search after a slow result until progress is published, then dispatches only a fresh retry', async () => {
+    const start = Date.parse('2026-01-01T00:00:00Z')
+    const now = start + 30_000
+    const search = { callId: 'blocked', toolName: 'x_search_posts', arguments: { query: 'Kun updates' } }
+    const history = [{ ...makeToolResultItem({ id: 'item_slow', threadId, turnId, callId: 'slow',
+      toolName: search.toolName, output: { posts: [] }, isError: false }), createdAt: new Date(now).toISOString() }]
+    const due = privateDeliveryState(history, turnId, now, true, {
+      lastVisibleAt: new Date(start).toISOString(), lastDeliveryPhase: 'start'
+    })
+    expect(due.gate).toBe('progress')
+    const progress = { accepted: true, phase: 'progress' as const }
+    const h = harness({ latestItems: history, ordinaryResults: [{ output: progress, isError: false }] })
+    const gated = delivery(due.gate, due)
+    expect(await h.coordinator.resolve(input(completed({ toolCalls: [search] }), { prepared: gated }))).toBe('continue')
+    expect(h.dispatches).toHaveLength(0)
+    expect(h.coordinator.imPublicationRecoverySteps(turnId)).toBe(1)
+    const [blocked, reason] = h.suppressToolCalls.mock.lastCall as unknown as [{ calls: unknown[] }, string]
+    expect(blocked.calls).toEqual([search])
+    expect(reason).toContain('progress gate')
+    expect(reason).toContain('not executed')
+    expect(reason).toContain('not a service failure')
+    expect(reason).toContain('send_im_message')
+    expect(reason).toContain('phase progress')
+    expect(reason).toContain('phase final')
+    expect(reason).toContain('next model step')
+
+    const message = { callId: 'update', toolName: 'send_im_message', arguments: {
+      phase: 'progress', text: 'The first query returned no posts. I will broaden the search.'
+    } }
+    expect(await h.coordinator.resolve(input(completed({ toolCalls: [message] }), { prepared: gated }))).toBe('continue')
+    expect(h.coordinator.imPublicationRecoverySteps(turnId)).toBe(0)
+    const unlocked = privateDeliveryState(history, turnId, now + 1, true, {
+      lastVisibleAt: new Date(now + 1).toISOString(), lastDeliveryPhase: progress.phase
+    })
+    expect(unlocked.gate).toBe('none')
+    const retry = { ...search, callId: 'retry' }
+    expect(await h.coordinator.resolve(input(completed({ toolCalls: [retry] }), {
+      prepared: delivery(unlocked.gate, unlocked)
+    }))).toBe('continue')
+    expect(h.dispatches.map((entry) => entry.calls.map((call) => call.callId))).toEqual([['update'], ['retry']])
+    expect(h.suppressToolCalls).toHaveBeenCalledOnce()
+    expect(h.failures).toEqual([])
   })
 
   it('fails after bounded missing-response recovery without dispatching work', async () => {

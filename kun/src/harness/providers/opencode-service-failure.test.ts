@@ -36,6 +36,12 @@ describe('OpenCode log summaries', () => {
     expect(summarizeOpenCodeLogLine('INFO  2026-10-08T03:13:06 +6ms service=config path=/x/opencode.json loading', 0)).toBeUndefined()
     expect(summarizeOpenCodeLogLine(`WARN  2026-10-08T03:13:06 +6ms ${'x'.repeat(300)}`, 0)).toHaveLength(163)
   })
+  it('keeps DevEco Code quoted local-timestamp error lines', () => {
+    expect(summarizeOpenCodeLogLine('timestamp="2026-12-14 09:00:08" level=ERROR run=32b0a93b message="Failed to fetch models.dev" cause="Transport error"', now))
+      .toBe('ERROR Failed to fetch models.dev: Transport error')
+    expect(summarizeOpenCodeLogLine('timestamp="2026-12-14 09:00:08" level=INFO run=32b0a93b message="setup connection"', now))
+      .toBeUndefined()
+  })
 })
 
 describe('OpenCode log evidence', () => {
@@ -103,5 +109,10 @@ describe('OpenCode shared database', () => {
     const engine = { displayName: 'OpenCode', command: 'opencode', apps: ['opencode'] as const }
     expect(explainOpenCodeServiceFailure(engine, 'session/new failed: Internal error: OpenCode service failure (data: {"service":"directory"})', undefined)?.detail)
       .toMatch(/^OpenCode failed inside its own service and hid the cause \("OpenCode service failure"\)\./)
+  })
+  it('recognises DevEco Code\'s wording of a hidden service failure', () => {
+    const engine = { displayName: 'DevEco Code', command: 'deveco', apps: ['deveco'] as const, configFile: 'deveco.json', configEnv: 'DEVECO_CONFIG', dotDir: '.deveco' }
+    expect(explainOpenCodeServiceFailure(engine, 'session/new failed: Internal error: DevEco Code service failure (data: {"service":"directory"})', undefined)?.detail)
+      .toMatch(/^DevEco Code failed inside its own service and hid the cause \("DevEco Code service failure"\)\./)
   })
 })

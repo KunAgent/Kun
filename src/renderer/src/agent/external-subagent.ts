@@ -37,6 +37,7 @@ export const EXTERNAL_SUBAGENT_SOURCE_LABELS: Record<ExternalSubagentSource, str
   opencode2: 'OpenCode2',
   antigravity: 'Antigravity',
   codemaker: 'CodeMaker',
+  'deveco-code': 'DevEco Code',
   codex: 'Codex',
   'claude-code': 'Claude Code',
   devin: 'Devin'

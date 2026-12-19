@@ -13,10 +13,54 @@ import {
   it
 } from 'vitest'
 
+import { resolve } from 'node:path'
+
 const electronMock = getExtensionIpcElectronMock()
 
 describe('extension IPC security bridge management', () => {
   beforeEach(resetExtensionIpcHandlerTestState)
+
+  it('binds provider install to one protected workspace approval and does not install on cancellation', async () => {
+    const state = fixture()
+    const workspaceRoot = resolve('workspace')
+    const path = resolve('examples/extensions/streaming-model-provider')
+    const request = { source: 'development', path, workspaceRoot }
+    const install = electronMock.handlers.get('extension:install')!
+    state.protectedActions.authorizeAndPerform.mockResolvedValueOnce(undefined)
+    await expect(install(state.trustedEvent, request)).rejects.toThrow('The protected operation was cancelled.')
+    expect(state.runtimeRequest).not.toHaveBeenCalled()
+    state.protectedActions.authorizeAndPerform.mockClear()
+    await install(state.trustedEvent, request)
+    expect(state.protectedActions.authorizeAndPerform).toHaveBeenCalledTimes(1)
+    expect(state.protectedActions.authorizeAndPerform).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceRoot, operationKind: 'extension.install' }),
+      expect.objectContaining({ detail: expect.stringContaining('providers.register') }), expect.any(Function)
+    )
+    expect(JSON.parse(state.runtimeRequest.mock.calls[0]![2]!)).toMatchObject({
+      source: 'development', enable: false, grantedPermissions: expect.arrayContaining(['providers.register']),
+      providerReview: { workspaceRoot, extensionId: 'kun-examples.streaming-model-provider', expectedVersion: '0.1.0' }
+    })
+  })
+
+  it('uses the current manifest instead of the empty untrusted grant, and applies only after approval', async () => {
+    const state = fixture()
+    const request = { extensionId: 'acme.demo', workspaceRoot: resolve('workspace') }
+    const review = electronMock.handlers.get('extension:review-permissions')!
+    const permissions = ['accounts.read', 'providers.register']
+    state.descriptors.resolveForReview.mockResolvedValue({
+      extensionVersion: '2.0.0', development: true, packageRoot: resolve('provider'), grantedPermissions: [],
+      manifest: { permissions, contributes: { modelProviders: [{ id: 'demo' }] } }
+    })
+    state.protectedActions.authorizeAndPerform.mockResolvedValueOnce(undefined)
+    expect(await review(state.trustedEvent, request)).toMatchObject({ ok: false, status: 403 })
+    expect(state.runtimeRequest).not.toHaveBeenCalled()
+    await review(state.trustedEvent, request)
+    expect(state.runtimeRequest).toHaveBeenCalledWith('/v1/extensions/acme.demo/reload', 'POST', expect.any(String))
+    expect(JSON.parse(state.runtimeRequest.mock.calls[0]![2]!)).toEqual({
+      workspaceRoot: request.workspaceRoot, expectedVersion: '2.0.0', expectedPath: resolve('provider'), permissions
+    })
+    await expect(review(state.trustedEvent, { ...request, permissions: [] })).rejects.toThrow()
+  })
 
   it('presents source, digest, signature, and high-risk contributions before installation', async () => {
     const state = fixture()

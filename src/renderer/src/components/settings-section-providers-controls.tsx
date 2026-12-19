@@ -190,13 +190,17 @@ export function ProviderBadge({
   tone,
   children
 }: {
-  tone: 'accent' | 'warning'
+  tone: 'accent' | 'warning' | 'error' | 'muted'
   children: ReactNode
 }): ReactElement {
   const toneClass =
     tone === 'accent'
       ? 'border-emerald-300/70 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/30 dark:text-emerald-300'
-      : 'border-amber-300/70 bg-amber-50 text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300'
+      : tone === 'error'
+        ? 'border-red-300/70 bg-red-50 text-red-700 dark:border-red-800/70 dark:bg-red-950/30 dark:text-red-300'
+        : tone === 'muted'
+          ? 'border-ds-border bg-ds-subtle text-ds-faint'
+          : 'border-amber-300/70 bg-amber-50 text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300'
   return (
     <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4 ${toneClass}`}>
       {children}

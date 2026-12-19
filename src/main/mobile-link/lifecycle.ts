@@ -34,6 +34,7 @@ export function createHostApi(deps: {
 }) {
   return new RemoteApi({
     origin: deps.origin,
+    relayRouting: deps.origin === 'https://api-kun-server.com',
     token: () => deps.token(false),
     refreshToken: () => deps.token(true),
     identity: async () => deps.identity,

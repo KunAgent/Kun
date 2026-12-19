@@ -6,15 +6,13 @@ import type { RoomRunListPage, RoomRunRecord } from '@shared/rooms-api'
 import { sessionRuns } from './room-agent-session-runs'
 import { RoomMessageBody } from './RoomMessageBody'
 import { formatCompactTokens, runCacheHitPercent } from './RoomRunInspectorPanels'
-import { presentRoomRunItems } from './room-run-presentation'
+import { presentRoomRunItems, roomRunTimelineBlocks } from './room-run-presentation'
 import { useRoomRun } from './useRoomRun'
 import { roomPath, roomsRequest } from './rooms-client'
 import { formatDuration } from '../chat/message-timeline-tools'
 import { TimelineFilePreviewWorkspaceProvider } from '../chat/timeline-file-preview-workspace'
 import { ConversationTurn } from '../chat/MessageTimeline'
 import { groupTurns, stableTurnKey } from '../chat/message-timeline-turns'
-import { chatBlockFromItem } from '../../agent/kun-mapper-events'
-import type { ChatBlock } from '../../agent/types'
 import './rooms-runs.css'
 
 const PAGE_SIZE = 10
@@ -132,10 +130,7 @@ function RoomAgentSessionRun({ roomId, run: listed, active, newContext, viewport
   const state = useRoomRun(roomId, listed.id, active && LIVE_STATUSES.has(listed.status))
   const run = state.detail?.run ?? listed
   const processing = LIVE_STATUSES.has(run.status)
-  const blocks = useMemo(() => presentRoomRunItems(state.items).flatMap((item): ChatBlock[] => {
-    const block = chatBlockFromItem(item)
-    return block ? [block] : []
-  }), [state.items])
+  const blocks = useMemo(() => roomRunTimelineBlocks(presentRoomRunItems(state.items)), [state.items])
   const turns = useMemo(() => groupTurns(blocks), [blocks])
   const hasUserBubble = turns.some((turn) => turn.user)
   const time = new Date(run.createdAt)

@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { normalizeGraphRelativePath } from '../contracts/graph-path.js'
@@ -24,6 +25,22 @@ export async function assertWorkspaceWriteFence(): Promise<void> {
 }
 
 const execFileAsync = promisify(execFile)
+const snapshotIndex = new AsyncLocalStorage<string>()
+
+/** Capture staged, unstaged and new files without staging anything in the real checkout. */
+export async function withSnapshotIndex<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
+  const source = (await workspaceGit(cwd, ['rev-parse', '--git-path', 'index'])).trimEnd()
+  const dir = await mkdtemp(resolve(tmpdir(), 'kun-capture-'))
+  const index = resolve(dir, 'index')
+  try {
+    await copyFile(resolve(cwd, source), index).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    return await snapshotIndex.run(index, operation)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
 
 export async function withWorkspaceWriteCommit<T>(
   operation: (context: ManagerDataMutexOperationContext) => Promise<T>
@@ -48,6 +65,7 @@ export async function workspaceGit(
   const operationSignal = signal ?? workspaceWriteMutexContext.getStore()?.signal
   operationSignal?.throwIfAborted()
   const result = await execFileAsync('git', ['-C', cwd, ...args], {
+    ...(snapshotIndex.getStore() ? { env: { ...process.env, GIT_INDEX_FILE: snapshotIndex.getStore() } } : {}),
     encoding: 'utf8',
     timeout: timeoutMs ?? 120_000,
     maxBuffer: 64 * 1024 * 1024,

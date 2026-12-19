@@ -13,6 +13,7 @@ function createHarness(overrides: Partial<{
   childRunning: boolean
   activeWindow: boolean
   autoStart: boolean
+  pendingBackgroundWork: boolean
   stopIdleRuntime: (settings: { id: string }, stillIdle: () => boolean) => Promise<void>
   ensureRuntime: (settings: { id: string }) => Promise<void>
 }> = {}) {
@@ -23,7 +24,8 @@ function createHarness(overrides: Partial<{
     pendingOp: overrides.pendingOp ?? false,
     childRunning: overrides.childRunning ?? true,
     activeWindow: overrides.activeWindow ?? false,
-    autoStart: overrides.autoStart ?? true
+    autoStart: overrides.autoStart ?? true,
+    pendingBackgroundWork: overrides.pendingBackgroundWork ?? false
   }
   const setManagedRuntimeExpected = vi.fn()
   const onBeforeIdleStop = vi.fn()
@@ -41,6 +43,7 @@ function createHarness(overrides: Partial<{
     isStartupReady: () => state.startupReady,
     isStoppingForQuit: () => state.stoppingForQuit,
     hasPendingLifecycleOperation: () => state.pendingOp,
+    hasPendingBackgroundWork: () => state.pendingBackgroundWork,
     isChildRunning: () => state.childRunning,
     hasActiveWindow: () => state.activeWindow,
     canAutoStart: () => state.autoStart,
@@ -164,5 +167,18 @@ describe('DesktopRuntimeIdleController', () => {
     expect(await pending).toBe('hibernated')
     await vi.waitFor(() => expect(h.ensureRuntime).toHaveBeenCalledOnce())
     expect(h.controller.isHibernated()).toBe(false)
+  })
+
+  it('skips hibernation while background work such as scheduled sends is pending', async () => {
+    const h = createHarness({ pendingBackgroundWork: true })
+    h.advance(120_000)
+    expect(await h.controller.evaluateOnce()).toBe('skipped')
+    expect(h.stopIdleRuntime).not.toHaveBeenCalled()
+    expect(h.controller.isHibernated()).toBe(false)
+
+    h.state.pendingBackgroundWork = false
+    h.advance(60_000)
+    expect(await h.controller.evaluateOnce()).toBe('hibernated')
+    expect(h.stopIdleRuntime).toHaveBeenCalledOnce()
   })
 })

@@ -1,8 +1,16 @@
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+
+// Electron Vite reads this path when it launches the local app.
+if (process.platform === 'darwin' && !process.env.ELECTRON_EXEC_PATH &&
+    (process.env.NODE_ENV_ELECTRON_VITE === 'development' || process.argv[2] === 'preview')) {
+  const { developmentElectron } = createRequire(import.meta.url)('./scripts/build-kundive-helper.cjs')
+  process.env.ELECTRON_EXEC_PATH = developmentElectron()
+}
 
 function downloadedControlBoundary(): Plugin {
   return {
@@ -40,6 +48,13 @@ function excalidrawAssetsPlugin() {
 
 export default defineConfig({
   main: {
+    // Release builds only, after installed arm64 + x64 M3 acceptance. Never read at runtime.
+    define: {
+      __KUN_ROUTE_VERIFY_KEY__: JSON.stringify(/^[a-f0-9]{64}$/.test(process.env.KUN_ROUTE_VERIFY_KEY ?? '')
+        ? process.env.KUN_ROUTE_VERIFY_KEY : ''),
+      __KUNDIVE_M3_ACCEPTED__: JSON.stringify(process.env.KUN_BUILD_KUNDIVE_M3 === 'accepted'),
+      __KUNDIVE_WINDOWS_ACCEPTED__: JSON.stringify(process.env.KUN_BUILD_KUNDIVE_WINDOWS === 'accepted')
+    },
     plugins: [externalizeDepsPlugin(), downloadedControlBoundary()],
     build: {
       // electron-vite disables minification by default; enable esbuild so the
@@ -77,6 +92,7 @@ export default defineConfig({
           'tray-quota': resolve('src/preload/tray-quota.ts'),
           'daily-notes': resolve('src/preload/daily-notes.ts'),
           'pet-overlay': resolve('src/preload/pet-overlay.ts'),
+          kundive: resolve('src/preload/kundive.ts'),
           'remote-desktop-capture': resolve('src/preload/remote-desktop-capture.ts'),
           'remote-desktop-viewer': resolve('src/preload/remote-desktop-viewer.ts'),
           'remote-desktop-unlock': resolve('src/preload/remote-desktop-unlock.ts'),
@@ -134,6 +150,7 @@ export default defineConfig({
           'tray-quota': resolve('src/renderer/tray-quota.html'),
           'daily-notes': resolve('src/renderer/daily-notes.html'),
           'pet-overlay': resolve('src/renderer/pet-overlay.html'),
+          kundive: resolve('src/renderer/kundive.html'),
         }
       }
     },

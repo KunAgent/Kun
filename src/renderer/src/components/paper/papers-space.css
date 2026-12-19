@@ -14,6 +14,7 @@
   outline-offset: 3px;
 }
 .papers-space-topbar {
+  order: -1;
   display: flex;
   height: 52px;
   flex-shrink: 0;
@@ -24,6 +25,7 @@
   color: var(--ds-text-muted);
   font-size: 13px;
   -webkit-app-region: drag;
+  app-region: drag;
 }
 .papers-space-unified { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
 .papers-space-divider { width: 1px; height: 16px; background: var(--ds-border); }

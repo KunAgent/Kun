@@ -1,6 +1,8 @@
 import { GitHubToolCard, githubToolThread } from './github-tool-card'
 import { useResultPresented } from '../../product-analytics/presentation'
 import { useWorkPresentation } from '../../product-analytics/work-presentation'
+import { AgentRose } from './AgentRose'
+import { useLiveApprovalTurn } from './timeline-approval-record'
 import { TimelineApprovalCard } from './TimelineApprovalCard'
 import { memo, useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -136,6 +138,9 @@ function MessageBubbleImpl({
   turnUsageStale?: boolean
   allowThreadActions?: boolean
 }): ReactElement {
+  const reviewing = useLiveApprovalTurn(
+    allowThreadActions && block.kind === 'approval_review' && block.status === 'in-progress' ? block.turnId : undefined
+  )
   useResultPresented(block)
   const workAnalytics = useWorkPresentation(block)
   const { t, i18n } = useTranslation('common')
@@ -168,10 +173,12 @@ function MessageBubbleImpl({
     const streaming = block.id === 'live-assistant'
     // Replayed events are folded into the hidden timeline at full speed.
     // Typewriter pacing resumes only after the selected thread has caught up.
+    // Isolated surfaces (side conversations, worker transcripts) run their own
+    // streams and must not be silenced while the main thread switches.
     const effectiveStreaming = shouldAnimateAssistantStream({
       isLiveAssistant: streaming,
-      busyUnconfirmed,
-      catchingUpThread
+      busyUnconfirmed: allowThreadActions ? busyUnconfirmed : false,
+      catchingUpThread: allowThreadActions ? catchingUpThread : false
     })
     const createdAtLabel = block.createdAt
       ? formatMessageDateTime(block.createdAt, i18n.language)
@@ -185,7 +192,7 @@ function MessageBubbleImpl({
     return (
       <LiveAssistantStreamingProvider streaming={effectiveStreaming}>
         <div ref={workAnalytics.ref} className="group/message flex min-w-0 max-w-full flex-col" data-timeline-block-id={block.id}>
-          <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink">
+          <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink" aria-busy={effectiveStreaming || undefined}>
             <AssistantMarkdown plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={block.text} streaming={effectiveStreaming} />
           </div>
         {!streaming ? (
@@ -308,7 +315,7 @@ function MessageBubbleImpl({
             ? Ban
             : TriangleAlert
     const statusIconTone = block.status === 'in-progress'
-      ? 'animate-spin text-accent'
+      ? 'text-accent'
       : block.status === 'approved'
         ? 'text-ds-success'
         : 'text-ds-danger'
@@ -321,14 +328,13 @@ function MessageBubbleImpl({
               ? 'border-emerald-300/70 bg-emerald-500/10 dark:border-emerald-800/60 dark:bg-emerald-950/25'
               : 'border-accent/35 bg-[linear-gradient(180deg,rgba(79,124,255,0.07),rgba(79,124,255,0.11))] text-ds-ink'
         }`}
-        aria-live="polite"
       >
         <div className="flex items-center gap-2 font-semibold text-ds-ink">
-          <StatusIcon
-            className={`h-4 w-4 shrink-0 ${statusIconTone}`}
-            role="img"
-            aria-label={statusLabel}
-          />
+          {reviewing ? (
+            <AgentRose state="working" motionKey={block.turnId} />
+          ) : (
+            <StatusIcon className={`h-4 w-4 shrink-0 ${statusIconTone}`} aria-hidden="true" />
+          )}
           <span className="min-w-0 [overflow-wrap:anywhere]">{t('approvalReviewTitle')}</span>
         </div>
         {block.toolName ? (
@@ -342,7 +348,13 @@ function MessageBubbleImpl({
           </div>
         ) : null}
         <p className="mt-1 whitespace-pre-wrap text-[13.5px] text-ds-ink [overflow-wrap:anywhere]">{block.summary}</p>
-        <p className="mt-2 text-[12px] font-medium text-ds-muted">{statusLabel}</p>
+        <p
+          className="mt-2 text-[12px] font-medium text-ds-muted"
+          role={reviewing ? 'status' : undefined}
+          aria-live={reviewing ? 'polite' : undefined}
+        >
+          {statusLabel}
+        </p>
         {block.riskLevel ? (
           <p className="mt-1 text-[12px] text-ds-muted">
             {t('approvalReviewRisk', { risk: block.riskLevel })}

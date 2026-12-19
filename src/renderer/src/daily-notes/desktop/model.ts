@@ -1,3 +1,4 @@
+import { compareNotePageKeys, isNoteDay, isUndatedNoteDay } from '@shared/daily-notes'
 import { shiftDay } from '../calendar'
 import type { NoteTask } from '../tasks'
 
@@ -28,7 +29,7 @@ export type DesktopOrganizationChange =
   | { type: 'set-task-tags'; taskId: string; tagIds: string[] }
 
 export type DesktopScope =
-  | { kind: 'all' | 'today' | 'week' | 'inbox' | 'completed' | 'earlier' }
+  | { kind: 'all' | 'today' | 'week' | 'inbox' | 'undated' | 'completed' | 'earlier' }
   | { kind: 'list'; id: string }
 
 export function taskOrganization(snapshot: DesktopOrganizationSnapshot, id: string): DesktopTaskOrganization {
@@ -51,9 +52,10 @@ export function filterDesktopTasks<T extends DesktopTask>(
   return tasks.filter(task => {
     if (task.parentLine !== null) return false
     if (scope.kind === 'completed' && !task.done) return false
-    if (scope.kind === 'earlier' && (task.done || task.day >= today)) return false
+    if (scope.kind === 'earlier' && (task.done || !isNoteDay(task.day) || task.day >= today)) return false
     if (scope.kind === 'today' && task.day !== today) return false
-    if (scope.kind === 'week' && (task.day < today || task.day > weekEnd)) return false
+    if (scope.kind === 'week' && (!isNoteDay(task.day) || task.day < today || task.day > weekEnd)) return false
+    if (scope.kind === 'undated' && !isUndatedNoteDay(task.day)) return false
     const organization = taskOrganization(snapshot, task.id)
     if (scope.kind === 'inbox' && organization.listId !== null) return false
     if (scope.kind === 'list' && organization.listId !== scope.id) return false
@@ -70,7 +72,7 @@ export function groupDesktopTasksByDay<T extends DesktopTask>(tasks: readonly T[
     day.push(task)
     byDay.set(task.day, day)
   }
-  return [...byDay].sort(([a], [b]) => order === 'desc' ? b.localeCompare(a) : a.localeCompare(b))
+  return [...byDay].sort(([a], [b]) => compareNotePageKeys(a, b, order))
 }
 
 export function desktopMoveDestinations(snapshot: DesktopOrganizationSnapshot, query: string, inboxLabel: string, ungroupedLabel: string) {

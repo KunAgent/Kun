@@ -1,0 +1,26 @@
+{
+  "id": "design-interactive-canvas",
+  "name": "Design Interactive Canvas",
+  "version": "1.0.0",
+  "description": "Design interactive 2D graphic editors, node boards, and generative vector surfaces using Konva.js, Two.js, or native DPR-aware HTML5 Canvas/SVG with GIF export readiness.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/design-canvas-2d"
+    ],
+    "promptPatterns": [
+      "交互画布",
+      "可拖拽画布",
+      "矢量画布",
+      "Konva",
+      "twojs",
+      "interactive canvas",
+      "2D canvas editor",
+      "generative vector"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 0
+}

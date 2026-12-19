@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import * as zlib from 'node:zlib'
 import type WebSocket from 'ws'
 import { kunAgentTransfer, type ModelRequest } from '../../ports/model-client.js'
 import type { CodexTransfer } from '../../contracts/model-request-trace.js'
@@ -12,9 +13,41 @@ const socketUrl = 'wss://chatgpt.com/backend-api/codex/responses'
 const idleMs = 5 * 60_000
 const maxIdle = 16
 
+// A URL alone cannot distinguish a subscription from an API key or a
+// restricted request that must stay on its original transport.
+export function isCodexAgentRequest(config: CompatModelClientConfig, request: ModelRequest, url: string): boolean {
+  return url === endpoint && config.presetSource === 'codex' &&
+    (config.authType === 'oauth' || config.authType === 'subscription') &&
+    typeof request[kunAgentTransfer] === 'function' && !!request.threadId &&
+    request.trace?.purpose === 'assistant' && !request.gatewayRouting && !request.paperReadOnly &&
+    !request.googleWorkspaceData && !request.routeTestId && !config.nonStreaming
+}
+
+// The ChatGPT subscription endpoint accepts zstd on HTTP. A full history
+// can be megabytes after losing a socket. Keep the JSON used for admission,
+// diagnostics and continuation checks unchanged. Never alter custom transports.
+export async function compressCodexHttpBody(
+  json: string, headers: Record<string, string>, metrics: CodexTransfer
+): Promise<Buffer<ArrayBuffer> | undefined> {
+  if (metrics.fullBytes < 64 * 1024 || typeof zlib.zstdCompress !== 'function' ||
+      Object.keys(headers).some(key => /^(content-encoding|content-length|transfer-encoding)$/i.test(key)) ||
+      /"type":"input_(image|audio|file)"/.test(json)) return
+  try {
+    const compressed = await new Promise<Buffer<ArrayBuffer>>((resolve, reject) => {
+      zlib.zstdCompress(json, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } },
+        (error, bytes) => error ? reject(error) : resolve(bytes))
+    })
+    if (compressed.length < metrics.fullBytes) {
+      metrics.sentBytes = compressed.length
+      return compressed
+    }
+  } catch { /* Compression is optional. Send the original JSON once. */ }
+}
+
 type Slot = {
   previous?: Continuation
   socket?: WebSocket
+  retryAt?: number
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -44,7 +77,7 @@ function checkout(key: string) {
   const old = slots.get(key)
   clearTimeout(old?.timer)
   slots.delete(key)
-  const ticket: Slot = {}
+  const ticket: Slot = { retryAt: old?.retryAt }
   slots.set(key, ticket)
   if (slots.size > maxIdle) {
     const first = slots.keys().next().value!
@@ -53,12 +86,22 @@ function checkout(key: string) {
   }
   return {
     old,
+    cooldown() { ticket.retryAt = Date.now() + idleMs },
     save(previous?: Continuation, socket?: WebSocket) {
-      if (slots.get(key) !== ticket || !previous) {
-        if (slots.get(key) === ticket) slots.delete(key)
+      if (slots.get(key) !== ticket) {
         socket?.terminate()
         return
       }
+      if (!previous) {
+        socket?.terminate()
+        socket = undefined
+        // Preserve a real fallback even if the HTTP attempt failed too.
+        if (!ticket.retryAt || ticket.retryAt <= Date.now()) {
+          slots.delete(key)
+          return
+        }
+      }
+      if (socket) ticket.retryAt = undefined
       ticket.previous = previous
       ticket.socket = socket
       ticket.timer = setTimeout(() => {
@@ -84,18 +127,11 @@ function upgradeHeaders(headers: Record<string, string>): Record<string, string>
 
 export class CodexTransport {
   private readonly clientId = randomUUID()
-  private retryAt = 0
 
   async prepare(config: CompatModelClientConfig, request: ModelRequest, url: string,
     headers: Record<string, string>, body: Record<string, unknown>, fullBytes: number,
     webSocketMode: 'initial' | 'reconnect' | 'disabled', fallbackReason?: string) {
-    // Billing metadata can infer "subscription" from a URL alone. Transport
-    // eligibility requires the actual ChatGPT preset AND subscription auth.
-    if (config.codexTransport === 'http' || config.presetSource !== 'codex' ||
-        (config.authType !== 'oauth' && config.authType !== 'subscription') ||
-        typeof request[kunAgentTransfer] !== 'function' || url !== endpoint || !request.threadId ||
-        request.trace?.purpose !== 'assistant' || request.gatewayRouting || request.paperReadOnly ||
-        request.googleWorkspaceData || request.routeTestId || config.nonStreaming) return
+    if (config.codexTransport === 'http' || !isCodexAgentRequest(config, request, url)) return
     const slot = checkout(this.clientId + '/' + request.threadId)
     const old = slot.old
     const scope = createHash('sha256').update(JSON.stringify([
@@ -113,22 +149,22 @@ export class CodexTransport {
       strategy: 'observe', reason: plan.reason, fullBytes, sentBytes: fullBytes,
       ...(plan.delta ? { incrementalBytes: Buffer.byteLength(plan.delta) } : {})
     }
-    const cooldown = () => { this.retryAt = Date.now() + idleMs }
     let socket: WebSocket | undefined
     let frame: string | undefined
     const wsHeaders = config.codexTransport === 'websocket' ? upgradeHeaders(headers) : undefined
+    const direct = !!wsHeaders && !config.fetchImpl && !config.modelProxyUrl?.trim() &&
+      process.env.NODE_USE_ENV_PROXY !== '1' && !process.execArgv.includes('--use-env-proxy') &&
+      !process.env.NODE_OPTIONS?.includes('--use-env-proxy')
     if (config.codexTransport === 'websocket') {
       metrics.strategy = 'http-fallback'
       // A custom fetch or proxy can carry its own egress/credential policy.
       // Always keep those requests on their configured transport.
       if (webSocketMode === 'disabled') {
         metrics.reason = fallbackReason ?? 'retry'
-        if (fallbackReason && !request.abortSignal.aborted) cooldown()
-      } else if (!wsHeaders || config.fetchImpl || config.modelProxyUrl?.trim() ||
-               process.env.NODE_USE_ENV_PROXY === '1' || process.execArgv.includes('--use-env-proxy') ||
-               process.env.NODE_OPTIONS?.includes('--use-env-proxy')) {
+        if (fallbackReason && !request.abortSignal.aborted) slot.cooldown()
+      } else if (!direct || !wsHeaders) {
         metrics.reason = 'custom_transport'
-      } else if (webSocketMode === 'initial' && Date.now() < this.retryAt) metrics.reason = 'cooldown'
+      } else if (webSocketMode === 'initial' && Date.now() < (old?.retryAt ?? 0)) metrics.reason = 'cooldown'
       // Kun can insert an empty assistant message before a tool call. When
       // the old input still matches, keep the socket but start a full chain
       // so the provider sees that exact message in its original position.
@@ -179,16 +215,19 @@ export class CodexTransport {
     let interrupted = false
     return {
       metrics, finish,
+      directHttp: direct && !connected,
       transportInterrupted: () => interrupted,
       socket: connected && payload && wsHeaders ? {
         url: socketUrl, headers: wsHeaders, text: payload,
         ready: () => connected.readyState === 1,
-        send: () => sendCodexFrame(connected, payload, request.abortSignal,
+        send: (firstFrameMs: number) => sendCodexFrame(connected, payload, request.abortSignal,
           normalizeModelStreamLimits(config.streamLimits), normalizeStreamIdleTimeoutMs(config.streamIdleTimeoutMs),
           (transportInterrupted) => {
             interrupted = transportInterrupted === true
-            cooldown()
-          })
+            // A transient disconnect can still recover on a fresh socket.
+            // Only the HTTP fallback above should start cooldown in that case.
+            if (!interrupted) slot.cooldown()
+          }, firstFrameMs)
       } : undefined,
       observe(response: Response) {
         if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {

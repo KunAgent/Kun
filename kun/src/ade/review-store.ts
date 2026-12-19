@@ -14,8 +14,13 @@ import { pruneBoundedAdeRecords, writeAdeJson } from './ade-file.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
 import type { ReviewRevision } from '../contracts/review-revision.js'
 import { renderRevisionRequest } from './revision-request.js'
+import { locateReviewComments, reviewLineReader } from './review-reanchor.js'
+import { matchesReviewRange } from './review-anchor.js'
+import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
 import { readFile } from 'node:fs/promises'
 import type { ArtifactStore } from '../artifacts/artifact-store.js'
+
+export class ReviewRangeMismatch extends Error {}
 
 /**
  * Line-level review comments for one task workspace:
@@ -30,6 +35,23 @@ export class FileReviewStore {
     private readonly revisionForWorkspace?: (workspaceId: string) => Promise<ReviewRevision>,
     private readonly artifacts?: ArtifactStore
   ) {}
+
+  reviewLines(record: TaskWorkspaceRecord) {
+    return reviewLineReader(record, this.artifacts)
+  }
+
+  private async refreshRanges(record: TaskWorkspaceRecord, comments: ReviewComment[]): Promise<void> {
+    const ranges = comments.filter((comment) => comment.anchor.rangeLines)
+    const updates = await locateReviewComments(ranges, this.reviewLines(record))
+    for (const update of updates) {
+      const comment = ranges.find((entry) => entry.commentId === update.commentId)!
+      if (comment.outdated !== update.outdated || (update.line && update.line !== comment.line)) {
+        comment.outdated = update.outdated
+        comment.line = update.line ?? comment.line
+        comment.updatedAt = this.nowIso()
+      }
+    }
+  }
 
   private async readFile(workspaceId: string): Promise<ReviewCommentFile> {
     let content: string
@@ -125,6 +147,7 @@ export class FileReviewStore {
     commentIds: string[]
     note?: string
     revision?: ReviewSendRecord['revision']
+    workspace?: TaskWorkspaceRecord
     language?: 'zh' | 'en'
   }): Promise<
     | { kind: 'reserved'; reservation: ReviewSendReservation }
@@ -146,9 +169,11 @@ export class FileReviewStore {
       const round = Math.max(0, ...file.requests.map((entry) => entry.round),
         ...file.reservations.map((entry) => entry.round)) + 1
       const comments = file.comments.filter((comment) => wanted.has(comment.commentId))
+      // The asynchronous capture hook may not have run yet. Freeze verified locations in the reservation.
+      if (input.workspace) await this.refreshRanges(input.workspace, comments)
       const title = input.language === 'zh' ? `审查意见 第 ${round} 轮` : `Review comments round ${round}`
       const requestText = renderRevisionRequest({
-        workspaceId, round, comments, note: input.note
+        workspaceId, round, comments, note: input.note, revision: input.revision
       })
       if (requestText.length > MAX_REVIEW_REQUEST_CHARS) return { kind: 'request_too_large' }
       let requestArtifactId: string | undefined
@@ -229,7 +254,8 @@ export class FileReviewStore {
   async create(
     workspaceId: string,
     input: CreateReviewCommentRequest,
-    author: ReviewComment['author'] = 'user'
+    author: ReviewComment['author'] = 'user',
+    workspace?: TaskWorkspaceRecord
   ): Promise<ReviewComment> {
     return this.mutex(workspaceId, async () => {
       const file = await this.readFile(workspaceId)
@@ -251,6 +277,12 @@ export class FileReviewStore {
         createdAt: now,
         updatedAt: now
       })
+      if (workspace && comment.anchor.rangeLines) {
+        const lines = await this.reviewLines(workspace)(comment)
+        if (!lines || !matchesReviewRange(comment, lines)) {
+          throw new ReviewRangeMismatch('review range no longer matches the selected side; refresh the diff')
+        }
+      }
       file.comments.push(comment)
       await this.writeFile(workspaceId, file)
       return comment
@@ -261,7 +293,8 @@ export class FileReviewStore {
   async update(
     workspaceId: string,
     commentId: string,
-    patch: UpdateReviewCommentRequest
+    patch: UpdateReviewCommentRequest,
+    workspace?: TaskWorkspaceRecord
   ): Promise<ReviewComment | null> {
     return this.mutex(workspaceId, async () => {
       const file = await this.readFile(workspaceId)
@@ -276,6 +309,7 @@ export class FileReviewStore {
         ...(patch.state === 'draft' ? { sentInRequestId: undefined } : {}),
         updatedAt: this.nowIso()
       }
+      if (workspace && patch.state === 'draft') await this.refreshRanges(workspace, [next])
       file.comments[index] = ReviewCommentSchema.parse(next)
       await this.writeFile(workspaceId, file)
       return file.comments[index]

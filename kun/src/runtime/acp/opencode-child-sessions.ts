@@ -27,14 +27,19 @@ const POLL_INTERVAL_MS = 1_000
 const MAX_FAILURES = 3
 const MAX_OUTPUT_CHARS = 16 * 1024
 
-/** The Agent's SQLite store, honoring OPENCODE_DB and XDG_DATA_HOME; undefined when absent. */
+/** The Agent's SQLite store, honoring OPENCODE_DB / DEVECO_DB and XDG_DATA_HOME; undefined when absent. */
 export function openCodeDatabasePath(harnessId: string, env: NodeJS.ProcessEnv): string | undefined {
-  const dataHome = env.XDG_DATA_HOME || join(homedir(), '.local/share')
-  const custom = env.OPENCODE_DB && env.OPENCODE_DB !== ':memory:' ? env.OPENCODE_DB : undefined
-  const apps = harnessId === 'codemaker' ? ['codemaker', 'opencode'] : harnessId === 'opencode' ? ['opencode'] : []
+  const dataHome = env.XDG_DATA_HOME || join(env.HOME || env.USERPROFILE || homedir(), '.local/share')
+  const rawCustom = harnessId === 'deveco-code' ? env.DEVECO_DB : env.OPENCODE_DB
+  const custom = rawCustom && rawCustom !== ':memory:' ? rawCustom : undefined
+  const apps = harnessId === 'codemaker' ? ['codemaker', 'opencode']
+    : harnessId === 'deveco-code' ? ['deveco']
+      : harnessId === 'opencode' ? ['opencode'] : []
   const candidates = [
     ...(custom ? apps.map((app) => isAbsolute(custom) ? custom : join(dataHome, app, custom)) : []),
-    ...apps.flatMap((app) => [join(dataHome, app, `${app}.db`), join(dataHome, app, 'opencode.db')])
+    ...apps.flatMap((app) => harnessId === 'deveco-code'
+      ? [join(dataHome, app, 'deveco.db')]
+      : [join(dataHome, app, `${app}.db`), join(dataHome, app, 'opencode.db')])
   ]
   return candidates.find((path) => existsSync(path))
 }

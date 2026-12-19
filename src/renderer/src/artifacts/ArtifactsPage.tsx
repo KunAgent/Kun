@@ -154,28 +154,6 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
   const empty = status === 'ready' && scopedItems.length === 0
   return (
     <div className="ds-drag flex h-full min-h-0 flex-col bg-ds-main" data-artifacts-page>
-      <div className="ds-stage-inset shrink-0">
-        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-center justify-between gap-3 rounded-[24px] px-3">
-          <div className={`flex min-w-0 items-center gap-2 ${leftSidebarCollapsed && !embedded ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
-            {embedded ? null : <SidebarTitlebarToggleButton
-              onClick={onToggleLeftSidebar}
-              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-            />}
-            <h1 className="truncate text-[15px] font-semibold text-ds-ink">{t('artifactsTitle')}</h1>
-          </div>
-          <div className="ds-no-drag flex items-center gap-1">
-            <button type="button" onClick={() => void refresh()} aria-label={t('artifactsRefresh')} title={t('artifactsRefresh')}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
-              <RefreshCw className={`h-4 w-4 ${status === 'loading' ? 'animate-spin' : ''}`} aria-hidden />
-            </button>
-            {embedded ? null : <button type="button" onClick={closeArtifactsPage} aria-label={t('artifactsClose')} title={t('artifactsClose')}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
-              <X className="h-4 w-4" aria-hidden />
-            </button>}
-          </div>
-        </header>
-      </div>
       <div className="ds-no-drag min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-7 px-6 pb-14 pt-8 sm:px-10">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -327,6 +305,28 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
             </div>
           )}
         </div>
+      </div>
+      <div className="ds-stage-inset -order-1 shrink-0">
+        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-center justify-between gap-3 rounded-[24px] px-3">
+          <div className={`flex min-w-0 items-center gap-2 ${leftSidebarCollapsed && !embedded ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
+            {embedded ? null : <SidebarTitlebarToggleButton
+              onClick={onToggleLeftSidebar}
+              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+              ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+            />}
+            <h1 className="truncate text-[15px] font-semibold text-ds-ink">{t('artifactsTitle')}</h1>
+          </div>
+          <div className="ds-no-drag flex items-center gap-1">
+            <button type="button" onClick={() => void refresh()} aria-label={t('artifactsRefresh')} title={t('artifactsRefresh')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+              <RefreshCw className={`h-4 w-4 ${status === 'loading' ? 'animate-spin' : ''}`} aria-hidden />
+            </button>
+            {embedded ? null : <button type="button" onClick={closeArtifactsPage} aria-label={t('artifactsClose')} title={t('artifactsClose')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+              <X className="h-4 w-4" aria-hidden />
+            </button>}
+          </div>
+        </header>
       </div>
       {whiteboardCreation.newWhiteboardDialogOpen ? (
         <WorkWhiteboardTitleDialog

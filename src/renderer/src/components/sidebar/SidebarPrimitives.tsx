@@ -25,6 +25,7 @@ type SidebarFrameProps = {
   children: ReactNode
   footer?: ReactNode
   showDailyNotes?: boolean
+  hideTitlebarSpacer?: boolean
   onCollapse?: () => void
   className?: string
 }
@@ -62,6 +63,7 @@ export function SidebarFrame({
   children,
   footer,
   showDailyNotes = true,
+  hideTitlebarSpacer = false,
   onCollapse,
   className
 }: SidebarFrameProps): ReactElement {
@@ -76,20 +78,6 @@ export function SidebarFrame({
         className
       )}
     >
-      <div className="ds-sidebar-titlebar-spacer ds-drag shrink-0 pb-2 pt-2">
-        <div className="ds-sidebar-titlebar-row flex min-h-[34px] items-start justify-between">
-          <div aria-hidden className="ds-titlebar-safe-block min-w-[86px]" />
-          {onCollapse ? (
-            <SidebarTitlebarToggleButton
-              onClick={onCollapse}
-              title={title}
-              ariaLabel={title}
-              className="ds-sidebar-titlebar-toggle mt-[5px]"
-            />
-          ) : null}
-        </div>
-      </div>
-
       {children}
 
       {footer ? (
@@ -104,6 +92,24 @@ export function SidebarFrame({
             variant="footer"
           />}
           {footer}
+        </div>
+      ) : null}
+
+      {/* Keep the titlebar drag spacer after scrollable sidebar content in DOM order
+          (visually first via -order-1) to avoid Electron 44/45 #55476 override. */}
+      {!hideTitlebarSpacer ? (
+        <div className="ds-sidebar-titlebar-spacer ds-drag -order-1 shrink-0 pb-2 pt-2">
+          <div className="ds-sidebar-titlebar-row flex min-h-[34px] items-start justify-between">
+            <div aria-hidden className="ds-titlebar-safe-block min-w-[86px]" />
+            {onCollapse ? (
+              <SidebarTitlebarToggleButton
+                onClick={onCollapse}
+                title={title}
+                ariaLabel={title}
+                className="ds-sidebar-titlebar-toggle mt-[5px]"
+              />
+            ) : null}
+          </div>
         </div>
       ) : null}
     </aside>

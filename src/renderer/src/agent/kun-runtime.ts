@@ -419,6 +419,9 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       attachmentIds?: string[]
       /** Queue this turn durably when the thread already has an active turn. */
       enqueueIfBusy?: boolean
+      scheduledFor?: string
+      scheduleTimeZone?: string
+      scheduleMissedPolicy?: 'pause' | 'send_immediately'
       workspaceCheckpointId?: string
       workspaceCheckpointRequestId?: string
       fileReferences?: Array<{ path: string; relativePath: string; name: string; kind?: 'file' | 'directory' }>
@@ -435,6 +438,9 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     userMessageItemId?: string
     status?: 'queued' | 'running' | 'completed' | 'failed' | 'aborted'
     queuedPosition?: number
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: 'pause' | 'send_immediately'
     agentSurface?: 'code' | 'write' | 'design'
     threadAgentSurface?: 'code' | 'write' | 'design'
     designProfile?: DesignTaskProfile
@@ -455,6 +461,9 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
         ? { clientRequestId: options.clientRequestId.trim() }
         : {}),
       ...(options?.enqueueIfBusy === true ? { enqueueIfBusy: true } : {}),
+      ...(options?.scheduledFor?.trim() ? { scheduledFor: options.scheduledFor.trim() } : {}),
+      ...(options?.scheduleTimeZone?.trim() ? { scheduleTimeZone: options.scheduleTimeZone.trim() } : {}),
+      ...(options?.scheduleMissedPolicy ? { scheduleMissedPolicy: options.scheduleMissedPolicy } : {}),
       ...(options?.orchestration === 'graph' ? { orchestration: 'graph' } : {}),
       clientSurface: 'gui',
       ...(selectedModel ? { model: selectedModel } : {}),
@@ -567,6 +576,9 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       threadId: parsed.threadId,
       ...(parsed.status ? { status: parsed.status } : {}),
       ...(parsed.queuedPosition !== undefined ? { queuedPosition: parsed.queuedPosition } : {}),
+      ...(parsed.scheduledFor ? { scheduledFor: parsed.scheduledFor } : {}),
+      ...(parsed.scheduleTimeZone ? { scheduleTimeZone: parsed.scheduleTimeZone } : {}),
+      ...(parsed.scheduleMissedPolicy ? { scheduleMissedPolicy: parsed.scheduleMissedPolicy } : {}),
       turnId: parsed.turnId,
       userMessageItemId: parsed.userMessageItemId,
       ...(parsed.agentSurface ? { agentSurface: parsed.agentSurface } : {}),

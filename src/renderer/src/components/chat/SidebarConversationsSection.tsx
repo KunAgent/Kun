@@ -1,3 +1,4 @@
+import { ScrollRail } from '../ScrollRail'
 import {
   useEffect,
   useMemo,
@@ -27,6 +28,7 @@ import {
 } from './SidebarProjectsSection'
 import { useChatStore } from '../../store/chat-store'
 import {
+  resolvedScheduledActivityForThread,
   sidebarThreadActivity,
   sidebarThreadsHaveRunningActivity
 } from './sidebar-project-selectors'
@@ -338,6 +340,7 @@ export function SidebarConversationsSection({
 
       {!collapsed ? (
         <div className="max-h-[40vh] min-h-0 shrink-0 overflow-y-auto px-1 pb-2 pt-0.5">
+          <ScrollRail compact />
           {renderedConversationThreads.length === 0 ? (
             <button
               type="button"
@@ -364,7 +367,7 @@ export function SidebarConversationsSection({
                   showUnread={activity === 'unread'}
                   showAwaitingInput={activity === 'awaiting-input'}
                   scheduledActivity={activity === 'scheduled'
-                    ? scheduledThreadActivities[thread.id]
+                    ? resolvedScheduledActivityForThread(thread, scheduledThreadActivities)
                     : undefined}
                   onSelect={() => onSelectThread(thread.id)}
                   onContextMenu={noOp}

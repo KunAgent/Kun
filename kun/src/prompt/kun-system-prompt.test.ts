@@ -152,6 +152,49 @@ describe('buildKunTurnContextInstructions', () => {
 })
 
 describe('buildToolPreferenceInstruction', () => {
+  it('prioritizes one native X lookup over parallel web searches regardless of tool order', () => {
+    const tools = ['browser_use', 'x_get_user', 'bash', 'x_search_posts', 'web_fetch', 'x_get_thread']
+      .map((name) => ({ name, description: name }))
+    const instruction = buildToolPreferenceInstruction(tools)
+
+    expect(instruction).toContain('X / Twitter / 推特')
+    expect(instruction).toContain('unless the user specifies another method')
+    expect(instruction).toContain("`x_search_posts` for popular posts (热帖, `sort='top'`)")
+    expect(instruction).toContain("recent updates (`sort='latest'`)")
+    expect(instruction).toContain('Keep `top` for recent popular posts')
+    expect(instruction).toContain('last 3 days (`from_date`, `to_date`)')
+    expect(instruction).toContain('integer `limit` of 10')
+    expect(instruction).toContain('`x_get_thread` for a specific post or thread')
+    expect(instruction).toContain('`x_get_user` for an account')
+    expect(instruction).toContain('Start with one call and wait')
+    expect(instruction).toContain('Do not use browsing, web fetches, third-party rankings, shell commands or mirrors in parallel or as automatic fallbacks')
+    expect(buildToolPreferenceInstruction([...tools].reverse())).toBe(instruction)
+  })
+
+  it('requires sourced X samples and honest failure reporting', () => {
+    const instruction = buildToolPreferenceInstruction([{ name: 'x_search_posts', description: '' }])
+    expect(instruction).toContain('sample, not official platform-wide trends')
+    expect(instruction).toContain('Cite only returned sources')
+    expect(instruction).toContain('report failures or empty results')
+    expect(instruction).toContain('never invent posts or links')
+  })
+
+  it.each(['x_search_posts', 'x_get_thread', 'x_get_user'])('limits X guidance to the advertised %s route', (name) => {
+    const instruction = buildToolPreferenceInstruction([{ name, description: '' }])
+    expect(instruction).toContain(`\`${name}\``)
+    for (const other of ['x_search_posts', 'x_get_thread', 'x_get_user']) {
+      if (other !== name) expect(instruction).not.toContain(other)
+    }
+    if (name !== 'x_search_posts') expect(instruction).not.toContain("sort='top'")
+  })
+
+  it('adds no X guidance for web tools or near matches without native X tools', () => {
+    const tools = ['browser_use', 'web_fetch', 'x_search_posts_disabled']
+      .map((name) => ({ name, description: 'X / Twitter / 推特' }))
+    expect(buildToolPreferenceInstruction(tools)).toBeNull()
+    expect(buildToolPreferenceInstruction([])).toBeNull()
+  })
+
   it('derives coding and state guidance only from advertised built-ins', () => {
     const tools = [
       { name: 'verify_changes', description: 'Verify changes' },

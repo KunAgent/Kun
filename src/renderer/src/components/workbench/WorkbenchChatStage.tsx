@@ -114,6 +114,8 @@ export type WorkbenchChatStageProps = {
   onOpenThread?: (threadId: string) => unknown
   /** Remote-mobile only: opens the bottom-sheet version of the right rail. */
   onOpenMobileRail?: () => void
+  /** Windows fused 52px topbar replaces the inner chat-topbar row. */
+  windowsFusedTopBar?: boolean
   extensionTopBarActions?: readonly RegisteredContribution<'actions.topBar'>[]
   extensionComposerActions?: readonly RegisteredContribution<'actions.composer'>[]
   extensionMessageActions?: readonly RegisteredContribution<'actions.message'>[]
@@ -179,6 +181,7 @@ export function WorkbenchChatStage({
   onOpenRequirementDraft,
   onOpenThread,
   onOpenMobileRail,
+  windowsFusedTopBar = false,
   extensionTopBarActions = [],
   extensionComposerActions = [],
   extensionMessageActions = [],
@@ -283,81 +286,6 @@ export function WorkbenchChatStage({
       <div
         className={`${stageInsetClass} ds-ui-plugin-stage-content relative z-[3] flex min-h-0 min-w-0 flex-1 flex-col`}
       >
-        <header className="chat-topbar ds-topbar-surface relative z-10 flex w-full shrink-0 items-stretch overflow-visible">
-          <div className="chat-topbar-grid grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
-            <div
-              className={`chat-topbar-session flex min-w-0 items-center gap-2.5 ${
-                leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''
-              }`}
-            >
-              <SidebarTitlebarToggleButton
-                onClick={onToggleLeftSidebar}
-                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              />
-              <SessionHeader
-                compact
-                className="min-w-0 flex-1"
-                onOpenRequirementDraft={onOpenRequirementDraft}
-                trajectoryEnabled={Boolean(activeThreadId)}
-                trajectoryOpen={trajectoryOpen}
-                trajectoryRunning={busy || trajectoryData.summary.runningCount > 0}
-                trajectoryFailed={trajectoryData.summary.lastStatus === 'failed'}
-                onToggleTrajectory={() => {
-                  if (!activeThreadId) return
-                  updateTrajectoryUi(activeThreadId, trajectoryOpen
-                    ? { view: 'chat' }
-                    : {
-                        view: 'trajectory',
-                        selectedRecordId: null,
-                        selectedRequestId: null,
-                        timelineRange: null
-                      })
-                }}
-              />
-            </div>
-            <div className="chat-topbar-actions flex min-w-0 flex-wrap items-center justify-end gap-2 self-center">
-              {extensionTopBarActions.length && onExtensionCommand ? (
-                <DeclarativeActionBar
-                  contributions={extensionTopBarActions}
-                  context={{ surface: 'topBar', threadId: activeThreadId }}
-                  onCommand={onExtensionCommand}
-                  compact
-                />
-              ) : null}
-              {isActiveThreadRefreshing(threadRefreshingId, activeThreadId) ? (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground"
-                  role="status"
-                  aria-label={t('threadRefreshing')}
-                >
-                  <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
-                  {t('threadRefreshing')}
-                </span>
-              ) : null}
-              {busy ? (
-                hasLivePendingUserInput(blocks) ? (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/25 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 motion-safe:animate-pulse dark:text-amber-100">
-                    <CircleHelp className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
-                    {t('awaitingYourInput')}
-                  </span>
-                ) : (
-                  <span className="inline-flex shrink-0 rounded-full bg-amber-500/16 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
-                    {t('running')}
-                  </span>
-                )
-              ) : null}
-              <WorkbenchTopActions
-                terminalOpen={terminalOpen}
-                onToggleTerminal={onToggleTerminal}
-                rightWorkspaceExpanded={rightWorkspaceExpanded}
-                onToggleRightWorkspace={onToggleRightWorkspace}
-                onOpenCommandPalette={onOpenCommandPalette}
-                onOpenMobileRail={onOpenMobileRail}
-              />
-            </div>
-          </div>
-        </header>
         {graphChildContext ? (
           <GraphChildSessionBar context={graphChildContext} onBack={onBackToParent} />
         ) : null}
@@ -471,6 +399,86 @@ export function WorkbenchChatStage({
         </div>
         {terminalDrawer}
         </div>
+        {/* Render after the scrollable timeline (visually pinned first via -order-1)
+            so unclipped scrolled-out no-drag regions cannot override the header drag
+            bar in Electron 44/45 (electron/electron#55476). */}
+        {!windowsFusedTopBar ? (
+        <header className="chat-topbar ds-topbar-surface -order-1 relative z-10 flex w-full shrink-0 items-stretch overflow-visible">
+          <div className="chat-topbar-grid grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <div
+              className={`chat-topbar-session flex min-w-0 items-center gap-2.5 ${
+                leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''
+              }`}
+            >
+              <SidebarTitlebarToggleButton
+                onClick={onToggleLeftSidebar}
+                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+              />
+              <SessionHeader
+                compact
+                className="min-w-0 flex-1"
+                onOpenRequirementDraft={onOpenRequirementDraft}
+                trajectoryEnabled={Boolean(activeThreadId)}
+                trajectoryOpen={trajectoryOpen}
+                trajectoryRunning={busy || trajectoryData.summary.runningCount > 0}
+                trajectoryFailed={trajectoryData.summary.lastStatus === 'failed'}
+                onToggleTrajectory={() => {
+                  if (!activeThreadId) return
+                  updateTrajectoryUi(activeThreadId, trajectoryOpen
+                    ? { view: 'chat' }
+                    : {
+                        view: 'trajectory',
+                        selectedRecordId: null,
+                        selectedRequestId: null,
+                        timelineRange: null
+                      })
+                }}
+              />
+            </div>
+            <div className="chat-topbar-actions flex min-w-0 flex-wrap items-center justify-end gap-2 self-center">
+              {extensionTopBarActions.length && onExtensionCommand ? (
+                <DeclarativeActionBar
+                  contributions={extensionTopBarActions}
+                  context={{ surface: 'topBar', threadId: activeThreadId }}
+                  onCommand={onExtensionCommand}
+                  compact
+                />
+              ) : null}
+              {isActiveThreadRefreshing(threadRefreshingId, activeThreadId) ? (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground"
+                  role="status"
+                  aria-label={t('threadRefreshing')}
+                >
+                  <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
+                  {t('threadRefreshing')}
+                </span>
+              ) : null}
+              {busy ? (
+                hasLivePendingUserInput(blocks) ? (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/25 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 motion-safe:animate-pulse dark:text-amber-100">
+                    <CircleHelp className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+                    {t('awaitingYourInput')}
+                  </span>
+                ) : (
+                  <span className="inline-flex shrink-0 rounded-full bg-amber-500/16 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
+                    {t('running')}
+                  </span>
+                )
+              ) : null}
+              <WorkbenchTopActions
+                terminalOpen={terminalOpen}
+                onToggleTerminal={onToggleTerminal}
+                rightWorkspaceExpanded={rightWorkspaceExpanded}
+                onToggleRightWorkspace={onToggleRightWorkspace}
+                onOpenCommandPalette={onOpenCommandPalette}
+                onOpenMobileRail={onOpenMobileRail}
+              />
+            </div>
+          </div>
+        </header>
+        ) : null}
       </div>
     </section>
   )

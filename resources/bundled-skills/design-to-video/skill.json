@@ -1,0 +1,27 @@
+{
+  "id": "design-to-video",
+  "name": "Design to Video",
+  "version": "1.0.0",
+  "description": "Turn Kun Design boards (.kun-design HTML screens and DESIGN.md tokens) into programmatic product demo videos or explainer animations using Remotion, Motion Canvas, or Manim.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/design-to-video",
+      "/design-video"
+    ],
+    "promptPatterns": [
+      "设计稿转视频",
+      "演示视频",
+      "宣传视频",
+      "Remotion",
+      "Motion Canvas",
+      "Manim",
+      "design to video",
+      "product demo video"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 0
+}

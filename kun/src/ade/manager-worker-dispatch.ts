@@ -1,3 +1,4 @@
+import { WorkerBaselineSchema, isolatedBatchItem, resolveWorkerBaselines } from './manager-worker-baseline.js'
 import { workerBatchResult } from './worker-batch-result.js'
 import {
   defaultResearchArtifactPath,
@@ -37,6 +38,7 @@ const SavedItemSchema = z.object({
 })
 const PayloadSchema = z.object({
   items: z.array(SavedItemSchema).min(1).max(16),
+  baselines: z.array(WorkerBaselineSchema).min(1).max(16).optional(),
   security: ChildSecuritySnapshot,
   threadPolicy: z.object({ approvalPolicy: z.string(), sandboxMode: z.string(), approvalReviewer: z.string() }),
   originalTitle: z.string(), originalTask: z.string(),
@@ -51,9 +53,14 @@ function assignmentIds(intent: AgentDispatchIntent, index: number) {
 /** Durable start decisions for ordinary model-initiated Code dispatch. */
 export class ManagerWorkerDispatch {
   private readonly replacing = new Set<string>()
+  private readonly proposingBatches = new Map<string, Promise<WorkerCreateResult>>()
   constructor(private readonly deps: ManagerRuntimeDeps, private readonly runtime: ManagerRuntime) {
     deps.agentDispatchService?.registerHandler('worker', {
       validate: (intent, signal) => this.validate(intent, signal),
+      updatePayload: (intent, _recommendation, payload) => {
+        if (payload && intent.payload.baselines) throw new Error('Batch execution payload is frozen.')
+        return payload ?? intent.payload
+      },
       ...(deps.reviewDispatch ? { review: deps.reviewDispatch } : {}),
       start: (intent, signal) => this.start(intent, signal),
       cancel: (intent) => this.cancel(intent),
@@ -72,7 +79,13 @@ export class ManagerWorkerDispatch {
 
   async createBatch(ctx: ManagerToolContext, raw: unknown, context: ToolHostContext) {
     const { items } = WorkerCreateBatchInputSchema.parse(raw)
-    const result = await this.propose(ctx, items, context)
+    const id = stableAgentDispatchIntentId({ kind: 'worker', source: {
+      threadId: ctx.threadId, turnId: ctx.turnId, toolCallId: context.activeToolCallId!
+    } })
+    const proposal = this.proposingBatches.get(id) ?? this.propose(ctx, items, context, true)
+      .finally(() => this.proposingBatches.delete(id))
+    this.proposingBatches.set(id, proposal)
+    const result = await proposal
     const intent = result.dispatchIntentId ? await this.deps.agentDispatchService?.get(result.dispatchIntentId) : undefined
     return workerBatchResult(this.deps, result, intent, intent ? this.inputs(intent) : items)
   }
@@ -112,7 +125,7 @@ export class ManagerWorkerDispatch {
     return { ...resolved, permission: permission.effective, definition, isolation }
   }
 
-  private async propose(ctx: ManagerToolContext, items: WorkerCreateInput[], context: ToolHostContext): Promise<WorkerCreateResult> {
+  private async propose(ctx: ManagerToolContext, items: WorkerCreateInput[], context: ToolHostContext, batch = false): Promise<WorkerCreateResult> {
     const refused = await newManagerWorkRefusal(this.deps, ctx.threadId, ctx.turnId)
     if (refused) return refused
     if (!this.deps.delegation) return { ok: false, refusal: 'admission', userReport: 'The delegation runtime is unavailable.' }
@@ -134,6 +147,7 @@ export class ManagerWorkerDispatch {
       const saved: Array<{ input: WorkerCreateInput & { agent: import('../contracts/harness.js').HarnessRoute };
         selection?: import('../contracts/ade.js').WorkerRecord['selection']; profileId?: string;
         definition: import('../contracts/harness.js').HarnessDefinition }> = []
+      if (batch) items = items.map(isolatedBatchItem)
       for (const input of items) {
         const resolved = await this.resolve(ctx, input)
         const normalizedArtifactPath = input.taskKind === 'research'
@@ -191,6 +205,7 @@ export class ManagerWorkerDispatch {
         },
         payload: {
           items: saved.map(({ definition: _definition, ...entry }) => entry),
+          ...(batch ? { baselines: await resolveWorkerBaselines(this.deps, ctx, items) } : {}),
           security: childSecurity(context),
           threadPolicy: { approvalPolicy: thread?.approvalPolicy ?? policySnapshot.approvalPolicy,
             sandboxMode: thread?.sandboxMode ?? policySnapshot.sandboxMode,
@@ -298,6 +313,9 @@ export class ManagerWorkerDispatch {
     const { ctx } = await this.context(intent, signal)
     if (intent.recommendation.workspace !== ctx.workspace) throw new Error('The dispatch workspace cannot differ from its source task.')
     const payload = PayloadSchema.parse(intent.payload)
+    if ((payload.baselines || payload.items.length > 1) && payload.baselines?.length !== payload.items.length) {
+      throw new Error('Batch baseline missing; propose a new batch rather than using a moving ref.')
+    }
     for (const [index, input] of this.inputs(intent).entries()) {
       const resolved = await this.resolve(ctx, input, payload.items[index].input.agent)
       const assignment = intent.recommendation.assignments?.[index] ?? (payload.items.length === 1
@@ -344,7 +362,10 @@ export class ManagerWorkerDispatch {
         } : cardProfileId ? { profileId: cardProfileId } : {}) }
       const current = await this.deps.agentDispatchService?.get(intent.intentId)
       if (current?.cancellationRequested || current?.takenOver || signal.aborted) break
-      const result = await this.runtime.createWorkerNow(ctx, inputs[index], context, allocation)
+      const pin = payload.baselines?.[index]
+      const result = await this.runtime.createWorkerNow(ctx, inputs[index], context, allocation,
+        pin ? { ...pin, parallelGroupId: intent.intentId,
+          replacement: payload.items[index].fallbackCount === 1 || (inputs.length === 1 && intent.replacementCount === 1) } : undefined)
       if (!result.ok || !result.workerId || !result.dispatchId) {
         for (let skipped = index; skipped < inputs.length; skipped += 1) {
           const skippedIds = assignmentIds(intent, skipped)

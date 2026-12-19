@@ -288,7 +288,8 @@ export class ExtensionRegistry {
     extensionId: string,
     workspaceKey: string,
     permissions: string[] | undefined,
-    expectedVersion: string
+    expectedVersion: string,
+    enableAfterApply = false
   ): Promise<ExtensionRegistryEntry> {
     if (!/^[a-f0-9]{64}$/.test(workspaceKey)) {
       throw extensionError('EXTENSION_WORKSPACE_KEY_INVALID', 'Workspace key is invalid', {
@@ -323,6 +324,7 @@ export class ExtensionRegistry {
           )
         }
         entry.workspacePermissionGrants[workspaceKey] = grant
+        if (enableAfterApply) entry.workspaceEnablement[workspaceKey] = true
       }
       result = structuredClone(entry)
       return registry
@@ -355,7 +357,7 @@ export class ExtensionRegistry {
   async registerDevelopment(
     extensionId: string,
     development: DevelopmentExtensionRecord,
-    options: { enable?: boolean; select?: boolean } = {}
+    options: { enable?: boolean; select?: boolean; reviewedWorkspaceKey?: string } = {}
   ): Promise<ExtensionRegistryEntry> {
     assertDevelopmentRecord(extensionId, development)
     let result: ExtensionRegistryEntry | undefined
@@ -365,6 +367,11 @@ export class ExtensionRegistry {
       if (options.select ?? true) {
         entry.useDevelopment = true
         entry.workspacePermissionGrants = {}
+        if (options.reviewedWorkspaceKey) {
+          entry.globallyEnabled = false
+          entry.workspacePermissionGrants[options.reviewedWorkspaceKey] = [...development.grantedPermissions]
+          entry.workspaceEnablement[options.reviewedWorkspaceKey] = true
+        }
       }
       result = structuredClone(entry)
       return registry
@@ -374,7 +381,8 @@ export class ExtensionRegistry {
 
   async reloadDevelopment(
     extensionId: string,
-    replacement: Omit<DevelopmentExtensionRecord, 'registeredAt' | 'generation'>
+    replacement: Omit<DevelopmentExtensionRecord, 'registeredAt' | 'generation'>,
+    scope?: { workspaceKey: string; reviewed: boolean; previousDigest: string }
   ): Promise<ExtensionRegistryEntry> {
     let result: ExtensionRegistryEntry | undefined
     await this.mutate((registry) => {
@@ -391,8 +399,23 @@ export class ExtensionRegistry {
         generation: current.generation + 1
       }
       assertDevelopmentRecord(extensionId, next)
+      if (scope && (!entry.useDevelopment || current.digest !== scope.previousDigest || current.path !== next.path)) {
+        throw extensionError('EXTENSION_VERSION_CONFLICT', 'Development source changed during review', { extensionId })
+      }
       entry.development = next
-      if (entry.useDevelopment) entry.workspacePermissionGrants = {}
+      if (entry.useDevelopment) {
+        // A protected reload may retain only this workspace's existing grant. A
+        // different mutable source still invalidates other workspace reviews.
+        const prior = scope && entry.workspacePermissionGrants[scope.workspaceKey]
+        if (!scope || current.digest !== next.digest) entry.workspacePermissionGrants = {}
+        if (scope?.reviewed) {
+          if (next.grantedPermissions.some((p) => !current.grantedPermissions.includes(p))) entry.globallyEnabled = false
+          entry.workspacePermissionGrants[scope.workspaceKey] = [...next.grantedPermissions]
+          entry.workspaceEnablement[scope.workspaceKey] = true
+        } else if (scope && prior) {
+          entry.workspacePermissionGrants[scope.workspaceKey] = prior.filter((p) => next.grantedPermissions.includes(p))
+        }
+      }
       result = structuredClone(entry)
       return registry
     })

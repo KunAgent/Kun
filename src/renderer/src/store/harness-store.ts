@@ -333,10 +333,10 @@ export async function refreshClaudeAccountModels(accountId: string): Promise<voi
   if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
 }
 
-export function loadClaudeAccountModelDetails(accountId: string): Promise<void> {
+export function loadClaudeAccountModelDetails(accountId: string, force = false): Promise<void> {
   const generation = generationFor('claude-code')
   const key = JSON.stringify([accountId, useHarnessStore.getState().claudeAccountsRevision, generation])
-  if (attemptedClaudeModelDetails.has(key)) return Promise.resolve()
+  if (!force && attemptedClaudeModelDetails.has(key)) return Promise.resolve()
   const pending = pendingClaudeModelDetails.get(key)
   if (pending) return pending
   const request = harnessAccountsClient('claude-code').modelDetails(accountId).then((snapshot) => {

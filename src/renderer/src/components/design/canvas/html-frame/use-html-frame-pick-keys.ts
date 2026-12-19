@@ -40,7 +40,7 @@ export function useHtmlFramePickKeys(options: Options): void {
       event.stopImmediatePropagation()
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.target instanceof Element && event.target.closest('dialog[data-design-icons]')) return
+      if (event.target instanceof Element && event.target.closest('dialog[data-design-icons], .kun-export-menu')) return
       const o = latest.current
       if (event.key === 'Alt') { o.onAlt(true); return }
       if (event.metaKey || event.ctrlKey || event.altKey) return

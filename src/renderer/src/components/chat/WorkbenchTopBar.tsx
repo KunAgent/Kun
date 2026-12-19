@@ -3,7 +3,7 @@ import { TerminalAttentionBadge, useTerminalButtonTooltip } from '../terminal/Te
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { EditorInfo } from '@shared/editor'
 import { RailCollapseButton, RailReopenButton, useRailCollapseStore } from '../workbench/rail-collapse'
-import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
+import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, WorkbenchSideRailTop, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
 import {
   Check,
   Ellipsis,
@@ -536,7 +536,9 @@ export function WorkbenchSideRail({
 
   return (
     <WorkbenchSideRailSurface className="code-side-rail">
-      <RailCollapseButton />
+      <WorkbenchSideRailTop>
+        <RailCollapseButton />
+      </WorkbenchSideRailTop>
       <WorkbenchSideRailDivider />
       {groups.map((group, index) => (
         <Fragment key={index}>

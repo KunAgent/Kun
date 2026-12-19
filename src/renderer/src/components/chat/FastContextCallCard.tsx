@@ -1,13 +1,21 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement
+} from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   ArrowUpRight,
-  ChevronDown,
+  Check,
   ChevronRight,
   CircleAlert,
-  Glasses,
-  ListChecks,
-  Loader2,
+  Copy,
   Lock
 } from 'lucide-react'
 import type { TFunction } from 'i18next'
@@ -18,7 +26,9 @@ import { SubagentStopControl } from './SubagentStopControl'
 import { firstUsefulLine, type FastContextInputTask } from './fast-context-card-copy'
 import {
   buildFastContextBatchesFromSteps,
+  countFastContextFiles,
   formatBytes,
+  formatFastContextDurationParts,
   parseFastContextLiveMetadata,
   parseFastContextOutput,
   type ParsedFastContextOutput
@@ -27,8 +37,11 @@ import { isTerminal, subagentStatusText, useOnScreen, type CardStatus, type Fast
 import { useFastContextSteps } from './use-fast-context-steps'
 import './fast-context-card.css'
 
-const control = 'min-h-8 shrink-0 rounded-lg px-2 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
 const genericTitle = /^fast\s*context(?: retrieval)?$/i
+const TOOLTIP_OPEN_DELAY_MS = 140
+const TOOLTIP_MARGIN_PX = 8
+const TOOLTIP_GAP_PX = 8
+const TOOLTIP_POINTER_INSET_PX = 14
 
 export type FastContextAcpView = {
   isWrapper?: boolean
@@ -40,7 +53,7 @@ export type FastContextAcpView = {
 }
 
 export function FastContextCallCard({
-  childId, status, onOpenChild, inGroup, title, query, summary, error, activity, pack, rawDetail, rawMeta, inputTasks, acp, model, elapsed, stepCount, t
+  childId, status, onOpenChild, inGroup, title, query, summary, error, activity, pack, rawDetail, rawMeta, inputTasks, acp, model, elapsed, durationMs, stepCount, t
 }: {
   childId?: string
   status: CardStatus
@@ -58,6 +71,7 @@ export function FastContextCallCard({
   acp?: FastContextAcpView
   model?: string
   elapsed: string
+  durationMs?: number
   stepCount?: number
   t: TFunction<'common'>
 }): ReactElement {
@@ -68,7 +82,7 @@ export function FastContextCallCard({
   const [cardOpen, setCardOpen] = useState(true)
   const [settledStepsOpen, setSettledStepsOpen] = useState<boolean>()
   const [rawOpenOverride, setRawOpenOverride] = useState<boolean>()
-  const [copied, setCopied] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => { if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current) }, [])
 
@@ -110,6 +124,7 @@ export function FastContextCallCard({
   const stepListId = useId()
   const resultDetailsId = useId()
   const rawOutputId = useId()
+  const queryTipId = useId()
 
   const tasks = parsed.tasks.length > 0
     ? parsed.tasks
@@ -128,9 +143,8 @@ export function FastContextCallCard({
   const prompts = tasks ?? (effectiveQuery ? [{ index: 0, title: '', query: effectiveQuery }] : [])
 
   const topSummary = parsed.summary
-  const compactResult = !active && status === 'done' && parsed.kind !== 'fallback'
-  const isPartial = compactResult && parsed.quality === 'partial'
   const hasEvidence = parsed.evidence.length > 0
+  const fileCount = useMemo(() => countFastContextFiles(parsed.evidence), [parsed.evidence])
   const degraded = Boolean(acp && status === 'done' && !returning && parsed.kind === 'fallback')
   const wrapperDegraded = Boolean(degraded && acp?.isWrapper !== false)
   const canonicalEmpty = Boolean(degraded && acp?.isWrapper === false)
@@ -142,14 +156,10 @@ export function FastContextCallCard({
     Boolean(parsed.rawFallback) &&
     (status === 'done' || !childId)
   )
-  const showResult = !active && (
-    parsed.kind === 'summary-only' ||
-    (parsed.kind === 'structured' && (
-      Boolean(topSummary) ||
-      parsed.evidence.length > 0 ||
-      parsed.tasks.some((task) => Boolean(task.conclusion))
-    ))
-  )
+  const isSettledDone = !active && status === 'done' && !wrapperDegraded && !isNativeFallback
+  const isPartial = isSettledDone && parsed.kind !== 'fallback' && parsed.quality === 'partial'
+  const copyText = !active && !degraded && !isNativeFallback ? buildCopyableConclusion(parsed) : undefined
+  const isNoMatches = isSettledDone && !hasEvidence && !copyText
 
   const rawOutput = (acp ? acp.rawOutput?.trim() : parsed.rawFallback) || undefined
   const rawOpen = rawOpenOverride ?? (wrapperDegraded || isNativeFallback)
@@ -171,38 +181,33 @@ export function FastContextCallCard({
         ? t('fastContextAcpRejectedStatus', { defaultValue: 'Call rejected' })
         : acp && status === 'stopped'
           ? t('fastContextStepCancelled', { defaultValue: 'Cancelled' })
-          : isPartial
-            ? t('fastContextStatusPartial', { defaultValue: 'Partial' })
-            : isNativeFallback
-              ? t('fastContextStatusUnstructured', { defaultValue: 'Unstructured' })
-              : subagentStatusText(status, t)
+          : status === 'failed'
+            ? t('fastContextStatusFailed', { defaultValue: subagentStatusText('failed', t) })
+            : isPartial
+              ? t('fastContextStatusPartial', { defaultValue: 'Partial' })
+              : isNativeFallback
+                ? t('fastContextStatusUnstructured', { defaultValue: 'Unstructured' })
+                : subagentStatusText(status, t)
 
-  const showStatusBadge =
-    awaitingApproval ||
-    rejectedBeforeRetrieval ||
-    status === 'failed' ||
-    status === 'stopped' ||
-    isNativeFallback ||
-    (!acp && (status === 'running' || status === 'queued'))
-  const statusTone = awaitingApproval || isNativeFallback
-    ? 'rounded-full bg-amber-500/10 dark:bg-amber-500/15 px-2 py-[1px] text-amber-800 dark:text-amber-300'
-    : status === 'failed' || rejectedBeforeRetrieval
-      ? 'rounded-full bg-ds-danger-soft px-2 py-[1px] text-ds-danger dark:text-red-300'
-      : status === 'running'
-        ? 'text-accent'
-        : 'text-ds-muted'
+  const elapsedDisplay = useMemo(() => {
+    if (awaitingApproval || rejectedBeforeRetrieval) return ''
+    const ms = active
+      ? liveMetaBatch?.metrics.elapsedMs
+      : (typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : undefined)
+    if (ms !== undefined) {
+      const parts = formatFastContextDurationParts(ms, active)
+      return parts.kind === 'seconds'
+        ? t('fastContextDurationSeconds', { seconds: parts.seconds, defaultValue: '{{seconds}}s' })
+        : parts.text
+    }
+    return elapsed
+  }, [active, awaitingApproval, durationMs, elapsed, liveMetaBatch?.metrics.elapsedMs, rejectedBeforeRetrieval, t])
 
   const count = stepCount ?? (activeBatchData.metrics.totalOps || steps.length)
-  const stepsToggleText = stepsOpen
-    ? t('fastContextHideSteps', { defaultValue: 'Hide steps' })
-    : count > 0
-      ? t('fastContextShowStepCount', { count, defaultValue: 'Show {{count}} steps' })
-      : t('fastContextShowSteps', { defaultValue: 'Show steps' })
   const toggleSteps = (): void => setSettledStepsOpen(!stepsOpen)
   const cardToggleLabel = cardOpen
     ? t('fastContextCollapseCard', { defaultValue: 'Collapse Fast Context' })
     : t('fastContextExpandCard', { defaultValue: 'Expand Fast Context' })
-  const CardChevron = cardOpen ? ChevronDown : ChevronRight
 
   const visibleError = status === 'failed' ? firstUsefulLine(error ?? parsed.error, 240) : undefined
   const nonFatalError = !active && status === 'done' ? firstUsefulLine(parsed.error, 240) : undefined
@@ -210,33 +215,73 @@ export function FastContextCallCard({
   const showPendingTaskPills = Boolean(
     acp && active && !awaitingApproval && !childId && activeBatchData.batches.length === 0 && tasks && tasks.length > 0
   )
-  const hasCoverageNotice = !active && parsed.kind === 'structured' && (
-    parsed.droppedCount > 0 || parsed.truncated || parsed.missing.length > 0
-  )
   const multipleTasks = taskCount > 1 || steps.some((step) => step.taskIndexes.some((index) => index > 0))
-  const copyText = !active && !degraded && !isNativeFallback ? buildCopyableConclusion(parsed) : undefined
-  const compactDetailsAvailable = Boolean(childId || (hasEvidence && copyText))
   const footerBytes = polledBatchData.metrics.bytesScanned ?? liveMetaBatch?.metrics.bytesScanned
-  const showFooter = cardOpen && !awaitingApproval
+  const showRawToggle = Boolean((wrapperDegraded || rejectedBeforeRetrieval || isNativeFallback) && rawOutput)
+  const detailsAvailable = Boolean(
+    childId ||
+    (hasEvidence && copyText) ||
+    (acp && !rejectedBeforeRetrieval) ||
+    wrapperDegraded ||
+    rejectedBeforeRetrieval ||
+    Boolean(model)
+  )
+
+  const { triggerRef, queryRef, tipRef, tipOpen, tipHandlers } = useQueryTooltip(fullQueryTooltip, taskTitle)
 
   const copyConclusion = (): void => {
-    if (!copyText || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
-    void navigator.clipboard.writeText(copyText).then(() => {
-      setCopied(true)
+    if (!copyText || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopyState('failed')
       if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1800)
-    }).catch(() => undefined)
+      copyTimerRef.current = setTimeout(() => setCopyState('idle'), 1800)
+      return
+    }
+    void navigator.clipboard.writeText(copyText).then(() => {
+      setCopyState('copied')
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopyState('idle'), 1800)
+    }).catch(() => {
+      setCopyState('failed')
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopyState('idle'), 1800)
+    })
   }
 
+  const copyButtonLabel = copyState === 'copied'
+    ? t('fastContextCopied', { defaultValue: 'Copied' })
+    : copyState === 'failed'
+      ? t('fastContextCopyFailed', { defaultValue: 'Copy failed' })
+      : t('fastContextCopyConclusion', { defaultValue: 'Copy conclusion' })
+
+  const openProcessButton = childId ? (
+    <button
+      type="button"
+      className="ds-fc-inline-action"
+      onClick={onOpenChild}
+      title={t('exploreViewProcess')}
+      aria-label={t('exploreViewProcess')}
+      data-testid="explore-open-process-button"
+    >
+      <span className="ds-fc-action-label">{t('exploreViewProcessShort')}</span>
+      <ArrowUpRight size={13} aria-hidden="true" />
+    </button>
+  ) : null
+
   const stepHistory = childId && !active && !awaitingApproval && stepsOpen ? (
-    <div id={stepListId} className={`px-3 pb-2.5${acp && status === 'stopped' ? ' opacity-70' : ''}`}>
+    <div id={stepListId} className={`ds-fc-history-steps${acp && status === 'stopped' ? ' opacity-70' : ''}`}>
       {polledBatchData.batches.length > 0 ? (
-        <FastContextStepList key={childId} batchData={polledBatchData} active={false}
-          mode="history" multipleTasks={multipleTasks} t={t} />
+        <FastContextStepList
+          key={childId}
+          batchData={polledBatchData}
+          active={false}
+          mode="history"
+          multipleTasks={multipleTasks}
+          t={t}
+        />
       ) : failed ? (
-        <div className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-ds-muted">
+        <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-ds-muted">
           <span>{t('fastContextStepsUnavailable', { defaultValue: 'Could not load retrieval steps.' })}</span>
-          <button type="button" className={control} onClick={reload}>
+          <button type="button" className="ds-fc-inline-action" onClick={reload}>
             {t('fastContextReloadSteps', { defaultValue: 'Reload steps' })}
           </button>
         </div>
@@ -248,461 +293,549 @@ export function FastContextCallCard({
     </div>
   ) : <div id={stepListId} hidden />
 
-  const openProcessButton = childId ? (
-    <button type="button" className={`${control} inline-flex min-w-8 items-center justify-center gap-1`}
-      onClick={onOpenChild} title={t('exploreViewProcess')} aria-label={t('exploreViewProcess')}
-      data-testid="explore-open-process-button">
-      {compactResult ? t('exploreViewProcessShort') : null}
-      <ArrowUpRight size={14} aria-hidden="true" />
-      {!compactResult && !active ? t('exploreViewProcessShort') : null}
-    </button>
-  ) : null
+  // Header metadata: one unified strip across running, completed, collapsed, partial, no-match, and failure states.
+  let visiblePrimaryMeta: ReactElement | null = null
+  let statusHiddenText: string | undefined
+
+  if (awaitingApproval) {
+    visiblePrimaryMeta = (
+      <span className="ds-fc-meta-badge ds-fc-meta-warn" data-testid="fast-context-status">
+        <Lock size={12.5} aria-hidden="true" />
+        {statusLabel}
+      </span>
+    )
+  } else if (rejectedBeforeRetrieval || status === 'failed') {
+    visiblePrimaryMeta = (
+      <span className="ds-fc-meta-badge ds-fc-meta-danger" data-testid="fast-context-status">
+        <CircleAlert size={13} aria-hidden="true" />
+        {statusLabel}
+      </span>
+    )
+  } else if (status === 'stopped') {
+    visiblePrimaryMeta = (
+      <span className="ds-fc-meta-badge" data-testid="fast-context-status">{statusLabel}</span>
+    )
+  } else if (wrapperDegraded || isNativeFallback) {
+    visiblePrimaryMeta = (
+      <span className="ds-fc-meta-badge ds-fc-meta-warn" data-testid="fast-context-status">
+        <AlertTriangle size={13} aria-hidden="true" />
+        {statusLabel}
+      </span>
+    )
+  } else if (active) {
+    if (returning || status === 'queued') {
+      visiblePrimaryMeta = (
+        <span className="ds-fc-meta-badge" data-testid="fast-context-status">{statusLabel}</span>
+      )
+    } else if (!cardOpen) {
+      visiblePrimaryMeta = (
+        <span className="ds-fc-meta-badge" data-testid="fast-context-status">
+          {t('fastContextStatusSearching', { defaultValue: 'Searching' })}
+        </span>
+      )
+    } else {
+      statusHiddenText = statusLabel
+    }
+  } else if (hasEvidence) {
+    if (isPartial && !cardOpen) {
+      visiblePrimaryMeta = (
+        <span className="ds-fc-meta-badge ds-fc-meta-warn" data-testid="fast-context-status">{statusLabel}</span>
+      )
+    } else {
+      statusHiddenText = statusLabel
+      visiblePrimaryMeta = (
+        <span data-testid="fast-context-file-count">
+          {t('fastContextOpFiles', {
+            count: fileCount,
+            defaultValue: fileCount === 1 ? '{{count}} file' : '{{count}} files'
+          })}
+        </span>
+      )
+    }
+  } else if (isNoMatches) {
+    statusHiddenText = statusLabel
+    visiblePrimaryMeta = (
+      <span data-testid="fast-context-no-matches-badge">
+        {t('fastContextStatusNoMatches', { defaultValue: 'No matches' })}
+      </span>
+    )
+  } else {
+    statusHiddenText = statusLabel
+  }
 
   return (
     <section
       ref={cardRef}
-      className={`ds-fc-card${compactResult ? ' ds-fc-compact' : ''} ${inGroup ? 'border-t border-ds-border-muted first:border-t-0' : 'overflow-hidden rounded-xl border border-ds-border bg-ds-card'}`}
+      className={`ds-fc-card${inGroup ? ' ds-fc-in-group' : ''}`}
       aria-label={['Fast Context', taskTitle, acp ? chipText : '', statusLabel].filter(Boolean).join(' · ')}
       data-testid="subagent-call-card"
       data-explore="true"
       data-acp={acp ? 'true' : undefined}
+      data-open={cardOpen ? 'true' : 'false'}
       data-activity-label={activity ?? ''}
-      data-conclusion-expanded={compactResult && cardOpen && hasEvidence && stepsOpen && copyText ? 'true' : 'false'}
+      data-conclusion-expanded={!active && isSettledDone && cardOpen && hasEvidence && stepsOpen && copyText ? 'true' : 'false'}
     >
-      {compactResult ? (
-        <div className="ds-fc-compact-head" data-subagent-header>
-          <button type="button" className="ds-fc-head-trigger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-            aria-controls={bodyId} aria-expanded={cardOpen} aria-label={cardToggleLabel}
-            onClick={() => setCardOpen((value) => !value)} data-testid="fast-context-card-toggle">
-            <Glasses size={14} className="shrink-0 text-ds-muted" aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap font-semibold text-ds-ink">Fast Context</span>
-            <span className="min-w-0 flex-1 truncate text-ds-muted" title={fullQueryTooltip} data-subagent-name>{taskTitle}</span>
-            {elapsed ? <span className="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-ds-muted" data-subagent-trailing>{elapsed}</span> : null}
-            <CardChevron size={14} className="shrink-0 text-ds-muted" aria-hidden="true" />
-          </button>
-          <span className="sr-only" data-testid="fast-context-status">{statusLabel}</span>
-          <span hidden data-testid="subagent-route-metadata" data-agent-id="explore" data-model={model ?? ''} />
-        </div>
-      ) : (
-      <div className="ds-fc-head px-2.5 py-2" data-subagent-header>
+      <div className="ds-fc-head" data-subagent-header>
         <button
+          ref={triggerRef}
           type="button"
-          className="ds-fc-head-trigger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="ds-fc-head-trigger"
           aria-controls={bodyId}
           aria-expanded={cardOpen}
           aria-label={cardToggleLabel}
-          onClick={() => setCardOpen((v) => !v)}
+          aria-describedby={tipOpen && fullQueryTooltip && typeof document !== 'undefined' ? queryTipId : undefined}
+          onClick={() => setCardOpen((value) => !value)}
+          onFocus={tipHandlers.onTriggerFocus}
+          onBlur={tipHandlers.onTriggerBlur}
           data-testid="fast-context-card-toggle"
         >
-          <HeaderGlyph
-            active={active}
-            awaitingApproval={awaitingApproval}
-            status={status}
-            degraded={wrapperDegraded || isNativeFallback}
-          />
-          <span className="shrink-0 text-[13px] font-semibold text-ds-muted">Fast Context</span>
+          <span className="ds-fc-brand">Fast Context</span>
           {taskTitle ? (
             <span
-              className="min-w-0 truncate text-[13.5px] font-semibold text-ds-ink"
-              title={fullQueryTooltip}
+              ref={queryRef}
+              className="ds-fc-query"
+              title={tipOpen ? undefined : fullQueryTooltip}
               data-subagent-name
+              onPointerEnter={tipHandlers.onQueryPointerEnter}
+              onPointerLeave={tipHandlers.onQueryPointerLeave}
             >
               {taskTitle}
             </span>
           ) : null}
-          <CardChevron size={15} className="shrink-0 text-ds-faint" aria-hidden="true" />
+          <span className="ds-fc-meta">
+            {visiblePrimaryMeta}
+            {visiblePrimaryMeta && elapsedDisplay ? (
+              <span className="ds-fc-meta-sep" aria-hidden="true">·</span>
+            ) : null}
+            {elapsedDisplay ? (
+              <span className="ds-fc-elapsed" data-subagent-trailing>{elapsedDisplay}</span>
+            ) : null}
+          </span>
+          <ChevronRight size={14} className="ds-fc-head-chevron" aria-hidden="true" />
         </button>
 
-        <div className="ds-fc-head-tail">
-          {acp ? (
-            <span
-              className="inline-flex h-[22px] max-w-[12rem] items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-card pl-1 pr-2 text-[11px] font-medium text-ds-muted"
-              title={t('fastContextAcpSourceTitle', { agent: displayAgent, defaultValue: 'Started by {{agent}} via MCP kun-tools' })}
-              data-testid="fast-context-acp-source"
-            >
-              <span className="h-3.5 w-3.5 shrink-0 rounded-full bg-gradient-to-br from-[#4f8cff] to-[#a46bff]" aria-hidden="true" />
-              <span className="truncate">{chipText}</span>
-            </span>
-          ) : null}
-          <span
-            className={showStatusBadge ? `shrink-0 whitespace-nowrap text-[11px] font-medium ${statusTone}` : 'sr-only'}
-            data-testid="fast-context-status"
-          >
-            {statusLabel}
-          </span>
-          {elapsed && !awaitingApproval && !rejectedBeforeRetrieval ? (
-            <span className="shrink-0 px-1 text-[12px] font-medium tabular-nums text-ds-muted" data-subagent-trailing>
-              {elapsed}
-            </span>
-          ) : null}
-          {active && !returning && !awaitingApproval ? (
-            <span className="[&_button]:min-h-8 [&_button]:min-w-8">
-              <SubagentStopControl childId={childId} active t={t} />
-            </span>
-          ) : null}
-          {(wrapperDegraded || isNativeFallback) && rawOutput ? (
-            <button
-              type="button"
-              className={control}
-              aria-controls={rawOutputId}
-              aria-expanded={rawOpen}
-              onClick={() => setRawOpenOverride(!rawOpen)}
-              data-testid="fast-context-raw-toggle"
-            >
-              {t('fastContextAcpRawOutput', { defaultValue: 'Raw output' })}
-            </button>
-          ) : null}
-          {openProcessButton}
-          {childId && !active ? (
-            <button
-              type="button"
-              className={`${control} grid min-w-8 place-items-center`}
-              title={stepsToggleText}
-              aria-label={stepsToggleText}
-              aria-controls={stepListId}
-              aria-expanded={stepsOpen}
-              onClick={toggleSteps}
-              data-testid="fast-context-step-toggle"
-            >
-              <ListChecks size={15} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
+        {active && !returning && !awaitingApproval && childId ? (
+          <SubagentStopControl
+            childId={childId}
+            active
+            variant="icon"
+            stopLabel={t('fastContextStopAction', { defaultValue: 'Stop retrieval' })}
+            stoppingLabel={t('fastContextStoppingAction', { defaultValue: 'Stopping retrieval' })}
+            t={t}
+          />
+        ) : null}
+
+        {statusHiddenText ? (
+          <span className="sr-only" data-testid="fast-context-status">{statusHiddenText}</span>
+        ) : null}
+        <span hidden data-testid="subagent-route-metadata" data-agent-id="explore" data-model={model ?? ''} />
       </div>
-      )}
+
+      {tipOpen && fullQueryTooltip && typeof document !== 'undefined'
+        ? createPortal(
+          <div ref={tipRef} id={queryTipId} role="tooltip" className="ds-fc-query-tip" data-testid="fast-context-query-tooltip">
+            {fullQueryTooltip}
+          </div>,
+          document.body
+        )
+        : null}
 
       <div id={bodyId} hidden={!cardOpen}>
-        {cardOpen && compactResult ? (
-          <>
-            {hasEvidence ? <FastContextEvidenceDetail parsed={parsed} compact t={t} /> : copyText ? (
-              <AssistantMarkdown text={copyText} streaming={false} className="ds-markdown break-words px-1.5 py-2 text-[13px] leading-5 text-ds-ink" />
-            ) : (
-              <p className="px-1.5 py-2 text-[12px] text-ds-muted">{t('fastContextNoEvidence', { defaultValue: 'No file evidence was returned.' })}</p>
-            )}
-            {!hasEvidence && acp && copyText ? (
-              <button type="button" className={control} onClick={copyConclusion} data-testid="fast-context-copy-conclusion">
-                {copied ? t('fastContextCopied', { defaultValue: 'Copied' }) : t('fastContextCopyConclusion', { defaultValue: 'Copy conclusion' })}
-              </button>
-            ) : null}
-            {nonFatalError ? (
-              <p className="px-1.5 py-1 text-[12px] text-ds-muted [overflow-wrap:anywhere]" data-testid="fast-context-output-error">
-                {nonFatalError}
-              </p>
-            ) : null}
-            <CompactResultFooter parsed={parsed} showDetails={compactDetailsAvailable} detailsId={resultDetailsId}
-              detailsOpen={stepsOpen} toggleDetails={toggleSteps} openProcessButton={openProcessButton} t={t} />
-            <div id={resultDetailsId} hidden={!stepsOpen}>
-              {stepsOpen ? (
-                <div className="ds-fc-result-details">
-                  {hasEvidence && copyText ? (
-                    <div className="px-3 py-2">
-                      <p className="mb-1 text-[11.5px] font-semibold text-ds-muted">{t('fastContextConclusion', { defaultValue: 'Conclusion' })}</p>
-                      <AssistantMarkdown text={copyText} streaming={false} className="ds-markdown break-words text-[13px] leading-5 text-ds-ink" />
-                      {topSummary ? parsed.tasks.map((task) => task.conclusion && task.conclusion !== topSummary ? (
-                        <p key={task.index} className="mt-1 text-[12.5px] leading-5 text-ds-muted [overflow-wrap:anywhere]">
-                          {parsed.tasks.length > 1 ? <strong>{task.title}: </strong> : null}{task.conclusion}
-                        </p>
-                      ) : null) : null}
-                      {acp ? (
-                        <button type="button" className={control} onClick={copyConclusion} data-testid="fast-context-copy-conclusion">
-                          {copied ? t('fastContextCopied', { defaultValue: 'Copied' }) : t('fastContextCopyConclusion', { defaultValue: 'Copy conclusion' })}
+        {cardOpen ? (
+          <div className="ds-fc-body">
+            {active ? (
+              <>
+                {acp && !awaitingApproval ? <AcpPhaseBar phase={acpPhase} t={t} /> : null}
+
+                {awaitingApproval ? (
+                  <div className="ds-fc-notice ds-fc-notice-warn" data-testid="fast-context-acp-awaiting">
+                    {t('fastContextAcpAwaitingBody', {
+                      agent: displayAgent,
+                      defaultValue: '{{agent}} requested kun-tools / fast_context (read-only retrieval). Review it in the approval card below.'
+                    })}
+                  </div>
+                ) : null}
+
+                {!awaitingApproval && !showPendingTaskPills && prompts.length > 0 ? (
+                  <div className="sr-only" data-testid="fast-context-intent">
+                    {prompts.map((prompt) => (
+                      <p key={prompt.index}>
+                        {prompts.length > 1 ? `T${prompt.index + 1} ` : null}
+                        {prompt.query}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+
+                {showPendingTaskPills && tasks ? (
+                  <ul
+                    className="ds-fc-pending-tasks"
+                    data-testid="fast-context-pending-tasks"
+                    aria-label={t('fastContextStepList', { defaultValue: 'Retrieval steps' })}
+                  >
+                    {tasks.map((task) => (
+                      <li key={task.index} className="ds-fc-pending-pill">
+                        <span className="ds-fc-pending-index">T{task.index + 1}</span>
+                        <span className="min-w-0 break-words">{task.title || task.query}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {!awaitingApproval ? (
+                  <div className="ds-fc-live-rail">
+                    {activeBatchData.batches.length > 0 ? (
+                      <FastContextStepList
+                        key={childId ?? 'live-meta'}
+                        batchData={activeBatchData}
+                        active={!returning}
+                        mode="live-batch"
+                        elapsed={elapsedDisplay}
+                        multipleTasks={multipleTasks}
+                        t={t}
+                      />
+                    ) : failed && childId ? (
+                      <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-ds-muted">
+                        <span>{t('fastContextStepsUnavailable', { defaultValue: 'Could not load retrieval steps.' })}</span>
+                        <button type="button" className="ds-fc-inline-action" onClick={reload}>
+                          {t('fastContextReloadSteps', { defaultValue: 'Reload steps' })}
                         </button>
+                      </div>
+                    ) : !showPendingTaskPills ? (
+                      <p className="ds-fc-live-placeholder" role="status" data-testid="subagent-activity-line">
+                        <span className="ds-fc-live-mark" aria-hidden="true">
+                          <svg className="ds-fc-live-spinner" width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+                            <circle cx="8" cy="3" r="2.3" />
+                            <circle cx="12.33" cy="10.5" r="2.3" opacity="0.7" />
+                            <circle cx="3.67" cy="10.5" r="2.3" opacity="0.45" />
+                          </svg>
+                        </span>
+                        <span className="min-w-0 break-words">
+                          {activity || (loading ? t('explorePeekLoading') : t('fastContextRetrievingPlaceholder', { defaultValue: 'Searching repository context…' }))}
+                        </span>
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {!awaitingApproval && (openProcessButton || acp) ? (
+                  <footer className="ds-fc-controls" data-testid="fast-context-live-footer">
+                    {acp ? (
+                      <span className="ds-fc-live-via" data-testid="fast-context-acp-source">
+                        {t('fastContextAcpViaMcp', { defaultValue: 'Via MCP · kun-tools' })}
+                      </span>
+                    ) : null}
+                    {openProcessButton ? <span className="ms-auto flex items-center">{openProcessButton}</span> : null}
+                  </footer>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {hasEvidence && !wrapperDegraded && !isNativeFallback ? (
+                  <FastContextEvidenceDetail parsed={parsed} compact t={t} />
+                ) : null}
+
+                {!hasEvidence && isSettledDone && !canonicalEmpty && copyText ? (
+                  <div className="ds-fc-summary-only">
+                    <AssistantMarkdown
+                      text={copyText}
+                      streaming={false}
+                      className="ds-markdown break-words text-[13px] leading-5 text-ds-ink"
+                    />
+                    {acp ? (
+                      <button
+                        type="button"
+                        className="ds-fc-copy-btn"
+                        onClick={copyConclusion}
+                        aria-label={copyButtonLabel}
+                        title={copyButtonLabel}
+                        data-testid="fast-context-copy-conclusion"
+                      >
+                        {copyState === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {isNoMatches && !canonicalEmpty ? (
+                  <p className="ds-fc-info" data-testid="fast-context-empty">
+                    {t('fastContextNoEvidence', { defaultValue: 'No file evidence was returned.' })}
+                  </p>
+                ) : null}
+
+                {acp && status === 'stopped' ? (
+                  <p className="ds-fc-info" data-testid="fast-context-acp-cancelled">
+                    {acp.stoppedByUser
+                      ? t('fastContextAcpStoppedByUser', { defaultValue: 'Stopped Kun retrieval; the agent will receive a cancelled result.' })
+                      : t('fastContextAcpCancelledByAgent', { agent: displayAgent, defaultValue: '{{agent}} ended this call; Kun retrieval was stopped.' })}
+                  </p>
+                ) : null}
+
+                {rejectedBeforeRetrieval ? (
+                  <div className="ds-fc-notice ds-fc-notice-danger" data-testid="fast-context-acp-rejected">
+                    <p className="min-w-0 break-words">
+                      {visibleError ? <>{visibleError}{' '}</> : null}
+                      {inlineErrorCode ? <><code className="ds-fc-path rounded bg-ds-card px-1 font-mono text-[11px]">{inlineErrorCode}</code>{' '}</> : null}
+                      {t('fastContextAcpRetryByAgent', { agent: displayAgent, defaultValue: 'The error was returned to {{agent}}, which will decide whether to retry.' })}
+                    </p>
+                  </div>
+                ) : (status === 'failed' || (status === 'stopped' && !acp)) ? (
+                  <p className="ds-fc-info" data-testid="fast-context-failure-info">
+                    {visibleError ? <>{visibleError}{' '}</> : null}
+                    {inlineErrorCode ? <><code className="ds-fc-path rounded bg-ds-subtle px-1 font-mono text-[11px]">{inlineErrorCode}</code>{' '}</> : null}
+                    {acp
+                      ? t('fastContextAcpRetryByAgent', { agent: displayAgent, defaultValue: 'The error was returned to {{agent}}, which will decide whether to retry.' })
+                      : t('fastContextRunAgain', { defaultValue: 'Start a new retrieval to try again.' })}
+                  </p>
+                ) : null}
+
+                {nonFatalError ? (
+                  <p className="ds-fc-info ds-fc-info-warn" data-testid="fast-context-output-error">
+                    {nonFatalError}
+                  </p>
+                ) : null}
+
+                {parsed.kind === 'structured' && parsed.quality === 'partial' && !wrapperDegraded && !isNativeFallback ? (
+                  <FastContextCompactCoverage parsed={parsed} t={t} />
+                ) : null}
+
+                {wrapperDegraded ? (
+                  <div className="ds-fc-notice ds-fc-notice-warn" data-testid="fast-context-acp-degraded">
+                    {rawOutput
+                      ? t('fastContextAcpDegraded', { defaultValue: 'The evidence pack was not synced to Kun, so only the text returned to the agent is shown. File and line references may be incomplete.' })
+                      : t('fastContextAcpDegradedEmpty', { defaultValue: 'The evidence pack was not synced to Kun, and the agent did not return readable output.' })}
+                  </div>
+                ) : canonicalEmpty ? (
+                  <p className="ds-fc-info" data-testid="fast-context-canonical-empty">
+                    {t('fastContextCanonicalEmpty', { defaultValue: 'No structured evidence pack was recorded.' })}
+                  </p>
+                ) : isNativeFallback ? (
+                  <div className="ds-fc-notice ds-fc-notice-warn" data-testid="fast-context-fallback">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <p className="min-w-0 break-words">
+                      {t('fastContextFallbackNotice', { defaultValue: 'Output did not match the structured Fast Context schema. Showing the raw text returned below.' })}
+                    </p>
+                  </div>
+                ) : null}
+
+                {(wrapperDegraded || rejectedBeforeRetrieval || isNativeFallback) && rawOutput && rawOpen ? (
+                  <pre id={rawOutputId} data-testid="fast-context-raw-output" className="ds-fc-code ds-fc-raw-pre">
+                    {rawOutput}
+                  </pre>
+                ) : null}
+
+                {detailsAvailable || showRawToggle || openProcessButton ? (
+                  <footer className="ds-fc-controls" data-testid="fast-context-compact-footer">
+                    {detailsAvailable ? (
+                      <button
+                        type="button"
+                        className="ds-fc-details-toggle"
+                        onClick={toggleSteps}
+                        aria-controls={resultDetailsId}
+                        aria-expanded={stepsOpen}
+                        data-testid="fast-context-footer-toggle"
+                      >
+                        <span>{t('fastContextResultDetails', { defaultValue: 'Result details' })}</span>
+                        <ChevronRight size={13} className="ds-fc-details-chevron" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                    {showRawToggle ? (
+                      <button
+                        type="button"
+                        className="ds-fc-inline-action"
+                        aria-controls={rawOutputId}
+                        aria-expanded={rawOpen}
+                        onClick={() => setRawOpenOverride(!rawOpen)}
+                        data-testid="fast-context-raw-toggle"
+                      >
+                        {t('fastContextAcpRawOutput', { defaultValue: 'Raw output' })}
+                      </button>
+                    ) : null}
+                    {openProcessButton ? (
+                      <span className="ms-auto flex items-center">{openProcessButton}</span>
+                    ) : null}
+                  </footer>
+                ) : null}
+
+                <div id={resultDetailsId} hidden={!stepsOpen}>
+                  {stepsOpen ? (
+                    <div className="ds-fc-result-details" data-testid="fast-context-details-panel">
+                      {hasEvidence && copyText ? (
+                        <div className="ds-fc-conclusion">
+                          <div className="min-w-0 flex-1">
+                            <AssistantMarkdown
+                              text={copyText}
+                              streaming={false}
+                              className="ds-markdown break-words text-[13px] leading-5 text-ds-ink"
+                            />
+                            {topSummary ? parsed.tasks.map((task) => task.conclusion && task.conclusion !== topSummary ? (
+                              <p key={task.index} className="mt-1 text-[12.5px] leading-5 text-ds-muted [overflow-wrap:anywhere]">
+                                {parsed.tasks.length > 1 ? <strong>{task.title}: </strong> : null}{task.conclusion}
+                              </p>
+                            ) : null) : null}
+                          </div>
+                          <button
+                            type="button"
+                            className="ds-fc-copy-btn"
+                            onClick={copyConclusion}
+                            aria-label={copyButtonLabel}
+                            title={copyButtonLabel}
+                            data-testid="fast-context-copy-conclusion"
+                          >
+                            {copyState === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                          </button>
+                        </div>
                       ) : null}
+
+                      {stepHistory}
+
+                      <div className="ds-fc-details-meta">
+                        {rejectedBeforeRetrieval ? (
+                          <span>{t('fastContextAcpWrapperErrorSource', { defaultValue: 'Source: wrapper error' })}</span>
+                        ) : wrapperDegraded ? (
+                          <span>{t('fastContextAcpWrapperRetained', { defaultValue: 'Wrapper retained · MCP output' })}</span>
+                        ) : (
+                          <>
+                            <span className="ds-fc-details-meta-readonly">
+                              <Lock size={12} aria-hidden="true" />
+                              {t('fastContextReadOnly', { defaultValue: 'Read-only' })}
+                            </span>
+                            {count > 0 || stepCount === 0 ? <span>{t('subagentSteps', { count })}</span> : null}
+                            {taskCount > 1 ? <span>{t('fastContextTaskCount', { count: taskCount, defaultValue: '{{count}} tasks' })}</span> : null}
+                            {footerBytes && footerBytes > 0 ? <span className="tabular-nums">{formatBytes(footerBytes)}</span> : null}
+                            {acp ? <span data-testid="fast-context-acp-source">{chipText}</span> : null}
+                            {model ? <span className="max-w-full truncate font-mono" title={model}>{model}</span> : null}
+                          </>
+                        )}
+                      </div>
                     </div>
                   ) : null}
-                  {stepHistory}
-                  <div className="flex flex-wrap items-center gap-x-2 px-3 pb-2 text-[11.5px] text-ds-muted">
-                    {acp ? <span data-testid="fast-context-acp-source">{chipText}</span> : null}
-                    {count > 0 ? <span>{t('subagentSteps', { count })}</span> : null}
-                    {footerBytes && footerBytes > 0 ? <span>{formatBytes(footerBytes)}</span> : null}
-                    <span>{t('subagentPolicyReadOnly')}</span>
-                    {model ? <span className="max-w-full truncate font-mono" title={model}>{model}</span> : null}
-                  </div>
                 </div>
-              ) : null}
-            </div>
-          </>
-        ) : cardOpen ? (
-          <>
-            {acp && active && !awaitingApproval ? <AcpPhaseBar phase={acpPhase} t={t} /> : null}
-
-            {awaitingApproval ? (
-              <div
-                className="mx-3 mb-2.5 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:text-amber-300"
-                data-testid="fast-context-acp-awaiting"
-              >
-                {t('fastContextAcpAwaitingBody', {
-                  agent: displayAgent,
-                  defaultValue: '{{agent}} requested kun-tools / fast_context (read-only retrieval). Review it in the approval card below.'
-                })}
-              </div>
-            ) : null}
-
-            {active && !awaitingApproval && !showPendingTaskPills && prompts.length > 0 ? (
-              <div className="space-y-1 px-3 pb-2 text-[12.5px] leading-5 text-ds-muted" data-testid="fast-context-intent">
-                {prompts.map((prompt) => (
-                  <p key={prompt.index} className="break-words">
-                    {prompts.length > 1 ? <span className="mr-1.5 font-mono text-[11px] text-ds-faint">T{prompt.index + 1}</span> : null}
-                    {prompt.query}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-
-            {showPendingTaskPills && tasks ? (
-              <ul
-                className="flex flex-col items-start gap-1.5 px-3 pb-3"
-                data-testid="fast-context-pending-tasks"
-                aria-label={t('fastContextStepList', { defaultValue: 'Retrieval steps' })}
-              >
-                {tasks.map((task) => (
-                  <li key={task.index} className="flex max-w-full items-center gap-2 rounded-lg border border-dashed border-ds-border px-2.5 py-1 text-[12.5px] leading-[18px] text-ds-muted">
-                    <span className="shrink-0 rounded bg-ds-subtle px-1 font-mono text-[10.5px] font-semibold text-ds-faint">T{task.index + 1}</span>
-                    <span className="min-w-0 break-words">{task.title || task.query}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-
-            {active && !awaitingApproval ? (
-              <div className="px-3 pb-2.5">
-                {activeBatchData.batches.length > 0 ? (
-                  <FastContextStepList
-                    key={childId ?? 'live-meta'}
-                    batchData={activeBatchData}
-                    active={!returning}
-                    mode="live-batch"
-                    elapsed={elapsed}
-                    multipleTasks={multipleTasks}
-                    t={t}
-                  />
-                ) : failed && childId ? (
-                  <div className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-ds-muted">
-                    <span>{t('fastContextStepsUnavailable', { defaultValue: 'Could not load retrieval steps.' })}</span>
-                    <button type="button" className={control} onClick={reload}>
-                      {t('fastContextReloadSteps', { defaultValue: 'Reload steps' })}
-                    </button>
-                  </div>
-                ) : !showPendingTaskPills ? (
-                  <p className="break-words rounded-lg border border-dashed border-ds-border-muted bg-ds-subtle px-2.5 py-2 text-[12px] leading-5 text-ds-muted" data-testid="subagent-activity-line">
-                    {activity || (loading ? t('explorePeekLoading') : t('fastContextRetrievingPlaceholder', { defaultValue: 'Searching repository context…' }))}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {acp && status === 'stopped' ? (
-              <div className="mx-3 mb-2 rounded-lg bg-ds-subtle px-2.5 py-2 text-[12px] leading-5 text-ds-muted" data-testid="fast-context-acp-cancelled">
-                {acp.stoppedByUser
-                  ? t('fastContextAcpStoppedByUser', { defaultValue: 'Stopped Kun retrieval; the agent will receive a cancelled result.' })
-                  : t('fastContextAcpCancelledByAgent', { agent: displayAgent, defaultValue: '{{agent}} ended this call; Kun retrieval was stopped.' })}
-              </div>
-            ) : null}
-
-            {childId && !active && !awaitingApproval ? stepHistory : null}
-
-            {showResult ? (
-              <div className="border-t border-ds-border-muted px-3 py-2.5">
-                {topSummary ? (
-                  <>
-                    <p className="mb-1 text-[11.5px] font-semibold text-ds-muted">
-                      {t('fastContextConclusion', { defaultValue: 'Conclusion' })}
-                    </p>
-                    <AssistantMarkdown text={topSummary} streaming={false} className="ds-markdown break-words text-[13px] leading-5 text-ds-ink" />
-                  </>
-                ) : null}
-                <FastContextEvidenceDetail parsed={parsed} topSummary={topSummary} t={t} />
-              </div>
-            ) : null}
-
-            {nonFatalError ? (
-              <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg bg-ds-danger-soft px-2.5 py-2 text-[12px] leading-5 text-ds-danger dark:text-red-300" data-testid="fast-context-output-error">
-                <CircleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                <p className="min-w-0 break-words">{nonFatalError}</p>
-              </div>
-            ) : null}
-
-            {hasCoverageNotice ? (
-              <div className="mx-3 mb-2.5 space-y-1 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:text-amber-300" data-testid="fast-context-missing">
-                {parsed.truncated || parsed.droppedCount > 0 ? (
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle size={13.5} className="shrink-0" aria-hidden="true" />
-                    <span>
-                      {[
-                        parsed.truncated ? t('fastContextCoverageTruncated', { defaultValue: 'Coverage truncated; some matching files were not scanned.' }) : '',
-                        parsed.droppedCount > 0 ? t('fastContextDroppedEvidence', { count: parsed.droppedCount, defaultValue: 'Skipped {{count}} invalid evidence items.' }) : ''
-                      ].filter(Boolean).join(' ')}
-                    </span>
-                  </p>
-                ) : null}
-                {parsed.missing.length === 1 ? (
-                  <p className="break-words">
-                    <span className="font-medium">{t('fastContextUncertaintiesLabel', { defaultValue: 'Open questions' })}: </span>
-                    {parsed.missing[0]}
-                  </p>
-                ) : parsed.missing.length > 1 ? (
-                  <div>
-                    <p className="font-medium">{t('fastContextUncertaintiesLabel', { defaultValue: 'Open questions' })}</p>
-                    <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
-                      {parsed.missing.map((item) => <li key={item} className="break-words">{item}</li>)}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {rejectedBeforeRetrieval ? (
-              <div className="mx-3 mb-2 rounded-lg bg-ds-danger-soft px-2.5 py-2 text-[12px] leading-5 text-ds-danger dark:text-red-300" data-testid="fast-context-acp-rejected">
-                <p className="min-w-0 break-words">
-                  {visibleError ? <>{visibleError}{' '}</> : null}
-                  {inlineErrorCode ? <><code className="ds-fc-path rounded bg-ds-card px-1 font-mono text-[11px]">{inlineErrorCode}</code>{' '}</> : null}
-                  {t('fastContextAcpRetryByAgent', { agent: displayAgent, defaultValue: 'The error was returned to {{agent}}, which will decide whether to retry.' })}
-                </p>
-              </div>
-            ) : (status === 'failed' || (status === 'stopped' && !acp)) ? (
-              <div className="flex items-start gap-2 px-3 pb-2.5 text-[12px] leading-5 text-ds-muted">
-                <CircleAlert className={`mt-0.5 shrink-0 ${status === 'failed' ? 'text-ds-danger dark:text-red-400' : 'text-ds-muted'}`} size={14} aria-hidden="true" />
-                <p className="min-w-0 break-words">
-                  {visibleError ? <>{visibleError}{' '}</> : null}
-                  {inlineErrorCode ? <><code className="ds-fc-path rounded bg-ds-subtle px-1 font-mono text-[11px]">{inlineErrorCode}</code>{' '}</> : null}
-                  {acp
-                    ? t('fastContextAcpRetryByAgent', { agent: displayAgent, defaultValue: 'The error was returned to {{agent}}, which will decide whether to retry.' })
-                    : t('fastContextRunAgain', { defaultValue: 'Start a new retrieval to try again.' })}
-                </p>
-              </div>
-            ) : null}
-
-            {wrapperDegraded ? (
-              <div className="mx-3 mb-2 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:text-amber-300" data-testid="fast-context-acp-degraded">
-                {rawOutput
-                  ? t('fastContextAcpDegraded', { defaultValue: 'The evidence pack was not synced to Kun, so only the text returned to the agent is shown. File and line references may be incomplete.' })
-                  : t('fastContextAcpDegradedEmpty', { defaultValue: 'The evidence pack was not synced to Kun, and the agent did not return readable output.' })}
-              </div>
-            ) : canonicalEmpty ? (
-              <p className="px-3 pb-2.5 text-[12px] leading-5 text-ds-muted" data-testid="fast-context-canonical-empty">
-                {t('fastContextCanonicalEmpty', { defaultValue: 'No structured evidence pack was recorded.' })}
-              </p>
-            ) : isNativeFallback ? (
-              <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg bg-amber-500/10 dark:bg-amber-500/15 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:text-amber-300" data-testid="fast-context-fallback">
-                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                <p className="min-w-0 break-words">
-                  {t('fastContextFallbackNotice', { defaultValue: 'Output did not match the structured Fast Context schema. Showing the raw text returned below.' })}
-                </p>
-              </div>
-            ) : null}
-
-            {(wrapperDegraded || rejectedBeforeRetrieval || isNativeFallback) && rawOutput && rawOpen ? (
-              <pre id={rawOutputId} data-testid="fast-context-raw-output"
-                className="ds-fc-code mx-3 mb-2.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-ds-border-muted bg-ds-subtle px-3 py-2 font-mono text-[11.5px] leading-5 text-ds-muted"
-              >{rawOutput}</pre>
-            ) : null}
-          </>
+              </>
+            )}
+          </div>
         ) : null}
       </div>
-
-      {showFooter && !compactResult ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-ds-border-muted px-3 py-1 text-[11.5px] text-ds-muted">
-          {rejectedBeforeRetrieval ? (
-            <>
-              <span>{t('fastContextAcpWrapperErrorSource', { defaultValue: 'Source: wrapper error' })}</span>
-              <span className="sr-only" data-testid="subagent-route-metadata" data-agent-id="explore" data-model={model ?? ''}>{model}</span>
-              {rawOutput ? (
-                <button type="button" className={`${control} ml-auto`} aria-controls={rawOutputId} aria-expanded={rawOpen}
-                  onClick={() => setRawOpenOverride(!rawOpen)} data-testid="fast-context-raw-toggle"
-                >{t('fastContextAcpRawOutput', { defaultValue: 'Raw output' })}</button>
-              ) : null}
-            </>
-          ) : wrapperDegraded ? (
-            <>
-              <span>{t('fastContextAcpWrapperRetained', { defaultValue: 'Wrapper retained · MCP output' })}</span>
-              <span className="sr-only" data-testid="subagent-route-metadata" data-agent-id="explore" data-model={model ?? ''}>{model}</span>
-              {childId ? (
-                <button type="button" className={`${control} ml-auto`} onClick={toggleSteps} aria-controls={stepListId} aria-expanded={stepsOpen}
-                  data-testid="fast-context-footer-toggle"
-                >{stepsToggleText}</button>
-              ) : null}
-            </>
-          ) : (
-            <>
-              {count > 0 || stepCount === 0 ? <span>{t('subagentSteps', { count })}</span> : null}
-              {taskCount > 1 ? <span>{t('fastContextTaskCount', { count: taskCount, defaultValue: '{{count}} tasks' })}</span> : null}
-              {!active && parsed.evidenceCount > 0 ? (
-                <span data-testid="fast-context-evidence-summary">
-                  {acp && status === 'failed'
-                    ? t('fastContextAcpPartialEvidence', { count: parsed.evidenceCount, defaultValue: '{{count}} evidence returned' })
-                    : t('fastContextEvidenceCount', { count: parsed.evidenceCount, defaultValue: '{{count}} evidence' })}
-                </span>
-              ) : null}
-              {!active && footerBytes && footerBytes > 0 ? <span className="tabular-nums">{formatBytes(footerBytes)}</span> : null}
-              <span className={model ? 'max-w-full truncate font-mono' : 'sr-only'} title={model}
-                data-testid="subagent-route-metadata" data-agent-id="explore" data-model={model ?? ''}>{model}</span>
-              <span>{t('subagentPolicyReadOnly')}</span>
-              {acp && active ? <span className="ml-auto text-ds-faint">{t('fastContextAcpViaMcp', { defaultValue: 'Via MCP · kun-tools' })}</span> : null}
-              {(acp && copyText) || (childId && !active) ? (
-                <span className="ml-auto flex items-center gap-1">
-                  {acp && copyText ? (
-                    <button type="button" className={control} onClick={copyConclusion} data-testid="fast-context-copy-conclusion">
-                      {copied ? t('fastContextCopied', { defaultValue: 'Copied' }) : t('fastContextCopyConclusion', { defaultValue: 'Copy conclusion' })}
-                    </button>
-                  ) : null}
-                  {childId && !active ? (
-                    <button type="button" className={control} onClick={toggleSteps} aria-controls={stepListId} aria-expanded={stepsOpen}
-                      data-testid="fast-context-footer-toggle"
-                    >{stepsToggleText}</button>
-                  ) : null}
-                </span>
-              ) : null}
-            </>
-          )}
-        </div>
-      ) : null}
     </section>
   )
 }
 
-function CompactResultFooter({ parsed, showDetails, detailsId, detailsOpen, toggleDetails, openProcessButton, t }: {
-  parsed: ParsedFastContextOutput
-  showDetails: boolean
-  detailsId: string
-  detailsOpen: boolean
-  toggleDetails: () => void
-  openProcessButton: ReactElement | null
-  t: TFunction<'common'>
-}): ReactElement | null {
-  if (parsed.quality !== 'partial' && !showDetails && !openProcessButton) return null
-  const detailsLabel = t('fastContextResultDetails', { defaultValue: 'Result details' })
-  return (
-    <footer className="ds-fc-compact-footer" data-testid="fast-context-compact-footer">
-      <FastContextCompactCoverage parsed={parsed} t={t} />
-      {showDetails || openProcessButton ? (
-        <div className="ms-auto flex shrink-0 items-center gap-1">
-          {showDetails ? (
-            <button type="button" className={`${control} grid min-w-8 place-items-center`} onClick={toggleDetails}
-              aria-label={detailsLabel} title={detailsLabel} aria-controls={detailsId} aria-expanded={detailsOpen}
-              data-testid="fast-context-footer-toggle">
-              <ListChecks size={14} aria-hidden="true" />
-            </button>
-          ) : null}
-          {openProcessButton}
-        </div>
-      ) : null}
-    </footer>
-  )
+function isFocusVisible(element: HTMLElement | null): boolean {
+  if (!element) return false
+  try {
+    return element.matches(':focus-visible')
+  } catch {
+    return typeof document !== 'undefined' && document.activeElement === element
+  }
 }
 
-function HeaderGlyph({ active, awaitingApproval, status, degraded }: {
-  active: boolean; awaitingApproval: boolean; status: CardStatus; degraded: boolean
-}): ReactElement {
-  if (awaitingApproval) {
-    return <span className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true"><Lock size={15} /></span>
+function useQueryTooltip(fullQuery: string | undefined, visibleTitle: string) {
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const queryRef = useRef<HTMLSpanElement>(null)
+  const tipRef = useRef<HTMLDivElement>(null)
+  const timerRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined)
+  const [tipOpen, setTipOpen] = useState(false)
+
+  const clearTimer = useCallback((): void => {
+    if (timerRef.current !== undefined) {
+      globalThis.clearTimeout(timerRef.current)
+      timerRef.current = undefined
+    }
+  }, [])
+
+  const close = useCallback((): void => {
+    clearTimer()
+    setTipOpen(false)
+  }, [clearTimer])
+
+  const shouldShow = useCallback((): boolean => {
+    if (!fullQuery) return false
+    if (fullQuery !== visibleTitle) return true
+    const el = queryRef.current
+    if (!el) return false
+    if (el.clientWidth === 0 && el.scrollWidth === 0) return true
+    return el.scrollWidth > el.clientWidth + 1
+  }, [fullQuery, visibleTitle])
+
+  const locate = useCallback((): void => {
+    const anchor = queryRef.current ?? triggerRef.current
+    const tip = tipRef.current
+    if (!anchor || !tip || typeof window === 'undefined') return
+    const rect = anchor.getBoundingClientRect()
+    const tipWidth = tip.offsetWidth
+    const tipHeight = tip.offsetHeight
+    const viewportWidth = window.innerWidth || 800
+    const mid = rect.left + Math.min(rect.width, 280) / 2
+    const maxLeft = Math.max(TOOLTIP_MARGIN_PX, viewportWidth - tipWidth - TOOLTIP_MARGIN_PX)
+    const left = Math.max(TOOLTIP_MARGIN_PX, Math.min(maxLeft, mid - tipWidth / 2))
+    const aboveTop = rect.top - tipHeight - TOOLTIP_GAP_PX
+    const below = aboveTop < TOOLTIP_MARGIN_PX
+    const top = below ? rect.bottom + TOOLTIP_GAP_PX : aboveTop
+    const maxPointer = Math.max(TOOLTIP_POINTER_INSET_PX, tipWidth - TOOLTIP_POINTER_INSET_PX)
+    const pointer = Math.max(TOOLTIP_POINTER_INSET_PX, Math.min(maxPointer, mid - left))
+    tip.style.left = `${left}px`
+    tip.style.top = `${top}px`
+    tip.style.setProperty('--ds-fc-tip-pointer', `${pointer}px`)
+    tip.dataset.placement = below ? 'bottom' : 'top'
+    tip.dataset.ready = 'true'
+  }, [])
+
+  useEffect(() => clearTimer, [clearTimer])
+
+  useLayoutEffect(() => {
+    if (!tipOpen) return
+    locate()
+  }, [tipOpen, locate, fullQuery])
+
+  useEffect(() => {
+    if (!tipOpen || typeof document === 'undefined' || typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') close()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', locate)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', locate)
+    }
+  }, [tipOpen, close, locate])
+
+  const onQueryPointerEnter = useCallback((event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (event.pointerType === 'touch' || !shouldShow()) return
+    clearTimer()
+    timerRef.current = globalThis.setTimeout(() => {
+      timerRef.current = undefined
+      if (shouldShow()) setTipOpen(true)
+    }, TOOLTIP_OPEN_DELAY_MS)
+  }, [clearTimer, shouldShow])
+
+  const onQueryPointerLeave = useCallback((): void => {
+    clearTimer()
+    if (!isFocusVisible(triggerRef.current)) setTipOpen(false)
+  }, [clearTimer])
+
+  const onTriggerFocus = useCallback((): void => {
+    if (isFocusVisible(triggerRef.current) && shouldShow()) setTipOpen(true)
+  }, [shouldShow])
+
+  const onTriggerBlur = useCallback((): void => {
+    close()
+  }, [close])
+
+  return {
+    triggerRef,
+    queryRef,
+    tipRef,
+    tipOpen,
+    tipHandlers: {
+      onQueryPointerEnter,
+      onQueryPointerLeave,
+      onTriggerFocus,
+      onTriggerBlur
+    }
   }
-  if (active) {
-    return <span className="shrink-0 text-accent" aria-hidden="true"><Loader2 size={16} className="motion-safe:animate-spin" /></span>
-  }
-  const tone = status === 'failed'
-    ? 'text-ds-danger dark:text-red-400'
-    : degraded ? 'text-amber-600 dark:text-amber-400' : 'text-ds-muted'
-  return <span className={`shrink-0 ${tone}`} aria-hidden="true"><Glasses size={17} /></span>
 }
 
 function AcpPhaseBar({ phase, t }: {
@@ -719,7 +852,7 @@ function AcpPhaseBar({ phase, t }: {
   ]
   return (
     <ol
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2 text-[11.5px] text-ds-faint"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 pb-1.5 text-[11.5px] text-ds-faint"
       aria-label={t('fastContextAcpPhaseLabel', { defaultValue: 'Retrieval stage' })}
       data-testid="fast-context-acp-phase"
       data-acp-phase={phase}
@@ -728,9 +861,9 @@ function AcpPhaseBar({ phase, t }: {
         const state = index < activeIndex ? 'done' : index === activeIndex ? 'active' : 'pending'
         return (
           <li key={index} className="inline-flex items-center gap-2" aria-current={state === 'active' ? 'step' : undefined}>
-            {index > 0 ? <span className="h-px w-5 bg-ds-border-muted" aria-hidden="true" /> : null}
+            {index > 0 ? <span className="h-px w-4 bg-ds-border-muted" aria-hidden="true" /> : null}
             <span className={`inline-flex items-center gap-1.5 ${state === 'active' ? 'font-semibold text-accent' : state === 'done' ? 'text-ds-muted' : 'text-ds-faint'}`}>
-              <span className={`h-[7px] w-[7px] rounded-full ${state === 'active' ? 'bg-accent ring-[3px] ring-accent-soft' : state === 'done' ? 'bg-ds-success' : 'bg-ds-border'}`} aria-hidden="true" />
+              <span className={`h-[6px] w-[6px] rounded-full ${state === 'active' ? 'bg-accent ring-[3px] ring-accent-soft' : state === 'done' ? 'bg-ds-success' : 'bg-ds-border'}`} aria-hidden="true" />
               <span>{label}</span>
             </span>
           </li>

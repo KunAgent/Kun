@@ -3,13 +3,18 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_FINISH_MS } from './assistant-text-reveal'
+import { MAX_FINISH_MS, STREAM_FADE_REDUCED_MS } from './assistant-text-reveal'
 import { resetRevealHandoffForTests } from './assistant-reveal-handoff'
 import { useAssistantTextReveal } from './use-assistant-text-reveal'
+import { requestStreamFrame } from './stream-frame'
+import type { StreamingTextEffect } from '@shared/streaming-text-effect'
 
-function Probe({ text, streaming }: { text: string; streaming: boolean }) {
-  const reveal = useAssistantTextReveal(text, streaming)
-  return createElement('div', { 'data-fading': reveal.fade ? 'true' : 'false' }, reveal.text)
+function Probe({ text, streaming, effect }: { text: string; streaming: boolean; effect?: StreamingTextEffect }) {
+  const reveal = useAssistantTextReveal(text, streaming, effect ? { effect } : undefined)
+  return createElement('div', {
+    'data-fading': reveal.fade ? 'true' : 'false',
+    'data-fade-ms': reveal.fade ? String(reveal.fade.fadeMs) : ''
+  }, reveal.text)
 }
 
 describe('assistant text reveal lifecycle', () => {
@@ -71,6 +76,39 @@ describe('assistant text reveal lifecycle', () => {
     for (let elapsed = 0; elapsed < maxMs && !done(); elapsed += 16) await frame()
   }
 
+  it('shares a single clock and defers nested subscriptions while respecting cancellation', async () => {
+    const calls: number[] = []
+    const callback = (time: number) => { calls.push(time) }
+    requestStreamFrame(time => {
+      callback(time)
+      cancel()
+      requestStreamFrame(callback)
+    })
+    const cancel = requestStreamFrame(callback)
+    requestStreamFrame(callback)
+    expect(frames.size).toBe(1)
+    expect(vi.getTimerCount()).toBe(1)
+    await frame()
+    expect(calls).toEqual([16, 16])
+    cancel()
+    await frame()
+    expect(calls).toEqual([16, 16, 32])
+    expectIdle()
+  })
+
+  it('parks incomplete words without polling and wakes up on stream end', async () => {
+    await render('')
+    await render('unbroken')
+    expectIdle()
+    expect(container.textContent).toBe('')
+    await render('unbroken', false)
+    await frame()
+    expect(container.textContent).toBe('unbroken')
+    expect(container.firstElementChild?.getAttribute('data-fade-ms')).toBe('400')
+    await frame(400)
+    expectIdle()
+  })
+
   it('paints the full initial history or already-running response with no idle loop', async () => {
     const history = 'history '.repeat(20_000)
     await render(history)
@@ -83,7 +121,7 @@ describe('assistant text reveal lifecycle', () => {
 
   it('paces ordinary live growth, fades its tail and drains it once input goes idle', async () => {
     await render('prefix ')
-    const text = `prefix ${'a'.repeat(100)}`
+    const text = `prefix ${'字'.repeat(60)}`
     await render(text)
     expect(container.textContent).toBe('prefix ')
     await frame()
@@ -91,7 +129,7 @@ describe('assistant text reveal lifecycle', () => {
     expect(container.textContent!.length).toBeGreaterThan(7)
     expect(container.textContent!.length).toBeLessThan(text.length)
     expect(container.firstElementChild?.getAttribute('data-fading')).toBe('true')
-    await framesUntil(() => container.textContent === text)
+    await framesUntil(() => container.textContent === text, 1600)
     expect(container.textContent).toBe(text)
     await framesUntil(() => frames.size === 0, 400)
     expect(container.firstElementChild?.getAttribute('data-fading')).toBe('false')
@@ -100,16 +138,16 @@ describe('assistant text reveal lifecycle', () => {
 
   it('does not restart the frame clock on each incoming delta', async () => {
     await render('')
-    let text = 'a'.repeat(100)
+    let text = '字'.repeat(40)
     await render(text)
     const firstFrame = [...frames.keys()][0]
     for (let index = 0; index < 10; index += 1) {
       now += 5
-      text += 'b'
+      text += '续'
       await render(text)
     }
     expect([...frames.keys()][0]).toBe(firstFrame)
-    await framesUntil(() => frames.size === 0)
+    await framesUntil(() => frames.size === 0, 1800)
     expect(container.textContent).toBe(text)
     expectIdle()
   })
@@ -174,7 +212,7 @@ describe('assistant text reveal lifecycle', () => {
   })
 
   it('lets a settled renderer that replaces the live one continue its unfinished tail', async () => {
-    const live = `answer ${'z'.repeat(100)}`
+    const live = `answer ${'word '.repeat(20)}`
     // The store moves live text into a persisted block in one update, so the
     // live renderer unmounts in the same commit the settled one mounts.
     const swap = (settled: boolean, text = live) => createElement(
@@ -222,7 +260,7 @@ describe('assistant text reveal lifecycle', () => {
 
   it('catches up a delayed frame in one paint', async () => {
     await render('')
-    const text = 'x'.repeat(100)
+    const text = '字'.repeat(100)
     await render(text)
     await frame()
     await frame(5000)
@@ -233,7 +271,7 @@ describe('assistant text reveal lifecycle', () => {
 
   it('uses the timer when frames stop and cancels the losing frame callbacks', async () => {
     await render('')
-    const text = 'x'.repeat(100)
+    const text = '字'.repeat(100)
     await render(text)
     for (let index = 0; index < 60 && vi.getTimerCount() > 0; index += 1) {
       now += 48
@@ -247,11 +285,48 @@ describe('assistant text reveal lifecycle', () => {
   it('cancels both clocks and removes visibility listeners on unmount', async () => {
     const remove = vi.spyOn(document, 'removeEventListener')
     await render('')
-    await render('x'.repeat(100))
+    await render('字'.repeat(100))
     expect(frames.size).toBe(1)
     expect(vi.getTimerCount()).toBe(1)
     await act(async () => root.render(null))
     expectIdle()
     expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+  })
+
+  it('bypasses pacing and fades immediately when streaming effect is off', async () => {
+    await act(async () => root.render(createElement(Probe, { text: 'hello ', streaming: true, effect: 'off' })))
+    await act(async () => root.render(createElement(Probe, { text: 'hello streaming world immediately', streaming: true, effect: 'off' })))
+    expect(container.textContent).toBe('hello streaming world immediately')
+    expect(container.firstElementChild?.getAttribute('data-fading')).toBe('false')
+    expectIdle()
+  })
+
+  it('aligns word-level commits so buffered English words are never sliced mid-word', async () => {
+    await render('')
+    const sentence = 'Streaming responses settle calmly without slicing ordinary English words apart.'
+    await render(sentence)
+    await frame()
+    await frame(50)
+    const partial = container.textContent ?? ''
+    expect(partial.length).toBeGreaterThan(0)
+    expect(partial.length).toBeLessThan(sentence.length)
+    // Next unrevealed character should not be a mid-word letter immediately following a word letter.
+    const lastVisible = partial.at(-1) ?? ''
+    const nextChar = sentence[partial.length] ?? ''
+    expect(/[A-Za-z]/.test(lastVisible) && /[A-Za-z]/.test(nextChar)).toBe(false)
+  })
+
+  it('uses the 150ms reduced-motion fade duration when prefers-reduced-motion is enabled', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }))
+    await render('start ')
+    await render('start gentle fade under reduced motion settings')
+    await frame()
+    await frame(60)
+    expect(container.firstElementChild?.getAttribute('data-fading')).toBe('true')
+    expect(container.firstElementChild?.getAttribute('data-fade-ms')).toBe(String(STREAM_FADE_REDUCED_MS))
   })
 })

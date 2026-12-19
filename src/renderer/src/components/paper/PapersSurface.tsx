@@ -50,16 +50,6 @@ export function PapersSurface({ leftSidebarCollapsed, onToggleLeftSidebar, embed
 
   return (
     <section className="papers-space ds-no-drag" data-papers-surface>
-      {embedded ? null : <header className="papers-space-topbar">
-        <button type="button" className="papers-icon-button" onClick={onToggleLeftSidebar}
-          aria-label={t(leftSidebarCollapsed ? 'paperSpaceShowSidebar' : 'paperSpaceHideSidebar')} aria-expanded={!leftSidebarCollapsed}>
-          <PanelLeft size={18} strokeWidth={1.75} />
-        </button>
-        <span className="papers-space-divider" aria-hidden />
-        <LibraryBig size={18} strokeWidth={1.75} />
-        <span>{t('workSidebarPapersNav')}</span>
-        <span className="papers-space-unified"><LockKeyhole size={14} strokeWidth={1.75} />{t('paperSpaceUnified')}</span>
-      </header>}
       {reader && state.error ? <div className="papers-notes-error" role="alert">{state.error}</div> : null}
       {reader ? (
         <Suspense fallback={<div className="papers-space-loading" aria-busy>{t('loading')}</div>}>
@@ -94,6 +84,16 @@ export function PapersSurface({ leftSidebarCollapsed, onToggleLeftSidebar, embed
         </button>
       </div> : null}
       {!reader ? <footer className="papers-space-footer"><span>{t('paperSpaceOnDevice')}</span><span>{t('paperSpaceOneSpace')}</span></footer> : null}
+      {embedded ? null : <header className="papers-space-topbar">
+        <button type="button" className="papers-icon-button" onClick={onToggleLeftSidebar}
+          aria-label={t(leftSidebarCollapsed ? 'paperSpaceShowSidebar' : 'paperSpaceHideSidebar')} aria-expanded={!leftSidebarCollapsed}>
+          <PanelLeft size={18} strokeWidth={1.75} />
+        </button>
+        <span className="papers-space-divider" aria-hidden />
+        <LibraryBig size={18} strokeWidth={1.75} />
+        <span>{t('workSidebarPapersNav')}</span>
+        <span className="papers-space-unified"><LockKeyhole size={14} strokeWidth={1.75} />{t('paperSpaceUnified')}</span>
+      </header>}
       {state.workspaceRoot && state.status === 'ready' ? <PaperImportDialogHost workspaceRoot={state.workspaceRoot} paperReading={paperReading} /> : null}
       <PaperBatchInterpretDialogHost onOpenSession={openSession} />
       <PaperNoticeToast />

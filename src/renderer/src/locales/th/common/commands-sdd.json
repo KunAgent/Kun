@@ -516,7 +516,7 @@
   "sidebarFolderDeleteConfirmButton": "ลบโฟลเดอร์",
   "sidebarFolderAriaLabel": "{{name}}, {{count}} เธรด",
   "sidebarFolderEmpty": "ลากเธรดมาที่นี่",
-  "sidebarWorkspaceShowMore": "แสดง {{count}} รายการถัดไป",
+  "sidebarWorkspaceShowMore": "แสดงเพิ่มเติม",
   "sidebarWorkspaceShowLess": "แสดงน้อยลง",
   "sidebarWorkspaceArchiveThreads": "เก็บกระทู้ทั้งหมดในโครงการนี้",
   "sidebarWorkspaceArchiveDialogTitle": "เก็บกระทู้ใน {{name}}?",

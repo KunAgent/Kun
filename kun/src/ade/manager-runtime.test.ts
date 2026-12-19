@@ -88,7 +88,11 @@ function makeRuntime(opts: {
     childRunRecord({ id: input.childId, resumeCount: 1 }))
   const delegation: DelivererDelegation = { runChild, resumeChild }
   const taskWorkspaces = {
-    create: vi.fn(async (_input: { isolation?: string }) => workspace),
+    resolveParallelStart: vi.fn(async () => ({ sha: 'a'.repeat(40) })),
+    create: vi.fn(async (_input: { isolation?: string }, _signal?: AbortSignal, pin?: import('./manager-worker-baseline.js').ParallelWorkerPin) => {
+      if (pin) Object.assign(workspace, { parallelGroupId: pin.parallelGroupId, baseRevision: pin.sha })
+      return workspace
+    }),
     get: vi.fn(() => workspace),
     onChange: vi.fn(() => () => {}),
     registerAdeOwnership: vi.fn(async (_id: string, _owner: NonNullable<TaskWorkspaceRecord['adeOwnership']>) => workspace),

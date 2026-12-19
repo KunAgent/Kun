@@ -70,6 +70,20 @@ describe('runtimeThreadsListHasActiveTurn', () => {
     }))).toBe(false)
     expect(runtimeThreadsListHasActiveTurn('not json')).toBeNull()
   })
+
+  it('does not treat future or missed scheduled turns as actively executing', () => {
+    const futureIso = new Date(Date.now() + 60 * 60_000).toISOString()
+    expect(runtimeThreadsListHasActiveTurn(JSON.stringify({
+      threads: [{
+        id: 'thr_1',
+        status: 'idle',
+        turns: [
+          { id: 'turn_1', status: 'queued', scheduledFor: futureIso },
+          { id: 'turn_2', status: 'queued', scheduledFor: '2020-01-01T00:00:00.000Z', scheduleMissedAt: '2020-01-01T00:20:00.000Z' }
+        ]
+      }]
+    }))).toBe(false)
+  })
 })
 
 describe('waitForRuntimeTurnsIdle', () => {

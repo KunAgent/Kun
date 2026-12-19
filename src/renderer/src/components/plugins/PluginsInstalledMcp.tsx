@@ -51,8 +51,10 @@ export function PluginsInstalledMcp({
   rows,
   summary,
   toggleBusyId,
+  oauthBusyId,
   onRefreshStatus,
   onToggle,
+  onAuthorize,
   onConfigure,
   onDelete,
   onCopy,
@@ -63,8 +65,10 @@ export function PluginsInstalledMcp({
   rows: InstalledMcpRow[]
   summary: McpSummary
   toggleBusyId: string | null
+  oauthBusyId?: string | null
   onRefreshStatus: () => void
   onToggle: (row: InstalledMcpRow, enabled: boolean) => void
+  onAuthorize?: (row: InstalledMcpRow) => void
   onConfigure: (row: InstalledMcpRow) => void
   onDelete: (row: InstalledMcpRow) => void
   onCopy: (row: InstalledMcpRow) => void
@@ -161,13 +165,17 @@ export function PluginsInstalledMcp({
                   const pill = mcpStatusView(t, row)
                   const badge = mcpSourceBadge(t, row)
                   const isGithub = row.systemManaged && row.id === 'github'
+                  const canAuthorizeOAuth = Boolean(!row.systemManaged && row.oauth && row.enabled && onAuthorize)
+                  const authorizing = oauthBusyId === row.id
                   const primary = row.status === 'needs-config'
-                    ? { label: t('pluginsActionConfigure'), className: `${pluginButton.small} ${pluginButton.warn}`, run: () => onConfigure(row) }
-                    : isGithub
-                      ? { label: t('pluginsManage'), className: `${pluginButton.small} border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover`, run: () => onManageBuiltin(row) }
-                      : row.hasConfig
-                        ? { label: t('pluginsConfigure'), className: `${pluginButton.small} border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover`, run: () => onConfigure(row) }
-                        : null
+                    ? { label: t('pluginsActionConfigure'), className: `${pluginButton.small} ${pluginButton.warn}`, run: () => onConfigure(row), disabled: false }
+                    : canAuthorizeOAuth && row.status === 'unauthorized'
+                      ? { label: authorizing ? t('pluginsAuthorizing') : t('pluginsActionAuthorize'), className: `${pluginButton.small} ${pluginButton.warn}`, run: () => onAuthorize?.(row), disabled: Boolean(oauthBusyId) }
+                      : isGithub
+                        ? { label: t('pluginsManage'), className: `${pluginButton.small} border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover`, run: () => onManageBuiltin(row), disabled: false }
+                        : row.hasConfig
+                          ? { label: t('pluginsConfigure'), className: `${pluginButton.small} border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover`, run: () => onConfigure(row), disabled: false }
+                          : null
                   return (
                     <div key={row.id} className={`flex items-center gap-3 px-3.5 py-3 ${index > 0 ? 'border-t border-ds-border-muted' : ''}`}>
                       <PluginAvatar id={row.id} title={row.title} size={36} />
@@ -192,7 +200,7 @@ export function PluginsInstalledMcp({
                           onChange={(enabled) => onToggle(row, enabled)}
                         />
                       )}
-                      {primary ? <button type="button" className={primary.className} onClick={primary.run}>{primary.label}</button> : null}
+                      {primary ? <button type="button" disabled={primary.disabled} className={primary.className} onClick={primary.run}>{primary.label}</button> : null}
                       {row.hasConfig ? (
                         <div className="relative">
                           <button type="button" aria-label={t('pluginsMore')} aria-haspopup="menu" aria-expanded={menuFor === row.id} onClick={() => setMenuFor((current) => (current === row.id ? null : row.id))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
@@ -202,6 +210,11 @@ export function PluginsInstalledMcp({
                             <>
                               <div className="fixed inset-0 z-10" onMouseDown={() => setMenuFor(null)} />
                               <div role="menu" className="absolute right-0 top-9 z-20 w-[180px] rounded-xl border border-ds-border bg-ds-card p-1 shadow-[0_18px_48px_rgba(32,55,90,0.14)]">
+                                {canAuthorizeOAuth ? (
+                                  <button type="button" role="menuitem" disabled={Boolean(oauthBusyId)} className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] text-ds-ink hover:bg-ds-subtle disabled:opacity-50" onClick={() => { setMenuFor(null); onAuthorize?.(row) }}>
+                                    {authorizing ? t('pluginsAuthorizing') : row.status === 'unauthorized' ? t('pluginsActionAuthorize') : t('pluginsReauthorize')}
+                                  </button>
+                                ) : null}
                                 <button type="button" role="menuitem" className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] text-ds-ink hover:bg-ds-subtle" onClick={() => { setMenuFor(null); onConfigure(row) }}>{t('pluginsEditConfig')}</button>
                                 <button type="button" role="menuitem" className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] text-ds-ink hover:bg-ds-subtle" onClick={() => { setMenuFor(null); onCopy(row) }}>{t('pluginsCopyJson')}</button>
                                 <button type="button" role="menuitem" className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] text-ds-danger hover:bg-ds-danger-soft" onClick={() => { setMenuFor(null); onDelete(row) }}>{t('pluginsDelete')}</button>

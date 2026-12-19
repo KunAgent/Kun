@@ -44,24 +44,40 @@ func processExecutableName(_ pid: Int32) -> String? {
   return proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
 }
 func loginwindowOwnsSecureInput() -> Bool {
+  // Rely on WindowServer's live kCGSSessionSecureInputPID rather than Carbon's
+  // IsSecureEventInputEnabled(), which can stay stale in a headless CLI without a RunLoop.
   guard let info = CGSessionCopyCurrentDictionary() as? [String: Any],
     info[kCGSessionOnConsoleKey as String] as? Bool == true,
     info[kCGSessionLoginDoneKey as String] as? Bool == true,
     info["CGSSessionScreenIsLocked"] as? Bool == true,
-    IsSecureEventInputEnabled(),
     let pid = (info["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value,
     pid > 0,
     processExecutableName(pid) == "loginwindow" else { return false }
   return true
 }
-func waitForSecureLockInput(timeout: Double) -> Bool {
+func waitForStableSecureLockInput(stableFor: Double, timeout: Double) -> Bool {
   let begin = ProcessInfo.processInfo.systemUptime
-  while ProcessInfo.processInfo.systemUptime - begin < timeout {
-    if loginwindowOwnsSecureInput() { return true }
-    if currentLockState() != "locked" { return false }
-    usleep(50_000)
+  var stableSince: Double? = nil
+  while true {
+    let now = ProcessInfo.processInfo.systemUptime
+    if loginwindowOwnsSecureInput() {
+      if let since = stableSince {
+        if now - since >= stableFor { return true }
+      } else {
+        stableSince = now
+        if stableFor <= 0 { return true }
+      }
+    } else {
+      stableSince = nil
+      if currentLockState() != "locked" { return false }
+    }
+    if now - begin >= timeout { break }
+    usleep(25_000)
   }
-  return loginwindowOwnsSecureInput()
+  if let since = stableSince, loginwindowOwnsSecureInput() {
+    return ProcessInfo.processInfo.systemUptime - since >= stableFor
+  }
+  return false
 }
 func verifyMacPassword(_ password: String) -> Bool {
   let user = NSUserName()
@@ -83,16 +99,56 @@ func postLockScreenKey(_ code: CGKeyCode, flags: CGEventFlags = []) -> Bool {
   }
   return true
 }
-func unlockReply(_ error: String? = nil) -> Never {
-  let payload: [String: Any] = error == nil ? ["ok": true] : ["ok": false, "error": error!]
+func unlockReply(_ error: String? = nil, stage: String? = nil, attempts: Int? = nil) -> Never {
+  var payload: [String: Any] = error == nil ? ["ok": true] : ["ok": false, "error": error!]
+  if let stage = stage { payload["stage"] = stage }
+  if let attempts = attempts { payload["attempts"] = attempts }
   if let data = try? JSONSerialization.data(withJSONObject: payload), let line = String(data: data, encoding: .utf8) {
     print(line); fflush(stdout)
   }
   exit(0)
 }
+func ensureStableLockInput(deadline: Double, stableFor: Double) -> Bool {
+  let wakeDeadline = min(deadline, ProcessInfo.processInfo.systemUptime + 2.5)
+  while CGDisplayIsAsleep(CGMainDisplayID()) != 0 && !loginwindowOwnsSecureInput() && ProcessInfo.processInfo.systemUptime < wakeDeadline {
+    if currentLockState() != "locked" { return false }
+    usleep(50_000)
+  }
+  // Wait for loginwindow SecureInput to stay continuously owned so we do not type
+  // into the brief hidePasswordField/showScreenLock rebuild window on display wake.
+  let initialTimeout = min(0.9, max(0, deadline - ProcessInfo.processInfo.systemUptime))
+  if waitForStableSecureLockInput(stableFor: stableFor, timeout: initialTimeout) { return true }
+  if currentLockState() != "locked" || ProcessInfo.processInfo.systemUptime >= deadline { return false }
+
+  // Never send Escape on an awake lock screen: macOS treats Escape as "sleep display".
+  _ = postLockScreenKey(51)
+  let backspaceTimeout = min(1.2, max(0, deadline - ProcessInfo.processInfo.systemUptime))
+  if waitForStableSecureLockInput(stableFor: stableFor, timeout: backspaceTimeout) { return true }
+  if currentLockState() != "locked" || ProcessInfo.processInfo.systemUptime >= deadline { return false }
+
+  var wakeAssertion = IOPMAssertionID(0)
+  if IOPMAssertionDeclareUserActivity("Kun remote unlock" as CFString, kIOPMUserActiveLocal, &wakeAssertion) == kIOReturnSuccess {
+    IOPMAssertionRelease(wakeAssertion)
+  }
+  _ = postLockScreenKey(49)
+  let spaceTimeout = min(1.5, max(0, deadline - ProcessInfo.processInfo.systemUptime))
+  return waitForStableSecureLockInput(stableFor: stableFor, timeout: spaceTimeout)
+}
+func clearLockScreenField() -> Bool {
+  guard loginwindowOwnsSecureInput() else { return false }
+  _ = postLockScreenKey(0, flags: .maskCommand)
+  usleep(20_000)
+  guard loginwindowOwnsSecureInput() else { return false }
+  _ = postLockScreenKey(51, flags: .maskCommand)
+  usleep(20_000)
+  guard loginwindowOwnsSecureInput() else { return false }
+  _ = postLockScreenKey(51)
+  usleep(30_000)
+  return loginwindowOwnsSecureInput()
+}
 func runUnlockFromStdin() -> Never {
   guard var line = readLine(), line.utf8.count <= 4096, var raw = line.data(using: .utf8) else {
-    unlockReply("INVALID_REQUEST")
+    unlockReply("INVALID_REQUEST", stage: "decode")
   }
   defer {
     raw.resetBytes(in: 0..<raw.count)
@@ -102,73 +158,114 @@ func runUnlockFromStdin() -> Never {
     Set(json.keys) == Set(["password"]),
     var password = json["password"] as? String,
     !password.isEmpty, password.utf8.count <= 256, !password.contains("\0") else {
-    unlockReply("INVALID_REQUEST")
+    unlockReply("INVALID_REQUEST", stage: "decode")
   }
   defer { password.removeAll(keepingCapacity: false) }
   let initial = currentLockState()
-  if initial == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE") }
-  guard AXIsProcessTrusted() else { unlockReply("INPUT_PERMISSION_REQUIRED") }
+  if initial == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "preflight") }
+  guard AXIsProcessTrusted() else { unlockReply("INPUT_PERMISSION_REQUIRED", stage: "preflight") }
   // Verify against OpenDirectory before touching loginwindow so wrong passwords never trigger OS lockouts.
-  guard verifyMacPassword(password) else { unlockReply("DESKTOP_UNLOCK_DENIED") }
+  guard verifyMacPassword(password) else { unlockReply("DESKTOP_UNLOCK_DENIED", stage: "verify") }
   let afterVerify = currentLockState()
-  if afterVerify == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE") }
-  if afterVerify == "unlocked" { unlockReply() }
+  if afterVerify == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "verify") }
+  if afterVerify == "unlocked" { unlockReply(attempts: 0) }
 
   var assertion = IOPMAssertionID(0)
   let declared = IOPMAssertionDeclareUserActivity("Kun remote unlock" as CFString, kIOPMUserActiveLocal, &assertion)
   defer { if declared == kIOReturnSuccess { IOPMAssertionRelease(assertion) } }
-  let wakeBegin = ProcessInfo.processInfo.systemUptime
-  while CGDisplayIsAsleep(CGMainDisplayID()) != 0 && !loginwindowOwnsSecureInput() && ProcessInfo.processInfo.systemUptime - wakeBegin < 2.0 {
-    if currentLockState() != "locked" { break }
-    usleep(50_000)
-  }
-  // Give loginwindow time to claim SecureInput after display wake. Never send Escape on an
-  // awake lock screen: macOS treats Escape there as "cancel prompt and sleep display".
-  if !waitForSecureLockInput(timeout: 1.0) && currentLockState() == "locked" {
-    _ = postLockScreenKey(51)
-    if !waitForSecureLockInput(timeout: 0.8) && currentLockState() == "locked" {
-      _ = postLockScreenKey(49)
-      _ = waitForSecureLockInput(timeout: 1.2)
+
+  let totalDeadline = ProcessInfo.processInfo.systemUptime + 10.5
+  let maxAttempts = 3
+  let maxSubmits = 2
+  var submitCount = 0
+  var lastError = "DESKTOP_UNLOCK_FAILED"
+  var lastStage = "focus"
+  var attempt = 0
+
+  while attempt < maxAttempts && ProcessInfo.processInfo.systemUptime < totalDeadline {
+    attempt += 1
+    let focusDeadline = min(totalDeadline, ProcessInfo.processInfo.systemUptime + 4.0)
+    if !ensureStableLockInput(deadline: focusDeadline, stableFor: 0.30) {
+      let state = currentLockState()
+      if state == "unlocked" { unlockReply(attempts: attempt) }
+      if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "focus", attempts: attempt) }
+      lastError = "DESKTOP_UNLOCK_FAILED"
+      lastStage = "focus"
+      continue
     }
-  }
-  if !loginwindowOwnsSecureInput() {
-    let state = currentLockState()
-    unlockReply(state == "unlocked" ? nil : state == "inactive" ? "DESKTOP_HOST_INACTIVE" : "DESKTOP_UNLOCK_FAILED")
-  }
-  // Clear any stray characters (including a wake Space) sitting in the lock-screen field before typing.
-  if loginwindowOwnsSecureInput() {
-    _ = postLockScreenKey(0, flags: .maskCommand)
-    usleep(20_000)
-    if loginwindowOwnsSecureInput() { _ = postLockScreenKey(51, flags: .maskCommand); usleep(20_000) }
-    if loginwindowOwnsSecureInput() { _ = postLockScreenKey(51); usleep(30_000) }
-  }
-  for character in password {
-    guard AXIsProcessTrusted(), loginwindowOwnsSecureInput() else {
-      unlockReply(currentLockState() == "unlocked" ? nil : "DESKTOP_UNLOCK_INTERRUPTED")
+    guard AXIsProcessTrusted() else { unlockReply("INPUT_PERMISSION_REQUIRED", stage: "clear", attempts: attempt) }
+    // Clear any stray characters (including a wake Space) sitting in the lock-screen field before typing.
+    if !clearLockScreenField() {
+      let state = currentLockState()
+      if state == "unlocked" { unlockReply(attempts: attempt) }
+      if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "clear", attempts: attempt) }
+      lastError = "DESKTOP_UNLOCK_INTERRUPTED"
+      lastStage = "clear"
+      continue
     }
-    let units = Array(String(character).utf16)
-    for down in [true, false] {
-      guard let source = CGEventSource(stateID: .hidSystemState),
-        let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
-        unlockReply("DESKTOP_UNLOCK_FAILED")
+
+    var interrupted = false
+    for character in password {
+      guard AXIsProcessTrusted() else {
+        unlockReply("INPUT_PERMISSION_REQUIRED", stage: "type", attempts: attempt)
       }
-      event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-      event.post(tap: .cghidEventTap)
+      guard loginwindowOwnsSecureInput() else {
+        let state = currentLockState()
+        if state == "unlocked" { unlockReply(attempts: attempt) }
+        if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "type", attempts: attempt) }
+        interrupted = true
+        lastError = "DESKTOP_UNLOCK_INTERRUPTED"
+        lastStage = "type"
+        break
+      }
+      let units = Array(String(character).utf16)
+      for down in [true, false] {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+          let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+          unlockReply("DESKTOP_UNLOCK_FAILED", stage: "type", attempts: attempt)
+        }
+        event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        event.post(tap: .cghidEventTap)
+      }
+      usleep(30_000)
     }
-    usleep(30_000)
+    if interrupted { continue }
+
+    guard AXIsProcessTrusted() else {
+      unlockReply("INPUT_PERMISSION_REQUIRED", stage: "submit", attempts: attempt)
+    }
+    guard loginwindowOwnsSecureInput() else {
+      let state = currentLockState()
+      if state == "unlocked" { unlockReply(attempts: attempt) }
+      if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "submit", attempts: attempt) }
+      lastError = "DESKTOP_UNLOCK_INTERRUPTED"
+      lastStage = "submit"
+      continue
+    }
+    guard postLockScreenKey(36) else {
+      unlockReply("DESKTOP_UNLOCK_FAILED", stage: "submit", attempts: attempt)
+    }
+    submitCount += 1
+
+    let canRetrySubmit = submitCount < maxSubmits && attempt < maxAttempts
+    let confirmWindow = canRetrySubmit ? 2.5 : 4.5
+    let confirmDeadline = min(totalDeadline, ProcessInfo.processInfo.systemUptime + confirmWindow)
+    while ProcessInfo.processInfo.systemUptime < confirmDeadline {
+      let state = currentLockState()
+      if state == "unlocked" { unlockReply(attempts: attempt) }
+      if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: "confirm", attempts: attempt) }
+      usleep(100_000)
+    }
+    if currentLockState() == "unlocked" { unlockReply(attempts: attempt) }
+    lastError = "DESKTOP_UNLOCK_FAILED"
+    lastStage = "confirm"
+    if !canRetrySubmit { break }
   }
-  guard AXIsProcessTrusted(), loginwindowOwnsSecureInput() else {
-    unlockReply(currentLockState() == "unlocked" ? nil : "DESKTOP_UNLOCK_INTERRUPTED")
-  }
-  guard postLockScreenKey(36) else { unlockReply("DESKTOP_UNLOCK_FAILED") }
-  let waitBegin = ProcessInfo.processInfo.systemUptime
-  while ProcessInfo.processInfo.systemUptime - waitBegin < 5.5 {
-    let state = currentLockState()
-    if state == "unlocked" { unlockReply() }
-    if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE") }
-    usleep(100_000)
-  }
-  unlockReply(currentLockState() == "unlocked" ? nil : "DESKTOP_UNLOCK_FAILED")
+
+  let finalState = currentLockState()
+  if finalState == "unlocked" { unlockReply(attempts: attempt) }
+  if finalState == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE", stage: lastStage, attempts: attempt) }
+  unlockReply(lastError, stage: lastStage, attempts: attempt)
 }
 func flags(excluding released: CGKeyCode? = nil) -> CGEventFlags {
   var value = CGEventFlags()

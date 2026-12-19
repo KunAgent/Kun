@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight } from 'lucide-react'
+import { isNoteDay } from '@shared/daily-notes'
 import { monthLabel, monthOf, noteDate, shiftDay, shiftMonth, weekdayLabels } from './calendar'
 import type { DailyNotesCopy } from './copy'
 import { TaskAdder, TaskTitleRow, type OpenTask } from './task-list'
@@ -58,12 +59,13 @@ export function CalendarView({
   useEffect(() => () => clearTimeout(pendingPick.current), [month, selected, disabled, hidden])
 
   const zh = locale.toLowerCase().startsWith('zh')
-  const day = noteDate(selected)
-  const dateLabel = day.toLocaleDateString(locale, selected.slice(0, 4) === today.slice(0, 4)
+  const activeDay = isNoteDay(selected) ? selected : today
+  const day = noteDate(activeDay)
+  const dateLabel = day.toLocaleDateString(locale, activeDay.slice(0, 4) === today.slice(0, 4)
     ? { month: 'long', day: 'numeric' }
     : { year: 'numeric', month: 'short', day: 'numeric' })
   const weekday = day.toLocaleDateString(locale, { weekday: 'short' })
-  const relativeDay = selected === today ? copy.today : selected === shiftDay(today, 1) ? (zh ? '明天' : 'Tomorrow') : undefined
+  const relativeDay = activeDay === today ? copy.today : activeDay === shiftDay(today, 1) ? (zh ? '明天' : 'Tomorrow') : undefined
   const taskMarkerLabel = zh ? '有待办' : 'Has tasks'
   const noteMarkerLabel = zh ? '有笔记' : 'Has notes'
   const addLabel = zh ? `添加到 ${dateLabel}` : `Add to ${dateLabel}`
@@ -92,10 +94,10 @@ export function CalendarView({
           const fullDate = noteDate(date).toLocaleDateString(locale, { dateStyle: 'full' })
           return (
             <button key={date} type="button" data-calendar-day={date} disabled={disabled}
-              className={'note-month-cell' + (monthOf(date) === month ? '' : ' is-outside') + (index % 7 >= 5 ? ' is-weekend' : '') + (date === today ? ' is-today' : '') + (date === selected ? ' is-selected' : '')}
+              className={'note-month-cell' + (monthOf(date) === month ? '' : ' is-outside') + (index % 7 >= 5 ? ' is-weekend' : '') + (date === today ? ' is-today' : '') + (date === activeDay ? ' is-selected' : '')}
               aria-label={marker ? `${fullDate} · ${marker === 'task' ? taskMarkerLabel : noteMarkerLabel}` : fullDate}
               aria-current={date === today ? 'date' : undefined}
-              aria-pressed={date === selected}
+              aria-pressed={date === activeDay}
               onClick={event => {
                 cancelPick()
                 if (event.detail === 0) pickDay.current(date)

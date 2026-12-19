@@ -10,6 +10,7 @@ import type { ExtensionContributionLoadContext } from '../../extensions/contribu
 import type { useWorkbenchChatStoreState } from './useWorkbenchChatStoreState'
 import type { DesignComposerContext } from '../../design/design-composer-context'
 import { messageQuoteFromComposerContext } from '../../lib/message-quote'
+import { promptTagFromComposerContext } from '../../lib/prompt-tag-attachment'
 
 type WorkbenchState = ReturnType<typeof useWorkbenchChatStoreState>
 
@@ -83,6 +84,19 @@ export function composerContextChip(
   event: WorkbenchState['extensionComposerContexts'][number]
 ): DesignComposerContext {
   const { attachment } = event
+  const promptTag = 'source' in attachment.provenance && attachment.provenance.source === 'workspace-selection'
+    ? promptTagFromComposerContext(attachment)
+    : null
+  if (promptTag) {
+    return {
+      id: attachment.attachmentId,
+      kind: 'prompt-tag',
+      label: promptTag.label,
+      detail: promptTag.summary,
+      removable: true,
+      promptTag
+    }
+  }
   const messageQuote = 'source' in attachment.provenance &&
     attachment.provenance.source === 'workspace-selection'
     ? messageQuoteFromComposerContext(attachment)

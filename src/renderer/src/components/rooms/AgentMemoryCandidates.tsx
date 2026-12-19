@@ -118,13 +118,20 @@ function CandidateDiffCard({
   )
 }
 
-export function AgentMemoryCandidates({ agentId, conversationId, active, onUpdated }: {
+const failureMessages = new Map([
+  ['memory_quota_exhausted', 'memoryExtractionQuota'], ['memory_rate_limited', 'memoryExtractionRate'],
+  ['memory_auth_required', 'memoryExtractionAuth'], ['memory_model_unavailable', 'memoryExtractionUnavailable'],
+  ['memory_timeout', 'memoryExtractionTimeout'], ['memory_invalid_output', 'memoryExtractionInvalid']
+])
+
+export function AgentMemoryCandidates({ agentId, conversationId, active, onUpdated, changeModel, editingExtraction }: {
+  changeModel?: () => void; editingExtraction?: boolean
   agentId: string; conversationId?: string; active: boolean; onUpdated: () => void
 }) {
   const { t } = useTranslation('common')
   const [cursor, setCursor] = useState<string | undefined>(), [older, setOlder] = useState<Entry[]>([])
   const page = useAgentResource<{ candidates: Entry[]; nextCursor?: string }>(agentPath(agentId) + '/memory-candidates' + (cursor ? '?cursor=' + cursor : ''), active)
-  const work = useAgentResource<{ jobs: Array<{ id: string; status: string; attempts: number; error?: string }> }>(agentPath(agentId) + '/memory-work', active)
+  const work = useAgentResource<{ jobs: Array<{ id: string; status: string; attempts: number; error?: string; revision: number }> }>(agentPath(agentId) + '/memory-work', active)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   useEffect(() => { setCursor(undefined); setOlder([]); setError(''); pending.current = null }, [agentId])
@@ -164,12 +171,33 @@ export function AgentMemoryCandidates({ agentId, conversationId, active, onUpdat
       pending.current = null; reload()
     } catch (cause) { setError(String(cause)) } finally { inFlight.current = false; setBusy(false) }
   }
+  const jobs = work.data?.jobs ?? []
+  const retryable = jobs.filter(job => ['deferred', 'failed'].includes(job.status) && Number.isInteger(job.revision))
+  const warnings = [...new Set(jobs.flatMap(job => job.error || ['deferred', 'failed'].includes(job.status)
+    ? [failureMessages.get(job.error ?? '') ?? 'memoryExtractionFailed'] : []))]
+  const retry = async () => {
+    if (inFlight.current || editingExtraction || !retryable.length) return
+    const items = retryable.slice(0, 50).map(({ id, revision }) => ({ id, revision }))
+    const hash = JSON.stringify(['retry', agentId, items])
+    if (pending.current?.hash !== hash) pending.current = { hash, id: roomRequestId() }
+    inFlight.current = true; setBusy(true); setError('')
+    try {
+      await roomsRequest(agentPath(agentId) + '/memory-work/retry', 'POST', { clientRequestId: pending.current.id, jobs: items })
+      pending.current = null; reload()
+    } catch { setError(t('memoryExtractionRetryFailed')); work.refresh() }
+    finally { inFlight.current = false; setBusy(false) }
+  }
   return <section className="agent-memory-candidates" aria-label={t('agentsMemoryCandidates')}>
-    {work.data?.jobs.length ? <p className="rooms-run-note">{t('agentsMemoryPending', {
-      count: work.data.jobs.length
-    })}</p> : null}
-    {work.data?.jobs.filter((job) => job.status === 'deferred' || job.status === 'failed').map((job) =>
-      <p key={job.id} className="rooms-run-note">{t('agentsMemoryDeferred')}{job.error ? ' · ' + job.error : ''}</p>)}
+    {jobs.length > 0 && <div className="rooms-run-note space-y-1" role="status">
+      <p>{t('agentsMemoryPending', { count: jobs.length })}</p>
+      {warnings.map(key => <p key={key}>{t(key)}</p>)}
+      {retryable.length > 0 && <div className="agent-memory-actions">
+        {changeModel && <button type="button" disabled={busy || editingExtraction} onClick={changeModel}>{t('memoryExtractionSwitch')}</button>}
+        <button type="button" className="is-primary" disabled={busy || editingExtraction} onClick={() => void retry()}>
+          {t('memoryExtractionRetry', { count: retryable.length })}
+        </button>
+      </div>}
+    </div>}
     {visible.length ? <div className="memory-review-title">
       <h3>{t('memoryRecordReview')}</h3>
       {visible.length > 1 ? <details key={agentId}>
@@ -194,7 +222,7 @@ export function AgentMemoryCandidates({ agentId, conversationId, active, onUpdat
     ))}
     {page.data?.nextCursor ? <button type="button" onClick={() => { setOlder(visible); setCursor(page.data!.nextCursor) }}>{t('roomsLoadMore')}</button> : null}
     {page.data && !visible.length && !page.data.nextCursor ? <p className="rooms-run-note">{t('memoryNoPending')}</p> : null}
-    {error || page.error || work.error ? <p role="alert" className="rooms-run-error">{error || page.error || work.error}
+    {error || page.error || work.error ? <p role="alert" className="rooms-run-error">{error || page.error || t('memoryExtractionRetryFailed')}
       <button type="button" disabled={busy} onClick={() => { setError(''); reload() }}>{t('memoryReload')}</button>
     </p> : null}
   </section>

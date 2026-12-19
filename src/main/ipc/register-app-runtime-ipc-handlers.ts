@@ -309,7 +309,9 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   handleTrusted('composer:predict', (event, payload: unknown) => {
     const request = composerPredictionPayloadSchema.safeParse(payload)
     if (!request.success) return { suggestion: null }
-    return predictComposerMessage(event.sender.id, request.data, () => store.load())
+    return predictComposerMessage(event.sender.id, request.data, () => store.load(), {
+      log: { info: options.logInfo, error: options.logError }
+    })
   })
   handleTrusted('composer:predict-cancel', (event, payload: unknown) => {
     const { requestId } = parseIpcPayload('composer:predict-cancel', composerPredictionCancelPayloadSchema, payload)

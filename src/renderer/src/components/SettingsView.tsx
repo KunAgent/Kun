@@ -1,3 +1,4 @@
+import { useKundiveSettingsSync } from '../kundive/use-kundive-settings-sync'
 import { SettingsReadFailure } from './SettingsReadFailure'
 import {
   DEFAULT_WRITE_INLINE_COMPLETION_BASE_URL,
@@ -215,6 +216,7 @@ export function SettingsView(): ReactElement {
   const formGuiUpdateChannel = form?.guiUpdate?.channel
   const formCursorSpotlight = form?.cursorSpotlight
   const formCursorSpotlightColor = form?.cursorSpotlightColor
+  const formStreamingTextEffect = form?.streamingTextEffect
   const formDarkUiColors = form?.darkUiColors
   const settingsPlatform = typeof window !== 'undefined' ? window.kunGui?.platform ?? '' : ''
   const settingsHomeDir = typeof window !== 'undefined' ? window.kunGui?.homeDir ?? '' : ''
@@ -255,12 +257,14 @@ export function SettingsView(): ReactElement {
     t
   })
 
+  const rebaseKundive = useKundiveSettingsSync(persistedSettingsRef, pendingSnapshotRef, draftVersion, setForm)
   const { loadWriteDebugEntries, retryLoad } = useSettingsViewBootstrap({
+    rebaseKundive,
     category, setCategory, form, setForm, setLoadError, setLogPath,
     setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugLoading,
     setWriteDebugError, extensionContributionSnapshotReady, extensionSettingsAvailable,
     settingsScrollerRef, persistedSettingsRef, formTheme, formUiFontScale,
-    formChatContentMaxWidthPx, writeTypography, formCursorSpotlight, formCursorSpotlightColor,
+    formChatContentMaxWidthPx, writeTypography, formCursorSpotlight, formCursorSpotlightColor, formStreamingTextEffect,
     formDarkUiColors
   })
 
@@ -277,7 +281,7 @@ export function SettingsView(): ReactElement {
   const { scheduleSave, flushPendingSave, goBack, openOnboardingPreview } = useSettingsPersistence({
     closeSettings, openInitialSetup, applyI18n, reloadUiSettings, probeRuntime, form, setForm,
     setSaveStatus, setSaveError, setSaveIssue, saveTimer, statusTimer, draftVersion, pendingSnapshotRef,
-    persistedSettingsRef, flushOnUnmountRef, settingsPlatform, settingsHomeDir
+    persistedSettingsRef, flushOnUnmountRef, settingsPlatform, settingsHomeDir, rebaseKundive
   })
   const flushRef = useRef(flushPendingSave); flushRef.current = flushPendingSave
   // A background Agent update writes its new command path only after this view's pending edits are saved.

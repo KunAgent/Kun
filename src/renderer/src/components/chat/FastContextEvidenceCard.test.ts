@@ -23,7 +23,7 @@ vi.mock('../../store/chat-store', () => ({
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string, fallback?: string | { defaultValue?: string; count?: number; agent?: string; round?: number; size?: string }) => {
+    t: (key: string, fallback?: string | { defaultValue?: string; count?: number; agent?: string; round?: number; size?: string; seconds?: string }) => {
       const labels: Record<string, string> = {
         subagentStatusQueued: 'Queued',
         subagentStatusRunning: 'Running',
@@ -43,6 +43,7 @@ vi.mock('react-i18next', () => ({
         .replace('{{agent}}', String(typeof fallback === 'object' ? fallback.agent : ''))
         .replace('{{round}}', String(typeof fallback === 'object' ? fallback.round : ''))
         .replace('{{size}}', String(typeof fallback === 'object' ? fallback.size : ''))
+        .replace('{{seconds}}', String(typeof fallback === 'object' ? fallback.seconds : ''))
     }
   })
 }))
@@ -75,6 +76,7 @@ describe('Fast Context evidence card', () => {
     expect(getThreadDetail).not.toHaveBeenCalled()
     expect(instanceText(renderer!.root)).toContain('Done')
     const root = renderer!.root
+    expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-file-count' }))).toBe('1 file')
     const list = root.findByProps({ 'data-testid': 'fast-context-evidence-detail' })
     expect(list.props['aria-label']).toBe('2 evidence')
     const entries = list.findAllByType('details')
@@ -141,7 +143,7 @@ describe('Fast Context evidence card', () => {
       }))
     })
     const root = renderer!.root
-    expect(root.findByProps({ 'data-testid': 'fast-context-step-toggle' }).props['aria-expanded']).toBe(true)
+    expect(root.findByProps({ 'data-testid': 'fast-context-footer-toggle' }).props['aria-expanded']).toBe(true)
     expect(root.findAllByType('li').filter((row) => row.props['data-step-status'])).toHaveLength(12)
     const more = root.findAllByType('button').find((button) => instanceText(button) === '2 more steps')!
     await act(async () => more.props.onClick())
@@ -413,6 +415,85 @@ describe('Fast Context evidence card', () => {
     await act(async () => { renderer!.update(createElement(SubagentCallCard, { block: fallbackBlock })) })
     expect(renderer!.root.findByProps({ 'data-testid': 'fast-context-fallback' })).toBeTruthy()
     expect(instanceText(renderer!.root.findByProps({ 'data-testid': 'fast-context-raw-output' }))).toBe('legacy unparsed output')
+  })
+
+  it('surfaces distinct file counts, partial header badge when collapsed, no-matches state, and formatted durations', async () => {
+    const partialMultiBlock: ToolBlock = {
+      ...fastContextBlock('completed'),
+      id: 'tool_fc_partial_collapse',
+      detail: JSON.stringify({
+        status: 'completed',
+        durationMs: 5000,
+        child: { childId: 'child_partial', status: 'completed', durationMs: 5000 },
+        evidencePack: {
+          version: 1,
+          tasks: [{
+            index: 0,
+            title: 'MCP client entry',
+            query: 'Locate MCP client creation and config',
+            evidence: [
+              { path: 'kun/src/mcp-transport.ts', ranges: [[72, 108]] },
+              { path: 'kun/src/mcp-transport.ts', ranges: [[120, 140]] },
+              { path: 'kun/src/mcp-types.ts', ranges: [[67, 94]] }
+            ],
+            uncertainties: ['Read result was truncated; more source data may be available.']
+          }],
+          uncertainties: []
+        }
+      })
+    }
+    await act(async () => { renderer = create(createElement(SubagentCallCard, { block: partialMultiBlock })) })
+    const root = renderer!.root
+    expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-file-count' }))).toBe('2 files')
+    expect(instanceText(root.findByProps({ 'data-subagent-trailing': true }))).toBe('5.00s')
+
+    // Collapse the partial result: header swaps file count to visible "Partial" badge while retaining duration.
+    await act(async () => { root.findByProps({ 'data-testid': 'fast-context-card-toggle' }).props.onClick() })
+    expect(root.findAllByProps({ 'data-testid': 'fast-context-file-count' })).toHaveLength(0)
+    expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-status' }))).toBe('Partial')
+    expect(instanceText(root.findByProps({ 'data-subagent-trailing': true }))).toBe('5.00s')
+
+    // No-matches structured result stays visually distinct from failure.
+    const emptyBlock: ToolBlock = {
+      kind: 'tool',
+      id: 'tool_fc_no_matches',
+      turnId: 'turn_parent',
+      createdAt: '2026-12-10T00:00:00.000Z',
+      summary: 'fast_context',
+      status: 'success',
+      toolKind: 'tool_call',
+      detail: JSON.stringify({
+        version: '1',
+        query: 'Find createSdkMcpClient in renderer',
+        durationMs: 1200,
+        evidence: []
+      }),
+      meta: { toolName: 'fast_context' }
+    }
+    await act(async () => { renderer!.update(createElement(SubagentCallCard, { block: emptyBlock })) })
+    expect(instanceText(renderer!.root.findByProps({ 'data-testid': 'fast-context-no-matches-badge' }))).toBe('No matches')
+    expect(instanceText(renderer!.root.findByProps({ 'data-subagent-trailing': true }))).toBe('1.20s')
+    expect(instanceText(renderer!.root.findByProps({ 'data-testid': 'fast-context-empty' }))).toBe('No file evidence was returned.')
+  })
+
+  it('shows live Searching status when a running retrieval is collapsed', async () => {
+    const runningBlock: ToolBlock = {
+      ...fastContextBlock('running'),
+      id: 'tool_fc_running_collapse',
+      meta: {
+        toolName: 'fast_context',
+        metadata: {
+          batch: { round: 1, ops: [{ id: 'op1', kind: 'read', target: 'mcp-transport.ts', status: 'running' }] },
+          metrics: { summary: { elapsedMs: 3400 } }
+        }
+      }
+    }
+    await act(async () => { renderer = create(createElement(SubagentCallCard, { block: runningBlock })) })
+    const root = renderer!.root
+    expect(instanceText(root.findByProps({ 'data-subagent-trailing': true }))).toBe('3.4s')
+    await act(async () => { root.findByProps({ 'data-testid': 'fast-context-card-toggle' }).props.onClick() })
+    expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-status' }))).toBe('Searching')
+    expect(root.findByProps({ 'data-testid': 'subagent-stop-button' })).toBeTruthy()
   })
 })
 

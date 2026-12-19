@@ -36,11 +36,11 @@ export type TurnProcessSegment = {
 }
 
 /**
- * Ordered rendering entries for a turn that contains guided user inputs.
- * Process work is split at every guided message so folding never hides or
- * reorders a user bubble.
+ * Guided messages and durable failures split process work so folding never
+ * hides or reorders them.
  */
 export type TurnTimelineEntry =
+  | { kind: 'runtime_error'; block: TurnRuntimeErrorBlock; repeats: TurnRuntimeErrorBlock[] }
   | { kind: 'user'; block: TurnUserBlock }
   | { kind: 'process'; segment: TurnProcessSegment }
   | { kind: 'answer'; block: TurnAssistantBlock }
@@ -69,8 +69,7 @@ export type TurnSections = {
   /** Guided inputs appended inside the turn, in timeline order. */
   appendedUserBlocks: TurnUserBlock[]
   /**
-   * Ordered user/process/answer entries. Empty unless the turn contains guided
-   * inputs; every other turn keeps rendering through the existing fields.
+   * Ordered entries for turns with guided inputs or runtime errors.
    */
   timelineEntries: TurnTimelineEntry[]
 }
@@ -83,6 +82,17 @@ type DeriveTurnSectionsInput = {
   /** Current assistant stream, appended to the active chronological timeline. */
   liveContent: string
   workspaceRoot: string
+}
+
+function sameFailure(a: TurnRuntimeErrorBlock, b: TurnRuntimeErrorBlock): boolean {
+  const x = a.modelRequestFailure
+  const y = b.modelRequestFailure
+  return a.turnId === b.turnId && a.code === b.code && a.severity === b.severity &&
+    a.text.trim() === b.text.trim() && a.streamPartialOutput === b.streamPartialOutput &&
+    x?.requestState === y?.requestState && x?.providerId === y?.providerId &&
+    x?.model === y?.model && x?.category === y?.category &&
+    x?.httpStatus === y?.httpStatus && x?.providerCode === y?.providerCode &&
+    (Boolean(a.text.trim() || a.code) || a.detail === b.detail)
 }
 
 function metaArrayLength(meta: Record<string, unknown> | undefined, key: string): number {
@@ -179,10 +189,21 @@ export function deriveTurnSections({
   for (const block of timelineBlocks) {
     if (isAppendedUserBlock(block)) appendedUserBlocks.push(block)
   }
-  // Guided inputs switch the turn to an ordered timeline: process work folds
-  // per user-message boundary and the final answer keeps its chronological
-  // place instead of being hoisted above the guided bubble.
-  const orderedTimeline = appendedUserBlocks.length > 0
+  // Check adjacency before filtering: even a separately rendered card or a
+  // deduplicated text block must break an error run.
+  const adjacentErrors = new Set<string>()
+  let previousError: TurnRuntimeErrorBlock | undefined
+  let orderedTimeline = appendedUserBlocks.length > 0
+  for (const block of turn.blocks) {
+    if (block.kind !== 'system' || !block.runtimeError) {
+      previousError = undefined
+      continue
+    }
+    orderedTimeline = true
+    const error = block as TurnRuntimeErrorBlock
+    if (previousError && sameFailure(previousError, error)) adjacentErrors.add(error.id)
+    previousError = error
+  }
   const answerOutsideTimelineIndex = orderedTimeline ? -1 : finalAssistantContentIndex
   const answerTimelineEntryIndex = orderedTimeline ? finalAssistantContentIndex : -1
   const timelineEntries: TurnTimelineEntry[] = []
@@ -207,11 +228,6 @@ export function deriveTurnSections({
       timelineEntries.push({ kind: 'user', block })
       continue
     }
-    if (index === answerTimelineEntryIndex && block.kind === 'assistant') {
-      flushProcessSegment()
-      timelineEntries.push({ kind: 'answer', block: { ...block, text: splitThink(block.text).content } })
-      continue
-    }
     if (block.kind === 'system' && block.runtimeError === true) {
       const runtimeErrorBlock = block as TurnRuntimeErrorBlock
       runtimeErrorBlocks.push(runtimeErrorBlock)
@@ -222,7 +238,13 @@ export function deriveTurnSections({
       } else {
         runtimeErrorsAfterFinalContent.push(runtimeErrorBlock)
       }
-      if (orderedTimeline) pendingSegmentBlocks.push(runtimeErrorBlock)
+      flushProcessSegment()
+      const last = timelineEntries.at(-1)
+      if (last?.kind === 'runtime_error' && adjacentErrors.has(block.id)) {
+        last.repeats.push(runtimeErrorBlock)
+      } else {
+        timelineEntries.push({ kind: 'runtime_error', block: runtimeErrorBlock, repeats: [] })
+      }
       continue
     }
     if (block.kind === 'assistant') {
@@ -242,7 +264,10 @@ export function deriveTurnSections({
       }
       if (split.content.trim()) {
         const contentBlock: TurnAssistantBlock = { ...block, text: split.content }
-        if (index === answerOutsideTimelineIndex) {
+        if (index === answerTimelineEntryIndex) {
+          flushProcessSegment()
+          timelineEntries.push({ kind: 'answer', block: contentBlock })
+        } else if (index === answerOutsideTimelineIndex) {
           assistantContentBlocks.push(contentBlock)
         } else {
           processBlocks.push(contentBlock)

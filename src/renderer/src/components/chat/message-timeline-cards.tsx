@@ -191,12 +191,14 @@ export function ReviewSummaryCard({ review }: { review: ReviewBlock }): ReactEle
 
 /** Turn-level work metadata disclosure. Details stay collapsed until the user opens them. */
 export function WorkMetaRow({
+  summary,
   processing,
   durationMs,
   expanded,
   onToggle,
   collapsible = true
 }: {
+  summary?: string
   processing: boolean
   durationMs?: number
   expanded: boolean
@@ -216,6 +218,7 @@ export function WorkMetaRow({
   const content = (
     <>
       <span className="tabular-nums">{mainLabel}</span>
+      {summary && <span className="min-w-0 truncate" title={summary}>{summary}</span>}
       {collapsible ? (
         expanded ? (
           <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.8} />

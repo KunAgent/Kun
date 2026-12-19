@@ -18,6 +18,8 @@ import {
 import { requestRuntimeProviderQuotas } from './runtime-provider-quota'
 import { registerTrayQuotaIpc } from './tray-quota-ipc'
 import { syncNativeThemeSource } from './native-theme-source'
+import { applyWindowsTitleBarOverlay } from './windows-title-bar-overlay'
+import { isMiniWindowMode } from './window-mini-mode'
 import { syncDailyNotesGlobalShortcut } from './daily-notes/shortcut'
 import { syncLoginItemSettings } from './desktop-behavior'
 import { resolveLogDirectory, resolveNamedPreloadPath } from './main-paths'
@@ -45,6 +47,8 @@ import { createWorkflowRuntime } from './workflow-runtime'
 import { createDaemonRuntime } from './daemon-runtime'
 import { createDaemonPushText } from './daemon-push-service'
 import { createPowerSaveController } from './power-save-controller'
+import { desktopSessionPower } from './remote-desktop/session-power'
+import { probeRuntimeScheduledTurnsStatus, ScheduledSendPowerSaveMonitor } from './scheduled-send-power-save'
 import { registerKunExtensionProtocol } from './extensions/extension-resource-protocol'
 import { ExtensionMediaProtocolRegistry } from './extensions/extension-media-protocol'
 import { ExtensionDescriptorResolver } from './extensions/extension-descriptor-resolver'
@@ -278,8 +282,13 @@ export async function initializeMainServices(input: {
     traceStartup('settings load:start')
     const initial = await mainState.store.load()
     syncNativeThemeSource(initial.theme)
+    applyWindowsTitleBarOverlay(mainState.mainWindow, {
+      theme: initial.theme,
+      mini: isMiniWindowMode(mainState.mainWindow)
+    })
     desktopProcessStack.assertCanStart()
     mainState.settledRuntimeSettings = initial
+    desktopSessionPower.setEnabled(initial.appBehavior.remoteDesktopKeepAwake !== false)
     runtimeSupervisor.noteLatest(initial)
     syncDailyNotesGlobalShortcut(initial.keyboardShortcuts)
     mainState.disposeTrayQuotaIpc = registerTrayQuotaIpc({
@@ -428,6 +437,18 @@ export async function initializeMainServices(input: {
       syncCheckpointCleanupTimer(settings)
       mainState.powerSaveController = createPowerSaveController(powerSaveBlocker)
       mainState.powerSaveController.setAppKeepAwake(settings.appBehavior.keepAwake === true)
+      desktopSessionPower.setEnabled(settings.appBehavior.remoteDesktopKeepAwake !== false)
+      desktopSessionPower.setController(mainState.powerSaveController)
+      mainState.scheduledSendPowerSave = new ScheduledSendPowerSaveMonitor({
+        powerSaveController: mainState.powerSaveController,
+        hasPendingScheduledTurns: async () => {
+          const latest = mainState.settledRuntimeSettings ?? await mainState.store.load().catch(() => null)
+          if (!latest) return false
+          const status = await probeRuntimeScheduledTurnsStatus(latest)
+          return Boolean(status && status.pendingThreadCount > 0)
+        }
+      })
+      mainState.scheduledSendPowerSave.start()
       mainState.scheduleRuntime = createScheduleRuntime({
         store: mainState.store,
         withModelCredentials: withStoredRegistryCredentials,
@@ -481,13 +502,14 @@ export async function initializeMainServices(input: {
     const stopDesktopBackgroundServices = async (): Promise<void> => {
       ownsDesktopBackgroundServices = false
       stopCheckpointCleanupTimer()
-      const [schedule, workflow, claw, telegram, daemon, powerSaveController] = [
+      const [schedule, workflow, claw, telegram, daemon, powerSaveController, scheduledSendPowerSave] = [
         mainState.scheduleRuntime,
         mainState.workflowRuntime,
         mainState.clawRuntime,
         mainState.telegramRuntime,
         mainState.daemonRuntime,
-        mainState.powerSaveController
+        mainState.powerSaveController,
+        mainState.scheduledSendPowerSave
       ] as const
       mainState.scheduleRuntime = null
       mainState.workflowRuntime = null
@@ -495,6 +517,9 @@ export async function initializeMainServices(input: {
       mainState.telegramRuntime = null
       mainState.daemonRuntime = null
       mainState.powerSaveController = null
+      desktopSessionPower.setController(undefined)
+      mainState.scheduledSendPowerSave = null
+      scheduledSendPowerSave?.stop()
       const results = await Promise.allSettled([
         schedule?.stop(),
         workflow?.stop(),

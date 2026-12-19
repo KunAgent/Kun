@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
@@ -20,6 +20,7 @@ async function buildZip(files: ZipFiles): Promise<Buffer> {
 }
 
 const DOWNLOAD_URL = 'https://cdn.example.test/demo.zip'
+const canEnforcePosixReadOnly = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0
 
 function createSource(downloadUrl = DOWNLOAD_URL, version = '1.0.0'): MarketSource {
   return {
@@ -202,6 +203,23 @@ describe('installMarketSkill', () => {
     })
     await expect(installMarketSkill(request, { service: failing, fetcher: async () => new Response('', { status: 500 }) }))
       .resolves.toMatchObject({ ok: false, message: expect.stringContaining('HTTP 500') })
+  })
+
+  it.skipIf(!canEnforcePosixReadOnly)('fails before downloading when the target skill directory is not writable', async () => {
+    await chmod(root, 0o555)
+    try {
+      const archive = await buildZip({ 'demo-skill/SKILL.md': 'x' })
+      const { service, fetcher, fetched } = deps(archive)
+      const result = await installMarketSkill(request, { service, fetcher })
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'permission-denied',
+        message: expect.stringContaining(root)
+      })
+      expect(fetched).toEqual([])
+    } finally {
+      await chmod(root, 0o755).catch(() => undefined)
+    }
   })
 })
 

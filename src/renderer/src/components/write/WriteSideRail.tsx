@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useWriteEditorBridge } from '../../write/write-editor-bridge'
-import { sideRailButtonClass, WorkbenchSideRailDivider, WorkbenchSideRailSurface } from '../workbench/WorkbenchSideRail'
+import { sideRailButtonClass, WorkbenchSideRailDivider, WorkbenchSideRailSurface, WorkbenchSideRailTop } from '../workbench/WorkbenchSideRail'
 import { RailPortal } from '../workbench/rail-slot'
 import { RailCollapseButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { buildResearchPool } from '../../paper/paper-research-pool'
@@ -85,7 +85,9 @@ export function WriteSideRail(): ReactElement | null {
     <RailPortal>
       <WorkbenchSideRailSurface role="toolbar" aria-orientation="vertical" aria-label={t('workRailLabel')}
         className="write-side-rail">
-        <RailCollapseButton />
+        <WorkbenchSideRailTop>
+          <RailCollapseButton />
+        </WorkbenchSideRailTop>
         <WorkbenchSideRailDivider />
         {items.filter((item) => item.group === 'primary').map(renderItem)}
         <span className="flex-1" aria-hidden="true" />

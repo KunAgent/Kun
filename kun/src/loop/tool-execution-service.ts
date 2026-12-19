@@ -346,6 +346,8 @@ export class ToolExecutionService {
       toolName: input.call.toolName,
       toolKind: input.call.toolKind ?? 'tool_call',
       output: { error: input.reason ?? 'duplicate tool call suppressed by repeat-loop guard' },
+      // Keep the error for model recovery, but distinguish it from a provider failure in the UI.
+      meta: { toolCallSuppressed: true },
       isError: true
     })
     const message = input.reason ?? 'duplicate tool call suppressed by repeat-loop guard'

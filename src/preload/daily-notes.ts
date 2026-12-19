@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { DidaStatusChangedEvent } from '../shared/daily-notes-dida365'
 import type { DailyNotesOrganizationChangedEvent } from '../shared/daily-notes-organization-ipc'
 import {
   DAILY_NOTES_CHANNELS as channels,
@@ -22,6 +23,23 @@ const api: DailyNotesApi = {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: DailyNotesOrganizationChangedEvent) => listener(payload)
       ipcRenderer.on(channels.organizationChanged, wrapped)
       return () => { ipcRenderer.removeListener(channels.organizationChanged, wrapped) }
+    }
+  },
+  didaSync: {
+    getStatus: scope => ipcRenderer.invoke(channels.didaStatus, scope),
+    connectApiToken: request => ipcRenderer.invoke(channels.didaConnectToken, request),
+    startOAuth: request => ipcRenderer.invoke(channels.didaStartOAuth, request),
+    completeOAuthManual: request => ipcRenderer.invoke(channels.didaCompleteOAuthManual, request),
+    cancelOAuth: scope => ipcRenderer.invoke(channels.didaCancelOAuth, scope),
+    updateConfig: request => ipcRenderer.invoke(channels.didaUpdateConfig, request),
+    refreshProjects: scope => ipcRenderer.invoke(channels.didaRefreshProjects, scope),
+    syncNow: scope => ipcRenderer.invoke(channels.didaSyncNow, scope),
+    resolveConflict: request => ipcRenderer.invoke(channels.didaResolveConflict, request),
+    disconnect: scope => ipcRenderer.invoke(channels.didaDisconnect, scope),
+    onStatusChanged: listener => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: DidaStatusChangedEvent) => listener(payload)
+      ipcRenderer.on(channels.didaStatusChanged, wrapped)
+      return () => { ipcRenderer.removeListener(channels.didaStatusChanged, wrapped) }
     }
   },
   windowMode: { setWindowMode: request => ipcRenderer.invoke(channels.windowMode, request) },

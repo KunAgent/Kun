@@ -84,7 +84,8 @@ export class MobileLinkService {
   constructor(private deps: LinkDependencies) {
     this.workboard = new MobileWorkboard(deps)
     this.notifications = new MobileNotifications(deps)
-    this.shared = new MobileShareHosts({ ...deps, files: deps.sharedFiles, budget: this.requestBudget, totalBudget: this.totalRequestBudget,
+    this.shared = new MobileShareHosts({ ...deps, fetch: deps.sharedFetch ?? deps.fetch, files: deps.sharedFiles,
+      budget: this.requestBudget, totalBudget: this.totalRequestBudget,
       reserveFile: (peer) => {
         if (this.filePeers.size >= 2 || this.filePeers.has(peer)) throw new Error('BACKPRESSURE')
         this.filePeers.add(peer); return () => { this.filePeers.delete(peer) }
@@ -344,9 +345,9 @@ export class MobileLinkService {
       if (operation === this.enableOperation) this.enabling = false
     }
   }
-  private createApi(identity: DeviceIdentity, generation: number, signal: AbortSignal) {
+  private createApi(identity: DeviceIdentity, generation: number, signal: AbortSignal, fetch = this.deps.fetch) {
     return createHostApi({
-      origin: this.deps.origin, fetch: this.deps.fetch, identity, signal,
+      origin: this.deps.origin, fetch, identity, signal,
       token: async force => {
         const token = await sessionOperation(() => this.deps.account.accessToken(force), signal)
         if (generation !== this.generation) throw new Error('ACCOUNT_CHANGED')
@@ -433,7 +434,8 @@ export class MobileLinkService {
     // Computer hosting is reconciled separately, after its own opt-out and Max checks.
     if (this.deps.computerAccess) await this.computers.advertise(api, false)
     if (generation !== this.generation) throw Error('ACCOUNT_CHANGED')
-    if (this.phoneAccess) this.shared.start({ api, ownerAccountId: owner, hostDeviceId: identity.id,
+    if (this.phoneAccess) this.shared.start({ ownerAccountId: owner, hostDeviceId: identity.id,
+      api: this.deps.sharedFetch ? this.createApi(identity, generation, control.signal, this.deps.sharedFetch) : api,
       current: () => this.enabled && generation === this.generation && !this.sessionEnding })
     if (this.phoneAccess) this.phones.watch(api, peer => !this.deniedPeers.has(peer), async () => {
       this.directory.invalidate()

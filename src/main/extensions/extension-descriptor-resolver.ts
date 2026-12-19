@@ -34,6 +34,7 @@ export type ResolvedExtensionPackage = {
   extensionId: string
   extensionVersion: string
   packageRoot: string
+  development?: boolean
   manifest: ExtensionManifest
   grantedPermissions: string[]
   enabled: boolean
@@ -58,6 +59,15 @@ export class ExtensionDescriptorResolver {
   constructor(private readonly runtimeRequest: RuntimeRequest) {}
 
   async resolvePackage(extensionId: string, workspaceRoot?: string): Promise<ResolvedExtensionPackage> {
+    return this.readPackage(extensionId, workspaceRoot, false)
+  }
+
+  // Only a protected review/reload may inspect an uncommitted development version.
+  async resolveForReview(extensionId: string, workspaceRoot: string): Promise<ResolvedExtensionPackage> {
+    return this.readPackage(extensionId, workspaceRoot, true)
+  }
+
+  private async readPackage(extensionId: string, workspaceRoot: string | undefined, review: boolean): Promise<ResolvedExtensionPackage> {
     const response = await this.runtimeRequest(`/v1/extensions/${encodeURIComponent(extensionId)}`, 'GET')
     if (!response.ok) throw new Error('Extension is not available.')
     const payload = RuntimeExtensionResponseSchema.parse(JSON.parse(response.body))
@@ -69,7 +79,8 @@ export class ExtensionDescriptorResolver {
     if (!active) throw new Error('Extension has no selected package.')
     const manifestValue = JSON.parse(await readFile(join(active.path, 'kun-extension.json'), 'utf8')) as unknown
     const manifest = ExtensionManifestSchema.parse(manifestValue)
-    if (`${manifest.publisher}.${manifest.name}` !== extensionId || manifest.version !== active.version) {
+    if (`${manifest.publisher}.${manifest.name}` !== extensionId ||
+        (manifest.version !== active.version && !(review && extension.useDevelopment))) {
       throw new Error('Selected extension manifest does not match the registry.')
     }
     const workspaceKey = workspaceRoot === undefined
@@ -87,8 +98,9 @@ export class ExtensionDescriptorResolver {
       : workspaceTrusted ? extension.workspacePermissionGrants[workspaceKey]! : []
     return {
       extensionId,
-      extensionVersion: active.version,
+      extensionVersion: manifest.version,
       packageRoot: resolve(active.path),
+      development: extension.useDevelopment,
       manifest,
       grantedPermissions: [...grantedPermissions],
       enabled,

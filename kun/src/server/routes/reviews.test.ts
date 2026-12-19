@@ -68,10 +68,8 @@ async function harness(options?: {
         ? options.guiCreateWorker(ws, input, signal)
         : { ok: true, workerId: 'w_new', dispatchId: 'dsp_2', userReport: 'created' }
   }
-  const taskWorkspaces = {
-    get: (id: string) =>
-      id === WS ? workspaceRecord(options?.workspaceState ?? 'ready') : undefined
-  }
+  const workspace = { ...workspaceRecord(options?.workspaceState ?? 'ready'), path: join(dataDir, 'workspace') }
+  const taskWorkspaces = { get: (id: string) => id === WS ? workspace : undefined }
   const router = new Router()
   registerReviewRoutes(router, {
     runtimeToken: 'test-token',
@@ -95,7 +93,7 @@ async function harness(options?: {
       { params: route!.params }
     ) as Promise<JsonResponse>
   }
-  return { reviews, request, dispatched, artifacts }
+  return { reviews, request, dispatched, artifacts, workspace }
 }
 
 const json = (res: JsonResponse): Record<string, unknown> =>
@@ -119,6 +117,57 @@ describe('review routes', () => {
       'PATCH', `/v1/reviews/${WS}/comments/${commentId}`, { state: 'resolved' }
     ))
     expect((patched.comment as { state: string }).state).toBe('resolved')
+  })
+
+  it('checks range shape, length, exact location and external context before persisting', async () => {
+    const { request, workspace, reviews } = await harness()
+    const url = `/v1/reviews/${WS}/comments`
+    const first = commentBody.anchor.lineText
+    const anchor = { lineText: first, rangeLines: [first, 'mid', 'end'], before: ['a', 'b'], after: ['c'] }
+    await mkdir(join(workspace.path, 'src'), { recursive: true })
+    await writeFile(join(workspace.path, commentBody.path), ['a', 'b', ...anchor.rangeLines, 'c'].join('\n'))
+    for (const rangeLines of [[], [first], ['other', 'end'], [first, 'a\nb'], [first, 'a\rb'],
+      [first, 'x'.repeat(2001)], Array(101).fill(first), [first, ...Array(16).fill('a'.repeat(2000))]]) {
+      expect((await request('POST', url, { ...commentBody, anchor: { ...anchor, rangeLines } })).status).toBe(400)
+    }
+    for (const patch of [{ line: 2 }, { side: 'old' }, { path: '../src/a.ts' },
+      { anchor: { ...anchor, rangeLines: [first, 'other', 'end'] } },
+      { anchor: { ...anchor, after: ['mid'] } }, { anchor: { ...anchor, before: ['b', 'a'] } }]) {
+      expect((await request('POST', url, { ...commentBody, anchor, ...patch })).status).toBe(409)
+    }
+    expect((await reviews.list(WS)).comments).toHaveLength(0)
+    expect((await request('POST', url, { ...commentBody, anchor })).status).toBe(201)
+    expect((await reviews.list(WS)).comments[0].anchor).toEqual(anchor)
+  })
+
+  it('rechecks resolved ranges on reopening and again before freezing a manager request', async () => {
+    const { request, workspace, reviews, dispatched } = await harness()
+    const url = `/v1/reviews/${WS}/comments`
+    const lineText = commentBody.anchor.lineText
+    const anchor = { lineText, rangeLines: [lineText, 'middle', 'end'], before: [], after: [] }
+    const path = join(workspace.path, commentBody.path)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, `a\nb\n${anchor.rangeLines.join('\n')}`)
+    const created = json(await request('POST', url, { ...commentBody, anchor }))
+    const { commentId } = created.comment as { commentId: string }
+    await request('PATCH', `${url}/${commentId}`, { state: 'resolved' })
+    await writeFile(path, `a\nb\nc\n${anchor.rangeLines.join('\n')}`)
+    const restored = json(await request('PATCH', `${url}/${commentId}`, { state: 'draft' }))
+    expect(restored.comment).toMatchObject({ state: 'draft', line: 4, anchor, outdated: false })
+    await writeFile(path, `a\nb\nc\n${lineText}\nchanged\nend`)
+    const receipt = await request('POST', `/v1/reviews/${WS}/send`, {
+      commentIds: [commentId], target: { kind: 'manager' }
+    })
+    expect(receipt.status).toBe(200)
+    const saved = await reviews.list(WS)
+    expect(saved.comments[0]).toMatchObject({ state: 'sent', outdated: true, line: 4 })
+    const text = saved.requests[0].requestText
+    expect(text).toContain('src/a.ts 第 4-6 行（新版本） side=new')
+    expect(text).toContain('outdated')
+    expect(text).toContain('发送时工作区版本：incomplete')
+    expect(text).toContain(anchor.rangeLines.join('\n'))
+    expect(text).toContain(commentBody.body)
+    expect(dispatched).toHaveLength(0)
   })
 
   it('rejects invalid bodies and unknown comment ids', async () => {

@@ -4,6 +4,7 @@ import { captureOptionalCompletion } from '../../product-analytics/optional-comp
 import { Check, Copy, Loader2, Presentation } from 'lucide-react'
 import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import type { WriteExportFormat } from '@shared/write-export'
+import { ExportMenu, ExportMenuItem, formatHints } from '../export-menu'
 import { ComposerContextAttachmentSchema } from '@kun/extension-api'
 import { messageQuoteFromComposerContext } from '../../lib/message-quote'
 import { useChatStore } from '../../store/chat-store'
@@ -278,10 +279,21 @@ export function AssistantExportButton({
   const { t } = useTranslation('common')
   const workspaceRoot = useChatStore((state) => state.workspaceRoot)
   const detailsRef = useRef<HTMLDetailsElement | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const root = detailsRef.current
+    if (!open || !root) return
+    const dismissOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !root.contains(event.target)) root.open = false
+    }
+    document.addEventListener('pointerdown', dismissOutside, true)
+    return () => document.removeEventListener('pointerdown', dismissOutside, true)
+  }, [open])
   const [exportingFormat, setExportingFormat] = useState<WriteExportFormat | null>(null)
   const [error, setError] = useState('')
 
   const handleExport = async (format: WriteExportFormat): Promise<void> => {
+    if (exportingFormat) return
     const exported = captureOptionalCompletion(onExportStarted)
     if (typeof window.kunGui?.exportWriteDocument !== 'function') {
       setError(t('writeExportUnavailable'))
@@ -314,8 +326,9 @@ export function AssistantExportButton({
   }
 
   return (
-    <details ref={detailsRef} className="relative" data-assistant-action="export">
-      <summary
+    <details ref={detailsRef} className="relative" data-assistant-action="export"
+      onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary aria-haspopup="menu" aria-expanded={open}
         className="flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 text-ds-faint transition hover:bg-ds-hover hover:text-ds-muted"
         title={error ? t('exportAnswerFailed', { message: error }) : t('exportAnswer')}
         aria-label={t('exportAnswer')}
@@ -327,7 +340,8 @@ export function AssistantExportButton({
         )}
         <span>{exportingFormat ? t('writeExporting') : t('exportAnswer')}</span>
       </summary>
-      <div className="absolute bottom-full right-0 z-30 mb-1 min-w-36 rounded-xl border border-ds-border-muted bg-ds-card p-1.5 shadow-xl">
+      <ExportMenu label={t('exportAnswer')} hidden={!open} placement="top-start" width={222}
+        onDismiss={() => detailsRef.current?.removeAttribute('open')}>
         {ASSISTANT_EXPORT_FORMATS.map((format) => {
           const label =
             format === 'pdf'
@@ -338,23 +352,19 @@ export function AssistantExportButton({
                   ? t('writeExportHtml')
                   : t('writeExportDocx')
           return (
-            <button
-              key={format}
-              type="button"
-              disabled={exportingFormat !== null}
-              onClick={() => void handleExport(format)}
-              className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-60"
-            >
-              {label}
-            </button>
+            <ExportMenuItem key={format} format={format} aria-label={label}
+              hint={t(formatHints[format])} disabled={exportingFormat !== null}
+              onClick={() => void handleExport(format)}>
+              {format.toUpperCase()}
+            </ExportMenuItem>
           )
         })}
         {error ? (
-          <p className="max-w-64 px-2.5 py-1 text-[11px] leading-4 text-rose-500">
+          <p role="alert" className="max-w-64 px-2.5 py-1 text-[11px] leading-4 text-rose-500">
             {t('exportAnswerFailed', { message: error })}
           </p>
         ) : null}
-      </div>
+      </ExportMenu>
     </details>
   )
 }

@@ -10,13 +10,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../product-analytics/work-presentation', () => ({
   useWorkPresentation: () => ({ ref: { current: null } })
 }))
-vi.mock('./timeline-row-state', async () => {
-  const React = await import('react')
-  return {
-    useTimelineRowState: <T,>(_key: string, initial: T) => React.useState<T>(initial)
-  }
-})
 
+import { StreamedPlainText } from './StreamedInlineText'
 import { ProcessSectionRow } from './message-timeline-process'
 
 describe('ProcessSectionRow live reasoning preview', () => {
@@ -57,8 +52,12 @@ describe('ProcessSectionRow live reasoning preview', () => {
     })
 
     const preview = renderer!.root.findByProps({ 'data-live-reasoning-preview': true })
-    expect(preview.children.join('')).toContain('Checking remaining edge cases in batch 3')
-    expect(preview.children.join('')).toContain('Updating tests now')
+    const inline = preview.findByType(StreamedPlainText)
+    expect(inline.props.unit).toBe('grapheme')
+    expect(inline.props.streaming).toBe(true)
+    const visible = inline.findByType('span').children.join('')
+    expect(visible).toContain('Checking remaining edge cases in batch 3')
+    expect(visible).toContain('Updating tests now')
 
     await act(async () => {
       renderer!.update(createElement(ProcessSectionRow, {

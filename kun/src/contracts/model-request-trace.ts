@@ -127,7 +127,8 @@ export const ModelRequestTraceFailureOrigin = z.enum([
 ])
 export type ModelRequestTraceFailureOrigin = z.infer<typeof ModelRequestTraceFailureOrigin>
 
-// Sizes refer to UTF-8 JSON payloads, excluding protocol framing. This
+// Sizes exclude protocol framing. fullBytes measures UTF-8 JSON and
+// sentBytes includes any reduction from HTTP request compression. This
 // metadata never contains prompt bytes, response IDs or credential hashes.
 const CodexTransferSchema = z.object({
   strategy: z.enum(['observe', 'http-fallback', 'ws-full', 'ws-delta']),

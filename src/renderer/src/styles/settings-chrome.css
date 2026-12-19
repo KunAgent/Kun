@@ -15,10 +15,9 @@
   --st-floating-shadow: 0 18px 44px rgb(16 24 40 / 0.14), 0 2px 6px rgb(16 24 40 / 0.06);
   --st-segment-bg: color-mix(in srgb, var(--ds-text) 4.5%, transparent);
   --st-segment-hover: color-mix(in srgb, var(--ds-text) 5%, transparent);
-  --st-row-active-bg: var(--ds-sidebar-row-active, var(--ds-surface-card));
-  --st-row-active-ring: var(--ds-sidebar-row-ring, var(--ds-border));
-  --st-row-hover-bg: var(--ds-sidebar-row-hover, var(--ds-surface-hover));
-  --st-field-bg: var(--ds-sidebar-field-bg, var(--ds-surface-subtle));
+  --st-row-active-bg: color-mix(in srgb, var(--ds-text) 7%, transparent);
+  --st-row-hover-bg: color-mix(in srgb, var(--ds-text) 4%, transparent);
+  --st-nav-icon: #72829a;
 }
 
 [data-theme='dark'] .ds-settings-surface {
@@ -30,9 +29,12 @@
   --st-segment-bg: color-mix(in srgb, white 4.5%, transparent);
   /* Hover stays visibly below the selected indicator's 10% white lift. */
   --st-segment-hover: color-mix(in srgb, white 3%, transparent);
+  --st-row-active-bg: color-mix(in srgb, var(--ds-text) 13%, transparent);
+  --st-row-hover-bg: color-mix(in srgb, var(--ds-text) 7%, transparent);
+  --st-nav-icon: #91a5c1;
 }
 
-/* ---------- Icon tiles ---------- */
+/* ---------- Feature and provider icon tiles ---------- */
 
 .ds-settings-icon-tile {
   --tile: var(--ds-text-muted);
@@ -58,26 +60,6 @@
 .ds-settings-icon-tile-glyph {
   inline-size: 0.875rem;
   block-size: 0.875rem;
-}
-
-.ds-settings-icon-tile--lg {
-  inline-size: 2.75rem;
-  block-size: 2.75rem;
-  border-radius: 0.875rem;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, white 30%, transparent), transparent 70%),
-    color-mix(in srgb, var(--tile) calc(var(--st-tile-mix, 13%) + 3%), transparent);
-}
-
-.ds-settings-icon-tile--lg .ds-settings-icon-tile-glyph {
-  inline-size: 1.375rem;
-  block-size: 1.375rem;
-}
-
-[data-theme='dark'] .ds-settings-icon-tile--lg {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, white 7%, transparent), transparent 70%),
-    color-mix(in srgb, var(--tile) calc(var(--st-tile-mix, 19%) + 3%), transparent);
 }
 
 .ds-settings-icon-tile[data-tone='blue'] { --tile: var(--ds-accent); }
@@ -115,7 +97,7 @@
 }
 
 .ds-settings-sidebar-header {
-  padding: 1.125rem 0.875rem 0.75rem;
+  padding: calc(0.875rem + var(--ds-window-controls-safe-block)) 1rem 1rem;
 }
 
 .ds-settings-back {
@@ -163,10 +145,11 @@
   position: relative;
   display: flex;
   align-items: center;
-  margin-top: 0.875rem;
-  border: 1px solid transparent;
+  margin-top: 0.75rem;
+  border: 1px solid var(--ds-border-muted);
   border-radius: 0.625rem;
-  background: var(--st-field-bg);
+  background: var(--ds-surface-card);
+  box-shadow: var(--st-card-shadow);
   transition:
     background-color var(--st-fast) var(--st-ease),
     border-color var(--st-fast) var(--st-ease),
@@ -174,7 +157,7 @@
 }
 
 .ds-settings-search:hover {
-  border-color: var(--ds-border);
+  border-color: var(--ds-border-strong);
 }
 
 .ds-settings-search:focus-within {
@@ -193,14 +176,14 @@
 }
 
 .ds-settings-surface .ds-settings-search input {
-  min-block-size: 2rem;
+  min-block-size: 2.25rem;
   flex: 1;
   min-inline-size: 0;
   padding: 0.375rem 2.125rem 0.375rem 2rem;
   border: 0;
   background: transparent;
   color: var(--ds-text);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   outline: none;
 }
 
@@ -243,7 +226,8 @@
 }
 
 .ds-settings-nav {
-  padding: 0.25rem 0.625rem 1.25rem;
+  position: relative;
+  padding-bottom: 1.25rem;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -253,20 +237,20 @@
 }
 
 .ds-settings-nav-group + .ds-settings-nav-group {
-  margin-top: 0.875rem;
+  margin-top: 1rem;
 }
 
 .ds-settings-nav-heading {
-  padding: 0 0.625rem 0.375rem;
-  font-size: 0.6875rem;
+  padding: 0 1.5rem 0.375rem;
+  font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);
 }
 
 .ds-settings-nav-items {
   display: grid;
-  gap: 1px;
+  gap: 0.125rem;
 }
 
 .ds-settings-nav-item {
@@ -274,54 +258,44 @@
   display: flex;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: 2.125rem;
   align-items: center;
-  gap: 0.625rem;
-  padding: 0.3125rem 0.5rem 0.3125rem 0.3125rem;
-  border-radius: 0.6875rem;
-  color: var(--ds-text-muted);
-  font-size: 0.8125rem;
-  text-align: left;
-  transition:
-    background-color var(--st-fast) var(--st-ease),
-    color var(--st-fast) var(--st-ease),
-    box-shadow var(--st-fast) var(--st-ease),
-    transform var(--st-fast) var(--st-ease);
+  gap: 0.5625rem;
+  padding: 0.375rem 0.875rem 0.375rem 1.25rem;
+  color: var(--ds-text);
+  font-size: 0.9375rem;
+  text-align: start;
+  transition: background-color var(--st-fast) var(--st-ease);
+}
+
+.ds-settings-nav-icon {
+  flex: none;
+  color: var(--st-nav-icon);
+  pointer-events: none;
+}
+
+.ds-settings-surface .ds-settings-nav-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .ds-settings-nav-item:hover {
   background: var(--st-row-hover-bg);
-  color: var(--ds-text);
-}
-
-.ds-settings-nav-item:hover .ds-settings-icon-tile:not([data-active='true']) {
-  transform: scale(1.06);
-}
-
-.ds-settings-nav-item:active {
-  transform: scale(0.985);
 }
 
 .ds-settings-nav-item[aria-current='page'] {
-  background: var(--st-row-active-bg);
-  box-shadow: inset 0 0 0 1px var(--st-row-active-ring), 0 1px 2px rgb(16 24 40 / 0.04);
-  color: var(--ds-text);
   font-weight: 500;
 }
 
-/* The sliding selection: one highlight that travels between rows (SettingsSidebar). */
-.ds-settings-nav {
-  position: relative;
+/* Keep a selection visible on the first paint, before the sliding highlight is measured. */
+.ds-settings-nav:not([data-indicator]) .ds-settings-nav-item[aria-current='page'],
+.ds-settings-nav-indicator {
+  background: var(--st-row-active-bg);
+  box-shadow: inset 4px 0 var(--ds-accent);
 }
 
 .ds-settings-nav-indicator {
   position: absolute;
   top: 0;
-  right: 0.625rem;
-  left: 0.625rem;
-  border-radius: 0.6875rem;
-  background: var(--st-row-active-bg);
-  box-shadow: inset 0 0 0 1px var(--st-row-active-ring), 0 1px 2px rgb(16 24 40 / 0.04);
+  inset-inline: 0;
   pointer-events: none;
 }
 
@@ -329,10 +303,8 @@
   transition: transform var(--st-med) var(--st-ease);
 }
 
-.ds-settings-nav[data-indicator='true'] .ds-settings-nav-item[aria-current='page'],
 .ds-settings-nav[data-indicator='true'] .ds-settings-nav-item[aria-current='page']:hover {
   background: transparent;
-  box-shadow: none;
 }
 
 .ds-settings-nav[data-searching='true'] .ds-settings-nav-item {
@@ -354,10 +326,9 @@
   display: flex;
   align-items: center;
   gap: 0.625rem;
-  margin: 0 0.625rem 0.625rem;
-  padding: 0.5rem 0.5rem;
-  border-top: 1px solid var(--ds-border-muted);
-  padding-top: 0.75rem;
+  margin-inline: 1rem;
+  padding: 0.875rem 0.25rem;
+  border-top: 1px solid var(--ds-border);
 }
 
 .ds-settings-sidebar-logo {
@@ -375,22 +346,16 @@
   animation: ds-settings-fade-up var(--st-slow) var(--st-ease) both;
 }
 
-.ds-settings-page-header-tile {
-  margin-top: 0.125rem;
-}
-
 .ds-settings-page-title {
-  font-size: 1.5rem;
-  font-weight: 600;
+  font-size: 1.875rem;
+  font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--ds-text);
 }
 
 .ds-settings-page-description {
-  max-width: 42rem;
-  margin-top: 0.375rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.5;
   color: var(--ds-text-muted);
 }
@@ -403,7 +368,6 @@
   max-inline-size: min(22rem, 40%);
   min-block-size: 1.75rem;
   align-items: center;
-  margin-top: 0.375rem;
   padding: 0 0.75rem 0 0.625rem;
   border: 1px solid var(--ds-border);
   border-radius: 9999px;
@@ -430,6 +394,13 @@
   block-size: 0.8125rem;
   flex-shrink: 0;
   color: var(--status);
+}
+
+.ds-settings-status[data-tone='idle'] {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 400;
 }
 
 .ds-settings-status[data-tone='saving'] { --status: var(--ds-accent); }
@@ -623,10 +594,12 @@
 
 @media (forced-colors: active) {
   .ds-settings-nav-item[aria-current='page'] {
-    outline: 1px solid Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
-  .ds-settings-icon-tile {
+  .ds-settings-icon-tile,
+  .ds-settings-nav-icon {
     forced-color-adjust: none;
   }
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Quadrant } from '../tasks'
 import type { DesktopOrganizationChange, DesktopOrganizationSnapshot, DesktopScope, DesktopTask } from './model'
+import type { DesktopDidaSyncAction } from './navigation'
 
 export type DesktopViewMode = 'list' | 'quadrants' | 'calendar'
 export type DesktopLayout = 'wide' | 'medium' | 'compact'
@@ -64,6 +65,8 @@ export type DailyNotesDesktopProps<T extends DesktopTask = DesktopTask> = {
   onCollapseToQuickNote?: () => DesktopOperationResult
   /** Host's real local/cloud status or sync affordance. Does not store classification. */
   syncControl?: ReactNode
+  /** Optional third-party Dida365 / TickTick sync entry rendered in the desktop sidebar. */
+  didaSyncAction?: DesktopDidaSyncAction
   /** Return whether the operation succeeded, not the resulting pinned value. */
   pin?: { pinned: boolean; onChange: (next: boolean) => DesktopOperationResult }
   /** Organization snapshot hydration/error and read-only periods can disable writes. */

@@ -1,3 +1,4 @@
+import { kunClientHeaders } from './kun-client-http'
 import { app, autoUpdater as nativeAutoUpdater, BrowserWindow } from 'electron'
 import type { ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater'
 import type {
@@ -160,6 +161,12 @@ function configureUpdaterChannel(
     autoUpdater.allowPrerelease = normalized === 'frontier'
     // Switching from frontier to stable must never install an older build.
     autoUpdater.allowDowngrade = false
+    // A custom update feed must not inherit metadata from a previous Kun feed.
+    const headers = { ...autoUpdater.requestHeaders }
+    for (const key of Object.keys(headers)) {
+      if (/^x-kun-(client|version|platform)$/i.test(key)) delete headers[key]
+    }
+    autoUpdater.requestHeaders = { ...headers, ...kunClientHeaders(feedUrl) }
     autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl })
   }
   if (!changed) return
@@ -209,6 +216,7 @@ async function checkManualUpdate(
     const url = updateFeedManifestUrl(resolution.url)
     const res = await fetch(url, {
       headers: {
+        ...kunClientHeaders(url),
         Accept: 'application/x-yaml,text/yaml,text/plain,*/*',
         'User-Agent': `kun/${currentVersion}`
       },
@@ -378,7 +386,7 @@ export function initializeGuiUpdater(
     writeState: writeGuiUpdateScheduleState,
     runCheck: async () => (await checkGuiUpdate()).ok
   })
-  void guiUpdateScheduler.scheduleNext()
+  guiUpdateScheduler.scheduleStartupCheck()
 }
 
 /** The "what's new" dialog itself lives in the renderer; startup only records a first install. */

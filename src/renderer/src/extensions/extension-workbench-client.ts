@@ -16,7 +16,8 @@ import type {
   ExtensionRuntimeRequestResult,
   ExtensionWorkspaceRequest,
   ExtensionViewSessionDescriptor,
-  ExtensionViewSessionInvalidatedEvent
+  ExtensionViewSessionInvalidatedEvent,
+  LocalProviderExtensionCandidateList
 } from '@shared/extension-ipc'
 import {
   ExtensionWorkbenchSnapshotSchema,
@@ -28,7 +29,7 @@ export type ExtensionViewSession = ExtensionViewSessionDescriptor
 
 export type ProtectedExtensionInstallRequest =
   | Pick<Extract<ExtensionInstallRequest, { source: 'archive' }>, 'source' | 'path'>
-  | Pick<Extract<ExtensionInstallRequest, { source: 'development' }>, 'source' | 'path'>
+  | Pick<Extract<ExtensionInstallRequest, { source: 'development' }>, 'source' | 'path' | 'workspaceRoot'>
   | Pick<Extract<ExtensionInstallRequest, { source: 'index' }>, 'source' | 'indexUrl' | 'extensionId' | 'version'>
 
 export type ExtensionManagementVersion = {
@@ -248,14 +249,28 @@ export class ExtensionWorkbenchClient {
     return result.canceled ? null : result.path
   }
 
+  async listLocalProviderCandidates(): Promise<LocalProviderExtensionCandidateList> {
+    if (typeof window.kunGui?.extensionListLocalProviderCandidates !== 'function') {
+      return { rootDirectory: '', candidates: [] }
+    }
+    return window.kunGui.extensionListLocalProviderCandidates()
+  }
+
+  async openLocalProviderDirectory(path: string): Promise<{ ok: boolean; error?: string }> {
+    if (typeof window.kunGui?.extensionOpenLocalProviderDirectory !== 'function') {
+      return { ok: false, error: 'Opening local provider folders is unavailable in this environment.' }
+    }
+    return window.kunGui.extensionOpenLocalProviderDirectory(path)
+  }
+
   async install(request: ProtectedExtensionInstallRequest): Promise<void> {
     const result = await window.kunGui.extensionInstall(request)
     if (isRuntimeRequestResult(result)) parseBody(result)
     this.notifyChanged()
   }
 
-  async reviewPermissions(extensionId: string, workspaceRoot?: string): Promise<void> {
-    await window.kunGui.extensionReviewPermissions({ extensionId, workspaceRoot })
+  async reviewPermissions(extensionId: string, workspaceRoot: string): Promise<void> {
+    parseBody(await window.kunGui.extensionReviewPermissions({ extensionId, workspaceRoot }))
     this.notifyChanged()
   }
 
@@ -308,8 +323,8 @@ export class ExtensionWorkbenchClient {
     this.notifyChanged()
   }
 
-  async reload(extensionId: string): Promise<void> {
-    parseBody(await window.kunGui.extensionReload({ extensionId }))
+  async reload(extensionId: string, workspaceRoot?: string): Promise<void> {
+    parseBody(await window.kunGui.extensionReload({ extensionId, ...(workspaceRoot ? { workspaceRoot } : {}) }))
     this.notifyChanged()
   }
 

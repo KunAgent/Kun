@@ -213,7 +213,7 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
     item: Pick<MarketplaceItem, 'id' | 'title' | 'market'>,
     rootPath: string,
     overwrite = false
-  ): Promise<{ ok: true; path: string } | { ok: false; message: string }> => {
+  ): Promise<{ ok: true; path: string } | { ok: false; code?: 'permission-denied'; message: string }> => {
     const api = marketApi()
     if (!api || !item.market) return { ok: false, message: t('pluginActionFailed') }
     const epoch = hub.account.epoch
@@ -224,9 +224,18 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
       ...(item.market.release ? { release: item.market.release } : {})
     })
     if (isHub && !hub.currentEpoch(epoch)) return { ok: false, message: t('marketHubLoginRequired') }
-    return result.ok
-      ? { ok: true, path: result.path }
-      : { ok: false, message: t('marketSkillInstallFailed', { name: item.title ?? item.id, message: result.message }) }
+    if (result.ok) return { ok: true, path: result.path }
+    if (result.code === 'permission-denied') {
+      return {
+        ok: false,
+        code: 'permission-denied',
+        message: t('pluginsSkillRootNotWritableError', { path: rootPath })
+      }
+    }
+    return {
+      ok: false,
+      message: t('marketSkillInstallFailed', { name: item.title ?? item.id, message: result.message })
+    }
   }, [hub.account.epoch, hub.currentEpoch, t])
 
   /** Asks the main process to resolve and pin the server's version. */

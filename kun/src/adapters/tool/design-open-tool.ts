@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { ToolHostContext } from '../../ports/tool-host.js'
+import { injectDesignMotionRuntime } from '../../shared/design-motion-runtime.js'
 import { DESIGN_PREVIEW_INSTRUCTION } from '../../shared/design-preview-policy.js'
 import { designToolError, oneOf, stringArg } from './design-canvas-normalization.js'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
@@ -98,20 +99,22 @@ export function designOpenRequestId(
 /** Fragments become a minimal standalone document so the canvas webview renders them. */
 export function normalizeDesignScreenHtml(html: string): string {
   const trimmed = html.trim()
-  if (/<html[\s>]/iu.test(trimmed)) return trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`
-  return [
-    '<!doctype html>',
-    '<html>',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '</head>',
-    '<body>',
-    trimmed,
-    '</body>',
-    '</html>',
-    ''
-  ].join('\n')
+  const documentHtml = /<html[\s>]/iu.test(trimmed)
+    ? (trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`)
+    : [
+        '<!doctype html>',
+        '<html>',
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '</head>',
+        '<body>',
+        trimmed,
+        '</body>',
+        '</html>',
+        ''
+      ].join('\n')
+  return injectDesignMotionRuntime(documentHtml)
 }
 
 function clampSize(value: unknown, fallback: number, min: number, max: number): number {

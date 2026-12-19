@@ -578,10 +578,10 @@ describe('startKunSharedRuntime', () => {
 })
 
 describe('resolveKunStartupTimeoutMs', () => {
-  it('gives Windows the larger default and other platforms a smaller one', async () => {
+  it('allows time for macOS cold starts and preserves Windows and Linux defaults', async () => {
     const { resolveKunStartupTimeoutMs } = await import('./kun-process')
     expect(resolveKunStartupTimeoutMs('win32', {})).toBe(90_000)
-    expect(resolveKunStartupTimeoutMs('darwin', {})).toBe(60_000)
+    expect(resolveKunStartupTimeoutMs('darwin', {})).toBe(120_000)
     expect(resolveKunStartupTimeoutMs('linux', {})).toBe(60_000)
   })
 
@@ -600,8 +600,8 @@ describe('resolveKunStartupTimeoutMs', () => {
   it('falls back to the platform default when the override is not a finite number', async () => {
     const { resolveKunStartupTimeoutMs } = await import('./kun-process')
     expect(resolveKunStartupTimeoutMs('win32', { KUN_STARTUP_TIMEOUT_MS: 'soon' })).toBe(90_000)
-    expect(resolveKunStartupTimeoutMs('darwin', { KUN_STARTUP_TIMEOUT_MS: '' })).toBe(60_000)
-    expect(resolveKunStartupTimeoutMs('darwin', { KUN_STARTUP_TIMEOUT_MS: '   ' })).toBe(60_000)
+    expect(resolveKunStartupTimeoutMs('darwin', { KUN_STARTUP_TIMEOUT_MS: '' })).toBe(120_000)
+    expect(resolveKunStartupTimeoutMs('darwin', { KUN_STARTUP_TIMEOUT_MS: '   ' })).toBe(120_000)
   })
 })
 

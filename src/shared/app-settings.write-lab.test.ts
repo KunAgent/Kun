@@ -90,6 +90,25 @@ describe('Fast Context settings', () => {
     })
   })
 
+  it('defaults kundive on for old settings and preserves only the independent model pin across toggles', () => {
+    const app = settings()
+    const empty = { enabled: true, providerId: '', accountId: '', model: '' }
+    expect(app.agents.kun.lab.kundive).toEqual(empty)
+    Reflect.deleteProperty(app.agents.kun.lab, 'kundive')
+    const old = normalizeAppSettings(app).agents.kun
+    expect(old.lab.kundive).toEqual(empty)
+    const pin = { providerId: 'Example', accountId: 'account', model: 'Org/RAW' }
+    const configured = mergeKunRuntimeSettings(old, { lab: { kundive: pin, projectBoard: { enabled: true } } })
+    const disabled = mergeKunRuntimeSettings(configured, { lab: { kundive: { enabled: false } } })
+    const restored = normalizeAppSettings({ ...app, agents: { kun: disabled } }).agents.kun
+    expect(restored.lab.kundive).toEqual({ ...pin, enabled: false })
+    expect(restored.lab.projectBoard.enabled).toBe(true)
+    expect(restored.model).toBe(old.model)
+    expect(mergeKunRuntimeSettings(restored, { lab: { kundive: { providerId: 'next' } } }).lab.kundive)
+      .toEqual({ ...empty, enabled: false, providerId: 'next' })
+    expect(mergeKunRuntimeSettings(restored, { lab: { kundive: { accountId: 'other' } } }).lab.kundive.model).toBe('')
+  })
+
   it('ignores the retired lab.pptAgent switch while preserving image defaults', () => {
     const lab = defaultKunRuntimeSettings().lab
     expect(lab.pptAgent).toEqual({ enabled: true, imageAssets: true })

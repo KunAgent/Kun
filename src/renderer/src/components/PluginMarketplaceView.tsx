@@ -11,6 +11,7 @@ export {
   auditMcpConfigSupplyChain,
   buildMcpConfig,
   buildRemoteMcpConfig,
+  buildRemoteOAuthMcpConfig,
   customMcpConfigFragment,
   isAllowedDocsUrl,
   isHttpsUrl,
@@ -26,6 +27,7 @@ export {
   overlaySystemManagedMcpDiagnostics,
   recommendedMarketplaceItemsForMcpConfig,
   recommendedMarketplaceItemIds,
+  selectSkillRootOption,
   skillMarketplaceItemsFromDiscoveredSkills,
   skillRootOptionsFromRoots,
   skillRootShortLabel
@@ -110,7 +112,13 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
   useEffect(() => {
     setDetailItem((item) => item?.market?.release ? null : item)
   }, [market.hub.account.epoch])
-  const github = useGitHubSkillImport({ t, skillRootPath: skills.selectedRoot?.path, setNotice: notify, refreshSkills: skills.refresh })
+  const github = useGitHubSkillImport({
+    t,
+    skillRootPath: skills.selectedRoot?.path,
+    skillRootWritable: skills.selectedRoot?.writable,
+    setNotice: notify,
+    refreshSkills: skills.refresh
+  })
   const githubAuthorization = useGitHubMcpAuthorization({ t, setNotice: notify, refreshRuntime: mcp.refreshOverlay })
 
   useEffect(() => setPageNumber(1), [kind, source, category, query])
@@ -191,9 +199,14 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
     : skillRows.filter((row) => (row.readOnly ? '__builtin' : comparablePath(row.rootPath)) === location)
 
   const installSkill = async (item: MarketplaceItem, busyKey: string): Promise<void> => {
-    const root = skills.selectedRoot?.path
+    const selectedRoot = skills.selectedRoot
+    const root = selectedRoot?.path
     if (!root) {
       notify({ tone: 'error', message: t('pluginSkillRootMissing') })
+      return
+    }
+    if (selectedRoot.writable === false) {
+      notify({ tone: 'error', message: t('pluginsSkillRootNotWritableError', { path: root }) })
       return
     }
     setSkillBusyKey(busyKey)
@@ -203,10 +216,26 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
         const result = await market.installSkill(item, root)
         if (!result.ok) throw new Error(result.message)
         notify({ tone: 'success', message: t('marketSkillInstalled', { name: title, source: item.market.sourceLabel, path: result.path }) })
+      } else if (item.curatedPackageId && typeof window.kunGui?.installCuratedSkill === 'function') {
+        const result = await window.kunGui.installCuratedSkill(root, item.curatedPackageId)
+        if (!result.ok) {
+          throw new Error(
+            result.code === 'permission-denied'
+              ? t('pluginsSkillRootNotWritableError', { path: root })
+              : result.message
+          )
+        }
+        notify({ tone: 'success', message: t('pluginSkillAdded', { path: result.path }) })
       } else {
         const content = buildSkillContent(item.id, title, itemDescription(item, t), item.skillInstructions ?? itemDescription(item, t))
         const result = await window.kunGui.saveSkillFile(root, item.id, content)
-        if (!result.ok) throw new Error(result.message)
+        if (!result.ok) {
+          throw new Error(
+            result.code === 'permission-denied'
+              ? t('pluginsSkillRootNotWritableError', { path: root })
+              : result.message
+          )
+        }
         notify({ tone: 'success', message: t('pluginSkillAdded', { path: result.path }) })
       }
       await skills.refresh()
@@ -273,12 +302,22 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
         notify({ tone: 'success', message: t('pluginMcpAdded', { path: result.path }) })
         void mcp.refreshOverlay()
       } else {
-        const root = skills.selectedRoot?.path
+        const selectedRoot = skills.selectedRoot
+        const root = selectedRoot?.path
         if (!root) throw new Error(t('pluginSkillRootMissing'))
+        if (selectedRoot.writable === false) {
+          throw new Error(t('pluginsSkillRootNotWritableError', { path: root }))
+        }
         const description = fields.description.trim() || t('pluginCustomFallbackDesc')
         const body = fields.skillBody.trim() || t('pluginCustomSkillFallbackBody')
         const result = await window.kunGui.saveSkillFile(root, id, buildSkillContent(id, fields.name.trim() || id, description, body))
-        if (!result.ok) throw new Error(result.message)
+        if (!result.ok) {
+          throw new Error(
+            result.code === 'permission-denied'
+              ? t('pluginsSkillRootNotWritableError', { path: root })
+              : result.message
+          )
+        }
         await skills.refresh()
         notify({ tone: 'success', message: t('pluginSkillAdded', { path: result.path }) })
       }
@@ -347,12 +386,21 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={kind === 'mcp' ? t('pluginsSearchMcp') : t('pluginsSearchSkill')} aria-label={kind === 'mcp' ? t('pluginsSearchMcp') : t('pluginsSearchSkill')} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ds-ink outline-none focus-visible:outline-none" />
         </label>
         {kind === 'skill' ? (
-          <label className="flex h-[38px] min-w-0 items-center gap-2 rounded-[11px] border border-ds-border bg-ds-card px-3 text-[12.5px]">
+          <label
+            className={`flex h-[38px] min-w-0 items-center gap-2 rounded-[11px] border bg-ds-card px-3 text-[12.5px] ${
+              skills.selectedRoot?.writable === false ? 'border-amber-400/70' : 'border-ds-border'
+            }`}
+          >
             <span className="shrink-0 text-ds-muted">{t('pluginsInstallTarget')}</span>
-            <select value={skills.selectedRoot?.id ?? ''} disabled={skills.rootOptions.length === 0} onChange={(event) => skills.setRootId(event.target.value)} aria-label={t('pluginsInstallTarget')} className="min-w-0 max-w-[260px] border-0 bg-transparent font-semibold text-ds-ink outline-none focus-visible:outline-none">
+            <select value={skills.selectedRoot?.id ?? ''} disabled={skills.rootOptions.length === 0} onChange={(event) => skills.setRootId(event.target.value)} aria-label={t('pluginsInstallTarget')} className="min-w-0 max-w-[280px] border-0 bg-transparent font-semibold text-ds-ink outline-none focus-visible:outline-none">
               {skills.rootOptions.length === 0 ? <option value="">{t('pluginSkillRootNone')}</option> : skills.rootOptions.map((option) => {
                 const short = skillRootShortLabel(option.path)
-                return <option key={option.id} value={option.id}>{option.label === short ? short : `${option.label} · ${short}`}</option>
+                const base = option.label === short ? short : `${option.label} · ${short}`
+                return (
+                  <option key={option.id} value={option.id}>
+                    {option.writable ? base : `${base} (${t('pluginsSkillRootReadOnly')})`}
+                  </option>
+                )
               })}
             </select>
           </label>
@@ -392,8 +440,10 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
           rows={mcpRows}
           summary={mcpSummary}
           toggleBusyId={actions.toggleBusyId}
+          oauthBusyId={actions.oauthBusyId}
           onRefreshStatus={() => void mcp.refreshOverlay()}
           onToggle={(row, enabled) => void actions.toggle(row, enabled)}
+          onAuthorize={(row) => void actions.authorizeOAuth(row.id, row.title)}
           onConfigure={(row) => actions.openEdit(row.id)}
           onDelete={(row) => actions.setConfirmRow(row)}
           onCopy={(row) => void actions.copy(row)}

@@ -275,4 +275,42 @@ describe('GatewayUsageService', () => {
     }
     expect(await f.threadStore.list()).toEqual([])
   })
+
+  it('preserves upstream stream timing and requestGenerationTokens across attempt accounting', async () => {
+    const f = await fixture()
+    const recorder = await f.service.begin(input)
+    recorder.observeAttempt?.({
+      attemptId: 'att-1',
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      usage: { ...emptyUsageSnapshot(), promptTokens: 1_000, completionTokens: 1_200, totalTokens: 2_200, turns: 1 }
+    })
+    f.tick(50)
+    recorder.observe({ kind: 'assistant_reasoning_delta', text: 'summary' })
+    f.tick(200)
+    recorder.observe({
+      kind: 'usage',
+      usage: {
+        ...emptyUsageSnapshot(),
+        promptTokens: 1_000,
+        completionTokens: 1_200,
+        reasoningTokens: 1_100,
+        totalTokens: 2_200,
+        turns: 1,
+        requestTtftMs: 50,
+        requestGenerationMs: 1_000,
+        requestGenerationTokens: 100
+      }
+    })
+    await recorder.finish('completed')
+    const records = await f.sessionStore.loadUsageRecords({ threadId: recorder.attribution.threadId })
+    expect(records).toHaveLength(1)
+    expect(records[0].usage).toMatchObject({
+      completionTokens: 1_200,
+      requestTtftMs: 50,
+      requestGenerationMs: 1_000,
+      requestGenerationTokens: 100,
+      avgTokensPerSecond: 100
+    })
+  })
 })

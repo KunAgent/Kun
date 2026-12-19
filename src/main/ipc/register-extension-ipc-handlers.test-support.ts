@@ -144,6 +144,7 @@ export function fixture() {
   }
   const descriptors = {
     resolvePackage: vi.fn(),
+    resolveForReview: vi.fn(),
     resolveView: vi.fn(),
     resolveHostContentScript: vi.fn()
   }

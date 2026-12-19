@@ -1,17 +1,61 @@
 import { recordProviderInferenceEvidence } from '../../services/provider-catalog-operations.js'
-import { createHash, randomUUID } from 'node:crypto'
-import { ModelUtilityRequestSchema } from '../../contracts/model-utility.js'
+import { randomUUID } from 'node:crypto'
+import { registerKundiveStepRoute } from './kundive-step.js'
+import { beginModelUtilityUsage } from './model-utility-usage.js'
+import type { ModelCapabilityMetadata } from '../../contracts/capabilities-core.js'
+import { ModelUtilityRequestSchema, type ModelUtilityRequest } from '../../contracts/model-utility.js'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID } from '../../contracts/model-route-pool.js'
 import type { GatewayUsageRecorder } from '../../services/gateway-usage-service.js'
-import { makeModelRequest, nextGatewayChunk } from './model-gateway-core.js'
+import { makeModelRequest, nextGatewayChunk, providerModelIds } from './model-gateway-core.js'
 import { strictRuntimeTokenAuthorized } from './gateway-request-guard.js'
 import { readJsonBody } from '../read-json-body.js'
 import { jsonResponse } from '../response.js'
 import type { Router } from '../router.js'
 import type { ServerRuntime } from './server-runtime.js'
 
-/** Text-only helper calls share the Runtime's provider clients, scheduler and configuration. */
+const PREDICTION_THINKING_MIN_OUTPUT_TOKENS = 1_536
+const ASCENDING_PREDICTION_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+function predictionCapabilities(
+  connection: { modelCapabilities?: Record<string, ModelCapabilityMetadata> } | undefined,
+  runtime: ServerRuntime,
+  providerId: string,
+  model: string
+): ModelCapabilityMetadata | undefined {
+  const fromConnection = connection?.modelCapabilities?.[model]
+  if (fromConnection?.reasoning) return fromConnection
+  return runtime.modelGateway?.modelCapabilities?.(model, providerId) ?? fromConnection
+}
+
+function predictionReasoningEffort(
+  requested: ModelUtilityRequest['reasoningEffort'],
+  capabilities: ModelCapabilityMetadata | undefined
+): ModelUtilityRequest['reasoningEffort'] {
+  const reasoning = capabilities?.reasoning
+  if (requested) {
+    if (requested === 'off' && reasoning?.supportedEfforts.length && !reasoning.supportedEfforts.includes('off')) {
+      return ASCENDING_PREDICTION_EFFORTS.find((effort) => reasoning.supportedEfforts.includes(effort))
+    }
+    return requested
+  }
+  if (!reasoning?.supportedEfforts.length) return undefined
+  return ASCENDING_PREDICTION_EFFORTS.find((effort) => reasoning.supportedEfforts.includes(effort))
+}
+
+function predictionUsesThinking(
+  effort: ModelUtilityRequest['reasoningEffort'],
+  capabilities: ModelCapabilityMetadata | undefined
+): boolean {
+  if (effort === 'off') return false
+  if (effort && effort !== 'auto') return true
+  if (capabilities?.supportsReasoning === true) return true
+  const reasoning = capabilities?.reasoning
+  return Boolean(reasoning && reasoning.supportedEfforts.some((item) => item !== 'off'))
+}
+
+/** Helper calls share the Runtime's provider clients, scheduler and configuration. */
 export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntime): void {
+  registerKundiveStepRoute(router, runtime)
   router.add('POST', '/v1/model-requests', async (request) => {
     if (!strictRuntimeTokenAuthorized(request, runtime.runtimeToken)) return jsonResponse({ message: 'unauthorized' }, 401)
     const body = await readJsonBody(request, 2 * 1024 * 1024, request.signal)
@@ -28,21 +72,22 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
     const route = !prediction && input.providerId === LOCAL_MODEL_GATEWAY_PROVIDER_ID && runtime.modelGateway?.configuredPools?.()
       .some((pool) => pool.enabled && pool.modelId === input.model)
     if (!route && (!connection?.configured || connection.enabled === false)) return jsonResponse({ message: 'The selected provider connection is unavailable' }, 409)
-    if (prediction && !connection?.models.includes(input.model)) return jsonResponse({ message: 'The selected model is unavailable' }, 409)
+    if (prediction && (!connection || !providerModelIds(connection).includes(input.model))) return jsonResponse({ message: 'The selected model is unavailable' }, 409)
+    const capabilities = prediction ? predictionCapabilities(connection, runtime, input.providerId, input.model) : undefined
+    const reasoningEffort = prediction ? predictionReasoningEffort(input.reasoningEffort, capabilities) : input.reasoningEffort
+    const maxTokens = prediction && predictionUsesThinking(reasoningEffort, capabilities)
+      ? Math.max(input.maxOutputTokens, PREDICTION_THINKING_MIN_OUTPUT_TOKENS)
+      : input.maxOutputTokens
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(input.timeoutMs)])
     let recorder: GatewayUsageRecorder | undefined
     let iterator: AsyncIterator<import('../../ports/model-client.js').ModelStreamChunk> | undefined
     try {
-      if (runtime.modelGateway?.usage) {
-        const hash = createHash('sha256').update(`kun-model-utility:${input.purpose}`).digest('hex').slice(0, 32)
-        const clientId = `gc_${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`
-        recorder = await runtime.modelGateway.usage.begin({ source: 'utility',
-          client: { clientId, name: input.purpose, credentialKind: 'client' }, sessionHeader: null,
-          requestedModelId: input.model, resolved: { model: input.model, providerId: input.providerId } })
-      }
-      const modelRequest = makeModelRequest({ model: input.model, messages: input.messages, max_tokens: input.maxOutputTokens,
+      recorder = await beginModelUtilityUsage(runtime, input)
+      const modelRequest = makeModelRequest({ model: input.model, messages: input.messages, max_tokens: maxTokens,
         ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-        ...(input.jsonMode ? { response_format: { type: 'json_object' } } : {}), stream: false },
+        ...(input.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        stream: false },
       signal, input.providerId, recorder?.attribution ?? { threadId: `utility_${input.purpose}`, turnId: randomUUID() })
       // The user explicitly pins one provider and model for background chat predictions.
       if (prediction) {
@@ -54,7 +99,7 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
       modelRequest.deadlineAt = Date.now() + input.timeoutMs
       if (input.fim && connection?.baseUrl && new URL(connection.baseUrl).hostname === 'api.deepseek.com' &&
           connection.endpointFormat === 'chat_completions') modelRequest.fim = input.fim
-      let text = '', completed = false
+      let text = '', completed = false, stopReason: string | undefined
       iterator = runtime.modelClient.stream(modelRequest)[Symbol.asyncIterator]()
       for (;;) {
         const next = await nextGatewayChunk(iterator, signal)
@@ -75,12 +120,15 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
         }
         if (chunk.kind === 'completed') {
           completed = chunk.stopReason !== 'error'
-          if (prediction && chunk.stopReason !== 'stop') text = ''
+          stopReason = chunk.stopReason
           break
         }
       }
       if (!completed) throw new Error('The provider response ended before completion')
       await recorder?.finish('completed')
+      if (prediction && stopReason && stopReason !== 'stop') {
+        return jsonResponse({ ok: false, message: `Model response stopped before completion (${stopReason}).` })
+      }
       if (input.purpose === 'provider-test' && connection) await recordProviderInferenceEvidence(runtime.modelConnections, connection.id, input.model, snapshot.revision).catch(() => undefined)
       return jsonResponse({ ok: true, text })
     } catch {

@@ -19,6 +19,7 @@ export type NamedPreloadName =
   | 'tray-quota'
   | 'daily-notes'
   | 'pet-overlay'
+  | 'kundive'
   | 'protected-room-dialog'
   | 'app-sandbox-shell'
   | 'remote-desktop-capture'

@@ -94,6 +94,20 @@
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-effort-look='ultra'] .ds-composer-effort-fill::before {
+    animation: ds-effort-stardust 3.2s ease-in-out -.8s infinite alternate;
+  }
+  [data-effort-look='ultra'] .ds-composer-effort-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 26% 125% at 42% 5%, #9aeaff99, transparent),
+      radial-gradient(ellipse 22% 120% at 57% 100%, #f9bdff99, transparent),
+      linear-gradient(112deg, transparent 37%, #ffffff40 48%, transparent 58%);
+    animation: ds-effort-aurora 4.6s ease-in-out -.9s infinite alternate;
+  }
   [data-effort-look='persistent'] .ds-composer-effort-fill::before {
     animation: ds-effort-warmth 5.5s ease-in-out infinite alternate;
   }
@@ -112,6 +126,15 @@
   }
 }
 
+@keyframes ds-effort-stardust {
+  0% { transform: translate(-4%, 6%); opacity: .6; }
+  50% { opacity: 1; }
+  100% { transform: translate(5%, -8%); opacity: .75; }
+}
+@keyframes ds-effort-aurora {
+  from { transform: translateX(-36%); }
+  to { transform: translateX(35%); }
+}
 @keyframes ds-effort-warmth {
   from { transform: translateX(-19px) skewX(-13deg); }
   to { transform: translateX(22px) skewX(-26deg); }

@@ -1,5 +1,6 @@
 import type { Dispatch, MouseEvent as ReactMouseEvent, SetStateAction } from 'react'
 import type { NormalizedThread } from '../../agent/types'
+import { bodyZoom } from '../../lib/body-zoom'
 import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { normalizeWorkspaceRoot, workspaceRootIdentityKey } from '../../lib/workspace-path'
 import {
@@ -46,6 +47,23 @@ export function createSidebarProjectWorkspaceActions({
   onRemoveWorkspace,
   onArchiveThread
 }: Params) {
+  const contextPoint = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    fallbackWidth: number,
+    fallbackHeight: number
+  ): { x: number; y: number } => {
+    const zoom =
+      typeof window === 'undefined' || typeof document === 'undefined' || typeof window.getComputedStyle !== 'function'
+        ? 1
+        : bodyZoom()
+    const viewportWidth = window.innerWidth / zoom
+    const viewportHeight = window.innerHeight / zoom
+    return {
+      x: Math.max(8, Math.min(event.clientX / zoom, viewportWidth - fallbackWidth)),
+      y: Math.max(8, Math.min(event.clientY / zoom, viewportHeight - fallbackHeight))
+    }
+  }
+
   const openThreadContextMenu = (
     event: ReactMouseEvent<HTMLDivElement>,
     thread: NormalizedThread
@@ -58,8 +76,7 @@ export function createSidebarProjectWorkspaceActions({
     setThreadContextMenu({
       thread,
       ...(worktreeRecord ? { worktreeRecord } : {}),
-      x: Math.min(event.clientX, window.innerWidth - 180),
-      y: Math.min(event.clientY, window.innerHeight - 220)
+      ...contextPoint(event, 220, 240)
     })
   }
 
@@ -73,8 +90,7 @@ export function createSidebarProjectWorkspaceActions({
     setFolderContextMenu(null)
     setWorkspaceContextMenu({
       workspacePath,
-      x: Math.min(event.clientX, window.innerWidth - 220),
-      y: Math.min(event.clientY, window.innerHeight - 210)
+      ...contextPoint(event, 240, 220)
     })
   }
 
@@ -90,8 +106,7 @@ export function createSidebarProjectWorkspaceActions({
     setFolderContextMenu({
       workspacePath,
       folder,
-      x: Math.min(event.clientX, window.innerWidth - 190),
-      y: Math.min(event.clientY, window.innerHeight - 130)
+      ...contextPoint(event, 200, 150)
     })
   }
 

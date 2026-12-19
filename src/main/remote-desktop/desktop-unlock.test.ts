@@ -9,7 +9,7 @@ import {
 } from '@kun/remote-protocol'
 import type { DesktopAuthority } from '@kun/control-runtime/desktop'
 import { ControlDesktop } from '../control-host/desktop'
-import { DesktopUnlockCoordinator, type DesktopHostLockState } from './desktop-unlock'
+import { DesktopUnlockCoordinator, DesktopUnlockError, type DesktopHostLockState } from './desktop-unlock'
 import { desktopActivityGate } from './activity-gate'
 
 const hosts: ControlDesktop[] = []
@@ -158,6 +158,46 @@ describe('DesktopUnlockCoordinator', () => {
     await expect(coordinator.prepare(authority)).rejects.toThrow('DESKTOP_UNLOCK_RATE_LIMITED')
     now += 60_001
     await expect(coordinator.prepare(authority)).resolves.toMatchObject({ expiresInMs: 60_000 })
+  })
+
+  it('records sanitized stage and attempt diagnostics without leaking unsafe metadata', async () => {
+    const diagnostics: unknown[] = []
+    let mode: 'interrupted' | 'unsafe' | 'success' = 'interrupted'
+    const coordinator = new DesktopUnlockCoordinator({
+      supported: () => true,
+      readLockState: async () => ({ lockState: 'locked', inputReady: true }),
+      runUnlock: async (password) => {
+        if (mode === 'interrupted') throw new DesktopUnlockError('DESKTOP_UNLOCK_INTERRUPTED', { stage: 'type', attempts: 3 })
+        if (mode === 'unsafe') throw new DesktopUnlockError('DESKTOP_UNLOCK_FAILED', { stage: `bad:${password}`, attempts: 99 })
+        return { attempts: 2 }
+      },
+      diagnostic: (event) => diagnostics.push(event)
+    })
+    const authority = makeAuthority()
+    const attempt = async (password: string) => {
+      const challenge = await coordinator.prepare(authority)
+      const box = sealDesktopUnlockPassword({
+        challengeId: challenge.challengeId,
+        hostId: authority.hostId!,
+        hostPublicKey: challenge.publicKey,
+        password,
+        secretKey: randomBytes(32),
+        nonce: randomBytes(24)
+      })
+      return coordinator.submit(authority, box)
+    }
+
+    await expect(attempt('SecretPass!1')).rejects.toThrow('DESKTOP_UNLOCK_INTERRUPTED')
+    expect(diagnostics.at(-1)).toEqual({ event: 'unlock_failed', code: 'DESKTOP_UNLOCK_INTERRUPTED', stage: 'type', attempts: 3 })
+
+    mode = 'unsafe'
+    await expect(attempt('SecretPass!2')).rejects.toThrow('DESKTOP_UNLOCK_FAILED')
+    expect(diagnostics.at(-1)).toEqual({ event: 'unlock_failed', code: 'DESKTOP_UNLOCK_FAILED' })
+    expect(JSON.stringify(diagnostics)).not.toContain('SecretPass!2')
+
+    mode = 'success'
+    await expect(attempt('SecretPass!3')).resolves.toEqual({ unlocked: true })
+    expect(diagnostics.at(-1)).toEqual({ event: 'unlocked', attempts: 2 })
   })
 })
 

@@ -9,7 +9,10 @@ import { DESIGN_CANVAS_MODE_INSTRUCTION } from './design-canvas-mode.js'
 import { DESIGN_HTML_PAGE_MODE_INSTRUCTION } from './design-html-page-mode.js'
 import { PLAN_MODE_INSTRUCTION } from './plan-mode.js'
 import { WORK_MODE_INSTRUCTION } from './work-mode.js'
-import { GUI_BROWSER_ROUTING_INSTRUCTION } from '../shared/design-preview-policy.js'
+import {
+  GUI_BROWSER_ROUTING_INSTRUCTION,
+  GUI_EGO_BROWSER_ROUTING_INSTRUCTION
+} from '../shared/design-preview-policy.js'
 
 type TurnModeState = {
   clientSurface?: string
@@ -21,12 +24,17 @@ type TurnModeState = {
   designProfile?: unknown
 }
 
+export type TurnModeInstructionOptions = {
+  egoBrowserEnabled?: boolean
+}
+
 export function buildTurnModeInstruction(
   turn: TurnModeState,
   planTurnActive: boolean,
   roomContext?: ThreadRecord['roomContext'],
   history: readonly TurnItem[] = [],
-  turnId?: string
+  turnId?: string,
+  options?: TurnModeInstructionOptions
 ): string {
   const resultTool = roomContext?.kind === 'coordination' ? 'submit_room_plan' : roomContext?.kind === 'review' ? 'submit_room_review' : undefined
   if (resultTool && turnId) {
@@ -43,8 +51,11 @@ export function buildTurnModeInstruction(
       roomContext.kind === 'review' ? 'Inspect the pinned delivery and submit findings with submit_room_review when available; otherwise return the requested JSON object.' :
         'Answer as the current member using attributed room context. Never claim unperformed checks, and do not restate these step limits in your reply.'
   ].join('\n') : PLAN_MODE_INSTRUCTION
+  const guiBrowserInstruction = options?.egoBrowserEnabled
+    ? GUI_EGO_BROWSER_ROUTING_INSTRUCTION
+    : GUI_BROWSER_ROUTING_INSTRUCTION
   return [
-    ...(turn.clientSurface === 'gui' ? [GUI_BROWSER_ROUTING_INSTRUCTION] : []),
+    ...(turn.clientSurface === 'gui' ? [guiBrowserInstruction] : []),
     ...(turn.agentSurface === 'write' ? [WORK_MODE_INSTRUCTION] : []),
     ...(turn.orchestration === 'graph' ? [GRAPH_LEAD_MODE_INSTRUCTION] : []),
     ...(planTurnActive ? [readOnlyRoomInstruction] : []),

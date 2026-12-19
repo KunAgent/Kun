@@ -2,6 +2,15 @@
   "workersEmptyTitle": "まだメンバーがいません",
   "workersUnavailableTitle": "チーム情報を読み込めません",
   "workersRetry": "再試行",
+  "parallelResults": {
+    "title": "並列実行の結果",
+    "review": "プレビューしてレビュー",
+    "base": "基準リビジョン",
+    "unknown": "不明",
+    "skipped": "スキップ",
+    "partial": "一部完了",
+    "changed": "結果が変更されたか、確認できません。更新して再度選択してください。"
+  },
   "workersHeader": {
     "members": "メンバー {{n}} 人",
     "usageTitle": "チーム全体のトークン使用量",

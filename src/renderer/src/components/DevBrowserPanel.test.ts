@@ -9,6 +9,7 @@ import {
   resolveInitialDevBrowserUrl
 } from '../lib/dev-preview-panel'
 import { DevBrowserPanel } from './DevBrowserPanel'
+import { resetToasts, useToastStore } from '../toast/toast-store'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -69,7 +70,7 @@ describe('DevBrowserPanel selection mapping', () => {
     const values = new Map<string, string>()
     vi.stubGlobal('window', {
       navigator: { userAgent: 'Mozilla/5.0 Chrome/132 Safari/537.36' },
-      kunGui: {},
+      kunGui: { openDevPreviewCookieMenu: vi.fn() },
       localStorage: {
         getItem: (key: string) => values.get(key) ?? null,
         setItem: (key: string, value: string) => values.set(key, value),
@@ -84,7 +85,49 @@ describe('DevBrowserPanel selection mapping', () => {
     }))
     expect(html).toContain('<iframe')
     expect(html).not.toContain('<webview')
+    expect(html).not.toContain('previewCookieMenu')
     expect(html).toMatch(/aria-pressed="false"[^>]*disabled|disabled[^>]*aria-pressed="false"/)
+  })
+
+  it('opens the desktop cookie menu only on request and passes the committed origin without a path', async () => {
+    const openDevPreviewCookieMenu = vi.fn(async () => ({ status: 'imported', count: 2 }))
+    vi.stubGlobal('window', {
+      navigator: { userAgent: 'Mozilla/5.0 Electron/45' },
+      kunGui: { openExternal: vi.fn(), openDevPreviewCookieMenu },
+      localStorage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+      addEventListener: vi.fn(), removeEventListener: vi.fn()
+    })
+    const listeners = new Map<string, () => void>()
+    const webview = {
+      addEventListener: (event: string, listener: () => void) => listeners.set(event, listener),
+      removeEventListener: vi.fn(), canGoBack: () => false, canGoForward: () => false,
+      getWebContentsId: () => 7, getURL: () => 'https://docs.example.test/private?token=redacted'
+    }
+    let renderer: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(DevBrowserPanel, {
+        blocks: [], preferredUrl: 'https://start.example.test', onCollapse: vi.fn()
+      }), { createNodeMock: el => el.type === 'webview' ? webview : null })
+    })
+    try {
+      const button = renderer!.root.findByProps({ 'aria-haspopup': 'menu' })
+      expect(button.props.disabled).toBe(true)
+      await act(async () => listeners.get('did-stop-loading')?.())
+      expect(button.props.disabled).toBe(false)
+      expect(openDevPreviewCookieMenu).not.toHaveBeenCalled()
+      await act(async () => button.props.onClick({
+        currentTarget: { getBoundingClientRect: () => ({ left: 72, bottom: 36 }) }
+      }))
+      expect(openDevPreviewCookieMenu).toHaveBeenCalledWith({
+        guestWebContentsId: 7, origin: 'https://docs.example.test', x: 72, y: 40
+      })
+      expect(useToastStore.getState().items).toContainEqual(expect.objectContaining({
+        id: 'dev-preview-cookies', tone: 'success'
+      }))
+    } finally {
+      await act(async () => renderer!.unmount())
+      resetToasts()
+    }
   })
 
   it('exits continuous element selection when Escape is pressed', async () => {

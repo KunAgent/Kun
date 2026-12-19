@@ -1,3 +1,4 @@
+import { ScrollRail } from '../ScrollRail'
 import { useEffect, useRef, type ReactElement } from 'react'
 import { BookOpen, Loader2 } from 'lucide-react'
 import { KubaiFileText as FileText, KubaiFolder as Folder } from '../icons/kubai-main-icons'
@@ -56,8 +57,9 @@ export function FloatingComposerFileMentionMenu({
       {suggestions.length > 0 || (knowledgeBaseHint && !hasMountedKnowledgeBases) ? (
         <div
           ref={menuRef}
-          className="flex max-h-[min(280px,calc(100vh-260px))] flex-col gap-0.5 overflow-y-auto pr-1"
+          className="relative flex max-h-[min(280px,calc(100vh-260px))] flex-col gap-0.5 overflow-y-auto pr-1"
         >
+          <ScrollRail compact />
           {knowledgeSuggestions.length > 0 ? (
             <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-ds-faint">
               {t('knowledgeBaseTitle')}

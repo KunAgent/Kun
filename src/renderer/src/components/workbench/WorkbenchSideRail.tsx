@@ -14,6 +14,11 @@ export function WorkbenchSideRailDivider({ className = '' }: { className?: strin
   return <span aria-hidden="true" className={`ds-side-rail-divider my-1 h-px w-5 shrink-0 bg-ds-border ${className}`} />
 }
 
+/** Top cap of the right rail aligned with the top bar; draggable except on its buttons. */
+export function WorkbenchSideRailTop({ children }: { children: ReactNode }) {
+  return <div className="ds-side-rail-top ds-drag">{children}</div>
+}
+
 export function WorkbenchSideRailSurface({ children, className = '', ...props }:
   HTMLAttributes<HTMLDivElement> & { children: ReactNode }) {
   return <div {...props}

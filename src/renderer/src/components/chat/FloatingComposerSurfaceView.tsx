@@ -28,6 +28,7 @@ import { hasWorkbenchCapabilityConstraints } from '../../../../../kun/src/contra
 import { composerToolbarFitRef } from './composer-toolbar-fit'
 import { composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
 import { FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
+import { ScheduledSendTriggerButton } from './ScheduledSendPopover'
 import { FloatingComposerInterruptSlot } from './FloatingComposerInterruptSlot'
 import { ComposerPredictionPreview } from './composer-prediction-preview'
 import { FloatingComposerModeBadges } from './FloatingComposerModeBadges'
@@ -68,15 +69,15 @@ export function FloatingComposerSurfaceView({
     executionSettings, executionSettingsApplying, sideAgentControls, fileInputRef, fileMentions, fileReferences,
     goalInputMode, handleAttachmentInput,
     handleComposerDragOver, handleComposerDrop, handleComposerKeyDown, handleComposerMenuButtonClick,
-    handleComposerPaste, handleComposerShellMouseDown, handlePrimaryAction,
+    handleComposerPaste, handleComposerShellMouseDown, handlePrimaryAction, handleScheduledSend,
     hideModelPicker, input, isComposerDirectoryReference,
     imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, modelPickerMode, onComposerFastModeChange, onComposerSpeedTierChange, onComposerModelChange,
     onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange, onInterrupt,
     onRemoveAttachment, onRemoveContextChip, onRemoveFileReference, onToggleWorktreeMode,
     onWorktreeBranchChange, openSettings, placeholder, primaryActionDisabled,
     primaryActionKind, primaryActionLabel, primaryActionLoading, prediction, promptEnhance, queuedMessages,
-    route, runtimeReady, showComposerMenuButton,
-    showExecutionSettingsPicker, showProviderInModelLabel, showToolbarStartControls,
+    route, runtimeReady, scheduledSendDisabled, showComposerMenuButton,
+    showExecutionSettingsPicker, showProviderInModelLabel, showScheduledSendButton, showToolbarStartControls,
     showVoiceDictation, showWorkspaceControls, side, stretchModelPicker, t, useWorktreePool,
     taskSurface, taskSurfaceLocked, emptyTaskLayout, onTaskSurfaceChange, onNewRequirement,
     agentSwitcher, worktreeBranch, composerSendKey
@@ -128,6 +129,9 @@ export function FloatingComposerSurfaceView({
     ? [...new Set(modelGroups.flatMap((group) => group.modelIds))] : composerPickList
   const externalAgent = adeComposerEnabled && !side && adeComposer?.harnessId !== 'kun' && Boolean(adeComposer)
   const modelAgent = sideAgentControls ?? (externalAgent ? adeComposer : undefined)
+  const promptTagChip = contextChips.find((chip: { kind: string; promptTag?: { summary: string } }) =>
+    chip.kind === 'prompt-tag' && Boolean(chip.promptTag)
+  )
   const documentQuoteAttached = contextChips.some((chip: { kind: string }) => chip.kind === 'document-quote')
   const messageQuoteAttached = contextChips.some((chip: { kind: string }) => chip.kind === 'message-quote')
   const trayPlaceholder = resolveComposerTrayPlaceholder({
@@ -137,7 +141,9 @@ export function FloatingComposerSurfaceView({
   })
   const textareaPlaceholder = messageQuoteAttached
     ? t(side ? 'messageQuoteSidePlaceholder' : 'messageQuoteComposerPlaceholder')
-    : documentQuoteAttached ? t('composerDocumentQuotePlaceholder') : trayPlaceholder ?? placeholder
+    : documentQuoteAttached
+      ? t('composerDocumentQuotePlaceholder')
+      : promptTagChip?.promptTag?.summary || trayPlaceholder || placeholder
   // "continue local session" is offered only on a fresh thread when
   // the picked harness exposes a matching historySource + lab flag.
   const [continueDialogOpen, setContinueDialogOpen] = useState(false)
@@ -618,6 +624,13 @@ export function FloatingComposerSurfaceView({
                     <span className="ds-composer-queue-hint shrink-0 whitespace-nowrap px-1 text-[12px] text-ds-faint">
                       {t('composerDock.enterToQueue')}
                     </span>
+                  ) : null}
+                  {showScheduledSendButton && primaryActionKind !== 'interrupt' && handleScheduledSend ? (
+                    <ScheduledSendTriggerButton
+                      disabled={scheduledSendDisabled === true}
+                      approvalPolicy={executionSettings?.approvalPolicy}
+                      onSchedule={handleScheduledSend}
+                    />
                   ) : null}
                   <FloatingComposerPrimaryAction kind={primaryActionKind ?? 'submit'} label={primaryActionLabel}
                     disabled={primaryActionDisabled === true} loading={primaryActionLoading === true}

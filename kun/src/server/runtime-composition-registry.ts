@@ -32,6 +32,7 @@ import { buildHistoryReferenceToolProvider } from '../adapters/tool/history-refe
 import { buildXGrokToolProvider } from '../adapters/tool/x-grok-tool-provider.js'
 import { buildPaperSearchToolProvider, resolvePaperSearchCredentials } from '../adapters/tool/paper-search-tool-provider.js'
 import { buildColabToolProviders } from '../adapters/tool/colab-tool-provider.js'
+import { buildEgoBrowserToolProviders } from '../adapters/tool/ego-browser-tool-provider.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
 import { harnessDefaultsFor } from '../harness/harness-defaults.js'
 import { acpHarnessBinaryOverride } from '../harness/harness-runtime.js'
@@ -423,6 +424,7 @@ export function createRuntimeRegistry(
     // delegated subagents (which use childRegistry/baseToolProviders).
     ...services.computerUseProviders.providers,
     ...services.browserUseProviders.providers,
+    ...buildEgoBrowserToolProviders({ skillRuntime: services.skillRuntime }),
     ...buildColabToolProviders(),
     {
       id: 'goal',

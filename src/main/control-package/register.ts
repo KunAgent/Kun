@@ -1,4 +1,5 @@
-import { ipcMain, net } from 'electron'
+import { kunFetch } from '../kun-client-http'
+import { ipcMain } from 'electron'
 import { CONTROL_PACKAGE_CHANNELS as channels } from '../../shared/control-package'
 import { assertTrustedWorkbenchSender, trustedWorkbenchSenderIsCurrent } from '../ipc/app-ipc-handler-utils'
 import type { ArtAccountAccess } from '../art-assets/account-access'
@@ -7,7 +8,7 @@ import type { RegisterAppIpcHandlersOptions } from '../ipc/app-ipc-handler-optio
 import { controlRuntimeHost } from '../control-host/runtime-host'
 export function registerControlPackage(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess) {
   const host = controlRuntimeHost()
-  host.configurePackageUpdates(new ControlPackageUpdates(account, (input, init) => net.fetch(String(input), init)), () => {
+  host.configurePackageUpdates(new ControlPackageUpdates(account, kunFetch), () => {
     const window = options.getMainWindow()
     if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
     const sender = window.webContents

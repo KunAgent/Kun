@@ -1,3 +1,5 @@
+import { executeMemoryExtraction } from '../memory/memory-extraction-executor.js'
+import { selectedMemoryBinding, memoryTargetTimeoutMs, memoryErrorCode } from '../memory/memory-extraction-model.js'
 import { memoryComparisonFitsBudget } from '../memory/memory-consolidation.js'
 import { agentMemoryVisible } from '../memory/agent-memory-scope.js'
 import { memoryLifecycleState } from '../memory/memory-ranking.js'
@@ -8,7 +10,6 @@ import type { RoomRuntimeDeps } from '../rooms/room-runtime-types.js'
 import { agentFastModel, assertAgentModel } from './agent-models.js'
 import { boundedRoomText } from '../rooms/room-context.js'
 import {
-  parseMemoryDistillationExtractionResponse,
   type MemoryDistillationExtractionDroppedCandidate,
   type MemoryDistillationExtractionSalvagedCandidate
 } from '../contracts/memory-distillation-runtime.js'
@@ -33,12 +34,15 @@ Use at most 8 candidates. Include the reason for replacing a decision. Do not em
 export async function prepareAgentMemoryCapture(deps: RoomRuntimeDeps, job: AgentMemoryCapture): Promise<AgentMemoryCaptureSnapshot> {
   const { sources, texts, capturedTasks, capturedReviews, actorHint, request, privatePreferenceSources } = await collectAgentMemoryEvidence(deps, job)
   if (!sources.length || !texts.some((item) => item.author !== 'user')) throw new Error('no complete agent evidence to remember')
-  const actor = actorHint ?? request?.value.roomSnapshot.members.find((member) => member.participantAgentId === job.participantAgentId)
-  const profile = actor?.presetSnapshot ?? (actor ? deps.profiles()[actor.presetId] : undefined)
-  const main = request?.value.privateModel ?? actor?.modelRef ?? (profile?.model && profile.providerId ? { model: profile.model, providerId: profile.providerId } : deps.model())
-  const binding = agentFastModel(deps, actor ?? {}, main)
-  if (!binding) throw new Error('no model is available for agent memory')
-  await assertAgentModel(deps, binding, true)
+  let binding = selectedMemoryBinding(deps)
+  if (!binding) {
+    const actor = actorHint ?? request?.value.roomSnapshot.members.find((member) => member.participantAgentId === job.participantAgentId)
+    const profile = actor?.presetSnapshot ?? (actor ? deps.profiles()[actor.presetId] : undefined)
+    const main = request?.value.privateModel ?? actor?.modelRef ?? (profile?.model && profile.providerId ? { model: profile.model, providerId: profile.providerId } : deps.model())
+    binding = agentFastModel(deps, actor ?? {}, main)
+    if (!binding) throw new Error('no model is available for agent memory')
+    await assertAgentModel(deps, binding, true)
+  }
   const query = texts.map((item) => item.text).join('\n').slice(0, 4096)
   const memory = deps.agentMemory!
   const retrieved = (await memory.context(job.participantAgentId, job.memoryConversationId ?? job.roomId, query, undefined, job.memoryConversationId === job.roomId ? job.handoffId : undefined, 4000, job.taskScopeId)).records
@@ -64,31 +68,23 @@ export async function prepareAgentMemoryCapture(deps: RoomRuntimeDeps, job: Agen
   return { sources, comparisonRecords, input, privatePreferenceSources, messageIds: job.messageIds.filter((id) => sources.some((source) => source.itemId === id)), taskIds: capturedTasks, reviewIds: capturedReviews, ...binding, observedAt: new Date().toISOString(), sourceSeq: job.sourceSeq }
 }
 
+export function memoryExtractionTimeoutMs(snapshot: AgentMemoryCaptureSnapshot) {
+  return memoryTargetTimeoutMs(snapshot.target) + (snapshot.fallback ? memoryTargetTimeoutMs(snapshot.fallback) : 0)
+}
+
 export async function extractAgentMemories(deps: RoomRuntimeDeps, snapshot: AgentMemoryCaptureSnapshot,
   runId: string, signal: AbortSignal): Promise<AgentMemoryCaptureResult> {
-  let output = '', usage: AgentMemoryCaptureResult['usage']
   const started = Date.now()
-  try {
-    if (!deps.peerModels) throw new Error('memory model unavailable')
-    for await (const chunk of deps.peerModels.client.stream({
-      model: snapshot.model, providerId: snapshot.providerId, accountId: snapshot.accountId,
-      threadId: runId, turnId: runId, prefix: [], history: [{ id: runId, threadId: runId, turnId: runId,
-        kind: 'user_message', role: 'user', status: 'completed', createdAt: snapshot.observedAt, text: snapshot.input }],
-      systemPrompt: EXTRACTION_SYSTEM_PROMPT,
-      tools: [], maxTokens: 2400, responseFormat: 'json_object', reasoningEffort: 'off',
-      temperature: 0, stream: true, abortSignal: signal
-    })) {
-      if (signal.aborted) throw signal.reason ?? new Error('memory extraction cancelled')
-      if (chunk.kind === 'error') throw new Error(chunk.message)
-      if (chunk.kind === 'tool_call_delta' || chunk.kind === 'tool_call_complete') throw new Error('memory extraction attempted a tool call')
-      if (chunk.kind === 'assistant_text_delta') {
-        output += chunk.text
-        if (output.length > 16000) throw new Error('memory extraction output exceeds its budget')
-      }
-      if (chunk.kind === 'usage') usage = chunk.usage
+  const { result, error, usage, usedTarget, retryAfterMs } = await executeMemoryExtraction({
+    deps, client: deps.peerModels?.client, binding: snapshot, signal, maxOutputChars: 16_000,
+    request: {
+      threadId: runId, turnId: runId, systemPrompt: EXTRACTION_SYSTEM_PROMPT, stream: true, maxTokens: 2400,
+      history: [{ id: runId, threadId: runId, turnId: runId, kind: 'user_message', role: 'user',
+        status: 'completed', createdAt: snapshot.observedAt, text: snapshot.input }]
     }
-    if (signal.aborted) throw signal.reason ?? new Error('memory extraction cancelled')
-    const result = parseMemoryDistillationExtractionResponse(JSON.parse(output.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g, '')))
+  })
+  if (error) return { candidates: [], usage, usedTarget, retryAfterMs, error, elapsedMs: Date.now() - started }
+  try {
     const candidates: AgentMemoryCaptureResult['candidates'] = []
     const skipped = new Map<string, number>()
     const scopedSources = ({ type, sourceIds, content }: { type: MemoryRecord['type']; sourceIds: readonly string[]; content: string }) => {
@@ -147,10 +143,11 @@ export async function extractAgentMemories(deps: RoomRuntimeDeps, snapshot: Agen
     if (result.dropped.length) diagnostics.push(droppedCandidatesDiagnostic(result.dropped))
     if (routed.length) diagnostics.push(salvagedCandidatesDiagnostic(routed))
     if (skipped.size) diagnostics.push(skippedCandidatesDiagnostic(skipped))
-    return { candidates, usage, elapsedMs: Date.now() - started,
+    return { candidates, usage, usedTarget, elapsedMs: Date.now() - started,
       ...(diagnostics.length ? { diagnostics } : {}) }
   } catch (error) {
-    return { candidates: [], usage, error: error instanceof Error ? error.message : String(error), elapsedMs: Date.now() - started }
+    return { candidates: [], usage, usedTarget, retryAfterMs, elapsedMs: Date.now() - started,
+      error: memoryErrorCode(error) }
   }
 }
 

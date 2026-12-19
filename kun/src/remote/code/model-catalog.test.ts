@@ -1,3 +1,4 @@
+import { parseCodexModelDescriptors } from '../../services/provider-model-descriptors.js'
 import { describe, it, expect } from 'vitest'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import { validateModelInfo, validateModelProfiles } from '@kun/remote-protocol'
@@ -80,7 +81,7 @@ describe('mobile Code agent catalog', () => {
       }
     }), ['deepseek-chat'])
     expect(agents.map((agent) => agent.id)).toEqual(['kun', 'claude-code'])
-    expect(agents[0].routes).toEqual([
+    expect(agents[0].routes).toMatchObject([
       { credentialMode: 'provider', providerId: 'deepseek', label: 'DeepSeek', models: ['deepseek-chat', 'deepseek-reasoner'], defaultModel: 'deepseek-chat' }
     ])
     expect(agents[1]).toMatchObject({
@@ -164,8 +165,7 @@ describe('mobile Code reasoning profiles', () => {
     models: { codex: ['gpt-5', 'gpt-5-mini'], antigravity: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon'] },
     info: {
       'claude-code': [{ id: 'claude-sonnet-4-5', reasoningEfforts: ['low', 'medium', 'high', 'max'], defaultReasoningEffort: 'high' }],
-      // Codex-native names outside the wire's six levels never reach a phone.
-      codex: [{ id: 'gpt-5', reasoningEfforts: ['minimal', 'low', 'high', 'xhigh'], defaultReasoningEffort: 'xhigh' }, { id: 'gpt-5-mini', reasoningEfforts: ['xhigh'] }],
+      codex: [{ id: 'gpt-5', reasoningEfforts: ['minimal', 'low', 'high', 'xhigh', 'persistent', 'ultra', 'kun-ultra'], defaultReasoningEffort: 'xhigh' }, { id: 'gpt-5-mini', reasoningEfforts: ['xhigh'] }],
       antigravity: [
         { id: 'gemini-4-carbon', reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'high' },
         { id: 'gemini-4-hydrogen', reasoningEfforts: ['xhigh'], defaultReasoningEffort: 'xhigh' },
@@ -174,17 +174,44 @@ describe('mobile Code reasoning profiles', () => {
     }
   })
 
+  it('distinguishes Kun subscription Ultra from native Codex modes on the same model', async () => {
+    const { modelProfiles } = parseCodexModelDescriptors(JSON.stringify({ models: [{
+      slug: 'gpt-5', visibility: 'list', default_reasoning_level: 'persistent',
+      supported_reasoning_levels: ['high', 'xhigh', 'ultra', 'persistent'].map(effort => ({ effort }))
+    }] }))
+    const host = runtime({ providers: [{ id: 'codex-2', kind: 'http', name: 'ChatGPT', configured: true,
+      models: ['gpt-5'], modelCapabilities: modelProfiles }] })
+    const subscription = { harnessId: 'kun', credentialMode: 'provider' as const, providerId: 'codex-2', model: 'gpt-5' }
+    expect((await codeAgents(host, []))[0].routes[0].profiles?.['gpt-5']).toEqual({
+      efforts: ['high', 'max', 'persistent', 'kun-ultra'], defaultEffort: 'persistent'
+    })
+    await expect(resolveCodeRoute(host, { ...subscription, reasoningEffort: 'ultra' }, [])).rejects.toThrow('MODEL_NOT_AVAILABLE')
+    for (const reasoningEffort of ['persistent', 'kun-ultra'] as const) {
+      await expect(resolveCodeRoute(host, { ...subscription, reasoningEffort }, [])).resolves.toMatchObject({ reasoningEffort })
+    }
+    for (const reasoningEffort of ['xhigh', 'persistent', 'ultra'] as const) {
+      await expect(resolveCodeRoute(live(), { harnessId: 'codex', credentialMode: 'native-login', model: 'gpt-5',
+        reasoningEffort }, [])).resolves.toMatchObject({ reasoningEffort })
+    }
+  })
+
   it('describes provider and native levels per model and only for models that have them', async () => {
     const agents = await codeAgents(live(), [])
     const routes = Object.fromEntries(agents.flatMap((agent) => agent.routes.map((route) => [`${agent.id}/${route.providerId ?? route.credentialMode}`, route])))
-    expect(routes['kun/deepseek'].profiles).toEqual({ 'deepseek-reasoner': { efforts: ['off', 'high', 'max'], defaultEffort: 'high' } })
+    expect(routes['kun/deepseek'].profiles).toEqual({
+      'deepseek-chat': { efforts: ['auto', 'kun-ultra'] },
+      'deepseek-reasoner': { efforts: ['off', 'high', 'max', 'kun-ultra'], defaultEffort: 'high' }
+    })
     expect(routes['claude-code/native-login'].profiles).toEqual({ 'claude-sonnet-4-5': { efforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'high' } })
     // Native catalog facts describe the Agent's own login, not a provider route that lists the same id.
     expect(routes['claude-code/claude-account'].profiles).toBeUndefined()
-    expect(routes['codex/native-login'].profiles).toEqual({ 'gpt-5': { efforts: ['low', 'high'] } })
+    expect(routes['codex/native-login'].profiles).toEqual({
+      'gpt-5': { efforts: ['low', 'high', 'xhigh', 'persistent', 'ultra'], defaultEffort: 'xhigh' },
+      'gpt-5-mini': { efforts: ['xhigh'] }
+    })
     expect(routes['antigravity/native-login'].profiles).toEqual({
       'gemini-4-carbon': { efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
-      'gemini-4-hydrogen': { efforts: ['max'], defaultEffort: 'max' }
+      'gemini-4-hydrogen': { efforts: ['xhigh'], defaultEffort: 'xhigh' }
     })
     for (const route of Object.values(routes)) expect(() => validateModelProfiles(route)).not.toThrow()
   })
@@ -212,7 +239,7 @@ describe('mobile Code reasoning profiles', () => {
       .resolves.toMatchObject({ harnessId: 'codex', reasoningEffort: 'low' })
     for (const refused of [
       { ...pick, model: 'deepseek-reasoner', reasoningEffort: 'low' as const },
-      { ...pick, model: 'deepseek-chat', reasoningEffort: 'auto' as const },
+      { ...pick, model: 'deepseek-chat', reasoningEffort: 'persistent' as const },
       { harnessId: 'codex', credentialMode: 'native-login' as const, model: 'gpt-5', reasoningEffort: 'max' as const },
       { harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId: 'claude-account', model: 'claude-sonnet-4-5', reasoningEffort: 'high' as const },
       // A legacy model-only pick names no route to check a depth against.

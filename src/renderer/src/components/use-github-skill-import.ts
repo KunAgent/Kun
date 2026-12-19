@@ -7,10 +7,11 @@ type Translate = (key: string, values?: Record<string, unknown>) => string
 export function useGitHubSkillImport(input: {
   t: Translate
   skillRootPath: string | undefined
+  skillRootWritable?: boolean
   setNotice: (notice: Notice | null) => void
   refreshSkills: () => Promise<unknown>
 }) {
-  const { t, skillRootPath, setNotice, refreshSkills } = input
+  const { t, skillRootPath, skillRootWritable, setNotice, refreshSkills } = input
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -26,6 +27,10 @@ export function useGitHubSkillImport(input: {
       setNotice({ tone: 'error', message: t('pluginSkillRootMissing') })
       return
     }
+    if (skillRootWritable === false) {
+      setNotice({ tone: 'error', message: t('pluginsSkillRootNotWritableError', { path: skillRootPath }) })
+      return
+    }
     const trimmedUrl = url.trim()
     if (!trimmedUrl) {
       setNotice({ tone: 'error', message: t('pluginGithubImportUrlRequired') })
@@ -37,7 +42,11 @@ export function useGitHubSkillImport(input: {
     try {
       const result = await window.kunGui.importSkillsFromGitHub(skillRootPath, trimmedUrl)
       if (!result.ok) {
-        throw new Error(result.message)
+        throw new Error(
+          result.code === 'permission-denied'
+            ? t('pluginsSkillRootNotWritableError', { path: skillRootPath })
+            : result.message
+        )
       }
       await refreshSkills()
       setSummary({

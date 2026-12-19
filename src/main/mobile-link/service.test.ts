@@ -90,6 +90,20 @@ function fixture() {
   }
 }
 describe('desktop phone boundary', () => {
+  it('keeps the shared capability lookup and share list on the original transport', async () => {
+    const f = fixture()
+    const sharedFetch = vi.fn<typeof fetch>(async input =>
+      Response.json(String(input).endsWith('/capabilities') ? { sharing: { available: true } } : { owned: [] }))
+    const service = new MobileLinkService({ ...f.deps, sharedFetch })
+    try {
+      await service.enable(true)
+      await vi.waitFor(() => expect(sharedFetch).toHaveBeenCalledTimes(2))
+      const paths = sharedFetch.mock.calls.map(([url]) => new URL(String(url)).pathname)
+      expect(paths).toEqual(['/api/remote/v1/capabilities', '/api/remote/v1/shares'])
+      expect(vi.mocked(f.deps.fetch).mock.calls.some(([url]) => String(url).endsWith('/shares'))).toBe(false)
+    } finally { service.dispose() }
+  })
+
   it('starts off, requires an explicit start after login, and stays off after restart', async () => {
     const f = fixture()
     f.change()

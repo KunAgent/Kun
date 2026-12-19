@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronRight, Folder, History, LayoutGrid, List, Minimize2, Monitor, PanelLeft, Pin, Plus, SlidersHorizontal, Tag, X } from 'lucide-react'
+import { UNDATED_NOTE_DAY } from '@shared/daily-notes'
 import { TODO_COMPLETE_EXIT_DELAY_MS, useListExitMotion } from '../../components/sidebar/use-list-exit-motion'
 import { noteDate } from '../calendar'
 import type { Quadrant } from '../tasks'
@@ -58,7 +59,7 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
     locale, today, tasks, organization, onOrganizationChange, onCreateAndSelectTaskTag, onAddTask, onToggleTask, onChangeQuadrant,
     renderCalendar, renderTaskDetail, renderQuadrants, renderCompact, layout: layoutProp = 'auto',
     initialScope = { kind: 'today' }, initialMode = 'list', onViewModeChange, nativeWindowControls, reserveNativeWindowControls,
-    onCollapseToQuickNote, syncControl, pin, loading = false, organizationDisabled = false, taskActionsDisabled = false
+    onCollapseToQuickNote, syncControl, didaSyncAction, pin, loading = false, organizationDisabled = false, taskActionsDisabled = false
   } = props
   const copy = desktopCopy(locale)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -342,8 +343,9 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
     // Keep focus when the submit button becomes disabled, without stealing it after the save.
     addInputRef.current?.focus({ preventScroll: true })
     setAdding(true)
+    const targetDay = scope.kind === 'undated' ? UNDATED_NOTE_DAY : today
     await runTask(async () => {
-      const result = await onAddTask({ title, day: today, listId })
+      const result = await onAddTask({ title, day: targetDay, listId })
       if (result === false) return false
       if (draftRevision.current === submittedRevision && !composingDraft.current) setDraft('')
       if (result === 'saved-to-inbox') setError(copy.savedToInbox)
@@ -486,6 +488,7 @@ function DesktopWorkspace<T extends DesktopTask>(props: DailyNotesDesktopProps<T
       <div className="dnt-body" data-task-list={mode === 'list'} data-navigation={showNavigation}>
         <DesktopNavigation copy={copy} snapshot={organization} tasks={tasks} today={today} scope={scope} tags={activeTags}
           id={navigationId} inert={detailOpen} hidden={!showNavigation} disabled={organizationBusy}
+          didaSyncAction={didaSyncAction}
           onScope={chooseScope} onTag={id => toggleTag(id, true)}
           onManage={(section, create) => setDialog({ type: 'manage', section, create })} />
         <div className={`dnt-main${mode === 'list' ? ' dnt-list-main' : ''}`} role={mode !== 'calendar' ? 'main' : undefined}

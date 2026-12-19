@@ -240,12 +240,18 @@ export function resultPreviewSourcesForTurn(turn: Turn): ExtensionResultPreviewS
   return sources
 }
 
-/** Non-interactive runtime error rendered directly in the conversation flow. */
+function ErrorTime({ value }: { value?: string }): ReactElement | null {
+  if (!value || !Number.isFinite(Date.parse(value))) return null
+  return <time dateTime={value} title={value}>{new Date(value).toLocaleTimeString()}</time>
+}
+
 export function TimelineRuntimeError({
   block,
+  repeats = [],
   onContinue
 }: {
   block: TurnRuntimeErrorBlock
+  repeats?: readonly TurnRuntimeErrorBlock[]
   /** Optional "continue the interrupted task" action shown for restart interrupts. */
   onContinue?: () => void
 }): ReactElement {
@@ -314,12 +320,18 @@ export function TimelineRuntimeError({
     <div
       role="alert"
       data-testid="timeline-runtime-error"
-      className={`flex min-w-0 items-start gap-3 border-l-2 py-1 pl-4 ${
+      data-timeline-error-id={block.id}
+      className={`relative flex min-w-0 items-start gap-3 border-l-2 py-1 pl-4 ${
         providerResponded
           ? 'border-red-400/90 dark:border-red-700/80'
           : 'border-orange-300/80 dark:border-orange-700/70'
       }`}
     >
+      {/* Repeated ids remain scroll targets even when details are closed. */}
+      {repeats.map((item) => (
+        <span key={item.id} data-timeline-error-id={item.id} aria-hidden="true"
+          className="pointer-events-none absolute inset-0" />
+      ))}
       {providerResponded ? <CloudAlert
         aria-hidden="true"
         className="mt-1 h-4 w-4 shrink-0 text-red-600 dark:text-red-300"
@@ -330,6 +342,11 @@ export function TimelineRuntimeError({
         strokeWidth={1.9}
       />}
       <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-ds-muted">
+          {repeats.length > 0 ? <strong>×{repeats.length + 1}</strong> : null}
+          <ErrorTime value={block.createdAt} />
+          {block.turnId ? <code className="max-w-full truncate" title={block.turnId}>{block.turnId}</code> : null}
+        </div>
         {requestFailure || streamInterrupted ? (
           <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className={`rounded-full border px-2 py-0.5 text-[11.5px] font-medium ${
@@ -359,7 +376,7 @@ export function TimelineRuntimeError({
         }`}>
           {message}
         </p>
-        {requestFailure && block.text.trim() ? (
+        {!repeats.length && requestFailure && block.text.trim() ? (
           <div className={`mt-2 max-h-40 overflow-auto rounded-lg border px-3 py-2 ${
             providerResponded
               ? 'border-red-300/50 bg-red-50/60 dark:border-red-800/50 dark:bg-red-950/25'
@@ -384,7 +401,21 @@ export function TimelineRuntimeError({
             {code}
           </p>
         ) : null}
-        {detail ? (
+        {repeats.length > 0 ? (
+          <details className="mt-1 text-[12px]">
+            <summary className="cursor-pointer font-medium">{t('runtimeErrorDetails')}</summary>
+            <ol className="mt-1 max-h-72 list-decimal overflow-auto pl-6">
+              {[block, ...repeats].map((item) => (
+                <li key={item.id} className="py-1">
+                  <ErrorTime value={item.createdAt} />
+                  <pre className="whitespace-pre-wrap break-words font-mono">
+                    {[item.code, item.text, item.detail || (agentError ? errorView.detail : '')].filter(Boolean).join('\n')}
+                  </pre>
+                </li>
+              ))}
+            </ol>
+          </details>
+        ) : detail ? (
           <details className="group/error-detail mt-2">
             <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] font-medium text-orange-700/80 hover:text-orange-900 dark:text-orange-300/80 dark:hover:text-orange-100">
               <ChevronDown

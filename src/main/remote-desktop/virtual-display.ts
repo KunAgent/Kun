@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { validateDesktopViewport, type DesktopViewport } from '@kun/remote-protocol'
-import type { VirtualDisplayGeometry } from '@kun/control-runtime/desktop'
+import type { VirtualDisplayGeometry, VirtualDisplayOpenOptions } from '@kun/control-runtime/desktop'
 import { desktopHelperAvailable, desktopHelperPath } from './native-input'
 
 const owners = new Map<number, NativeMobileDisplay>()
@@ -33,8 +33,10 @@ export class NativeMobileDisplay {
     return Boolean(this.pending) || Boolean(this.size && display.size.width === this.size.width &&
       display.size.height === this.size.height && display.scaleFactor === this.scale)
   }
-  open(size: DesktopViewport) {
+  open(size: DesktopViewport, options?: VirtualDisplayOpenOptions) {
     validateDesktopViewport(size)
+    if (size.safeArea !== undefined || options?.mode !== undefined || options?.gather !== undefined)
+      throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     if (this.child || this.closed || !mobileDisplaySupported()) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     const child = spawn(desktopHelperPath(), ['--virtual-display'], { stdio: 'pipe' })
     this.child = child
@@ -81,6 +83,7 @@ export class NativeMobileDisplay {
   }
   resize(size: DesktopViewport) {
     validateDesktopViewport(size)
+    if (size.safeArea !== undefined) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     const child = this.child
     if (!child || this.closed || this.pending) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     return new Promise<VirtualDisplayGeometry>((resolve, reject) => {
@@ -90,6 +93,7 @@ export class NativeMobileDisplay {
     })
   }
   async stop() {
+    if (this.closed) return this.done
     this.closed = true
     const child = this.child
     if (!child) return

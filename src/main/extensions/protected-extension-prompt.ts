@@ -100,6 +100,12 @@ function localizeKnownChineseCopy(
         message: copy.message,
         detail: 'Kun 会创建系统启动图标。应用可以在本机保存数据，并在你确认后向原对话发送消息。你在原对话中修改应用时，已安装的版本也会更新。'
       }
+    case 'extension.install\u0000Install and trust model provider':
+      return {
+        title: '安装并信任模型供应商',
+        message: `要安装 ${identity}，仅在此工作区授予以下权限并立即激活吗？`,
+        detail: copy.detail ? localizeInstallReviewDetail(copy.detail) : undefined
+      }
     case 'extension.install\u0000Install extension':
       return {
         title: '安装扩展',
@@ -230,6 +236,7 @@ function localizePermissionChangeReviewDetail(detail: string): string {
     .replace('After approval, Kun will apply these permissions to the selected workspace and enable the extension globally.', '确认后，Kun 会把这些权限应用到当前工作区，并在全局启用此扩展。')
     .replace('After approval, Kun will apply these permissions and enable the extension in the selected workspace.', '确认后，Kun 会应用这些权限，并在当前工作区启用此扩展。')
     .replace('This permission change applies only to the selected workspace.', '此次权限变更仅适用于所选工作区。')
+    .replace(/^Development directory:/m, '开发目录：')
     .replace('Added broker permissions:', '新增的 Broker 权限：')
     .replace('Removed broker permissions:', '移除的 Broker 权限：')
     .replace('Resulting broker permissions:', '变更后的 Broker 权限：')

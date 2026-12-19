@@ -39,7 +39,7 @@ describe('Kun runtime health monitor', () => {
     expect(resolveKunStartupTimeoutMs('linux', { KUN_STARTUP_TIMEOUT_MS: '1000' })).toBe(15_000)
     expect(resolveKunStartupTimeoutMs('linux', { KUN_STARTUP_TIMEOUT_MS: '120000' })).toBe(120_000)
     expect(resolveKunStartupTimeoutMs('win32', {})).toBe(90_000)
-    expect(resolveKunStartupTimeoutMs('darwin', {})).toBe(60_000)
+    expect(resolveKunStartupTimeoutMs('darwin', {})).toBe(120_000)
   })
 
   it('requires health when a port is present even after the ready marker', async () => {

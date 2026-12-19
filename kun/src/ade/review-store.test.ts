@@ -103,7 +103,44 @@ describe('FileReviewStore', () => {
     expect(stillResolved?.outdated).toBe(false)
   })
 
-  it('reopening a draft clears the sent request id', async () => {
+  it('round-trips legacy anchors alongside 2 and 100 line selections, and rejects malformed data', async () => {
+    const store = await harness()
+    await store.create('tws_1', commentInput)
+    const createRange = (rangeLines: string[], line = 3) => store.create('tws_1', {
+      ...commentInput, line, anchor: { ...commentInput.anchor, rangeLines }
+    })
+    const first = commentInput.anchor.lineText
+    const maxRange = [first, ...Array.from({ length: 99 }, (_, i) => `row ${i}`)]
+    await createRange([first, ''])
+    await createRange(maxRange)
+    await expect(createRange([first, 'tail'], Number.MAX_SAFE_INTEGER)).rejects.toThrow()
+    await expect(createRange(['different', 'tail'])).rejects.toThrow()
+    await expect(createRange([...maxRange, 'overflow'])).rejects.toThrow()
+    const saved = await store.list('tws_1')
+    expect(saved.comments.map((c) => c.anchor.rangeLines)).toEqual([undefined, [first, ''], maxRange])
+  })
+
+  it('rejects oversized range batches before reservation rather than clipping feedback', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kun-reviews-limit-'))
+    dirs.push(dir)
+    const store = new FileReviewStore(dir, () => NOW, nextId)
+    const first = await store.create('tws_1', commentInput)
+    const rangeLines = [first.anchor.lineText, ...Array(15).fill('x'.repeat(2_000))]
+    const comments = Array.from({ length: 71 }, () => ({
+      ...first, commentId: nextId('rvc'), anchor: { ...first.anchor, rangeLines }
+    }))
+    await writeAdeJson(adeReviewFile(dir, 'tws_1'), { comments, requests: [] })
+    const result = await store.reserveSend('tws_1', {
+      clientRequestId: 'over-budget', requestHash: 'a'.repeat(64), target: { kind: 'manager' },
+      commentIds: comments.map((c) => c.commentId)
+    })
+    expect(result.kind).toBe('request_too_large')
+    const saved = await store.list('tws_1')
+    expect(saved.reservations).toHaveLength(0)
+    expect(saved.comments.every((c) => c.state === 'draft')).toBe(true)
+  })
+
+  it('reopening a resolved sent comment clears the sent request id', async () => {
     const store = await harness()
     const comment = await store.create('tws_1', commentInput)
     await store.markSent('tws_1', {
@@ -113,8 +150,11 @@ describe('FileReviewStore', () => {
       commentIds: [comment.commentId],
       sentAt: NOW
     })
+    const resolved = await store.update('tws_1', comment.commentId, { state: 'resolved' })
+    expect(resolved?.sentInRequestId).toMatch(/^rvq_/)
     const draft = await store.update('tws_1', comment.commentId, { state: 'draft' })
     expect(draft?.sentInRequestId).toBeUndefined()
+    expect((await store.list('tws_1')).comments[0].state).toBe('draft')
   })
 
   it('refuses the 201st round before side effects without corrupting prior history', async () => {

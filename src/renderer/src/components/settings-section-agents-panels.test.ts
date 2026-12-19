@@ -228,8 +228,9 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
   })
 
   it('excludes legacy PPT enabled state from the Laboratory count', () => {
-    const renderCount = (enabled: boolean): string => {
+    const renderCount = (enabled: boolean, kundive = true): string => {
       const settings = defaultKunRuntimeSettings()
+      settings.lab.kundive.enabled = kundive
       settings.lab.pptAgent.enabled = enabled
       return renderToStaticMarkup(createElement(LaboratorySettingsSection, {
         ctx: {
@@ -240,8 +241,25 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         }
       }))
     }
-    expect(renderCount(false)).toContain('0/8')
-    expect(renderCount(true)).toContain('0/8')
+    try {
+      for (const kunGui of [{ platform: 'win32', isRemoteWeb: true }, { platform: 'linux' }, { platform: 'darwin', isRemoteWeb: true }]) {
+        vi.stubGlobal('window', { kunGui })
+        expect(renderCount(false)).toContain('0/8')
+        expect(renderCount(true)).not.toContain('labKundiveTitle')
+      }
+      for (const platform of ['win32', 'darwin']) {
+        vi.stubGlobal('window', { kunGui: { platform } })
+        expect(renderCount(true)).toContain('1/9')
+        expect(renderCount(false, false)).toContain('0/9')
+        expect(renderCount(false, false)).toContain('labKundiveTitle')
+        if (platform === 'win32') {
+          expect(renderCount(true)).toContain('labKundiveWindowsType')
+          expect(renderCount(true)).not.toContain('computerUseGrantAccessibility')
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('renders Browser Use enabled by default on the Assistant page with runtime capability state', () => {

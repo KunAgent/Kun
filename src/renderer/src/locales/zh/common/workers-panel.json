@@ -2,6 +2,15 @@
   "workersEmptyTitle": "还没有协作成员",
   "workersUnavailableTitle": "暂时读不到团队信息",
   "workersRetry": "重试",
+  "parallelResults": {
+    "title": "并行结果",
+    "review": "预览并审查",
+    "base": "基线版本",
+    "unknown": "未知",
+    "skipped": "已跳过",
+    "partial": "部分完成",
+    "changed": "结果已变化或无法验证，请刷新后重新选择。"
+  },
   "workersHeader": {
     "members": "{{n}} 位成员",
     "usageTitle": "整个团队累计用量",

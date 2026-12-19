@@ -37,6 +37,12 @@ export const ProviderBindingSchema = z.strictObject({
 })
 export type ProviderBinding = z.infer<typeof ProviderBindingSchema>
 
+// These strings appear in trusted Kun UI. Reject markup, controls (including
+// bidi overrides), unpaired surrogates and line separators before rendering.
+const authenticationText = (max: number) => z.string().min(1).max(max)
+  .regex(/^(?=.*\S)[^<>\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]+$/u, 'Expected single-line plain text')
+  .trim()
+
 export const AuthenticationProviderDeclarationSchema = z.strictObject({
   id: z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/),
   displayName: z.string().min(1).max(128),
@@ -52,7 +58,10 @@ export const AuthenticationProviderDeclarationSchema = z.strictObject({
       header: z.string().min(1).max(128).default('Authorization'),
       prefix: z.string().max(64).default('Bearer ')
     })
-    .optional()
+    .optional(),
+  /** Public prompt metadata only; never put credential values here. */
+  secretLabel: authenticationText(128).optional(),
+  helpText: authenticationText(1024).optional()
 }).superRefine((value, context) => {
   if (value.type === 'oauth2-pkce') {
     for (const field of ['clientId', 'redirectUri', 'authorizationUrl', 'tokenUrl'] as const) {

@@ -2,7 +2,7 @@ import './compact-toolbar.css'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle, BookOpen, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight,
-  Cloud, CloudCheck, CloudOff, Ellipsis, LayoutGrid, List, Maximize2, Minimize2,
+  Cloud, CloudCheck, CloudOff, Ellipsis, LayoutGrid, List, ListChecks, Maximize2, Minimize2,
   PanelLeft, Pin, PinOff, RefreshCw, SquareCheckBig
 } from 'lucide-react'
 import {
@@ -42,6 +42,8 @@ export type CompactToolbarProps = {
   onOpenDesktop?: () => void
   onCollapseQuickNote?: () => void
   onOpenOriginalNote?: () => void
+  onOpenDidaSync?: () => void
+  didaSyncIndicator?: { phase: string; conflicts: number; label: string }
   /** Emits one explicit action. `retry-status` only reads cloudStatus; `enable` still uses host opt-in. */
   onCloudAction?: (action: CloudAction) => void
 }
@@ -60,7 +62,7 @@ export function CompactToolbar({
   locale = 'zh-CN', surface = 'window', dateLabel, selectedDay, today, viewMode, originalOpen = false,
   detailOpen = false, pinned = false, canPin = true, busy = false, localSave = 'idle', cloud, cloudCapabilities,
   datePicker, onPreviousDay, onNextDay, onToday, onChooseDate, onSelectView, onTogglePin,
-  onDockToWorkbench, onOpenDesktop, onCollapseQuickNote, onOpenOriginalNote, onCloudAction, dockedControls
+  onDockToWorkbench, onOpenDesktop, onCollapseQuickNote, onOpenOriginalNote, onOpenDidaSync, didaSyncIndicator, onCloudAction, dockedControls
 }: CompactToolbarProps) {
   const { toolbar: copy } = compactToolbarCopy(locale)
   const pinLabel = pinned ? copy.unpin : copy.pin
@@ -93,6 +95,23 @@ export function CompactToolbar({
         </div>
         <div className="ct-actions">
           <SyncStatusMenu {...{ locale, cloud, cloudCapabilities }} onAction={onCloudAction} />
+          {onOpenDidaSync && (
+            <button type="button" className="ct-icon ct-dida-btn" aria-haspopup="dialog"
+              title={didaSyncIndicator?.label ?? (locale.toLowerCase().startsWith('zh') ? '滴答清单 / TickTick 同步' : 'Dida365 / TickTick Sync')}
+              aria-label={didaSyncIndicator?.label ?? (locale.toLowerCase().startsWith('zh') ? '滴答清单 / TickTick 同步' : 'Dida365 / TickTick Sync')}
+              onClick={onOpenDidaSync}>
+              {didaSyncIndicator?.phase === 'syncing'
+                ? <RefreshCw size={15} className="ct-spin" aria-hidden />
+                : <ListChecks size={15} aria-hidden />}
+              {didaSyncIndicator && didaSyncIndicator.phase !== 'disconnected' && (
+                <span
+                  className="dnt-side-dida-dot"
+                  data-phase={didaSyncIndicator.conflicts > 0 ? 'error' : didaSyncIndicator.phase}
+                  aria-hidden
+                />
+              )}
+            </button>
+          )}
           {surface === 'window' && canPin && onTogglePin && (
             <button type="button" className="ct-icon ct-pin" aria-pressed={pinned}
               title={pinLabel} aria-label={pinLabel} onClick={onTogglePin}>

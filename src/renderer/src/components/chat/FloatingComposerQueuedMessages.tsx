@@ -11,6 +11,7 @@ import {
   type QueueGuidanceTarget
 } from './composer-queue-row-state'
 import { useQueuedMessageReorder, type QueueDropPosition } from './composer-queue-reorder'
+import { ScheduledSendRescheduleDialog, type ScheduledSendSelection } from './ScheduledSendPopover'
 import css from './FloatingComposerQueuedMessages.module.css'
 
 export { canGuideQueuedComposerMessage } from './composer-queue-row-state'
@@ -54,6 +55,10 @@ export type QueuedComposerMessage = {
   writeContext?: unknown
   composerRestoreBlockReason?: import('../../store/queued-message-edit').QueueEditBlockReason
   composerRestoreEligible?: boolean
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: 'pause' | 'send_immediately'
+  scheduleMissedAt?: string
 }
 
 type Props = {
@@ -63,6 +68,8 @@ type Props = {
   guidanceTarget?: QueueGuidanceTarget
   onRemove: (id: string) => void
   onGuide?: (id: string) => void | Promise<unknown>
+  onSendScheduledNow?: (id: string) => void | Promise<unknown>
+  onReschedule?: (id: string, input: ScheduledSendSelection) => void | Promise<unknown>
   onRestoreToComposer?: (id: string) => boolean | void | Promise<boolean | void>
   onReorder?: (id: string, targetId: string, position: QueueDropPosition) => void
   /** Resume a queue parked by an interrupt; shown on the paused caption. */
@@ -81,6 +88,8 @@ export function FloatingComposerQueuedMessages({
   guidanceTarget = 'turn',
   onRemove,
   onGuide,
+  onSendScheduledNow,
+  onReschedule,
   onRestoreToComposer,
   onReorder,
   onResume
@@ -90,12 +99,14 @@ export function FloatingComposerQueuedMessages({
   const [collapsed, setCollapsed] = useState(true)
   const [busy, setBusy] = useState<{ id: string; kind: QueueRowActionKind } | null>(null)
   const [resuming, setResuming] = useState(false)
+  const [rescheduleTargetId, setRescheduleTargetId] = useState<string | null>(null)
+  const [rescheduling, setRescheduling] = useState(false)
   const rowExits = useListExitMotion<QueuedComposerMessage>((message) => message.id)
   const listId = useId()
   const reorderHintId = useId()
-  const interactionActive = busy !== null
+  const interactionActive = busy !== null || rescheduling
   const reorderEnabled = Boolean(onReorder && queue.length > 1 && !interactionActive &&
-    !queue.some((message) => message.editIntent || message.deliveryState === 'starting'))
+    !queue.some((message) => message.editIntent || message.deliveryState === 'starting' || Boolean(message.scheduledFor)))
   const reorder = useQueuedMessageReorder({
     queue,
     enabled: reorderEnabled,
@@ -111,7 +122,11 @@ export function FloatingComposerQueuedMessages({
     if (queue.length === 0) setCollapsed(true)
   }, [queue])
 
-  const pausedCount = queue.filter((message) => message.deliveryState === 'paused' && !message.editIntent).length
+  const pausedCount = queue.filter((message) => !message.scheduledFor && message.deliveryState === 'paused' && !message.editIntent).length
+  const scheduledCount = queue.filter((message) => Boolean(message.scheduledFor)).length
+  const rescheduleTarget = rescheduleTargetId
+    ? queue.find((message) => message.id === rescheduleTargetId) ?? null
+    : null
   const showPausedCaption = pausedCount > 0
   const foldable = queue.length > QUEUE_COLLAPSED_ROW_LIMIT
   const expanded = !foldable || !collapsed
@@ -121,19 +136,21 @@ export function FloatingComposerQueuedMessages({
   const queueTitle = t('queuedMessagesTitle', { count: queue.length })
 
   const runAction = (id: string, kind: QueueRowActionKind): void => {
-    if (busy) return
+    if (busy || rescheduling) return
     const action = kind === 'guide'
       ? () => onGuide?.(id)
-      : kind === 'edit'
-        ? () => onRestoreToComposer?.(id)
-        : () => onRemove(id)
+      : kind === 'send-now'
+        ? () => onSendScheduledNow?.(id)
+        : kind === 'edit'
+          ? () => onRestoreToComposer?.(id)
+          : () => onRemove(id)
     setBusy({ id, kind })
     rowExits.hold(id)
     void Promise.resolve()
       .then(action)
       .then(
         (result) => {
-          if ((kind === 'edit' || kind === 'guide') && result === false) rowExits.cancel(id)
+          if ((kind === 'edit' || kind === 'guide' || kind === 'send-now') && result === false) rowExits.cancel(id)
           else rowExits.commit(id)
         },
         () => { rowExits.cancel(id) }
@@ -171,6 +188,7 @@ export function FloatingComposerQueuedMessages({
       ) : (
         <QueueCaption
           count={queue.length}
+          scheduledCount={scheduledCount}
           running={running}
           confirming={queue.some((message) => message.deliveryState === 'starting')}
           showDragHint={reorderEnabled}
@@ -211,6 +229,8 @@ export function FloatingComposerQueuedMessages({
               busy={busy}
               hasGuide={Boolean(onGuide)}
               hasRestore={Boolean(onRestoreToComposer)}
+              hasSendNow={Boolean(onSendScheduledNow)}
+              onReschedule={onReschedule ? (id) => setRescheduleTargetId(id) : undefined}
               exiting={exiting}
               onAction={runAction}
               t={t}
@@ -228,6 +248,27 @@ export function FloatingComposerQueuedMessages({
           onToggle={() => setCollapsed((value) => !value)}
         />
       ) : null}
+
+      <ScheduledSendRescheduleDialog
+        open={Boolean(rescheduleTarget && onReschedule)}
+        initialScheduledFor={rescheduleTarget?.scheduledFor}
+        initialMissedPolicy={rescheduleTarget?.scheduleMissedPolicy}
+        approvalPolicy={rescheduleTarget?.approvalPolicy}
+        busy={rescheduling}
+        onClose={() => {
+          if (!rescheduling) setRescheduleTargetId(null)
+        }}
+        onConfirm={(selection) => {
+          if (!rescheduleTarget || !onReschedule || rescheduling) return
+          setRescheduling(true)
+          void Promise.resolve()
+            .then(() => onReschedule(rescheduleTarget.id, selection))
+            .finally(() => {
+              setRescheduling(false)
+              setRescheduleTargetId(null)
+            })
+        }}
+      />
     </div>
   )
 }

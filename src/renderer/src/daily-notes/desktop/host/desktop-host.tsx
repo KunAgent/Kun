@@ -1,7 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { ListChecks, RefreshCw } from 'lucide-react'
 import type { DailyNoteSnapshot } from '@shared/daily-notes'
+import type { DailyNotesDidaSyncBridge } from '@shared/daily-notes-dida365'
+import { DidaSyncDialog } from '../../dida-sync/dida-sync-dialog'
+import { useDidaSync } from '../../dida-sync/use-dida-sync'
 import type { Quadrant } from '../../tasks'
 import { DailyNotesDesktop, type DailyNotesDesktopProps } from '../index'
+import { desktopCopy } from '../copy'
 import { localSaveLabel, type CloudAction, type CloudCapabilities, type CompactToolbarViewMode } from '../../compact-toolbar'
 import { SyncStatusMenu } from '../../compact-toolbar/compact-toolbar'
 import { CompactNoteChrome } from './compact-chrome'
@@ -48,6 +53,7 @@ export type DesktopHostProps = {
   /** Notebook identity from `cloud.status.identity`; null when unknown. */
   identity: string | null
   organizationBridge?: OrganizationBridge | null
+  didaSyncBridge?: DailyNotesDidaSyncBridge
   windowModeBridge?: WindowModeBridge
   cloud: { status: CloudStatusLike | null; error?: unknown; capabilities: CloudCapabilities }
   page?: { day: string; markdown: string; status: string } | null
@@ -91,8 +97,26 @@ export type DesktopHostProps = {
  */
 export function DesktopNoteSurface(props: DesktopHostProps) {
   const copy = hostCopy(props.locale)
+  const uiCopy = desktopCopy(props.locale)
   const [windowMode, setWindowMode] = useState(INITIAL_WINDOW_MODE_STATUS)
   const [writeToken, setWriteToken] = useState(0)
+  const [didaDialogOpen, setDidaDialogOpen] = useState(false)
+  const didaSync = useDidaSync(props.didaSyncBridge, props.identity)
+  const didaSyncAction = didaSync.available
+    ? {
+        label:
+          didaSync.status?.phase === 'syncing'
+            ? uiCopy.didaSyncSyncing
+            : didaSync.status?.phase === 'error' || didaSync.status?.phase === 'reauth_required'
+              ? uiCopy.didaSyncError
+              : didaSync.status?.connected
+                ? uiCopy.didaSyncConnected
+                : uiCopy.didaSyncTitle,
+        phase: didaSync.status?.phase ?? 'disconnected',
+        conflicts: didaSync.status?.conflicts.length ?? 0,
+        onOpen: () => setDidaDialogOpen(true)
+      }
+    : undefined
   const organization = useDesktopOrganization({
     bridge: props.organizationBridge,
     identity: props.identity,
@@ -171,6 +195,12 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         onTogglePin: props.operations.togglePin ? () => void props.operations.togglePin!() : undefined
       }}
       {...props.chrome}
+      onOpenDidaSync={didaSync.available ? () => setDidaDialogOpen(true) : undefined}
+      didaSyncIndicator={didaSyncAction ? {
+        phase: didaSyncAction.phase,
+        conflicts: didaSyncAction.conflicts,
+        label: didaSyncAction.label
+      } : undefined}
     />
   )
 
@@ -229,6 +259,27 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         syncControl={<>
           {props.chrome.onOpenOriginalNote && <button type="button" className="dnt-button" data-note-original
             disabled={props.loading} onClick={props.chrome.onOpenOriginalNote}>{copy.original}</button>}
+          {didaSyncAction && (
+            <button
+              type="button"
+              className="dnt-icon dida-toolbar-btn"
+              aria-haspopup="dialog"
+              aria-label={didaSyncAction.label}
+              title={didaSyncAction.label}
+              onClick={didaSyncAction.onOpen}
+            >
+              {didaSyncAction.phase === 'syncing'
+                ? <RefreshCw size={15} className="ct-spin" aria-hidden="true" />
+                : <ListChecks size={15} aria-hidden="true" />}
+              {didaSyncAction.phase !== 'disconnected' && (
+                <span
+                  className="dnt-side-dida-dot"
+                  data-phase={didaSyncAction.conflicts > 0 ? 'error' : didaSyncAction.phase}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          )}
           <div className="compact-notes-toolbar dnt-sync">
             <span className="ct-local" aria-live="polite">{localSaveLabel(localSaveStatus(props.page), props.locale)}</span>
             <SyncStatusMenu locale={props.locale} cloud={compactCloudInput({ status: props.cloud.status, error: props.cloud.error })}
@@ -240,6 +291,7 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
             ? { pinned: props.operations.pinned, onChange: props.operations.togglePin }
             : undefined
         }
+        didaSyncAction={didaSyncAction}
         organizationDisabled={!organization.available || writesBlocked}
         taskActionsDisabled={writesBlocked}
         loading={props.loading}
@@ -248,6 +300,13 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         <p className="note-alert" role="alert" data-note-host-notice="batch">
           {copy.batchFailed(batch.failedDays.length)}
         </p>
+      ) : null}
+      {didaDialogOpen && didaSync.available ? (
+        <DidaSyncDialog
+          locale={props.locale}
+          controller={didaSync}
+          onClose={() => setDidaDialogOpen(false)}
+        />
       ) : null}
     </>
   )

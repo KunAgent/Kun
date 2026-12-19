@@ -331,6 +331,22 @@ function normalizeKunRuntimeEventPayload(
         return tool ? [{ type: 'tool_updated', payload: tool }] : []
       }
       return [{ type: 'turn_aborted', payload: turnTerminalPayload(event, 'aborted') }]
+    case 'turn_schedule_updated':
+    case 'turn_schedule_missed': {
+      if (event.child || !event.threadId || !event.turnId) return []
+      return [{
+        type: 'turn_schedule_changed',
+        payload: {
+          kind: event.kind,
+          threadId: event.threadId,
+          turnId: event.turnId,
+          ...(event.scheduledFor ? { scheduledFor: event.scheduledFor } : {}),
+          ...(event.scheduleTimeZone ? { scheduleTimeZone: event.scheduleTimeZone } : {}),
+          ...(event.scheduleMissedPolicy ? { scheduleMissedPolicy: event.scheduleMissedPolicy } : {}),
+          ...(event.scheduleMissedAt ? { scheduleMissedAt: event.scheduleMissedAt } : {})
+        }
+      }]
+    }
     case 'turn_failed': {
       if (event.child) {
         const tool = deps.childTool(event)

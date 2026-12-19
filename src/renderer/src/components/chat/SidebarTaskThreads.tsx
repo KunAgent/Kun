@@ -15,6 +15,7 @@ import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { useActivityStore } from '../../store/activity-store'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
+import { RisingTitleText } from './StreamedInlineText'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 import { ListExitRow } from '../sidebar/ListExitRow'
 import type { ListExitController, ListExitEntry } from '../sidebar/use-list-exit-motion'
@@ -164,7 +165,7 @@ function TaskThreadRow({ thread, parentId, context }: {
     onClick={() => context.onSelect(thread.id)}
     onContextMenu={(event) => context.onContextMenu(event, thread)}
     title={thread.title}>
-    <span className={`min-w-0 flex-1 truncate ${activity === 'unread' && !active ? 'font-semibold' : ''}`}>{thread.title}</span>
+    <span className={`min-w-0 flex-1 truncate ${activity === 'unread' && !active ? 'font-semibold' : ''}`}><RisingTitleText text={thread.title} /></span>
     <span className="flex shrink-0 items-center group-hover:opacity-0 group-focus-within:opacity-0">
       {indicator ? <SidebarActivityIndicator activity={indicator} runningLabel={t('sidebarThreadRunning')}
         failedLabel={t('sidebarThreadFailed')} unreadLabel={t('sidebarThreadUnread')} awaitingInputLabel={t('sidebarThreadAwaitingInput')} /> : null}

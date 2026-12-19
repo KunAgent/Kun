@@ -10,6 +10,7 @@ const HARNESS_DISPLAY_NAMES: Record<string, string> = {
   'cursor-cli': 'Cursor CLI',
   opencode: 'OpenCode',
   opencode2: 'OpenCode',
+  'deveco-code': 'DevEco Code',
   gemini: 'Gemini CLI',
   grok: 'Grok',
   kimi: 'Kimi',

@@ -1,8 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { importGithubSkillsToRoot } from './github-skill-import-service'
+
+const canEnforcePosixReadOnly = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0
 
 describe('importGithubSkillsToRoot', () => {
   let tempRoot = ''
@@ -60,6 +62,28 @@ describe('importGithubSkillsToRoot', () => {
     await expect(readFile(join(tempRoot, 'review', 'skill.json'), 'utf8'))
       .resolves
       .toContain('"allowedTools": [\n    "read",\n    "grep"\n  ]')
+  })
+
+  it.skipIf(!canEnforcePosixReadOnly)('fails with permission-denied before fetching when the skill root is read-only', async () => {
+    const readOnlyRoot = join(tempRoot, 'readonly')
+    await mkdir(readOnlyRoot, { recursive: true })
+    await chmod(readOnlyRoot, 0o555)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const result = await importGithubSkillsToRoot({
+        rootPath: readOnlyRoot,
+        url: 'https://github.com/acme/skills/blob/main/review/SKILL.md'
+      })
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'permission-denied',
+        message: expect.stringContaining(readOnlyRoot)
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      await chmod(readOnlyRoot, 0o755).catch(() => undefined)
+    }
   })
 })
 

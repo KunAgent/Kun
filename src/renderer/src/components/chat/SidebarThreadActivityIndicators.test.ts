@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -52,6 +54,41 @@ describe('sidebar thread activity indicators', () => {
     return root
   }
 
+  it.each(['project', 'folder'] as const)('keeps %s rows free of timestamps and reserves hover for pin and archive', (layout) => {
+    const root = renderRow({ layout, showUnread: true })
+    expect(root.querySelector('.tabular-nums')).toBeNull()
+    expect(root.querySelector('[role="img"][aria-label="sidebarThreadUnread"]')).not.toBeNull()
+    const actions = root.querySelectorAll('[class~="group-hover:flex"][class~="group-focus-within:flex"] button')
+    expect(Array.from(actions, (button) => button.getAttribute('aria-label')))
+      .toEqual(['sidebarThreadPin', 'sidebarThreadArchive'])
+    const running = renderRow({ layout, showRunning: true })
+    const leadingSelector = layout === 'project' ? '.sidebar-project-leading' : '.sidebar-project-leading-folder'
+    const leading = running.querySelector(leadingSelector)
+    const spinner = leading?.querySelector('[role="img"][aria-label="sidebarThreadRunning"]')
+    expect(spinner).not.toBeNull()
+    expect(running.querySelectorAll('[role="img"][aria-label="sidebarThreadRunning"]')).toHaveLength(1)
+    expect(spinner?.closest('[class~="group-hover:hidden"]')).toBeNull()
+    expect(spinner?.closest('[class~="group-focus-within:hidden"]')).toBeNull()
+  })
+
+  it('keeps archived project rows restorable and deletable, and avoids leading spinner conflicts', () => {
+    const archived = renderRow({
+      layout: 'project',
+      thread: { ...thread('archived'), archived: true }
+    })
+    const actions = archived.querySelectorAll('[class~="group-hover:flex"][class~="group-focus-within:flex"] button')
+    expect(Array.from(actions, (button) => button.getAttribute('aria-label')))
+      .toEqual(['sidebarThreadRestore', 'sidebarThreadDelete'])
+
+    const deleting = renderRow({ layout: 'project', showRunning: true, deleting: true })
+    expect(deleting.querySelector('.sidebar-project-leading .animate-spin')).toBeNull()
+    expect(deleting.querySelectorAll('.animate-spin')).toHaveLength(1)
+
+    const waiting = renderRow({ layout: 'project', showRunning: true, showAwaitingInput: true })
+    expect(waiting.querySelector('.sidebar-project-leading .animate-spin')).toBeNull()
+    expect(waiting.querySelector('[role="img"][aria-label="sidebarThreadAwaitingInput"]')).not.toBeNull()
+  })
+
   it.each(['hover', 'focus-within'])('keeps the running indicator visible when %s swaps the time for actions', (interaction) => {
     const root = renderRow({ showRunning: true })
     const hiddenMeta = `[class~="group-${interaction}:hidden"]`
@@ -82,5 +119,18 @@ describe('sidebar thread activity indicators', () => {
 
     expect(failed.querySelector('[aria-label="sidebarThreadFailed"]')).not.toBeNull()
     expect(scheduled.querySelector('[aria-label="sidebarThreadScheduled"]')).not.toBeNull()
+  })
+
+  it('guards the project active-row fill to the neutral host and reserves the scroll-rail gutter', () => {
+    const css = readFileSync(
+      resolve(__dirname, '../sidebar/sidebar-lean-rows.css'),
+      'utf8'
+    )
+    expect(css).toContain('.sidebar-projects-list[data-scroll-rail]')
+    expect(css).toContain('--project-rail-gutter: 16px;')
+    expect(css).toContain('.sidebar-projects-list[data-scroll-rail] > .kun-scroll-anchor')
+    expect(css).toMatch(
+      /html:not\(\[data-ikun-mode='on'\]\):not\(\[data-color-palette='parchment'\]\):not\(\s*\[data-ui-plugin-presentation='on'\]\s*\):not\(\[data-ui-plugin-scene-chrome-sidebar\]\)\s*\.ds-sidebar-shell\s*\[data-sidebar-section='projects'\]\s*\.ds-sidebar-tree-row\[data-active='true'\]/s
+    )
   })
 })

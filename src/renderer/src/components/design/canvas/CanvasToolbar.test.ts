@@ -91,6 +91,45 @@ describe('CanvasToolbar', () => {
     useCanvasViewportStore.getState().setActiveTool('select')
   })
 
+  it.each([0, 1, 3])('separates prototype and whiteboard actions with %i ready boards', async count => {
+    const onExportPrototype = vi.fn(async () => {})
+    const onExportCanvas = vi.fn(async () => {})
+    let view!: ReactTestRenderer
+    await act(async () => {
+      view = create(createElement(CanvasToolbar, {
+        workspaceRoot: '/workspace', prototypeBoardCount: count, onExportPrototype, onExportCanvas
+      }))
+    })
+    try {
+      const open = async () => act(async () => view.root.findByProps({ 'aria-label': 'Canvas menu' }).props.onClick())
+      const group = (id: string) => view.root.find(node => node.type === 'button' && node.props['data-group'] === id)
+      const select = async (id: string, format: string) => {
+        await act(async () => group(id).props.onClick())
+        const panel = view.root.find(node => node.type === 'div' && node.props.id === group(id).props['aria-controls'])
+        expect(panel.props.hidden).toBe(false)
+        const action = panel.find(node => node.type === 'button' && node.findAllByProps({ 'data-format': format }).length > 0)
+        await act(async () => action.props.onClick())
+      }
+      await open()
+      expect(group('design').props.disabled).toBe(count === 0)
+      expect(group('design').props['aria-expanded']).toBe(false)
+      if (count) {
+        await select('design', count > 1 ? 'zip' : 'html')
+        await open()
+        await select('design', 'pdf')
+        expect(onExportPrototype.mock.calls).toEqual([['html'], ['pdf']])
+        await open()
+      }
+      await select('whiteboard', 'svg')
+      await open()
+      await select('whiteboard', 'png')
+      expect(onExportCanvas.mock.calls).toEqual([['svg'], ['png']])
+      expect(onExportPrototype).toHaveBeenCalledTimes(count ? 2 : 0)
+    } finally {
+      await act(async () => view.unmount())
+    }
+  })
+
   it('routes critique through the composer and opens the outline from the menu', async () => {
     const onRequestCanvasCritique = vi.fn()
     useCanvasInspectorStore.getState().setOpen(false)

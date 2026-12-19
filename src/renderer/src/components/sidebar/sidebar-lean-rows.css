@@ -172,3 +172,128 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
 [data-theme='dark'] .ds-sidebar-shell .sidebar-menu-row.is-active {
   box-shadow: 0 0 0 1px var(--kun-hair-2);
 }
+
+/* Only the custom rail needs a gutter. Native scrollbars keep the shell inset. */
+.sidebar-projects-list {
+  container: projects / inline-size;
+}
+
+.sidebar-projects-list[data-scroll-rail] {
+  --project-rail-gutter: 16px; /* 12px hit target + 4px clear of the rows */
+  margin-right: -0.625rem; /* extend through SidebarFrame's px-2.5 */
+  padding-right: var(--project-rail-gutter);
+}
+
+.sidebar-projects-list[data-scroll-rail] > .kun-scroll-anchor {
+  margin-right: calc(-1 * var(--project-rail-gutter));
+}
+
+.sidebar-projects-list .kun-scroll-track:hover:not([data-dragging]) > div {
+  width: 6px;
+}
+
+/* Keep the title aligned with the project name even when a task starts. */
+.sidebar-project-leading {
+  display: grid;
+  width: 37px;
+  grid-template-columns: 13px 14px;
+  align-items: center;
+  justify-items: center;
+  padding-right: 10px;
+}
+
+.sidebar-project-leading > [data-task-group-toggle] {
+  grid-column: 1;
+  width: 13px;
+  margin-left: 0;
+}
+
+.sidebar-project-leading > :not([data-task-group-toggle]) {
+  grid-column: 2;
+}
+
+.sidebar-project-leading-folder > [data-task-group-toggle] {
+  margin-left: 0;
+}
+
+.sidebar-projects-list .ds-sidebar-icon-button > svg {
+  width: 14px;
+  height: 14px;
+}
+
+@container projects (max-width: 234px) {
+  .sidebar-project-header {
+    gap: 9px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .sidebar-project-leading {
+    width: 34px;
+    grid-template-columns: 12px 14px;
+    padding-right: 8px;
+  }
+
+  .sidebar-project-leading > [data-task-group-toggle] {
+    width: 12px;
+  }
+
+  .sidebar-project-leading > [data-task-group-toggle] > svg {
+    width: 10px;
+    height: 10px;
+  }
+
+  .sidebar-project-leading > :not([data-task-group-toggle]) {
+    width: 13px;
+    height: 13px;
+  }
+
+  .sidebar-project-empty {
+    padding-left: 35px;
+  }
+
+  .sidebar-projects-list .sidebar-project-expansion {
+    margin-left: 25px;
+  }
+
+  .sidebar-project-thread {
+    padding-right: 8px;
+  }
+
+  .ds-sidebar-tree-row:is(:hover, :focus-within) > .sidebar-project-thread {
+    padding-right: 4px;
+  }
+
+  .sidebar-projects-list .ds-sidebar-tree-row > div:has(.ds-sidebar-icon-button) {
+    margin-right: 2px;
+  }
+
+  .sidebar-projects-list .ds-sidebar-tree-row > div:has(.ds-sidebar-icon-button) > div {
+    gap: 0;
+  }
+
+  .sidebar-projects-list .ds-sidebar-tree-row .ds-sidebar-icon-button {
+    width: 24px !important;
+    height: 24px !important;
+  }
+}
+
+/* Project rows keep the selection full-width; only the text is indented. */
+.ds-sidebar-shell [data-sidebar-section='projects'] .ds-sidebar-tree-row {
+  border-radius: 9px;
+}
+
+.ds-sidebar-shell [data-sidebar-section='projects'] .ds-sidebar-tree-row > button {
+  min-height: 32px; /* 34px including the row's transparent border */
+}
+
+html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not(
+    [data-ui-plugin-presentation='on']
+  ):not([data-ui-plugin-scene-chrome-sidebar])
+  .ds-sidebar-shell
+  [data-sidebar-section='projects']
+  .ds-sidebar-tree-row[data-active='true'] {
+  background-color: color-mix(in srgb, var(--ds-text) 10%, transparent);
+  border-color: transparent;
+  box-shadow: none;
+}

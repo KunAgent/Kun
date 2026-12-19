@@ -182,13 +182,12 @@ export class CodexEventMapper {
     const record = item as ItemRecord
     if (TOOL_ITEM_KINDS.has(item.type)) {
       const kunId = this.toolItemIds.get(item.id) ?? this.kunItemId(item.id)
-      const status = record.status === 'failed' ? 'failed' : 'completed'
       return [
         {
           kind: 'tool_call_finished',
           threadId: this.ctx.threadId,
           turnId: this.ctx.turnId,
-          item: this.toToolResultItem(item, kunId, status)
+          item: this.toToolResultItem(item, kunId)
         }
       ]
     }
@@ -254,12 +253,12 @@ export class CodexEventMapper {
     })
   }
 
-  private toToolResultItem(
-    item: CodexThreadItem,
-    kunId: string,
-    status: 'completed' | 'failed'
-  ): TurnItem {
+  private toToolResultItem(item: CodexThreadItem, kunId: string): TurnItem {
     const { toolName, toolKind } = this.toolDescriptor(item)
+    const nativeStatus = (item as ItemRecord).status
+    const declined = nativeStatus === 'declined' &&
+      (item.type === 'commandExecution' || item.type === 'fileChange')
+    const isError = nativeStatus === 'failed' || declined
     return makeToolResultItem({
       id: `${kunId}_result`,
       turnId: this.ctx.turnId,
@@ -267,9 +266,9 @@ export class CodexEventMapper {
       callId: item.id,
       toolName,
       toolKind,
-      output: this.toolOutput(item),
-      isError: status === 'failed',
-      status
+      output: this.toolOutput(item, declined),
+      isError,
+      status: isError ? 'failed' : 'completed'
     })
   }
 
@@ -321,17 +320,19 @@ export class CodexEventMapper {
     }
   }
 
-  private toolOutput(item: CodexThreadItem): unknown {
+  private toolOutput(item: CodexThreadItem, declined: boolean): unknown {
     const record = item as ItemRecord
     switch (item.type) {
       case 'commandExecution':
         return {
+          ...(declined ? { status: record.status } : {}),
           output: record.aggregatedOutput,
           exitCode: record.exitCode,
           durationMs: record.durationMs
         }
       case 'fileChange':
         return {
+          ...(declined ? { status: record.status } : {}),
           changes: record.changes,
           ...(this.latestTurnDiff ? { unifiedDiff: this.latestTurnDiff } : {})
         }

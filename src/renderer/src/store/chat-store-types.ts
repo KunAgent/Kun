@@ -67,6 +67,7 @@ import type {
   GuiPlanMessageContext,
   InitialSetupMode,
   QueuedUserMessage,
+  ScheduleMissedPolicy,
   SendMessageOverrides,
   WriteAssistantMessageContext
 } from './chat-store-message-types'
@@ -79,6 +80,7 @@ export type {
   GuiPlanMessageContext,
   InitialSetupMode,
   QueuedUserMessage,
+  ScheduleMissedPolicy,
   SendMessageOverrides,
   WriteAssistantMessageContext
 }
@@ -90,6 +92,7 @@ export type ScheduledThreadActivity = {
   taskCount: number
   nextRunAt: string
   queued: boolean
+  missedCount?: number
 }
 export type PluginHostRoute = 'chat' | 'claw'
 
@@ -612,6 +615,17 @@ export type ChatState = {
   /** Resume every paused queued message (runtime-owned and local) in order. */
   resumePausedQueuedMessages: () => Promise<boolean>
   guideQueuedMessage: (id: string) => Promise<boolean>
+  /** Immediately send a scheduled queued turn now instead of waiting for scheduledFor. */
+  sendScheduledMessageNow: (id: string) => Promise<boolean>
+  /** Reschedule a scheduled queued turn to a new time/policy. */
+  rescheduleQueuedMessage: (
+    id: string,
+    input: {
+      scheduledFor: string
+      scheduleTimeZone?: string
+      scheduleMissedPolicy?: ScheduleMissedPolicy
+    }
+  ) => Promise<boolean>
   attachExtensionComposerContext: (event: ExtensionComposerContextEvent) => void
   removeExtensionComposerContext: (attachmentId: string) => void
   attachComposerContext: (event: PendingComposerContextEvent) => void

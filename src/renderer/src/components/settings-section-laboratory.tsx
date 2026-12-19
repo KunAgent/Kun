@@ -25,6 +25,8 @@ import { AssistantMailboxSettingsPanel } from './settings-section-lab-assistant-
 import { ContextWindowSettingsPanel } from './settings-section-lab-context-window'
 import { AutoPlanBuildSettingsPanel } from './settings-section-lab-auto-plan-build'
 import { CodexReferenceBranchesSettingsPanel } from './settings-section-lab-codex-reference'
+import { KundiveSettingsPanel } from './settings-section-lab-kundive'
+import { localKundivePlatform } from '../kundive/platform'
 import { ProjectBoardSettingsPanel } from './settings-section-lab-project-board'
 
 /** One labelled group of feature cards on the Labs page. */
@@ -61,7 +63,9 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
     })
   }
 
-  const enabledCount = [
+  const kundivePlatform = localKundivePlatform()
+  const kundive = lab.kundive ?? defaultKunLabSettings().kundive
+  const visibleFeatures = [
     contextCompaction.modelInitiatedCompactionEnabled === true,
     lab.conversationVisualization.enabled,
     lab.codexReferenceBranches?.enabled === true || lab.claudeCodeReferenceBranches?.enabled === true
@@ -70,13 +74,14 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
     graph.enabled,
     lab.projectBoard.enabled,
     lab.assistantMailbox?.enabled === true,
-    computerUse.enabled
-  ].filter(Boolean).length
+    computerUse.enabled,
+    ...(kundivePlatform ? [kundive.enabled !== false] : [])
+  ]
 
   return (
     <>
       <p className="ds-settings-lab-summary" role="status">
-        {t('settingsIaLabsEnabledCount', { count: enabledCount, total: 8 })}
+        {t('settingsIaLabsEnabledCount', { count: visibleFeatures.filter(Boolean).length, total: visibleFeatures.length })}
       </p>
       <LabFeatureGroup label={t('settingsIaLabsGroupConversation')}>
         <ContextWindowSettingsPanel
@@ -133,6 +138,17 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
       </LabFeatureGroup>
 
       <LabFeatureGroup label={t('settingsIaLabsGroupControl')}>
+        {kundivePlatform ? (
+          <KundiveSettingsPanel
+            t={t}
+            platform={kundivePlatform}
+            value={kundive}
+            navigate={ctx.openSettingsCategory}
+            selectControlClass={selectControlClass}
+            permissionRow={kundivePlatform === 'darwin' && <ComputerUsePermissionRow t={t} description={t('labKundivePermissions')} />}
+            onChange={(patch) => updateKun({ lab: { kundive: patch } })}
+          />
+        ) : null}
         <ComputerUseSettingsPanel
           t={t}
           value={computerUse}
@@ -155,7 +171,7 @@ function permissionBadgeClass(state: ComputerUsePermissionState): string {
   return 'border-ds-border-muted bg-ds-card text-ds-faint'
 }
 
-function ComputerUsePermissionRow({ t }: { t: (key: string) => string }): ReactElement | null {
+function ComputerUsePermissionRow({ t, description }: { t: (key: string) => string; description?: string }): ReactElement | null {
   const [permissions, setPermissions] = useState<ComputerUsePermissions | null>(null)
 
   const refresh = (): void => {
@@ -184,7 +200,7 @@ function ComputerUsePermissionRow({ t }: { t: (key: string) => string }): ReactE
   return (
     <SettingRow
       title={t('computerUsePermissions')}
-      description={t('computerUsePermissionsDesc')}
+      description={description ?? t('computerUsePermissionsDesc')}
       control={
         <div className="flex min-w-0 flex-col items-start gap-2 sm:items-end">
           <div className="flex flex-wrap gap-2">

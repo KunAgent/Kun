@@ -1,3 +1,4 @@
+import { kunClientHeaders } from './kun-client-http'
 import { app } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -145,17 +146,17 @@ async function writeFeedCache(channel: GuiUpdateChannel, url: string): Promise<v
   await pending
 }
 
-function probeHeaders(): Record<string, string> {
-  return { Accept: 'application/x-yaml,text/yaml,text/plain,*/*', 'User-Agent': `kun/${app.getVersion()}` }
+function probeHeaders(url: string): Record<string, string> {
+  return { ...kunClientHeaders(url), Accept: 'application/x-yaml,text/yaml,text/plain,*/*', 'User-Agent': `kun/${app.getVersion()}` }
 }
 
 async function probeUpdateFeed(feedUrl: string, signal: AbortSignal): Promise<boolean> {
   try {
     const url = updateFeedManifestUrl(feedUrl)
-    const head = await fetch(url, { method: 'HEAD', headers: probeHeaders(), signal })
+    const head = await fetch(url, { method: 'HEAD', headers: probeHeaders(url), signal })
     if (head.ok) return true
     if (![403, 405, 501].includes(head.status)) return false
-    const get = await fetch(url, { method: 'GET', headers: { ...probeHeaders(), Range: 'bytes=0-0' }, signal })
+    const get = await fetch(url, { method: 'GET', headers: { ...probeHeaders(url), Range: 'bytes=0-0' }, signal })
     if (get.body) await Promise.resolve(get.body.cancel()).catch(() => undefined)
     return get.ok
   } catch { return false }
@@ -207,7 +208,7 @@ export async function resolveUpdateFeedUrl(channel: GuiUpdateChannel): Promise<U
 
 export async function fetchUpdateFeedManifest(feedUrl: string, currentVersion: string): Promise<Response> {
   return fetch(updateFeedManifestUrl(feedUrl), {
-    headers: { Accept: 'application/x-yaml,text/yaml,text/plain,*/*', 'User-Agent': `kun/${currentVersion}` },
+    headers: { ...kunClientHeaders(feedUrl), Accept: 'application/x-yaml,text/yaml,text/plain,*/*', 'User-Agent': `kun/${currentVersion}` },
     signal: AbortSignal.timeout(MANUAL_UPDATE_FETCH_TIMEOUT_MS)
   })
 }

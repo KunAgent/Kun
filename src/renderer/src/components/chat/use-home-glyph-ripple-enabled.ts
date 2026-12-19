@@ -3,7 +3,7 @@ import type { AppSettingsV1 } from '@shared/app-settings'
 import { SETTINGS_CHANGED_EVENT } from '../../lib/keyboard-shortcut-settings'
 
 export function homeGlyphRippleEnabledFromSettings(settings: Pick<AppSettingsV1, 'homeGlyphRipple'>): boolean {
-  return settings.homeGlyphRipple !== false
+  return settings.homeGlyphRipple === true
 }
 
 /**
@@ -23,10 +23,10 @@ export function useHomeGlyphRippleEnabled(): boolean | null {
       void window.kunGui.getSettings().then((settings) => {
         if (!changed) apply(settings)
       }).catch(() => {
-        if (!cancelled && !changed) setEnabled(true)
+        if (!cancelled && !changed) setEnabled(false)
       })
     } else {
-      setEnabled(true)
+      setEnabled(false)
     }
     const onSettingsChanged = (event: Event): void => {
       changed = true

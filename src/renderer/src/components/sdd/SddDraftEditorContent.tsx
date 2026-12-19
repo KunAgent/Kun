@@ -142,7 +142,85 @@ export function SddDraftEditorContent({
 }: SddDraftEditorContentProps): ReactElement {
   return (
     <section className="sdd-draft-shell ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col px-3 sm:px-4 md:px-6 lg:px-8">
-      <div className={`ds-stage-inset shrink-0 -mr-3 sm:-mr-4 md:-mr-6 lg:-mr-8 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : '-ml-3 sm:-ml-4 md:-ml-6 lg:-ml-8'}`}>
+      <SddRequirementProgress content={content} />
+
+      <SddDesignContextBar designContext={activeDraft.designContext} onChange={updateDesignContext} />
+
+      <div ref={editorPaneRef} className="min-h-0 min-w-0 flex-1 overflow-hidden pb-3 pt-2">
+        <div
+          className={`sdd-editor-card relative h-full min-h-0 overflow-hidden rounded-[18px] border border-ds-border bg-ds-card/88 shadow-[0_20px_56px_rgba(20,47,95,0.06)] ${
+            upgrading ? 'is-upgrading' : ''
+          }`}
+        >
+          {upgrading ? <div className="sdd-editor-progress" /> : null}
+          <WriteEditorErrorBoundary
+            resetKey={`${editorFilePath}:${content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? 'markdown' : 'rich'}`}
+          >
+          {content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? (
+            <WriteMarkdownEditor
+              key={editorFilePath}
+              value={content}
+              workspaceRoot={activeDraft.workspaceRoot}
+              filePath={editorFilePath}
+              imageDirectory={unitImageDir ?? undefined}
+              readOnly={readOnly}
+              handleRef={markdownHandleRef}
+              completionModel={inlineCompletion.model}
+              completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
+              completionDebounceMs={inlineCompletion.debounceMs}
+              completionMinAcceptScore={inlineCompletion.minAcceptScore}
+              completionLongEnabled={inlineCompletion.longCompletionEnabled}
+              completionLongDebounceMs={inlineCompletion.longDebounceMs}
+              completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
+              recentEdits={recentEdits}
+              onChange={setContent}
+              onDocumentEdit={recordRecentEdits}
+              onSelectionChange={setSelection}
+              onSaveShortcut={() => {
+                if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+                void saveActiveSddDraftToDisk()
+              }}
+              onImagePasteSaved={() => {
+                setOperationStatus('idle')
+              }}
+              onImagePasteError={(message) => setOperationStatus('error', message)}
+            />
+          ) : (
+          <WriteRichEditor
+            key={editorFilePath}
+            value={content}
+            workspaceRoot={activeDraft.workspaceRoot}
+            filePath={editorFilePath}
+            imageDirectory={unitImageDir ?? undefined}
+            readOnly={readOnly}
+            requirementBadges
+            handleRef={richHandleRef}
+            completionModel={inlineCompletion.model}
+            completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
+            completionDebounceMs={inlineCompletion.debounceMs}
+            completionMinAcceptScore={inlineCompletion.minAcceptScore}
+            completionLongEnabled={inlineCompletion.longCompletionEnabled}
+            completionLongDebounceMs={inlineCompletion.longDebounceMs}
+            completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
+            recentEdits={recentEdits}
+            onChange={setContent}
+            onDocumentEdit={recordRecentEdits}
+            onSelectionChange={setSelection}
+            onSaveShortcut={() => {
+              if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+              void saveActiveSddDraftToDisk()
+            }}
+            onImagePasteSaved={() => {
+              setOperationStatus('idle')
+            }}
+            onImagePasteError={(message) => setOperationStatus('error', message)}
+          />
+          )}
+          </WriteEditorErrorBoundary>
+        </div>
+      </div>
+
+      <div className={`ds-stage-inset -order-1 shrink-0 -mr-3 sm:-mr-4 md:-mr-6 lg:-mr-8 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : '-ml-3 sm:-ml-4 md:-ml-6 lg:-ml-8'}`}>
         <header className="sdd-draft-topbar ds-topbar-surface relative z-10 mt-3 flex min-h-[56px] w-full items-stretch overflow-visible rounded-[18px]">
           <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
             <div
@@ -246,84 +324,6 @@ export function SddDraftEditorContent({
             </div>
           </div>
         </header>
-      </div>
-
-      <SddRequirementProgress content={content} />
-
-      <SddDesignContextBar designContext={activeDraft.designContext} onChange={updateDesignContext} />
-
-      <div ref={editorPaneRef} className="min-h-0 min-w-0 flex-1 overflow-hidden pb-3 pt-2">
-        <div
-          className={`sdd-editor-card relative h-full min-h-0 overflow-hidden rounded-[18px] border border-ds-border bg-ds-card/88 shadow-[0_20px_56px_rgba(20,47,95,0.06)] ${
-            upgrading ? 'is-upgrading' : ''
-          }`}
-        >
-          {upgrading ? <div className="sdd-editor-progress" /> : null}
-          <WriteEditorErrorBoundary
-            resetKey={`${editorFilePath}:${content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? 'markdown' : 'rich'}`}
-          >
-          {content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? (
-            <WriteMarkdownEditor
-              key={editorFilePath}
-              value={content}
-              workspaceRoot={activeDraft.workspaceRoot}
-              filePath={editorFilePath}
-              imageDirectory={unitImageDir ?? undefined}
-              readOnly={readOnly}
-              handleRef={markdownHandleRef}
-              completionModel={inlineCompletion.model}
-              completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
-              completionDebounceMs={inlineCompletion.debounceMs}
-              completionMinAcceptScore={inlineCompletion.minAcceptScore}
-              completionLongEnabled={inlineCompletion.longCompletionEnabled}
-              completionLongDebounceMs={inlineCompletion.longDebounceMs}
-              completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
-              recentEdits={recentEdits}
-              onChange={setContent}
-              onDocumentEdit={recordRecentEdits}
-              onSelectionChange={setSelection}
-              onSaveShortcut={() => {
-                if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-                void saveActiveSddDraftToDisk()
-              }}
-              onImagePasteSaved={() => {
-                setOperationStatus('idle')
-              }}
-              onImagePasteError={(message) => setOperationStatus('error', message)}
-            />
-          ) : (
-          <WriteRichEditor
-            key={editorFilePath}
-            value={content}
-            workspaceRoot={activeDraft.workspaceRoot}
-            filePath={editorFilePath}
-            imageDirectory={unitImageDir ?? undefined}
-            readOnly={readOnly}
-            requirementBadges
-            handleRef={richHandleRef}
-            completionModel={inlineCompletion.model}
-            completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
-            completionDebounceMs={inlineCompletion.debounceMs}
-            completionMinAcceptScore={inlineCompletion.minAcceptScore}
-            completionLongEnabled={inlineCompletion.longCompletionEnabled}
-            completionLongDebounceMs={inlineCompletion.longDebounceMs}
-            completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
-            recentEdits={recentEdits}
-            onChange={setContent}
-            onDocumentEdit={recordRecentEdits}
-            onSelectionChange={setSelection}
-            onSaveShortcut={() => {
-              if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-              void saveActiveSddDraftToDisk()
-            }}
-            onImagePasteSaved={() => {
-              setOperationStatus('idle')
-            }}
-            onImagePasteError={(message) => setOperationStatus('error', message)}
-          />
-          )}
-          </WriteEditorErrorBoundary>
-        </div>
       </div>
 
       {selectionAction ? (

@@ -30,6 +30,8 @@ export type InstalledMcpRow = {
   enabled: boolean
   /** The server has an entry in the Kun config (so it can be edited or deleted). */
   hasConfig: boolean
+  /** Remote server uses Kun's interactive OAuth flow (`oauth.enabled !== false`). */
+  oauth?: boolean
   systemManaged: boolean
   /** `npx -y pkg@1.2.3` or the remote URL. */
   launch: string
@@ -116,6 +118,7 @@ export function buildInstalledMcpRows(input: {
     const market = systemManaged || pick ? undefined : input.market(id)
     const requiredHeaders = pick ? requiredHeadersOf(pick, server) : market?.requiredHeaderNames
     const missingKeys = systemManaged ? [] : missingEnvForServer(server, market?.requiredEnvKeys ?? [], requiredHeaders)
+    const oauth = !systemManaged && Boolean(isJsonRecord(server?.oauth) && server.oauth.enabled !== false)
     const status = statusFor({ diagnostic, server, missingKeys })
     const toolCount = typeof diagnostic?.toolCount === 'number' ? diagnostic.toolCount : undefined
     const copy = builtin ? input.translate(builtin) : pick ? input.translate(pick) : undefined
@@ -132,6 +135,7 @@ export function buildInstalledMcpRows(input: {
       missingKeys,
       enabled: server ? !(server.enabled === false || server.disabled === true) : status !== 'disabled',
       hasConfig: Boolean(server),
+      ...(oauth ? { oauth: true } : {}),
       systemManaged,
       launch: launchLine(server)
     })

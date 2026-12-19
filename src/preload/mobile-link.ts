@@ -25,7 +25,8 @@ export const mobileLink: MobileLinkApi = {
   },
   computers: {
     status: () => ipcRenderer.invoke(computers.status), refresh: () => ipcRenderer.invoke(computers.refresh),
-    pair: id => ipcRenderer.invoke(computers.pair, id), open: id => ipcRenderer.invoke(computers.open, id),
+    pair: id => ipcRenderer.invoke(computers.pair, id),
+    open: (id, options) => ipcRenderer.invoke(computers.open, id, options),
     systemLogin: (id, address) => navigator.userActivation.isActive ? ipcRenderer.invoke(computers.systemLogin, id, address) : Promise.reject(Error('DESKTOP_WINDOW_INACTIVE')),
     close: () => ipcRenderer.invoke(computers.close), confirmClosed: () => ipcRenderer.invoke(computers.confirmClosed),
     enableHost: value => ipcRenderer.invoke(computers.host, value)

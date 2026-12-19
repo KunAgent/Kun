@@ -1,0 +1,644 @@
+/* Self-contained theme & control styles so DidaSyncDialog renders identically
+   across expanded desktop, quick-note window, and workbench docked column. */
+.dida-dialog {
+  --dnt-paper: light-dark(#fff, #191919);
+  --dnt-wash: light-dark(#eef2f7, #272b32);
+  --dnt-ink: light-dark(#222, #eee);
+  --dnt-muted: light-dark(#5f6878, #b4bdcb);
+  --dnt-line: light-dark(#dce2e9, #393e47);
+  --dnt-thin: light-dark(#e9edf2, #2d3138);
+  --dnt-accent: light-dark(#154e89, #8bc2fc);
+  --dnt-selected: light-dark(#eaf2fc, #263c53);
+  --dnt-danger: light-dark(#a12424, #ff9a91);
+  --dida-top: 12px;
+  --dida-pad: clamp(12px, 4vw, 20px);
+  --dida-gap: 14px;
+  color-scheme: light dark;
+  position: fixed;
+  inset: var(--dida-top) 12px 12px;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(500px, 100vw - 24px);
+  max-width: none;
+  height: fit-content;
+  max-height: calc(100dvh - var(--dida-top) - 12px);
+  padding: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+  border: 1px solid var(--dnt-line);
+  border-radius: 12px;
+  background: var(--dnt-paper);
+  color: var(--dnt-ink);
+  font: 13px/1.5 system-ui, -apple-system, 'PingFang SC', sans-serif;
+  box-shadow: 0 14px 48px #10182c40;
+}
+
+.dida-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Native window controls sit above the renderer, even above a modal dialog. */
+html.daily-notes-standalone[data-platform="mac"] .dida-dialog { --dida-top: 40px; }
+
+:where([data-theme="light"]) .dida-dialog { color-scheme: light; }
+:where([data-theme="dark"]) .dida-dialog { color-scheme: dark; }
+
+.dida-dialog *,
+.dida-dialog *::before,
+.dida-dialog *::after {
+  box-sizing: border-box;
+}
+
+.dida-dialog::backdrop {
+  background: light-dark(#131c3147, #0008);
+}
+
+.dida-dialog :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+}
+
+.dida-dialog :is(button, input, select):focus-visible {
+  outline: 2px solid var(--dnt-accent);
+  outline-offset: 2px;
+}
+
+.dida-dialog button:disabled {
+  cursor: default;
+  opacity: .52;
+}
+
+.dida-dialog header,
+.dida-dialog footer {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 10px var(--dida-pad);
+}
+
+.dida-dialog header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--dnt-thin);
+}
+
+.dida-dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--dnt-thin);
+}
+
+.dida-dialog h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.dida-dialog :is(.dnt-button, .dnt-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 550;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.dida-dialog .dnt-icon {
+  flex: none;
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  color: var(--dnt-muted);
+}
+
+.dida-dialog :is(.dnt-button, .dnt-icon):hover:not(:disabled) {
+  background: var(--dnt-wash);
+}
+
+.dida-dialog .dnt-primary {
+  background: var(--dnt-selected);
+  border-color: color-mix(in srgb, var(--dnt-accent) 30%, transparent);
+  color: var(--dnt-accent);
+}
+
+.dida-dialog .dnt-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dnt-accent) 18%, var(--dnt-paper));
+}
+
+.dida-dialog button[type='submit'] {
+  background: var(--dnt-accent);
+  color: var(--dnt-paper);
+  border-color: transparent;
+  padding: 5px 13px;
+}
+
+.dida-dialog button[type='submit']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dnt-accent) 88%, var(--dnt-ink));
+}
+
+.dida-dialog button[type='submit']:disabled {
+  background: var(--dnt-wash);
+  color: var(--dnt-muted);
+  opacity: 1;
+}
+
+.dida-dialog .dnt-danger {
+  color: var(--dnt-danger);
+  border-color: color-mix(in srgb, var(--dnt-danger) 35%, transparent);
+}
+
+.dida-dialog input:not([type='checkbox'], [type='radio']),
+.dida-dialog select {
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 6px;
+  background: var(--dnt-paper);
+  color: var(--dnt-ink);
+}
+
+.dida-dialog input:is([type='checkbox'], [type='radio']) {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--dnt-accent);
+  flex: none;
+}
+
+.dida-dialog .dnt-form-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 5px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.dida-dialog .dida-region {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.dida-region label,
+.dida-token-label label { font-weight: 600; }
+
+.dida-dialog .dnt-choices {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.dida-dialog .dnt-choices label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 0;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.dida-dialog .dnt-choices label:hover {
+  background: color-mix(in srgb, var(--dnt-wash) 65%, transparent);
+}
+
+.dida-dialog .dnt-choices small {
+  margin-inline-start: auto;
+  color: var(--dnt-muted);
+  font-size: 12px;
+  text-align: end;
+}
+
+.dida-dialog .dnt-error {
+  padding: 8px 10px;
+  color: var(--dnt-danger);
+  border: 1px solid color-mix(in srgb, var(--dnt-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--dnt-danger) 8%, transparent);
+  border-radius: 7px;
+}
+
+.dida-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dida-dialog-title svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--dnt-selected);
+  color: var(--dnt-accent);
+}
+
+.dida-dialog-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dnt-line) transparent;
+  padding: var(--dida-gap) var(--dida-pad);
+  scroll-padding: var(--dida-gap);
+}
+
+.dida-dialog-body > .dida-alert { margin-bottom: var(--dida-gap); }
+
+.dida-connect-pane,
+.dida-reauth-panel,
+.dida-connected-pane,
+.dida-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dida-gap);
+  min-width: 0;
+}
+
+.dida-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.dida-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--dnt-wash);
+}
+
+.dida-tabs button[role='tab'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dnt-muted);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.dida-tabs button[role='tab']:hover { color: var(--dnt-ink); }
+
+.dida-tabs button[aria-selected='true'] {
+  color: var(--dnt-accent);
+  background: var(--dnt-paper);
+  box-shadow: 0 1px 3px #10182c20;
+}
+
+.dida-token-label,
+.dida-token-label .dida-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dida-secret-row { position: relative; }
+
+.dida-dialog .dida-secret-row input:not([type='checkbox']) {
+  width: 100%;
+  min-height: 36px;
+  padding-inline-end: 40px;
+}
+
+.dida-secret-row .dnt-icon {
+  position: absolute;
+  inset: 2px 2px 2px auto;
+}
+
+.dida-oauth-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.dida-oauth-fields > :nth-child(n+3) { grid-column: 1 / -1; }
+
+.dida-hint {
+  margin: 0;
+  color: var(--dnt-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dida-warn {
+  margin: 4px 0 0;
+  color: var(--dnt-danger);
+  font-size: 12px;
+}
+
+.dida-options legend {
+  width: 100%;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--dnt-thin);
+  font-weight: 650;
+}
+
+.dida-history {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dida-history label { flex: 1; }
+
+.dida-dialog .dida-history select {
+  flex: none;
+  min-height: 28px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.dida-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dida-oauth-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 8px;
+  background: var(--dnt-wash);
+}
+
+.dida-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 550;
+}
+
+.dida-oauth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dida-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 10px;
+  background: var(--dnt-wash);
+}
+
+.dida-status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dida-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--dnt-selected);
+  color: var(--dnt-accent);
+}
+
+.dida-badge[data-phase='reauth_required'],
+.dida-badge[data-phase='error'] {
+  background: color-mix(in srgb, var(--dnt-danger) 14%, transparent);
+  color: var(--dnt-danger);
+}
+
+.dida-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dnt-muted);
+}
+
+.dida-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.dida-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--dnt-danger) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dnt-danger) 7%, var(--dnt-paper));
+  font-size: 12px;
+}
+
+.dida-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.dida-reauth-panel {
+  padding: 10px 12px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 8px;
+  background: var(--dnt-paper);
+}
+
+.dida-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dnt-thin);
+}
+
+.dida-section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.dida-project-list {
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--dnt-thin);
+  border-radius: 8px;
+}
+
+.dida-project-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  cursor: pointer;
+}
+
+.dida-conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--dnt-line);
+  border-radius: 8px;
+  background: var(--dnt-paper);
+}
+
+.dida-conflict-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dida-conflict-head small {
+  color: var(--dnt-muted);
+}
+
+.dida-conflict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dida-conflict-grid h4 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  color: var(--dnt-muted);
+}
+
+.dida-conflict-grid pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dnt-wash);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dida-conflict-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (max-height: 620px) {
+  .dida-dialog { --dida-gap: 10px; }
+  .dida-dialog :is(header, footer) { padding-block: 7px; }
+  .dida-options legend { padding-block: 7px 2px; }
+  .dida-dialog .dnt-choices label { min-height: 30px; }
+}
+
+@media (max-width: 380px) {
+  .dida-dialog .dida-region,
+  .dida-oauth-fields,
+  .dida-conflict-grid { grid-template-columns: minmax(0, 1fr); }
+  .dida-dialog .dida-region { gap: 4px; }
+  .dida-dialog h2 { font-size: 14px; }
+  .dida-tabs svg { display: none; }
+  .dida-tabs button[role='tab'] { font-size: 12px; }
+  .dida-dialog .dnt-choices label:has(small) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .dida-dialog .dnt-choices small { grid-column: 2; margin: 0; text-align: start; }
+  .dida-confirm-actions,
+  .dida-conflict-actions,
+  .dida-status-top { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dida-dialog :is(.dnt-button, .dnt-icon) { transition: none; }
+  .dida-dialog .ct-spin { animation: none; }
+}
+
+.dnt-side-dida {
+  margin-top: 8px;
+  border-color: var(--dnt-thin);
+  font-size: 12px;
+}
+
+.dnt-side-dida-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dnt-muted);
+}
+
+.dnt-side-dida-dot[data-phase='idle'],
+.dnt-side-dida-dot[data-phase='syncing'] {
+  background: light-dark(#18864b, #57d18c);
+}
+
+.dnt-side-dida-dot[data-phase='reauth_required'],
+.dnt-side-dida-dot[data-phase='error'] {
+  background: light-dark(#a12424, #ff9a91);
+}
+
+.dnt-side-dida-badge {
+  margin-inline-start: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, light-dark(#a12424, #ff9a91) 15%, transparent);
+  color: light-dark(#a12424, #ff9a91);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dida-toolbar-btn {
+  position: relative;
+}
+
+.dida-toolbar-btn .dnt-side-dida-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+}
+
+.ct-dida-btn {
+  position: relative;
+}
+
+.ct-dida-btn .dnt-side-dida-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+}

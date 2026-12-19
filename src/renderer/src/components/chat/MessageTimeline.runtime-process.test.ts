@@ -156,8 +156,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('Read')
     expect(html).toContain('/tmp/project/src/app.ts')
-    expect(html).toContain('is-active')
-    expect(html).toContain('ds-work-logo-phase-trail')
+    expect(html).toContain('data-turn-live-status-owner="generic"')
+    expect(html).toContain('data-turn-rose="working"')
     expect(html).not.toContain('running timeline detail should stay collapsed')
   })
 
@@ -225,8 +225,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     )
 
     expect(html).toContain('Read')
-    expect(html).toContain('ds-work-logo-phase-trail')
-    expect(html).toContain('is-active')
+    expect(html).toContain('data-turn-rose="thinking"')
+    expect(html).toContain('aria-live="polite"')
   })
 
   it('leaves a live runtime warning before process work that happened later', () => {
@@ -462,8 +462,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html).toContain('role="status"')
     expect(html).toMatch(/Compacting|compactionRunning|正在压缩上下文/)
     expect(html).toMatch(/context|上下文/)
-    expect(html).toContain('ds-work-logo-phase-trail')
-    expect(html.indexOf('ds-work-logo-phase-trail')).toBeGreaterThan(
+    expect(html).toContain('data-turn-rose=')
+    expect(html.indexOf('data-turn-rose=')).toBeGreaterThan(
       html.indexOf('role="status"')
     )
     expect(html).not.toContain('aria-expanded=')

@@ -21,7 +21,27 @@ export class DesktopPorts {
     private rpc: () => RpcPeer | undefined, private context: (id: string) => DesktopAuthority | undefined,
     private allowedDisplay: (id: number) => boolean, private end: (reason: 'host_user_ended' | 'input_helper_lost' | 'virtual_display_lost') => void,
     private allowVirtual: () => boolean = () => false, private allowGame: () => boolean = () => false,
-    private allowSystemAudio: () => boolean = () => false) {}
+    private allowSystemAudio: () => boolean = () => false,
+    private allowDesktopMicrophone: () => boolean = () => false,
+    private allowPhoneMicrophone: () => boolean = () => false,
+    private allowDesktopFiles: () => boolean = () => false) {}
+  private filesAllowed(authority: DesktopAuthority) {
+    return authority.purpose === 'desktop' && authority.scopes.includes('desktop.view') &&
+      authority.scopes.includes('desktop.control') && this.allowDesktopFiles()
+  }
+  private microphoneAllowed(authority: DesktopAuthority) {
+    if (!authority.scopes.includes('desktop.control')) return false
+    return authority.purpose === 'desktop' ? this.allowDesktopMicrophone() :
+      authority.purpose === undefined && this.allowPhoneMicrophone()
+  }
+  private microphoneLease(source: Resource) {
+    const now = performance.now(), authority = source.authority
+    if (this.closing || source.stopping || !this.microphoneAllowed(authority) || this.authority !== authority ||
+        !authority.current() || !authority.scopes.includes('desktop.view') || source.displayId === undefined ||
+        !this.admittedDisplay(source.displayId, authority) || !this.session || this.session !== this.media?.sessionId ||
+        !this.deps.arbiter.owns(this.session) || !this.healthSequence || now - this.healthAt >= 2000) return 0
+    return Math.max(0, Math.min(6000, this.foregroundUntil - now, authority.validForMs?.() ?? 6000))
+  }
   /** Capture and input must both stay on the one monitor owned by this authority. */
   private admittedDisplay(id: number, authority: DesktopAuthority) {
     const virtual = [...this.resources.values()].find(resource => resource.kind === 'virtual')
@@ -133,6 +153,15 @@ export class DesktopPorts {
         const displayId = value.fields?.displayId
         if (!this.admittedDisplay(displayId, authority)) throw Error('DESKTOP_SOURCE_CHANGED')
         resource = { kind, authority, displayId, port: this.deps.capture(displayId, event => this.emit(resourceId, event)) }
+        const source = resource
+        source.port.authorizeVirtualOutput?.(() => this.resources.get(resourceId) === source && this.microphoneLease(source) > 0)
+        if (this.filesAllowed(authority)) {
+          source.port.authorizeDesktopFiles?.(() => {
+            this.require(authority)
+            return this.filesAllowed(authority) && this.authority === authority && !source.stopping && this.resources.get(resourceId) === source &&
+              !!this.media && this.foregroundUntil > performance.now() && this.admittedDisplay(displayId, authority)
+          })
+        }
         this.healthSequence = 0; this.healthAt = 0; this.hello = undefined; this.challenges.clear()
       } else if (kind === 'input' && method === 'start') {
         if (!this.admittedDisplay(args[0], authority)) throw Error('DESKTOP_SOURCE_CHANGED')
@@ -152,7 +181,12 @@ export class DesktopPorts {
     }
     if (resource.kind !== kind) throw Error('CONTROL_RPC_REJECTED')
     if (resource.stopping && !cleanup) throw Error('DESKTOP_SESSION_EXPIRED')
-    if (method === 'stop') resource.stopping = true
+    if (method === 'stop') {
+      resource.stopping = true
+      // Runtime-driven stops may fail before indicator.hide, including on reconnect.
+      if (kind === 'capture' && ![...this.resources.values()].some(r => r.kind === 'capture' && !r.stopping))
+        this.releasePower()
+    }
     if (kind === 'capture' && method === 'privacy') {
       const source = resource, media = this.media
       const authorized = () => {
@@ -193,6 +227,20 @@ export class DesktopPorts {
     }
     if (kind === 'capture' && method === 'send') {
       const data = args[1]
+      if (args[0] === 'kun.capture.files.v1') {
+        if (!this.filesAllowed(resource.authority) || data?.reserve !== true) throw Error('DESKTOP_FILES_UNAVAILABLE')
+        return resource.port.send(args[0], { reserve: true }, 0)
+      }
+      if (args[0] === 'kun.capture.microphone.v1') {
+        if (data?.reserve === true) {
+          if (!this.microphoneAllowed(resource.authority)) throw Error('DESKTOP_MICROPHONE_UNAVAILABLE')
+          args[2] = 0
+        } else {
+          if (!Number.isSafeInteger(data?.controlEpoch) || data.controlEpoch < 1) throw Error('CONTROL_RPC_REJECTED')
+          args[2] = Number.isFinite(args[2]) ? Math.max(0, Math.min(args[2], this.microphoneLease(resource))) : 0
+        }
+        return resource.port.send(args[0], data, args[2])
+      }
       if (data?.type === 'ready') {
         if (this.hello?.sessionId !== data.sessionId || this.hello?.epoch !== data.epoch) throw Error('DESKTOP_AUTHORITY_CHANGED')
         this.media = { sessionId: data.sessionId, epoch: data.epoch }; this.foregroundUntil = performance.now() + 6000
@@ -208,10 +256,18 @@ export class DesktopPorts {
   }
   busy() { return this.resources.size > 0 }
   ownsPeer(peer: string) { return this.authority?.deviceId === peer }
-  beginStop() { this.closing = true }
+  private releasePower() {
+    try { this.deps.indicator?.releasePower?.() }
+    catch { /* A power service failure must not block safety cleanup. */ }
+  }
+  beginStop() {
+    this.closing = true
+    // Do not wait for RPC or native teardown. Keep authority, resources and tray on failure.
+    this.releasePower()
+  }
   reopen() { this.closing = false }
   async cleanup() {
-    this.closing = true
+    this.beginStop()
     const results = await Promise.allSettled([...this.resources.entries()].filter(([, resource]) => resource.kind !== 'virtual').map(async ([id, resource]) => {
       if (resource.kind === 'input') await (resource.port as DesktopInputPort).stop()
       else await (resource.port as DesktopCapturePort).stop()

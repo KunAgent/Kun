@@ -32,6 +32,7 @@ import {
   type PaperToolDetail
 } from './paper-tool-process'
 import { HandoffBriefDetail } from './message-timeline-handoff-entry'
+import { xGrokActionKey } from './message-timeline-tool-action'
 
 export function toolNameForBlock(block: ToolBlock): string {
   const acpKind = displayedAcpToolKind(block)
@@ -282,6 +283,8 @@ export function summarizeToolBlock(
   block: ToolBlock,
   t: (key: string, opts?: Record<string, unknown>) => string
 ): string {
+  const xAction = xGrokActionKey(block)
+  if (xAction) return t(xAction)
   const rawSummary = block.summary?.trim() ?? ''
   const toolName = toolNameForBlock(block)
   if (isFastContextToolBlock(block)) {
@@ -448,7 +451,7 @@ export function ProcessEntryDetail({
     const streamReason = block.id === 'live-reasoning' && processing
     return (
       <div ref={workAnalytics.ref} className="ds-markdown text-[13.5px] leading-6 text-ds-muted">
-        <AssistantMarkdown plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={detail.text} streaming={streamReason} hideHtmlComments />
+        <AssistantMarkdown decode plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={detail.text} streaming={streamReason} hideHtmlComments />
       </div>
     )
   }
@@ -456,6 +459,7 @@ export function ProcessEntryDetail({
     return (
       <div ref={workAnalytics.ref} className="ds-markdown text-[13.5px] leading-6 text-ds-ink">
         <AssistantMarkdown
+          decode
           text={detail.text}
           plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'}
           streaming={processing && block.kind === 'assistant' && block.id === 'live-assistant'}

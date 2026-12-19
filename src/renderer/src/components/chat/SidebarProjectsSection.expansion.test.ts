@@ -128,7 +128,7 @@ function outputJson(): string {
 }
 
 describe('SidebarProjectsSection project header', () => {
-  it('swaps directory metadata for in-flow actions on hover and focus', async () => {
+  it('shows only the project name and reveals in-flow actions on hover and focus', async () => {
     const workspacePath = '/projects/project-a'
     await renderSidebar({ workspaceRoot: workspacePath, workspaceRoots: [workspacePath] })
 
@@ -136,12 +136,10 @@ describe('SidebarProjectsSection project header', () => {
       node.type === 'div' && node.props.title === workspacePath
     )
     const projectButton = row.findByProps({ 'aria-label': workspacePath })
-    for (const text of ['codeProjectFolderCount', 'projects']) {
-      const label = projectButton.find((node) => node.type === 'span' && node.children.includes(text))
-      const classes = label.props.className.split(' ')
-      expect(classes).not.toContain('hidden')
-      expect(classes).toEqual(expect.arrayContaining(['group-hover:hidden', 'group-focus-within:hidden']))
-    }
+    const labels = projectButton.findAllByType('span').flatMap((node) =>
+      node.children.filter((child) => typeof child === 'string')
+    )
+    expect(labels).toEqual(['project-a'])
 
     const actionGroup = row.find((node) => node.type === 'div' && node.parent === row)
     const classes = actionGroup.props.className.split(' ')

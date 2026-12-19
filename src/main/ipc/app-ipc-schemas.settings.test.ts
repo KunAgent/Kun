@@ -170,6 +170,12 @@ describe('app-ipc-schemas settings', () => {
     }).appBehavior).toEqual({ useSystemTitleBar: true })
   })
 
+  it('accepts only booleans for remote desktop idle sleep', () => {
+    const patch = { appBehavior: { remoteDesktopKeepAwake: false } }
+    expect(settingsPatchSchema.parse(patch)).toMatchObject(patch)
+    expect(() => settingsPatchSchema.parse({ appBehavior: { remoteDesktopKeepAwake: 'false' } })).toThrow()
+  })
+
   it('accepts media generation settings and provider capability patches', () => {
     const payload = settingsPatchSchema.parse({
       provider: {

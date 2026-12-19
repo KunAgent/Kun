@@ -30,7 +30,8 @@ describe('renderRevisionRequest', () => {
       '<kun_review_request round="2" workspace="tws_k2j4">',
       '请根据以下审查意见修改。每条意见都对应具体位置。',
       '',
-      '1. src/login/api.ts 第 42 行（新版本）',
+      '1. src/login/api.ts 第 42 行（新版本） side=new',
+      '   批注时工作区版本：未知（未记录）',
       '   代码：const timeout = 5000',
       '   意见：超时应该从配置读取，不要写死。',
       '',
@@ -54,9 +55,33 @@ describe('renderRevisionRequest', () => {
         })
       ]
     })
-    expect(text).toContain('1. src/login/LoginForm.tsx 第 88 行（代码已变化，原文：setError(e.message)）')
+    expect(text).toContain('1. src/login/LoginForm.tsx 第 88 行（新版本） side=new')
+    expect(text).toContain('已过期（outdated）')
+    expect(text).toContain('原文：setError(e.message)')
     expect(text).toContain('   意见：错误信息要走 i18n。')
     expect(text).not.toContain('代码：setError')
+  })
+
+  it('renders the entire old-side selection, both revisions and the body even when outdated', () => {
+    const revision = {
+      version: 1 as const, target: { kind: 'task-workspace' as const, workspaceId: base.workspaceId },
+      headRevision: 'a'.repeat(40), contentHash: 'b'.repeat(64), completeness: 'complete' as const,
+      fileCount: 1, capturedAt: base.createdAt
+    }
+    const text = renderRevisionRequest({
+      workspaceId: base.workspaceId, round: 3, revision: { ...revision, contentHash: 'c'.repeat(64) },
+      comments: [comment({
+        side: 'old', outdated: true, revision,
+        anchor: { lineText: 'first', rangeLines: ['first', '', '  ```'], before: [], after: [] }
+      })]
+    })
+    expect(text).toContain('src/login/api.ts 第 42-44 行（旧版本） side=old')
+    expect(text).toContain('outdated')
+    expect(text).toContain(`HEAD=${revision.headRevision}`)
+    expect(text).toContain(`contentHash=${revision.contentHash}`)
+    expect(text).toContain(`contentHash=${'c'.repeat(64)}`)
+    expect(text).toContain('原文：\n````\nfirst\n\n  ```\n````')
+    expect(text).toContain(base.body)
   })
 
   it('orders by path then line and includes the note', () => {

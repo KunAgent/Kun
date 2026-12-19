@@ -76,6 +76,20 @@ describe('SubagentCallCard route metadata', () => {
     renderer = undefined
   })
 
+  it('labels a collapsed Ultra investigation only while both children are running', async () => {
+    const blocks = ['Explore', 'Alternatives'].map(role => {
+      const block = childBlock({ childStatus: 'running' }, { status: 'running' }, role)
+      block.status = 'running'
+      block.meta = { ...block.meta, callId: `call_kun_ultra_${role.toLowerCase()}_1`, ultraStage: `Ultra · ${role}` }
+      return block
+    })
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    expect(instanceText(renderer!.root)).toContain('Ultra · ultraParallel')
+    await act(async () => { renderer!.update(createElement(SubagentGroup, { blocks: [blocks[0]!] })) })
+    expect(instanceText(renderer!.root)).toContain('Ultra · ultraExplore')
+    expect(instanceText(renderer!.root)).not.toContain('ultraParallel')
+  })
+
   it('keeps the task title separate from the recorded built-in agent and model', async () => {
     await act(async () => {
       renderer = create(createElement(SubagentCallCard, {

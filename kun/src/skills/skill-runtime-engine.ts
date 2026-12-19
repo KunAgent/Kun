@@ -372,6 +372,38 @@ export class SkillRuntime {
     ).map((skill) => skill.id)
   }
 
+  /**
+   * Synchronous skill-availability check for tool advertisement predicates.
+   * Uses the loaded static catalog plus the workspace skill cache populated by
+   * `resolveTurn`, honoring global `disabledIds` and per-turn allow/block lists.
+   */
+  hasAvailableSkill(
+    skillId: string,
+    workspace = '',
+    blockedSkillIds?: readonly string[],
+    allowedSkillIds?: readonly string[]
+  ): boolean {
+    if (!skillsRuntimeEnabled(this.config)) return false
+    const normalized = slug(skillId.trim().replace(/^[$@]/, '').replace(/^skill:/i, ''))
+    const workspaceRoot = normalizeRoot(workspace)
+    const cached = workspaceRoot ? this.workspaceSkillCache.get(workspaceRoot) : undefined
+    const knownWorkspaceRoots = [
+      workspaceRoot,
+      ...(this.config.workspaceRoots ?? []).map(normalizeRoot)
+    ].filter(Boolean)
+    const visibleStatic = this.skills.filter((skill) =>
+      skill.source !== 'project' ||
+      skillVisibleForWorkspace(skill.root, workspaceRoot, knownWorkspaceRoots)
+    )
+    const combined = cached ? [...cached.skills, ...visibleStatic] : visibleStatic
+    const filtered = filterSkills(
+      filterBlockedSkills(combined, this.config.disabledIds),
+      allowedSkillIds,
+      blockedSkillIds
+    )
+    return filtered.some((skill) => skill.id === normalized)
+  }
+
   private matchSkills(input: {
     prompt: string
     workspace: string

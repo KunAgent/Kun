@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import {
   activeNotebook,
   cloudStatus,
@@ -24,7 +24,7 @@ import {
   type DailyNoteQuadrant
 } from '../../../kun/src/contracts/daily-notes-markdown'
 import {
-  DAILY_NOTES_CHANNELS as channels, isNoteDay, localNoteDay,
+  DAILY_NOTES_CHANNELS as channels, isNotePageKey, localNoteDay,
   type DailyNoteChangedEvent, type DailyNoteDockPayload, type DailyNoteLinkSummary, type DailyNoteSendRequest,
   type DailyNoteSendResult, type DailyNoteStartThreadRequest, type DailyNoteStartThreadResult, type DailyNoteTaskSelection,
   type DailyNoteTargetsSnapshot, type DailyNotesAppearance, type DailyNotesContext,
@@ -37,6 +37,8 @@ import { fitWindowToWorkArea } from '../window-mini-mode'
 import { setDailyNotesToggleHandler, syncDailyNotesGlobalShortcut } from './shortcut'
 import { DailyNotesStore } from './store'
 import { registerDailyNoteAttachmentIpc } from './attachment-ipc'
+import { registerDailyNotesDidaSyncIpc } from './dida365/ipc'
+import { buildDidaEditRequest, DidaSyncService } from './dida365/service'
 import { registerDailyNotesOrganizationIpc } from './organization-ipc'
 import {
   canExpandDailyNotesWindow, dailyNotesWindowModeState,
@@ -118,6 +120,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
       watchTimers.delete(day)
       void pushExternalChange(day).catch(() => undefined)
       void syncAccountNotes().catch(() => undefined)
+      didaSyncService.notifyLocalActivity()
     }, 80))
   }
 
@@ -135,7 +138,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
         if (generation !== watcherGeneration) return
         if (typeof filename !== 'string' || !filename.endsWith('.md')) return
         const day = filename.slice(0, -3)
-        if (isNoteDay(day)) scheduleExternalChange(day)
+        if (isNotePageKey(day)) scheduleExternalChange(day)
       })
       dirWatcher.on('error', () => { if (generation === watcherGeneration) stopDirWatcher() })
     })().catch(() => undefined).finally(() => { if (generation === watcherGeneration) startingWatcher = null })
@@ -322,7 +325,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     requireSender()
     if (!scope) throw Error('ACCOUNT_CHANGED')
     verifyNotebookScope(scope)
-    if (!isNoteDay(fromDay) || !isNoteDay(toDay) || fromDay === toDay ||
+    if (!isNotePageKey(fromDay) || !isNotePageKey(toDay) || fromDay === toDay ||
         !task || !Number.isSafeInteger(task.line) || task.line < 0 ||
         (task.taskId !== undefined && !dailyNoteTaskIdSchema.safeParse(task.taskId).success) ||
         typeof expectedRevision !== 'string' || !expectedRevision || expectedRevision.length > 180) return false
@@ -382,15 +385,76 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   setDailyNotesToggleHandler(toggle)
   syncDailyNotesGlobalShortcut()
 
+  const notifyOrganizationChanged = (scope: string) => {
+    for (const window of [note, getMainWindow()]) {
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(channels.organizationChanged, { scope })
+      }
+    }
+  }
+
+  const didaSyncService = new DidaSyncService({
+    getIdentity: notebookIdentity,
+    verifyScope: verifyNotebookScope,
+    openExternal: url => shell.openExternal(url),
+    safeStorage,
+    fetchImpl: (net.fetch ?? globalThis.fetch) as typeof fetch,
+    notifyStatusChanged: scope => {
+      for (const window of [note, getMainWindow()]) {
+        if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send(channels.didaStatusChanged, { scope })
+        }
+      }
+    },
+    resolveNotebook: () => {
+      const book = activeNotebook()
+      const identity = notebookIdentity()
+      return {
+        directory: book?.directory ?? store.getDirectory(),
+        isAccountNotebook: Boolean(book),
+        listPageKeys: () => (book ? book.files.listPageKeys() : store.listPageKeys()),
+        readPage: async day => (book ? (await book.read(day)).markdown : (await store.read(day)).markdown),
+        applyPageMutation: async (days, mutate) => {
+          const request = buildDidaEditRequest(days)
+          const authorize = () => verifyNotebookScope(identity)
+          if (book) {
+            await book.edit(request, pages => {
+              authorize()
+              mutate(pages)
+              return true
+            }, authorize)
+          } else {
+            await store.edit(request, days, pages => {
+              authorize()
+              mutate(pages)
+              return true
+            })
+          }
+        },
+        runExclusive: book ? run => book.files.mutate(run) : undefined,
+        notifyPagesChanged: days => {
+          void ensureDirWatcher()
+          for (const day of days) void pushExternalChange(day).catch(() => undefined)
+          void syncAccountNotes().catch(() => undefined)
+        },
+        notifyOrganizationChanged: () => notifyOrganizationChanged(identity)
+      }
+    }
+  })
+
   const scopeOff=onNotebookChange(()=>{
     stopDirWatcher()
+    didaSyncService.onNotebookScopeChanged()
     for(const window of [note,getMainWindow()])if(window && !window.isDestroyed())window.webContents.send(channels.cloudScope)
     void ensureDirWatcher().catch(()=>{})
   })
   const poll=setInterval(()=>{
-    if(note?.isFocused() || (getMainWindow()?.isFocused() && notebookRecentlyVisible()))void syncAccountNotes().catch(()=>{})
+    if(note?.isFocused() || (getMainWindow()?.isFocused() && notebookRecentlyVisible())) {
+      void syncAccountNotes().catch(()=>{})
+      void didaSyncService.maybePeriodicSync().catch(()=>{})
+    }
   },15000)
-  app.once('will-quit',()=>{clearInterval(poll);scopeOff()})
+  app.once('will-quit',()=>{clearInterval(poll);scopeOff();didaSyncService.dispose()})
   function requireSurface(event: IpcMainInvokeEvent): BrowserWindow {
     return note && event.sender === note.webContents ? requireNote(event) : requireWorkbench(event)
   }
@@ -421,13 +485,14 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
         }
       },
       notifyChanged: scope => {
-        for (const window of [note, getMainWindow()]) {
-          if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-            window.webContents.send(channels.organizationChanged, { scope })
-          }
-        }
+        notifyOrganizationChanged(scope)
+        didaSyncService.notifyLocalActivity()
       }
     }
+  })
+  registerDailyNotesDidaSyncIpc(ipcMain, {
+    requireSurface: event => requireSurface(event as IpcMainInvokeEvent),
+    service: didaSyncService
   })
   registerDailyNotesWindowModeIpc(ipcMain, {
     requireNote: event => requireNote(event as IpcMainInvokeEvent),
@@ -574,7 +639,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     day: string; taskText?: string; linkId?: string; done: boolean
   }) => {
     requireWorkbench(event)
-    if (!isNoteDay(input?.day)) return false
+    if (!isNotePageKey(input?.day)) return false
     const changed = await currentStore().mutateDay(input.day, current => {
       const target = findMatchingDailyNoteTask(parseDailyNoteTasks(current), {
         linkId: input.linkId,
@@ -590,7 +655,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     day: string; taskText?: string; linkId?: string
   }) => {
     requireWorkbench(event)
-    if (!isNoteDay(input?.day)) return { found: false, done: false }
+    if (!isNotePageKey(input?.day)) return { found: false, done: false }
     const { markdown } = await currentStore().read(input.day)
     const target = findMatchingDailyNoteTask(parseDailyNoteTasks(markdown), {
       linkId: input.linkId,
@@ -602,7 +667,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     day: string; taskText?: string; previousUrl?: string; roomId: string; linkId: string; label?: string
   }) => {
     requireWorkbench(event)
-    if (!isNoteDay(input?.day) || !input.roomId || !input.linkId) return false
+    if (!isNotePageKey(input?.day) || !input.roomId || !input.linkId) return false
     const url = formatKunDispatchUrl(input.roomId, input.linkId)
     const changed = await currentStore().mutateDay(input.day, current => {
       const target = findMatchingDailyNoteTask(parseDailyNoteTasks(current), {

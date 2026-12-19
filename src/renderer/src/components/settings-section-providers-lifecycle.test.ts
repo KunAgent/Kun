@@ -237,7 +237,7 @@ describe('provider mutation lifecycle across settings remounts', () => {
     const actions = renderer.root.findByProps({ 'data-testid': 'provider-workspace-actions' })
     expect(metadata.props.className).toContain('grid')
     expect(actions.props.className).toContain('flex-wrap')
-    expect(actions.findAllByType('button')).toHaveLength(2)
+    expect(actions.findAllByType('button')).toHaveLength(3)
     for (const button of actions.findAllByType('button')) {
       expect(button.props.className).toContain('whitespace-nowrap')
     }

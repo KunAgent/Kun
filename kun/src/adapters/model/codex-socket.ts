@@ -79,7 +79,8 @@ export async function openCodexSocket(
 // authorize another attempt after dispatch.
 export function sendCodexFrame(
   socket: WebSocket, text: string, signal: AbortSignal, limits: ModelStreamLimits, idleMs: number,
-  onFailure: (transportInterrupted?: boolean) => void
+  onFailure: (transportInterrupted?: boolean) => void,
+  firstFrameMs = idleMs
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
@@ -127,10 +128,10 @@ export function sendCodexFrame(
       if (started) controller.error(error)
       else reject(error)
     }
-    function armTimeout() {
+    function armTimeout(timeoutMs = idleMs) {
       clearTimeout(timer)
-      if (idleMs > 0) {
-        timer = setTimeout(() => fail(true), idleMs)
+      if (timeoutMs > 0 && timeoutMs <= 2_147_483_647) {
+        timer = setTimeout(() => fail(true), timeoutMs)
         timer.unref?.()
       }
     }
@@ -195,7 +196,7 @@ export function sendCodexFrame(
     socket.once('close', closed)
     socket.once('error', errored)
     signal.addEventListener('abort', abort, { once: true })
-    armTimeout()
-    try { socket.send(text, error => { if (error) fail() }) } catch { fail() }
+    armTimeout(firstFrameMs)
+    try { socket.send(text, error => { if (error) errored(error) }) } catch { fail() }
   })
 }

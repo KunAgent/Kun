@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopCaptureBridge, NativeCaptureSample, CaptureCommand } from '../shared/remote-desktop'
 import { DESKTOP_CAPTURE_CHANNELS as channels } from '../shared/desktop-capture-channels'
+import { exposeCaptureFiles } from './desktop-files-capture'
+if (process.isMainFrame) exposeCaptureFiles()
 const bridge: DesktopCaptureBridge = {
   onSample(listener) {
     const receive = (_event: Electron.IpcRendererEvent, value: NativeCaptureSample) => {

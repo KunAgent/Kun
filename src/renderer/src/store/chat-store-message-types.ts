@@ -16,6 +16,8 @@ import type {
   DesignTaskProfileInput
 } from '../agent/design-task-profile'
 
+export type ScheduleMissedPolicy = 'pause' | 'send_immediately'
+
 export type QueuedUserMessage = {
   id: string
   text: string
@@ -92,6 +94,14 @@ export type QueuedUserMessage = {
   approvalReviewer?: ApprovalReviewer
   /** Managed plan-build turn; Kun admission enforces an isolated worktree. */
   planBuild?: boolean
+  /** Optional ISO-8601 UTC timestamp for a scheduled send inside this thread. */
+  scheduledFor?: string
+  /** Optional IANA time zone captured when scheduling the turn. */
+  scheduleTimeZone?: string
+  /** Missed-schedule policy: pause by default or send_immediately. */
+  scheduleMissedPolicy?: ScheduleMissedPolicy
+  /** ISO timestamp recorded by the runtime when the schedule missed its window. */
+  scheduleMissedAt?: string
 }
 
 /**
@@ -179,6 +189,10 @@ export type SendMessageOverrides = {
   composerContexts?: ComposerContextAttachment[]
   paperContext?: PaperTurnContext
   writeContext?: WriteAssistantMessageContext
+  /** Optional ISO-8601 UTC timestamp to schedule sending this message later. */
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: ScheduleMissedPolicy
 }
 
 export type ClearDesignHistoryOptions = {

@@ -243,15 +243,6 @@ export function ColabNotebookView({
 
   return (
     <div className="ds-drag relative flex h-full min-h-0 flex-col bg-ds-main" data-colab-notebook>
-      <NotebookTopbar
-        leftSidebarCollapsed={leftSidebarCollapsed}
-        onToggleLeftSidebar={onToggleLeftSidebar}
-        onClose={closeColabPage}
-        runtime={runtime}
-        busy={busy}
-        usingJupyter={usingJupyter}
-      />
-
       <div data-colab-notebook-editor className="ds-no-drag flex min-h-0 flex-1 overflow-hidden">
         <div
           className={`min-h-0 min-w-0 flex-1 overflow-y-auto bg-ds-canvas ${activePath ? 'pb-16' : ''}`}
@@ -524,6 +515,15 @@ export function ColabNotebookView({
       </div>
 
       <NotebookStatusBar runtime={runtime} busy={busy} />
+
+      <NotebookTopbar
+        leftSidebarCollapsed={leftSidebarCollapsed}
+        onToggleLeftSidebar={onToggleLeftSidebar}
+        onClose={closeColabPage}
+        runtime={runtime}
+        busy={busy}
+        usingJupyter={usingJupyter}
+      />
 
       {pullTask && pullVisible ? (
         <NotebookPullView

@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { desktopHelperPath } from '../remote-desktop/native-input'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import type { ComputerViewerEvent } from '../../shared/computer-access'
+import type { ComputerOpenOptions, ComputerViewerEvent } from '../../shared/computer-access'
 import { COMPUTER_VIEWER_CHANNELS as channels } from '../../shared/computer-viewer-channels'
 import { resolveNamedPreloadPath } from '../main-paths'
 import { markProtectedWindowContents } from '../protected-window-contents'
@@ -11,8 +11,9 @@ import { requestMacRecovery } from './unlock-dialog'
 import type { ComputerAccessService } from './service'
 import { controlRuntimeHost } from '../control-host/runtime-host'
 import { loadControlViewer, secureControlViewer } from '../control-host/viewer-resources'
+import { bindDesktopFiles } from '../remote-desktop/desktop-files-host'
 import { viewerTitleBar } from './viewer-title-bar'
-import { bindViewerFullscreen } from './fullscreen'
+import { MiniWindow } from './mini-window'
 
 /** No workbench bridge, account credentials, permission grants or arbitrary navigation. */
 export class ComputerViewerWindow {
@@ -29,25 +30,40 @@ export class ComputerViewerWindow {
   private generation = 0
   private gameSession = false
   private controlling = false
+  private revokeMicrophone?: () => void
   private privacyWatch?: ChildProcess
   private releasePackage?: () => void
-  private toggleFullscreen?: (active?: boolean) => Promise<boolean>
+  private mode?: MiniWindow
+  private startMini = false
+  private controlRevision = 0
+  private acquiring?: BrowserWindow
   constructor(private readonly service: ComputerAccessService) {
     ipcMain.handle(channels.configuration, event => {
       this.require(event)
-      return { ...service.configuration(), titleBar: this.titleBar, fullscreen: this.window!.isFullScreen() }
+      return { ...service.configuration(), titleBar: this.titleBar, fullscreen: this.window!.isFullScreen(),
+        ...(this.startMini && this.mode?.supported ? { startMini: true } : {}) }
+    })
+    ipcMain.handle(channels.mini, (event, active: unknown) => {
+      this.require(event)
+      if (typeof active !== 'boolean') throw Error('INVALID_REQUEST')
+      const window = this.window!, frame = event.senderFrame
+      const current = () => this.window === window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() &&
+        frame === window.webContents.mainFrame && frame.url === this.url && (!active || window.isFocused())
+      if (!current()) throw Error('DESKTOP_WINDOW_INACTIVE')
+      return this.mode!.set(active, current)
     })
     ipcMain.handle(channels.invoke, async (event, method, params) => {
       this.require(event)
       if (typeof method === 'string' && method.startsWith('desktop.unlock.')) throw Error('DESKTOP_UNSUPPORTED')
-      if (method === 'desktop.control.acquire' && !this.window?.isFocused()) throw Error('DESKTOP_WINDOW_INACTIVE')
       if (typeof method !== 'string' || Buffer.byteLength(JSON.stringify(params ?? null)) > 100000) throw Error('INVALID_REQUEST')
-      if (method === 'desktop.control.release' || method === 'desktop.session.stop') this.controlling = false
+      if (method === 'desktop.control.acquire') return this.acquire(params)
+      if (['desktop.control.release', 'desktop.session.stop', 'desktop.session.cancel', 'desktop.session.reconnect'].includes(method))
+        this.invalidateControl()
       const window = this.window
       const result = await service.invoke(method as any, params)
       if (window === this.window) {
         if (method === 'desktop.session.start') this.gameSession = params.quality === 'game60'
-        if (method === 'desktop.control.acquire') this.controlling = 'mode' in result && result.mode === 'control'
+        if ('session' in result) this.mode?.display(result.session.display.pixelWidth, result.session.display.pixelHeight)
       }
       return result
     })
@@ -67,12 +83,42 @@ export class ComputerViewerWindow {
     ipcMain.handle(channels.fullscreen, (event, active?: boolean) => {
       this.require(event)
       if (active !== undefined && typeof active !== 'boolean') throw Error('INVALID_REQUEST')
-      return this.toggleFullscreen!(active)
+      return this.mode!.fullscreen(active)
     })
     ipcMain.on(channels.heartbeat, this.heartbeat)
     powerMonitor.on('lock-screen', this.inactive)
     powerMonitor.on('suspend', this.inactive)
     powerMonitor.on('user-did-resign-active', this.inactive)
+  }
+  private invalidateControl() {
+    this.revokeMicrophone?.()
+    ++this.controlRevision
+    this.controlling = false
+  }
+  private async acquire(params: { sessionId: string; epoch: number }) {
+    const window = this.window!, revision = this.controlRevision, frame = window.webContents.mainFrame
+    const current = () => this.window === window && revision === this.controlRevision && !this.mode?.viewOnly &&
+      !window.isDestroyed() && window.isFocused() && window.isVisible() && !window.isMinimized() &&
+      frame === window.webContents.mainFrame && frame.url === this.url && this.returnPermission?.() === true
+    if (!current()) throw Error('DESKTOP_WINDOW_INACTIVE')
+    if (this.acquiring === window) throw Error('DESKTOP_BUSY')
+    this.acquiring = window
+    try {
+      const result = await this.service.invoke('desktop.control.acquire', params, undefined, current)
+      if (!current()) {
+        // A release can have reached the host before the acquire. Compensate only for
+        // this session, never for a replacement viewer or a newly selected display.
+        if (this.window === window) {
+          this.invalidateControl()
+          await this.service.invoke('desktop.control.release', { sessionId: params.sessionId, epoch: params.epoch }).catch(() => {})
+        }
+        throw Error('DESKTOP_WINDOW_INACTIVE')
+      }
+      this.controlling = result.mode === 'control'
+      return result
+    } finally {
+      if (this.acquiring === window) this.acquiring = undefined
+    }
   }
   private require(event: IpcMainInvokeEvent | IpcMainEvent) {
     if (this.disposed || !this.window || this.window.isDestroyed() || event.sender !== this.window.webContents ||
@@ -127,16 +173,21 @@ export class ComputerViewerWindow {
       this.controlling = this.gameSession = false
       const watch = this.privacyWatch; this.privacyWatch = undefined; watch?.stdin?.end()
       ++this.generation
-      clearInterval(this.timer); this.timer = undefined; this.window = undefined; this.toggleFullscreen = undefined
+      clearInterval(this.timer); this.timer = undefined; this.window = undefined; this.mode = undefined
       if (window && !window.isDestroyed()) window.destroy()
       if (!this.opening) { this.releasePackage?.(); this.releasePackage = undefined }
     }
   }
-  async open(hostId: string) {
+  async open(hostId: string, options?: ComputerOpenOptions) {
+    if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).some(key => key !== 'startMini') ||
+        options.startMini !== undefined && typeof options.startMini !== 'boolean')) throw Error('INVALID_REQUEST')
     if (this.disposed || this.opening) throw Error('DESKTOP_BUSY')
     if (this.window && !this.window.isDestroyed()) {
       if (this.service.status().active) throw Error('DESKTOP_BUSY')
-      const ended = this.window; this.window = undefined; this.toggleFullscreen = undefined
+      const ended = this.window; this.window = undefined; this.mode = undefined
+      this.invalidateControl()
+      this.gameSession = false
       clearInterval(this.timer); this.timer = undefined; ended.destroy()
       this.releasePackage?.(); this.releasePackage = undefined
     }
@@ -158,7 +209,12 @@ export class ComputerViewerWindow {
         webPreferences: { preload: resolveNamedPreloadPath(appPath, 'remote-desktop-viewer'), partition: 'kun-viewer-' + randomUUID(),
           sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } })
       this.window = window
-      this.toggleFullscreen = bindViewerFullscreen(window, active => {
+      this.startMini = options?.startMini === true
+      const release = () => {
+        if (this.window !== window) return
+        this.invalidateControl(); this.service.release()
+      }
+      this.mode = new MiniWindow(window, title.mini === true, release, active => {
         if (this.window === window && !window.isDestroyed()) window.webContents.send(channels.event, { type: 'fullscreen', active })
       })
       if (process.platform === 'linux') {
@@ -169,9 +225,14 @@ export class ComputerViewerWindow {
       }
       markProtectedWindowContents(window.webContents)
       this.url = pathToFileURL(resource.entry).href
-      secureControlViewer(window, resource.entry, () => this.gameSession && this.controlling)
+      const live = () => !this.disposed && this.window === window && !window.isDestroyed() &&
+        window.isVisible() && !window.isMinimized() && performance.now() - this.heartbeatAt < 1500 &&
+        this.returnPermission?.() === true
+      const controlling = () => live() && !this.mode?.viewOnly && this.controlling
+      this.revokeMicrophone = secureControlViewer(window, resource.entry, () => this.gameSession && controlling(), controlling)
+      if (window.webContents.ipc) bindDesktopFiles(window, 'viewer', this.url, live)
       window.webContents.once('render-process-gone', () => { void this.close('viewer_crashed') })
-      window.on('blur', () => { this.controlling = false; this.service.release() })
+      window.on('blur', release)
       window.on('minimize', () => { void this.close('window_minimized') })
       window.on('hide', () => { void this.close('window_hidden') })
       window.on('close', event => { event.preventDefault(); void this.close('window_closed') })
@@ -197,7 +258,7 @@ export class ComputerViewerWindow {
     const releasePackage = this.releasePackage
     clearInterval(this.timer); this.timer = undefined
     const stopping = this.service.close(reason)
-    const window = this.window; this.window = undefined; this.toggleFullscreen = undefined
+    const window = this.window; this.window = undefined; this.mode = undefined
     if (window && !window.isDestroyed()) window.destroy()
     await stopping
     if (!this.opening && this.releasePackage === releasePackage) { releasePackage?.(); this.releasePackage = undefined }
@@ -209,6 +270,6 @@ export class ComputerViewerWindow {
     powerMonitor.removeListener('suspend', this.inactive)
     powerMonitor.removeListener('user-did-resign-active', this.inactive)
     for (const channel of [channels.configuration, channels.invoke, channels.ice, channels.close, channels.fullscreen, channels.restart,
-      channels.systemLogin, channels.lockStatus, channels.unlock]) ipcMain.removeHandler(channel)
+      channels.mini, channels.systemLogin, channels.lockStatus, channels.unlock]) ipcMain.removeHandler(channel)
   }
 }

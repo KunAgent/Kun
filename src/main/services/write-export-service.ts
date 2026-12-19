@@ -1,7 +1,9 @@
 import { BrowserWindow, dialog } from 'electron'
 import { writeClipboardRichText } from '../electron-clipboard'
 import { createRequire } from 'node:module'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import JSZip from 'jszip'
+import { renderDesignBoardsPdf } from './design-boards-pdf'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -18,7 +20,13 @@ import type {
   WriteRichClipboardPayload,
   WriteRichClipboardResult
 } from '../../shared/write-export'
-import type { DesignExportPayload, DesignExportResult } from '../../shared/design-export'
+import {
+  DESIGN_EXPORT_MAX_BOARDS,
+  DESIGN_EXPORT_MAX_DIMENSION,
+  type DesignExportBoard,
+  type DesignExportPayload,
+  type DesignExportResult
+} from '../../shared/design-export'
 import { resolveWriteMarkdownResource } from '../../shared/write-markdown-resource'
 import { resolveWorkspaceFile } from './workspace-service'
 import { copyWriteXArticleToSystemClipboard } from './write-x-article-clipboard'
@@ -627,45 +635,95 @@ export async function exportWriteDocument(
 
 function designExportSaveDialog(
   sourcePath: string,
-  format: DesignExportPayload['format'],
+  ext: 'pdf' | 'html' | 'zip',
   suggestedName: string,
   parentWindow?: BrowserWindow | null
 ): Promise<Electron.SaveDialogReturnValue> {
-  const ext = format === 'pdf' ? 'pdf' : 'html'
   const safe = suggestedName.replace(/[^\w.\- ]+/g, '').trim()
   const base = safe || basename(dirname(sourcePath)) || 'design'
   const options: Electron.SaveDialogOptions = {
     title: 'Export design',
     defaultPath: join(dirname(sourcePath), `${base}.${ext}`),
-    filters: [{ name: format === 'pdf' ? 'PDF' : 'HTML', extensions: [ext] }]
+    filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
   }
   return parentWindow ? dialog.showSaveDialog(parentWindow, options) : dialog.showSaveDialog(options)
 }
 
-/**
- * Export a design prototype (an already-complete single-file HTML document) to
- * a standalone .html or a .pdf (rendered via a hidden BrowserWindow). Reuses the
- * write-mode HTML render pipeline.
- */
+const MAX_DESIGN_HTML_BYTES = 64 * 1024 * 1024
+
+type LoadedBoard = Omit<DesignExportBoard, 'path'> & { html: string }
+
+async function loadDesignBoards(payload: DesignExportPayload) {
+  const selection: DesignExportBoard[] = payload.boards ?? [{ path: payload.path, title: basename(payload.path) }]
+  if (
+    payload.boards &&
+    (!payload.workspaceRoot?.trim() || selection[0]?.path !== payload.path || selection.length > DESIGN_EXPORT_MAX_BOARDS)
+  ) {
+    throw new Error('Invalid design board selection.')
+  }
+  const boards: LoadedBoard[] = []
+  let sourcePath = ''
+  let remaining = MAX_DESIGN_HTML_BYTES
+  for (const { path, title, width, height } of selection) {
+    if ([width, height].some((v) => v !== undefined && (!Number.isFinite(v) || v < 1 || v > DESIGN_EXPORT_MAX_DIMENSION))) {
+      throw new Error('Invalid design board dimensions.')
+    }
+    const resolved = await resolveWorkspaceFile({ path, workspaceRoot: payload.workspaceRoot })
+    if (!resolved.ok) throw new Error(resolved.message)
+    if (![path, resolved.path].every((file) => /\.html?$/i.test(file))) {
+      throw new Error('Design boards must be HTML files.')
+    }
+    sourcePath ||= resolved.path
+    if ((await stat(resolved.path)).size > remaining) throw new Error('Design export exceeds 64 MiB.')
+    const data = await readFile(resolved.path)
+    remaining -= data.length
+    if (remaining < 0) throw new Error('Design export exceeds 64 MiB.')
+    boards.push({ html: data.toString('utf8'), title, width, height })
+  }
+  return { sourcePath, boards }
+}
+
+async function zipDesignBoards(boards: LoadedBoard[]): Promise<Buffer> {
+  const zip = new JSZip()
+  const digits = Math.max(2, String(boards.length).length)
+  boards.forEach(({ title, html }, index) => {
+    const number = String(index + 1).padStart(digits, '0')
+    const stem = Array.from(title.replace(/\.html?$/i, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim())
+      .slice(0, 56).join('') || 'board'
+    zip.file(`${number}-${stem}.html`, html)
+  })
+  return zip.generateAsync({ type: 'nodebuffer' })
+}
+
+async function saveDesignExport(target: string, contents: Buffer | string): Promise<void> {
+  // Stage beside the destination so even a failed write cannot truncate an existing export.
+  const folder = await mkdtemp(join(dirname(target), '.kun-design-'))
+  const staged = join(folder, 'export')
+  try {
+    await writeFile(staged, contents)
+    await rename(staged, target)
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 export async function exportDesignPrototype(
   payload: DesignExportPayload,
   options?: { parentWindow?: BrowserWindow | null }
 ): Promise<DesignExportResult> {
   try {
-    const resolved = await resolveWorkspaceFile({ path: payload.path, workspaceRoot: payload.workspaceRoot })
-    if (!resolved.ok) return { ok: false, canceled: false, message: resolved.message }
-    const html = await readFile(resolved.path, 'utf8')
-    const dialogResult = await designExportSaveDialog(resolved.path, payload.format, payload.filename ?? '', options?.parentWindow)
-    if (dialogResult.canceled || !dialogResult.filePath) return { ok: false, canceled: true }
-    const ext = payload.format === 'pdf' ? '.pdf' : '.html'
-    const targetPath = dialogResult.filePath.toLowerCase().endsWith(ext)
-      ? dialogResult.filePath
-      : `${dialogResult.filePath}${ext}`
-    if (payload.format === 'pdf') {
-      await writeFile(targetPath, await renderHtmlDocument(html, 'pdf'))
+    const { sourcePath, boards } = await loadDesignBoards(payload)
+    const ext = payload.format === 'html' && boards.length > 1 ? 'zip' : payload.format
+    const { canceled, filePath } = await designExportSaveDialog(sourcePath, ext, payload.filename ?? '', options?.parentWindow)
+    if (canceled || !filePath) return { ok: false, canceled: true }
+    const targetPath = filePath.toLowerCase().endsWith(`.${ext}`) ? filePath : `${filePath}.${ext}`
+    let contents: Buffer | string
+    if (ext === 'pdf') {
+      contents = payload.boards ? await renderDesignBoardsPdf(boards) : await renderHtmlDocument(boards[0].html, 'pdf')
     } else {
-      await writeFile(targetPath, html, 'utf8')
+      contents = ext === 'zip' ? await zipDesignBoards(boards) : boards[0].html
     }
+    await saveDesignExport(targetPath, contents)
     return { ok: true, path: targetPath, format: payload.format, exportedAt: new Date().toISOString() }
   } catch (error) {
     return {

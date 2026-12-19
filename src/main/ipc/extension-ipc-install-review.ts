@@ -65,6 +65,7 @@ export async function resolveInstallIdentity(
     extensionId: `${manifest.publisher}.${manifest.name}`,
     extensionVersion: manifest.version,
     requestedPermissions: [...manifest.permissions],
+    modelProvider: manifest.contributes.modelProviders.length > 0,
     sourceKind: 'Development directory',
     sourceLabel: request.path,
     mutable: true,
@@ -77,6 +78,7 @@ type ExtensionInstallReview = {
   extensionId: string
   extensionVersion: string
   requestedPermissions: string[]
+  modelProvider?: boolean
   sourceKind: string
   sourceLabel: string
   mutable: boolean
@@ -223,7 +225,7 @@ export function formatPermissionChangeReviewDetail(
   const removed = [...current].filter((permission) => !next.has(permission)).sort()
   const resulting = [...next].sort()
   const list = (values: readonly string[]): string => values.length > 0
-    ? boundedReviewList(values, 40)
+    ? boundedReviewList(values, values.length)
     : '• none'
   return [
     'This permission change applies only to the selected workspace.',
@@ -232,7 +234,7 @@ export function formatPermissionChangeReviewDetail(
     `Resulting broker permissions:\n${list(resulting)}`,
     `Host-authored risk summary:\n${boundedReviewList(permissionRiskLabels(resulting), 12)}`,
     'Broker permissions are capability gates; the extension Node host itself is not an operating-system sandbox.'
-  ].join('\n\n').slice(0, 16_384)
+  ].join('\n\n')
 }
 
 export function formatInstallReviewDetail(review: ExtensionInstallReview): string {
@@ -241,7 +243,7 @@ export function formatInstallReviewDetail(review: ExtensionInstallReview): strin
     : review.signatureStatus === 'present-unverified'
       ? 'signature present, but not verified by Kun'
       : 'unsigned'
-  const permissions = boundedReviewList(review.requestedPermissions, 40)
+  const permissions = boundedReviewList(review.requestedPermissions, review.requestedPermissions.length)
   const risks = boundedReviewList(review.contributionRisks, 12)
   return [
     'Extensions with Node entrypoints execute with your operating-system user privileges. Broker permissions are not an OS sandbox.',
@@ -257,7 +259,7 @@ export function formatInstallReviewDetail(review: ExtensionInstallReview): strin
     review.sourceKind === 'Custom HTTPS Index'
       ? 'Kun will download this exact version, verify the displayed SHA-256, then revalidate the package manifest, integrity, compatibility, and permission metadata before activation.'
       : 'Kun will revalidate package integrity, compatibility, and declared resources before activation.'
-  ].join('\n\n').slice(0, 16_384)
+  ].join('\n\n')
 }
 
 function boundedReviewList(values: readonly string[], maximum: number): string {

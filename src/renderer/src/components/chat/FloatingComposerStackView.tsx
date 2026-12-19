@@ -6,6 +6,7 @@ import { ComposerTrayHost } from './composer-tray/ComposerTrayHost'
 import type { TrayKindId } from './composer-tray/tray-kind'
 import { FloatingComposerGoalPanel } from './FloatingComposerGoalPanel'
 import { FloatingComposerSurfaceView } from './FloatingComposerSurfaceView'
+import { LocalProviderInstallBanner } from './LocalProviderInstallBanner'
 import { useTopicBriefCapsule } from './TopicBriefCapsule'
 
 /**
@@ -22,7 +23,7 @@ export function FloatingComposerStackView({
     FloatingComposerFileMentionMenu, FloatingComposerQueuedMessages, FloatingComposerSlashCommandMenu,
     activeThreadId, applySlashCommand, busy, composerMenuOpen,
     currentTurnOrchestration, draft, fileMentions, filteredSlashCommands, highlightedSlashCommand,
-    onReorderQueuedMessage, onResumeQueuedMessages, onGuideQueuedMessage, onRemoveQueuedMessage,
+    onReorderQueuedMessage, onResumeQueuedMessages, onGuideQueuedMessage, onSendScheduledMessageNow, onRescheduleQueuedMessage, onRemoveQueuedMessage,
     onRestoreQueuedMessageToComposer, queuedMessages, route, slashCommandMenu, slashQuery
   } = context
   // Only the running turn's own runtime report says how guidance reaches it.
@@ -38,6 +39,8 @@ export function FloatingComposerStackView({
       guidanceTarget={currentTurnOrchestration === 'graph' ? 'graph' : steering === 'live' ? 'turn' : steering}
       onRemove={onRemoveQueuedMessage}
       onGuide={onGuideQueuedMessage}
+      onSendScheduledNow={onSendScheduledMessageNow}
+      onReschedule={onRescheduleQueuedMessage}
       onRestoreToComposer={onRestoreQueuedMessageToComposer
         ? async (id: string) => {
             const restored = await onRestoreQueuedMessageToComposer(id)
@@ -92,7 +95,20 @@ export function FloatingComposerStackView({
         topicControls={toolbarVisible ? topic?.controls : null}
         aboveInput={(
           <FloatingComposerAboveInputStack
-            flowPanels={<>{topic?.sheet}{!toolbarVisible && topic?.controls}</>}
+            flowPanels={(
+              <>
+                {topic?.sheet}
+                {!toolbarVisible && topic?.controls}
+                <LocalProviderInstallBanner
+                  route={route}
+                  side={context.side}
+                  busy={busy}
+                  activeThreadId={activeThreadId}
+                  workspaceRoot={context.effectiveWorkspaceRoot}
+                  zh={Boolean(context.i18n?.language?.toLowerCase().startsWith('zh'))}
+                />
+              </>
+            )}
             tray={tray}
           />
         )}

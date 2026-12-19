@@ -124,7 +124,7 @@ it('fails closed with a diagnostic instead of throwing when envelope constructio
   await expect(sink.requestApproval({
     kind: 'command',
     summary: 'huge command',
-    detail: { command: 'x'.repeat(2_500) }
+    detail: { command: 'x'.repeat(8_193) }
   })).resolves.toEqual({ decision: 'decline' })
   expect(approve).not.toHaveBeenCalled()
   expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining('approval request failed closed'))
@@ -139,7 +139,13 @@ it('fails closed with a diagnostic instead of throwing when envelope constructio
   expect(approve).not.toHaveBeenCalled()
 })
 
-it('emits a schema-valid approval_requested event through the delegated approval pipeline', async () => {
+const longCommand = 'echo '.padEnd(2_113 - ' && echo end'.length, 'x') + ' && echo end'
+
+it.each([
+  { command: "Get-Content -LiteralPath './frontend/package.json' -Raw", risky: false, decision: 'allow', expected: 'accept' },
+  { command: longCommand, risky: false, decision: 'allow', expected: 'accept' },
+  { command: longCommand, risky: true, decision: 'deny', expected: 'decline' }
+] as const)('emits a valid delegated command event and honors the gate ($decision, risky=$risky, case $#)', async ({ command, risky, decision, expected }) => {
   const gate = new InMemoryApprovalGate()
   const recorded: unknown[] = []
   const events = {
@@ -175,9 +181,10 @@ it('emits a schema-valid approval_requested event through the delegated approval
 
   const pending = sink.requestApproval({
     kind: 'command',
-    summary: "Get-Content -LiteralPath './frontend/package.json' -Raw",
+    summary: command,
+    risky,
     detail: {
-      command: "Get-Content -LiteralPath './frontend/package.json' -Raw",
+      command,
       cwd: '/repo',
       reason: 'Inspect dependencies',
       commandActions: [{ type: 'read' }]
@@ -185,8 +192,17 @@ it('emits a schema-valid approval_requested event through the delegated approval
   })
   await new Promise((resolve) => setImmediate(resolve))
   expect(recorded).toHaveLength(1)
-  gate.decide('approval-1', 'allow')
-  await expect(pending).resolves.toEqual({ decision: 'accept' })
+  const event = ApprovalEvent.parse(recorded[0])
+  expect(event.kind).toBe('approval_requested')
+  expect(event.action?.targets).toContainEqual({ kind: 'command', value: command })
+  if (risky) expect(event.action?.requiresUserDecision).toBe(true)
+  if (command === longCommand) {
+    expect(command).toHaveLength(2_113)
+    expect(Buffer.byteLength(event.action!.reason)).toBeLessThanOrEqual(2_048)
+    expect(Buffer.byteLength(event.summary!)).toBeLessThanOrEqual(2_048)
+  }
+  gate.decide('approval-1', decision)
+  await expect(pending).resolves.toEqual({ decision: expected })
 })
 
 it('allocates unique itemIds, persists user_input item/events, and settles select responses as answers.value', async () => {

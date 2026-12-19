@@ -4,6 +4,9 @@ import { isPatrolRoom, RoomPatrolList } from './RoomGitHubPatrol'
 import { Cpu, Eraser, Radar, Trash2, UserX } from 'lucide-react'
 import { KubaiFolderOpen as FolderOpen, KubaiSquarePen as SquarePen } from '../icons/kubai-main-icons'
 import type { AgentDirectActivity, AgentIdentity, Room } from '@shared/rooms-api'
+import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
+import { isRemoteWeb } from '../../lib/remote-mobile'
+import { KunPhoneConnection } from '../remote/KunPhoneConnection'
 import { RoomAvatar } from './RoomAvatar'
 import { AgentLongTermMemory } from './AgentLongTermMemory'
 import { CodingAgentEngineCard } from './RoomCodingAgentParts'
@@ -64,6 +67,8 @@ export function AgentInfoBoard({ room, agent, models, activity, active = true, o
         { id: 'context', icon: Eraser, label: t('conversationInfoNewContext'), onClick: onNewContext, disabled: archived }
       ]} />
     </section>
+    {active && !archived && !member.removedAt && member.participantAgentId === KUN_DEFAULT_AGENT_ID && !isRemoteWeb()
+      ? <KunPhoneConnection /> : null}
     <InfoSection title={t('conversationInfoModels')}>
       {agent?.executor ? <CodingAgentEngineCard agent={agent} model={models?.roomOverride?.model} /> : <div className="conversation-info-models">
         <InfoModelCard label={t('conversationInfoMainModel')} binding={models?.main} available={models?.mainAvailable}

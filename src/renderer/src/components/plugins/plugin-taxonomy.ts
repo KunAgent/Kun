@@ -13,6 +13,7 @@ export type CategoryOption = { id: string; label: string; count: number }
 const BUILTIN_CATEGORY_KEYS: Record<string, string> = {
   search: 'pluginsCatSearch',
   developer: 'pluginsCatDeveloper',
+  design: 'pluginsCatDesign',
   productivity: 'pluginsCatProductivity',
   browser: 'pluginsCatBrowser',
   development: 'pluginsCatDevelopment',

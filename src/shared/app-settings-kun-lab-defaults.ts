@@ -2,6 +2,7 @@ import type { KunLabPptAgentSettingsV1, KunLabSettingsV1 } from './app-settings-
 
 export function defaultKunLabSettings(): KunLabSettingsV1 {
   return {
+    kundive: { enabled: true, providerId: '', accountId: '', model: '' },
     pptAgent: {
       enabled: true,
       imageAssets: true

@@ -6,6 +6,7 @@ import type { AppRoute } from '../../store/chat-store-types'
 import type { ComposerFileReference } from '../../lib/composer-file-references'
 import type { DesignComposerContext } from '../../design/design-composer-context'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
+import type { ScheduledSendSelection } from './ScheduledSendPopover'
 import type {
   AgentPermissionContext,
   ComposerExecutionSettings
@@ -82,6 +83,7 @@ export function steerableQueuedMessage(
   running: boolean
 ): QueuedComposerMessage | null {
   if (!message || !running) return null
+  if (message.scheduledFor) return null
   if (message.editIntent || message.steeringRequest) return null
   if (
     message.deliveryState === 'starting' ||
@@ -275,6 +277,8 @@ export type FloatingComposerProps = {
     position: 'before' | 'after'
   ) => void
   onGuideQueuedMessage?: (id: string) => void | Promise<unknown>
+  onSendScheduledMessageNow?: (id: string) => void | Promise<unknown>
+  onRescheduleQueuedMessage?: (id: string, input: ScheduledSendSelection) => void | Promise<unknown>
   onResumeQueuedMessages?: () => void | Promise<unknown>
   attachments?: AttachmentReference[]
   attachmentUploadEnabled?: boolean
@@ -317,7 +321,7 @@ export type FloatingComposerProps = {
   onOpenFileReferencePicker?: () => void
   onOpenDesignReferencePicker?: () => void
   onRemoveFileReference?: (relativePath: string) => void
-  onSend: () => void
+  onSend: (schedule?: ScheduledSendSelection) => void
   onInterrupt: (options?: { discard?: boolean }) => void
   onPlanCommand?: () => void
   onNewCommand?: () => void

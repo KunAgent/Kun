@@ -16,6 +16,13 @@ export type ChromiumCookieRow = {
   name: string
   value: string
   hostKey: string
+  attributes?: {
+    path: string
+    secure: boolean
+    httpOnly: boolean
+    sameSite: 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+    expirationDate?: number
+  }
 }
 
 export type ChromiumSafeStorageLabel = {
@@ -209,6 +216,8 @@ export type ReadChromiumCookiesForDomainsOptions = {
   browsers?: ChromiumBrowserCookieSource[]
   candidates?: ChromiumCookieDatabaseCandidate[]
   domainSuffixes?: string[]
+  /** A user-selected profile and exact cookie scopes only. Never scan other profiles. */
+  siteHostKeys?: readonly string[]
   cookieNames?: Set<string>
   readSafeStoragePassword?: (
     label: ChromiumSafeStorageLabel
@@ -238,6 +247,10 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
 ): Promise<ChromiumCookieReadResult> {
   const domainSuffixes = options.domainSuffixes ?? ['opencode.ai', 'app.opencode.ai']
   const cookieNames = options.cookieNames
+  const siteHostKeys = options.siteHostKeys
+  if (siteHostKeys && (!siteHostKeys.length || options.candidates?.length !== 1)) {
+    throw new Error('A site import requires one profile and a nonempty scope')
+  }
   const candidates = options.candidates ??
     listChromiumCookieDatabaseCandidates(options)
   const passwordCache = new Map<string, string | undefined>()
@@ -249,21 +262,21 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
     try {
       if (!(await cookieDatabaseExists(candidate.databasePath))) continue
       scannedDatabases += 1
-      const rows = await readCookiesFromDatabase(candidate.databasePath, domainSuffixes)
+      const rows = await readCookiesFromDatabase(candidate.databasePath, domainSuffixes, siteHostKeys)
       const matched = rows.filter((row) =>
         cookieNames ? cookieNames.has(row.name.toLowerCase()) : true
       )
       if (matched.length === 0) continue
       foundAuthRows = true
 
-      const plaintext = matched.filter((row) => row.value.trim().length > 0)
-      if (plaintext.length > 0) {
+      const plaintext = matched.filter((row) => siteHostKeys
+        ? row.encryptedValue.length === 0
+        : row.value.trim().length > 0)
+        .map((row) => cookieWithAttributes(row, row.value))
+      const encrypted = matched.filter((row) => row.encryptedValue.length > 0)
+      if (plaintext.length > 0 && (!siteHostKeys || !encrypted.length)) {
         return {
-          cookies: plaintext.map((row) => ({
-            name: row.name,
-            value: row.value,
-            hostKey: row.hostKey
-          })),
+          cookies: plaintext,
           diagnosis: {
             kind: 'success',
             browserId: candidate.browser.id,
@@ -273,7 +286,6 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
         }
       }
 
-      const encrypted = matched.filter((row) => row.encryptedValue.length > 0)
       if (encrypted.length === 0) continue
       const platform = options.platform ?? process.platform
       if (platform !== 'darwin') {
@@ -311,12 +323,12 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
           row.hostKey,
           row.databaseVersion
         )
-        if (!value?.trim()) continue
-        decrypted.push({ name: row.name, value, hostKey: row.hostKey })
+        if (value === undefined || (!siteHostKeys && !value.trim())) continue
+        decrypted.push(cookieWithAttributes(row, value))
       }
-      if (decrypted.length > 0) {
+      if (decrypted.length > 0 && (!siteHostKeys || decrypted.length === encrypted.length)) {
         return {
-          cookies: decrypted,
+          cookies: [...plaintext, ...decrypted],
           diagnosis: {
             kind: 'success',
             browserId: candidate.browser.id,
@@ -333,6 +345,7 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
         reason: 'decrypt_failed'
       }
     } catch {
+      if (siteHostKeys) throw new Error('Selected browser profile is unavailable')
       // Locked DBs and unexpected IO failures are expected; try the next source.
     }
   }
@@ -353,7 +366,7 @@ export async function readChromiumCookiesForDomainsWithDiagnosis(
 export function listChromiumCookieDatabaseCandidates(
   options: Omit<
     ReadChromiumCookiesForDomainsOptions,
-    'candidates' | 'domainSuffixes' | 'cookieNames' | 'readSafeStoragePassword'
+    'candidates' | 'domainSuffixes' | 'siteHostKeys' | 'cookieNames' | 'readSafeStoragePassword'
   > = {}
 ): ChromiumCookieDatabaseCandidate[] {
   const platform = options.platform ?? process.platform
@@ -453,16 +466,20 @@ export function decryptChromiumCookieValue(
     }
     value = value.subarray(expectedDomainHash.length)
   }
-  const text = value.toString('utf8')
-  return text.length > 0 ? text : undefined
+  // An empty cookie is valid. Keep it distinct from a failed read.
+  return value.toString('utf8')
 }
 
-type RawCookieRow = {
-  name: string
-  value: string
-  hostKey: string
+type RawCookieRow = ChromiumCookieRow & {
   encryptedValue: Buffer
   databaseVersion: number
+}
+
+function cookieWithAttributes(row: RawCookieRow, value: string): ChromiumCookieRow {
+  return {
+    name: row.name, value, hostKey: row.hostKey,
+    ...(row.attributes ? { attributes: row.attributes } : {})
+  }
 }
 
 async function cookieDatabaseExists(databasePath: string): Promise<boolean> {
@@ -494,8 +511,20 @@ function directoryExistsSync(directoryPath: string): boolean {
 
 async function readCookiesFromDatabase(
   databasePath: string,
-  domainSuffixes: string[]
+  domainSuffixes: string[],
+  siteHostKeys?: readonly string[]
 ): Promise<RawCookieRow[]> {
+  // A site import must not make a temporary copy of the whole profile or
+  // fall back to the quota reader's suffix query / metadata-free CLI format.
+  if (siteHostKeys) {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(databasePath, { readOnly: true })
+    try {
+      return selectCookieRows(database, domainSuffixes, siteHostKeys)
+    } finally {
+      database.close()
+    }
+  }
   const tempRoot = await mkdtemp(join(tmpdir(), 'kun-chromium-cookies-'))
   const copiedDb = join(tempRoot, 'Cookies')
   try {
@@ -525,42 +554,60 @@ async function readCookiesFromDatabase(
     try {
       database.pragma('query_only = ON')
       database.pragma('busy_timeout = 250')
-      const versionRow = database.prepare(
-        "SELECT value FROM meta WHERE key = 'version' LIMIT 1"
-      ).get() as { value?: string | number } | undefined
-      const databaseVersion = Number(versionRow?.value ?? 0)
-      const where = domainSuffixes
-        .map(() => 'host_key LIKE ?')
-        .join(' OR ')
-      const params = domainSuffixes.map((suffix) => `%${suffix}`)
-      const rows = database.prepare(`
-        SELECT host_key AS hostKey, name, value, encrypted_value AS encryptedValue
-        FROM cookies
-        WHERE ${where}
-      `).all(...params) as Array<{
-        hostKey?: unknown
-        name?: unknown
-        value?: unknown
-        encryptedValue?: unknown
-      }>
-      return rows.flatMap((row) => {
-        const hostKey = typeof row.hostKey === 'string' ? row.hostKey : ''
-        const name = typeof row.name === 'string' ? row.name : ''
-        if (!hostKey || !name) return []
-        const value = typeof row.value === 'string' ? row.value : ''
-        const encryptedValue = Buffer.isBuffer(row.encryptedValue)
-          ? row.encryptedValue
-          : row.encryptedValue instanceof Uint8Array
-            ? Buffer.from(row.encryptedValue)
-            : Buffer.alloc(0)
-        return [{ name, value, hostKey, encryptedValue, databaseVersion }]
-      })
+      return selectCookieRows({ prepare: sql => database.prepare<string[]>(sql) }, domainSuffixes)
     } finally {
       database.close()
     }
   } finally {
     await rm(tempRoot, { recursive: true, force: true })
   }
+}
+
+function selectCookieRows(
+  database: { prepare(sql: string): { get(): unknown; all(...params: string[]): unknown[] } },
+  domainSuffixes: string[],
+  siteHostKeys?: readonly string[]
+): RawCookieRow[] {
+  const versionRow = database.prepare(
+    "SELECT value FROM meta WHERE key = 'version' LIMIT 1"
+  ).get() as { value?: string | number } | undefined
+  const databaseVersion = Number(versionRow?.value ?? 0)
+  const where = siteHostKeys
+    ? `host_key IN (${siteHostKeys.map(() => '?').join(',')}) AND top_frame_site_key = ''
+       AND (has_expires = 0 OR expires_utc > ?) LIMIT 181`
+    : domainSuffixes.map(() => 'host_key LIKE ?').join(' OR ')
+  // Chromium timestamps are in microseconds since 1601. Convert inside
+  // SQLite so the original timestamp never loses precision in JavaScript.
+  const params = siteHostKeys
+    ? [...siteHostKeys, String((BigInt(Date.now()) + 11644473600000n) * 1000n)]
+    : domainSuffixes.map((suffix) => `%${suffix}`)
+  const metadata = siteHostKeys
+    ? ', path, is_secure, is_httponly, samesite, has_expires, (expires_utc - 11644473600000000) / 1000000.0 AS expiry'
+    : ''
+  const rows = database.prepare(`
+    SELECT host_key AS hostKey, name, value, encrypted_value AS encryptedValue ${metadata}
+    FROM cookies WHERE ${where}
+  `).all(...params) as Record<string, unknown>[]
+  if (siteHostKeys && rows.length > 180) throw new Error('Too many site cookies')
+  return rows.flatMap((row) => {
+    const { hostKey, name } = row
+    if (!hostKey || typeof hostKey !== 'string' || !name || typeof name !== 'string') return []
+    const value = typeof row.value === 'string' ? row.value : ''
+    const encryptedValue = row.encryptedValue instanceof Uint8Array
+      ? Buffer.from(row.encryptedValue) : Buffer.alloc(0)
+    const result: RawCookieRow = { name, value, hostKey, encryptedValue, databaseVersion }
+    if (siteHostKeys) {
+      const sameSite = (['unspecified', 'no_restriction', 'lax', 'strict'] as const)[Number(row.samesite) + 1]
+      if (!siteHostKeys.includes(hostKey) || typeof row.path !== 'string' || !sameSite ||
+          typeof row.samesite !== 'number' || ![row.is_secure, row.is_httponly, row.has_expires]
+            .every(flag => flag === 0 || flag === 1)) return []
+      result.attributes = {
+        path: row.path, secure: row.is_secure === 1, httpOnly: row.is_httponly === 1, sameSite,
+        ...(row.has_expires === 1 ? { expirationDate: Number(row.expiry) } : {})
+      }
+    }
+    return [result]
+  })
 }
 
 async function readCookiesFromDatabaseWithSqliteCli(

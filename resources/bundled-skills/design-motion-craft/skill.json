@@ -1,0 +1,29 @@
+{
+  "id": "design-motion-craft",
+  "name": "Design Motion Craft",
+  "version": "1.0.0",
+  "description": "Design living, motion-rich UI boards and component prototypes with offline KunMotion primitives (spring, stagger, ola interpolation, SVG draw, counters), Motion/Anime.js patterns, and Lottie guidance.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/design-motion",
+      "/motion-craft"
+    ],
+    "promptPatterns": [
+      "动效设计",
+      "交互动效",
+      "微交互",
+      "弹簧动画",
+      "living UI",
+      "motion design",
+      "micro-interaction",
+      "spring animation",
+      "animejs",
+      "Lottie"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 0
+}

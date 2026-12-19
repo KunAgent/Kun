@@ -91,6 +91,43 @@ afterEach(async () => {
   }
 })
 
+it('keeps quota-blocked evidence and retries it once with the newly selected account', async () => {
+  const f = await fixture()
+  const original = f.deps.peerModels!.client
+  const limited: ModelClient = { provider: 'codex', model: 'gpt-5', async *stream() {
+    yield { kind: 'error', message: 'HTTP 429 insufficient_quota sensitive-detail' }
+  } }
+  const selected = { kind: 'harness', harnessId: 'claude-code', accountId: 'work', model: 'claude-sonnet', reasoningEffort: 'high' } as const
+  const settings: NonNullable<RoomRuntimeDeps['memoryExtraction']> = {
+    settings: () => ({ mode: 'custom', primary: { kind: 'harness', harnessId: 'codex', model: 'gpt-5' } }),
+    assertProviderRevision: vi.fn(), harnessClient: async target => target.harnessId === 'codex' ? limited : original
+  }
+  f.deps.memoryExtraction = settings
+  await f.capture.tick()
+  await f.publish('blocked-response')
+  await f.capture.tick(); await setImmediate(); await f.capture.tick()
+  const [job] = await f.store.list('agent_memory_job', { phase: 'capture', participantAgentId: f.actor.id, summaryOnly: true })
+  expect(job.value).toMatchObject({ status: 'deferred', attempts: 1, error: 'memory_quota_exhausted' })
+  expect(job.value).not.toHaveProperty('snapshot')
+  expect(JSON.stringify(await f.store.list('room_run', { phase: 'memory' }))).not.toContain('sensitive-detail')
+  expect(f.calls()).toBe(0)
+  const jobs = [{ id: job.id, revision: job.revision }]
+  const retry = { clientRequestId: 'retry', jobs }
+  await expect(f.capture.retry('another-agent', retry)).rejects.toThrow(/no eligible/)
+  settings.settings = () => ({ mode: 'custom', primary: selected })
+  const request = vi.spyOn(original, 'stream')
+  expect(await f.capture.retry(f.actor.id, retry)).toEqual({ queued: 1 })
+  expect(await f.capture.retry(f.actor.id, retry)).toEqual({ queued: 1 })
+  await expect(f.capture.retry(f.actor.id, { ...retry, clientRequestId: 'stale' })).rejects.toThrow(/no eligible/)
+  await f.capture.tick(); await setImmediate(); await f.capture.tick(); await f.capture.tick()
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ model: selected.model, providerId: 'harness:claude-code',
+    accountId: selected.accountId, reasoningEffort: 'high', tools: [], privateModelUtility: true }))
+  expect((await f.memory.list(f.actor.id, {})).memories).toHaveLength(1)
+  expect((await f.store.get('agent_memory_job', job.id))?.value).toMatchObject({ status: 'completed', retryGeneration: 1 })
+  expect(await f.store.list('room_run', { phase: 'memory' })).toHaveLength(2)
+})
+
 it('captures attributed completed work without waking discussion or reprocessing old history', async () => {
   const f = await fixture()
   await f.publish('old-history')

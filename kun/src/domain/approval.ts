@@ -1,3 +1,4 @@
+import { approvalTargetByteLimit } from '../contracts/approvals.js'
 import type {
   ApprovalActionEnvelope,
   ApprovalActionKind,
@@ -82,7 +83,6 @@ const MAX_ACTION_KEYS = 32
 const MAX_ACTION_ARRAY_ITEMS = 24
 const MAX_ACTION_DEPTH = 4
 const MAX_ACTION_TARGETS = 16
-const MAX_ACTION_TARGET_BYTES = 2_048
 const REDACTED = '[redacted]'
 const SENSITIVE_KEYS = new Set([
   'apikey',
@@ -246,15 +246,19 @@ function collectApprovalTargets(
 ): ApprovalActionTarget[] {
   const targets: ApprovalActionTarget[] = []
   const add = (target: ApprovalActionTarget): void => {
+    const limit = approvalTargetByteLimit(target.kind)
+    const checkSize = (text: string): void => {
+      if (utf8PrefixWithinBytes(text, 0, limit).end !== text.length) {
+        throw new Error(`approval ${target.kind} target exceeds the safe ${limit}-byte limit`)
+      }
+    }
+    // Redaction must not let an oversized raw command through.
+    if (target.kind === 'command') checkSize(target.value)
     const value = redactApprovalSensitiveText(target.value)
     if (!value.trim()) {
       throw new Error(`approval ${target.kind} target is empty`)
     }
-    if (boundedText(value, MAX_ACTION_TARGET_BYTES) !== value) {
-      throw new Error(
-        `approval ${target.kind} target exceeds the safe ${MAX_ACTION_TARGET_BYTES}-byte limit`
-      )
-    }
+    if (target.kind !== 'command' || value !== target.value) checkSize(value)
     if (targets.some((candidate) =>
       candidate.kind === target.kind && candidate.value === value
     )) {

@@ -8,6 +8,7 @@ import {
   applyCursorSpotlight,
   applyCursorSpotlightColor,
   applyDarkUiColors,
+  applyStreamingTextEffect,
   applyTheme,
   applyUiFontScale,
   applyWriteTypography
@@ -20,7 +21,8 @@ import {
 
 export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWriteDebugEntries: () => Promise<void>; retryLoad: () => void } {
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const { category, setCategory, form, setForm, setLoadError, setLogPath, setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugLoading, setWriteDebugError, extensionContributionSnapshotReady, extensionSettingsAvailable, settingsScrollerRef, persistedSettingsRef, formTheme, formUiFontScale, formChatContentMaxWidthPx, writeTypography, formCursorSpotlight, formCursorSpotlightColor, formDarkUiColors } = scope
+  const { rebaseKundive } = scope
+  const { category, setCategory, form, setForm, setLoadError, setLogPath, setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugLoading, setWriteDebugError, extensionContributionSnapshotReady, extensionSettingsAvailable, settingsScrollerRef, persistedSettingsRef, formTheme, formUiFontScale, formChatContentMaxWidthPx, writeTypography, formCursorSpotlight, formCursorSpotlightColor, formStreamingTextEffect, formDarkUiColors } = scope
   useEffect(() => {
     if (
       category === 'extensions' &&
@@ -39,7 +41,7 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
       .getSettings({ forceRefresh: true })
       .then((s) => {
         if (!cancelled) {
-          const next = coerceRendererSettings(s)
+          const next = rebaseKundive(coerceRendererSettings(s), 0)
           persistedSettingsRef.current = next
           setForm(next)
         }
@@ -50,7 +52,7 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
     return () => {
       cancelled = true
     }
-  }, [loadAttempt, persistedSettingsRef, setForm, setLoadError])
+  }, [loadAttempt, persistedSettingsRef, setForm, setLoadError, rebaseKundive])
 
   useEffect(() => {
     if (!formTheme || formUiFontScale == null || formChatContentMaxWidthPx == null) return
@@ -65,6 +67,12 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
     }
     applyCursorSpotlightColor(formCursorSpotlightColor)
   }, [formCursorSpotlight, formCursorSpotlightColor])
+
+  useEffect(() => {
+    if (formStreamingTextEffect) {
+      applyStreamingTextEffect(formStreamingTextEffect)
+    }
+  }, [formStreamingTextEffect])
 
   const formColorPalette = form?.colorPalette
   useEffect(() => {

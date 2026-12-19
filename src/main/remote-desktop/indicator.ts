@@ -1,14 +1,17 @@
-import { app, Menu, powerSaveBlocker, Tray } from 'electron'
+import { app, Menu, Tray } from 'electron'
 import trayIcon from '../../asset/img/remote-desktop-tray.png?url'
 import trayIconRetina from '../../asset/img/remote-desktop-tray@2x.png?url'
 import { createMultiScaleIcon, prepareTrayIcon } from '../app-icon'
+import { desktopSessionPower, type DesktopSessionPower } from './session-power'
 import type { DesktopEngineDependencies } from './session-service'
 
 type DesktopIndicatorPort = NonNullable<DesktopEngineDependencies['indicator']>
 type IndicatorStatus = Parameters<DesktopIndicatorPort['show']>[0]
 
 export class DesktopShareIndicator implements DesktopIndicatorPort {
-  private active?: { tray: Tray; end: () => void; blocker?: number }
+  private active?: { tray: Tray; end: () => void; release?: () => void }
+
+  constructor(private readonly power: DesktopSessionPower = desktopSessionPower) {}
 
   show(value: IndicatorStatus, end: () => void): void {
     this.hide()
@@ -22,8 +25,7 @@ export class DesktopShareIndicator implements DesktopIndicatorPort {
       throw error
     }
     // A failed power request must not remove the user's stop action.
-    try { this.active.blocker = powerSaveBlocker.start('prevent-app-suspension') }
-    catch { /* Some hosts do not provide power management. */ }
+    this.active.release = this.power.open()
   }
 
   update(value: IndicatorStatus): void {
@@ -41,11 +43,18 @@ export class DesktopShareIndicator implements DesktopIndicatorPort {
     ]))
   }
 
+  /** The stop action stays visible until resource cleanup is confirmed. */
+  releasePower(): void {
+    const active = this.active
+    if (!active) return
+    active.release?.()
+    active.release = undefined
+  }
+
   hide(): void {
     const active = this.active
+    this.releasePower()
     this.active = undefined
-    try { if (active?.blocker !== undefined) powerSaveBlocker.stop(active.blocker) }
-    catch { /* The power service may already be gone during shutdown. */ }
     active?.tray.destroy()
   }
 }

@@ -482,12 +482,12 @@ export function Workbench(): ReactElement {
     setAttachmentUploadError, setClawChannelModel, setError, setInput, threads, workspaceRoot,
     appendLocalClawTurn
   })
-  const handleSend = useCallback((): void => {
-    if (route === 'chat' && !activeSddDraft && taskSurface === 'design') {
+  const handleSend = useCallback((schedule?: import('./chat/ScheduledSendPopover').ScheduledSendSelection): void => {
+    if (!schedule && route === 'chat' && !activeSddDraft && taskSurface === 'design') {
       void sendDesignPrompt(readComposerDraft())
       return
     }
-    handleCodeSend()
+    handleCodeSend(schedule)
   }, [activeSddDraft, handleCodeSend, route, sendDesignPrompt, taskSurface])
 
   const {

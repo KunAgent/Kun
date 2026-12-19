@@ -1,3 +1,4 @@
+import { ScrollRail } from '../ScrollRail'
 import type { Dispatch, DragEvent as ReactDragEvent, FormEvent,
   MouseEvent as ReactMouseEvent, ReactElement, SetStateAction } from 'react'
 import {
@@ -7,7 +8,7 @@ import {
   KubaiPlus as Plus
 } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
-import { codeWorkspaceProjectDisplayName, codeWorkspaceProjectFolderCount } from '../../lib/code-workspace-folder-sets'
+import { codeWorkspaceProjectDisplayName } from '../../lib/code-workspace-folder-sets'
 import { useChatStore } from '../../store/chat-store'
 import { workspaceRootIdentityKey } from '../../lib/workspace-path'
 import { ListExitRow } from '../sidebar/ListExitRow'
@@ -32,9 +33,9 @@ import {
 import { SidebarProjectsDialogs } from './SidebarProjectsDialogs'
 import { SidebarScheduledThreadsHint } from './SidebarScheduledThreadsHint'
 import {
+  resolvedScheduledActivityForThread,
   sidebarThreadActivity,
   sortSidebarThreads,
-  workspaceContextLabel,
   worktreeRecordForSidebarThread,
   type SidebarThreadWorktreeRecord,
   type SidebarThreadWorktrees,
@@ -193,8 +194,9 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
   ): ReactElement => {
     const activity = sidebarThreadActivity(thread, sidebarThreadActivityContext)
     return (
-      <ListExitRow key={thread.id} exiting={exiting} gap={3}>
+      <ListExitRow key={thread.id} exiting={exiting} gap={folderId ? 3 : 2}>
         <ThreadRow
+          layout={folderId ? 'folder' : 'project'}
           thread={thread}
           worktreeRecord={worktreeRecordForSidebarThread(thread, threadWorktrees)}
           active={!exiting && (activeView === 'chat' || activeView === 'write') && activeThreadId === thread.id}
@@ -205,7 +207,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
           showUnread={activity === 'unread'}
           showAwaitingInput={activity === 'awaiting-input'}
           scheduledActivity={activity === 'scheduled'
-            ? sidebarThreadActivityContext.scheduledThreadActivities?.[thread.id]
+            ? resolvedScheduledActivityForThread(thread, sidebarThreadActivityContext.scheduledThreadActivities)
             : undefined}
           onSelect={() => onSelectThread(thread.id)}
           onContextMenu={(event) => openThreadContextMenu(event, thread)}
@@ -257,7 +259,8 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
         </div>
       ) : null}
 
-      <div data-kun-drag-scroll className="min-h-0 flex-1 overflow-y-auto px-1 pb-2 pt-0.5">
+      <div data-kun-drag-scroll className="sidebar-projects-list min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2 pr-1 pt-0.5">
+        <ScrollRail compact />
         {displayGroups.length === 0 ? (
           threadListStatus === 'error' ? (
             <div className="mx-2 mt-2 rounded-lg px-2 py-2">
@@ -288,8 +291,6 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
 
         {displayGroups.map(([workspacePath, list]) => {
           const folderName = codeWorkspaceProjectDisplayName(folderSets, workspacePath)
-          const projectFolderCount = codeWorkspaceProjectFolderCount(folderSets, workspacePath)
-          const workspaceContext = workspaceContextLabel(workspacePath, folderName)
           const isCollapsed = isSidebarWorkspaceCollapsed(sidebarCollapse, workspacePath)
           const isDragOver =
             dragOverWorkspace !== null
@@ -348,7 +349,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
           return (
             <div
               key={workspacePath}
-              className={`relative mb-2 ${
+              className={`relative ${isCollapsed ? 'mb-0.5' : 'mb-3'} ${
                 workspaceDropPosition === 'before'
                   ? "before:absolute before:inset-x-2 before:top-0 before:z-10 before:h-0.5 before:rounded-full before:bg-accent before:content-['']"
                   : workspaceDropPosition === 'after'
@@ -372,7 +373,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                 onDragOver={(event) => handleWorkspaceDragOver(event, workspacePath)}
                 onDragLeave={(event) => handleWorkspaceDragLeave(event, workspacePath)}
                 onDrop={(event) => handleWorkspaceDrop(event, workspacePath)}
-                className={`min-h-[36px] text-[13.5px] ${
+                className={`min-h-[34px] ${
                   isDragOver
                     ? 'bg-accent/10 shadow-[inset_0_0_0_1px_rgba(79,124,255,0.32)]'
                     : ''
@@ -382,7 +383,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                     ? 'opacity-55'
                     : ''
                 }`}
-                buttonClassName="items-center gap-2 px-2.5 py-2"
+                buttonClassName="sidebar-project-header items-center gap-2.5 px-2.5 py-1.5"
                 actionsVisibility="hidden"
                 actionsLayout="swap"
                 actions={
@@ -391,7 +392,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                       onClick={() => openCreateFolderDialog(workspacePath)}
                       title={t('sidebarFolderCreate')}
                       ariaLabel={t('sidebarFolderCreate')}
-                      className="h-6 w-6"
+                      className="!h-[26px] !w-[26px]"
                       stopPropagation
                     >
                       <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -400,7 +401,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                       onClick={() => onCreateThreadInWorkspace(workspacePath)}
                       title={t('sidebarWorkspaceNewThread')}
                       ariaLabel={t('sidebarWorkspaceNewThread')}
-                      className="h-6 w-6"
+                      className="!h-[26px] !w-[26px]"
                       stopPropagation
                     >
                       <Plus className="h-3.5 w-3.5" strokeWidth={1.9} />
@@ -409,25 +410,15 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                 }
               >
                 {isCollapsed ? (
-                  <Folder className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={1.75} />
+                  <Folder className="h-[17px] w-[17px] shrink-0 text-ds-muted" strokeWidth={1.75} />
                 ) : (
-                  <FolderOpen className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={1.75} />
+                  <FolderOpen className="h-[17px] w-[17px] shrink-0 text-ds-muted" strokeWidth={1.75} />
                 )}
-                <span className="min-w-0 flex-1 truncate">{folderName}</span>
-                {projectFolderCount > 0 ? (
-                  <span className="shrink-0 rounded-md bg-ds-card/70 px-1.5 py-0.5 text-[10.5px] text-ds-faint tabular-nums group-hover:hidden group-focus-within:hidden">
-                    {t('codeProjectFolderCount', { count: projectFolderCount })}
-                  </span>
-                ) : null}
-                {workspaceContext ? (
-                  <span className="min-w-0 max-w-[42%] shrink truncate text-[12.5px] text-ds-faint group-hover:hidden group-focus-within:hidden">
-                    {workspaceContext}
-                  </span>
-                ) : null}
+                <span className="min-w-0 flex-1 truncate text-[14px] font-medium leading-5 text-ds-ink">{folderName}</span>
               </SidebarTreeRow>
 
               {!isCollapsed ? (
-                <div className="mt-1 flex flex-col gap-[3px] pl-4">
+                <div className="mt-0.5 flex flex-col gap-0.5">
                   <SidebarProjectFolderTree
                     t={t}
                     workspacePath={workspacePath}
@@ -454,7 +445,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                   />
                   {renderedRootThreads.length === 0 && rootFolders.length === 0 ? (
                     threadListStatus === 'ready' || threadListStatus === 'refreshing' ? (
-                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                      <div className="sidebar-project-empty flex items-center justify-between gap-2 py-1.5 pl-[38px] pr-2.5">
                         <div className="text-[12.5px] leading-5 text-ds-faint">
                           {searchQuery.trim()
                             ? t('sidebarSearchEmpty')
@@ -474,7 +465,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                         ) : null}
                       </div>
                     ) : threadListStatus === 'error' ? (
-                      <div className="px-2.5 py-1.5">
+                      <div className="sidebar-project-empty py-1.5 pl-[38px] pr-2.5">
                         <p className="text-[12.5px] leading-5 text-ds-faint">{t('sidebarWorkspaceLoadError')}</p>
                         <button
                           type="button"

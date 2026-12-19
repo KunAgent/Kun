@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { injectDesignMotionRuntime } from '../../shared/design-motion-runtime.js'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DelegationRuntime } from '../../delegation/delegation-runtime.js'
@@ -523,7 +524,8 @@ export function hardenComponentPrototypeHtml(
 
   const withoutExistingCsp = trimmed.replace(CSP_META_RE, '')
   const csp = `<meta http-equiv="Content-Security-Policy" content="${componentPrototypeCsp(resourcePolicy)}">`
-  return `${withoutExistingCsp.replace(/<head\b([^>]*)>/i, `<head$1>\n  ${csp}`)}\n`
+  const withCsp = `${withoutExistingCsp.replace(/<head\b([^>]*)>/i, `<head$1>\n  ${csp}`)}\n`
+  return injectDesignMotionRuntime(withCsp)
 }
 
 async function persistComponentPrototypeHtml(

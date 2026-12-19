@@ -30,6 +30,20 @@ describe('buildTurnModeInstruction', () => {
       .toContain(WORK_MODE_INSTRUCTION)
   })
 
+  it('routes GUI browsing to ego_browser when the ego-browser skill tool is enabled while keeping design previews in-app', () => {
+    const instruction = buildTurnModeInstruction(
+      { clientSurface: 'gui', orchestration: 'direct' },
+      false,
+      undefined,
+      [],
+      undefined,
+      { egoBrowserEnabled: true }
+    )
+    expect(instruction).toContain('ego_browser')
+    expect(instruction).toContain('Design canvas and component artifacts already have an in-app preview')
+    expect(instruction).not.toContain('Do not silently fall back to an external browser MCP')
+  })
+
   it('emits no surface policy for an ordinary Code turn', () => {
     expect(buildTurnModeInstruction({ orchestration: 'direct' }, false)).toBe('')
   })

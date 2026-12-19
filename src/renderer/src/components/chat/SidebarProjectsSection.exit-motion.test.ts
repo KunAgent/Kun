@@ -53,6 +53,17 @@ function createMemoryStorage(): Storage {
   }
 }
 
+async function openDeleteDialog(container: HTMLElement, title: string): Promise<void> {
+  const row = [...container.querySelectorAll<HTMLButtonElement>('.ds-sidebar-tree-row > button')]
+    .find((button) => button.textContent === title)
+  expect(row).toBeDefined()
+  await act(async () => { row!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })) })
+  const menuItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((button) => button.textContent === 'sidebarThreadDelete')
+  expect(menuItem).toBeDefined()
+  await act(async () => { menuItem!.click() })
+}
+
 describe('SidebarProjectsSection delete exit motion', () => {
   let host: HTMLDivElement | undefined
   let root: Root | undefined
@@ -128,11 +139,7 @@ describe('SidebarProjectsSection delete exit motion', () => {
     const reactRoot = root!
 
     await act(async () => { reactRoot.render(createElement(Harness)) })
-    const deleteButtons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="sidebarThreadDelete"]')
-    expect(deleteButtons).toHaveLength(3)
-
-    // Open delete confirmation for the middle row ("Beta").
-    await act(async () => { deleteButtons[1]!.click() })
+    await openDeleteDialog(container, 'Beta')
     const confirmButton = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
       .find((btn) => btn.textContent === 'sidebarThreadDeleteConfirmButton')
     expect(confirmButton).not.toBeUndefined()
@@ -155,7 +162,7 @@ describe('SidebarProjectsSection delete exit motion', () => {
     const exiting = container.querySelector<HTMLElement>('[data-exiting="true"]')
     expect(exiting).not.toBeNull()
     expect(exiting?.textContent).toContain('Beta')
-    expect(exiting?.style.getPropertyValue('--kun-exit-gap')).toBe('3px')
+    expect(exiting?.style.getPropertyValue('--kun-exit-gap')).toBe('2px')
 
     // After cleanup duration elapses, Beta unmounts cleanly leaving Alpha and Gamma.
     await act(async () => { vi.advanceTimersByTime(LIST_EXIT_CLEANUP_MS + 10) })
@@ -211,8 +218,7 @@ describe('SidebarProjectsSection delete exit motion', () => {
     }
 
     await act(async () => { reactRoot.render(createElement(Harness)) })
-    const deleteButtons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="sidebarThreadDelete"]')
-    await act(async () => { deleteButtons[1]!.click() })
+    await openDeleteDialog(container, 'Beta')
     const confirmButton = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
       .find((btn) => btn.textContent === 'sidebarThreadDeleteConfirmButton')
 

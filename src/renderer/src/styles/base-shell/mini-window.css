@@ -62,3 +62,15 @@
   font-size: 11px;
   pointer-events: none;
 }
+
+/* Windows mini mode shares the single 36px top bar with native titleBarOverlay controls. */
+:root[data-windows-fused-title-bar='on'] .ds-mini-restore {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  padding: 0 calc(var(--ds-win-caption-width, 138px) + 8px) 0 10px;
+}
+
+:root[data-windows-fused-title-bar='on'] .ds-mini-restore-controls {
+  width: 100%;
+}

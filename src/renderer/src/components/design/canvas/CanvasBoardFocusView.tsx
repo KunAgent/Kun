@@ -106,7 +106,7 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
         </button>
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ds-ink">{title}</h2>
         <BoardDownloadMenu
-          artifact={file.artifact}
+          artifact={{ ...file.artifact, relativePath: file.path }}
           workspaceRoot={workspaceRoot}
           buttonClassName={canvasChromeButtonClass(false)}
           iconClassName="h-4 w-4"

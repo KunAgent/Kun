@@ -108,6 +108,7 @@ export const extensionInstallRequestSchema = z.discriminatedUnion('source', [
     .object({
       source: z.literal('development'),
       path: trimmedString(MAX_PATH_LENGTH),
+      workspaceRoot: absoluteWorkspaceRootSchema.optional(),
       grantedPermissions: extensionPermissionListSchema.optional(),
       select: z.boolean().optional(),
       enable: z.boolean().optional(),
@@ -156,7 +157,13 @@ export const extensionUninstallRequestSchema = z
   })
   .strict()
 
-export const extensionReloadRequestSchema = extensionRollbackRequestSchema
+export const extensionReloadRequestSchema = extensionRollbackRequestSchema.extend({
+  workspaceRoot: absoluteWorkspaceRootSchema.optional()
+}).strict()
+
+export const extensionPermissionReviewRequestSchema = extensionScopedRequestSchema.extend({
+  workspaceRoot: absoluteWorkspaceRootSchema
+}).strict()
 
 export const extensionPermissionGrantRequestSchema = extensionScopedRequestSchema.extend({
   expectedVersion: extensionVersionSchema,

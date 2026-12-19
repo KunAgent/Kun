@@ -1,8 +1,7 @@
-import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, ReactElement, SetStateAction } from 'react'
+import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, ReactElement, RefObject, SetStateAction } from 'react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, Search, SearchX, X } from 'lucide-react'
 import kunLogo from '../../../asset/img/kun.png'
-import { SettingsIconTile } from './settings-icon-tile'
 import {
   filterSettingsNavigationGroups,
   settingsNavigationLabel,
@@ -25,18 +24,21 @@ type IndicatorBox = { top: number; height: number; animate: boolean } | null
  * its own: the eye follows the selection to its new place. Measured from the
  * selected row, so search filtering and UI scaling keep it aligned.
  */
-function useSelectionIndicator(nav: HTMLElement | null, category: string, layoutKey: string): IndicatorBox {
+function useSelectionIndicator(navRef: RefObject<HTMLElement | null>, category: string, layoutKey: string): IndicatorBox {
   const [box, setBox] = useState<IndicatorBox>(null)
   const lastCategory = useRef<string | null>(null)
   useLayoutEffect(() => {
+    const nav = navRef.current
     if (!nav) return
+    const selected = nav.querySelector<HTMLElement>(`${CATEGORY_SELECTOR}[aria-current='page']`)
     const measure = (): void => {
-      const selected = nav.querySelector<HTMLElement>(`${CATEGORY_SELECTOR}[aria-current='page']`)
-      if (!selected) {
+      // The compact picker hides the entire nav. Re-anchor when it becomes visible again.
+      if (!selected?.offsetHeight) {
         setBox(null)
         lastCategory.current = null
         return
       }
+      selected.scrollIntoView({ block: 'nearest' })
       const top = selected.offsetTop, height = selected.offsetHeight
       const animate = lastCategory.current !== null && lastCategory.current !== category
       lastCategory.current = category
@@ -47,14 +49,9 @@ function useSelectionIndicator(nav: HTMLElement | null, category: string, layout
     // The row grows with the UI font scale even when the sidebar keeps its size.
     const observer = new ResizeObserver(measure)
     observer.observe(nav)
-    const selected = nav.querySelector<HTMLElement>(`${CATEGORY_SELECTOR}[aria-current='page']`)
     if (selected) observer.observe(selected)
     return () => observer.disconnect()
-  }, [nav, category, layoutKey])
-  useLayoutEffect(() => {
-    nav?.querySelector<HTMLElement>(`${CATEGORY_SELECTOR}[aria-current='page']`)
-      ?.scrollIntoView?.({ block: 'nearest' })
-  }, [nav, category])
+  }, [navRef, category, layoutKey])
   return box
 }
 
@@ -95,7 +92,6 @@ export function SettingsSidebar({
 }): ReactElement {
   const [query, setQuery] = useState('')
   const navRef = useRef<HTMLElement | null>(null)
-  const [navElement, setNavElement] = useState<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const groups = useMemo(
     () => visibleSettingsNavigationGroups({ extensionSettingsAvailable, platform, desktopShell }),
@@ -105,7 +101,7 @@ export function SettingsSidebar({
   const searching = query.trim().length > 0
   const firstMatch = filteredGroups[0]?.items[0]
   const indicator = useSelectionIndicator(
-    navElement,
+    navRef,
     category,
     filteredGroups.map((group) => group.items.map((item) => item.category).join(',')).join('|')
   )
@@ -145,7 +141,6 @@ export function SettingsSidebar({
   return (
     <aside className="ds-settings-sidebar ds-drag flex h-full min-h-0 shrink-0 flex-col">
       <div className="ds-settings-sidebar-header shrink-0">
-        <div aria-hidden className="ds-titlebar-safe-block" />
         <div className="ds-settings-sidebar-heading flex items-center gap-1.5">
           <button
             type="button"
@@ -216,10 +211,7 @@ export function SettingsSidebar({
       </div>
 
       <nav
-        ref={(node) => {
-          navRef.current = node
-          setNavElement(node)
-        }}
+        ref={navRef}
         id="settings-navigation"
         aria-label={t('title')}
         className="ds-settings-nav ds-no-drag min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -239,7 +231,7 @@ export function SettingsSidebar({
           const headingId = `settings-nav-group-${group.id}`
           return (
             <section key={group.id} aria-labelledby={headingId} className="ds-settings-nav-group">
-              <h2 id={headingId} className="ds-settings-nav-heading">
+              <h2 id={headingId} className={group.id === 'general' && !searching ? 'sr-only' : 'ds-settings-nav-heading'}>
                 {t(group.labelKey)}
               </h2>
               <div className="ds-settings-nav-items">
@@ -255,12 +247,12 @@ export function SettingsSidebar({
                       title={fullLabel}
                       data-settings-category={item.category}
                       data-cursor-spotlight-target
-                      className="ds-settings-nav-item group"
+                      className="ds-settings-nav-item"
                       onPointerEnter={() => onPreloadCategory?.(item.category)}
                       onFocus={() => onPreloadCategory?.(item.category)}
                       onClick={() => setCategory(item.category)}
                     >
-                      <SettingsIconTile icon={item.icon} tone={item.tone} active={selected} />
+                      <item.icon className="ds-settings-nav-icon" size="1.75rem" trigger="parent" />
                       <span className="min-w-0 flex-1 truncate">{settingsNavigationLabel(item, t)}</span>
                     </button>
                   )

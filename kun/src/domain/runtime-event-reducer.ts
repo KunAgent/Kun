@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from '../contracts/events.js'
+import type { RuntimeEvent, TurnLifecycleEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
 import type {
   ApprovalPolicy,
@@ -157,6 +157,9 @@ export function applyRuntimeEvent(
       if (event.kind === 'thread_created') next.startedAt = next.startedAt ?? event.timestamp
       break
     case 'turn_started':
+    case 'turn_queued':
+    case 'turn_schedule_updated':
+    case 'turn_schedule_missed':
     case 'turn_completed':
     case 'turn_failed':
     case 'turn_aborted':
@@ -246,7 +249,7 @@ export function applyRuntimeEvent(
 
 function applyTurnEvent(
   projection: MutableProjection,
-  event: Extract<RuntimeEvent, { kind: 'turn_started' | 'turn_queued' | 'turn_completed' | 'turn_failed' | 'turn_aborted' | 'turn_steered' }>
+  event: TurnLifecycleEvent
 ): void {
   if (event.child) {
     upsertChildRun(projection, event)
@@ -263,6 +266,8 @@ function applyTurnEvent(
       if (event.approvalReviewer) turn.approvalReviewer = event.approvalReviewer
       break
     case 'turn_queued':
+    case 'turn_schedule_updated':
+    case 'turn_schedule_missed':
       turn.status = 'queued'
       break
     case 'turn_completed':
@@ -285,7 +290,7 @@ function applyTurnEvent(
 
 function upsertChildRun(
   projection: MutableProjection,
-  event: Extract<RuntimeEvent, { kind: 'turn_started' | 'turn_queued' | 'turn_completed' | 'turn_failed' | 'turn_aborted' | 'turn_steered' }>
+  event: TurnLifecycleEvent
 ): void {
   const child = event.child
   if (!child) return

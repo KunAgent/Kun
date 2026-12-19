@@ -6,7 +6,7 @@ import {
   ShieldAlert,
   UserRound
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type {
   AccountSession,
   AuthenticationProviderDeclaration,
@@ -18,6 +18,7 @@ import {
   type ExtensionManagementVersion,
   type ExtensionProviderCatalogEntry
 } from './extension-workbench-client'
+import { AccountFeedback, bindingReady, missingRegistration } from './ExtensionAccountFeedback'
 import { boundedPlainText } from './safe-text'
 import {
   AccountRow,
@@ -34,7 +35,7 @@ type Copy = (chinese: string, english: string) => string
 
 export type ExtensionAccountProvider = {
   provider: ModelProviderDeclaration
-  authentication: AuthenticationProviderDeclaration
+  authentication: AuthenticationProviderDeclaration & { secretLabel?: string; helpText?: string }
   canRead: boolean
   canManage: boolean
 }
@@ -63,19 +64,26 @@ export function extensionAccountProviders(
   })
 }
 
-export function ExtensionAccountManagement({
-  extensionId,
-  version,
-  workspaceRoot,
-  disabled,
-  copy
-}: {
+type AccountManagementProps = {
   extensionId: string
   version: ExtensionManagementVersion
   workspaceRoot: string
   disabled: boolean
   copy: Copy
-}): ReactElement | null {
+  onChanged?: () => void
+  onProviderReadyChange?: (ready: boolean) => void
+  onRegistrationError?: (detail: string) => void
+}
+
+export function ExtensionAccountManagement(props: AccountManagementProps): ReactElement {
+  const { extensionId, version, workspaceRoot } = props
+  const scope = JSON.stringify([extensionId, version.version, workspaceRoot, version.grantedPermissions, version.modelProviders, version.authentication])
+  return <AccountScope key={scope} {...props} />
+}
+
+function AccountScope({
+  extensionId, version, workspaceRoot, disabled, copy, onChanged, onProviderReadyChange, onRegistrationError
+}: AccountManagementProps): ReactElement | null {
   const providers = useMemo(
     () => extensionAccountProviders(version),
     [version]
@@ -93,8 +101,32 @@ export function ExtensionAccountManagement({
   const [notice, setNotice] = useState<string | null>(null)
   const canReadAccounts = version.grantedPermissions.includes('accounts.read')
 
+  const [failure, setFailure] = useState('')
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogLoaded, setCatalogLoaded] = useState(false)
+  const generation = useRef(0)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; generation.current++ }
+  }, [])
+
   const loadCatalog = useCallback(async (): Promise<void> => {
-    const entries = await extensionWorkbenchClient.listModelProviders(workspaceRoot || undefined)
+    if (!canReadAccounts || !mounted.current) return
+    const request = ++generation.current
+    let entries: ExtensionProviderCatalogEntry[]
+    try {
+      entries = await extensionWorkbenchClient.listModelProviders(workspaceRoot || undefined)
+    } catch (error) {
+      if (request !== generation.current) return
+      setCatalog({})
+      setCatalogLoaded(false)
+      setCatalogError(boundedPlainText(error instanceof Error ? error.message : String(error), 4_096))
+      return
+    }
+    if (request !== generation.current) return
+    setCatalogError('')
+    setCatalogLoaded(true)
     const owned = entries.filter((entry) =>
       entry.extensionId === extensionId && entry.extensionVersion === version.version
     )
@@ -106,8 +138,8 @@ export function ExtensionAccountManagement({
       nextCatalog[entry.localProviderId] = entry
       nextModels[entry.localProviderId] = entry.models
       const connected = entry.accounts.filter((account) => account.status === 'connected')
-      const accountId = entry.binding?.accountId ?? connected[0]?.id ?? ''
-      const modelId = entry.binding?.modelId ?? entry.models[0]?.id ?? ''
+      const accountId = connected.find((a) => a.id === entry.binding?.accountId)?.id ?? connected[0]?.id ?? ''
+      const modelId = entry.models.find((m) => m.id === entry.binding?.modelId)?.id ?? entry.models[0]?.id ?? ''
       if (accountId) nextAccounts[entry.localProviderId] = accountId
       if (modelId) nextBindingModels[entry.localProviderId] = modelId
     }
@@ -115,7 +147,7 @@ export function ExtensionAccountManagement({
     setProviderModels(nextModels)
     setBindingAccounts(nextAccounts)
     setBindingModels(nextBindingModels)
-  }, [extensionId, version.version, workspaceRoot])
+  }, [canReadAccounts, extensionId, version.version, workspaceRoot])
 
   const loadProvider = useCallback(async (providerId: string): Promise<void> => {
     if (!canReadAccounts) return
@@ -178,16 +210,26 @@ export function ExtensionAccountManagement({
 
   useEffect(() => {
     if (providers.length === 0 || !canReadAccounts) return
-    let active = true
-    void loadCatalog().catch((error) => {
-      if (active) {
-        setNotice(boundedPlainText(error instanceof Error ? error.message : String(error), 4_096))
-      }
-    })
-    return () => {
-      active = false
-    }
-  }, [canReadAccounts, loadCatalog, providers.length])
+    void loadCatalog()
+    return () => { generation.current++ }
+  }, [canReadAccounts, loadCatalog, providers])
+
+  const ready = providers.some(({ provider }) => catalog[provider.id] && bindingReady(catalog[provider.id]))
+  const registrationError = [failure, catalogError, ...Object.values(providerErrors), ...providers.flatMap(({ provider }) => {
+    const entry = catalog[provider.id]
+    if (!entry && catalogLoaded) return [`provider-not-registered: ${provider.id}`]
+    return [entry?.unavailableReason ?? '', entry?.discoveryError ?? '']
+  })].find(missingRegistration) ?? ''
+  const callbacks = useRef({ onProviderReadyChange, onRegistrationError })
+  useEffect(() => {
+    callbacks.current = { onProviderReadyChange, onRegistrationError }
+  })
+  const settled = catalogLoaded || Boolean(catalogError) || !canReadAccounts || providers.length === 0
+  useEffect(() => {
+    if (!settled) return
+    if (!ready && registrationError) callbacks.current.onRegistrationError?.(registrationError)
+    callbacks.current.onProviderReadyChange?.(ready)
+  }, [registrationError, ready, settled])
 
   if (providers.length === 0) return null
 
@@ -197,12 +239,13 @@ export function ExtensionAccountManagement({
     success: string
   ): Promise<void> => {
     setBusyKey(key)
+    setFailure('')
     setNotice(null)
     try {
       await operation()
       setNotice(success)
     } catch (error) {
-      setNotice(boundedPlainText(error instanceof Error ? error.message : String(error), 4_096))
+      setFailure(boundedPlainText(error instanceof Error ? error.message : String(error), 4_096))
     } finally {
       setBusyKey(null)
     }
@@ -220,6 +263,7 @@ export function ExtensionAccountManagement({
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
       await Promise.all([loadProvider(providerId), loadCatalog()])
+      if (mounted.current) onChanged?.()
     }, copy('账号已安全保存。', 'Account saved securely.'))
   }
 
@@ -245,7 +289,10 @@ export function ExtensionAccountManagement({
     await perform(`refresh:${providerId}`, async () => {
       const session = await extensionWorkbenchClient.getAccountSession(extensionId, sessionId)
       setSessions((current) => ({ ...current, [providerId]: session }))
-      if (session.status === 'completed') await Promise.all([loadProvider(providerId), loadCatalog()])
+      if (session.status === 'completed') {
+        await Promise.all([loadProvider(providerId), loadCatalog()])
+        if (mounted.current) onChanged?.()
+      }
     }, copy('授权状态已刷新。', 'Authorization status refreshed.'))
   }
 
@@ -258,7 +305,10 @@ export function ExtensionAccountManagement({
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
       setSessions((current) => ({ ...current, [providerId]: session }))
-      if (session.status === 'completed') await Promise.all([loadProvider(providerId), loadCatalog()])
+      if (session.status === 'completed') {
+        await Promise.all([loadProvider(providerId), loadCatalog()])
+        if (mounted.current) onChanged?.()
+      }
     }, copy('受保护授权流程已处理。', 'Protected authorization flow processed.'))
   }
 
@@ -282,6 +332,7 @@ export function ExtensionAccountManagement({
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
       await Promise.all([loadProvider(providerId), loadCatalog()])
+      if (mounted.current) onChanged?.()
     }, copy('账号及其受保护凭据已删除。', 'Account and its protected credential were deleted.'))
   }
 
@@ -308,7 +359,8 @@ export function ExtensionAccountManagement({
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
       await Promise.all([loadProvider(providerId), loadCatalog()])
-    }, copy('API Key 已原子替换，账号引用保持不变。', 'API key replaced atomically; the account reference is unchanged.'))
+      if (mounted.current) onChanged?.()
+    }, copy('凭证已安全替换，账号引用保持不变。', 'API key replaced atomically; the account reference is unchanged.'))
   }
 
   const selectBindingAccount = async (
@@ -318,10 +370,9 @@ export function ExtensionAccountManagement({
     const providerId = descriptor.provider.id
     setBindingAccounts((current) => ({ ...current, [providerId]: accountId }))
     setBindingModels((current) => ({ ...current, [providerId]: '' }))
-    if (!accountId) {
-      setProviderModels((current) => ({ ...current, [providerId]: [] }))
-      return
-    }
+    setProviderModels((current) => ({ ...current, [providerId]: [] }))
+    if (!accountId) return
+    const request = generation.current
     await perform(`models:${providerId}`, async () => {
       const models = await extensionWorkbenchClient.listProviderModels({
         extensionId,
@@ -330,9 +381,32 @@ export function ExtensionAccountManagement({
         accountId,
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
+      if (request !== generation.current) return
       setProviderModels((current) => ({ ...current, [providerId]: models }))
       setBindingModels((current) => ({ ...current, [providerId]: models[0]?.id ?? '' }))
     }, copy('模型目录已刷新。', 'Model catalog refreshed.'))
+  }
+
+  const switchForTest = async (entry: ExtensionProviderCatalogEntry): Promise<void> => {
+    const binding = entry.binding
+    if (!binding || !bindingReady(entry)) return
+    await perform(`switch:${entry.localProviderId}`, async () => {
+      const { useChatStore } = await import('../store/chat-store')
+      if (!mounted.current) return
+      const before = useChatStore.getState()
+      await before.loadComposerModels()
+      if (!mounted.current) return
+      const current = useChatStore.getState()
+      if (current.activeThreadId !== before.activeThreadId || (current.workspaceRoot || '') !== workspaceRoot ||
+          (current.composerHarnessId && current.composerHarnessId !== 'kun') ||
+          !current.composerModelGroups.some((group) => group.providerId === entry.providerId &&
+            group.accountId === binding.accountId && group.modelIds.includes(binding.modelId) &&
+            group.extensionProvider?.extensionVersion === entry.extensionVersion &&
+            group.extensionProvider.extensionId === extensionId)) {
+        throw new Error(copy('请检查当前工作区、对话模式和模型绑定。', 'Check the workspace, chat mode and binding.'))
+      }
+      current.setComposerModel(binding.modelId, entry.providerId)
+    }, copy('已切换对话模型，请在对话中发送消息测试。', 'Model selected. Send a message in chat to test it.'))
   }
 
   const bindProvider = async (descriptor: ExtensionAccountProvider): Promise<void> => {
@@ -353,8 +427,9 @@ export function ExtensionAccountManagement({
         ...(workspaceRoot ? { workspaceRoot } : {})
       })
       await loadCatalog()
+      if (mounted.current) onChanged?.()
     }, copy(
-      'Provider 绑定已保存；Kun 不会在不可用时静默切换供应商。',
+      '绑定已保存；Kun 不会在不可用时静默切换供应商。',
       'Provider binding saved; Kun will not silently switch providers if it becomes unavailable.'
     ))
   }
@@ -365,15 +440,17 @@ export function ExtensionAccountManagement({
         <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-ds-faint" aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold text-ds-ink">
-            {copy('Provider 账号', 'Provider accounts')}
+            {copy('模型服务账号', 'Provider accounts')}
           </div>
           <p className="mt-0.5 text-[10.5px] leading-5 text-ds-faint">
-            {copy('这里只显示脱敏账号元数据。API Key 输入、授权确认与删除确认都由 Main 的受保护窗口持有。', 'Only redacted account metadata appears here. API-key entry, authorization consent, and deletion confirmation stay in Main-owned protected windows.')}
+            {copy('这里只显示脱敏账号元数据。凭证输入、授权确认与删除确认都在受保护窗口进行。', 'Only redacted account metadata appears here. API-key entry, authorization consent, and deletion confirmation stay in Main-owned protected windows.')}
           </p>
         </div>
         {loading ? <RefreshCw className="h-3.5 w-3.5 animate-spin text-ds-faint" aria-label={copy('正在加载账号', 'Loading accounts')} /> : null}
       </div>
 
+      {failure ? <div role="alert"><AccountFeedback detail={failure} copy={copy} fallback={copy('操作失败，请检查账号和模型设置。', 'Operation failed. Check account and model settings.')} /></div> : null}
+      {catalogError ? <div role="alert"><AccountFeedback detail={catalogError} copy={copy} fallback={copy('无法刷新模型目录。', 'Could not refresh model catalog.')} /></div> : null}
       {notice ? (
         <div role="status" className="mt-2 rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[10.5px] text-ds-muted">
           {boundedPlainText(notice, 4_096)}
@@ -391,7 +468,10 @@ export function ExtensionAccountManagement({
           const canBind = descriptor.canRead &&
             version.grantedPermissions.includes('providers.register') &&
             version.grantedPermissions.includes(`accounts.use:${provider.id}`)
-          const providerBusy = disabled || busyKey !== null
+          const providerBusy = disabled || loading || busyKey !== null
+          const secretLabel = boundedPlainText(authentication.secretLabel?.trim() || authentication.displayName?.trim() || copy('密钥', 'API key'), 128)
+          const helpText = boundedPlainText(authentication.helpText?.trim() || '', 1_024)
+          const reason = catalogEntry?.unavailableReason || (!catalogEntry && catalogLoaded ? `provider-not-registered: ${provider.id}` : '')
           const isApiKey = authentication.type === 'api-key'
           const isSessionAuth = authentication.type === 'oauth2-pkce' || authentication.type === 'device-code'
           return (
@@ -402,7 +482,7 @@ export function ExtensionAccountManagement({
                     {boundedPlainText(provider.displayName, 256)}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-[9.5px] text-ds-faint">
-                    {boundedPlainText(provider.id, 128)} · {authenticationLabel(authentication.type, copy)}
+                    {boundedPlainText(provider.id, 128)} · {isApiKey ? secretLabel : authenticationLabel(authentication.type, copy)}
                   </div>
                 </div>
                 <span className={`rounded-md px-2 py-1 text-[9px] font-semibold ${descriptor.canManage ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-ds-subtle text-ds-faint'}`}>
@@ -419,13 +499,13 @@ export function ExtensionAccountManagement({
 
               {providerErrors[provider.id] ? (
                 <div role="alert" className="mt-2 rounded-lg bg-red-500/8 px-2 py-1.5 text-[9.5px] leading-4 text-red-700 dark:text-red-200">
-                  {boundedPlainText(providerErrors[provider.id], 4_096)}
+                  <AccountFeedback detail={providerErrors[provider.id]} copy={copy} fallback={copy('无法读取账号，请重试。', 'Cannot read accounts. Try again.')} />
                 </div>
               ) : null}
 
               {!descriptor.canRead ? (
                 <div className="mt-2 rounded-lg border border-dashed border-ds-border px-2 py-2 text-[9.5px] leading-4 text-ds-faint">
-                  {copy('此扩展未获 accounts.read；Kun 不会向 renderer 返回账号元数据，但仍可在受保护窗口创建新账号。', 'This extension has no accounts.read grant. Kun will not return account metadata to the renderer, but a new account can still be created in a protected window.')}
+                  {copy('此扩展没有读取账号的权限，仍可在受保护窗口创建新账号。', 'This extension has no accounts.read grant. Kun will not return account metadata to the renderer, but a new account can still be created in a protected window.')}
                 </div>
               ) : null}
 
@@ -435,6 +515,8 @@ export function ExtensionAccountManagement({
                     <AccountRow
                       key={account.id}
                       account={account}
+                      secretLabel={secretLabel}
+                      helpText={helpText}
                       canManage={descriptor.canManage}
                       disabled={providerBusy}
                       copy={copy}
@@ -461,7 +543,7 @@ export function ExtensionAccountManagement({
                       </div>
                       <p className="mt-0.5 text-[9.5px] leading-4 text-ds-faint">
                         {copy(
-                          '绑定会把 Provider、账号引用和模型作为一个整体保存。首次保存会打开受保护披露窗口。',
+                          '绑定会把模型服务、账号引用和模型作为一个整体保存。首次保存会打开受保护披露窗口。',
                           'The provider, opaque account reference, and model are saved as one binding. First save opens a protected disclosure window.'
                         )}
                       </p>
@@ -471,7 +553,7 @@ export function ExtensionAccountManagement({
                     aria-label={`${provider.displayName} ${copy('绑定账号', 'binding account')}`}
                     value={bindingAccounts[provider.id] ?? ''}
                     onChange={(event) => void selectBindingAccount(descriptor, event.currentTarget.value)}
-                    disabled={providerBusy || connectedAccounts.length === 0}
+                    disabled={providerBusy || !catalogEntry || connectedAccounts.length === 0}
                     className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[10px] text-ds-ink disabled:opacity-50"
                   >
                     <option value="">{copy('选择已连接账号', 'Select connected account')}</option>
@@ -482,10 +564,10 @@ export function ExtensionAccountManagement({
                   <select
                     aria-label={`${provider.displayName} ${copy('绑定模型', 'binding model')}`}
                     value={bindingModels[provider.id] ?? ''}
-                    onChange={(event) => setBindingModels((current) => ({
-                      ...current,
-                      [provider.id]: event.currentTarget.value
-                    }))}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value
+                      setBindingModels((current) => ({ ...current, [provider.id]: value }))
+                    }}
                     disabled={providerBusy || !bindingAccounts[provider.id] || models.length === 0}
                     className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[10px] text-ds-ink disabled:opacity-50"
                   >
@@ -498,37 +580,44 @@ export function ExtensionAccountManagement({
                   </select>
                   <div className="rounded-lg bg-amber-500/8 px-2 py-1.5 text-[9px] leading-4 text-amber-800 dark:text-amber-200">
                     {copy(
-                      '该 Node Provider 可接收完整对话历史、系统/模式指令、附件和工具 Schema。Kun 不会把凭据写入绑定，也不会在失败时改用其他 Provider。',
+                      '该扩展服务可接收完整对话历史、系统和模式指令、附件及工具定义。Kun 不会把凭据写入绑定，也不会在失败时改用其他服务。',
                       'This Node provider can receive complete conversation history, system/mode instructions, attachments, and tool schemas. Kun never writes credentials into the binding or falls back to another provider.'
                     )}
                   </div>
                   {catalogEntry?.binding ? (
-                    <div className={`text-[9px] ${catalogEntry.binding.valid ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
-                      {catalogEntry.binding.valid
+                    <div className={`text-[9px] ${bindingReady(catalogEntry) ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                      {bindingReady(catalogEntry)
                         ? copy(
                             `当前绑定：${catalogEntry.binding.modelId}（已确认）`,
                             `Current binding: ${catalogEntry.binding.modelId} (acknowledged)`
                           )
                         : copy(
-                            '已有绑定当前不可用；Kun 会显式报错，不会自动替换账号或 Provider。',
+                            '已有绑定当前不可用；Kun 会显式报错，不会自动替换账号或服务。',
                             'The saved binding is currently unavailable; Kun fails explicitly instead of substituting an account or provider.'
                           )}
                     </div>
                   ) : null}
                   <button
                     type="button"
-                    disabled={providerBusy || !catalogEntry?.selectable || !bindingAccounts[provider.id] || !bindingModels[provider.id]}
+                    disabled={providerBusy || !catalogEntry?.selectable || !connectedAccounts.some((a) => a.id === bindingAccounts[provider.id]) || !models.some((m) => m.id === bindingModels[provider.id])}
                     onClick={() => void bindProvider(descriptor)}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-[10px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
                   >
                     <Bot className="h-3.5 w-3.5" />
                     {copy('审阅并保存绑定', 'Review and save binding')}
                   </button>
-                  {catalogEntry?.unavailableReason ? (
-                    <div className="text-[9px] text-ds-faint">
-                      {copy('当前不可选择：', 'Not selectable: ')}{boundedPlainText(catalogEntry.unavailableReason, 128)}
-                    </div>
+                  {catalogEntry?.binding && bindingReady(catalogEntry) ? (
+                    <button
+                      type="button"
+                      disabled={providerBusy || bindingAccounts[provider.id] !== catalogEntry.binding.accountId || bindingModels[provider.id] !== catalogEntry.binding.modelId}
+                      onClick={() => void switchForTest(catalogEntry)}
+                      className="w-full rounded-lg border border-ds-border px-2 py-1.5 text-[10px] disabled:opacity-50"
+                    >
+                      {copy('切换到已绑定模型进行测试', 'Switch to the bound model for testing')}
+                    </button>
                   ) : null}
+                  {reason ? <AccountFeedback detail={reason} copy={copy} fallback={copy('当前无法选择此服务。', 'This service is not selectable.')} /> : null}
+                  {catalogEntry?.discoveryError ? <AccountFeedback detail={catalogEntry.discoveryError} copy={copy} fallback={copy('模型发现失败，当前显示扩展声明的模型。', 'Model discovery failed. Showing declared models.')} /> : null}
                 </div>
               ) : null}
 
@@ -537,24 +626,32 @@ export function ExtensionAccountManagement({
                   <input
                     aria-label={`${provider.displayName} ${copy('账号名称', 'account label')}`}
                     value={labels[provider.id] ?? ''}
-                    onChange={(event) => setLabels((current) => ({
-                      ...current,
-                      [provider.id]: event.currentTarget.value.slice(0, 128)
-                    }))}
+                    onChange={(event) => {
+                      const label = event.currentTarget.value.slice(0, 128)
+                      setLabels((current) => ({ ...current, [provider.id]: label }))
+                    }}
                     placeholder={copy('账号名称（可选）', 'Account label (optional)')}
                     disabled={providerBusy}
                     className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[10px] text-ds-ink disabled:opacity-50"
                   />
                   {isApiKey ? (
-                    <button
-                      type="button"
-                      disabled={providerBusy}
-                      onClick={() => void createApiKey(descriptor)}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-ds-border px-2.5 py-1.5 text-[10px] font-semibold text-ds-muted hover:bg-ds-hover disabled:opacity-50"
-                    >
-                      <KeyRound className="h-3.5 w-3.5" />
-                      {copy('在受保护窗口添加 API Key', 'Add API key in protected window')}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={providerBusy}
+                        onClick={() => void createApiKey(descriptor)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-ds-border px-2.5 py-1.5 text-[10px] font-semibold text-ds-muted hover:bg-ds-hover disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {copy(`在受保护窗口添加 ${secretLabel}`, `Add ${secretLabel} in protected window`)}
+                      </button>
+                      <p className="text-[9.5px] leading-4 text-ds-faint">
+                        {helpText || copy(
+                          '若是免鉴权的本机服务（如 Ollama / 本地代理），可在受保护窗口中填写任意占位值（如 local）后保存。',
+                          'For keyless local services (e.g. Ollama or a local proxy), enter any placeholder value such as "local" in the protected window.'
+                        )}
+                      </p>
+                    </>
                   ) : isSessionAuth ? (
                     <button
                       type="button"

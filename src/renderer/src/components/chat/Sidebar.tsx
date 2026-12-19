@@ -79,6 +79,8 @@ type Props = {
   onBoardOpen?: () => void
   onWorkflowOpen: () => void
   onNewConversation: () => void
+  /** Windows fused 52px topbar hosts the brand, app menu and mode tabs above the sidebar. */
+  windowsFusedTopBar?: boolean
 }
 
 export function Sidebar({
@@ -113,7 +115,8 @@ export function Sidebar({
   onScheduleOpen,
   onBoardOpen,
   onWorkflowOpen,
-  onNewConversation
+  onNewConversation,
+  windowsFusedTopBar = false
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const clawChannelExits = useListExitMotion<ClawImChannelV1>((channel) => channel.id)
@@ -190,13 +193,12 @@ export function Sidebar({
     <>
     <SidebarFrame
       title={t('appName')}
+      hideTitlebarSpacer={windowsFusedTopBar}
       footer={
         <SidebarStandardFooter
           focusModeEnabled={focusModeEnabled}
-          connectPhoneSidebarOpen={connectPhoneSidebarOpen}
           onFocusModeChange={onFocusModeChange}
           onOpenSettings={() => onOpenSettings('general')}
-          onToggleConnectPhone={onToggleConnectPhone}
           onToggleTheme={onToggleTheme}
         />
       }
@@ -204,11 +206,13 @@ export function Sidebar({
       {codexDialogOpen && codexReferenceEnabled ? <CodexReferenceDialog workspaceRoot={workspaceRoot}
         onClose={() => setCodexDialogOpen(false)} onCreated={(id) => { setCodexDialogOpen(false); onSelectThread(id) }} /> : null}
       <div className="workspace-mode-controls ds-no-drag flex flex-col px-1">
-        <WorkspaceModeTabs
-          activeView={activeView}
-          onCodeOpen={onCodeOpen}
-          onWriteOpen={onWriteOpen}
-        />
+        {!windowsFusedTopBar ? (
+          <WorkspaceModeTabs
+            activeView={activeView}
+            onCodeOpen={onCodeOpen}
+            onWriteOpen={onWriteOpen}
+          />
+        ) : null}
 
         {activeView !== 'claw' && !chatsScope ? (
           <SidebarPrimaryActions
@@ -220,7 +224,7 @@ export function Sidebar({
           />
         ) : null}
         {!chatsScope ? <nav className="sidebar-code-nav" aria-label={t('sidebarTools')}>
-          {activeView !== 'claw' ? <SidebarKunRow runtimeReady={runtimeReady} /> : null}
+          <SidebarKunRow runtimeReady={runtimeReady} />
           {codexReferenceEnabled && activeView === 'chat' ? <SidebarNavRow
             icon={<Clock3 {...iconProps} />} label={t('codexHistoryCreate')} active={false}
             disabled={!runtimeReady} onClick={() => setCodexDialogOpen(true)}
@@ -269,7 +273,10 @@ export function Sidebar({
 
       <div className="ds-no-drag mx-1 my-1" />
 
-      {connectPhoneSidebarOpen ? (
+      {connectPhoneSidebarOpen && activeView === 'claw' ? (<>
+        <button type="button" className="ds-no-drag mx-3 rounded-lg p-2 text-left text-xs text-ds-muted hover:bg-ds-hover focus-visible:ring-2 focus-visible:ring-accent" onClick={onToggleConnectPhone}>
+          ← {t('remoteCompact.back')}
+        </button>
         <ConnectPhoneSidebarPanel
           channels={clawChannels}
           initialTarget={connectPhoneInitialTarget}
@@ -280,7 +287,7 @@ export function Sidebar({
           onDisconnect={(channelId) => deleteClawChannel(channelId)}
           onOpenSettings={() => onOpenSettings('claw')}
         />
-      ) : activeView === 'claw' ? (
+      </>) : activeView === 'claw' ? (
         <ClawSidebarContent
           channels={clawChannels}
           activeChannelId={activeClawChannelId}

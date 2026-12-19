@@ -78,6 +78,13 @@ export class WorkspaceIntegrations {
         ? '找不到可合入的任务工作区。'
         : 'No integrable task workspace found.')
     }
+    // A parallel batch requires the user's choice in the workspace preview UI.
+    if ('parallelGroupId' in record && record.parallelGroupId !== undefined) {
+      return this.refuse('pending_user', zh
+        ? `请在任务工作区中选择并预览并行结果，再手动确认是否合入 ${record.workspaceId}。`
+        : `Choose and review the parallel result in Task Workspaces before manually integrating ${record.workspaceId}.`,
+        { workspaceId: record.workspaceId })
+    }
     const autopilot = Boolean(
       await Promise.resolve(
         this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)

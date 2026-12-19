@@ -1,3 +1,5 @@
+import { ScrollRail } from '../ScrollRail'
+import { StreamProseMode, proseUnitForRequest } from './stream-prose-mode'
 import { timelineForkPointIndex } from './message-timeline-fork-point'
 import { SourceHistoryTargetPager } from '../../history-reference/SourceHistoryTargetPager'
 import { SourceHistoryRecordViewer } from '../../history-reference/SourceHistoryRecordViewer'
@@ -8,7 +10,7 @@ import { ArrowDown, GitCommitHorizontal, Hash } from 'lucide-react'
 import type { ToolBlock } from '../../agent/types'
 import { useActiveThreadMayHaveUsage, useChatStore } from '../../store/chat-store'
 import { threadHasPendingRuntimeWork } from '../../store/chat-store-runtime-helpers'
-import { useTimelineJumpRail } from './use-timeline-jump-rail'
+import { timelineJumpAnchors, useTimelineJumpRail, type TimelineJumpAnchor } from './use-timeline-jump-rail'
 import { SourceHistoryCard, SourceHistoryTurnLabel, SourceHistoryBoundary } from '../../history-reference/SourceHistoryCard'
 import { isSourceHistoryTurn } from '../../history-reference/history-reference-api'
 import { useTimelineStores } from './use-timeline-stores'
@@ -50,11 +52,8 @@ import {
   blockScrollStamp,
   resultPreviewSourcesForTurn,
   timelineBottomPaddingClass,
-  timelineJumpPreviewMetadata,
   timelineJumpPreviewTop,
-  timelineJumpWaveDistance,
-  turnPreview,
-  turnResponsePreview
+  timelineJumpWaveDistance
 } from './message-timeline-jump-preview'
 import { MemoMessageTurn } from './message-timeline-conversation-turn'
 import { TimelineSurfaceProvider } from './timeline-surface'
@@ -182,15 +181,7 @@ export function MessageTimeline({
     railLeft: number
     previewLeft: number
   } | null>(null)
-  const [jumpRailPreview, setJumpRailPreview] = useState<{
-    key: string
-    index: number
-    title: string
-    prompt: string
-    fileLabels: string[]
-    hasCommit: boolean
-    top: number
-  } | null>(null)
+  const [jumpRailPreview, setJumpRailPreview] = useState<(TimelineJumpAnchor & { top: number }) | null>(null)
   const [messageContextMenu, setMessageContextMenu] = useState<{
     position: { x: number; y: number }
     context: JsonValue
@@ -260,38 +251,10 @@ export function MessageTimeline({
     [currentTurnId, currentTurnUserId, visibleTurns]
   )
   const visibleTurnAnchors = useMemo(
-    () => {
-      if (surface === 'mobile') return []
-      const anchors: Array<{
-        key: string
-        index: number
-        title: string
-        prompt: string
-        fileLabels: string[]
-        hasCommit: boolean
-      }> = []
-      let questionIndex = turns
-        .slice(0, hiddenTurnCount)
-        .filter((turn) => turn.user)
-        .length
-
-      visibleTurns.forEach((turn, index) => {
-        if (!turn.user) return
-        questionIndex += 1
-        const absoluteTurnIndex = hiddenTurnCount + index
-        const key = stableTurnKey(turn, absoluteTurnIndex)
-        const metadata = timelineJumpPreviewMetadata(turn)
-        anchors.push({
-          key,
-          index: questionIndex,
-          title: turnPreview(turn, t('timelineJumpTurn', { index: questionIndex })),
-          prompt: turnResponsePreview(turn, t('timelineJumpTurn', { index: questionIndex })),
-          ...metadata
-        })
-      })
-      return anchors
-    },
-    [hiddenTurnCount, surface, t, turns, visibleTurns]
+    () => surface === 'mobile' ? [] : timelineJumpAnchors(
+      turns, hiddenTurnCount, (index) => t('timelineJumpTurn', { index })
+    ),
+    [hiddenTurnCount, surface, t, turns]
   )
   const forkedFromTitle = activeThread?.forkedFromTitle?.trim() ?? ''
   const forkPointIndex = timelineForkPointIndex(turns, activeThread, threadHasMoreHistory)
@@ -307,26 +270,15 @@ export function MessageTimeline({
     turnRefMap, revealTurnAtIndex, onActive: setActiveTurnKey })
 
   const showJumpRailPreview = (
-    anchor: {
-      key: string
-      index: number
-      title: string
-      prompt: string
-      fileLabels: string[]
-      hasCommit: boolean
-    },
+    anchor: TimelineJumpAnchor,
     node: HTMLButtonElement
   ): void => {
     const nodeRect = node.getBoundingClientRect()
     const railAnchor = node.closest<HTMLElement>('.timeline-jump-rail-anchor')
     const railAnchorTop = railAnchor?.getBoundingClientRect().top ?? nodeRect.top
     setJumpRailPreview({
-      key: anchor.key,
-      index: anchor.index,
-      title: anchor.title,
+      ...anchor,
       prompt: anchor.prompt || anchor.title,
-      fileLabels: anchor.fileLabels,
-      hasCommit: anchor.hasCommit,
       top: toLayoutPx(timelineJumpPreviewTop(nodeRect.top, nodeRect.height, railAnchorTop))
     })
   }
@@ -348,6 +300,7 @@ export function MessageTimeline({
     <InjectedMemoryLookupProvider workspaceRoot={workspaceRoot} enabled={!activeThreadId || threadLoadingId !== activeThreadId}>
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div ref={containerRef} className="ds-no-drag relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+      {surface !== 'mobile' && <ScrollRail />}
       {visibleTurnAnchors.length > 0 && jumpRailLayout ? (
         <div className="timeline-jump-rail-anchor">
           <nav
@@ -385,10 +338,7 @@ export function MessageTimeline({
               }}
               role="tooltip"
             >
-              <TimelineJumpPreviewTitle
-                index={jumpRailPreview.index}
-                title={jumpRailPreview.title}
-              />
+              <TimelineJumpPreviewTitle index={jumpRailPreview.index} title={jumpRailPreview.title} />
               <div className="timeline-jump-rail-preview-text">{jumpRailPreview.prompt}</div>
               {jumpRailPreview.fileLabels.length > 0 || jumpRailPreview.hasCommit ? (
                 <div className="timeline-jump-rail-preview-meta" aria-hidden="true">
@@ -550,6 +500,7 @@ export function MessageTimeline({
               {sourceHistory ? <SourceHistoryTurnLabel referenceId={activeThread?.historyRefId} turnId={turn.turnId} /> : null}
               {sourceHistory ? <SourceHistoryTargetPager threadId={activeThreadId} turnId={turn.turnId} /> : null}
               {showForkPoint ? <ThreadForkPoint parentTitle={forkedFromTitle} /> : null}
+              <StreamProseMode.Provider value={isLatestTurn ? proseUnitForRequest(turn.user?.text) : 'word'}>
               <MemoMessageTurn
                 turn={turn}
                 isProcessing={turnIsProcessing}
@@ -584,6 +535,7 @@ export function MessageTimeline({
                 turnUsage={!sourceHistory && turn.turnId ? turnUsage.byTurnId.get(turn.turnId) : undefined}
                 turnUsageStale={turnUsage.stale}
               />
+              </StreamProseMode.Provider>
               {sourceHistory ? <SourceHistoryRecordViewer threadId={activeThreadId} blocks={turn.user ? [turn.user, ...turn.blocks] : turn.blocks} referenceId={activeThread?.historyRefId} /> : null}
               {sourceHistory ? <SourceHistoryAttachments blocks={turn.user ? [turn.user, ...turn.blocks] : turn.blocks} referenceId={activeThread?.historyRefId} /> : null}
               {!sourceHistory && !turnIsProcessing && turnMessageActions.length && onExtensionCommand ? (

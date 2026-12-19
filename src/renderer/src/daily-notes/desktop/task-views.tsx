@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight, Folder, Inbox, ListTree, Paperclip, Tag } from 'lucide-react'
+import { compareNotePageKeys, isUndatedNoteDay } from '@shared/daily-notes'
 import { ListExitRow } from '../../components/sidebar/ListExitRow'
 import type { ListExitController, ListExitEntry } from '../../components/sidebar/use-list-exit-motion'
 import { noteDate } from '../calendar'
@@ -93,7 +94,11 @@ function TaskRow<T extends DesktopTask>({
                 {listColor && <span className="dnt-list-dot" data-list-color={listColor} aria-hidden="true" />}
                 <span className="dnt-task-meta">{desktopListPath(organization, listId, copy.inbox)}</span>
               </span>}
-              {showDate && <time className="dnt-task-meta" dateTime={task.day}>{noteDate(task.day).toLocaleDateString(showDate, { month: 'short', day: 'numeric' })}</time>}
+              {showDate && (
+                isUndatedNoteDay(task.day)
+                  ? <span className="dnt-task-meta">{copy.undated}</span>
+                  : <time className="dnt-task-meta" dateTime={task.day}>{noteDate(task.day).toLocaleDateString(showDate, { month: 'short', day: 'numeric' })}</time>
+              )}
             </div>
           )}
           {hasActions && <div className="dnt-row-actions">{actions}</div>}
@@ -119,7 +124,7 @@ function mergeDayGroups<T extends DesktopTask>(
     }
   }
   return [...byDay]
-    .sort(([a], [b]) => order === 'desc' ? b.localeCompare(a) : a.localeCompare(b))
+    .sort(([a], [b]) => compareNotePageKeys(a, b, order))
     .map(([day, items]) => {
       const merged = taskExits
         ? taskExits.merge(`${prefix}${day}`, items)
@@ -239,9 +244,12 @@ export function DateTaskSections<T extends DesktopTask>(props: TaskRowsProps<T> 
     {activeGroups.map(([day, entries, liveCount]) => {
       const key = todayOnly ? `pending:${day}` : `${completedOnly ? 'completed:' : 'day:'}${day}`
       const isToday = day === today
-      const date = <time dateTime={day}>{noteDate(day).toLocaleDateString(locale, {
-        month: 'short', day: 'numeric', weekday: 'short', year: day.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric'
-      })}</time>
+      const isUndated = isUndatedNoteDay(day)
+      const date = isUndated
+        ? <strong>{copy.undated}</strong>
+        : <time dateTime={day}>{noteDate(day).toLocaleDateString(locale, {
+            month: 'short', day: 'numeric', weekday: 'short', year: day.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric'
+          })}</time>
       return <TaskSection key={key} label={todayOnly ? copy.pending : isToday ? <><strong>{copy.today}</strong>{date}</> : date}
         count={liveCount} today={isToday && !todayOnly} completed={completedOnly}
         progress={todayOnly ? copy.progress(completeLive.length, tasks.length) : undefined}

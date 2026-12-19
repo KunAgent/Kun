@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApprovalActionEnvelopeSchema } from '../contracts/approvals.js'
+import { ApprovalActionEnvelopeSchema, ApprovalActionTargetSchema } from '../contracts/approvals.js'
 import {
   createApprovalActionEnvelope,
   redactApprovalSensitiveText,
@@ -331,11 +331,28 @@ describe('approval action envelopes', () => {
     expect(JSON.stringify(type)).not.toContain('literal reviewer-secret')
   })
 
+  it('preserves an exact 8 KiB command and rejects one additional UTF-8 byte', () => {
+    const command = `echo ${'界'.repeat(2_729)}`
+    const input = { toolName: 'shell', workspace: '/workspace', reason: command }
+    const action = createApprovalActionEnvelope({ ...input, arguments: { command } })
+    expect(ApprovalActionEnvelopeSchema.parse(action).targets).toEqual([{ kind: 'command', value: command }])
+    const oversized = command + '!'
+    expect(ApprovalActionTargetSchema.safeParse({ kind: 'command', value: oversized }).success).toBe(false)
+    expect(() => createApprovalActionEnvelope({ ...input, arguments: { command: oversized } }))
+      .toThrow('command target exceeds')
+  })
+
+  it.each(['file', 'url', 'mcp', 'recipient', 'resource'])('keeps %s targets bounded at 2048 bytes', (kind) => {
+    const value = 'x'.repeat(2_048)
+    expect(ApprovalActionTargetSchema.safeParse({ kind, value }).success).toBe(true)
+    expect(ApprovalActionTargetSchema.safeParse({ kind, value: value + 'x' }).success).toBe(false)
+  })
+
   it('fails closed when security-critical targets cannot be represented completely', () => {
     expect(() => createApprovalActionEnvelope({
       toolName: 'oversized_command',
       toolKind: 'command_execution',
-      arguments: { command: `echo ${'x'.repeat(3_000)}` },
+      arguments: { command: `echo ${'x'.repeat(8_192)}` },
       workspace: '/workspace',
       reason: 'oversized command'
     })).toThrow('command target exceeds')

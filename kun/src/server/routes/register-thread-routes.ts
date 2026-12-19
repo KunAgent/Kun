@@ -48,6 +48,7 @@ import {
   steerTurn,
   cancelQueuedTurn,
   moveQueuedTurn,
+  updateQueuedTurnSchedule,
   resumeQueuedTurns,
   replaceSteeringQueue
 } from './turns.js'
@@ -332,11 +333,37 @@ export function registerThreadRoutes(
   })
   router.add('POST', '/v1/threads/:id/turns/:turnId/cancel-queued', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
-    return cancelQueuedTurn(runtime.turnService, ctx.params.id, ctx.params.turnId)
+    const response = await cancelQueuedTurn(runtime.turnService, ctx.params.id, ctx.params.turnId)
+    void runtime.queuedTurnDispatcher?.syncThreadSchedule(ctx.params.id).catch(() => undefined)
+    return response
   })
   router.add('PATCH', '/v1/threads/:id/turns/:turnId/queue-position', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return moveQueuedTurn(runtime.turnService, ctx.params.id, ctx.params.turnId, request)
+  })
+  router.add('PATCH', '/v1/threads/:id/turns/:turnId/schedule', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    if ((await runtime.threadService.getMetadata(ctx.params.id))?.roomContext) {
+      return ERRORS.conflict('This execution belongs to a room. Use the room task controls to preserve its delivery and execution state.')
+    }
+    return updateQueuedTurnSchedule(runtime.turnService, ctx.params.id, ctx.params.turnId, request)
+  })
+  router.add('GET', '/v1/runtime/scheduled-turns/status', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const summary = runtime.queuedTurnDispatcher?.getScheduledSummary() ?? {
+      pendingThreadCount: 0,
+      nextDueAtMs: null
+    }
+    return jsonResponse(summary)
+  })
+  router.add('POST', '/v1/runtime/scheduled-turns/wake', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const woken = await runtime.queuedTurnDispatcher?.reconcileScheduledAfterWake() ?? 0
+    const summary = runtime.queuedTurnDispatcher?.getScheduledSummary() ?? {
+      pendingThreadCount: 0,
+      nextDueAtMs: null
+    }
+    return jsonResponse({ ok: true, woken, ...summary })
   })
   router.add('POST', '/v1/threads/:id/queue/resume', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

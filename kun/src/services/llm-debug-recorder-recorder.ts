@@ -33,6 +33,10 @@ import {
   retainedTextLength
 } from './llm-debug-recorder-trajectory.js'
 
+// After the decoder exits, let trace clones drain buffered bytes but don't
+// let an open upstream stream keep the model turn alive.
+const RESPONSE_CAPTURE_DRAIN_MS = 100
+
 /**
  * Count/byte-bounded live recorder plus private per-thread JSONL persistence.
  * Wire records never contain provider credentials: URL/header sanitization is
@@ -317,8 +321,8 @@ export class LlmDebugRecorder implements LlmDebugSink {
       finishRecord(record)
       return
     }
-    const capture = this.captureResponseBody(record, clone)
-    this.stateFor(round).pendingCaptures.push(capture)
+    const state = this.stateFor(round)
+    state.pendingCaptures.push(this.captureResponseBody(record, clone, state))
   }
 
   captureHttpError(record: ModelRequestTraceRecord, error: unknown): void {
@@ -403,7 +407,15 @@ export class LlmDebugRecorder implements LlmDebugSink {
 
   async finish(round: LlmDebugRound): Promise<void> {
     const state = this.stateFor(round)
-    await Promise.allSettled(state.pendingCaptures)
+    const stops = state.stopResponseCaptures
+    const timer = stops?.size ? setTimeout(() => {
+      for (const stop of stops) stop()
+    }, RESPONSE_CAPTURE_DRAIN_MS) : undefined
+    try {
+      await Promise.allSettled(state.pendingCaptures)
+    } finally {
+      clearTimeout(timer)
+    }
     round.output.text = joinStringBlocks(state.text)
     round.output.reasoning = joinStringBlocks(state.reasoning)
     const lastExchange = round.exchanges.at(-1)
@@ -556,11 +568,20 @@ export class LlmDebugRecorder implements LlmDebugSink {
     await this.store?.append(persistentMetadataRecord(record))
   }
 
-  private async captureResponseBody(record: ModelRequestTraceRecord, response: Response): Promise<void> {
+  private async captureResponseBody(record: ModelRequestTraceRecord, response: Response, state: CaptureState): Promise<void> {
     const accumulator = new BoundedModelTraceBodyAccumulator(this.limits.maxResponseBodyBytes)
+    let stopped = false
     try {
       if (response.body) {
         const reader = response.body.getReader()
+        const stops = state.stopResponseCaptures ??= new Set<() => void>()
+        const stop = () => {
+          stopped = true
+          // Cancelling the clone settles its pending read synchronously. The
+          // returned promise can wait indefinitely for the underlying source.
+          void reader.cancel().catch(() => {})
+        }
+        stops.add(stop)
         try {
           while (true) {
             const { value, done } = await reader.read()
@@ -568,11 +589,17 @@ export class LlmDebugRecorder implements LlmDebugSink {
             if (value) accumulator.append(value)
           }
         } finally {
+          stops.delete(stop)
           try { reader.releaseLock() } catch { /* already released */ }
         }
       }
-      if (record.response) record.response.body = accumulator.finish()
-      if (record.transport !== 'websocket') record.status = 'completed'
+      const body = accumulator.finish()
+      if (stopped) {
+        body.truncated = true
+        addCaptureWarning(record, 'response body capture stopped before EOF')
+      }
+      if (record.response) record.response.body = body
+      if (!stopped && record.transport !== 'websocket') record.status = 'completed'
     } catch (error) {
       if (record.response) {
         record.response.body = accumulator.finish()
