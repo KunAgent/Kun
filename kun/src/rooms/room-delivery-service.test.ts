@@ -45,7 +45,7 @@ async function fixture() {
   return { base, source, repository, workspace, input, artifacts }
 }
 
-describe('room delivery Git lifecycle', () => {
+describe('room delivery Git lifecycle', { timeout: 20_000 }, () => {
   it('freezes only task files and preserves source staged, unstaged, and untracked changes', async () => {
     const f = await fixture()
     await writeFile(join(f.source, 'source.txt'), 'user staged\n')

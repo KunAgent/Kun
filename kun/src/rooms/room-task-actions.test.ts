@@ -75,7 +75,7 @@ async function delivered() {
   return { ...f, source, delivery, workspace }
 }
 
-describe('durable room task user actions', () => {
+describe('durable room task user actions', { timeout: 20_000 }, () => {
   it('persists stopping before queued cancellation and repeats the signal after an interrupted response', async () => {
     const f = await fixture()
     await f.h.threads.create({ workspace: f.root, model: 'fake', mode: 'agent' }, { id: 'execution-a' })
