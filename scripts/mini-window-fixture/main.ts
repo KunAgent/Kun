@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { isMiniWindowMode, toggleMiniWindowMode } from '../../src/main/window-mini-mode'
+import { isWindowsOverlayDarkTheme, resolveWindowsTitleBarOverlay } from '../../src/main/windows-title-bar-overlay'
 
 const userData = process.env.KUN_MINI_SMOKE_USER_DATA
 const appData = process.env.KUN_MINI_SMOKE_APP_DATA
@@ -13,6 +14,9 @@ void app.whenReady().then(async () => {
   const window = new BrowserWindow({
     width: 1280, height: 840, minWidth: 960, minHeight: 640,
     titleBarStyle: 'hidden', show: true,
+    ...(process.platform === 'win32' ? {
+      titleBarOverlay: resolveWindowsTitleBarOverlay({ isDark: isWindowsOverlayDarkTheme() })
+    } : {}),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true }
   })
   ipcMain.handle('mini-state', () => ({
