@@ -37,6 +37,14 @@ test('Windows PR and stable builds verify native mini window interaction', () =>
   }
 })
 
+test('mini window smoke bundles the real renderer and its toolbar styling on any host', async () => {
+  const { buildMiniWindowRenderer } = require('./smoke-mini-window.cjs')
+  const { outputFiles } = await buildMiniWindowRenderer('renderer.js', false)
+  const asset = (name) => outputFiles.find(file => file.path.endsWith(name))?.text
+  assert.match(asset('renderer.js'), /data-mini-window-toolbar/)
+  assert.match(asset('renderer.css'), /data-windows-fused-title-bar/)
+})
+
 test('Windows release jobs outlive their installer smoke timeout', () => {
   for (const file of ['pr-checks.yml', 'release.yml', 'daily-dev-prerelease.yml']) {
     const workflow = readWorkflow(file)

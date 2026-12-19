@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { approvalTargetByteLimit } from '../../contracts/approvals.js'
 import type { ApprovalRequest, ApprovalResolution } from '../../domain/approval.js'
 import type { TurnItem } from '../../contracts/items.js'
 import { AcpClientHost, type AcpClientContext } from './acp-client-host.js'
@@ -444,6 +445,7 @@ describe('AcpClientHost', () => {
   test('request_permission accepts >4096-char tool titles and maps oversized command targets to policy_denied', async () => {
     const h = await makeHarness({ approve: async () => 'allow' })
     const longTitle = 'x'.repeat(7_496)
+    const command = 'echo '.padEnd(approvalTargetByteLimit('command'), 'a')
     const allowed = await h.call<{ outcome: { outcome: string; optionId?: string } }>(
       ACP_CLIENT_METHODS.requestPermission,
       {
@@ -452,13 +454,14 @@ describe('AcpClientHost', () => {
           toolCallId: 'qoder-long-title',
           kind: 'execute',
           title: longTitle,
-          rawInput: { command: 'npm test', description: 'Run test suite' }
+          rawInput: { command, description: 'Run test suite' }
         },
         options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
       }
     )
     expect(allowed.outcome).toEqual({ outcome: 'selected', optionId: 'once' })
     expect(h.approvals[0]?.action?.arguments.title).toHaveLength(1_024)
+    expect(h.approvals[0]?.action?.targets).toContainEqual({ kind: 'command', value: command })
 
     const oversizedTarget = await h
       .call(ACP_CLIENT_METHODS.requestPermission, {
@@ -467,7 +470,7 @@ describe('AcpClientHost', () => {
           toolCallId: 'qoder-oversized-cmd',
           kind: 'execute',
           title: longTitle,
-          rawInput: { command: `printf '%s' '${'a'.repeat(5_223)}'` }
+          rawInput: { command: command + 'a' }
         },
         options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
       })
@@ -477,11 +480,13 @@ describe('AcpClientHost', () => {
     expect(oversizedTarget?.code).toBe('policy_denied')
     expect(oversizedTarget?.rpcCode).toBe(-32001)
     expect(oversizedTarget?.message).toContain('command target exceeds')
+    expect(h.approvals).toHaveLength(1)
   })
 
   test.skipIf(process.platform === 'win32')('terminal/create parses >4096-char scripts without invalid-params and rejects bare-executable memo bypass', async () => {
     const spawnedArgs: Array<{ cmd: string; args: readonly string[] }> = []
     const h = await makeHarness({
+      approve: async (request) => request.action?.arguments.command === '/bin/sh' ? 'allow' : 'deny',
       spawnTerminal: async (cmd, args, opts) => {
         spawnedArgs.push({ cmd, args })
         return spawn(process.execPath, ['-e', "process.stdout.write('ok\\n')"], {
@@ -511,8 +516,9 @@ describe('AcpClientHost', () => {
       })
       .then(() => null)
       .catch((e: unknown) => e as AcpError)
-    // Wire schema accepts >4096 chars (not -32602), while bare `/bin/sh` memo
-    // does not authorize arbitrary `-c` arguments so approval enforces policy_denied.
+    // The script fits the approval budget but needs a separate decision for its exact argv.
+    expect(h.approvals).toHaveLength(2)
+    expect(h.approvals[1]?.action?.targets).toContainEqual({ kind: 'command', value: `/bin/sh -c ${longScript}` })
     expect(err).toBeInstanceOf(AcpError)
     expect(err?.code).toBe('policy_denied')
     expect(err?.rpcCode).toBe(-32001)

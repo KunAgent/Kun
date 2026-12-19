@@ -161,6 +161,20 @@ describe('next-message prediction', () => {
     expect(guard).toHaveBeenCalledTimes(1)
   })
 
+  it('waits for confirmed focus when the document lacks a focus API', async () => {
+    const hasFocus = document.hasFocus
+    try {
+      Reflect.set(document, 'hasFocus', undefined)
+      await render()
+      await render('missing-focus-api')
+      expect(predict).not.toHaveBeenCalled()
+    } finally {
+      document.hasFocus = hasFocus
+    }
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(predict).toHaveBeenCalledTimes(1)
+  })
+
   it('defers a completion finished while unfocused and predicts once when the window regains focus', async () => {
     vi.useFakeTimers()
     const focusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false)

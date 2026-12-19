@@ -148,8 +148,8 @@ function ScheduledSendPanel({
               }}
               className={`rounded-lg border px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
                 active
-                  ? 'border-accent bg-accent/10 text-accent'
-                  : 'border-ds-border bg-ds-surface text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                  ? 'border-accent bg-accent-tint/10 text-accent'
+                  : 'border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
               {presetLabel(preset.id)}
@@ -173,7 +173,7 @@ function ScheduledSendPanel({
             setDateTimeValue(event.target.value)
             setSelectedPreset(null)
           }}
-          className="w-full rounded-lg border border-ds-border bg-ds-surface px-2.5 py-1.5 text-[12.5px] text-ds-ink tabular-nums focus:border-accent focus:outline-none"
+          className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[12.5px] text-ds-ink tabular-nums focus:border-accent focus:outline-none"
         />
         {validationError ? (
           <p className="text-[11.5px] text-red-600 dark:text-red-300" role="alert">
@@ -189,7 +189,7 @@ function ScheduledSendPanel({
         ) : null}
       </div>
 
-      <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-ds-border-muted bg-ds-surface/60 px-2.5 py-2">
+      <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-ds-border-muted bg-ds-card/60 px-2.5 py-2">
         <input
           type="checkbox"
           checked={autoSendOnMissed}

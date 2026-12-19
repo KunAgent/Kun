@@ -100,7 +100,8 @@ async function makeWorkspace(
   return waitReady(service, created.workspaceId)
 }
 
-describe('taskWorkspaceIntegratePreview', () => {
+// Real Git worktrees can take up to 15s to become ready before the preview checks.
+describe('taskWorkspaceIntegratePreview', { timeout: 20_000 }, () => {
   it('enables both modes on a clean committed worktree', async () => {
     const { service } = await makeHarness()()
     const repo = await makeRepo(true)
