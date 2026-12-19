@@ -5,6 +5,12 @@ import { PRIVATE_QUEUE_LOCKED, withPrivateQueueAdmission, privateQueuedTurnAllow
 import { validateAttachmentAliases, type AttachmentAliases } from '../contracts/attachment-aliases.js'
 import { queueRevision, requirePolicyRevision } from '../domain/remote-policy-revision.js'
 import { isQueueExecutionBlocked, latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
+import {
+  findNewlyMissedScheduledTurns,
+  isScheduledQueuedTurn,
+  pickNextEligibleQueuedTurn,
+  validateScheduledForInput
+} from '../domain/scheduled-turn.js'
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { executableHistory } from '../loop/executable-history.js'
 import { resolveTurnReviewRequests } from './review-composer-context.js'
@@ -12,6 +18,7 @@ import type { ThreadRecord } from '../contracts/threads.js'
 import { enqueueTurnDurably, reconcilePendingQueueAdmissions } from './queue-admission.js'
 import type { TurnItem } from '../contracts/items.js'
 import type {
+  ScheduleMissedPolicy,
   StartTurnRequest,
   StartTurnResponse,
   Turn
@@ -67,11 +74,21 @@ export function queuedResponse(thread: ThreadRecord, turn: Turn): StartTurnRespo
     userMessageItemId: userItemId(turn.id),
     status: 'queued',
     queuedPosition: Math.max(1, position),
+    ...(turn.scheduledFor ? { scheduledFor: turn.scheduledFor } : {}),
     threadAgentSurface: resolveThreadAgentSurface(thread),
     ...(turn.agentSurface ? { agentSurface: turn.agentSurface } : {}),
     ...(turn.designProfile ? { designProfile: turn.designProfile } : {}),
     ...(turn.designDocumentTarget ? { designDocumentTarget: turn.designDocumentTarget } : {})
   }
+}
+
+/** Keep executed turns strictly ahead of any still-queued turns on the thread timeline. */
+function placePromotedTurnBeforeQueued(turns: readonly Turn[], turnId: string, promoted: Turn): Turn[] {
+  const without = turns.filter((turn) => turn.id !== turnId)
+  const firstQueued = without.findIndex((turn) => turn.status === 'queued')
+  return firstQueued < 0
+    ? [...without, promoted]
+    : [...without.slice(0, firstQueued), promoted, ...without.slice(firstQueued)]
 }
 
 /**
@@ -225,7 +242,10 @@ export const turnServiceQueueOperations = {
       imContext: input.request.imContext,
       planBuild: input.request.planBuild,
       workspaceCheckpointId: input.request.workspaceCheckpointId,
-      workspaceCheckpointRequestId: input.request.workspaceCheckpointRequestId
+      workspaceCheckpointRequestId: input.request.workspaceCheckpointRequestId,
+      scheduledFor: input.request.scheduledFor,
+      scheduleTimeZone: input.request.scheduleTimeZone,
+      scheduleMissedPolicy: input.request.scheduleMissedPolicy
     })
     const userItem = makeUserItem({
       id: userItemId(turnId),
@@ -310,6 +330,9 @@ export const turnServiceQueueOperations = {
       turnId: input.attemptedTurnId,
       text: input.request.prompt,
       ...(input.request.displayText ? { displayText: input.request.displayText } : {}),
+      ...(committed.scheduledFor ? { scheduledFor: committed.scheduledFor } : {}),
+      ...(committed.scheduleTimeZone ? { scheduleTimeZone: committed.scheduleTimeZone } : {}),
+      ...(committed.scheduleMissedPolicy ? { scheduleMissedPolicy: committed.scheduleMissedPolicy } : {}),
       ...(committed.model ? { model: committed.model } : {}),
       ...(committed.providerId ? { providerId: committed.providerId } : {}),
       ...(committed.accountId ? { accountId: committed.accountId } : {}),
@@ -407,11 +430,40 @@ export const turnServiceQueueOperations = {
         }
         while (true) {
           if (this['deps'].lifecycleFence?.isClosing(input.threadId)) return null
-          const thread = await this['deps'].threadStore.get(input.threadId)
-          if (!thread || thread.status === 'archived' || isQueueExecutionBlocked(thread)) return null
+          let thread = await this['deps'].threadStore.get(input.threadId)
+          if (!thread || thread.status === 'archived') return null
+          const nowIso = this['deps'].nowIso()
+          const nowMs = Date.parse(nowIso)
+          const newlyMissed = findNewlyMissedScheduledTurns(thread.turns, nowMs)
+          if (newlyMissed.length > 0) {
+            const missedIds = new Set(newlyMissed.map((turn) => turn.id))
+            const nextTurns = thread.turns.map((turn) =>
+              missedIds.has(turn.id) ? { ...turn, scheduleMissedAt: nowIso } : turn
+            )
+            const missedRecord: ThreadRecord = {
+              ...touchThread(thread, nowIso),
+              turns: nextTurns,
+              status: threadStatusAfterTurnTransition(thread.status, nextTurns, thread),
+              updatedAt: nowIso
+            }
+            const missedCommitted = await this['commitThreadRecordCAS'](missedRecord, thread.revision ?? 0)
+            if (!missedCommitted.applied) continue
+            for (const missed of newlyMissed) {
+              await this['deps'].events.record({
+                kind: 'turn_schedule_missed',
+                threadId: input.threadId,
+                turnId: missed.id,
+                ...(missed.scheduledFor ? { scheduledFor: missed.scheduledFor } : {}),
+                ...(missed.scheduleTimeZone ? { scheduleTimeZone: missed.scheduleTimeZone } : {}),
+                ...(missed.scheduleMissedPolicy ? { scheduleMissedPolicy: missed.scheduleMissedPolicy } : {}),
+                scheduleMissedAt: nowIso
+              }).catch(() => undefined)
+            }
+            thread = missedRecord
+          }
           if (thread.turns.some((turn) => turn.status === 'running')) return null
           if (await this['deps'].executionLeases?.owner(input.threadId)) return null
-          const candidate = queuedTurns(thread)[0]
+          const candidate = pickNextEligibleQueuedTurn(thread, nowMs, isQueueExecutionBlocked(thread))
           if (!candidate || thread.remoteRewind?.phase === 'pending' ||
             !await privateQueuedTurnAllowed(this['deps'].threadStore, thread, candidate)) return null
           // A new admission may have arrived between the two mutex scopes.
@@ -482,8 +534,9 @@ export const turnServiceQueueOperations = {
                   })()
                 : startTurnRecord(candidate, now)
               const history = executableHistory(await this['deps'].sessionStore.loadItems(input.threadId), thread)
+              const { scheduleMissedAt: _clearedMissedAt, ...promotedWithoutMissed } = promotedTurn
               const startedTurn = {
-                ...promotedTurn,
+                ...promotedWithoutMissed,
                 ...(graphPlanningLifecycle ? { graphPlanningLifecycle } : {}),
                 queueExecutionAnchorItemId: history.at(-1)?.id
               }
@@ -496,7 +549,7 @@ export const turnServiceQueueOperations = {
                   ? { designProfile: designAdmission.effectiveProfile }
                   : {}),
                 status: 'running',
-                turns: thread.turns.map((turn) => turn.id === candidate.id ? startedTurn : turn),
+                turns: placePromotedTurnBeforeQueued(thread.turns, candidate.id, startedTurn),
                 updatedAt: now
               }
               const committed = await commitQueuedTurnPromotion(this, thread, candidate, next)
@@ -647,6 +700,9 @@ export const turnServiceQueueOperations = {
         if (target.status !== 'queued') {
           throw new TurnConflictError(`queue position target is not queued: ${targetId}`)
         }
+        if (isScheduledQueuedTurn(moving) || isScheduledQueuedTurn(target)) {
+          throw new TurnConflictError('scheduled turns are ordered by scheduledFor and cannot be manually reordered')
+        }
         const remaining = thread.turns.filter((candidate) => candidate.id !== moving.id)
         const targetIndex = remaining.findIndex((candidate) => candidate.id === target.id)
         if (targetIndex < 0) {
@@ -679,5 +735,130 @@ export const turnServiceQueueOperations = {
         `thread changed while the queue reorder was being committed for ${input.threadId}`
       )
     })
+  },
+
+  /**
+   * Reschedule a durable queued turn or promote it immediately (`sendNow: true`).
+   */
+  async updateQueuedTurnSchedule(this: TurnService, input: {
+    threadId: string
+    turnId: string
+    sendNow?: boolean
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: ScheduleMissedPolicy
+  }): Promise<{
+    threadId: string
+    turnId: string
+    status: Turn['status']
+    scheduledFor?: string
+    scheduleTimeZone?: string
+    scheduleMissedPolicy?: ScheduleMissedPolicy
+  }> {
+    if (Boolean(input.sendNow) === Boolean(input.scheduledFor)) {
+      throw new TurnConflictError('either sendNow=true or scheduledFor is required')
+    }
+    const result = await this['withQueueDataMutation'](input.threadId, async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const thread = await this['deps'].threadStore.get(input.threadId)
+        if (!thread) throw new Error(`thread not found: ${input.threadId}`)
+        if (thread.status === 'archived') throw new TurnConflictError(`thread is archived: ${input.threadId}`)
+        const turn = thread.turns.find((candidate) => candidate.id === input.turnId)
+        if (!turn) throw new Error(`turn not found: ${input.turnId}`)
+        if (turn.admissionPending) {
+          throw new TurnConflictError(`turn admission is still pending: ${input.turnId}`)
+        }
+        if (turn.status !== 'queued') {
+          throw new TurnConflictError(`turn is not queued: ${input.turnId}`)
+        }
+        const now = this['deps'].nowIso()
+        const nowMs = Date.parse(now)
+        let nextTurn: Turn
+        if (input.sendNow) {
+          const {
+            scheduledFor: _sf,
+            scheduleTimeZone: _stz,
+            scheduleMissedPolicy: _smp,
+            scheduleMissedAt: _sma,
+            ...unscheduled
+          } = turn
+          nextTurn = unscheduled
+        } else {
+          const validated = validateScheduledForInput(input.scheduledFor!, nowMs)
+          if (!validated.ok) throw new TurnConflictError(validated.message)
+          const { scheduleMissedAt: _sma, ...withoutMissed } = turn
+          nextTurn = {
+            ...withoutMissed,
+            scheduledFor: validated.iso,
+            ...(input.scheduleTimeZone?.trim()
+              ? { scheduleTimeZone: input.scheduleTimeZone.trim() }
+              : turn.scheduleTimeZone
+                ? { scheduleTimeZone: turn.scheduleTimeZone }
+                : {}),
+            ...(input.scheduleMissedPolicy
+              ? { scheduleMissedPolicy: input.scheduleMissedPolicy }
+              : turn.scheduleMissedPolicy
+                ? { scheduleMissedPolicy: turn.scheduleMissedPolicy }
+                : {})
+          }
+        }
+        const turns = thread.turns.map((candidate) =>
+          candidate.id === input.turnId ? nextTurn : candidate
+        )
+        const hasOtherImmediateQueued = thread.turns.some(
+          (candidate) =>
+            candidate.id !== input.turnId &&
+            candidate.status === 'queued' &&
+            !isScheduledQueuedTurn(candidate)
+        )
+        const shouldClearStopBarrier =
+          Boolean(input.sendNow) &&
+          thread.queueControl?.reason !== 'restart_recovery' &&
+          !hasOtherImmediateQueued &&
+          isQueueExecutionBlocked(thread)
+        const latestExecuted = shouldClearStopBarrier ? latestExecutedTurn(thread) : undefined
+        const nextQueueControl = shouldClearStopBarrier ? undefined : thread.queueControl
+        const nextQueueResumeSourceTurnId = shouldClearStopBarrier
+          ? (latestExecuted?.id ?? thread.queueResumeSourceTurnId)
+          : thread.queueResumeSourceTurnId
+        const next: ThreadRecord = {
+          ...touchThread(thread, now),
+          turns,
+          queueControl: nextQueueControl,
+          ...(nextQueueResumeSourceTurnId
+            ? { queueResumeSourceTurnId: nextQueueResumeSourceTurnId }
+            : {}),
+          status: threadStatusAfterTurnTransition(thread.status, turns, {
+            queueControl: nextQueueControl,
+            queueResumeSourceTurnId: nextQueueResumeSourceTurnId
+          }),
+          updatedAt: now
+        }
+        const committed = await this['commitThreadRecordCAS'](next, thread.revision ?? 0)
+        if (committed.applied) {
+          await this['deps'].events.record({
+            kind: 'turn_schedule_updated',
+            threadId: input.threadId,
+            turnId: input.turnId,
+            ...(nextTurn.scheduledFor ? { scheduledFor: nextTurn.scheduledFor } : {}),
+            ...(nextTurn.scheduleTimeZone ? { scheduleTimeZone: nextTurn.scheduleTimeZone } : {}),
+            ...(nextTurn.scheduleMissedPolicy ? { scheduleMissedPolicy: nextTurn.scheduleMissedPolicy } : {})
+          }).catch(() => undefined)
+          return {
+            threadId: input.threadId,
+            turnId: input.turnId,
+            status: nextTurn.status,
+            ...(nextTurn.scheduledFor ? { scheduledFor: nextTurn.scheduledFor } : {}),
+            ...(nextTurn.scheduleTimeZone ? { scheduleTimeZone: nextTurn.scheduleTimeZone } : {}),
+            ...(nextTurn.scheduleMissedPolicy ? { scheduleMissedPolicy: nextTurn.scheduleMissedPolicy } : {})
+          }
+        }
+      }
+      throw new TurnConflictError(
+        `thread changed while updating turn schedule for ${input.threadId}`
+      )
+    })
+    this['notifyTurnQueued'](input.threadId)
+    return result
   }
 }

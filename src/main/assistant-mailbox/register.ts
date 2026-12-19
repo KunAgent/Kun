@@ -1,4 +1,6 @@
-import { app, ipcMain, net } from 'electron'
+import { kunFetch } from '../kun-client-http'
+import { personalRemoteFetch } from '../regional-api'
+import { app, ipcMain } from 'electron'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { ArtAccountAccess } from '../art-assets/account-access'
@@ -30,12 +32,10 @@ function record(value: unknown): Record<string, unknown> {
 export function registerAssistantMailbox(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess): void {
   const userData = app.getPath('userData')
   let cipher: Promise<SecretCipher> | null = null
-  const fetchViaNet: typeof fetch = (input, init) =>
-    net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init)
   const service = new AssistantMailboxService({
     origin: ORIGIN,
     account,
-    requireMembership: (owner) => requireAccountFeature(account, fetchViaNet, 'personalAssistant', owner, ORIGIN),
+    requireMembership: (owner) => requireAccountFeature(account, personalRemoteFetch, 'personalAssistant', owner, ORIGIN),
     continuationEnabled: async () => getKunRuntimeSettings(await options.store.load()).lab.assistantMailbox?.autoContinueEnabled === true,
     continuation: {
       verify: async input => {
@@ -63,8 +63,8 @@ export function registerAssistantMailbox(options: RegisterAppIpcHandlersOptions,
     identity: (owner) => loadIdentity(join(userData, 'mobile-link', owner, 'identity.enc')),
     storageDir: join(userData, 'assistant-mailbox'),
     cipher: () => (cipher ??= electronSecretCipher().catch((error: unknown) => { cipher = null; throw error })),
-    fetch: fetchViaNet,
-    fetchIcon: (website) => fetchSiteIcon(website, fetchViaNet),
+    fetch: kunFetch,
+    fetchIcon: (website) => fetchSiteIcon(website, kunFetch),
     deviceName: hostname(),
     platform: process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux',
     enabled: async () => assistantMailboxEnabled(await options.store.load()),

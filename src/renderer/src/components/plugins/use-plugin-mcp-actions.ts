@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BUILTIN_GITHUB_MCP_SERVER_ID } from '@shared/github-mcp'
+import { getProvider } from '../../agent/registry'
+import type { CoreMcpOAuthAuthorizeResponseJson } from '../../agent/kun-contract'
 import { itemTitle } from '../plugin-marketplace-catalog'
 import {
   auditMarketplaceInstall,
@@ -75,13 +77,15 @@ export function usePluginMcpActions(input: {
   rows: readonly InstalledMcpRow[]
   notify: (toast: PluginToastState | null) => void
   inspectGithub: () => Promise<void>
+  authorizeMcpOAuth?: (serverId: string) => Promise<CoreMcpOAuthAuthorizeResponseJson>
 }) {
-  const { t, workspaceRoot, mcp, market, rows, notify, inspectGithub } = input
+  const { t, workspaceRoot, mcp, market, rows, notify, inspectGithub, authorizeMcpOAuth } = input
   const [sheet, setSheet] = useState<McpSheetState | null>(null)
   const [sheetBusy, setSheetBusy] = useState(false)
   const [sheetError, setSheetError] = useState('')
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null)
+  const [oauthBusyId, setOauthBusyId] = useState<string | null>(null)
   const [confirmRow, setConfirmRow] = useState<InstalledMcpRow | null>(null)
   const [oauthItem, setOauthItem] = useState<MarketplaceItem | null>(null)
 
@@ -302,17 +306,61 @@ export function usePluginMcpActions(input: {
     }
   }, [mcp.configText, notify, t])
 
+  const authorizeOAuth = useCallback(async (id: string, title?: string): Promise<void> => {
+    const provider = authorizeMcpOAuth ? null : getProvider()
+    const runAuthorize = authorizeMcpOAuth ?? provider?.authorizeMcpOAuthCredentials?.bind(provider)
+    if (!runAuthorize) {
+      notify({ tone: 'error', message: t('pluginMcpRuntimeUnavailable') })
+      return
+    }
+    const name = title ?? rows.find((entry) => entry.id === id)?.title ?? id
+    setOauthBusyId(id)
+    try {
+      const result = await runAuthorize(id)
+      await mcp.refreshOverlay()
+      if (result.authorized) {
+        notify({ tone: 'success', message: t('pluginsToastOAuthAuthorized', { name }) })
+      } else {
+        notify({ tone: 'error', message: t('pluginsToastOAuthIncomplete', { name, status: result.status }) })
+      }
+    } catch (error) {
+      notify({ tone: 'error', message: errorMessage(error) })
+      void mcp.refreshOverlay()
+    } finally {
+      setOauthBusyId(null)
+    }
+  }, [authorizeMcpOAuth, mcp, notify, rows, t])
+
+  const authorizeOAuthRef = useRef(authorizeOAuth)
+  authorizeOAuthRef.current = authorizeOAuth
+
   const confirmOauth = useCallback(async (item: MarketplaceItem): Promise<void> => {
     setOauthItem(null)
     setBusyKey(item.id)
     try {
-      await installDirect(item)
+      if (!item.mcpConfig) return
+      const audit = auditMarketplaceInstall(item, workspaceRoot)
+      if (!audit.ok) throw new Error(audit.errors.join('\n'))
+      const currentText = await mcp.current()
+      const merged = mergeMcpJsonConfig(currentText, item.mcpConfig(workspaceRoot))
+      const name = itemTitle(item, t)
+      if (merged.alreadyExists) {
+        notify({ tone: 'info', message: t('pluginAlreadyAdded') })
+        return
+      }
+      await mcp.write(merged.text, currentText)
+      notify({
+        tone: 'info',
+        message: t('pluginsToastMcpOAuthAdded', { name }),
+        action: { label: t('pluginsActionAuthorize'), run: () => void authorizeOAuthRef.current(item.id, name) }
+      })
+      void mcp.refreshOverlay()
     } catch (error) {
       notify({ tone: 'error', message: errorMessage(error) })
     } finally {
       setBusyKey(null)
     }
-  }, [installDirect, notify])
+  }, [mcp, notify, t, workspaceRoot])
 
   return {
     sheet,
@@ -322,11 +370,13 @@ export function usePluginMcpActions(input: {
     saveSheet,
     busyKey,
     toggleBusyId,
+    oauthBusyId,
     confirmRow,
     setConfirmRow,
     oauthItem,
     setOauthItem,
     confirmOauth,
+    authorizeOAuth,
     openEdit,
     startInstall,
     toggle,

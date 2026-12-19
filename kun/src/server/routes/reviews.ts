@@ -8,7 +8,8 @@ import {
   UpdateReviewCommentSchema,
   type ReviewSendRecord
 } from '../../contracts/review.js'
-import type { FileReviewStore } from '../../ade/review-store.js'
+import { ReviewRangeMismatch, type FileReviewStore } from '../../ade/review-store.js'
+import type { TaskWorkspaceRecord } from '../../contracts/task-workspace.js'
 import type { ManagerRuntime } from '../../ade/manager-runtime.js'
 import { captureReviewRevision } from '../../workspace-tasks/review-revision.js'
 import { reviewRevisionValidity } from '../../contracts/review-revision.js'
@@ -36,7 +37,8 @@ export async function listReviewCommentsResponse(
 export async function createReviewCommentResponse(
   reviews: FileReviewStore,
   workspaceId: string,
-  request: Request
+  request: Request,
+  workspace?: TaskWorkspaceRecord
 ): Promise<JsonResponse> {
   const body = await readJsonBody(request)
   if (!body.ok) return body.response
@@ -44,7 +46,13 @@ export async function createReviewCommentResponse(
   if (!parsed.success) {
     return ERRORS.validation('invalid review comment', parsed.error.issues)
   }
-  return jsonResponse({ comment: await reviews.create(workspaceId, parsed.data) }, 201)
+  if (parsed.data.anchor.rangeLines && !workspace) return ERRORS.notFound('task workspace not found')
+  try {
+    return jsonResponse({ comment: await reviews.create(workspaceId, parsed.data, 'user', workspace) }, 201)
+  } catch (error) {
+    if (error instanceof ReviewRangeMismatch) return ERRORS.conflict(error.message)
+    throw error
+  }
 }
 
 /** PATCH /v1/reviews/:workspaceId/comments/:commentId — edit or resolve. */
@@ -52,7 +60,8 @@ export async function updateReviewCommentResponse(
   reviews: FileReviewStore,
   workspaceId: string,
   commentId: string,
-  request: Request
+  request: Request,
+  workspace?: TaskWorkspaceRecord
 ): Promise<JsonResponse> {
   const body = await readJsonBody(request)
   if (!body.ok) return body.response
@@ -60,7 +69,7 @@ export async function updateReviewCommentResponse(
   if (!parsed.success) {
     return ERRORS.validation('invalid review comment update', parsed.error.issues)
   }
-  const comment = await reviews.update(workspaceId, commentId, parsed.data)
+  const comment = await reviews.update(workspaceId, commentId, parsed.data, workspace)
   if (!comment) return ERRORS.notFound('review comment not found')
   return jsonResponse({ comment })
 }
@@ -175,6 +184,7 @@ async function sendReviewResponseInternal(
   }
   const reserved = await deps.reviews.reserveSend(workspaceId, {
     clientRequestId, requestHash, target,
+    workspace: reviewWorkspace,
     commentIds: unresolved.map((comment) => comment.commentId),
     ...(note ? { note } : {}),
     ...(revision ? { revision } : {}),

@@ -368,6 +368,8 @@ export class TaskWorkspaceReclamationService {
   }
 
   private eligibleForAutomatic(record: TaskWorkspaceRecord): boolean {
+    // Preserve every parallel alternative, including delivered and no-change results.
+    if ('parallelGroupId' in record && record.parallelGroupId !== undefined) return false
     const evidence = record.deliveryEvidence
     const delivered = evidence && (evidence.kind === 'research' || evidence.kind === 'no-change'
       ? ['ready', 'captured'].includes(record.state) : record.state === 'integrated')

@@ -36,6 +36,19 @@ describe('M4 extensions', () => {
     expect(selectPatterns(negative)).toBeUndefined()
     expect(selectPatterns(negative, { mode: 'manual', ids: [id] })).toBeUndefined()
   })
+
+  it('disambiguates English and overlapping chart card briefs without misapplying to read-only or cosmetic edits', () => {
+    expect(selectPatterns('Design a cash flow area chart to compare revenue delta across periods with brush range selection')?.cards.map((c) => c.id))
+      .toEqual(['metric-trend-chart'])
+    expect(selectPatterns('Design a category breakdown stacked bar chart showing share percentages and legend totals')?.cards.map((c) => c.id))
+      .toEqual(['breakdown-composition-chart'])
+    expect(selectPatterns('设计资产配置堆叠柱状图，拆解各分类占比并支持点击聚焦图例')?.cards.map((c) => c.id))
+      .toEqual(['breakdown-composition-chart'])
+    expect(selectPatterns('Redesign the sales target chart to track attainment pacing and remaining threshold')?.cards.map((c) => c.id))
+      .toEqual(['target-progress-chart'])
+    expect(selectPatterns('做一个只读的趋势统计图，展示上期差值')).toBeUndefined()
+    expect(selectPatterns('只把趋势面积图的蓝色改成绿色')).toBeUndefined()
+  })
 })
 
 describe('pattern selection restrictions', () => {
@@ -107,7 +120,7 @@ describe('pattern selection restrictions', () => {
   })
 
   it('publishes uniquely identified, attributed and maintained local cards', () => {
-    expect(patternCatalog).toHaveLength(11)
+    expect(patternCatalog).toHaveLength(17)
     expect(new Set(patternCatalog.map(({ id }) => id)).size).toBe(patternCatalog.length)
     for (const card of patternCatalog) {
       expect(card.id).toMatch(/^[a-z]+(?:-[a-z]+)*$/)

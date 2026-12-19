@@ -128,7 +128,6 @@ function WriteStage({ write, route, chat }: {
   return (
     <WorkStageChromeContext.Provider value={chrome}>
       <div className={`work-tab-host flex min-h-0 min-w-0 flex-1 flex-col${remoteMobile ? '' : ' has-tab-strip'}`}>
-        {remoteMobile ? null : <WorkTabStrip />}
         {route === 'papers' ? (
           <PapersSurface leftSidebarCollapsed={write.leftSidebarCollapsed} onToggleLeftSidebar={write.onToggleLeftSidebar}
             onSubmitPrompt={write.onSubmitPrompt} onAttachImage={write.onAttachImage} embedded={!remoteMobile} />
@@ -161,6 +160,9 @@ function WriteStage({ write, route, chat }: {
           </WorkPaperHost>
           <PaperNoticeToast />
         </>)}
+        {/* Render after the scrollable stage content (visually first via CSS order: -1)
+            so scrolled no-drag regions cannot mask window dragging in Electron 44/45. */}
+        {remoteMobile ? null : <WorkTabStrip />}
       </div>
     </WorkStageChromeContext.Provider>
   )

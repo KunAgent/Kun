@@ -6,7 +6,8 @@ const dependencies = () => ({ supported: () => true, displays: () => [], arbiter
 it('desktop status and disable at startup never demand a first package installation', async () => {
   const ready = vi.fn(async (_required: boolean) => undefined)
   const desktop = new ControlDesktop(dependencies() as any, ready)
-  expect(await desktop.status()).toEqual({supported: true, enabled: false, ready: false, reason: 'CONTROL_PACKAGE_NOT_INSTALLED', displays: []})
+  expect(await desktop.status()).toEqual({supported: true, enabled: false, ready: false, reason: 'CONTROL_PACKAGE_NOT_INSTALLED', displays: [],
+    microphoneSupported: false, microphoneEnabled: false, phoneMicrophoneEnabled: false })
   expect((await desktop.configureRemoteAccess(false)).enabled).toBe(false)
   expect((await desktop.configure({enabled: false, displayTokens: []})).enabled).toBe(false)
   await desktop.stopAll()

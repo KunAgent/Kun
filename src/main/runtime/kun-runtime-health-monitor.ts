@@ -96,6 +96,9 @@ export function resolveKunStartupTimeoutMs(
       )
     }
   }
+  // macOS cold starts can spend nearly a minute reconciling interrupted
+  // work before the desktop can even begin syncing settings.
+  if (platform === 'darwin') return 120_000
   return platform === 'win32' ? 90_000 : 60_000
 }
 

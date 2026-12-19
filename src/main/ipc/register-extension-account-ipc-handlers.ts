@@ -27,6 +27,7 @@ import {
 } from './extension-ipc-common'
 import {
   presentProtectedAccountAuthorization,
+  providerCredentialPrompt,
   redactAccountSessionInteraction
 } from './extension-ipc-account-utils'
 
@@ -258,14 +259,11 @@ export function registerExtensionAccountIpcHandlers(options: RegisterExtensionIp
         409
       )
     }
-    const credential = await options.credentialSurface.prompt(options.getMainWindow(), {
-      title: 'Add provider account',
-      message: `Enter an API key for ${request.providerId}.`,
-      detail: `The key will be stored by Kun and associated with ${request.extensionId}. Extension Webviews never receive it.`,
-      label: 'API key',
-      placeholder: 'Paste API key',
-      submitLabel: 'Save account'
-    })
+    const prompt = providerCredentialPrompt(extension.manifest, request, 'create')
+    if (!prompt) {
+      return runtimeFailure('EXTENSION_AUTHENTICATION_MISMATCH', 'Expected a matching API-key provider.', 400)
+    }
+    const credential = await options.credentialSurface.prompt(options.getMainWindow(), prompt)
     if (!credential.submitted) {
       return runtimeFailure('EXTENSION_CONSENT_DENIED', 'Account creation was cancelled.', 403)
     }
@@ -350,14 +348,11 @@ export function registerExtensionAccountIpcHandlers(options: RegisterExtensionIp
         409
       )
     }
-    const credential = await options.credentialSurface.prompt(options.getMainWindow(), {
-      title: 'Replace provider API key',
-      message: `Enter the replacement API key for the selected ${request.providerId} account.`,
-      detail: 'Kun replaces the protected credential atomically. The account reference and existing provider bindings stay unchanged.',
-      label: 'Replacement API key',
-      placeholder: 'Paste replacement API key',
-      submitLabel: 'Replace API key'
-    })
+    const prompt = providerCredentialPrompt(extension.manifest, request, 'replace')
+    if (!prompt) {
+      return runtimeFailure('EXTENSION_AUTHENTICATION_MISMATCH', 'Expected a matching API-key provider.', 400)
+    }
+    const credential = await options.credentialSurface.prompt(options.getMainWindow(), prompt)
     if (!credential.submitted) {
       return runtimeFailure('EXTENSION_CONSENT_DENIED', 'API-key replacement was cancelled.', 403)
     }

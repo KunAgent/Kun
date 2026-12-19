@@ -6,6 +6,7 @@
  * creates a second task model, assigns ids to historical notes, or reorders
  * note files; ordering and filtering stay presentation only.
  */
+import { compareNotePageKeys, isUndatedNoteDay } from '@shared/daily-notes'
 import type { Quadrant } from '../../tasks'
 
 export type ParsedNoteTaskLike = {
@@ -108,7 +109,17 @@ export async function collectTaskBatch(input: TaskBatchInput): Promise<TaskBatch
   let cursor = 0
 
   const consume = async (day: string): Promise<void> => {
-    const markdown = day === input.draftDay ? input.draftMarkdown : await input.read(day)
+    let markdown: string
+    if (day === input.draftDay) {
+      markdown = input.draftMarkdown
+    } else {
+      try {
+        markdown = await input.read(day)
+      } catch (error) {
+        if (isUndatedNoteDay(day)) return
+        throw error
+      }
+    }
     if (stale()) return
     for (const task of input.parse(markdown)) tasks.push(toBatchTask(day, task))
   }
@@ -133,6 +144,6 @@ export async function collectTaskBatch(input: TaskBatchInput): Promise<TaskBatch
 
   const seen = new Set<string>()
   const unique = tasks.filter(task => (seen.has(task.id) ? false : (seen.add(task.id), true)))
-  unique.sort((a, b) => a.day.localeCompare(b.day) || a.line - b.line)
-  return { tasks: unique, failedDays: failedDays.sort((a, b) => a.localeCompare(b)), stale: false }
+  unique.sort((a, b) => compareNotePageKeys(a.day, b.day, 'asc') || a.line - b.line)
+  return { tasks: unique, failedDays: failedDays.sort((a, b) => compareNotePageKeys(a, b, 'asc')), stale: false }
 }

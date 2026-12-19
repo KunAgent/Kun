@@ -7,6 +7,7 @@ export function acpSubagentSource(harnessId: string): ExternalSubagentSource | u
     case 'opencode2':
     case 'antigravity':
     case 'codemaker':
+    case 'deveco-code':
     case 'devin':
       return harnessId
     default:

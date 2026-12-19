@@ -187,4 +187,28 @@ describe('Anthropic streaming usage merge (mergeUsageSnapshots & decoder)', () =
     expect(deltaFrame.usage?.promptTokens).toBe(2_000)
     expect(deltaFrame.usage?.completionTokens).toBe(25)
   })
+
+  it('recomputes requestGenerationTokens when a later usage frame adds answer tokens after reasoning', () => {
+    const reasoningOnly = normalizeCompatUsage({
+      usage: {
+        prompt_tokens: 1_000,
+        completion_tokens: 100,
+        completion_tokens_details: { reasoning_tokens: 100 }
+      },
+      model: 'o3',
+      providerBaseUrl: 'https://api.openai.com/v1'
+    })
+    const finalFrame = normalizeCompatUsage({
+      usage: {
+        prompt_tokens: 1_000,
+        completion_tokens: 260
+      },
+      model: 'o3',
+      providerBaseUrl: 'https://api.openai.com/v1'
+    })
+    const merged = mergeUsageSnapshots(reasoningOnly, finalFrame)
+    expect(merged.completionTokens).toBe(260)
+    expect(merged.reasoningTokens).toBe(100)
+    expect(merged.requestGenerationTokens).toBe(160)
+  })
 })

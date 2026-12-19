@@ -91,6 +91,8 @@ export function queuedAttachmentSummary(message: QueuedComposerMessage): QueuedA
 }
 
 export type QueuedMessageRowState = {
+  scheduled: boolean
+  missedSchedule: boolean
   paused: boolean
   failed: boolean
   inFlight: boolean
@@ -127,20 +129,24 @@ export function queuedMessageRowState(
   },
   t: Translate
 ): QueuedMessageRowState {
-  const paused = message.deliveryState === 'paused'
+  const scheduled = Boolean(message.scheduledFor)
+  const missedSchedule = scheduled && Boolean(message.scheduleMissedAt)
+  const paused = !scheduled && message.deliveryState === 'paused'
   const failed = message.deliveryState === 'failed'
   const inFlight = message.deliveryState === 'in_flight'
   const starting = message.deliveryState === 'starting'
   const recoverable = paused || failed
   const canRestore = Boolean(hasRestore && message.composerRestoreEligible && !message.steeringRequest && !starting)
-  const canGuide = Boolean(hasGuide && !message.editIntent && !starting && (message.steeringRequest || (recoverable
-    ? !running && !message.waitForRuntimeAdmission
-    : (
-      running &&
-      guidanceTarget !== 'unsupported' &&
-      message.guidanceEligible !== false &&
-      canGuideQueuedComposerMessage(message)
-    ))))
+  const canGuide = scheduled
+    ? false
+    : Boolean(hasGuide && !message.editIntent && !starting && (message.steeringRequest || (recoverable
+        ? !running && !message.waitForRuntimeAdmission
+        : (
+          running &&
+          guidanceTarget !== 'unsupported' &&
+          message.guidanceEligible !== false &&
+          canGuideQueuedComposerMessage(message)
+        ))))
   const guideLabel = recoverable ? t('queuedMessageRetry') : t('composerQueue.nowLabel')
   const guideTitle = failed
     ? message.waitForRuntimeAdmission
@@ -161,12 +167,14 @@ export function queuedMessageRowState(
               : guidanceTarget === 'deferred'
                 ? t('guideQueuedMessageDeferredHint')
                 : t('guideQueuedMessageHint')
-  const guideHidden = (paused && pausedCaptionShown) ||
+  const guideHidden = scheduled || (paused && pausedCaptionShown) ||
     (!failed && !paused && !running && !message.steeringRequest)
   const restoreLabel = canRestore
     ? t('queuedMessageEditInComposer')
     : t(message.composerRestoreBlockReason ?? 'queuedMessageEditUnsupported')
   return {
+    scheduled,
+    missedSchedule,
     paused,
     failed,
     inFlight,
@@ -193,6 +201,21 @@ export function queuedMessageStatus(
   pausedCaptionShown: boolean,
   t: Translate
 ): QueuedMessageStatus | null {
+  if (message.scheduledFor) {
+    if (message.deliveryState === 'starting') {
+      return { tone: 'muted', label: t('queuedMessageConfirming') }
+    }
+    if (message.deliveryState === 'failed') {
+      const detail = message.errorMessage || message.errorCode
+      return { tone: 'danger', label: t('queuedMessageFailed'), ...(detail ? { detail } : {}) }
+    }
+    if (message.editIntent === 'restoring') return { tone: 'warning', label: t('queuedMessageRestorePending') }
+    if (message.editIntent === 'cancelling') return { tone: 'warning', label: t('queuedMessageCancelPending') }
+    if (message.scheduleMissedAt) {
+      return { tone: 'warning', label: t('scheduledSend.missedStatus') }
+    }
+    return null
+  }
   switch (message.deliveryState) {
     case 'starting':
       return { tone: 'muted', label: t('queuedMessageConfirming') }

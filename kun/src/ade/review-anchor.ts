@@ -3,14 +3,9 @@
  * behavior is pinned by `kun/src/ade/__fixtures__/review-anchor.json`.
  */
 
-export type ReviewAnchor = {
-  /** Text of the commented line at anchor time. */
-  lineText: string
-  /** Up to 3 preceding context lines. */
-  before: string[]
-  /** Up to 3 following context lines. */
-  after: string[]
-}
+import type { ReviewCommentAnchor } from '../contracts/review.js'
+
+export type ReviewAnchor = ReviewCommentAnchor
 
 export type ReanchorInput = {
   /** Current 1-based line the comment points at. */
@@ -22,6 +17,45 @@ export type ReanchorInput = {
 export type ReanchorResult = { line: number } | { outdated: true }
 
 const WINDOW = 20
+
+/** Range context is in file order, immediately outside the inclusive selection. */
+export function matchesReviewRange(input: ReanchorInput, lines: string[]): boolean {
+  const { line, anchor: { lineText, rangeLines, before, after } } = input
+  const start = line - 1
+  return !!rangeLines && rangeLines.length >= 2 && rangeLines.length <= 100 &&
+    rangeLines[0] === lineText && start >= before.length &&
+    start + rangeLines.length + after.length <= lines.length &&
+    rangeLines.every((text, i) => lines[start + i] === text) &&
+    before.every((text, i) => lines[start - before.length + i] === text) &&
+    after.every((text, i) => lines[start + rangeLines.length + i] === text)
+}
+
+/** Never use proximity to break a tie between identical selections. */
+function reanchorRange(input: ReanchorInput, lines: string[], range: string[]): ReanchorResult {
+  if (range.length < 2 || range.length > 100 || range[0] !== input.anchor.lineText) {
+    return { outdated: true }
+  }
+  const target = input.line - 1
+  // A surviving start with an edited interior must not jump to a different copy.
+  if (lines[target] === range[0] && !range.every((text, k) => lines[target + k] === text)) {
+    return { outdated: true }
+  }
+  let matches = 0
+  let candidate = -1
+  let exact = -1
+  for (let i = 0; i <= lines.length - range.length; i += 1) {
+    if (lines[i] !== range[0] || !range.every((text, k) => lines[i + k] === text)) continue
+    matches += 1
+    candidate = i
+    if (matchesReviewRange({ ...input, line: i + 1 }, lines)) {
+      if (exact !== -1) return { outdated: true }
+      exact = i
+    }
+  }
+  if (exact !== -1) return { line: exact + 1 }
+  return matches === 1 && Math.abs(candidate - target) <= WINDOW
+    ? { line: candidate + 1 } : { outdated: true }
+}
 
 /** How many of the recorded context lines still match at `index` (0-based). */
 function contextScore(anchor: ReviewAnchor, lines: string[], index: number): number {
@@ -47,7 +81,7 @@ function contextExact(anchor: ReviewAnchor, lines: string[], index: number): boo
 }
 
 /**
- * Re-anchor a comment after the file changed:
+ * Ranges require a unique whole block. Legacy single-line comments retain:
  * 1. ±20 lines around the recorded line: identical `lineText`, scored by
  *    surviving context (ties break toward the recorded line).
  * 2. Otherwise the whole file: `lineText` plus all recorded context must
@@ -56,6 +90,12 @@ function contextExact(anchor: ReviewAnchor, lines: string[], index: number): boo
  *    points at a concrete line.
  */
 export function reanchorComment(input: ReanchorInput, lines: string[]): ReanchorResult {
+  if (input.anchor.rangeLines !== undefined) {
+    if (!Array.isArray(input.anchor.rangeLines) || !Number.isSafeInteger(input.line) || input.line < 1) {
+      return { outdated: true }
+    }
+    return reanchorRange(input, lines, input.anchor.rangeLines)
+  }
   const target = input.line - 1
   let bestIndex = -1
   let bestScore = -1

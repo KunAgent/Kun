@@ -50,6 +50,13 @@ export type ProviderCredentials = {
   configured?(context: ProviderCredentialContext): boolean
   /** Extra material bound into the readiness identity (never sent anywhere). */
   fingerprint?(env: ProviderEnv): unknown
+  /**
+   * When true, `fingerprint` owns credential-file identity (e.g., engines that
+   * refresh short-lived OAuth tokens in place without changing the signed-in
+   * account), so raw `files` stat/bytes are excluded from generic profile-file
+   * hashing while `profileFiles` remain hashed.
+   */
+  readonly fingerprintOwnsCredentialFiles?: boolean
   /** Asynchronous local evidence resolved with each readiness snapshot. */
   snapshotEvidence?(env: ProviderEnv): Promise<{ configured: boolean; fingerprint: string }>
   /** Evidence that needs the resolved executable, checked once it is installed. */

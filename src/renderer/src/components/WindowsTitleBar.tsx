@@ -5,6 +5,7 @@ import type { DesktopCommand } from '@shared/kun-gui-api'
 import {
   resolveDesktopTitleBarMode,
   usesCustomDesktopTitleBar,
+  usesWindowsFusedTitleBar,
   type DesktopTitleBarMode
 } from '@shared/desktop-title-bar'
 import {
@@ -15,6 +16,8 @@ import {
 import kunLogo from '../../../asset/img/kun.png'
 import { useKeyboardShortcutSettings } from '../lib/keyboard-shortcut-settings'
 import { useChatStore } from '../store/chat-store'
+import { WindowsAppMenu } from './windows-titlebar/WindowsAppMenu'
+import { useWindowsOverlayInset } from './windows-titlebar/use-windows-overlay-inset'
 
 type MenuAction = () => void | Promise<void>
 type TitleBarTranslate = (key: string, options?: Record<string, unknown>) => string
@@ -133,6 +136,9 @@ export function buildWindowsTitleBarMenuSections(
       items: [
         { id: 'minimize', label: t('windowsMenuMinimize'), onSelect: command('minimize') },
         { id: 'maximize', label: t('windowsMenuToggleMaximize'), onSelect: command('toggleMaximize') },
+        { kind: 'separator', id: 'window-1' },
+        { id: 'toggle-mini', label: t('windowsMenuToggleMini'), onSelect: command('toggleMini') },
+        { kind: 'separator', id: 'window-2' },
         { id: 'close', label: t('windowsMenuClose'), shortcut: shortcut('close'), onSelect: command('close') }
       ]
     },
@@ -174,11 +180,11 @@ function RestoreIcon(): ReactElement {
   )
 }
 
-function MiniPaneIcon(): ReactElement {
+export function MiniPaneIcon({ size = 16 }: { size?: number }): ReactElement {
   return (
-    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-      <rect x="1" y="1" width="8" height="8" rx="1.2" stroke="currentColor" strokeWidth="1.1" />
-      <rect x="5.4" y="5.4" width="2.8" height="2.8" rx="0.6" fill="currentColor" />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.45" />
+      <rect x="8.2" y="8.2" width="4.4" height="3.3" rx="0.7" fill="currentColor" />
     </svg>
   )
 }
@@ -191,7 +197,14 @@ function CloseIcon(): ReactElement {
   )
 }
 
-export function WindowsTitleBar({ platform, actions }: Props): ReactElement | null {
+export function useWindowsTitleBarMenus(
+  platform?: string,
+  actions?: Partial<WindowsTitleBarActions>
+): {
+  resolvedPlatform: string
+  resolvedActions: WindowsTitleBarActions
+  menus: WindowsTitleBarMenuSection[]
+} {
   const resolvedPlatform = platform ?? currentPlatform()
   const { t } = useTranslation('common')
   const createThread = useChatStore((s) => s.createThread)
@@ -202,9 +215,6 @@ export function WindowsTitleBar({ platform, actions }: Props): ReactElement | nu
     () => resolveKeyboardShortcutBindings(keyboardShortcuts, resolvedPlatform),
     [keyboardShortcuts, resolvedPlatform]
   )
-  const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
-  const [isMaximized, setIsMaximized] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
 
   const defaultActions = useMemo<WindowsTitleBarActions>(() => ({
     createThread: () => void createThread(),
@@ -235,6 +245,18 @@ export function WindowsTitleBar({ platform, actions }: Props): ReactElement | nu
     () => buildWindowsTitleBarMenuSections(t, resolvedActions, keyboardShortcutBindings),
     [keyboardShortcutBindings, resolvedActions, t]
   )
+
+  return { resolvedPlatform, resolvedActions, menus }
+}
+
+export function WindowsTitleBar({ platform, actions }: Props): ReactElement | null {
+  const { t } = useTranslation('common')
+  const { resolvedPlatform, resolvedActions, menus } = useWindowsTitleBarMenus(platform, actions)
+  const fusedWindows = usesWindowsFusedTitleBar(resolvedPlatform)
+  useWindowsOverlayInset(fusedWindows)
+  const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
+  const [isMaximized, setIsMaximized] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!activeMenuId) return
@@ -291,6 +313,35 @@ export function WindowsTitleBar({ platform, actions }: Props): ReactElement | nu
   }, [resolvedActions])
 
   if (!supportsDesktopTitleBar(resolvedPlatform)) return null
+
+  if (fusedWindows) {
+    return (
+      <div
+        ref={rootRef}
+        data-cursor-spotlight-target
+        data-windows-titlebar-mode="fused"
+        className="ds-windows-titlebar ds-windows-titlebar--fused-standalone ds-drag"
+      >
+        <div className="ds-windows-titlebar-content">
+          <WindowsAppMenu menus={menus} />
+        </div>
+        <div className="ds-win-window-actions ds-no-drag">
+          <span aria-hidden="true" className="ds-win-topbar-divider" />
+          <button
+            type="button"
+            data-cursor-spotlight-target
+            className="ds-win-topbar-btn"
+            aria-label={t('windowsMenuToggleMini')}
+            title={t('windowsMenuToggleMini')}
+            onClick={handleToggleMini}
+          >
+            <MiniPaneIcon />
+          </button>
+        </div>
+        <div className="ds-win-caption-spacer" aria-hidden="true" />
+      </div>
+    )
+  }
 
   const runMenuAction = (item: Exclude<WindowsTitleBarMenuItem, { kind: 'separator' }>): void => {
     setActiveMenuId(null)
@@ -355,7 +406,7 @@ export function WindowsTitleBar({ platform, actions }: Props): ReactElement | nu
           title={t('windowsMenuToggleMini')}
           onClick={handleToggleMini}
         >
-          <MiniPaneIcon />
+          <MiniPaneIcon size={12} />
         </button>
         <button
           type="button"

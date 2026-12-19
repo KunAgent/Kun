@@ -2,6 +2,15 @@
   "workersEmptyTitle": "아직 구성원이 없습니다",
   "workersUnavailableTitle": "팀 정보를 읽을 수 없습니다",
   "workersRetry": "다시 시도",
+  "parallelResults": {
+    "title": "병렬 실행 결과",
+    "review": "미리보기 및 검토",
+    "base": "기준 버전",
+    "unknown": "알 수 없음",
+    "skipped": "건너뜀",
+    "partial": "일부 완료",
+    "changed": "결과가 변경되었거나 확인할 수 없습니다. 새로 고침 후 다시 선택하세요."
+  },
   "workersHeader": {
     "members": "구성원 {{n}}명",
     "usageTitle": "팀 전체 토큰 사용량",

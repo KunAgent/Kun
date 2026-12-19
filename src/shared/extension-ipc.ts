@@ -18,6 +18,28 @@ export type ExtensionPackagePickResult = {
   path: string | null
 }
 
+export type LocalProviderExtensionCandidate = {
+  path: string
+  relativeDirectory: string
+  directoryName: string
+  extensionId?: string
+  displayName: string
+  version?: string
+  description?: string
+  main?: string
+  activationEvents: string[]
+  permissions: string[]
+  providerIds: string[]
+  modelCount: number
+  valid: boolean
+  error?: string
+}
+
+export type LocalProviderExtensionCandidateList = {
+  rootDirectory: string
+  candidates: LocalProviderExtensionCandidate[]
+}
+
 export type ExtensionListRequest = {
   limit?: number
   cursor?: string
@@ -68,6 +90,8 @@ export type ExtensionInstallRequest =
   | {
       source: 'development'
       path: string
+      /** Local provider setup: approve and enable only in this workspace. */
+      workspaceRoot?: string
       grantedPermissions?: string[]
       select?: boolean
       enable?: boolean
@@ -103,6 +127,7 @@ export type ExtensionUninstallRequest = {
 
 export type ExtensionReloadRequest = {
   extensionId: string
+  workspaceRoot?: string
   consentRequestId?: string
 }
 
@@ -114,15 +139,10 @@ export type ExtensionPermissionGrantRequest = ExtensionScopedRequest & {
   consentRequestId?: string
 }
 
-export type ExtensionPermissionReviewResult =
-  | { approved: false }
-  | {
-      approved: true
-      consentRequestId: string
-      expiresAt: string
-      extensionVersion: string
-      permissions: string[]
-    }
+export type ExtensionPermissionReviewRequest = {
+  extensionId: string
+  workspaceRoot: string
+}
 
 export type ExtensionCommandInvocationRequest = {
   commandId: string
@@ -438,6 +458,8 @@ export type ExtensionHostContentScriptDiagnosticRecord = {
 export type ExtensionIpcApi = {
   extensionPickPackage: () => Promise<ExtensionPackagePickResult>
   extensionPickDevelopmentDirectory: () => Promise<ExtensionPackagePickResult>
+  extensionListLocalProviderCandidates: () => Promise<LocalProviderExtensionCandidateList>
+  extensionOpenLocalProviderDirectory: (path: string) => Promise<{ ok: boolean; error?: string }>
   extensionGetWorkbench: (
     request?: ExtensionWorkspaceRequest
   ) => Promise<ExtensionRuntimeRequestResult>
@@ -451,8 +473,8 @@ export type ExtensionIpcApi = {
     request: ExtensionPermissionGrantRequest
   ) => Promise<ExtensionRuntimeRequestResult>
   extensionReviewPermissions: (
-    request: ExtensionScopedRequest
-  ) => Promise<ExtensionPermissionReviewResult>
+    request: ExtensionPermissionReviewRequest
+  ) => Promise<ExtensionRuntimeRequestResult>
   extensionRollback: (request: ExtensionRollbackRequest) => Promise<ExtensionRuntimeRequestResult>
   extensionUninstall: (request: ExtensionUninstallRequest) => Promise<ExtensionRuntimeRequestResult>
   extensionReload: (request: ExtensionReloadRequest) => Promise<ExtensionRuntimeRequestResult>

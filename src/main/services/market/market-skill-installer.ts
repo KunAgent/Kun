@@ -7,6 +7,11 @@ import type {
   MarketSkillEntry
 } from '../../../shared/market/market-types'
 import { expandHomePath, normalizeSkillFolderName } from '../workspace-paths'
+import {
+  formatSkillRootWriteError,
+  isSkillRootPermissionError,
+  isSkillRootWritable
+} from '../skill-root-access'
 import { readCappedBody } from './market-body'
 import { readSkillProvenance, writeSkillProvenance } from './market-provenance'
 import { isAllowedDownloadUrl, type MarketFetch } from './market-source'
@@ -21,7 +26,10 @@ async function exists(path: string): Promise<boolean> {
   return stat(path).then(() => true, () => false)
 }
 
-function failure(message: string, code: 'exists' | 'failed' = 'failed'): MarketInstallSkillResult {
+function failure(
+  message: string,
+  code: 'exists' | 'permission-denied' | 'failed' = 'failed'
+): MarketInstallSkillResult {
   return { ok: false, code, message }
 }
 
@@ -75,6 +83,10 @@ export async function installMarketSkillEntry(
     }
   }
 
+  if (!(await isSkillRootWritable(rootPath))) {
+    return failure(formatSkillRootWriteError(rootPath), 'permission-denied')
+  }
+
   const staging = join(rootPath, STAGING_DIR, `${folderName}-${randomBytes(4).toString('hex')}`)
   const previous = `${staging}.previous`
   try {
@@ -112,6 +124,9 @@ export async function installMarketSkillEntry(
     if (replacing) await rm(previous, { recursive: true, force: true })
     return { ok: true, path: join(target, 'SKILL.md'), ...(entry.version ? { version: entry.version } : {}) }
   } catch (error) {
+    if (isSkillRootPermissionError(error)) {
+      return failure(formatSkillRootWriteError(rootPath, error), 'permission-denied')
+    }
     return failure(error instanceof Error ? error.message : String(error))
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined)

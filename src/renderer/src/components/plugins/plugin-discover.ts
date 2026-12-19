@@ -97,8 +97,10 @@ export function buildDiscoverCard(item: MarketplaceItem, input: {
 }): DiscoverCardModel {
   const { t } = input
   const category = item.categories?.[0] ? input.categoryLabels.get(item.categories[0]) ?? item.categories[0] : ''
+  const version = item.market?.version ?? item.version
+  const origin = item.market?.originLabel ?? item.market?.author
   const meta = item.kind === 'skill' || item.market?.release
-    ? [item.market?.originLabel ?? item.market?.author, item.market?.version ? `v${item.market.version}` : ''].filter(Boolean).join(' · ') || category
+    ? [origin || (!item.market ? category : ''), version ? `v${version}` : ''].filter(Boolean).join(' · ') || category
     : category
   const tags = (item.categories ?? []).slice(0, 2).map((id) => input.categoryLabels.get(id) ?? id)
   const action = ACTION[item.kind === 'skill' && input.state === 'new' ? 'new' : input.state]
@@ -148,9 +150,9 @@ export function buildPluginDetail(item: MarketplaceItem, input: {
     ...(launch ? { launch } : {}),
     remote: isRemote(item),
     permissions: permissionsOf(item),
-    ...(item.market?.version ? { version: item.market.version } : {}),
+    ...((item.market?.version ?? item.version) ? { version: item.market?.version ?? item.version } : {}),
     ...(item.market?.originLabel || item.market?.author ? { originLabel: item.market.originLabel ?? item.market.author } : {}),
-    ...(item.market?.originUrl ? { originUrl: item.market.originUrl } : {}),
+    ...((item.market?.originUrl ?? item.originUrl) ? { originUrl: item.market?.originUrl ?? item.originUrl } : {}),
     statusLabel: t(statusKey),
     primaryLabel: t(primaryKey),
     primaryDisabled: item.kind === 'skill' && state === 'installed'

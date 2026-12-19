@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import {
   mkdtempSync,
+  lstatSync,
   renameSync,
   rmSync,
   unwatchFile,
@@ -107,6 +108,46 @@ describe('workspace file watcher', () => {
     handle.close()
     expect(nativeWatcher.close).toHaveBeenCalledOnce()
     expect(() => nativeWatcher.emit('error', new Error('queued after close'))).not.toThrow()
+  })
+
+  it('recovers a silent macOS startup rename without duplicating native events or reviving closed watches', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'kun-watch-startup-'))
+    const targetPath = join(temp, 'note.md')
+    const handles: ReturnType<typeof startWorkspaceFileWatcher>[] = []
+    try {
+      writeFileSync(targetPath, 'one')
+      const subscribe = () => {
+        const { dependencies, watch } = fakeDependencies('darwin')
+        const events = callbacks()
+        const handle = startWorkspaceFileWatcher({
+          targetPath,
+          startupStat: lstatSync(targetPath),
+          dependencies,
+          ...events
+        })
+        handles.push(handle)
+        return { handle, events, notify: watch.mock.calls[0][2] }
+      }
+      const silent = subscribe()
+      const delivered = subscribe()
+      const closed = subscribe()
+      closed.handle.close()
+      const staged = join(temp, '.note.tmp')
+      writeFileSync(staged, 'two')
+      renameSync(staged, targetPath)
+      silent.notify('change', 'other.md')
+      delivered.notify('rename', 'note.md')
+      const unchanged = subscribe()
+      await vi.waitFor(() => expect(silent.events.onChange).toHaveBeenCalledOnce(), { timeout: 2_000 })
+      expect(delivered.events.onChange).toHaveBeenCalledOnce()
+      expect(closed.events.onChange).not.toHaveBeenCalled()
+      expect(unchanged.events.onChange).not.toHaveBeenCalled()
+      silent.notify('rename', 'note.md')
+      expect(silent.events.onChange).toHaveBeenCalledTimes(2)
+    } finally {
+      for (const handle of handles) handle.close()
+      rmSync(temp, { recursive: true, force: true })
+    }
   })
 
   it('falls back to polling when native watcher startup throws', () => {

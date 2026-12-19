@@ -39,6 +39,7 @@ export class ControlRuntimeHost {
   private checking = false
   private recovering = false
   private initialized = false
+  private updatesConfigured = false
   private nextApplyAt = 0
   constructor() {
     this.manager = new ControlPackageManager({ home: join(app.getPath('userData'), 'control-packages'),
@@ -73,14 +74,30 @@ export class ControlRuntimeHost {
   private async initialize() {
     // The trust root is compiled into the signed application, never downloaded on first use.
     try { await this.access.initialize() }
-    finally { this.initialized = true; this.scheduleCheck() }
+    finally {
+      this.initialized = true
+      if (this.updatesConfigured) this.scheduleStartupCheck()
+      else this.scheduleCheck()
+    }
   }
-  private scheduleCheck() {
+  private scheduleStartupCheck() {
+    if (this.stopping || !this.process || this.process.exited) return
+    if (this.manager.status().phase === 'waiting_for_idle') {
+      this.scheduleCheck()
+      return
+    }
+    if (this.checkTimer) {
+      clearTimeout(this.checkTimer)
+      this.checkTimer = undefined
+    }
+    this.scheduleCheck(0)
+  }
+  private scheduleCheck(delayMs = 6 * 3600000 + Math.floor(Math.random() * 1800000)) {
     if (this.stopping || this.checkTimer || !this.process || this.process.exited) return
     this.checkTimer = setTimeout(() => {
       this.checkTimer = undefined
       void this.access.operation('check').catch(() => {}).finally(() => this.scheduleCheck())
-    }, 6 * 3600000 + Math.floor(Math.random() * 1800000))
+    }, delayMs)
     this.checkTimer.unref()
   }
   async ready(): Promise<RpcPeer> {
@@ -90,6 +107,9 @@ export class ControlRuntimeHost {
   configurePackageUpdates(updates: PackageUpdates, changed: () => void) {
     this.updates = updates
     this.packageChanged = changed
+    const firstConfigure = !this.updatesConfigured
+    this.updatesConfigured = true
+    if (firstConfigure && this.initialized) this.scheduleStartupCheck()
   }
   packageOperation(operation: 'check' | 'install' | 'apply') { return this.access.operation(operation) }
   captureDirectory() { if (!this.directory || this.stopping) throw Error('CONTROL_PROCESS_UNAVAILABLE'); return this.directory }
@@ -151,7 +171,7 @@ export class ControlRuntimeHost {
       const health = await process.rpc.call('health', {}, 2000)
       if (health.releaseId !== release.releaseId || this.stopping) throw Error('CONTROL_ACTIVATION_FAILED')
     }
-    this.scheduleCheck()
+    if (this.initialized) this.scheduleCheck()
   }
   private async drain() {
     if (this.stopping || desktopActivityGate.outgoing() || [...this.desktops.values()].some(desktop => desktop.ports.busy()) || !pauseControlAdmission()) return false

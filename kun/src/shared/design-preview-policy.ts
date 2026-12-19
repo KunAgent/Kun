@@ -13,6 +13,12 @@ export const GUI_BROWSER_ROUTING_INSTRUCTION = [
   'Do not silently fall back to an external browser MCP or shell-launched browser when browser_use lacks a required capability. Explain the limitation and obtain the user\'s explicit authorization for external-browser automation first.'
 ].join(' ')
 
+export const GUI_EGO_BROWSER_ROUTING_INSTRUCTION = [
+  'The user has enabled the ego-browser (ego lite) skill and the ego_browser tool is advertised for controlling their ego lite browser.',
+  'Prefer ego_browser for ego lite tasks and for browser work that benefits from the user\'s logged-in sessions, task spaces, downloads, screenshots, or human handoff; browser_use remains available for isolated public browsing.',
+  'Design canvas and component artifacts already have an in-app preview. Do not use ego_browser or any external browser to inspect them.'
+].join(' ')
+
 /** A preview fence lasts only for the publishing turn, not later implementation work. */
 export function hasPublishedDesignPreview(items: readonly TurnItem[], turnId: string): boolean {
   return items.some((item) => {

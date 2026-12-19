@@ -34,9 +34,10 @@ export function runtimeThreadsListHasActiveTurn(body: string): boolean | null {
     if (record.turns === undefined) continue
     if (!Array.isArray(record.turns)) return null
     for (const turn of record.turns) {
-      const turnStatus = asString(asRecord(turn)?.status)
+      const turnRecord = asRecord(turn)
+      const turnStatus = asString(turnRecord?.status)
       if (!turnStatus) return null
-      if (turnStatus === 'queued' && asRecord(record.queueControl)) continue
+      if (turnStatus === 'queued' && (asRecord(record.queueControl) || isDormantScheduledTurn(turnRecord))) continue
       if (isActiveStatus(turnStatus)) return true
       if (!['completed', 'failed', 'aborted'].includes(turnStatus)) return null
     }
@@ -99,4 +100,13 @@ function asString(value: unknown): string | undefined {
 
 function isActiveStatus(status: string | undefined): boolean {
   return status === 'queued' || status === 'in_progress' || status === 'started' || status === 'running'
+}
+
+function isDormantScheduledTurn(turn: Record<string, unknown> | null): boolean {
+  if (!turn) return false
+  if (asString(turn.scheduleMissedAt)) return true
+  const scheduledFor = asString(turn.scheduledFor)
+  if (!scheduledFor) return false
+  const dueAt = Date.parse(scheduledFor)
+  return Number.isFinite(dueAt) && dueAt > Date.now()
 }

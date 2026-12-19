@@ -1,14 +1,18 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { JsonSettingsStore } from './settings-store'
 
-describe('desktop close behavior migration', () => {
+describe('desktop close behavior persistence', () => {
   it.each([
-    { closeAction: 'ask' }, { closeAction: 'tray' }, { closeToTray: true }, { closeToTray: false }
-  ])('migrates legacy %j to quit and preserves other preferences', async (legacy) => {
-    const userDataDir = await mkdtemp(join(tmpdir(), 'kun-close-migration-'))
+    [{ closeAction: 'ask' as const }, { closeAction: 'ask', closeToTray: false }],
+    [{ closeAction: 'tray' as const }, { closeAction: 'tray', closeToTray: true }],
+    [{ closeAction: 'quit' as const }, { closeAction: 'quit', closeToTray: false }],
+    [{ closeToTray: true }, { closeAction: 'tray', closeToTray: true }],
+    [{ closeToTray: false }, { closeAction: 'ask', closeToTray: false }]
+  ])('preserves close preference %j and normalizes closeToTray without forcing quit', async (stored, expected) => {
+    const userDataDir = await mkdtemp(join(tmpdir(), 'kun-close-behavior-'))
     try {
       const settingsPath = join(userDataDir, 'kun-settings.json')
       const store = new JsonSettingsStore(userDataDir)
@@ -16,16 +20,15 @@ describe('desktop close behavior migration', () => {
       await writeFile(settingsPath, JSON.stringify({
         ...original,
         locale: 'zh',
-        appBehavior: { openAtLogin: true, startMinimized: true, keepAwake: true, useSystemTitleBar: true, ...legacy }
+        appBehavior: { openAtLogin: true, startMinimized: true, keepAwake: true, useSystemTitleBar: true, ...stored }
       }))
-      const migrated = await new JsonSettingsStore(userDataDir).load()
-      expect(migrated.locale).toBe('zh')
-      expect(migrated.appBehavior).toEqual({
+      const loaded = await new JsonSettingsStore(userDataDir).load()
+      expect(loaded.locale).toBe('zh')
+      expect(loaded.appBehavior).toEqual({
         openAtLogin: true, startMinimized: true, keepAwake: true, useSystemTitleBar: true,
-        closeAction: 'quit', closeToTray: false
+        ...expected
       })
-      expect((await new JsonSettingsStore(userDataDir).load()).appBehavior).toEqual(migrated.appBehavior)
-      expect(JSON.parse(await readFile(settingsPath, 'utf8')).appBehavior).toEqual(migrated.appBehavior)
+      expect((await new JsonSettingsStore(userDataDir).load()).appBehavior).toEqual(loaded.appBehavior)
     } finally {
       await rm(userDataDir, { recursive: true, force: true })
     }

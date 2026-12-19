@@ -5,6 +5,7 @@ const { join } = require('node:path')
 const { prepareGmailNativeResource } = require('./prepare-gmail-native-resource.cjs')
 const { validateInstalledKunDependencies } = require('./packaged-kun-dependencies.cjs')
 const { assertMacSigningConfiguration } = require('./mac-signing-policy.cjs')
+const { buildKundiveHelper } = require('./build-kundive-helper.cjs')
 
 const WHISPER_RESOURCES_DIR = join(__dirname, '..', 'resources', 'whisper')
 
@@ -25,6 +26,10 @@ async function beforePack(context) {
   validateInstalledKunDependencies(context.packager?.projectDir ?? join(__dirname, '..'))
   const platform = normalizePlatform(context.electronPlatformName)
   const arch = normalizeArch(context.arch)
+  if (platform === 'darwin' || platform === 'win32') buildKundiveHelper({
+    root: context.packager?.projectDir, arch, platform,
+    accepted: (platform === 'win32' ? process.env.KUN_BUILD_KUNDIVE_WINDOWS : process.env.KUN_BUILD_KUNDIVE_M3) === 'accepted'
+  })
   await prepareGitHubAppResource({ projectDir: context.packager?.projectDir ?? join(__dirname, '..'),
     enabled: process.env.KUN_GITHUB_APP_RELEASE_ENABLED, sourcePath: process.env.KUN_GITHUB_APP_CLIENT_CONFIG_FILE })
   await prepareGmailNativeResource({ projectDir: context.packager?.projectDir ?? join(__dirname, '..'), platform,

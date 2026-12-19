@@ -424,6 +424,12 @@
         manifestContent: manifestContent
       }])
     },
+    installCuratedSkill: function (rootPath, skillId) {
+      return invoke('skill:install-curated', [{
+        rootPath: rootPath,
+        skillId: skillId
+      }])
+    },
     importSkillsFromGitHub: function (rootPath, url) {
       return invoke('skill:import-github', [{ rootPath: rootPath, url: url }])
     },

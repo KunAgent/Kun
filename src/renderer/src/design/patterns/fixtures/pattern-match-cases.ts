@@ -34,5 +34,8 @@ export const extensionCases = [
   { id: 'direction-comparison', positive: 'Compare design directions using the same brief and document the trade-offs.', negative: '给这次设计方向展示取舍，只要一个方案，不用比较。' },
   { id: 'feature-hierarchy', positive: '用主页功能卡网格做主次布局，突出目前最重要的功能。', negative: '给功能卡等权网格，不强调主次。' },
   { id: 'live-status', positive: '给同步任务加状态指示，显示离线、重连和未知。', negative: '给服务页面放静态品牌徽标，不显示在线状态指示。' },
-  { id: 'local-hero', positive: '为落地页提供局部主视觉和静态替代。', negative: '数据落地页不要装饰和局部主视觉，只保留原来的信息。' }
+  { id: 'local-hero', positive: '为落地页提供局部主视觉和静态替代。', negative: '数据落地页不要装饰和局部主视觉，只保留原来的信息。' },
+  { id: 'metric-trend-chart', positive: '设计现金流趋势面积图卡，支持切换周期与区间刷选，悬停对比上期差值。', negative: '做收入纯数字卡片，只要总金额，不要图表，不加交互。' },
+  { id: 'breakdown-composition-chart', positive: '设计支出分类拆解图表卡，展示各分类占比与图例汇总，点击聚焦单一分段。', negative: '展示本月支出总计，不分分类，不要拆解和堆叠图。' },
+  { id: 'target-progress-chart', positive: '设计季度销售目标进度卡，追踪达成率与剩余差额，区分预警和超支阈值。', negative: '展示季度销售额明细，不设目标值，不要进度条。' }
 ] as const

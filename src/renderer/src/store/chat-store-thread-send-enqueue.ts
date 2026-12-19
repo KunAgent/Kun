@@ -58,6 +58,9 @@ export type RuntimeQueueSendInput = {
   fileReferences: SendMessageOverrides['fileReferences']
   composerContexts: ComposerContextAttachment[]
   ackNoticeIds: string[] | undefined
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: 'pause' | 'send_immediately'
   queued: QueuedUserMessage | undefined
   overrides: SendMessageOverrides | undefined
   submissionGuard?: () => boolean
@@ -80,7 +83,7 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
     userModelChip, displayText, reasoningEffort, serviceTier,
     subagentResume, messageSource, persona, designProfile, designDocumentTarget,
     designImagePlacementTarget, attachmentIds, attachments, fileReferences, composerContexts,
-    ackNoticeIds, queued, overrides, set: setStore, get
+    ackNoticeIds, scheduledFor, scheduleTimeZone, scheduleMissedPolicy, queued, overrides, set: setStore, get
   } = input
   const initialState = { ...get() }
   const set: ChatStoreSet = (partial) => {
@@ -156,7 +159,10 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
       ...(fileReferences?.length ? { fileReferences } : {}),
       ...(composerContexts.length ? { composerContexts } : {}),
       ...(ackNoticeIds?.length ? { ackNoticeIds } : {}),
-      ...((queued?.planBuild ?? overrides?.planBuild) ? { planBuild: true } : {})
+      ...((queued?.planBuild ?? overrides?.planBuild) ? { planBuild: true } : {}),
+      ...(scheduledFor ? { scheduledFor } : {}),
+      ...(scheduledFor && scheduleTimeZone ? { scheduleTimeZone } : {}),
+      ...(scheduledFor && scheduleMissedPolicy ? { scheduleMissedPolicy } : {})
     }
     const queuedRow = pendingQueuedMessage({
       ...queued,
@@ -193,7 +199,10 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
       ...(persona ? { persona } : {}),
       ...(composerModel ? { model: composerModel } : {}),
       ...(userModelChip ? { modelLabel: userModelChip } : {}),
-      ...((queued?.planBuild ?? overrides?.planBuild) ? { planBuild: true } : {})
+      ...((queued?.planBuild ?? overrides?.planBuild) ? { planBuild: true } : {}),
+      ...(scheduledFor ? { scheduledFor } : {}),
+      ...(scheduledFor && scheduleTimeZone ? { scheduleTimeZone } : {}),
+      ...(scheduledFor && scheduleMissedPolicy ? { scheduleMissedPolicy } : {})
     })
     // Persist a `starting` row before admission so a crash between the runtime
     // accepting the turn and the local state update cannot silently drop a
@@ -234,16 +243,25 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
         message.id === queuedRow.id ||
         Boolean(queuedRow.clientRequestId && message.clientRequestId === queuedRow.clientRequestId)
       )
-      const queueIsPaused = !s.busy && s.queuedMessages.some((message, index) =>
+      const queueIsPaused = !scheduledFor && !s.busy && s.queuedMessages.some((message, index) =>
         index !== existingIndex &&
+        !message.scheduledFor &&
         message.deliveryState === 'paused' &&
         Boolean(message.clientRequestId || message.deliveryTurnId)
       )
+      const admittedScheduledFor = accepted.scheduledFor ?? scheduledFor
       const admittedRow = {
         ...queuedRow,
         deliveryState: (accepted.status === 'queued' && queueIsPaused ? 'paused' : 'in_flight') as 'paused' | 'in_flight',
         deliveryTurnId: accepted.turnId,
-        deliveryUserMessageItemId: accepted.userMessageItemId ?? queuedRow.id
+        deliveryUserMessageItemId: accepted.userMessageItemId ?? queuedRow.id,
+        ...(admittedScheduledFor ? { scheduledFor: admittedScheduledFor } : {}),
+        ...(admittedScheduledFor && (accepted.scheduleTimeZone ?? scheduleTimeZone)
+          ? { scheduleTimeZone: accepted.scheduleTimeZone ?? scheduleTimeZone }
+          : {}),
+        ...(admittedScheduledFor && (accepted.scheduleMissedPolicy ?? scheduleMissedPolicy)
+          ? { scheduleMissedPolicy: accepted.scheduleMissedPolicy ?? scheduleMissedPolicy }
+          : {})
       }
       const queuedMessages = accepted.retired || (accepted.status !== 'queued' &&
         (s.currentTurnId === accepted.turnId ||

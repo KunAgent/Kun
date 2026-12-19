@@ -4,13 +4,9 @@ import { act, createElement, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore } from '../../store/chat-store'
-import {
-  LiveTurnProgressRow,
-  MODEL_WAIT_VARIANTS,
-  MODEL_WAIT_VARIANT_INTERVAL_MS,
-  pickModelWaitVariant
-} from './message-timeline-live-progress'
+import { LiveTurnProgressRow } from './message-timeline-live-progress'
 import { turnModelIcon } from './message-timeline-model-icon'
+import { resolveTurnIdentityTooltip } from './TurnIdentityBadge'
 import '../../i18n'
 
 describe('turn model identity', () => {
@@ -33,6 +29,17 @@ describe('turn model identity', () => {
     expect(turnModelIcon('alias', undefined, groups)).toBeUndefined()
     expect(turnModelIcon('alias', { model: 'alias', providerId: 'account-b' }, groups)).toBe('claude')
   })
+
+  it('formats identity tooltip without duplicating the brand prefix', () => {
+    expect(resolveTurnIdentityTooltip(undefined, 'openai', 'gpt-5.4')).toEqual({ primary: 'OpenAI', secondary: 'gpt-5.4' })
+    expect(resolveTurnIdentityTooltip(undefined, 'claude', 'Claude Sonnet 4.6')).toEqual({
+      primary: 'Anthropic',
+      secondary: 'Claude Sonnet 4.6'
+    })
+    expect(resolveTurnIdentityTooltip(undefined, 'deepseek', 'deepseek-v4-pro')).toEqual({ primary: 'deepseek-v4-pro' })
+    expect(resolveTurnIdentityTooltip('devin', undefined, 'gpt-5.4')).toEqual({ primary: 'Devin', secondary: 'gpt-5.4' })
+    expect(resolveTurnIdentityTooltip('devin', undefined, 'auto')).toEqual({ primary: 'Devin', secondary: undefined })
+  })
 })
 
 describe('live model wait row', () => {
@@ -44,6 +51,7 @@ describe('live model wait row', () => {
     vi.useFakeTimers()
     vi.setSystemTime(started + 58000)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     container = document.createElement('div')
     root = createRoot(container)
     useChatStore.setState({ threads: [{ id: 't', title: 'Chat', model: 'claude-sonnet-4', updatedAt: '', mode: 'code' }] })
@@ -61,6 +69,26 @@ describe('live model wait row', () => {
     })))
   }
   const mark = () => container.querySelector('[data-wait-model]')?.getAttribute('data-wait-model')
+  const state = () => container.querySelector('[data-turn-rose]')?.getAttribute('data-turn-rose')
+  it.each(['devin', 'codex', 'opencode', 'custom-test'])('shows the running %s agent across work states', (harnessId) => {
+    useChatStore.setState(({ threads }) => ({ threads: [{ ...threads[0], harnessId }], composerHarnessId: 'kun' }))
+    const expected = harnessId === 'custom-test' ? 'unknown' : harnessId
+    for (const props of [{}, { thinking: true }, { waitingForModel: false }, { activityLabel: 'Review' },
+      { tool: { kind: 'tool', id: 'run', summary: 'run', status: 'running' } as const }]) {
+      render(props)
+      expect(container.querySelector(`[data-agent-icon="${expected}"]`)).not.toBeNull()
+      expect(container.querySelector('.ds-work-logo, [data-provider-icon]')).toBeNull()
+      expect(container.querySelector('.ds-wait-elapsed')).not.toBeNull()
+    }
+    render({ awaitingUserInput: true })
+    expect(container.querySelector('[data-agent-icon]')).toBeNull()
+  })
+  it('does not show the next agent before handoff', () => {
+    useChatStore.setState({ composerHarnessId: 'devin' })
+    render({ waitingForModel: false })
+    expect(state()).toBe('working')
+    expect(container.querySelector('[data-agent-icon]')).toBeNull()
+  })
   it('keeps the send-time identity and clock when the composer changes', () => {
     render()
     expect(mark()).toBe('openai')
@@ -71,116 +99,127 @@ describe('live model wait row', () => {
     render({ modelLabel: undefined })
     expect(mark()).toBe('claude')
   })
-  it('restores the animated Kun after asset failure or an unknown model', () => {
+  it('keeps the same rose and model title on asset failure and unknown models', () => {
     render()
-    act(() => { container.querySelector('.ds-model-pulse img')!.dispatchEvent(new Event('error')) })
-    expect(container.querySelector('.ds-work-logo.is-active .ds-work-logo-bubbles')).not.toBeNull()
+    const rose = container.querySelector('canvas')
+    expect(rose).not.toBeNull()
+    expect(container.querySelector('.ds-turn-identity-mark[data-provider-icon="openai"]')).not.toBeNull()
+    act(() => { container.querySelector('.ds-turn-identity img')!.dispatchEvent(new Event('error')) })
+    expect(mark()).toBeUndefined()
+    expect(container.querySelector('[data-provider-icon]')).toBeNull()
+    expect(container.querySelector('canvas')).toBe(rose)
     render({ modelLabel: 'unknown-model' })
     expect(mark()).toBeUndefined()
-    expect(container.querySelector('.ds-work-logo-phase-trail')).not.toBeNull()
+    expect(rose?.title).toContain('unknown-model')
+    expect(container.querySelector('.ds-work-logo')).toBeNull()
   })
-  it('keeps tool and user input states separate', () => {
+  it('places the model logo after the status text and before the elapsed clock', () => {
+    render()
+    const rose = container.querySelector('canvas')!
+    const status = container.querySelector('[role="status"][aria-live="polite"]')!
+    const identity = container.querySelector('button.ds-turn-identity')!
+    const elapsed = container.querySelector('.ds-wait-elapsed')!
+    expect(rose.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(status.compareDocumentPosition(identity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(identity.compareDocumentPosition(elapsed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(elapsed.textContent?.trim()).toBe('58s')
+  })
+  it('reveals model details on hover or click pin and dismisses on Escape, outside pointer, or reply exit', () => {
+    render()
+    const trigger = container.querySelector<HTMLButtonElement>('button.ds-turn-identity')!
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    expect(trigger.getAttribute('aria-pressed')).toBe('false')
+
+    act(() => { trigger.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) })
+    act(() => { vi.advanceTimersByTime(139) })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    const tip = document.querySelector('[role="tooltip"]')
+    expect(tip).not.toBeNull()
+    expect(tip?.textContent).toContain('OpenAI')
+    expect(tip?.textContent).toContain('gpt-6.3-astra')
+    expect(trigger.getAttribute('aria-describedby')).toBe(tip?.id)
+
+    act(() => { trigger.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })) })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    act(() => { trigger.click() })
+    expect(trigger.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('gpt-6.3-astra')
+    act(() => { trigger.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })) })
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull()
+
+    act(() => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
+    expect(trigger.getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    act(() => { trigger.click() })
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull()
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect(trigger.getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    act(() => { trigger.click() })
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull()
+    render({ replying: true })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    const row = container.firstElementChild as HTMLElement
+    expect(row.style.opacity).toBe('0')
+    expect(row.style.transform).toBe('')
+  })
+  it('keeps model fallback, tools and explicit waits distinct without rotating marks', () => {
+    render()
+    const rose = container.querySelector('canvas')
+    act(() => { vi.advanceTimersByTime(14400) })
+    expect(state()).toBe('thinking')
+    expect(container.querySelector('[data-wait-variant], .ds-model-pulse')).toBeNull()
     render({ tool: { kind: 'tool', id: 'run', summary: 'run', status: 'running' } })
     expect(mark()).toBeUndefined()
-    expect(container.querySelector('.ds-work-logo')).not.toBeNull()
+    expect(state()).toBe('working')
+    render({ backoff: true })
+    expect(state()).toBe('waiting')
     render({ awaitingUserInput: true })
-    expect(container.querySelector('.ds-model-pulse, .ds-shiny-text, .ds-work-logo')).toBeNull()
-    expect(container.querySelector('[role="img"]')).not.toBeNull()
+    expect(state()).toBe('waiting')
+    expect(container.querySelector('canvas')).toBe(rose)
+    expect(container.querySelector('.ds-shiny-text, .ds-work-logo')).toBeNull()
   })
   it('fades on first content, cancels stale exits, and resumes after another tool', () => {
     render()
     render({ replying: true })
     expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
-    act(() => { vi.advanceTimersByTime(119) })
+    act(() => { vi.advanceTimersByTime(179) })
     expect(mark()).toBe('openai')
     render()
-    act(() => { vi.advanceTimersByTime(120) })
+    act(() => { vi.advanceTimersByTime(180) })
     expect(mark()).toBe('openai')
     render({ replying: true })
-    act(() => { vi.advanceTimersByTime(120) })
+    act(() => { vi.advanceTimersByTime(179) })
+    expect(mark()).toBe('openai')
+    act(() => { vi.advanceTimersByTime(1) })
     expect(container.childElementCount).toBe(0)
     render()
     expect(mark()).toBe('openai')
   })
-  it('disables mascot motion and exits immediately with reduced motion, without stopping the clock', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    render({ modelLabel: 'unknown-model' })
-    expect(container.querySelector('.ds-work-logo.is-active')).toBeNull()
-    act(() => { vi.advanceTimersByTime(1000) })
-    expect(container.textContent).toContain('59s')
-    render({ replying: true })
-    expect(container.childElementCount).toBe(0)
-  })
-
-  it('picks among orbit, aura, and ink without repeating the current variant', () => {
-    expect(pickModelWaitVariant(undefined, () => 0)).toBe('orbit')
-    expect(pickModelWaitVariant(undefined, () => 0.4)).toBe('aura')
-    expect(pickModelWaitVariant(undefined, () => 0.99)).toBe('ink')
-    for (const current of MODEL_WAIT_VARIANTS) {
-      expect(pickModelWaitVariant(current, () => 0)).not.toBe(current)
-      expect(pickModelWaitVariant(current, () => 0.99)).not.toBe(current)
-    }
-  })
-
-  it('randomly cycles across A/B/C during long waits and re-randomizes after tool runs', () => {
-    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0)
-    const variant = () => container.querySelector('[data-wait-model]')?.getAttribute('data-wait-variant')
-
-    render()
-    expect(variant()).toBe('orbit')
-    expect(container.querySelector('.ds-model-pulse-mark-fill')).toBeNull()
-    expect(container.querySelector('.ds-model-wave-char')).toBeNull()
-
-    // From 'orbit', remaining pool is ['aura', 'ink']: 0 -> 'aura'.
-    randomSpy.mockReturnValue(0)
-    act(() => { vi.advanceTimersByTime(MODEL_WAIT_VARIANT_INTERVAL_MS) })
-    expect(variant()).toBe('aura')
-    expect(container.querySelector('.ds-model-pulse-mark-fill')).toBeNull()
-    expect(container.querySelector('.ds-model-wave-char')).toBeNull()
-
-    // From 'aura', remaining pool is ['orbit', 'ink']: 0.99 -> 'ink'.
-    randomSpy.mockReturnValue(0.99)
-    act(() => { vi.advanceTimersByTime(MODEL_WAIT_VARIANT_INTERVAL_MS) })
-    expect(variant()).toBe('ink')
-    expect(container.querySelector('.ds-model-pulse-mark-fill')).not.toBeNull()
-    const waveChars = container.querySelectorAll('.ds-model-wave-char')
-    expect(waveChars.length).toBeGreaterThan(0)
-    expect(container.querySelector('.ds-wait-wave-label')?.textContent).toBe(
-      container.querySelector('.ds-wait-wave-label')?.getAttribute('aria-label')
-    )
-
-    // Tool activity clears model-wait mode; returning picks a fresh non-repeating variant.
-    render({ tool: { kind: 'tool', id: 'run', summary: 'run', status: 'running' } })
-    expect(variant()).toBeUndefined()
-    // From 'ink', remaining pool is ['orbit', 'aura']: 0 -> 'orbit'.
-    randomSpy.mockReturnValue(0)
-    render({ tool: undefined })
-    expect(variant()).toBe('orbit')
-  })
-
-  it('keeps the model wait elapsed timer quiet and rolls only changed digits', () => {
+  it('keeps elapsed ticks outside the polite status and rolls only changed digits', () => {
     render()
     const elapsedWrap = container.querySelector('.ds-wait-elapsed')
-    expect(elapsedWrap).not.toBeNull()
+    const status = container.querySelector('[role="status"][aria-live="polite"]')
+    expect(status?.textContent).toBeTruthy()
+    expect(status?.contains(elapsedWrap)).toBe(false)
     expect(elapsedWrap?.classList.contains('ds-shiny-text')).toBe(false)
     expect(elapsedWrap?.querySelectorAll('.ds-elapsed-digit-roll').length).toBe(0)
-
     act(() => { vi.advanceTimersByTime(1000) })
     expect(elapsedWrap?.textContent).toContain('59s')
     const rolled = [...(elapsedWrap?.querySelectorAll('.ds-elapsed-digit-roll') ?? [])].map((el) => el.textContent)
     expect(rolled).toEqual(['9'])
   })
-
-  it('keeps model wait variant static and skips char-wave and digit-roll under reduced motion', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+  it('skips digit roll and exits immediately under reduced motion, without stopping the clock', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     render()
-    expect(container.querySelector('[data-wait-model]')?.getAttribute('data-wait-variant')).toBe('ink')
-    expect(container.querySelector('.ds-model-wave-char')).toBeNull()
-
-    act(() => { vi.advanceTimersByTime(MODEL_WAIT_VARIANT_INTERVAL_MS) })
-    expect(container.querySelector('[data-wait-model]')?.getAttribute('data-wait-variant')).toBe('ink')
+    act(() => { vi.advanceTimersByTime(7200) })
     expect(container.querySelector('.ds-elapsed-digit-roll')).toBeNull()
     expect(container.textContent).toContain('1m 5s')
+    render({ replying: true })
+    expect(container.childElementCount).toBe(0)
   })
 })

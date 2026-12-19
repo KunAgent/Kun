@@ -374,6 +374,24 @@ describe('SettingsSubTabs', () => {
 })
 
 describe('SettingsCard', () => {
+  it('labels the whole group and keeps its header action outside the row panel', () => {
+    let renderer!: ReactTestRenderer
+    act(() => {
+      renderer = create(createElement(SettingsCard, {
+        title: 'Startup',
+        action: createElement('button', null, 'Reset'),
+        children: createElement('span', null, 'Open at login')
+      }))
+    })
+    const section = renderer.root.findByType('section')
+    const header = section.findByType('header')
+    expect(section.props['aria-labelledby']).toBe(header.findByType('h2').props.id)
+    expect(textContent(header.findByType('button'))).toBe('Reset')
+    const panel = section.find(node => node.props.className?.includes('ds-settings-card-panel'))
+    expect(textContent(panel)).toBe('Open at login')
+    act(() => renderer.unmount())
+  })
+
   it('renders a description in a non-collapsible card header', () => {
     const html = renderToStaticMarkup(createElement(
       SettingsCard,

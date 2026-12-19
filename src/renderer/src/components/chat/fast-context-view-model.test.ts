@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildFastContextBatchesFromSteps,
+  countFastContextFiles,
   formatBytes,
+  formatFastContextDurationParts,
   parseFastContextLiveMetadata,
   parseFastContextOutput
 } from './fast-context-view-model'
@@ -147,5 +149,25 @@ describe('parseFastContextLiveMetadata and batch helpers', () => {
     expect(data.batches[1]?.ops[0]?.status).toBe('unknown')
     expect(data.metrics.bytesScanned).toBe(1024)
     expect(formatBytes(1536)).toBe('1.5 KB')
+  })
+
+  it('counts unique files independently of multi-span evidence rows and formats live vs settled durations', () => {
+    const parsed = parseFastContextOutput({
+      detail: JSON.stringify({
+        version: '1',
+        evidence: [
+          { path: './src/chat/card.tsx', ranges: [[10, 20]] },
+          { path: 'src\\chat\\card.tsx', ranges: [[40, 60]] },
+          { path: 'src/chat/list.tsx', ranges: [[1, 8]] }
+        ]
+      })
+    })
+    expect(parsed.evidenceCount).toBe(3)
+    expect(countFastContextFiles(parsed.evidence)).toBe(2)
+
+    expect(formatFastContextDurationParts(3420, true)).toEqual({ kind: 'seconds', seconds: '3.4' })
+    expect(formatFastContextDurationParts(5000, false)).toEqual({ kind: 'seconds', seconds: '5.00' })
+    expect(formatFastContextDurationParts(65_000, false)).toEqual({ kind: 'minutes', text: '1:05' })
+    expect(formatFastContextDurationParts(-10, false)).toEqual({ kind: 'seconds', seconds: '0.00' })
   })
 })

@@ -34,6 +34,8 @@ export type ProtectedCredentialPrompt = {
   title: string
   message: string
   detail?: string
+  /** Untrusted extension instructions, shown separately from the host disclosure. */
+  helpText?: string
   label?: string
   placeholder?: string
   submitLabel?: string
@@ -141,7 +143,7 @@ export class ProtectedCredentialSurfaceController {
     }
     const window = new BrowserWindow({
       width: 520,
-      height: 360,
+      height: prompt.helpText ? 480 : 360,
       minWidth: 460,
       minHeight: 320,
       show: false,
@@ -406,6 +408,9 @@ export function buildProtectedCredentialDataUrl(prompt: ProtectedCredentialPromp
   const title = escapeHtml(prompt.title)
   const message = escapeHtml(prompt.message)
   const detail = prompt.detail ? `<p class="detail">${escapeHtml(prompt.detail)}</p>` : ''
+  const help = prompt.helpText
+    ? `<p class="help" id="credential-help"><strong>Extension instructions:</strong> ${escapeHtml(prompt.helpText)}</p>`
+    : ''
   const label = escapeHtml(prompt.label ?? 'Credential')
   const placeholder = escapeHtml(prompt.placeholder ?? '')
   const submitLabel = escapeHtml(prompt.submitLabel ?? 'Save')
@@ -413,7 +418,7 @@ export function buildProtectedCredentialDataUrl(prompt: ProtectedCredentialPromp
   const inputType = prompt.secret === false ? 'text' : 'password'
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><meta name="color-scheme" content="light dark"><title>${title}</title><style>
-:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:light dark}body{margin:0;padding:28px;background:Canvas;color:CanvasText}h1{font-size:20px;margin:0 0 12px}p{font-size:14px;line-height:1.45;margin:0 0 12px}.detail{opacity:.75}label{display:block;font-size:13px;margin:18px 0 7px}input{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid GrayText;border-radius:6px;background:Field;color:FieldText}.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}button{font:inherit;padding:8px 16px;border-radius:6px;border:1px solid GrayText;background:ButtonFace;color:ButtonText}button[type=submit]{font-weight:600}</style></head><body><h1>${title}</h1><p>${message}</p>${detail}<form id="credential-form"><label for="credential-value">${label}</label><input id="credential-value" type="${inputType}" autocomplete="off" spellcheck="false" placeholder="${placeholder}" maxlength="65536" required><div class="actions"><button id="credential-cancel" type="button">${cancelLabel}</button><button type="submit">${submitLabel}</button></div></form></body></html>`
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:light dark}body{margin:0;padding:28px;background:Canvas;color:CanvasText}h1{font-size:20px;margin:0 0 12px}p{font-size:14px;line-height:1.45;margin:0 0 12px}.detail{opacity:.75}p,label{overflow-wrap:anywhere}.help{max-height:6em;overflow:auto;border-inline-start:3px solid GrayText;padding-inline-start:10px}label{display:block;font-size:13px;margin:18px 0 7px}input{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid GrayText;border-radius:6px;background:Field;color:FieldText}.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}button{font:inherit;padding:8px 16px;border-radius:6px;border:1px solid GrayText;background:ButtonFace;color:ButtonText}button[type=submit]{font-weight:600}</style></head><body><h1>${title}</h1><p>${message}</p>${detail}${help}<form id="credential-form"><label for="credential-value">${label}</label><input id="credential-value" type="${inputType}"${help ? ' aria-describedby="credential-help"' : ''} autocomplete="off" spellcheck="false" placeholder="${placeholder}" maxlength="65536" required><div class="actions"><button id="credential-cancel" type="button">${cancelLabel}</button><button type="submit">${submitLabel}</button></div></form></body></html>`
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
 }
 

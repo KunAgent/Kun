@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowUpRight, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { KubaiEye as Eye } from '../icons/kubai-main-icons'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
+import { ultraActionKey } from './message-timeline-tool-action'
 import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
 import { BUILTIN_AGENT_CATALOG_BY_ID } from '../../../../../kun/src/delegation/builtin-agent-catalog'
@@ -190,7 +191,8 @@ export function SubagentCallCard({
     ? agentName
     : (profileId && agentName !== profileId ? `${agentName} (${profileId})` : agentName)
   const model = (child.childModel || detail.model || '').trim() || undefined
-  const taskTitle = isFastContext
+  const ultra = block.kind === 'tool' && ultraActionKey(block)
+  const taskTitle = ultra ? `Ultra · ${t(ultra)}` : isFastContext
     ? resolveFastContextTaskTitle({
       taskTitles: fastContextInputTasks?.map((task) => task.title),
       childLabel: child.childLabel,
@@ -224,10 +226,11 @@ export function SubagentCallCard({
       )
   )
 
+  const recordedDurationMs = child.attemptDurationMs ?? detail.attemptDurationMs ?? child.durationMs ?? detail.durationMs
   const elapsed = useSubagentElapsed(
     status,
     child.attemptStartedAt ?? detail.attemptStartedAt ?? block.createdAt,
-    child.attemptDurationMs ?? detail.attemptDurationMs ?? child.durationMs ?? detail.durationMs,
+    recordedDurationMs,
     tickNow
   )
 
@@ -321,7 +324,7 @@ export function SubagentCallCard({
       error={detail.error ?? rawAcpMeta?.wrapperError} activity={activityLine} pack={evidencePack}
       rawDetail={block.kind === 'tool' ? (block as ToolBlock).detail : undefined}
       rawMeta={block.kind === 'tool' ? (block as ToolBlock).meta : undefined}
-      inputTasks={fastContextInputTasks} acp={acpView} model={model} elapsed={elapsed} stepCount={steps} t={t}
+      inputTasks={fastContextInputTasks} acp={acpView} model={model} elapsed={elapsed} durationMs={recordedDurationMs} stepCount={steps} t={t}
     />
   }
 
@@ -616,6 +619,13 @@ export function SubagentGroup({
   const overflow = sorted.length - clusterBlocks.length
 
   const summaryParts: string[] = []
+  const phases = members.filter(m => m.branchStatus === 'running').map(m =>
+    m.block.kind === 'tool' && ultraActionKey(m.block))
+  if (phases.includes('ultraExplore') && phases.includes('ultraAlternatives')) {
+    summaryParts.push(`Ultra · ${t('ultraParallel')}`)
+  } else if (phases.length === 1 && phases[0]) {
+    summaryParts.push(`Ultra · ${t(phases[0])}`)
+  }
   if (running > 0) summaryParts.push(t('subagentSwarmRunning', { count: running }))
   if (queued > 0) summaryParts.push(t('subagentSwarmQueued', { count: queued }))
   if (awaiting > 0) summaryParts.push(`${awaiting} ${subagentStatusText('awaiting-permission', t)}`)

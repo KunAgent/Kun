@@ -1,4 +1,4 @@
-import { UsageCounter } from '../telemetry/usage-counter.js'
+import { foldTiming, UsageCounter } from '../telemetry/usage-counter.js'
 import { CacheTelemetry } from '../telemetry/cache-telemetry.js'
 import {
   diagnoseCacheUsage,
@@ -143,24 +143,7 @@ export class UsageService {
 
   private foldTurnTiming(threadId: string, turnId: string, snapshot: UsageSnapshot): TurnTiming {
     const key = this.turnKey(threadId, turnId)
-    const agg = this.turnTiming.get(key) ?? emptyTurnTiming()
-    const ttft = snapshot.requestTtftMs
-    if (typeof ttft === 'number' && Number.isFinite(ttft) && ttft >= 0) {
-      agg.ttftSumMs += ttft
-      agg.ttftCalls += 1
-    }
-    const generation = snapshot.requestGenerationMs
-    const tokens = snapshot.requestGenerationTokens ?? snapshot.completionTokens
-    if (
-      typeof generation === 'number' &&
-      Number.isFinite(generation) &&
-      generation >= 0 &&
-      tokens > 0
-    ) {
-      agg.generationSumMs += generation
-      agg.completionTokensSum += tokens
-      agg.tpsCalls += 1
-    }
+    const agg = foldTiming(this.turnTiming.get(key) ?? emptyTurnTiming(), snapshot)
     this.turnTiming.set(key, agg)
     return agg
   }

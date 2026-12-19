@@ -4,6 +4,16 @@ import { isFastContextToolBlock } from './fast-context-card-copy'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
+export function ultraActionKey(block: ToolBlock) {
+  const { callId, toolName, ultraStage } = block.meta ?? {}
+  if (typeof callId !== 'string' || block.meta?.bridgedHarnessId) return
+  if (toolName === 'verify_changes' && ultraStage === 'Verify' && callId.startsWith('call_kun_ultra_verify_')) return 'ultraVerify'
+  if (toolName !== 'delegate_task') return
+  if (ultraStage === 'Ultra · Explore' && callId.startsWith('call_kun_ultra_explore_')) return 'ultraExplore'
+  if (ultraStage === 'Ultra · Alternatives' && callId.startsWith('call_kun_ultra_alternatives_')) return 'ultraAlternatives'
+  if (ultraStage === 'Ultra · Review' && callId.startsWith('call_kun_ultra_review_')) return 'ultraReview'
+}
+
 const READ_TOOLS = new Set([
   'read', 'read_file', 'read_many_files', 'view_file', 'read_source_history', 'knowledge_read'
 ])
@@ -18,6 +28,18 @@ const RUN_TOOLS = new Set(['bash', 'shell', 'background_shell', 'execute'])
 const LIST_TOOLS = new Set(['ls', 'list_dir', 'list'])
 const DELEGATE_TOOLS = new Set(['delegate_task', 'generate_subagent', 'spawn_agent'])
 
+/** Only the native tool identity is evidence of a Grok lookup, never a URL or summary. */
+export function xGrokActionKey(block: ToolBlock): string | undefined {
+  if (block.toolKind && block.toolKind !== 'tool_call') return undefined
+  if (displayedAcpToolKind(block) || block.meta?.bridgedHarnessId) return undefined
+  switch (block.meta?.toolName) {
+    case 'x_search_posts': return 'toolBuiltinXSearchPosts'
+    case 'x_get_thread': return 'toolBuiltinXGetThread'
+    case 'x_get_user': return 'toolBuiltinXGetUser'
+    default: return undefined
+  }
+}
+
 /**
  * Short, action-only label for the live status row.
  *
@@ -27,6 +49,10 @@ const DELEGATE_TOOLS = new Set(['delegate_task', 'generate_subagent', 'spawn_age
  * and tool kind, never the rendered summary text.
  */
 export function summarizeToolLiveAction(block: ToolBlock, t: Translate): string {
+  const ultra = block.status === 'running' && ultraActionKey(block)
+  if (ultra) return `${t(ultra)} · Ultra`
+  const xAction = xGrokActionKey(block)
+  if (xAction) return t(xAction, { context: 'live' })
   const acp = displayedAcpToolKind(block) ?? ''
   const acpNames: Record<string, string> = { read: 'read', search: 'search', execute: 'shell',
     edit: 'edit', delete: 'edit', move: 'edit', 'fs.write': 'write' }

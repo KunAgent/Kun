@@ -3,7 +3,7 @@ import { TurnReasoningEffortSchema } from './turn-reasoning.js'
 import { ReviewRevisionSchema } from './review-revision.js'
 export * from './review-revision.js'
 
-// Covers 200 legal comments including 4 KiB paths, anchors and 4 KiB bodies.
+// Covers 200 single-line comments. Larger range batches must be split, never clipped.
 export const MAX_REVIEW_REQUEST_CHARS = 2_100_000
 
 export const ReviewLineRangeSchema = z.object({
@@ -104,13 +104,30 @@ export function reviewTargetPrompt(target: ReviewTarget): string {
  */
 export const ReviewCommentIdSchema = z.string().regex(/^rvc_[a-z0-9]{8,32}$/)
 
+const ReviewCodeLine = z.string().max(2_000).regex(/^[^\r\n\0]*$/)
+export const MAX_REVIEW_RANGE_CHARS = 32_000
+
 export const ReviewCommentAnchorSchema = z
   .object({
     lineText: z.string().max(2_000),
+    rangeLines: z.array(ReviewCodeLine).min(2).max(100).optional(),
     before: z.array(z.string().max(2_000)).max(3),
     after: z.array(z.string().max(2_000)).max(3)
   })
   .strict()
+  .refine(({ rangeLines, lineText }) => !rangeLines || rangeLines[0] === lineText,
+    { path: ['rangeLines'], message: 'rangeLines must start with lineText' })
+  .refine(({ rangeLines }) => !rangeLines ||
+    rangeLines.reduce((size, line) => size + line.length + 1, -1) <= MAX_REVIEW_RANGE_CHARS,
+    { path: ['rangeLines'], message: 'review range exceeds the code length limit' })
+  .refine(({ rangeLines, before, after }) => !rangeLines ||
+    [...before, ...after].every((line) => ReviewCodeLine.safeParse(line).success),
+    { message: 'range context must contain individual lines' })
+export type ReviewCommentAnchor = z.infer<typeof ReviewCommentAnchorSchema>
+
+function validReviewEnd({ line, anchor }: { line: number; anchor: ReviewCommentAnchor }): boolean {
+  return Number.isSafeInteger(line + ((anchor.rangeLines?.length ?? 1) - 1))
+}
 
 export const ReviewCommentSchema = z
   .object({
@@ -135,6 +152,7 @@ export const ReviewCommentSchema = z
     updatedAt: z.string().datetime()
   })
   .strict()
+  .refine(validReviewEnd, { path: ['line'], message: 'invalid review end line' })
 export type ReviewComment = z.infer<typeof ReviewCommentSchema>
 
 /** POST /v1/reviews/:workspaceId/comments body. */
@@ -148,6 +166,7 @@ export const CreateReviewCommentSchema = z
     body: z.string().min(1).max(4_000)
   })
   .strict()
+  .refine(validReviewEnd, { path: ['line'], message: 'invalid review end line' })
 export type CreateReviewCommentRequest = z.infer<typeof CreateReviewCommentSchema>
 
 /** PATCH /v1/reviews/:workspaceId/comments/:commentId body. */

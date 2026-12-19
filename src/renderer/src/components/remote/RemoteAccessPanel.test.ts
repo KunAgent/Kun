@@ -85,40 +85,43 @@ it('shows a compact overview without settings forms, a QR image or nested button
 it.each(['maxRequired', 'expired', 'loading', 'unavailable', 'signedOut'] as const)('hides the computer entry when membership is %s', async computerMembershipState => {
   mocks.link = { ...mocks.link, computerMembershipState, signedIn: computerMembershipState !== 'signedOut' }
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
   expect(container.textContent).not.toContain('Max')
   expect(api.mobileLink.computers!.status).not.toHaveBeenCalled()
   expect(api.mobileLink.computers!.refresh).not.toHaveBeenCalled()
 })
 it.each([false, true])('shows the computer entry without a Max label for active Max members (zh=%s)', async zh => {
   mocks.link = { ...mocks.link, zh, computerAllowed: true, computerMembershipState: 'active' }
+  await i18n.changeLanguage(zh ? 'zh' : 'en')
   await render()
-  const label = zh ? '电脑与电脑远程桌面' : 'Computer to computer desktop'
-  expect(button(label)?.querySelector('span')?.textContent).toBe(label)
+  expect(container.querySelector('h2')?.textContent).toBe(zh ? '远控作业中心' : 'Remote access center')
+  expect(container.textContent).toContain(zh ? '尚未发现其他电脑' : 'No other computers found')
+  const label = zh ? '电脑详情' : 'Computer details'
+  expect(api.mobileLink.computers!.refresh).toHaveBeenCalledOnce()
   await click(label)
   expect(container.textContent).toContain(zh ? '连接其他电脑' : 'Connect to a computer')
-  expect(api.mobileLink.computers!.refresh).toHaveBeenCalledOnce()
+  expect(api.mobileLink.computers!.refresh).toHaveBeenCalledTimes(2)
 })
 it('updates the computer entry when Max eligibility changes', async () => {
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
   mocks.link = { ...mocks.link, computerAllowed: true, computerMembershipState: 'active' }
   await render()
-  expect(button('Computer to computer desktop')).toBeTruthy()
+  expect(button('Computer details')).toBeTruthy()
   mocks.link = { ...mocks.link, computerAllowed: false, computerMembershipState: 'expired' }
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
 })
 it('hides the computer entry after sign-out even with stale Max eligibility', async () => {
   mocks.link = { ...mocks.link, signedIn: false, computerAllowed: true, computerMembershipState: 'signedOut' }
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
 })
 it('hides the computer entry when the computer API is unavailable', async () => {
   mocks.link = { ...mocks.link, computerAllowed: true, computerMembershipState: 'active' }
   delete api.mobileLink.computers
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
 })
 it('shows a read-only legacy list without invented quotas and restores management after refresh', async () => {
   const device = { id: 'other', name: 'Work Mac', platform: 'macos', enabled: true, withinQuota: null, online: true }
@@ -149,7 +152,7 @@ it('offers account computer management to Plus and Pro and requires confirmation
   mocks.link.api = { ...mocks.link.api!, accountComputers: { list, remove, addCurrent: vi.fn() } }
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   await render()
-  expect(button('Computer to computer desktop')).toBeUndefined()
+  expect(button('Computer details')).toBeUndefined()
   await click('Account remote computers')
   expect(container.textContent).toContain('1 of 3 computers registered')
   expect(container.textContent).toContain('Work Mac · This computer')
@@ -244,6 +247,18 @@ it('never polls the desktop API when signed out', async () => {
   expect(api.mobileLink.controlPackage.status).not.toHaveBeenCalled()
   expect(control('Desktop control')).toBeNull()
 })
+it('keeps phone microphone consent separate from computer consent and requires a trusted click', async () => {
+  desktop = { ...desktop, enabled: true, microphoneSupported: true, microphoneEnabled: true }
+  await render(); await click('Phone remote access')
+  const toggle = control('Allow phone microphone')
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  mocks.gate = false
+  await act(async () => toggle.click())
+  expect(api.mobileLink.desktopConfigure).not.toHaveBeenCalled()
+  mocks.gate = true
+  await act(async () => toggle.click())
+  expect(api.mobileLink.desktopConfigure).toHaveBeenCalledWith({ enabled: true, displayTokens: ['screen'], allowPhoneMicrophone: true })
+})
 it('shows granted screen permission with sharing off and no selected display', async () => {
   desktop = { ...desktop, screenRecordingReady: true, inputReady: true, displays: desktop.displays.map(d => ({ ...d, allowed: false })) }
   await render(); await click('Phone remote access')
@@ -325,7 +340,7 @@ it('does not report a stopped, unentitled mobile connection as running', async (
     state: { ...mocks.link.state!, enabled: false, online: false, grants: [] } }
   status = { ...status, enabled: false, running: false }
   await render()
-  expect(container.querySelector('h2')?.textContent).toBe(i18n.t('remoteCompact.disabled'))
+  expect(container.querySelector('header p')?.textContent).toContain(i18n.t('remoteCompact.disabled'))
   expect(container.textContent).not.toContain(i18n.t('remoteCompact.mobileConnected'))
 })
 it('shows actual online status and retains stop and revoke management when membership verification fails', async () => {
@@ -333,7 +348,7 @@ it('shows actual online status and retains stop and revoke management when membe
   desktop = { ...desktop, enabled: true, ready: true, screenRecordingReady: true, inputReady: true }
   mocks.link = { ...mocks.link, mobileAllowed: false, membershipState: 'unavailable' }
   await render()
-  expect(container.querySelector('h2')?.textContent).toBe(i18n.t('remoteCompact.enabled'))
+  expect(container.querySelector('header p')?.textContent).toContain(i18n.t('remoteCompact.enabled'))
   expect(container.textContent).toContain(i18n.t('remoteCompact.mobileConnected'))
   expect(container.textContent).toContain('Membership could not be verified')
   expect(control('Stop phone access').getAttribute('aria-checked')).toBe('true')
@@ -351,7 +366,7 @@ it('keeps existing grants revocable after stopping without reporting the connect
   mocks.link = { ...mocks.link, mobileAllowed: false, membershipState: 'free', enabled: false, canStop: false,
     state: { ...mocks.link.state!, enabled: false, online: false } }
   await render()
-  expect(container.querySelector('h2')?.textContent).toBe(i18n.t('remoteCompact.disabled'))
+  expect(container.querySelector('header p')?.textContent).toContain(i18n.t('remoteCompact.disabled'))
   expect(control('Enable phone access').disabled).toBe(true)
   await click('iPhone')
   expect(button(i18n.t('remoteCompact.revoke')).disabled).toBe(false)
@@ -377,10 +392,109 @@ it('preserves local/private and Max computer access independently of mobile rela
   expect(container.textContent).not.toContain('Remote control package')
   expect(container.textContent).not.toContain('Phone remote access')
   expect(control('Local network and private connections')?.disabled).toBe(false)
-  expect(button('Computer to computer desktop')).toBeTruthy()
+  expect(button('Computer details')).toBeTruthy()
   expect(control(i18n.t('remoteAccessEnable')).disabled).toBe(false)
   expect(direct.status).toHaveBeenCalledOnce()
   expect(direct.configure).not.toHaveBeenCalled()
+})
+const studio = { id: 'studio', installationId: 'installation', platform: 'macos', name: 'Studio Mac',
+  online: true, supported: true, enabled: true, grantId: null }
+const directory = { supported: true, online: true, devices: [studio] }
+function allowComputers() {
+  mocks.link = { ...mocks.link, computerAllowed: true, computerMembershipState: 'active' }
+  const computers = vi.mocked(api.mobileLink.computers!)
+  computers.refresh.mockResolvedValue(directory)
+  computers.open.mockResolvedValue(directory)
+  return computers
+}
+it('requires trusted activation and preserves the normal one-argument open contract', async () => {
+  const computers = allowComputers()
+  await render()
+  expect(container.textContent).toContain('Online · macOS')
+  mocks.gate = false
+  await click('Mini view'); await click('Connect')
+  expect(computers.open).not.toHaveBeenCalled()
+  mocks.gate = true
+  await click('Mini view'); await click('Connect')
+  expect(computers.open.mock.calls).toEqual([['studio', { startMini: true }], ['studio']])
+  expect(computers.pair).not.toHaveBeenCalled()
+})
+it('does not offer direct actions for offline, blocked or permission-limited hosts', async () => {
+  const computers = allowComputers()
+  computers.refresh.mockResolvedValue({ ...directory, devices: [
+    { ...studio, online: false }, { ...studio, id: 'blocked', enabled: false },
+    { ...studio, id: 'permission', readiness: 'permission' }
+  ] })
+  await render()
+  expect(container.textContent).toContain('Offline · macOS')
+  expect(container.textContent).toContain('Host access is off')
+  expect(container.textContent).toContain('Screen permission needed')
+  expect(button('Mini view')).toBeUndefined()
+  expect(container.querySelector('[role="group"][aria-label="Studio Mac"]')).toBeNull()
+  await click('Allow access here')
+  expect(container.textContent).toContain('Allow desktop access')
+  expect(computers.open).not.toHaveBeenCalled()
+  expect(computers.enableHost).not.toHaveBeenCalled()
+})
+it('drops previously online targets after a failed poll and stops discovering on expiry', async () => {
+  vi.useFakeTimers()
+  const computers = allowComputers()
+  await render()
+  expect(button('Mini view')).toBeTruthy()
+  computers.refresh.mockRejectedValueOnce(Error('DEVICE_AUTHORIZATION_REQUIRED'))
+  await act(async () => vi.advanceTimersByTimeAsync(5000))
+  expect(button('Mini view')).toBeUndefined()
+  expect(container.textContent).toContain('Add this computer again')
+  mocks.link = { ...mocks.link, computerAllowed: false, computerMembershipState: 'expired' }
+  await render()
+  await act(async () => vi.advanceTimersByTimeAsync(5000))
+  expect(computers.refresh).toHaveBeenCalledTimes(2)
+})
+it('ignores a late directory response from a previous owner', async () => {
+  const computers = allowComputers()
+  let finish!: () => void
+  computers.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(directory) }))
+  await render()
+  computers.refresh.mockResolvedValue({ ...directory, devices: [] })
+  const { account } = mocks.link
+  mocks.link = { ...mocks.link, account: { ...account, state: { ...account.state, user: { ...account.state.user!, id: 'next' } } } }
+  await render(); await act(async () => finish())
+  expect(container.textContent).not.toContain('Studio Mac')
+  expect(container.textContent).toContain('No other computers found')
+})
+it.each([
+  [{ virtualSupported: false }, true, 'compatible Mac'],
+  [{ virtualEnabled: false }, true, 'Allow a mobile display'],
+  [{ screenRecordingReady: false }, true, 'Screen Recording permission required'],
+  [{}, false, 'Enable phone access with desktop sharing']
+] as const)('shows unmet wireless requirements without changing permissions: %j, desktop=%s', async (patch, access, hint) => {
+  desktop = { ...desktop, enabled: true, virtualSupported: true, virtualEnabled: true, screenRecordingReady: true, ...patch }
+  mocks.link.state!.desktopAccess = access
+  await render(); await click('Wireless display')
+  expect(container.textContent).toContain(hint)
+  expect(container.textContent).not.toContain('Desktop access allowed')
+  expect(api.mobileLink.desktopConfigure).not.toHaveBeenCalled()
+  expect(api.requestComputerUsePermission).not.toHaveBeenCalled()
+})
+it('guides mobile display selection and links to real host and device permissions', async () => {
+  desktop = { ...desktop, enabled: true, ready: true, virtualSupported: true, virtualEnabled: true, screenRecordingReady: true }
+  mocks.link.api = { ...mocks.link.api!, accountComputers: { list: vi.fn().mockResolvedValue({
+    currentId: 'studio', devices: [studio], quota: null
+  }), addCurrent: vi.fn(), remove: vi.fn() } }
+  await render(); await click('Wireless display')
+  expect(container.textContent).toContain('Desktop access allowed')
+  expect(container.textContent).toContain('Choose Studio Mac')
+  expect(container.querySelector('ol')?.textContent).toContain('Extend display')
+  await click('Manage permissions')
+  expect(button('Recheck')).toBeTruthy()
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Back to remote access"]')!.click())
+  expect(container.querySelector('h2')?.textContent).toBe('Wireless display')
+  await click('iPhone')
+  expect(button(i18n.t('remoteCompact.revoke'))).toBeTruthy()
+  mocks.link = { ...mocks.link, signedIn: false }
+  await render()
+  expect(button('Wireless display')).toBeUndefined()
+  expect(container.textContent).not.toContain('Studio Mac')
 })
 it('never opens the phone pairing dialog or OS attention alert for desktop computer pairings', async () => {
   const requestUserAttention = vi.fn(async () => undefined)

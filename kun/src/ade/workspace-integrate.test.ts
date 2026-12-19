@@ -38,6 +38,7 @@ async function harness(opts: {
   integrate?: (id: string, mode: string) => Promise<unknown>
   list?: () => TaskWorkspaceRecord[]
   noService?: boolean
+  autopilot?: boolean
 } = {}) {
   stores = await setupAdeStores()
   const { deps } = makeHarness(stores)
@@ -49,7 +50,7 @@ async function harness(opts: {
       record: workspace()
     })))
   } as never)
-  return new WorkspaceIntegrations(deps)
+  return new WorkspaceIntegrations({ ...deps, isAutopilot: () => opts.autopilot ?? false })
 }
 
 afterEach(async () => {
@@ -58,6 +59,20 @@ afterEach(async () => {
 })
 
 describe('WorkspaceIntegrations.integrate', () => {
+  it.each([false, true])('reserves parallel selection for the user in full access (autopilot=%s)', async (autopilot) => {
+    const record = { ...workspace(), parallelGroupId: 'batch-1' }
+    const integrate = vi.fn(async () => ({ outcome: 'applied', record }))
+    const integrations = await harness({ list: () => [record], autopilot, integrate })
+    const awaitApproval = vi.fn(async () => 'allow' as const)
+    const result = await integrations.integrate(
+      managerCtx({ authority: { kunPermissionMode: 'full-access', interactive: true }, awaitApproval }),
+      {}
+    )
+    expect(result).toMatchObject({ ok: false, refusal: 'pending_user', workspaceId: record.workspaceId })
+    expect(integrate).not.toHaveBeenCalled()
+    expect(awaitApproval).not.toHaveBeenCalled()
+  })
+
   it('defers to the user when the manager turn is unattended', async () => {
     const integrations = await harness()
     const awaitApproval = vi.fn(async () => 'allow' as const)

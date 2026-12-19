@@ -8,6 +8,7 @@ import { openArtifactsPage } from '../../artifacts/artifact-library-store'
 import { pulseFocusModeSwitch } from '../../lib/focus-mode'
 import type { WhatsNewContent } from './whats-new-content'
 import { WhatsNewArtifactsSpotlight } from './WhatsNewArtifactsSpotlight'
+import { WhatsNewDriveHighlights, type WhatsNewDriveDestination } from './WhatsNewDriveHighlights'
 import { WhatsNewEverydayHighlights, type WhatsNewEverydayDestination } from './WhatsNewEverydayHighlights'
 import { WhatsNewFocusSpotlight } from './WhatsNewFocusSpotlight'
 import { WhatsNewOlderVersions } from './WhatsNewOlderVersions'
@@ -20,9 +21,14 @@ import './whats-new-research.css'
 import './whats-new-everyday.css'
 import './whats-new-planning.css'
 import './whats-new-studio.css'
+import './whats-new-drive.css'
 import { SPOTLIGHT_HIGHLIGHT_LIMIT, whatsNewSpotlight } from './whats-new-spotlights'
 
-export type WhatsNewDestination = WhatsNewResearchDestination | WhatsNewEverydayDestination | WhatsNewStudioDestination
+export type WhatsNewDestination =
+  | WhatsNewResearchDestination
+  | WhatsNewEverydayDestination
+  | WhatsNewStudioDestination
+  | WhatsNewDriveDestination
 
 type Props = {
   content: WhatsNewContent
@@ -37,7 +43,8 @@ const RELEASE_LAYOUT_TITLES = {
   research: 'whatsNewResearchTitle',
   everyday: 'whatsNewEverydayTitle',
   planning: 'whatsNewPlanningTitle',
-  studio: 'whatsNewStudioTitle'
+  studio: 'whatsNewStudioTitle',
+  drive: 'whatsNewDriveTitle'
 } as const
 
 function openChangelog(url: string): void {
@@ -82,13 +89,26 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
   const research = releaseVersion === '0.4.6' && (summary?.features.length ?? 0) >= 3
   const everyday = releaseVersion === '0.4.7' && (summary?.features.length ?? 0) >= 3
   const studio = releaseVersion === '0.4.10' && (summary?.features.length ?? 0) >= 3
-  const editorial = workbench || research || everyday || studio
+  const drive = releaseVersion === '0.4.11' && (summary?.features.length ?? 0) >= 3
+  const editorial = workbench || research || everyday || studio || drive
   const planning = releaseVersion === '0.4.9' && (picked?.highlights.length ?? 0) >= 3
-  const layout = workbench ? 'workbench' : research ? 'research' : everyday ? 'everyday' : planning ? 'planning' : studio ? 'studio' : undefined
+  const layout = workbench
+    ? 'workbench'
+    : research
+      ? 'research'
+      : everyday
+        ? 'everyday'
+        : planning
+          ? 'planning'
+          : studio
+            ? 'studio'
+            : drive
+              ? 'drive'
+              : undefined
   const titleKey = layout ? RELEASE_LAYOUT_TITLES[layout] : fixesOnly ? 'whatsNewPatchTitle' : 'whatsNewTitle'
   const [featuresOpen, setFeaturesOpen] = useState(false)
   const [fixesOpen, setFixesOpen] = useState(fixesOnly)
-  const showFeatureDetails = spotlight?.id === 'artifacts' || releaseVersion === '0.4.5' || research || everyday || planning || studio
+  const showFeatureDetails = spotlight?.id === 'artifacts' || releaseVersion === '0.4.5' || research || everyday || planning || studio || drive
   const otherFeatures = summary && showFeatureDetails
     ? summary.features.filter((item) => !spotlight?.covers.test(item.title) && !isCatchAllItem(item)).slice(picked?.highlights.length ?? 0)
     : []
@@ -228,7 +248,7 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
                   <span className="kun-wn-path"><span>{content.previousVersion}</span><ArrowRight size={12} aria-hidden="true" /><span>{content.version}</span></span>
                 ) : null}
               </div>
-            ) : research || everyday || planning || studio ? (
+            ) : research || everyday || planning || studio || drive ? (
               <div className="kun-wn-workbench-meta">
                 <strong>Kun {content.version}</strong>
                 <span className="kun-wn-research-pill">
@@ -254,6 +274,8 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
               <p className="kun-wn-workbench-description">{t('whatsNewEverydayBody')}</p>
             ) : studio ? (
               <p className="kun-wn-workbench-description">{t('whatsNewStudioBody')}</p>
+            ) : drive ? (
+              <p className="kun-wn-workbench-description">{t('whatsNewDriveBody')}</p>
             ) : planning ? (
               summary.intro ? <p className="kun-wn-planning-intro">{summary.intro}</p> : null
             ) : content.previousVersion ? (
@@ -275,6 +297,7 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
           {research ? <WhatsNewResearchHighlights onSelect={selectEditorialFeature} /> : null}
           {everyday ? <WhatsNewEverydayHighlights onSelect={selectEditorialFeature} /> : null}
           {studio ? <WhatsNewStudioHighlights onSelect={selectEditorialFeature} /> : null}
+          {drive ? <WhatsNewDriveHighlights onSelect={selectEditorialFeature} /> : null}
 
           {spotlight?.id === 'focus-mode' ? <WhatsNewFocusSpotlight /> : null}
           {spotlight?.id === 'artifacts' ? <WhatsNewArtifactsSpotlight onOpen={openArtifacts} /> : null}
@@ -313,7 +336,7 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
               >
                 <Sparkles className="h-4 w-4" strokeWidth={2} aria-hidden />
                 <span className="kun-wn-disclosure-label">{t('whatsNewAlsoUpdated')}</span>
-                {(research || everyday || studio) && !featuresOpen ? (
+                {(research || everyday || studio || drive) && !featuresOpen ? (
                   <span className="kun-wn-more-preview" aria-hidden="true">
                     {otherFeatures.slice(0, 3).map((item) => (
                       <span key={item.title} className="kun-wn-more-pill">{item.title}</span>
@@ -361,6 +384,8 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
                     <span className="kun-wn-workbench-fix-hint">{t('whatsNewEverydayStableBody')}</span>
                   ) : studio ? (
                     <span className="kun-wn-workbench-fix-hint">{t('whatsNewStudioStableBody')}</span>
+                  ) : drive ? (
+                    <span className="kun-wn-workbench-fix-hint">{t('whatsNewDriveStableBody')}</span>
                   ) : null}
                   <ChevronDown className="kun-wn-chevron h-4 w-4" strokeWidth={2} aria-hidden />
                 </button>

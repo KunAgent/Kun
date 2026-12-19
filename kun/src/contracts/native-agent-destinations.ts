@@ -9,6 +9,7 @@ export const NATIVE_CLI_DESTINATIONS: Readonly<Record<string, readonly string[]>
   droid: ['https://app.factory.ai/', 'https://api.factory.ai/'],
   'minimax-code': ['https://api.minimax.io/', 'https://api.minimaxi.com/'],
   mimocode: ['https://mimo.xiaomi.com/', ...modelApis],
+  'deveco-code': ['https://cn.devecostudio.huawei.com/', 'https://terms-drcn.platform.dbankcloud.cn/'],
   goose: modelApis, fx: modelApis, omp: modelApis, hermes: modelApis,
   grok: ['https://api.x.ai/', 'https://accounts.x.ai/']
 }

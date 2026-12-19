@@ -45,4 +45,18 @@ describe('Tailwind ds-* color classes', () => {
     const undefinedNames = [...uses].map(([key, files]) => `ds-${key} in ${[...new Set(files)].join(', ')}`)
     expect(undefinedNames).toEqual([])
   })
+
+  it('keeps core ds surface and border colors alpha-capable so /NN modifiers are never dropped', async () => {
+    const configUrl = pathToFileURL(resolve('tailwind.config.js')).href
+    const config = (await import(configUrl)).default as {
+      theme: { extend: { colors: { ds: Record<string, string> }; opacity?: Record<string, string> } }
+    }
+    const ds = config.theme.extend.colors.ds
+    for (const key of ['card', 'elevated', 'main', 'subtle', 'hover', 'border', 'border-muted']) {
+      expect(ds[key], `ds.${key}`).toContain('<alpha-value>')
+    }
+    for (const step of ['88', '92', '94', '96', '98']) {
+      expect(config.theme.extend.opacity?.[step], `opacity.${step}`).toBeDefined()
+    }
+  })
 })

@@ -37,6 +37,18 @@ describe('AssistantMarkdown streaming transition', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the same reveal cursor when streaming ends with buffered text', async () => {
+    const render = (text: string, streaming: boolean) => createElement(AssistantMarkdown, { text, streaming })
+    await act(async () => root.render(render('initial', true)))
+    await act(async () => root.render(render('initial buffered', true)))
+    const live = container.querySelector('[data-testid="streamdown-assistant"]')
+    await act(async () => root.render(render('initial buffered final', false)))
+    expect(container.querySelector('[data-testid="streamdown-assistant"]')).toBe(live)
+    expect(live?.getAttribute('data-streaming')).toBe('false')
+    expect(live?.getAttribute('data-mount-baseline')).toBe('initial')
+    expect(live?.textContent).toBe('initial buffered final')
+  })
+
   it('uses the fully caught-up text as the baseline before live typing resumes', async () => {
     const render = (text: string, allowTimelineStreaming: boolean) =>
       createElement(LiveAssistantStreamingProvider, {

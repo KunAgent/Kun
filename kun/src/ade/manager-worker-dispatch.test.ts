@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
 import { KUN_NATIVE_CAPABILITIES } from '../harness/builtin-harnesses.js'
-import { workspaceRecord } from './manager-runtime-fixtures.js'
 import { shouldAdvertiseManagerTools } from '../domain/manager-tools.js'
 import { setup, startNow } from './manager-worker-dispatch-fixtures.js'
 
@@ -208,7 +207,7 @@ describe('Code dispatch start decisions', { timeout: 30_000 }, () => {
     const f = await setup('full-access')
     f.capabilitiesForRoute.mockImplementation(async (route) => ({ ...KUN_NATIVE_CAPABILITIES,
       facts: { ...KUN_NATIVE_CAPABILITIES.facts, sandbox: route.harnessId === 'deepseek-harness' ? 'none' : 'host' } }))
-    const item = { ...f.assignment, workspace: { isolation: 'local', startFrom: { kind: 'current-head' } } }
+    const item = { ...f.assignment, workspace: { isolation: count === 1 ? 'local' : 'worktree', startFrom: { kind: 'current-head' } } }
     const result = count === 1 ? await f.runtime.createWorker(f.ctx, item, f.context)
       : await f.runtime.createWorkerBatch(f.ctx, { items: [item, { ...item, label: 'Second' }] }, f.context)
     const paused = await f.service.act(result.dispatchIntentId!, { action: 'pause', requestId: 'pause', expectedRevision: 1 })
@@ -218,18 +217,17 @@ describe('Code dispatch start decisions', { timeout: 30_000 }, () => {
       expectedRevision: paused.revision, recommendation: { assignments: routes } })
     expect(updated.state).toBe('countdown')
     expect(updated.recommendation.assignments?.[0]).toMatchObject({ agentId: 'deepseek-harness', workspaceIsolation: 'worktree' })
-    if (count === 2) expect(updated.recommendation.assignments?.[1]).toMatchObject({ agentId: 'kun', workspaceIsolation: 'local' })
+    if (count === 2) expect(updated.recommendation.assignments?.[1]).toMatchObject({ agentId: 'kun', workspaceIsolation: 'worktree' })
     expect(f.taskWorkspaces.create).not.toHaveBeenCalled()
     expect(f.runChild).not.toHaveBeenCalled()
     // Admission consumes the persisted choice, even if capabilities improve before start.
     if (refreshed) f.capabilitiesForRoute.mockResolvedValue(KUN_NATIVE_CAPABILITIES)
     await startNow(f, paused.intentId)
     await vi.waitFor(() => expect(f.runChild).toHaveBeenCalledTimes(count))
-    expect(f.taskWorkspaces.create).toHaveBeenNthCalledWith(1, expect.objectContaining({
-      isolation: 'worktree', startFrom: { kind: 'current-head' }, sourceRoot: '/repo' }), expect.anything())
+    expect(f.taskWorkspaces.create.mock.calls[0][0]).toMatchObject({
+      isolation: 'worktree', startFrom: count === 1 ? { kind: 'current-head' } : { kind: 'commit', sha: 'a'.repeat(40) }, sourceRoot: '/repo' })
     expect(f.runChild.mock.calls[0][0]).toMatchObject({ harnessId: 'deepseek-harness', workspace: '/repo/.worktrees/fix-login' })
-    if (count === 2) expect(f.taskWorkspaces.create).toHaveBeenNthCalledWith(2,
-      expect.objectContaining({ isolation: 'local' }), expect.anything())
+    if (count === 2) expect(f.taskWorkspaces.create.mock.calls[1][0]).toMatchObject({ isolation: 'worktree' })
   })
 
   it('keeps local isolation when switching to an Agent with a native sandbox', async () => {
@@ -370,9 +368,10 @@ describe('Code dispatch start decisions', { timeout: 30_000 }, () => {
     expect(await f.service.get(result.dispatchIntentId!)).toMatchObject({ state: 'failed' })
   })
 
-  it('replaces an automatically selected failed worker once after inspecting its checkout', async () => {
+  it.each([false, true])('replaces an automatically selected failed worker once after inspecting its checkout (batch: %s)', async batch => {
     const f = await setup('full-access')
-    const result = await f.runtime.createWorker(f.ctx, f.assignment, f.context)
+    const result = batch ? await f.runtime.createWorkerBatch(f.ctx, { items: [f.assignment] }, f.context)
+      : await f.runtime.createWorker(f.ctx, f.assignment, f.context)
     f.clock.now += 60_000; await f.service.reconcile()
     const original = (await f.teams.get('parent'))!.workers[0]
     await f.teams.upsertWorker('parent', { ...original, selection: { reason: 'Automatic choice', score: 1,
@@ -501,11 +500,16 @@ describe('Code dispatch start decisions', { timeout: 30_000 }, () => {
   it('recovers a partially admitted batch without duplicating its existing worker', async () => {
     const f = await setup('full-access')
     const result = await f.runtime.createWorkerBatch(f.ctx, { items: [f.assignment, { ...f.assignment, label: 'Second' }] }, f.context)
-    f.taskWorkspaces.create.mockResolvedValueOnce(workspaceRecord('ready')).mockRejectedValueOnce(new Error('Runtime interrupted during workspace setup'))
+    f.taskWorkspaces.resolveParallelStart.mockRejectedValue(new Error('must not resolve again'))
+    f.taskWorkspaces.create.mockImplementationOnce(f.taskWorkspaces.create.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('Runtime interrupted during workspace setup'))
     f.clock.now += 60_000; await f.service.reconcile()
     expect(f.runChild).toHaveBeenCalledTimes(1)
     await f.service.reconcile(); await f.service.reconcile()
     expect(f.runChild).toHaveBeenCalledTimes(2)
+    expect(f.taskWorkspaces.resolveParallelStart).toHaveBeenCalledTimes(1)
+    expect(f.taskWorkspaces.create.mock.calls.map(([request]) => request.startFrom))
+      .toEqual(Array(3).fill({ kind: 'commit', sha: 'a'.repeat(40) }))
     expect(await f.service.get(result.dispatchIntentId!)).toMatchObject({ state: 'running' })
   })
 

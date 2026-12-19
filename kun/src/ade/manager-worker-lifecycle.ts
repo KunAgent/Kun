@@ -153,8 +153,8 @@ export class ManagerWorkerLifecycle {
    * captures the task-workspace diff, persists outcome + excerpt, enqueues
    * a manager notice, then delivers the worker's next queued dispatch.
    * User-originated worker turns (no dispatch) return silently. Idempotent:
-   * the terminal write requires `accepted`, so replays and double hooks
-   * (event observer + runAgentTurn call site) are no-ops.
+   * only `accepted` rows settle. A replay can fill a missing failed or
+   * cancelled capture but never repeats settlement side effects.
    */
   async handleWorkerTurnTerminal(
     workerThreadId: string,
@@ -176,14 +176,18 @@ export class ManagerWorkerLifecycle {
     if (!dispatch && turn?.clientRequestId) {
       dispatch = await this.deps.dispatches.findByClientRequestId(team.teamId, turn.clientRequestId)
     }
-    if (!dispatch) return
+    if (!dispatch || dispatch.workerId !== workerThreadId || (dispatch.turnId && dispatch.turnId !== turnId)) return
     if (turn) await backfillDispatchTiming(this.deps.dispatches, team.teamId, dispatch.dispatchId, turn)
-    if (
-      dispatch.state !== 'accepted' &&
-      dispatch.state !== 'delivering' &&
-      dispatch.state !== 'uncertain'
-    ) {
-      return
+    // Cancellation or admission failure can win the race with the turn hook.
+    // Never attribute a subsequent turn's worktree to an older dispatch.
+    const canRetain = (row: DispatchRecord) =>
+      (row.state === 'cancelled' || row.state === 'failed') && !row.capture &&
+      (row.turnId === turnId || (!row.turnId && turn?.clientRequestId === row.dispatchId)) &&
+      outcome !== 'completed' && !worker.reviewOf && !!worker.taskWorkspaceId
+    if (dispatch.state !== 'accepted' && dispatch.state !== 'delivering' && dispatch.state !== 'uncertain') {
+      if (!canRetain(dispatch)) return
+      const latest = await this.deps.threads.get(workerThreadId).catch(() => null)
+      if (latest?.turns.at(-1)?.id !== turnId) return
     }
     // Reviewer workers share the reviewed workspace read-only: a
     // capture here would only re-read the reviewed worker's diff.
@@ -267,15 +271,25 @@ export class ManagerWorkerLifecycle {
     // A turn admitted but terminated before the deliverer marked `accepted`
     // is still completing a dispatch; normalize through 'accepted' first so
     // the terminal transition is legal.
-    if (dispatch.state !== 'accepted') {
+    if (dispatch.state === 'delivering' || dispatch.state === 'uncertain') {
       dispatch = (await this.deps.dispatches.update(team.teamId, dispatch.dispatchId, {
         state: 'accepted',
         turnId
       }, { expect: ['delivering', 'uncertain'] })) ?? dispatch
     }
     let settled = false
+    let retained = false
     const updated = await this.deps.dispatches.mutate(team.teamId, dispatch.dispatchId, (current) => {
-      if (current.state !== 'accepted' || (current.turnId && current.turnId !== turnId)) return null
+      if (current.turnId && current.turnId !== turnId) return null
+      if (current.state !== 'accepted') {
+        if (!canRetain(current) || !capture) return null
+        retained = true
+        return {
+          capture,
+          ...(revision && !current.revision ? { revision } : {}),
+          ...(resultExcerpt && !current.resultExcerpt && !current.workerReport ? { resultExcerpt } : {})
+        }
+      }
       settled = true
       const verdict = current.verdict ?? { status: 'pending' as const, checks: [] }
       return {
@@ -295,7 +309,7 @@ export class ManagerWorkerLifecycle {
         ...(failureReason ? { failureReason: failureReason.slice(0, 4_000) } : {})
       }
     })
-    if (!updated || !settled) return
+    if (!updated || (!settled && !retained)) return
     if (!worker.reviewOf) {
       await refreshWorkerReviewActivity(
         this.deps.dispatches, this.deps.activity, team.teamId, worker.workerId, workspace
@@ -303,6 +317,7 @@ export class ManagerWorkerLifecycle {
         console.warn(`[kun] ade worker review projection failed for ${worker.workerId}:`, error)
       })
     }
+    if (!settled) return
     // A reviewer's submit_result merges into the reviewed dispatch's
     // verdict.checks (source 'reviewer'); status/decision stay untouched.
     if (worker.reviewOf && updated.workerReport) {

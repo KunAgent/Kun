@@ -46,6 +46,15 @@ describe('listModelProviderReferences', () => {
     }
   })
 
+  it('keeps the exact registry connection for a disabled kundive pin, without slug collisions', () => {
+    const providerId = 'registry:team/' + 'a'.repeat(70)
+    const settings = settingsWith({ agents: { kun: { lab: {
+      kundive: { enabled: false, providerId, accountId: 'A', model: 'm1' }
+    } } } })
+    expect(modelProviderReferenceKinds(settings, providerId)).toContain('kundive')
+    expect(modelProviderReferenceKinds(settings, providerId + 'b')).not.toContain('kundive')
+  })
+
   it('finds media and lab surface references', () => {
     const settings = settingsWith({
       agents: {

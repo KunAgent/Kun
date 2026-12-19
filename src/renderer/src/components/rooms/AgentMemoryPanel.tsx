@@ -1,3 +1,4 @@
+import { MemoryExtractionQuickSettings } from '../memory/MemoryExtractionSettings'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { MemoryPanelTools } from './MemoryPanelTools'
 import { useTranslation } from 'react-i18next'
@@ -76,6 +77,7 @@ export function AgentMemoryPanel({
   const [teachUniversal, setTeachUniversal] = useState(true)
   const [teachBusy, setTeachBusy] = useState(false)
   const [cursor, setCursor] = useState<string | undefined>()
+  const [editingExtraction, setEditingExtraction] = useState(false)
   const [tidyBusy, setTidyBusy] = useState(false)
   const [tidyNote, setTidyNote] = useState('')
   const [tidyError, setTidyError] = useState('')
@@ -194,6 +196,8 @@ export function AgentMemoryPanel({
       </MemoryPanelTools>
     </div>
 
+    {active && tab !== 'soul' && tab !== 'history' && <MemoryExtractionQuickSettings
+      editing={editingExtraction} setEditing={setEditingExtraction} />}
     {tidyBusy ? <p role="status" className="memory-status-banner">{t('agentsMemoryTidyUpRunning')}</p> : null}
     {tidyNote ? <p role="status" className="rooms-run-note memory-status-banner">{tidyNote}</p> : null}
     {tidyError ? <MemoryNotice message={tidyError} /> : null}
@@ -206,7 +210,8 @@ export function AgentMemoryPanel({
         onAgentUpdated={(updated) => onAgentUpdated?.(updated)}
         onOpenMarkdown={() => setMarkdownOpen(true)} />
     ) : tab === 'pending' ? (
-      <AgentMemoryCandidates key={roomId ?? agentId} agentId={agentId} conversationId={roomId} active={active} onUpdated={refresh} />
+      <AgentMemoryCandidates key={roomId ?? agentId} editingExtraction={editingExtraction}
+        changeModel={() => setEditingExtraction(true)} agentId={agentId} conversationId={roomId} active={active} onUpdated={refresh} />
     ) : (
       <>
         <h2 className="memory-panel-title">{tab === 'history' ? t('memoryTab_history')

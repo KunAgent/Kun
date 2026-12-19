@@ -83,4 +83,7 @@ export type NormalizedThread = {
   forkedFromTurnId?: string
   goal?: ThreadGoal | null
   todos?: ThreadTodoList | null
+  scheduledTurnCount?: number
+  nextScheduledTurnAt?: string
+  missedScheduledTurnCount?: number
 }

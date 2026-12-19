@@ -25,6 +25,33 @@ describe('ExtensionWorkbenchClient', () => {
     expect(getWorkbench).toHaveBeenCalledWith({ workspaceRoot: '/tmp/a b', locale: 'zh-CN' })
   })
 
+  it('scopes local provider operations to the selected workspace and does not notify on denied review', async () => {
+    const success = { ok: true, status: 200, body: '{}' }
+    const api = {
+      extensionInstall: vi.fn().mockResolvedValue(success),
+      extensionReviewPermissions: vi.fn().mockResolvedValueOnce({
+        ok: false, status: 403, body: JSON.stringify({ code: 'EXTENSION_CONSENT_DENIED', message: 'cancelled' })
+      }).mockResolvedValue(success),
+      extensionReload: vi.fn().mockResolvedValue(success)
+    }
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { kunGui: api, dispatchEvent })
+    vi.stubGlobal('CustomEvent', Event)
+    const client = new ExtensionWorkbenchClient()
+    const workspaceRoot = '/project'
+    const extensionId = 'local.demo'
+    await expect(client.reviewPermissions(extensionId, workspaceRoot)).rejects.toMatchObject({ code: 'EXTENSION_CONSENT_DENIED' })
+    expect(dispatchEvent).not.toHaveBeenCalled()
+    const request = { source: 'development' as const, path: '/provider', workspaceRoot }
+    await client.install(request)
+    await client.reviewPermissions(extensionId, workspaceRoot)
+    await client.reload(extensionId, workspaceRoot)
+    expect(api.extensionInstall).toHaveBeenCalledWith(request)
+    expect(api.extensionReviewPermissions).toHaveBeenCalledWith({ extensionId, workspaceRoot })
+    expect(api.extensionReload).toHaveBeenCalledWith({ extensionId, workspaceRoot })
+    expect(dispatchEvent).toHaveBeenCalledTimes(3)
+  })
+
   it('normalizes runtime errors without leaking an unbounded payload', async () => {
     const client = new ExtensionWorkbenchClient(workbenchTransport({
       getWorkbench: vi.fn(async () => ({

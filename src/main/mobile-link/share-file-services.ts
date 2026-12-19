@@ -1,5 +1,6 @@
+import { kunFetch } from '../kun-client-http'
 import { join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
 import { createSharedFileTransfer } from './share-files'
 import { uploadRuntimeImageAttachment } from '../services/runtime-image-attachment-service'
 import { uploadRuntimeDocumentAttachment } from '../services/runtime-document-attachment-service'
@@ -8,7 +9,7 @@ import { readLocalPdfText } from '../services/write-pdf-text-service'
 /** Reuses native attachment conversion and persistence; its trusted task ID is fixed by the local share journal. */
 export const transferSharedFiles = createSharedFileTransfer({
   root: (actor) => join(app.getPath('userData'), 'shared-mobile-transfers', actor.ownerAccountId, actor.shareId),
-  fetch: (input, init) => net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init),
+  fetch: kunFetch,
   upload: async (input, lease) => {
     if (input.mimeType.startsWith('image/')) {
       const result = await uploadRuntimeImageAttachment({ source: { kind: 'localPath', path: input.path }, name: input.name,

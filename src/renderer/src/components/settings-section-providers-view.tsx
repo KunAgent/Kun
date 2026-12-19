@@ -20,9 +20,11 @@ import {
   Plus,
   Search,
   Server,
+  Sparkles,
   Trash2
 } from 'lucide-react'
 import {
+  useState,
   type ReactElement
 } from 'react'
 import {
@@ -59,11 +61,31 @@ import { ProviderIcon } from './provider-icon'
 import { SettingsIconTile } from './settings-icon-tile'
 import { ProviderConnectionAdvancedPanels } from './settings-section-providers-connection-panels'
 import { ProviderModelsCapabilitiesPanels } from './settings-section-providers-model-panels'
+import {
+  candidateExtensionKey,
+  hasMatchingLocalProviders,
+  LocalExtensionProviderDetailPanel,
+  LocalExtensionSidebarGroup,
+  useLocalProviderExtensions
+} from './settings-section-providers-local-extensions'
 
 export function ProvidersSettingsView({ view }: { view: Record<string, any> }): ReactElement {
   const { t, kun, update, showApiKey, selectControlClass, saveStatus, saveError, retrySave, zh, provider, sharedConnections, sharedConnectionsError, settingsConfigOpenError, openSettingsConfigFile, credentialRevealError, setSelectedProviderId, addMenuOpen, addProviderQuery, setAddProviderQuery, subscriptionRegion, setSubscriptionRegion, providerListQuery, setProviderListQuery, activeTab, setActiveTab, globalNetworkOpen, setGlobalNetworkOpen, expandedCapabilities, addProviderButtonRef, addProviderDialogRef, pendingImport, setPendingImport, displayProviders, activeRetry, isDraftActive, canEditActiveProviderId, activeKunProviderId, providerProxy, selectSharedModel, updateProviderProxy, setCapabilityExpanded, openAddProviderDialog, closeAddProviderDialog, handleAddProviderDialogKeyDown, handleSubscriptionRegionTabKeyDown, patchProviderProfile, updateModelProvider, updateActiveProviderCredential, toggleActiveProviderCredentialVisibility, flushSharedProviderCredential, updateModelProviderImage, removeModelProviderImage, updateModelProviderSpeech, removeModelProviderSpeech, updateModelProviderTextToSpeech, removeModelProviderTextToSpeech, updateModelProviderMusic, removeModelProviderMusic, updateModelProviderVideo, removeModelProviderVideo, updateModelProviderId, commitProviderDraft, cancelProviderDraft, addModelProvider, addDefaultModelProvider, removeModelProvider, deletingProviderId, runProbe, importPickedModels, activeProbe, probeBusy, probeNotice, activeBaseUrlInvalid, activeImageBaseUrlInvalid, activeSpeechBaseUrlInvalid, activeSpeechToggleDisabled, activeTextToSpeechBaseUrlInvalid, activeMusicBaseUrlInvalid, activeVideoBaseUrlInvalid, activeMissingCredential, providerSetupNeedsApiKey, activeProbeBlocked, activeCursorAccount, activeCursorAccountFresh, activeCursorApiKeyUrl, activeSharedConnection, activeCredentialNeedsReplacement, activeApiKeyPlaceholder, activeApiKeyValue, activeCredentialRevealBusy, activeTokenPlanRegions, filteredProviders, grouped, renderProviderButton, planAddEntries, apiAddEntries, showPlanAddGroup, renderAddEntry, pendingImportProvider,
     externalImportOpen, setExternalImportOpen, quickAddEntry, setQuickAddEntry, submitQuickAdd, stagedImportLink, setStagedImportLink, confirmStagedImport,
     importLinkInput, setImportLinkInput, importLinkError, setImportLinkError, stageImportLinkInput } = view
+  const [fallbackLocalKey, setFallbackLocalKey] = useState<string | null>(null)
+  const selectedLocalExtensionKey: string | null = view.selectedLocalExtensionKey !== undefined
+    ? (view.selectedLocalExtensionKey as string | null)
+    : fallbackLocalKey
+  const setSelectedLocalExtensionKey: (key: string | null) => void =
+    typeof view.setSelectedLocalExtensionKey === 'function'
+      ? (view.setSelectedLocalExtensionKey as (key: string | null) => void)
+      : setFallbackLocalKey
+  const localExtensions = useLocalProviderExtensions({
+    zh: Boolean(zh),
+    selectedKey: selectedLocalExtensionKey,
+    onSelectKey: setSelectedLocalExtensionKey
+  })
   const activeProvider = view.activeProvider as ModelProviderProfileV1 | undefined
   const freeProviders = (view.freeProviders as ModelProviderProfileV1[] | undefined) ?? []
   const freeAddEntries = (view.freeAddEntries as any[] | undefined) ?? []
@@ -99,8 +121,8 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
                 <h2 className="truncate text-[16px] font-semibold text-ds-ink">{t('settingsIaProviders')}</h2>
                 <p className="mt-0.5 truncate text-[11.5px] text-ds-faint">
                   {zh
-                    ? `${displayProviders.length} 个已配置`
-                    : `${displayProviders.length} configured`}
+                    ? `${displayProviders.length + localExtensions.installed.length} 个已配置${localExtensions.pendingCandidates.length > 0 ? ` · ${localExtensions.pendingCandidates.length} 待安装` : ''}`
+                    : `${displayProviders.length + localExtensions.installed.length} configured${localExtensions.pendingCandidates.length > 0 ? ` · ${localExtensions.pendingCandidates.length} new` : ''}`}
                 </p>
               </div>
             </div>
@@ -128,6 +150,20 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                 {t('modelProviderAdd')}
               </button>
+              <button
+                type="button"
+                data-testid="provider-add-local-via-chat"
+                onClick={() => void localExtensions.openCreateInChat()}
+                className={settingsButtonClass({ size: 'compact', className: 'shrink-0 whitespace-nowrap' })}
+                title={t('modelProviderAddLocalChatDesc', {
+                  defaultValue: zh
+                    ? '跳回主会话并选择默认目录，注入提示词标签后用自然语言生成并管理本机扩展供应商。'
+                    : 'Jump to a new chat in the default workspace with a prompt tag to build and manage a local provider extension in natural language.'
+                })}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                {t('modelProviderAddLocalChatButton', { defaultValue: zh ? 'AI 接入本地' : 'Add local via AI' })}
+              </button>
             </div>
           </div>
           <div className="grid min-w-0 content-start gap-2.5 px-4 py-3 sm:px-6">
@@ -151,12 +187,32 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
             </span>
             <select
               className={providerSelectControlClass}
-              value={activeProvider?.id ?? ''}
-              onChange={(event) => setSelectedProviderId(event.target.value)}
+              value={localExtensions.selected ? selectedLocalExtensionKey ?? '' : activeProvider?.id ?? ''}
+              onChange={(event) => {
+                const nextValue = event.target.value
+                if (nextValue.startsWith('ext:') || nextValue.startsWith('candidate:')) {
+                  setSelectedLocalExtensionKey(nextValue)
+                } else {
+                  setSelectedLocalExtensionKey(null)
+                  setSelectedProviderId(nextValue)
+                }
+              }}
             >
               {displayProviders.map((item: ModelProviderProfileV1) => (
                 <option key={item.id} value={item.id}>{item.name.trim() || item.id}</option>
               ))}
+              {localExtensions.installed.length > 0 || localExtensions.pendingCandidates.length > 0 ? (
+                <optgroup label={t('modelProviderGroupLocalExtensions', { defaultValue: zh ? '本地扩展' : 'Local extensions' })}>
+                  {localExtensions.installed.map((item) => (
+                    <option key={item.key} value={item.key}>{item.displayName}</option>
+                  ))}
+                  {localExtensions.pendingCandidates.map((candidate) => (
+                    <option key={candidateExtensionKey(candidate.path)} value={candidateExtensionKey(candidate.path)}>
+                      {candidate.displayName} ({zh ? '待安装' : 'New'})
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
             </select>
           </label>
           <div className="grid min-w-0 lg:grid-cols-[268px_minmax(0,1fr)]">
@@ -195,13 +251,25 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
               ) : (
                 <div className="grid gap-2">{apiProviders.map(renderProviderButton)}</div>
               )}
-              {filteredProviders.length === 0 && displayProviders.length > 0 ? (
+              <LocalExtensionSidebarGroup
+                state={localExtensions}
+                query={providerListQuery}
+                selectedKey={selectedLocalExtensionKey}
+                onSelectKey={(key) => setSelectedLocalExtensionKey(key)}
+                t={t}
+              />
+              {filteredProviders.length === 0 && displayProviders.length > 0 && !hasMatchingLocalProviders(localExtensions, providerListQuery) ? (
                 <p className="rounded-xl border border-dashed border-ds-border-muted px-3 py-6 text-center text-[12px] text-ds-faint">
                   {t('modelProviderSearchEmpty', { query: providerListQuery.trim() })}
                 </p>
               ) : null}
             </aside>
-            {activeProvider ? (
+            {localExtensions.selected ? (
+              <LocalExtensionProviderDetailPanel
+                state={localExtensions}
+                selection={localExtensions.selected}
+              />
+            ) : activeProvider ? (
               <div className="grid min-w-0 content-start gap-5 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ds-border-muted pb-5">
                   <div className="flex min-w-0 items-start gap-3">
@@ -450,6 +518,8 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
           clearImportLinkError={() => setImportLinkError('')}
           onStageImportLink={stageImportLinkInput}
           onAddCustom={addModelProvider}
+          onAddLocalViaChat={() => void localExtensions.openCreateInChat()}
+          onLoadLocalExtensionDir={localExtensions.supported ? () => void localExtensions.pickAndInstallDirectory() : undefined}
           onAddDefault={addDefaultModelProvider}
           showDefaultProviderEntry={showDefaultProviderEntry}
           freeAddEntries={freeAddEntries}

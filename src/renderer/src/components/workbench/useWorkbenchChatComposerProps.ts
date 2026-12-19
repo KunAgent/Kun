@@ -305,10 +305,15 @@ export function useWorkbenchChatComposerProps({
       ...(message.guiDesignMode ? { guiDesignMode: true } : {}),
       ...(message.guiDesignArtifact ? { guiDesignArtifact: message.guiDesignArtifact } : {}),
       ...(message.writeContext ? { writeContext: message.writeContext } : {}),
+      ...(message.scheduledFor ? { scheduledFor: message.scheduledFor } : {}),
+      ...(message.scheduleTimeZone ? { scheduleTimeZone: message.scheduleTimeZone } : {}),
+      ...(message.scheduleMissedPolicy ? { scheduleMissedPolicy: message.scheduleMissedPolicy } : {}),
+      ...(message.scheduleMissedAt ? { scheduleMissedAt: message.scheduleMissedAt } : {}),
       editIntent: message.editIntent,
       composerRestoreBlockReason: queuedMessageEditBlockReason(message),
       composerRestoreEligible: canRestoreQueuedMessageToComposer(message),
-      guidanceEligible: canGuideQueuedMessage(message) &&
+      guidanceEligible: !message.scheduledFor &&
+        canGuideQueuedMessage(message) &&
         queuedMessageMatchesRunningTurn(message, runningTurnMeta)
     })),
     onRemoveQueuedMessage: removeQueuedMessage,

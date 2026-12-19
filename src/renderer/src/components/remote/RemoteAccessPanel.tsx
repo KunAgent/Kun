@@ -15,8 +15,10 @@ import { useMobileLink } from './useMobileLink'
 import { useRemoteBrowser } from './useRemoteBrowser'
 import { useDesktopAccess } from './useDesktopAccess'
 import { DirectMobileLink } from './DirectMobileLink'
+import { WirelessDisplay } from './WirelessDisplay'
 
-type View = { page: 'home' | 'browser' | 'desktop' | 'computers' | 'account-computers' } | { page: 'device'; id: string }
+type View = { page: 'home' | 'browser' | 'desktop' | 'computers' | 'host' | 'account-computers' | 'wireless'; fromWireless?: boolean }
+  | { page: 'device'; id: string; fromWireless?: boolean }
 
 export function RemoteAccessPanel({ className = '' }: { className?: string }): ReactElement {
   const { t } = useTranslation('common')
@@ -41,19 +43,20 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
     if (root.current) { root.current.scrollTop = next.page === 'home' ? scrollPosition.current : 0; root.current.focus({ preventScroll: true }) }
   }
   useEffect(() => {
-    if ((view.page === 'device' && !grant) || (view.page === 'desktop' && !mobileVisible) ||
-        (view.page === 'account-computers' && !link.signedIn)) {
+    if ((view.page === 'device' && !grant) || ((view.page === 'desktop' || view.page === 'wireless') && !mobileVisible) ||
+        ((view.page === 'computers' || view.page === 'host') && (!link.signedIn || !link.api?.computers)) ||
+        (view.page === 'account-computers' && (!link.signedIn || !link.api?.accountComputers))) {
       dirty.current = false
       setView({ page: 'home' })
     }
-  }, [view.page, grant, mobileVisible, link.signedIn])
+  }, [view.page, grant, mobileVisible, link.signedIn, link.api])
+  const back = () => navigate({ page: view.fromWireless ? 'wireless' : 'home' })
   const error = browser.error || browser.status?.lastError
   return <section ref={root}
     className={`ds-no-drag flex min-h-0 min-w-0 flex-col touch-pan-y overscroll-contain overflow-y-auto overflow-x-hidden bg-ds-sidebar ${className}`}
     aria-label={t('rightPanelRemote')} tabIndex={0}>
-    <div className="flex shrink-0 flex-col gap-3.5 px-4 pb-5 pt-5">
+    <div className="flex min-w-0 shrink-0 flex-col gap-3.5 px-4 pb-5 pt-5 [overflow-wrap:anywhere]">
       {mobileVisible ? <MobilePairingRequests link={link} /> : null}
-      {view.page === 'home' && link.signedIn && link.mobileAllowed ? <ControlPackageCard key={`control-package:${directOwner}`} zh={link.zh} /> : null}
       {desktop.value?.active ? <div role="status" className="flex items-center gap-3 rounded-2xl bg-ds-danger-soft p-3">
         <span className="min-w-0 flex-1 text-[12px] font-medium text-ds-ink">{t('remoteCompact.activeDesktop', { name: desktop.value.active.peer })}</span>
         <button type="button" className={REMOTE_BUTTON_CLASS} disabled={desktop.busy} onClick={desktop.stop}>{t('remoteCompact.endDesktop')}</button>
@@ -63,22 +66,23 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
       </div> : null}
       {view.page === 'home' ? <RemoteAccessHome link={link} browser={browser} desktop={desktop} directRunning={directRunning}
         onBrowser={() => navigate({ page: 'browser' })} onDesktop={() => navigate({ page: 'desktop' })}
+        onWireless={() => navigate({ page: 'wireless' })} onComputers={() => navigate({ page: 'computers' })}
+        onHost={() => navigate({ page: 'host' })} onAccount={() => navigate({ page: 'account-computers' })}
         onDevice={id => navigate({ page: 'device', id })} /> : null}
-      {view.page === 'home' && link.signedIn && link.api?.accountComputers ? <button type="button" className={`${REMOTE_BUTTON_CLASS} justify-between`} onClick={() => navigate({ page: 'account-computers' })}>
-        <span>{link.zh ? '账号远控电脑' : 'Account remote computers'}</span><span aria-hidden>→</span>
-      </button> : null}
+      {view.page === 'wireless' && mobileVisible ? <WirelessDisplay key={directOwner} link={link} desktop={desktop} onBack={back}
+        onPermissions={() => navigate({ page: 'desktop', fromWireless: true })}
+        onDevice={id => navigate({ page: 'device', id, fromWireless: true })} /> : null}
       {view.page === 'account-computers' && link.signedIn && link.api?.accountComputers
         ? <AccountComputersPanel key={`${directOwner}:${link.zh}`} api={link.api.accountComputers} zh={link.zh} onBack={() => navigate({ page: 'home' })} /> : null}
-      {view.page === 'home' && link.signedIn && link.computerAllowed && link.api?.computers ? <button type="button" className={`${REMOTE_BUTTON_CLASS} justify-between`} onClick={() => navigate({ page: 'computers' })}>
-        <span>{link.zh ? '电脑与电脑远程桌面' : 'Computer to computer desktop'}</span>
-        <span>{link.state?.pairings.filter(item => item.purpose === 'desktop').length || '→'}</span>
-      </button> : null}
-      {view.page === 'computers' ? <ComputerAccessPanel key={directOwner} link={link} desktop={desktop} onBack={() => navigate({ page: 'home' })} /> : null}
+      {(view.page === 'computers' || view.page === 'host') && link.signedIn && link.api?.computers
+        ? <ComputerAccessPanel key={directOwner} link={link} desktop={desktop} onBack={back} initialTab={view.page === 'host' ? 'host' : 'connect'} /> : null}
       {view.page === 'home' ? <DirectMobileLink key={directOwner} onRunningChange={setDirectRunning} /> : null}
+      {(view.page === 'home' || view.page === 'wireless') && link.signedIn && link.mobileAllowed
+        ? <ControlPackageCard key={`control-package:${directOwner}`} zh={link.zh} /> : null}
       {view.page === 'browser' ? <RemoteBrowserAccess browser={browser} onBack={() => navigate({ page: 'home' })} /> : null}
-      {view.page === 'desktop' && mobileVisible ? <RemoteDesktopAccess link={link} desktop={desktop} onBack={() => navigate({ page: 'home' })} /> : null}
+      {view.page === 'desktop' && mobileVisible ? <RemoteDesktopAccess link={link} desktop={desktop} onBack={back} /> : null}
       {view.page === 'device' && grant ? <>
-        <RemoteDetailHeader title={grant.name ?? grant.controllerId} onBack={() => navigate({ page: 'home' })} />
+        <RemoteDetailHeader title={grant.name ?? grant.controllerId} onBack={back} />
         <MobileGrantRow key={grant.id} link={link} grant={grant} onDirtyChange={onDirtyChange} />
       </> : null}
     </div>

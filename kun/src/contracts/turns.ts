@@ -97,6 +97,10 @@ export const TurnStatus = z.enum([
 ])
 export type TurnStatus = z.infer<typeof TurnStatus>
 
+/** Behavior when a scheduled turn's target time was missed beyond the grace window. */
+export const ScheduleMissedPolicySchema = z.enum(['pause', 'send_immediately'])
+export type ScheduleMissedPolicy = z.infer<typeof ScheduleMissedPolicySchema>
+
 export const InjectedMemorySummarySchema = z.object({
   id: z.string().min(1),
   content: z.string()
@@ -169,6 +173,14 @@ export const TurnSchema = z.object({
   attachmentAliases: AttachmentAliasesSchema.optional(),
   steeredToTurnId: z.string().optional(),
   createdAt: z.string(),
+  /** Optional UTC ISO 8601 timestamp gating when a queued turn becomes eligible to start. */
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  /** Optional IANA timezone captured when the user picked the scheduled wall-clock time. */
+  scheduleTimeZone: z.string().trim().min(1).max(128).optional(),
+  /** What to do if the host wakes or restarts after the missed-schedule grace window. */
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional(),
+  /** Set when a scheduled turn missed its window and was parked for user review. */
+  scheduleMissedAt: z.string().datetime({ offset: true }).optional(),
   startedAt: z.string().optional(),
   /** Last executable history item before durable queue promotion. */
   queueExecutionAnchorItemId: z.string().optional(),
@@ -394,7 +406,17 @@ export const StartTurnRequest = z.object({
    * conflict. The runtime starts queued turns in order once the active
    * turn settles. Callers that omit this keep the historical 409 behavior.
    */
-  enqueueIfBusy: z.boolean().optional()
+  enqueueIfBusy: z.boolean().optional(),
+  /**
+   * Optional future UTC ISO 8601 timestamp for Scheduled Send on this thread.
+   * Requests carrying a future `scheduledFor` are persisted directly as durable
+   * queued turns (even on an idle thread) and dispatched once due.
+   */
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  /** IANA timezone recorded when the user scheduled this send. */
+  scheduleTimeZone: z.string().trim().min(1).max(128).optional(),
+  /** Policy when the host was offline past the missed-schedule grace window. */
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional()
 }).superRefine((value, ctx) => {
   validatePaperTurnCombination(value, ctx)
   if (value.reasoningEffort === 'kun-ultra' && value.harnessId && value.harnessId !== 'kun') {
@@ -451,6 +473,8 @@ export const StartTurnResponse = z.object({
   status: TurnStatus.optional(),
   /** 1-based position among this thread's queued turns when status is queued. */
   queuedPosition: z.number().int().positive().optional(),
+  /** Present when the turn is scheduled for a future time. */
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
   /** Durable thread ownership; distinct from the effective surface of this turn. */
   threadAgentSurface: z.enum(['code', 'write', 'design']).optional(),
   /** Effective surface for this turn. */
@@ -478,6 +502,32 @@ export const MoveQueuedTurnRequest = z.object({
   { message: 'exactly one of beforeTurnId or afterTurnId is required' }
 )
 export type MoveQueuedTurnRequest = z.infer<typeof MoveQueuedTurnRequest>
+
+export const UpdateQueuedTurnScheduleRequest = z.object({
+  /** Clear the schedule and promote this queued turn for immediate dispatch. */
+  sendNow: z.boolean().optional(),
+  /** New future ISO 8601 timestamp (with offset) for this queued turn. */
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  scheduleTimeZone: z.string().trim().min(1).max(128).optional(),
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional()
+}).strict().refine(
+  (value) => value.sendNow === true || Boolean(value.scheduledFor),
+  { message: 'either sendNow=true or scheduledFor is required' }
+).refine(
+  (value) => !(value.sendNow === true && value.scheduledFor),
+  { message: 'sendNow and scheduledFor cannot both be set' }
+)
+export type UpdateQueuedTurnScheduleRequest = z.infer<typeof UpdateQueuedTurnScheduleRequest>
+
+export const UpdateQueuedTurnScheduleResponse = z.object({
+  threadId: z.string().min(1),
+  turnId: z.string().min(1),
+  status: TurnStatus,
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  scheduleTimeZone: z.string().optional(),
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional()
+}).strict()
+export type UpdateQueuedTurnScheduleResponse = z.infer<typeof UpdateQueuedTurnScheduleResponse>
 
 export const SteerTurnRequest = z.object({
   operationId: z.string().trim().min(1).max(256).optional(),
@@ -658,7 +708,15 @@ export const QueuedTurnSummarySchema = z.object({
   turnId: z.string().min(1),
   clientRequestId: z.string().trim().min(1).max(256).optional(),
   position: z.number().int().nonnegative(),
-  createdAt: z.string()
+  createdAt: z.string(),
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  scheduleTimeZone: z.string().optional(),
+  scheduleMissedPolicy: ScheduleMissedPolicySchema.optional(),
+  scheduleMissedAt: z.string().datetime({ offset: true }).optional(),
+  prompt: z.string().optional(),
+  displayText: z.string().optional(),
+  model: z.string().optional(),
+  mode: TurnModeSchema.optional()
 }).strict()
 export type QueuedTurnSummary = z.infer<typeof QueuedTurnSummarySchema>
 

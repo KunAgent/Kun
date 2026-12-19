@@ -1,10 +1,20 @@
 import type { ReactElement } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import type { SettingsIconTone } from './settings-navigation'
+
+/** Decorative icon-tile hues. Each one resolves to a theme token in settings-chrome.css. */
+export type SettingsIconTone =
+  | 'slate'
+  | 'blue'
+  | 'teal'
+  | 'green'
+  | 'amber'
+  | 'orange'
+  | 'red'
+  | 'pink'
+  | 'violet'
 
 /**
- * Rounded, softly tinted glyph tile used by the settings navigation and page
- * header. Purely decorative: the surrounding control carries the name.
+ * Decorative tile for feature cards and provider workspaces.
  */
 export function SettingsIconTile({
   icon: Icon,
@@ -15,7 +25,7 @@ export function SettingsIconTile({
 }: {
   icon: LucideIcon
   tone: SettingsIconTone
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md'
   active?: boolean
   className?: string
 }): ReactElement {

@@ -121,6 +121,15 @@
   --ds-windows-titlebar-height: 40px;
 }
 
+:root[data-windows-fused-title-bar='on'] {
+  --ds-windows-titlebar-height: 52px;
+  --ds-win-caption-width: 138px;
+}
+
+:root[data-windows-fused-title-bar='on'][data-kun-mini='on'] {
+  --ds-windows-titlebar-height: 36px;
+}
+
 [data-theme='dark'] {
   --kun-dark-ui-effective-background: var(--kun-dark-ui-background, #181818);
   --kun-dark-ui-effective-border: var(--kun-dark-ui-border, #272727);
@@ -559,6 +568,7 @@ body,
 .ds-workbench-shell header.ds-topbar-surface,
 .ds-drag {
   -webkit-app-region: drag;
+  app-region: drag;
 }
 
 .ds-no-drag,
@@ -572,6 +582,7 @@ summary,
 [role='button'],
 [contenteditable='true'] {
   -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 html {

@@ -88,6 +88,9 @@ import {
   type PowerSaveController
 } from './power-save-controller'
 import {
+  type ScheduledSendPowerSaveMonitor
+} from './scheduled-send-power-save'
+import {
   storageRelocationControlRoot
 } from './storage-relocation/paths'
 import {
@@ -345,6 +348,7 @@ export const mainState = {
   pauseDesktopServicesForManagerRecovery: undefined as (() => Promise<void>) | undefined,
   resumeDesktopServicesForManagerRecovery: undefined as (() => Promise<void>) | undefined,
   powerSaveController: null as PowerSaveController | null,
+  scheduledSendPowerSave: null as ScheduledSendPowerSaveMonitor | null,
   telegramRuntime: null as TelegramRuntime | null,
   workflowRuntime: null as WorkflowRuntime | null,
   appBehavior: normalizeAppBehaviorSettings() as AppBehaviorConfigV1,

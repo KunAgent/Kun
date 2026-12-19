@@ -22,6 +22,7 @@ import mimoUrl from '../assets/agent-icons/xiaomimimo.svg?url'
 import qoderUrl from '../assets/agent-icons/qoder.svg?url'
 import zedUrl from '../assets/agent-icons/zed.svg?url'
 import grokUrl from '../assets/provider-icons/grok.svg?url'
+import huaweiUrl from '../assets/provider-icons/huaweicloud.svg?url'
 import kimiUrl from '../assets/provider-icons/kimi.svg?url'
 import minimaxUrl from '../assets/provider-icons/minimax.svg?url'
 import zaiUrl from '../assets/provider-icons/zai.svg?url'
@@ -34,6 +35,7 @@ const AGENT_ASSETS: Readonly<Record<string, string>> = {
   cursor: cursorUrl,
   antigravity: antigravityUrl,
   codex: codexUrl,
+  'deveco-code': huaweiUrl,
   devin: devinUrl,
   droid: factoryDroidUrl,
   fx: fxUrl,

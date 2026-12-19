@@ -1,3 +1,4 @@
+import type { MemoryExtractionSettings } from '../../kun/src/contracts/agent-memory-extraction.js'
 import type { HarnessGatewayBinding } from '../../kun/src/contracts/harness-gateway-binding.js'
 import type {
   ApprovalPolicy,
@@ -515,6 +516,8 @@ export type KunRuntimeSettingsV1 = {
   memoryDirectivesEnabled: boolean
   /** Opt-in annotations between already-selected, user-reviewed reference memories. */
   memoryRelationContextEnabled: boolean
+  /** Independent extraction route; contains only model and account references. */
+  memoryExtraction: MemoryExtractionSettings
   /** Native Kun AGENTS.md instructions injected into every turn. */
   instructions: KunInstructionSettingsV1
   /** Host computer-use (screenshot + mouse/keyboard control) settings. */

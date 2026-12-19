@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   RemoteApi, RemoteClient, DESKTOP_METHODS, DESKTOP_STOP_METHODS, DESKTOP_GAME_CAPABILITY, DESKTOP_DEVICE_CAPABILITY, DESKTOP_SCOPED_CAPABILITY,
   validateDesktopParams, validateDesktopResult, validateDesktopEvent,
-  type DeviceIdentity, type Socket, type DesktopMethod, type DesktopParams, type DesktopResults, type DesktopSession
+  type ClientDependencies, type DeviceIdentity, type Socket, type DesktopMethod, type DesktopParams, type DesktopResults, type DesktopSession
 } from '@kun/remote-protocol'
 import type { ArtAccountAccess } from '../art-assets/account-access'
 import { hasKunAccountSession } from '../../shared/kun-account'
@@ -19,6 +19,7 @@ type Dependencies = {
   account: ArtAccountAccess; origin: string; name: string; supported: boolean; fetch: typeof fetch
   identity(owner: string, role: 'host' | 'controller'): Promise<DeviceIdentity>
   socket(url: string, headers: Record<string, string>): Socket
+  routeRelay?(deps: ClientDependencies): ClientDependencies
   gate?: DesktopActivityGate
   event?(value: ComputerViewerEvent): void
   openSystemLogin?(protocol: SystemLoginProtocol, address: unknown, current: () => boolean): Promise<void>
@@ -107,9 +108,11 @@ export class ComputerAccessService {
       const capabilities = await hostApi.request('/capabilities'); this.current(generation)
       if (capabilities.desktop?.computerAccess !== true) throw Error('COMPUTER_SERVER_UPDATE_REQUIRED')
       await hostApi.request('/desktop/controller', 'POST', { deviceId: controller.id, credential: controller.credential }); this.current(generation)
-      const api = new RemoteApi({ origin: this.deps.origin, fetch: this.deps.fetch, token, identity: async () => controller })
+      const routeRelay = this.deps.origin === 'https://api-kun-server.com' ? this.deps.routeRelay : undefined
+      const api = new RemoteApi({ origin: this.deps.origin, fetch: this.deps.fetch, token, identity: async () => controller,
+        relayRouting: Boolean(routeRelay) })
       this.api = api
-      this.client = new RemoteClient({
+      const transport: ClientDependencies = {
         ticket: signal => api.request('/relay-tickets', 'POST', undefined, false, signal),
         renew: signal => api.request('/relay-lease', 'POST', undefined, false, signal), socket: this.deps.socket,
         state: (online, reason) => {
@@ -129,7 +132,8 @@ export class ComputerAccessService {
             this.deps.event?.({ type: 'desktop', value })
           } catch { /* Invalid device events cannot change the trusted session record. */ }
         }
-      })
+      }
+      this.client = new RemoteClient(routeRelay ? routeRelay(transport) : transport)
       this.client.start()
     })()
     this.initialization = task
@@ -251,7 +255,8 @@ export class ComputerAccessService {
       return this.configuration()
     } catch (error) { if (!active.startId) this.finished(active); throw error }
   }
-  async invoke<M extends DesktopMethod>(method: M, params: DesktopParams[M], timeoutMs?: number): Promise<DesktopResults[M]> {
+  async invoke<M extends DesktopMethod>(method: M, params: DesktopParams[M], timeoutMs?: number,
+      stillFocused?: () => boolean): Promise<DesktopResults[M]> {
     if (method.startsWith('desktop.unlock.')) throw Error('DESKTOP_UNSUPPORTED')
     if (!(DESKTOP_METHODS as readonly string[]).includes(method)) throw Error('DESKTOP_UNSUPPORTED')
     validateDesktopParams(method, params)
@@ -275,6 +280,8 @@ export class ComputerAccessService {
     if (method === 'desktop.session.cancel' && !active.startId) active.startId = value.startId
     if (value.sessionId && value.sessionId !== active.session?.sessionId ||
         value.startId && active.startId && value.startId !== active.startId) throw Error('DESKTOP_AUTHORITY_CHANGED')
+    // Entitlement refresh can outlive the user's intention to control this viewer.
+    if (method === 'desktop.control.acquire' && stillFocused && !stillFocused()) throw Error('DESKTOP_WINDOW_INACTIVE')
     const timeout = timeoutMs ?? (cleanup ? 2000 : 15000)
     this.pending++
     try {

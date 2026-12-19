@@ -9,7 +9,6 @@ import { useChatStore } from '../../store/chat-store'
 import { acceptWardrobe } from '../rooms/room-wardrobe'
 import { SidebarStandardFooter } from '../sidebar/SidebarStandardFooter'
 import { KunAccountControl } from './KunAccountControl'
-import { AccountDropSettingsCard } from './AccountDropSettingsCard'
 import { resetAccountAvatarForTests } from './account-avatar'
 
 const roomsRequest = vi.hoisted(() => vi.fn())
@@ -66,34 +65,6 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false }) })
-
-describe('desktop drop settings', () => {
-  it('saves the account setting without opening the wardrobe or clearing existing inventory', async () => {
-    current = signedIn
-    const existing = { ...createKunWardrobe(1), pending: [drop(1)], feathers: 40 }
-    roomsRequest.mockResolvedValue({ wardrobe: existing, revision: 1, mode: 'account' })
-    bridge.wardrobe.settings.mockResolvedValue({
-      ok: true, value: { wardrobe: { ...existing, settings: { ...existing.settings, drops: false } }, revision: 2, mode: 'account' }
-    })
-    await act(async () => root.render(createElement(AccountDropSettingsCard)))
-    const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    await act(async () => toggle.click())
-    expect(bridge.wardrobe.settings).toHaveBeenCalledExactlyOnceWith({ drops: false })
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    expect(useChatStore.getState().route).toBe('chat')
-    bridge.wardrobe.settings.mockResolvedValueOnce({ ok: false, code: 'service' })
-    await act(async () => toggle.click())
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('kunAccountDropsSaveFailed')
-  })
-
-  it('does not render the desktop setting on remote web', async () => {
-    kunGui.isRemoteWeb = true
-    await act(async () => root.render(createElement(AccountDropSettingsCard)))
-    expect(container.textContent).toBe('')
-  })
-})
 
 describe('sidebar Kun account card', () => {
   it('starts the browser sign-in from the card and follows it live', async () => {
@@ -224,7 +195,7 @@ describe('sidebar Kun account card', () => {
 
   it('hides the account card in Focus mode and restores it when leaving', async () => {
     const footer = (focusModeEnabled: boolean) => createElement(SidebarStandardFooter, {
-      focusModeEnabled, connectPhoneSidebarOpen: false, onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn()
+      focusModeEnabled, onFocusModeChange: vi.fn(), onOpenSettings: vi.fn()
     })
     await act(async () => root.render(footer(false)))
     expect(card().dataset.variant).toBe('card')
@@ -241,7 +212,7 @@ describe('sidebar Kun account card', () => {
   it('folds the profile in place and keeps Settings available in both the menu and the toolbar', async () => {
     const onOpenSettings = vi.fn()
     const footer = (focusModeEnabled: boolean) => createElement(SidebarStandardFooter, {
-      focusModeEnabled, connectPhoneSidebarOpen: false, onFocusModeChange: vi.fn(), onOpenSettings, onToggleConnectPhone: vi.fn()
+      focusModeEnabled, onFocusModeChange: vi.fn(), onOpenSettings
     })
     const gear = () => container.querySelector<HTMLButtonElement>('[aria-label="settings"]')
     current = signedIn
@@ -279,17 +250,15 @@ describe('sidebar Kun account card', () => {
     current = state
     const onFocusModeChange = vi.fn()
     const onOpenSettings = vi.fn()
-    const onToggleConnectPhone = vi.fn()
     const onToggleTheme = vi.fn()
     const footer = (enabled: boolean) => createElement(SidebarStandardFooter, {
-      focusModeEnabled: enabled, connectPhoneSidebarOpen: enabled, onFocusModeChange,
-      onOpenSettings, onToggleConnectPhone, onToggleTheme
+      focusModeEnabled: enabled, onFocusModeChange, onOpenSettings, onToggleTheme
     })
     await act(async () => root.render(footer(false)))
     const row = container.querySelector<HTMLElement>('.kun-account-dock-surface')!
     const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!
     const settings = row.querySelector<HTMLButtonElement>('[aria-label="settings"]')!
-    const phone = row.querySelector<HTMLButtonElement>('[aria-label="claw"]')!
+    expect(row.querySelector('[aria-label="claw"]')).toBeNull()
     const theme = row.querySelector<HTMLButtonElement>('[aria-label="toggleTheme"]')!
     expect(toggle.querySelector('svg')).toBeNull()
     expect(toggle.querySelector('.ds-focus-mode-switch-track')).not.toBeNull()
@@ -297,8 +266,7 @@ describe('sidebar Kun account card', () => {
     const tools = row.querySelector('.kun-account-dock-tools')!
     expect(toggle.nextElementSibling).toBe(tools)
     expect(tools.firstElementChild?.hasAttribute('data-guided-tours-button')).toBe(true)
-    expect(tools.firstElementChild?.nextElementSibling).toBe(phone)
-    expect(phone.nextElementSibling).toBe(theme)
+    expect(tools.firstElementChild?.nextElementSibling).toBe(theme)
     expect(theme.nextElementSibling).toBe(settings)
     toggle.focus()
     await act(async () => toggle.click())
@@ -307,17 +275,15 @@ describe('sidebar Kun account card', () => {
     expect(document.activeElement).toBe(toggle)
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(toggle.previousElementSibling).toBe(state === signedIn ? card() : null)
-    expect(phone.getAttribute('aria-pressed')).toBe('true')
-    await act(async () => { toggle.click(); settings.click(); phone.click(); theme.click() })
+    await act(async () => { toggle.click(); settings.click(); theme.click() })
     expect(onFocusModeChange).toHaveBeenCalledWith(false)
     expect(onOpenSettings).toHaveBeenCalledOnce()
-    expect(onToggleConnectPhone).toHaveBeenCalledOnce()
     expect(onToggleTheme).toHaveBeenCalledOnce()
     await act(async () => root.render(footer(false)))
     expect(document.activeElement).toBe(toggle)
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('.kun-account-dock-tools')).toBe(tools)
-    expect(phone.getAttribute('aria-pressed')).toBe('false')
+    expect(tools.firstElementChild?.nextElementSibling).toBe(theme)
     expect(entry().querySelector('.kun-account-card-text')?.hasAttribute('aria-hidden')).toBe(false)
   })
 
@@ -328,8 +294,7 @@ describe('sidebar Kun account card', () => {
       releaseUrl: 'https://example.test/releases/0.3.9', channel: 'stable'
     } }
     await act(async () => root.render(createElement(SidebarStandardFooter, {
-      focusModeEnabled: true, connectPhoneSidebarOpen: false,
-      onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn(), onToggleTheme: vi.fn()
+      focusModeEnabled: true, onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleTheme: vi.fn()
     })))
     const updates = container.querySelector('.kun-account-updates')!
     const update = updates.querySelector<HTMLButtonElement>('.ds-sidebar-update-chip')!
@@ -343,15 +308,14 @@ describe('sidebar Kun account card', () => {
     expect(updates.querySelector('[role="dialog"]')).not.toBeNull()
     expect(tools.querySelector('[aria-label="settings"]')).not.toBeNull()
     expect(tools.querySelector('[data-guided-tours-button]')).not.toBeNull()
-    expect(tools.querySelector('[aria-label="claw"]')).not.toBeNull()
+    expect(tools.querySelector('[aria-label="claw"]')).toBeNull()
     expect(tools.querySelector('[aria-label="toggleTheme"]')).not.toBeNull()
   })
 
   it('keeps the same Focus and Settings order in the remote client without account or help controls', async () => {
     kunGui.isRemoteWeb = true
     await act(async () => root.render(createElement(SidebarStandardFooter, {
-      focusModeEnabled: true, connectPhoneSidebarOpen: false,
-      onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn(), onToggleTheme: vi.fn()
+      focusModeEnabled: true, onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleTheme: vi.fn()
     })))
     const row = container.querySelector('.ds-sidebar-footer-bar')!
     const toggle = row.querySelector('[role="switch"]')!

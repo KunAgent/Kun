@@ -13,6 +13,7 @@ import { busyActionFor, useWorkerActions } from './use-worker-actions'
 import { useWorkerClock } from './use-worker-clock'
 import { WorkerActionError } from './WorkerActionError'
 import { DispatchPreferenceCard } from './DispatchPreferenceCard'
+import { ParallelResults } from './ParallelResults'
 import './workers-panel.css'
 
 /** Overlapping seats shown in the summary before the rest are only counted. */
@@ -103,6 +104,9 @@ export function WorkersPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-0.5" data-workers-scroll>
         {error ? <div className="px-0.5 pt-2"><WorkerActionError message={error} onDismiss={dismissError} /></div> : null}
+        {overview && overview.team.managerThreadId === managerThreadId && overview.dispatches.length > 0 ? (
+          <ParallelResults key={JSON.stringify([managerThreadId, overview.team.teamId])} overview={overview} reload={reload} failed={loadFailed} />
+        ) : null}
         {groups.map((group) => (
           <section
             key={group.section}

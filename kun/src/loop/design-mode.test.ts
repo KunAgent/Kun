@@ -4,6 +4,8 @@ import {
   SVG_ARTIFACT_ALLOWED_TOOL_NAMES,
   SVG_ARTIFACT_MODE_INSTRUCTION
 } from './design-mode.js'
+import { DESIGN_HTML_PAGE_MODE_INSTRUCTION } from './design-html-page-mode.js'
+import { COMPONENT_DESIGNER_PROFILE, DESIGN_REVIEWER_PROFILE } from '../delegation/builtin-profiles.js'
 
 describe('DESIGN_MODE_INSTRUCTION', () => {
   it('defines intent-aware single-screen, multi-screen, edit, and ambiguity behavior', () => {
@@ -38,5 +40,24 @@ describe('SVG_ARTIFACT_MODE_INSTRUCTION', () => {
     ]))
     expect(SVG_ARTIFACT_ALLOWED_TOOL_NAMES).not.toContain('write')
     expect(SVG_ARTIFACT_ALLOWED_TOOL_NAMES).not.toContain('bash')
+  })
+})
+
+describe('design vocabulary craft integration', () => {
+  it('propagates craft geometry, control semantics, and AI UI rules to HTML page turns and design agents', () => {
+    expect(DESIGN_HTML_PAGE_MODE_INSTRUCTION).toContain('innerRadius = outerRadius - padding')
+    expect(DESIGN_HTML_PAGE_MODE_INSTRUCTION).toContain('font-variant-numeric: tabular-nums')
+    expect(DESIGN_HTML_PAGE_MODE_INSTRUCTION).toContain('Popover for clickable content')
+    expect(DESIGN_HTML_PAGE_MODE_INSTRUCTION).toContain('structured approval gate')
+
+    expect(DESIGN_REVIEWER_PROFILE.systemPrompt).toContain('Cramped')
+    expect(DESIGN_REVIEWER_PROFILE.systemPrompt).toContain('No focus')
+    expect(DESIGN_REVIEWER_PROFILE.systemPrompt).toContain('Muddy')
+    expect(DESIGN_REVIEWER_PROFILE.systemPrompt).toContain('Stiff')
+    expect(DESIGN_REVIEWER_PROFILE.systemPrompt).toContain('Tooltip vs Popover')
+
+    expect(COMPONENT_DESIGNER_PROFILE.systemPrompt).toContain('同心圆角')
+    expect(COMPONENT_DESIGNER_PROFILE.systemPrompt).toContain('tabular-nums')
+    expect(COMPONENT_DESIGNER_PROFILE.systemPrompt).toContain('加载按钮锁宽')
   })
 })

@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { inspectChartPatternStructure } from './pattern-chart-structure'
 
 export type Evidence = 'covered' | 'missing' | 'manual' | 'na'
 type Element = Tree.Element
@@ -15,8 +16,18 @@ export function inspectPatternStructure(html: string): Map<string, Evidence> {
   const findings = new Map<string, Evidence>()
   if (html.length > 1_000_000) return findings
   const elements: Element[] = []
+  const styles: string[] = []
   const byId = new Map<string, Element | null>()
   const names = new Map<Element, string>()
+  function collectStyles(node: Tree.ChildNode, depth: number): void {
+    if (!('tagName' in node) || depth > 48 || ['script', 'template', 'noscript'].includes(node.tagName) || obscured(node)) return
+    if (node.tagName === 'style') {
+      const css = node.childNodes.map(child => 'value' in child ? child.value : '').join('')
+      if (css) styles.push(css)
+      return
+    }
+    for (const child of node.childNodes) collectStyles(child, depth + 1)
+  }
   function visit(node: Tree.ChildNode, hidden: boolean, depth: number): string {
     if ('value' in node) return hidden ? '' : node.value.slice(0, 256)
     if (!('tagName' in node) || depth > 96 || ['script', 'style', 'head', 'template', 'noscript'].includes(node.tagName)) return ''
@@ -29,7 +40,11 @@ export function inspectPatternStructure(html: string): Map<string, Evidence> {
     if (!skip) names.set(node, attr(node, 'aria-label') || text || attr(node, 'value') || '')
     return text
   }
-  for (const node of parse(html).childNodes) visit(node, false, 0)
+  const document = parse(html)
+  for (const node of document.childNodes) {
+    collectStyles(node, 0)
+    visit(node, false, 0)
+  }
   const controls = elements.filter(button)
   const named = (el: Element) => names.get(el) ?? ''
   const retries = controls.filter(el => /重试|重新查询|再试|retry|try again/i.test(named(el)))
@@ -74,5 +89,6 @@ export function inspectPatternStructure(html: string): Map<string, Evidence> {
     findings.set('selected-semantics', 'covered')
   }
   if (elements.some(el => attr(el, 'role') === 'status' && named(el))) findings.set('status-text', 'covered')
+  inspectChartPatternStructure(elements, byId, names, controls, styles, findings)
   return findings
 }

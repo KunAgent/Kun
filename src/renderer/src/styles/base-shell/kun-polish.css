@@ -160,6 +160,23 @@
   padding: 9px 0 12px;
 }
 
+.ds-workbench-side-rail:has(> .ds-side-rail-top),
+.kun-rail-slot .ds-workbench-side-rail.ds-sidebar-surface:has(> .ds-side-rail-top) {
+  padding-top: 0;
+}
+
+.ds-side-rail-top {
+  display: flex;
+  width: 100%;
+  flex: none;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.kun-rail-slot .ds-workbench-side-rail.ds-sidebar-surface .ds-side-rail-top {
+  padding-top: 9px;
+}
+
 /* Every top-bar action (trace, extensions, tools) sits in one pill of round chips. */
 .chat-topbar-actions.flex {
   gap: 2px;

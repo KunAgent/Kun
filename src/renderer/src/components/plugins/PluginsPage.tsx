@@ -67,19 +67,6 @@ export function PluginsPage({
   }
   return (
     <div className="ds-drag flex h-full min-h-0 flex-col bg-ds-main">
-      <div className="ds-stage-inset shrink-0">
-        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
-          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
-            <div className={`flex min-w-0 items-center gap-2.5 ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
-              <SidebarTitlebarToggleButton
-                onClick={onToggleLeftSidebar}
-                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              />
-            </div>
-          </div>
-        </header>
-      </div>
       <main className="ds-no-drag min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className={`mx-auto w-full max-w-[1180px] ${compact ? 'px-5 pb-8 pt-5' : 'px-8 pb-10 pt-7'}`}>
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -99,6 +86,19 @@ export function PluginsPage({
           </div>
         </div>
       </main>
+      <div className="ds-stage-inset -order-1 shrink-0">
+        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
+          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <div className={`flex min-w-0 items-center gap-2.5 ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
+              <SidebarTitlebarToggleButton
+                onClick={onToggleLeftSidebar}
+                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+              />
+            </div>
+          </div>
+        </header>
+      </div>
       {overlays}
     </div>
   )

@@ -3,8 +3,6 @@ import {
   ArrowRight,
   ChevronDown,
   Circle,
-  FileCode2,
-  FileImage,
   Film,
   Frame,
   Hand,
@@ -55,6 +53,7 @@ import type { DesignExportFormat } from '@shared/design-export'
 import type { CanvasSurface } from '../../../design/canvas/canvas-surface'
 import { isDesignCanvasSurface } from '../../../design/canvas/canvas-surface'
 import { CanvasPageSwitcher } from './chrome/CanvasPageSwitcher'
+import { CanvasExportMenu } from './chrome/CanvasExportMenu'
 import { CanvasResources } from './CanvasResources'
 import {
   CANVAS_CHROME_DIVIDER,
@@ -75,6 +74,7 @@ type Props = {
   documentTitle?: string
   onRequestCanvasCritique?: (promptSeed: string) => void
   onExportCanvas?: (format: CanvasExportFormat) => Promise<void>
+  prototypeBoardCount?: number
   onExportPrototype?: (format: DesignExportFormat) => Promise<void>
   onError?: (message: string | null) => void
 }
@@ -220,6 +220,7 @@ function CanvasToolbarInner({
   documentTitle,
   onRequestCanvasCritique,
   onExportCanvas,
+  prototypeBoardCount = 0,
   onExportPrototype,
   onError
 }: Props) {
@@ -389,7 +390,17 @@ function CanvasToolbarInner({
       {designSurface ? null : <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />}
     </button>
     {openMenu === 'main' ? (
-      <div role="menu" aria-label={mainMenuLabel} className={`${CANVAS_CHROME_MENU} ${designSurface ? 'right-0' : 'left-0'} top-full mt-2 w-64`}>
+      <CanvasExportMenu
+        design={designSurface}
+        title={documentTitle ?? documents.find(doc => doc.id === activeDocumentId)?.title}
+        count={prototypeBoardCount}
+        busy={exportBusy}
+        error={exportError}
+        onClose={closeMenus}
+        exportDesign={onExportPrototype}
+        exportCanvas={onExportCanvas}
+        run={runExport}
+      >
         <div className={CANVAS_CHROME_MENU_SECTION}>{t('canvasMenuEdit')}</div>
         <CanvasChromeMenuItem
           icon={icon(Undo2)}
@@ -452,45 +463,7 @@ function CanvasToolbarInner({
             />
           </>
         ) : null}
-        <div className={CANVAS_CHROME_MENU_SECTION}>{t('canvasMenuExport')}</div>
-        <CanvasChromeMenuItem
-          icon={icon(FileCode2)}
-          label={designSurface
-            ? t('canvasExportBoardSvg', 'Board SVG (prototype previews excluded)')
-            : t('canvasExportSvg')}
-          disabled={!onExportCanvas || exportBusy}
-          onSelect={() => runExport(onExportCanvas ? () => onExportCanvas('svg') : null)}
-        />
-        <CanvasChromeMenuItem
-          icon={icon(FileImage)}
-          label={designSurface
-            ? t('canvasExportBoardPng', 'Board PNG (prototype previews excluded)')
-            : t('canvasExportPng')}
-          disabled={!onExportCanvas || exportBusy}
-          onSelect={() => runExport(onExportCanvas ? () => onExportCanvas('png') : null)}
-        />
-        {designSurface ? (
-          <>
-            <CanvasChromeMenuItem
-              icon={icon(FileCode2)}
-              label={t('designExportHtml')}
-              disabled={!onExportPrototype || exportBusy}
-              onSelect={() => runExport(onExportPrototype ? () => onExportPrototype('html') : null)}
-            />
-            <CanvasChromeMenuItem
-              icon={icon(FileImage)}
-              label={t('designExportPdf')}
-              disabled={!onExportPrototype || exportBusy}
-              onSelect={() => runExport(onExportPrototype ? () => onExportPrototype('pdf') : null)}
-            />
-          </>
-        ) : null}
-        {exportError ? (
-          <div role="alert" className="break-words px-2 py-1 text-[11px] leading-4 text-ds-danger">
-            {exportError}
-          </div>
-        ) : null}
-      </div>
+      </CanvasExportMenu>
     ) : null}
   </div>
   )

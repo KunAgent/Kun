@@ -239,4 +239,32 @@ describe('UsageCounter timing aggregation', () => {
     expect(counter.forThread('thread-a').promptTokens).toBe(5)
     expect(counter.forThread('thread-a').avgTtftMs).toBeNull()
   })
+
+  it('excludes zero-duration and zero-generation-token responses from TPS without dropping TTFT or tokens', () => {
+    const counter = new UsageCounter()
+    counter.record('thread-a', snapshot({
+      completionTokens: 1_200,
+      requestTtftMs: 1_000,
+      requestGenerationMs: 0
+    }))
+    counter.record('thread-a', snapshot({
+      completionTokens: 900,
+      requestTtftMs: 500,
+      requestGenerationMs: 500,
+      requestGenerationTokens: 0
+    }))
+    counter.record('thread-a', snapshot({
+      completionTokens: 300,
+      requestTtftMs: 300,
+      requestGenerationMs: 2_000,
+      requestGenerationTokens: 100
+    }))
+
+    expect(counter.forThread('thread-a')).toMatchObject({
+      completionTokens: 2_400,
+      avgTtftMs: 600,
+      avgTokensPerSecond: 50
+    })
+    expect(counter.total().avgTokensPerSecond).toBe(50)
+  })
 })

@@ -151,6 +151,7 @@ export const REMOTE_ALLOWED_INVOKE_CHANNELS: ReadonlySet<string> = new Set([
   'skill:list',
   'skill:list-roots',
   'skill:save-file',
+  'skill:install-curated',
   'skill:import-github',
   'skill:open-root',
   'kun:config:read',

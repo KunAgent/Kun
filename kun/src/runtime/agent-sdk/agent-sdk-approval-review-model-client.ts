@@ -1,3 +1,4 @@
+import { memoryErrorCode } from '../../memory/memory-extraction-model.js'
 import { sdkProcessBaseEnv } from './sdk-process-environment.js'
 import type {
   ModelClient,
@@ -5,7 +6,7 @@ import type {
   ModelStreamChunk
 } from '../../ports/model-client.js'
 import { mapSdkUsage } from './sdk-event-mapper.js'
-import { buildScopedEnv } from './sdk-options-builder.js'
+import { buildScopedEnv, sdkReasoningOptions } from './sdk-options-builder.js'
 import type {
   SdkApi,
   SdkApiMessage,
@@ -17,6 +18,7 @@ import type {
 
 export type AgentSdkApprovalReviewModelClientOptions = {
   providerId: string
+  memoryExtraction?: { effort?: string }
   oauthToken?: string
   defaultModel?: string
   cwd: string
@@ -36,8 +38,8 @@ function loadAgentSdkForReview(): Promise<SdkApi> {
 }
 
 /**
- * Exact-route, one-shot Claude Agent SDK adapter used only by automatic
- * approval review. It deliberately does not resume an agent session or expose
+ * Exact-route, one-shot Claude Agent SDK adapter for automatic approval review
+ * and private memory extraction. It deliberately does not resume an agent session or expose
  * native/MCP tools, hooks, skills, subagents, or ambient settings.
  */
 export class AgentSdkApprovalReviewModelClient implements ModelClient {
@@ -66,7 +68,16 @@ export class AgentSdkApprovalReviewModelClient implements ModelClient {
     let queryFinished = false
     try {
       const sdk = await (this.options.loadSdk ?? loadAgentSdkForReview)()
-      if (request.abortSignal.aborted) onAbort()
+      if (this.options.memoryExtraction) {
+        request.abortSignal.throwIfAborted()
+        await request.beforeProviderDispatch?.()
+        request.abortSignal.throwIfAborted()
+      } else if (request.abortSignal.aborted) onAbort()
+      const env = buildScopedEnv(this.options.baseEnv?.() ?? sdkProcessBaseEnv(), this.options.oauthToken)
+      if (this.options.memoryExtraction && this.options.oauthToken) {
+        // A named login must not read or write the user's ambient Claude credentials.
+        env.CLAUDE_CONFIG_DIR = this.options.cwd
+      }
       const requestedModel = request.model.trim()
       activeQuery = sdk.query({
         prompt,
@@ -85,10 +96,11 @@ export class AgentSdkApprovalReviewModelClient implements ModelClient {
           settingSources: [],
           includePartialMessages: false,
           maxTurns: 1,
-          env: buildScopedEnv(
-            this.options.baseEnv?.() ?? sdkProcessBaseEnv(),
-            this.options.oauthToken
-          ),
+          ...(this.options.memoryExtraction ? {
+            persistSession: false,
+            ...sdkReasoningOptions(this.options.memoryExtraction.effort)
+          } : {}),
+          env,
           canUseTool: async () => ({
             behavior: 'deny',
             message: 'Tools are unavailable in isolated approval review.'
@@ -139,6 +151,9 @@ export class AgentSdkApprovalReviewModelClient implements ModelClient {
           resultError = resultText || String(result.subtype || 'Agent SDK approval review failed')
         }
         queryFinished = true
+      }
+      if (this.options.memoryExtraction && (!queryFinished || turns > 1 || resultError)) {
+        throw new Error(resultError ? memoryErrorCode(resultError) : 'memory_invalid_output')
       }
       queryFinished = true
 

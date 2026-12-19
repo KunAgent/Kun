@@ -301,23 +301,40 @@ describe('focused whiteboard presentation', () => {
   })
 })
 
+it('keeps expanded Code tabs out of the phone/IM route without losing them', () => {
+  vi.stubGlobal('window', newLayoutWindow())
+  const harness = renderWorkbenchLayoutHarness()
+  try {
+    harness.rerender()
+    act(() => harness.lastRenderResult()?.openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.remote))
+    harness.rerender('thread-1', '/ws', 'claw')
+    expect(harness.lastRenderResult()?.rightPanelMode).toBeNull()
+    expect(harness.lastRenderResult()?.rightPanelVisible).toBe(false)
+    harness.rerender()
+    expect(harness.lastRenderResult()?.rightPanelMode).toBe(BUILTIN_RIGHT_PANEL_IDS.remote)
+  } finally {
+    harness.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
 type WorkbenchLayoutHarness = ReturnType<typeof useWorkbenchLayout>
 
 function renderWorkbenchLayoutHarness(initialThreadId: string | null = 'thread-1'): {
   lastRenderResult: () => WorkbenchLayoutHarness | null
   rightSidebarWidth: () => number
   unmount: () => void
-  rerender: (threadId?: string | null, workspaceRoot?: string) => void
+  rerender: (threadId?: string | null, workspaceRoot?: string, route?: 'chat' | 'claw') => void
 } {
   let result: WorkbenchLayoutHarness | null = null
-  type ProbeProps = { activeThreadId: string | null; workspaceRoot: string }
-  const Probe = ({ activeThreadId, workspaceRoot }: ProbeProps): null => {
+  type ProbeProps = { activeThreadId: string | null; workspaceRoot: string; route?: 'chat' | 'claw' }
+  const Probe = ({ activeThreadId, workspaceRoot, route = 'chat' }: ProbeProps): null => {
     result = useWorkbenchLayout({
       activeThreadId,
       designAssistantOpen: false,
       designImplementOpen: false,
       latestAutoOpenDevPreviewSignal: null,
-      route: 'chat',
+      route,
       threadLoadingId: null,
       workspaceRoot,
       writeAssistantOpen: false
@@ -331,8 +348,8 @@ function renderWorkbenchLayoutHarness(initialThreadId: string | null = 'thread-1
     unmount: () => act(() => {
       renderer.unmount()
     }),
-    rerender: (activeThreadId = initialThreadId, workspaceRoot = '/ws') => act(() => {
-      renderer.update(createElement(Probe, { activeThreadId, workspaceRoot }))
+    rerender: (activeThreadId = initialThreadId, workspaceRoot = '/ws', route = 'chat') => act(() => {
+      renderer.update(createElement(Probe, { activeThreadId, workspaceRoot, route }))
     })
   }
 }

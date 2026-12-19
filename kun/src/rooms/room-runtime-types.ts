@@ -183,6 +183,8 @@ export type RoomRuntimeDeps = {
    * execution tasks resolve unsnapshotted member roles through it.
    */
   workspaceProfile?: (presetId: string, workspace: string) => Promise<SubagentProfileConfig | undefined>
+  /** Agent memory has its own model preference, independent of chat and participation. */
+  memoryExtraction?: import('../memory/memory-extraction-model.js').MemoryModelDependencies['memoryExtraction']
   peerModels?: {
     client: import('../ports/model-client.js').ModelClient
     roles: () => import('../config/kun-config.js').RolesConfig | undefined

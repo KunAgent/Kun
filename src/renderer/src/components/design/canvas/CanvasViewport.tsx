@@ -67,7 +67,7 @@ import {
 } from '../../../design/motion/canvas-motion-preview'
 import { CanvasMotionDock } from './CanvasMotionDock'
 import { PrototypeFlowOverlay } from './PrototypeFlowOverlay'
-import { useCanvasViewportExports } from './canvas-viewport/canvas-viewport-export'
+import { canvasExportBoards, useCanvasViewportExports } from './canvas-viewport/canvas-viewport-export'
 import { CanvasViewportChrome, type CanvasViewportChromeSlots } from './canvas-viewport/CanvasViewportChrome'
 import { CanvasImageAnnotationAction } from './canvas-viewport/CanvasImageAnnotationAction'
 import { CanvasViewControls } from './CanvasViewControls'
@@ -187,15 +187,16 @@ export function CanvasViewport({
     setActiveTool('select')
     setInteractiveHtmlFrameId(null)
   }, [designMotionOpen, document, selectedIds, setActiveTool])
+  const portalFrames = useMemo(() => canvasPortalFramesInCanvasPaintOrder(document), [document])
   const htmlFrameOverlayMountableIds = useMemo(() => {
     if (!htmlFrameOverlayCanMountAtZoom(zoom)) return new Set<string>()
     const scale = htmlFrameCanvasScreenTransform({ vbox, containerWidth, containerHeight }).scale
-    const frames = canvasPortalFramesInCanvasPaintOrder(document)
+    const frames = portalFrames
       .filter((shape) => htmlFrameIntersectsViewport(shape, vbox) && shape.width * scale >= 20 && shape.height * scale >= 20)
     const priorityIds = new Set(selectedIds)
     if (interactiveHtmlFrameId) priorityIds.add(interactiveHtmlFrameId)
     return selectHtmlFramePreviewBudget(frames, priorityIds, new Set(), scale).liveIds
-  }, [containerHeight, containerWidth, document, interactiveHtmlFrameId, selectedIds, vbox, zoom])
+  }, [containerHeight, containerWidth, portalFrames, interactiveHtmlFrameId, selectedIds, vbox, zoom])
 
   const seedComposer = useCallback((promptSeed: string): void => {
     onUseElementAsContext?.(null, promptSeed)
@@ -272,12 +273,17 @@ export function CanvasViewport({
     () => resolvePreferredPrototypeArtifactId(designArtifacts, selectedHtmlArtifactId, activeArtifactId),
     [activeArtifactId, designArtifacts, selectedHtmlArtifactId]
   )
+  const loadedDocumentKey = useCanvasShapeStore((s) => s.documentKey)
+  const boards = useMemo(() => (
+    isDesignCanvasSurface(surface) && loadedDocumentKey === documentKey
+      ? canvasExportBoards(portalFrames, designArtifacts)
+      : []
+  ), [surface, loadedDocumentKey, documentKey, portalFrames, designArtifacts])
   const { exportCanvas, exportPrototype } = useCanvasViewportExports({
     svgRef,
     containerRef,
     workspaceRoot,
-    designArtifacts,
-    initialPrototypeArtifactId
+    boards
   })
   const annotationDocument = useMemo(() => {
     if (!designMotionOpen || !motionFrameId || motionTimeMs === null) return document
@@ -525,7 +531,8 @@ export function CanvasViewport({
             documentTitle={chrome?.title}
             onRequestCanvasCritique={seedComposer}
             onExportCanvas={exportCanvas}
-            onExportPrototype={isDesignCanvasSurface(surface) ? exportPrototype : undefined}
+            prototypeBoardCount={boards.length}
+            onExportPrototype={boards.length ? exportPrototype : undefined}
             onError={onError}
           /> : chrome?.notice}
           viewControls={<CanvasViewControls

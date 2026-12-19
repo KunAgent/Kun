@@ -180,35 +180,6 @@ export function WardrobePageView({ leftSidebarCollapsed, onToggleLeftSidebar, on
     cards: `${cards.filter((card) => card.lit).length}/${cards.length}`, look: '', log: '', shop: '', invite: ''
   }
   return <div className="kun-wardrobe ds-drag flex h-full min-h-0 flex-col bg-ds-main" data-wardrobe-page>
-    <div className="ds-stage-inset shrink-0">
-      <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
-        <div className="kun-wardrobe-head">
-          <div className={`kun-wardrobe-head-title ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
-            <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar}
-              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} />
-            <h1 ref={title} tabIndex={-1}>{t('roomsWardrobeMine')}</h1>
-            {state.mode === 'local' ? <span className="kun-wardrobe-head-hint">{t('roomsWardrobeMineHint')}</span>
-              : <span className="kun-wardrobe-account-chip" data-mode={state.mode} data-wardrobe-mode={state.mode}>
-                <i aria-hidden="true" />{t(guest ? 'wardrobeAccountGuestChip' : 'wardrobeAccountSynced')}</span>}
-          </div>
-          <div className="kun-wardrobe-head-actions ds-no-drag">
-            {wardrobe && !guest ? <span className="kun-wardrobe-feathers" title={t('wardrobePageFeathersHint')} data-wardrobe-feathers={wardrobe.feathers}>
-              <Feather size={14} strokeWidth={2} aria-hidden="true" />{t('wardrobePageFeathers', { n: wardrobe.feathers })}</span> : null}
-            {guest ? null : <button type="button" ref={gear} className="kun-wardrobe-head-icon" aria-label={t('wardrobePageDropSettings')} title={t('wardrobePageDropSettings')}
-              aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)} data-wardrobe-settings>
-              <Settings2 size={16} strokeWidth={1.8} aria-hidden="true" /></button>}
-            {onClose ? <button type="button" className="kun-wardrobe-head-icon" aria-label={t('wardrobePageLeave')} title={t('wardrobePageLeave')}
-              onClick={onClose} data-wardrobe-close><X size={16} strokeWidth={1.8} aria-hidden="true" /></button> : null}
-            {settingsOpen && wardrobe ? <div ref={popover} className="kun-wardrobe-popover" role="dialog" aria-label={t('wardrobePageDropSettings')}>
-              <div className="kun-wardrobe-popover-head"><strong>{t('wardrobePageDropSettings')}</strong>
-                <button type="button" onClick={() => setSettingsOpen(false)} aria-label={t('wardrobePageClose')}><X size={15} aria-hidden="true" /></button></div>
-              <WardrobeSettingsSection settings={wardrobeSettings(wardrobe)} busy={busy}
-                onChange={(patch: Partial<KunWardrobeSettings>) => void run(() => updateWardrobeSettings(patch))} />
-            </div> : null}
-          </div>
-        </div>
-      </header>
-    </div>
     {!wardrobe ? <p className={state.error ? 'kun-wardrobe-empty rooms-run-error' : 'kun-wardrobe-empty'} role={state.error ? 'alert' : 'status'}>
       {state.error || t('roomsLoading')}</p> : <main className="kun-wardrobe-body ds-no-drag">
       <div className="kun-wardrobe-side">
@@ -266,6 +237,35 @@ export function WardrobePageView({ leftSidebarCollapsed, onToggleLeftSidebar, on
           }} /> : null}
       </section>
     </main>}
+    <div className="ds-stage-inset -order-1 shrink-0">
+      <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
+        <div className="kun-wardrobe-head">
+          <div className={`kun-wardrobe-head-title ${leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
+            <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar}
+              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} />
+            <h1 ref={title} tabIndex={-1}>{t('roomsWardrobeMine')}</h1>
+            {state.mode === 'local' ? <span className="kun-wardrobe-head-hint">{t('roomsWardrobeMineHint')}</span>
+              : <span className="kun-wardrobe-account-chip" data-mode={state.mode} data-wardrobe-mode={state.mode}>
+                <i aria-hidden="true" />{t(guest ? 'wardrobeAccountGuestChip' : 'wardrobeAccountSynced')}</span>}
+          </div>
+          <div className="kun-wardrobe-head-actions ds-no-drag">
+            {wardrobe && !guest ? <span className="kun-wardrobe-feathers" title={t('wardrobePageFeathersHint')} data-wardrobe-feathers={wardrobe.feathers}>
+              <Feather size={14} strokeWidth={2} aria-hidden="true" />{t('wardrobePageFeathers', { n: wardrobe.feathers })}</span> : null}
+            {guest ? null : <button type="button" ref={gear} className="kun-wardrobe-head-icon" aria-label={t('wardrobePageDropSettings')} title={t('wardrobePageDropSettings')}
+              aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)} data-wardrobe-settings>
+              <Settings2 size={16} strokeWidth={1.8} aria-hidden="true" /></button>}
+            {onClose ? <button type="button" className="kun-wardrobe-head-icon" aria-label={t('wardrobePageLeave')} title={t('wardrobePageLeave')}
+              onClick={onClose} data-wardrobe-close><X size={16} strokeWidth={1.8} aria-hidden="true" /></button> : null}
+            {settingsOpen && wardrobe ? <div ref={popover} className="kun-wardrobe-popover" role="dialog" aria-label={t('wardrobePageDropSettings')}>
+              <div className="kun-wardrobe-popover-head"><strong>{t('wardrobePageDropSettings')}</strong>
+                <button type="button" onClick={() => setSettingsOpen(false)} aria-label={t('wardrobePageClose')}><X size={15} aria-hidden="true" /></button></div>
+              <WardrobeSettingsSection settings={wardrobeSettings(wardrobe)} busy={busy}
+                onChange={(patch: Partial<KunWardrobeSettings>) => void run(() => updateWardrobeSettings(patch))} />
+            </div> : null}
+          </div>
+        </div>
+      </header>
+    </div>
     <input ref={file} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
       const selected = event.target.files?.[0]; event.target.value = ''; if (selected) void choosePhoto(selected)
     }} />

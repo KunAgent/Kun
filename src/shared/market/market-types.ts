@@ -110,7 +110,7 @@ export type MarketInstallSkillRequest = {
 
 export type MarketInstallSkillResult =
   | { ok: true; path: string; version?: string }
-  | { ok: false; code: 'exists' | 'failed'; message: string }
+  | { ok: false; code: 'exists' | 'permission-denied' | 'failed'; message: string }
 
 export type MarketMcpInstallRequest = {
   sourceId: string

@@ -33,21 +33,27 @@ import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { isExternalLocalImagePreviewPath } from '../../lib/workspace-text-preview'
 import {
   extensionForLanguage,
-  highlightCodeHtml,
-  renderFallbackCodeHtml
+  highlightCodeHtml
 } from '../../lib/code-highlighting'
 import { useLiveAssistantStreaming } from './live-assistant-streaming'
 import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
 import { ChartRenderer } from './ChartRenderer'
 import { parseRendererChartSpec } from '../../agent/chart-spec-adapter'
 import { isRecord } from '../../../../../kun/src/shared/value-utils'
+import {
+  buildStreamingCodeHtml,
+  type HighlightedCodeSnapshot
+} from './streaming-code-html'
+import { StreamCodeDecode } from './StreamCodeDecode'
+import './assistant-stream-fade.css'
 
 const LANGUAGE_REGEX = /language-([^\s]+)/
 const TRAILING_NEWLINES_REGEX = /\n+$/
 const PLAIN_TEXT_LANGUAGES = new Set(['', 'plain', 'plaintext', 'text', 'txt'])
 const COLLAPSE_HEIGHT = 200
 const COPY_RESET_MS = 2000
-const STREAMING_HIGHLIGHT_DEBOUNCE_MS = 300
+const STREAMING_HIGHLIGHT_DEBOUNCE_MS = 260
+const STREAMING_HIGHLIGHT_MAX_WAIT_MS = 450
 
 type CodeProps = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & {
   'data-block'?: string | boolean
@@ -217,35 +223,78 @@ function CodeBlock({
   const { isAnimating } = useContext(StreamdownContext)
   const liveStreaming = useLiveAssistantStreaming()
   const trimmedCode = useMemo(() => code.replace(TRAILING_NEWLINES_REGEX, ''), [code])
-  const [html, setHtml] = useState(() => renderFallbackCodeHtml(trimmedCode))
+  const [highlighted, setHighlighted] = useState<HighlightedCodeSnapshot | null>(null)
   const [isCopied, setIsCopied] = useState(false)
   const [expandable, setExpandable] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const copyResetRef = useRef<number | null>(null)
+  const lastHighlightAtRef = useRef<number>(0)
+  const prevCodeRef = useRef<{ code: string; language: string }>({ code: trimmedCode, language })
   const displayLanguage = displayCodeLanguage(language)
+
+  const prevRenderedLength =
+    prevCodeRef.current.language === language && trimmedCode.startsWith(prevCodeRef.current.code)
+      ? prevCodeRef.current.code.length
+      : 0
+
+  const html = useMemo(
+    () =>
+      buildStreamingCodeHtml({
+        code: trimmedCode,
+        language,
+        base: highlighted,
+        previousVisibleLength: prevRenderedLength,
+        animateTail: liveStreaming
+      }),
+    [trimmedCode, language, highlighted, prevRenderedLength, liveStreaming]
+  )
+
+  // Avoid replacing decoded text nodes on unrelated updates (copy, expand).
+  const markup = useMemo(() => ({ __html: html }), [html])
+
+  useEffect(() => {
+    const prev = prevCodeRef.current
+    const replaced = prev.language !== language || !trimmedCode.startsWith(prev.code)
+    prevCodeRef.current = { code: trimmedCode, language }
+    if (replaced) {
+      setExpanded(false)
+      setHighlighted(null)
+    }
+  }, [trimmedCode, language])
 
   useEffect(() => {
     let cancelled = false
-    setHtml(renderFallbackCodeHtml(trimmedCode))
 
     const runHighlight = (): void => {
+      lastHighlightAtRef.current = performance.now()
       void highlightCodeHtml(trimmedCode, language).then((nextHtml) => {
-        if (!cancelled) setHtml(nextHtml)
+        if (!cancelled) {
+          setHighlighted({ code: trimmedCode, language, html: nextHtml })
+        }
       })
     }
-    // While the live typewriter is growing this block its code text changes
-    // every frame; highlighting each intermediate snapshot multiplies Shiki's
-    // parse cost by the frame count. Defer until the text briefly settles —
-    // the effect re-fires with liveStreaming=false once the stream ends.
-    const timer = liveStreaming
-      ? window.setTimeout(runHighlight, STREAMING_HIGHLIGHT_DEBOUNCE_MS)
-      : undefined
-    if (timer === undefined) runHighlight()
 
+    if (!liveStreaming) {
+      runHighlight()
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // While live code streams, preserve existing Shiki highlights via tail
+    // grafting and re-highlight periodically (at most every ~450ms) plus on
+    // short pauses, then once more immediately when the stream settles.
+    const elapsed = performance.now() - lastHighlightAtRef.current
+    const delay =
+      lastHighlightAtRef.current === 0 || elapsed >= STREAMING_HIGHLIGHT_MAX_WAIT_MS
+        ? 0
+        : Math.min(STREAMING_HIGHLIGHT_DEBOUNCE_MS, STREAMING_HIGHLIGHT_MAX_WAIT_MS - elapsed)
+
+    const timer = window.setTimeout(runHighlight, delay)
     return () => {
       cancelled = true
-      if (timer !== undefined) window.clearTimeout(timer)
+      window.clearTimeout(timer)
     }
   }, [trimmedCode, language, liveStreaming])
 
@@ -264,10 +313,6 @@ function CodeBlock({
     observer.observe(el)
     return () => observer.disconnect()
   }, [html, trimmedCode])
-
-  useEffect(() => {
-    setExpanded(false)
-  }, [trimmedCode, language])
 
   useEffect(
     () => () => {
@@ -349,8 +394,12 @@ function CodeBlock({
         <div
           ref={bodyRef}
           className="ds-code-block-html"
-          dangerouslySetInnerHTML={{ __html: html }}
+          data-decode-live={liveStreaming || undefined}
+          dangerouslySetInnerHTML={markup}
         />
+        {liveStreaming && (
+          <StreamCodeDecode key={language} body={bodyRef} code={trimmedCode} html={html} />
+        )}
         {expandable && !expanded ? (
           <button
             type="button"

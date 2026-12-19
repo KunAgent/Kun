@@ -1,3 +1,4 @@
+import { refreshWorkerReviewActivity } from './worker-review-activity.js'
 import { withAdeTeamMutex } from './ade-file.js'
 import { newManagerWorkRefusal } from './new-work-admission.js'
 import type {
@@ -187,6 +188,7 @@ export class TeamControls {
     // will no longer resolve it once executionUnit clears — cancel both so
     // the record is honest. The turn itself keeps running as an ordinary
     // conversation.
+    const lastTurn = (await this.deps.threads.get(workerId).catch(() => null))?.turns.at(-1)
     for (const live of await this.deps.dispatches.listByWorker(team.teamId, workerId)) {
       // delivering/uncertain have no direct cancelled edge — normalize
       // through accepted first, then withdraw.
@@ -194,10 +196,22 @@ export class TeamControls {
         await this.deps.dispatches.update(team.teamId, live.dispatchId,
           { state: 'accepted' }, { expect: ['delivering', 'uncertain'] }).catch(() => undefined)
       }
-      await this.deps.dispatches.update(team.teamId, live.dispatchId, {
+      // Snapshot only the admitted turn, never a queued assignment or a
+      // reviewer's shared checkout. Detach leaves the conversation running.
+      const ownsTurn = lastTurn && (live.turnId ? live.turnId === lastTurn.id : live.dispatchId === lastTurn.clientRequestId)
+      const snapshot = ownsTurn && !live.capture && !worker.reviewOf && worker.taskWorkspaceId &&
+        ['accepted', 'delivering', 'uncertain'].includes(live.state)
+        ? await this.deps.taskWorkspaces?.captureForDispatch(worker.taskWorkspaceId).catch(() => undefined)
+        : undefined
+      const cancelled = await this.deps.dispatches.update(team.teamId, live.dispatchId, {
         state: 'cancelled',
-        failureReason: 'worker detached'
+        failureReason: 'worker detached',
+        ...(snapshot ? { capture: snapshot.stat } : {})
       }, { expect: ['pending', 'accepted'] }).catch(() => undefined)
+      if (cancelled && snapshot) {
+        await refreshWorkerReviewActivity(this.deps.dispatches, this.deps.activity, team.teamId, workerId, snapshot.record)
+          .catch((error) => console.warn(`[kun] ade detached worker review failed for ${workerId}:`, error))
+      }
     }
     const updated = await this.deps.teams.updateWorker(team.teamId, workerId, { state: 'detached' })
     await this.controls.patchExecutionUnit(workerId, null)

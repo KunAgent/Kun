@@ -1,5 +1,6 @@
 import { CalendarDays, Flag, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { isUndatedNoteDay, UNDATED_NOTE_DAY } from '@shared/daily-notes'
 import type { DailyNotesCopy } from './copy'
 import { QUADRANTS, type Quadrant } from './tasks'
 import './quick-task-input.css'
@@ -9,8 +10,9 @@ export type QuickAdd = (title: string, day: string, quadrant: Quadrant | null, n
 export function QuickTaskInput({ day, copy, disabled, add }: {
   day: string; copy: DailyNotesCopy; disabled: boolean; add: QuickAdd
 }) {
+  const initialUndated = isUndatedNoteDay(day)
   const [title, setTitle] = useState('')
-  const [date, setDate] = useState(day)
+  const [date, setDate] = useState(initialUndated ? '' : day)
   const [quadrant, setQuadrant] = useState<Quadrant | null>(null)
   const [notes, setNotes] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -39,12 +41,13 @@ export function QuickTaskInput({ day, copy, disabled, add }: {
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
     const name = title.trim()
-    if (!name || !date || disabled || pending.current) return
+    const targetDay = date || (initialUndated ? UNDATED_NOTE_DAY : '')
+    if (!name || !targetDay || disabled || pending.current) return
     pending.current = true
     setSaving(true)
     setFailed(false)
     try {
-      if (!await add(name, date, quadrant, notes)) { setFailed(true); return }
+      if (!await add(name, targetDay, quadrant, notes)) { setFailed(true); return }
       setTitle('')
       setNotes('')
       setShowNotes(false)
@@ -82,7 +85,7 @@ export function QuickTaskInput({ day, copy, disabled, add }: {
         aria-label={copy.taskDescription} placeholder={copy.taskDescription} onChange={e => setNotes(e.target.value)} /> :
         <button type="button" className="note-quick-notes" onClick={() => setShowNotes(true)}>{notes || (zh ? '添加备注…' : 'Add a note…')}</button>}
       <div className="note-quick-options">
-        <label><CalendarDays size={14} aria-hidden /><input type="date" value={date} required
+        <label><CalendarDays size={14} aria-hidden /><input type="date" value={date} required={!initialUndated}
           aria-label={copy.chooseDate} disabled={disabled || saving} onChange={e => setDate(e.target.value)} /></label>
         <label><Flag size={14} aria-hidden /><select aria-label={copy.changeQuadrant} value={quadrant ?? ''}
           disabled={disabled || saving} onChange={e => setQuadrant(e.target.value ? Number(e.target.value) as Quadrant : null)}>

@@ -149,6 +149,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
       models: [
         'MiniMax-M4',
         'MiniMax-M3.1-Flash',
+        'DeepSeek-Flash',
         'MiniMax-M3',
         'MiniMax-M2.7',
         'MiniMax-M2.7-highspeed',
@@ -161,6 +162,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
       modelProfiles: {
         'MiniMax-M4': minimaxM31FlashChatProfile(),
         'MiniMax-M3.1-Flash': minimaxM31FlashChatProfile(),
+        'DeepSeek-Flash': minimaxM31FlashChatProfile(),
         'MiniMax-M3': minimaxM3ChatProfile(),
         'MiniMax-M2.7': minimaxM2ChatProfile(),
         'MiniMax-M2.7-highspeed': minimaxM2ChatProfile(),

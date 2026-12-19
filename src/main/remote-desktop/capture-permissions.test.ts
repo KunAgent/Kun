@@ -16,6 +16,15 @@ describe('isolated desktop capture permission compatibility', () => {
     expect(permitsDesktopCapture('media',{mediaTypes:['audio']},'request',true)).toBe(false)
     expect(permitsDesktopCapture('display-capture',{isMainFrame:false},'request',true)).toBe(false)
   })
+  it.each(['request', 'check'] as const)('limits speaker selection to the leased main frame (%s)', phase => {
+    const main = { isMainFrame: true }
+    expect(permitsDesktopCapture('speaker-selection', main, phase, true)).toBe(false)
+    expect(permitsDesktopCapture('speaker-selection', main, phase, false, true)).toBe(true)
+    expect(permitsDesktopCapture('speaker-selection', {}, phase, false, true)).toBe(false)
+    expect(permitsDesktopCapture('speaker-selection', { isMainFrame: false }, phase, false, true)).toBe(false)
+    for (const mediaType of ['audio', 'video'])
+      expect(permitsDesktopCapture('media', { ...main, mediaType, mediaTypes: [mediaType] }, phase, false, true)).toBe(false)
+  })
   it.each(['audio', 'video'])('rejects physical %s device access', mediaType => {
     expect(permitsDesktopCapture('media', { mediaTypes: [mediaType] }, 'request')).toBe(false)
     expect(permitsDesktopCapture('media', { mediaType }, 'check')).toBe(false)

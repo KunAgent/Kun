@@ -179,6 +179,27 @@ describe('loadWhatsNewContent', () => {
     expect(content.changelogUrl).toBe(changelogUrl)
   })
 
+  it.each([
+    ['zh', ['KunDive 语音屏幕助手', '输入框定时发送与错峰执行', '远控作业中心、无线副屏与文件互传'], 'Codex 降级恢复与模型连接稳定'],
+    ['en', ['KunDive voice screen assistant', 'Scheduled sends and off-peak queue', 'Remote Control Center, wireless display, and file transfer'], 'Codex HTTP recovery and model stability']
+  ] as const)('loads bundled 0.4.11 in %s with highlights, fixes, and skipped compatibility notes', async (language, titles, firstFix) => {
+    const changelogUrl = 'https://github.com/KunAgent/Kun/compare/v0.4.10...v0.4.11'
+    const content = await loadWhatsNewContent(
+      { version: 'v0.4.11', previousVersion: '0.4.9', changelogUrl },
+      language
+    )
+    expect(content.current?.version).toBe('0.4.11')
+    expect(content.current?.intro).toContain('0.4.11')
+    expect(content.current?.features).toHaveLength(8)
+    expect(content.current?.fixes).toHaveLength(6)
+    const highlights = content.current ? pickHighlights(content.current) : null
+    expect(highlights?.highlights.map((item) => item.title)).toEqual(titles)
+    expect(highlights?.alsoUpdated).toHaveLength(4)
+    expect(content.current?.fixes[0]?.title).toBe(firstFix)
+    expect(content.older.map((summary) => summary.version)).toEqual(['0.4.10'])
+    expect(content.changelogUrl).toBe(changelogUrl)
+  })
+
   it('maps UI locales to the two release-note languages', () => {
     expect(releaseNotesLanguage('zh')).toBe('zh')
     expect(releaseNotesLanguage('zh-CN')).toBe('zh')

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { isNoteDay } from '@shared/daily-notes'
 import { lunarLabel, monthCells, monthLabel, monthOf, noteDate, shiftDay, shiftMonth, weekdayLabels } from './calendar'
 import type { DailyNotesCopy } from './copy'
 import type { DaySummary } from './tasks'
@@ -24,9 +25,10 @@ type Props = {
 export function DatePicker({
   locale, copy, title, dateParts, compact = false, selected, today, days, noteDays, summaries, disabled, onInspectMonth, onPick
 }: Props) {
+  const anchorSelected = isNoteDay(selected) ? selected : today
   const [open, setOpen] = useState(false)
-  const [month, setMonth] = useState(() => monthOf(selected))
-  const [cursor, setCursor] = useState(selected)
+  const [month, setMonth] = useState(() => monthOf(anchorSelected))
+  const [cursor, setCursor] = useState(anchorSelected)
   const focusDate = useRef(false)
   const popoverId = useId()
   const root = useRef<HTMLDivElement>(null)
@@ -70,8 +72,8 @@ export function DatePicker({
   }
   const toggle = (): void => {
     if (!open) {
-      setMonth(monthOf(selected))
-      setCursor(selected)
+      setMonth(monthOf(anchorSelected))
+      setCursor(anchorSelected)
       focusDate.current = true
     }
     setOpen(!open)
@@ -103,18 +105,18 @@ export function DatePicker({
     event.stopPropagation()
   }
 
-  const recentSaved = days.filter(day => day !== today && day !== yesterday).slice(0, 2)
+  const recentSaved = days.filter(day => isNoteDay(day) && day !== today && day !== yesterday).slice(0, 2)
   const shortDay = (day: string): string => {
     const sameYear = day.slice(0, 4) === today.slice(0, 4)
     return noteDate(day).toLocaleDateString(locale, sameYear ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' })
   }
 
-  const parts = dateParts ?? (compact ? {
+  const parts = dateParts ?? (compact ? (isNoteDay(selected) ? {
     label: noteDate(selected).toLocaleDateString(locale, selected.slice(0, 4) === today.slice(0, 4)
       ? { month: 'short', day: 'numeric' }
       : { dateStyle: 'medium' }),
     weekday: noteDate(selected).toLocaleDateString(locale, { weekday: 'short' })
-  } : undefined)
+  } : { label: title, weekday: '' }) : undefined)
   const DateLabel = compact ? 'div' : 'h1'
   return (
     <div className={'note-date-picker' + (compact ? ' is-compact' : '')} ref={root}

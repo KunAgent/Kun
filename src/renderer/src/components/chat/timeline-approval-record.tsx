@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { ChevronRight, X } from 'lucide-react'
 import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
+import { useChatStore } from '../../store/chat-store'
+import { AgentRose } from './AgentRose'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'
 import { approvalDisplayPath } from './approval-card-model'
@@ -18,6 +20,14 @@ import {
 import './timeline-records.css'
 
 type ApprovalBlock = Extract<ChatBlock, { kind: 'approval' }>
+
+// Approval blocks lack the runtime `live` flag that user input carries.
+export function useLiveApprovalTurn(turnId: string | undefined): boolean {
+  return useChatStore((s) => Boolean(
+    turnId && s.currentTurnId === turnId && s.busy && !s.busyUnconfirmed &&
+    !(s.activeThreadId && s.threadLoadingId === s.activeThreadId)
+  ))
+}
 
 export type ApprovalRecordTopic = 'command' | 'file' | 'email' | 'other'
 
@@ -102,7 +112,7 @@ function RecordChip({ subject }: { subject: ApprovalRecordSubject }): ReactEleme
  * A pending approval that the card in the composer's place is handling:
  * the transcript only points at it, so the decision lives in one place.
  */
-export function ApprovalWaitingRecord({ block }: { block: ApprovalBlock }): ReactElement {
+export function ApprovalWaitingRecord({ block, waiting }: { block: ApprovalBlock; waiting: boolean }): ReactElement {
   const { t } = useTranslation('common')
   const subject = approvalRecordSubject(block)
   return (
@@ -113,8 +123,10 @@ export function ApprovalWaitingRecord({ block }: { block: ApprovalBlock }): Reac
       data-approval-record="waiting"
       data-timeline-block-id={block.id}
     >
-      <RecordWaitingDot />
-      <span className="ds-timeline-record-label">{t('composerRecords.approvalWaiting')}</span>
+      {waiting ? <AgentRose state="waiting" motionKey={block.turnId} /> : <RecordWaitingDot />}
+      <span className="ds-timeline-record-label" role={waiting ? 'status' : undefined} aria-live={waiting ? 'polite' : undefined}>
+        {t('composerRecords.approvalWaiting')}
+      </span>
       <RecordChip subject={subject} />
       <span className="ds-timeline-record-faint" data-yield="true">{t('composerRecords.approvalHandleBelow')}</span>
     </section>

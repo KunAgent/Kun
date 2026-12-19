@@ -12,6 +12,7 @@ import type { ReactElement } from 'react'
 import { SettingRow, SettingsCard, SettingsReveal, Toggle } from './settings-controls'
 import { SpotlightColorControl } from './settings-color-controls'
 import { ColorPaletteSettingsCard } from './settings-color-palette-card'
+import { StreamingTextEffectSetting } from './StreamingEffectSettingsCard'
 
 type ThemeChoice = AppSettingsV1['theme']
 
@@ -187,6 +188,11 @@ export function AppearanceSettingsSection({ ctx }: { ctx: Record<string, any> })
       </SettingsCard>
 
       <SettingsCard>
+        <StreamingTextEffectSetting
+          value={form.streamingTextEffect}
+          t={t}
+          onChange={(streamingTextEffect) => update({ streamingTextEffect })}
+        />
         <SettingRow
           title={t('cursorSpotlight')}
           description={t('cursorSpotlightDesc')}
@@ -212,7 +218,7 @@ export function AppearanceSettingsSection({ ctx }: { ctx: Record<string, any> })
           description={t('homeGlyphRippleDesc')}
           control={
             <Toggle
-              checked={form.homeGlyphRipple !== false}
+              checked={form.homeGlyphRipple === true}
               onChange={(enabled) => update({ homeGlyphRipple: enabled })}
             />
           }

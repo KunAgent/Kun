@@ -1,3 +1,5 @@
+import type { ParallelWorkerPin } from './manager-worker-baseline.js'
+import type { CreateTaskWorkspaceRequest } from '../contracts/task-workspace.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,7 +41,19 @@ export async function setup(mode: KunToolPermissionMode, rootHarness = 'kun', ha
   const dispatches = new FileDispatchStore(root, nowIso)
   const childRuns = new FileDelegationStore(join(root, 'children'))
   const workspace = workspaceRecord('ready')
-  const taskWorkspaces = { create: vi.fn(async () => workspace), get: () => workspace,
+  const checkouts = new Map<string, typeof workspace>()
+  const createCheckout = async (request: CreateTaskWorkspaceRequest, _signal: AbortSignal, pin?: ParallelWorkerPin) => {
+    if (!pin) return workspace
+    const record = checkouts.size === 0 ? workspace : { ...workspace,
+      workspaceId: `tws_${checkouts.size + 1}`, path: await mkdtemp(join(root, 'checkout-')) }
+    Object.assign(record, { unitId: request.unitId, startFrom: request.startFrom, parallelGroupId: pin.parallelGroupId,
+      baseRevision: pin.sha, targetBranch: pin.targetBranch })
+    checkouts.set(record.workspaceId, record)
+    return record
+  }
+  const taskWorkspaces = {
+    resolveParallelStart: vi.fn(async () => ({ sha: 'a'.repeat(40), targetBranch: 'main' })),
+    create: vi.fn(createCheckout), get: (id: string) => checkouts.get(id) ?? workspace,
     onChange: () => () => undefined, bindUnit: vi.fn(), snapshotBaseline: vi.fn(async () => 'baseline'),
     captureForDispatch: vi.fn(async () => ({ record: workspace, stat: { changedFiles: 0, insertions: 0, deletions: 0 } })) }
   const runChild = vi.fn(async (input: { childId?: string }) => {

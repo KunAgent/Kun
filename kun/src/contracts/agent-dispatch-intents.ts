@@ -128,6 +128,8 @@ export const AgentDispatchActionSchema = z.object({
   recommendation: AgentDispatchRecommendationSchema.pick({
     title: true, task: true, agentId: true, model: true, workspace: true, acceptanceCriteria: true
   }).extend({
+    /** One-way upgrade: a card cannot weaken host isolation. */
+    isolateBatch: z.literal(true),
     /** Route edits by worker index; labels and display names stay host-owned. */
     assignments: z.array(AgentDispatchAssignmentRouteSchema).min(1).max(16)
   }).partial().optional()

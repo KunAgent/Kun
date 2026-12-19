@@ -7,6 +7,8 @@ import { countDiffStats } from '../lib/diff-stats'
 import { conversationFileChanges } from '../lib/conversation-file-changes'
 import { useChatStore } from '../store/chat-store'
 import { DiffView } from './DiffView'
+import { ConversationReview, type ConversationDiffReview } from './review/ConversationReview'
+import { conversationReviewKey, type ConversationReviewScope } from './review/ConversationReviewModel'
 
 /**
  * Selecting a changed file reveals its patch when one was recorded.
@@ -16,12 +18,14 @@ export function ChangeInspector({
   className,
   workspaceRoot: workspaceRootOverride,
   isolated = false,
+  reviewThreadId,
   onCollapse
 }: {
   blocks: ChatBlock[]
   className?: string
   workspaceRoot?: string
   isolated?: boolean
+  reviewThreadId?: string
   onCollapse: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -46,6 +50,27 @@ export function ChangeInspector({
   }, [fileChanges, selectedId, selectInspectorItem])
 
   const active = fileChanges.find((b) => b.id === selectedId) ?? fileChanges[fileChanges.length - 1]
+
+  const renderDiff = (review?: ConversationDiffReview): ReactElement | null => fileChanges.length ? (
+    <div className="ds-panel-strip flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-ds-border-muted">
+      {active?.detail ? (
+        <DiffView
+          key={review ? active.id : undefined}
+          patch={active.detail}
+          maxHeight={9999}
+          className="h-full min-w-0 rounded-none border-0"
+          {...(review ? { review } : {})}
+        />
+      ) : (
+        <div className="ds-surface-soft flex h-full items-center justify-center border border-dashed border-ds-border-muted px-4 py-6 text-center text-[11px] leading-6 text-ds-muted">
+          {active ? t('changesDiffEmpty') : t('inspectorSelectHint')}
+        </div>
+      )}
+    </div>
+  ) : null
+  const scope: ConversationReviewScope | null = reviewThreadId?.trim() ? {
+    threadId: reviewThreadId, workspaceRoot, view: isolated ? 'last-turn' : 'conversation'
+  } : null
 
   return (
     <aside
@@ -85,8 +110,8 @@ export function ChangeInspector({
             </div>
           </div>
         ) : (
-          <>
-            <div className="max-h-[42%] min-h-0 overflow-y-auto py-2">
+          <div className={scope ? 'max-h-[32%] min-h-0 overflow-y-auto' : 'max-h-[42%] min-h-0 overflow-y-auto'}>
+            <div className="py-2">
               <ul className="divide-y divide-ds-border-muted/60">
                 {fileChanges.map((b) => {
                   const stats = countDiffStats(b.detail)
@@ -133,18 +158,19 @@ export function ChangeInspector({
                 })}
               </ul>
             </div>
-
-            <div className="ds-panel-strip flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-ds-border-muted">
-              {active?.detail ? (
-                <DiffView patch={active.detail} maxHeight={9999} className="h-full min-w-0 rounded-none border-0" />
-              ) : (
-                <div className="ds-surface-soft flex h-full items-center justify-center border border-dashed border-ds-border-muted px-4 py-6 text-center text-[11px] leading-6 text-ds-muted">
-                  {active ? t('changesDiffEmpty') : t('inspectorSelectHint')}
-                </div>
-              )}
-            </div>
-          </>
+          </div>
         )}
+        {scope ? (
+          <ConversationReview
+            key={conversationReviewKey(scope)}
+            scope={scope}
+            files={fileChanges}
+            active={active}
+            selectFile={selectInspectorItem}
+          >
+            {renderDiff}
+          </ConversationReview>
+        ) : renderDiff()}
       </div>
     </aside>
   )

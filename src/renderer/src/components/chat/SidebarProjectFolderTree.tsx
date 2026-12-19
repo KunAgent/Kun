@@ -194,5 +194,5 @@ export function SidebarProjectFolderTree(props: Props): ReactElement {
     )
   }
 
-  return <>{rootFolders.map(renderFolder)}</>
+  return rootFolders.length ? <div className="pl-4">{rootFolders.map(renderFolder)}</div> : <></>
 }

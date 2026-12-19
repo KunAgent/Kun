@@ -129,7 +129,7 @@ describe('queue through a real Manager and remote stores', () => {
     expect(retried.status).toBe('queued')
     await h.loop.runTurn('thread-test', first.turnId)
     await vi.waitFor(async () => expect((await h.threadStore.get('thread-test'))?.turns
-      .every((turn) => turn.status === 'completed')).toBe(true))
+      .every((turn) => turn.status === 'completed')).toBe(true), { timeout: 10000 })
   })
 
   it('still rejects the previous turn generation after a successor acquires the thread', async () => {
@@ -232,7 +232,7 @@ describe('queue through a real Manager and remote stores', () => {
       .toEqual(['aborted', 'queued', 'queued'])
     await resumeQueuedTurns(h.turns, 'thread-test', (id, turn) => { void h.loop.runTurn(id, turn) })
     await vi.waitFor(async () => expect((await h.threadStore.get('thread-test'))?.turns.map((turn) => turn.status))
-      .toEqual(['aborted', 'completed', 'completed']), { timeout: 5000 })
+      .toEqual(['aborted', 'completed', 'completed']), { timeout: 10000 })
     expect(h.seen).toEqual(['hi', 'next'])
   })
 

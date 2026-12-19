@@ -160,4 +160,62 @@ describe('normalizeCompatUsage', () => {
       usage: { input_tokens: 100, output_tokens: 10, cost_usd: 0 }
     })).toMatchObject({ reportedCost: { USD: 0 }, totalTokens: 110 })
   })
+
+  it('extracts reasoning tokens and derives answer-only generation tokens without changing billed totals', () => {
+    const responses = normalizeCompatUsage({
+      usage: {
+        input_tokens: 37_485,
+        output_tokens: 2_015,
+        output_tokens_details: { reasoning_tokens: 1_805 }
+      },
+      model: 'gpt-5',
+      providerBaseUrl: 'https://chatgpt.com/backend-api/codex'
+    })
+    expect(responses).toMatchObject({
+      promptTokens: 37_485,
+      completionTokens: 2_015,
+      reasoningTokens: 1_805,
+      requestGenerationTokens: 210,
+      totalTokens: 39_500
+    })
+
+    const chat = normalizeCompatUsage({
+      usage: {
+        prompt_tokens: 1_000,
+        completion_tokens: 500,
+        completion_tokens_details: { reasoning_tokens: 500 }
+      },
+      model: 'o3',
+      providerBaseUrl: 'https://api.openai.com/v1'
+    })
+    expect(chat).toMatchObject({
+      completionTokens: 500,
+      reasoningTokens: 500,
+      requestGenerationTokens: 0
+    })
+
+    const zeroReasoning = normalizeCompatUsage({
+      usage: {
+        input_tokens: 100,
+        output_tokens: 80,
+        output_tokens_details: { reasoning_tokens: 0 }
+      },
+      model: 'gpt-5',
+      providerBaseUrl: 'https://api.openai.com/v1'
+    })
+    expect(zeroReasoning.reasoningTokens).toBe(0)
+    expect(zeroReasoning.requestGenerationTokens).toBeUndefined()
+
+    const invalidReasoning = normalizeCompatUsage({
+      usage: {
+        input_tokens: 100,
+        output_tokens: 80,
+        output_tokens_details: { reasoning_tokens: 120 }
+      },
+      model: 'gpt-5',
+      providerBaseUrl: 'https://api.openai.com/v1'
+    })
+    expect(invalidReasoning.reasoningTokens).toBeUndefined()
+    expect(invalidReasoning.requestGenerationTokens).toBeUndefined()
+  })
 })

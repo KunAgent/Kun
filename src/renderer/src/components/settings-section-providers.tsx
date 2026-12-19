@@ -40,6 +40,10 @@ import {
 import {
   type SharedModelConnection, type SharedModelConnectionsSnapshot
 } from './settings-section-providers-shared-api'
+import {
+  consumePendingLocalProviderSettingsKey,
+  SELECT_LOCAL_PROVIDER_SETTING_EVENT
+} from '../lib/launch-local-provider-chat'
 import { ProvidersSettingsView } from './settings-section-providers-view'
 import { buildProvidersViewModel } from './settings-section-providers-view-model'
 import {
@@ -162,9 +166,32 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const [selectedProviderId, setSelectedProviderId] = useState<string>(
+  const [selectedProviderId, setSelectedProviderIdRaw] = useState<string>(
     kun.providerId?.trim() || modelProviders[0]?.id || DEFAULT_MODEL_PROVIDER_ID
   )
+  const [selectedLocalExtensionKey, setSelectedLocalExtensionKey] = useState<string | null>(() =>
+    consumePendingLocalProviderSettingsKey()
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onSelectLocalProvider = (event: Event): void => {
+      const detail = (event as CustomEvent<string>).detail
+      if (typeof detail === 'string' && detail.trim()) {
+        setSelectedLocalExtensionKey(detail.trim())
+        setProviderListQuery('')
+      }
+    }
+    window.addEventListener(SELECT_LOCAL_PROVIDER_SETTING_EVENT, onSelectLocalProvider)
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(SELECT_LOCAL_PROVIDER_SETTING_EVENT, onSelectLocalProvider)
+      }
+    }
+  }, [])
+  const setSelectedProviderId = (id: string): void => {
+    setSelectedLocalExtensionKey(null)
+    setSelectedProviderIdRaw(id)
+  }
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [addProviderQuery, setAddProviderQuery] = useState('')
   const [subscriptionRegion, setSubscriptionRegion] = useState<SubscriptionRegionFilter>('all')
@@ -471,7 +498,7 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
     if (!result.ok) setSettingsConfigOpenError(result.message ?? t('modelProviderConfigOpenFailed'))
   }
 
-  const view = { t, kun, update, showApiKey, selectControlClass, saveStatus, saveError: providerSaveError, saveIssue, retrySave, zh, provider, sharedConnections, sharedConnectionsError, settingsConfigOpenError, openSettingsConfigFile, credentialRevealError, setSelectedProviderId, addMenuOpen, addProviderQuery, setAddProviderQuery, subscriptionRegion, setSubscriptionRegion, providerListQuery, setProviderListQuery, activeTab, setActiveTab, globalNetworkOpen, setGlobalNetworkOpen, expandedCapabilities, addProviderButtonRef, addProviderDialogRef, pendingImport, setPendingImport, displayProviders, activeProvider, activeRetry, isDraftActive, canEditActiveProviderId, activeKunProviderId, providerProxy, selectSharedModel, updateProviderProxy, setCapabilityExpanded, openAddProviderDialog, closeAddProviderDialog, handleAddProviderDialogKeyDown, handleSubscriptionRegionTabKeyDown, patchProviderProfile, updateModelProvider, updateActiveProviderCredential, toggleActiveProviderCredentialVisibility, flushSharedProviderCredential, updateModelProviderImage, removeModelProviderImage, updateModelProviderSpeech, removeModelProviderSpeech, updateModelProviderTextToSpeech, removeModelProviderTextToSpeech, updateModelProviderMusic, removeModelProviderMusic, updateModelProviderVideo, removeModelProviderVideo, updateModelProviderId, commitProviderDraft, cancelProviderDraft, addModelProvider, addDefaultModelProvider, removeModelProvider, deletingProviderId, runProbe, importPickedModels, activeProbe, probeBusy, probeNotice, activeBaseUrlInvalid, activeImageBaseUrlInvalid, activeSpeechBaseUrlInvalid, activeSpeechToggleDisabled, activeTextToSpeechBaseUrlInvalid, activeMusicBaseUrlInvalid, activeVideoBaseUrlInvalid, activeMissingCredential, providerSetupNeedsApiKey, activeProbeBlocked, activeCursorAccount, activeCursorAccountFresh, activeCursorApiKeyUrl, activeSharedConnection, activeCredentialNeedsReplacement, activeApiKeyPlaceholder, activeApiKeyValue, activeCredentialRevealBusy, activeTokenPlanRegions, filteredProviders, freeProviders, planProviders, apiProviders, grouped, renderProviderButton, freeAddEntries, planAddEntries, apiAddEntries, showPlanAddGroup, renderAddEntry, pendingImportProvider,
+  const view = { t, kun, update, showApiKey, selectControlClass, saveStatus, saveError: providerSaveError, saveIssue, retrySave, zh, provider, sharedConnections, sharedConnectionsError, settingsConfigOpenError, openSettingsConfigFile, credentialRevealError, setSelectedProviderId, selectedLocalExtensionKey, setSelectedLocalExtensionKey, addMenuOpen, addProviderQuery, setAddProviderQuery, subscriptionRegion, setSubscriptionRegion, providerListQuery, setProviderListQuery, activeTab, setActiveTab, globalNetworkOpen, setGlobalNetworkOpen, expandedCapabilities, addProviderButtonRef, addProviderDialogRef, pendingImport, setPendingImport, displayProviders, activeProvider, activeRetry, isDraftActive, canEditActiveProviderId, activeKunProviderId, providerProxy, selectSharedModel, updateProviderProxy, setCapabilityExpanded, openAddProviderDialog, closeAddProviderDialog, handleAddProviderDialogKeyDown, handleSubscriptionRegionTabKeyDown, patchProviderProfile, updateModelProvider, updateActiveProviderCredential, toggleActiveProviderCredentialVisibility, flushSharedProviderCredential, updateModelProviderImage, removeModelProviderImage, updateModelProviderSpeech, removeModelProviderSpeech, updateModelProviderTextToSpeech, removeModelProviderTextToSpeech, updateModelProviderMusic, removeModelProviderMusic, updateModelProviderVideo, removeModelProviderVideo, updateModelProviderId, commitProviderDraft, cancelProviderDraft, addModelProvider, addDefaultModelProvider, removeModelProvider, deletingProviderId, runProbe, importPickedModels, activeProbe, probeBusy, probeNotice, activeBaseUrlInvalid, activeImageBaseUrlInvalid, activeSpeechBaseUrlInvalid, activeSpeechToggleDisabled, activeTextToSpeechBaseUrlInvalid, activeMusicBaseUrlInvalid, activeVideoBaseUrlInvalid, activeMissingCredential, providerSetupNeedsApiKey, activeProbeBlocked, activeCursorAccount, activeCursorAccountFresh, activeCursorApiKeyUrl, activeSharedConnection, activeCredentialNeedsReplacement, activeApiKeyPlaceholder, activeApiKeyValue, activeCredentialRevealBusy, activeTokenPlanRegions, filteredProviders, freeProviders, planProviders, apiProviders, grouped, renderProviderButton, freeAddEntries, planAddEntries, apiAddEntries, showPlanAddGroup, renderAddEntry, pendingImportProvider,
     externalImportOpen, setExternalImportOpen, quickAddEntry, setQuickAddEntry, submitQuickAdd, stagedImportLink, setStagedImportLink, confirmStagedImport,
     importLinkInput, setImportLinkInput, importLinkError, setImportLinkError, stageImportLinkInput }
   return <ProvidersSettingsView view={view} />

@@ -1,6 +1,7 @@
 import { KeyRound, Pencil, RefreshCw, Trash2, X } from 'lucide-react'
 import type { ReactElement } from 'react'
 import type { Account, AccountSession, AuthenticationProviderDeclaration } from '@kun/extension-api'
+import { AccountFeedback } from './ExtensionAccountFeedback'
 import { boundedPlainText } from './safe-text'
 
 type Copy = (chinese: string, english: string) => string
@@ -22,6 +23,8 @@ export function safeAccountVerificationUrl(value: string | undefined): string | 
 
 export function AccountRow({
   account,
+  secretLabel,
+  helpText,
   canManage,
   disabled,
   copy,
@@ -30,6 +33,8 @@ export function AccountRow({
   onDelete
 }: {
   account: Account
+  secretLabel: string
+  helpText?: string
   canManage: boolean
   disabled: boolean
   copy: Copy
@@ -43,7 +48,7 @@ export function AccountRow({
         <div className="truncate text-[10px] font-semibold text-ds-ink">{boundedPlainText(account.label, 128)}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-2 text-[9px] text-ds-faint">
           <span>{accountStatusLabel(account.status, copy)}</span>
-          <span>{authenticationLabel(account.authenticationType, copy)}</span>
+          <span>{account.authenticationType === 'api-key' ? secretLabel : authenticationLabel(account.authenticationType, copy)}</span>
           {account.expiresAt ? <span>{copy('到期', 'expires')} {boundedPlainText(account.expiresAt, 64)}</span> : null}
         </div>
       </div>
@@ -64,9 +69,9 @@ export function AccountRow({
               type="button"
               disabled={disabled}
               onClick={onReplaceApiKey}
-              aria-label={`${copy('替换 API Key', 'Replace API key')} ${boundedPlainText(account.label, 128)}`}
+              aria-label={`${copy('替换', 'Replace')} ${secretLabel} ${boundedPlainText(account.label, 128)}`}
               className="rounded-md p-1.5 text-ds-faint hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
-              title={copy('在受保护窗口原子替换 Key', 'Replace the key atomically in a protected window')}
+              title={[copy(`在受保护窗口替换 ${secretLabel}`, `Replace ${secretLabel} in a protected window`), helpText].filter(Boolean).join('\n')}
             >
               <KeyRound className="h-3.5 w-3.5" />
             </button>
@@ -156,7 +161,7 @@ export function AccountSessionCard({
         </div>
       ) : null}
       {session.expiresAt ? <div className="mt-2 text-[9px] text-ds-faint">{copy('会话到期', 'Session expires')}: {boundedPlainText(session.expiresAt, 64)}</div> : null}
-      {session.message ? <div className="mt-1 text-[9.5px] leading-4 text-ds-muted">{boundedPlainText(session.message, 1_024)}</div> : null}
+      {session.message ? <AccountFeedback detail={session.message} copy={copy} fallback={copy('授权服务提示', 'Authorization service message')} /> : null}
     </div>
   )
 }

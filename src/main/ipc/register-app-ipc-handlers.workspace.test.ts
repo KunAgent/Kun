@@ -769,4 +769,46 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     }
   })
 
+  it('installs the curated ego-browser skill package and refreshes the live runtime', async () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'deepseek-gui-curated-'))
+    const existingSkillsRoot = join(tempRoot, 'existing-skills')
+    const newSkillsRoot = join(tempRoot, 'new-skills')
+    mkdirSync(existingSkillsRoot, { recursive: true })
+    const runtimeRequest = vi.fn(async () => ({ ok: true, status: 200, body: '{}' }))
+    const applySettingsPatch = vi.fn(async () => settings())
+
+    try {
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
+        runtimeRequest,
+        applySettingsPatch
+      }))
+
+      await expect(handlers.get('skill:install-curated')?.(wb.trustedEvent, {
+        rootPath: existingSkillsRoot,
+        skillId: 'ego-browser'
+      })).resolves.toEqual({
+        ok: true,
+        path: join(existingSkillsRoot, 'ego-browser', 'SKILL.md')
+      })
+      expect(existsSync(join(existingSkillsRoot, 'ego-browser', 'skill.json'))).toBe(true)
+      expect(existsSync(join(existingSkillsRoot, 'ego-browser', 'references', 'install.md'))).toBe(true)
+      expect(existsSync(join(existingSkillsRoot, 'ego-browser', 'scripts', 'install.sh'))).toBe(true)
+      expect(runtimeRequest).toHaveBeenCalledWith('/v1/skills/refresh', 'POST')
+      expect(applySettingsPatch).not.toHaveBeenCalled()
+
+      await expect(handlers.get('skill:install-curated')?.(wb.trustedEvent, {
+        rootPath: newSkillsRoot,
+        skillId: 'ego-browser'
+      })).resolves.toEqual({
+        ok: true,
+        path: join(newSkillsRoot, 'ego-browser', 'SKILL.md')
+      })
+      expect(applySettingsPatch).toHaveBeenCalledWith({})
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
 })

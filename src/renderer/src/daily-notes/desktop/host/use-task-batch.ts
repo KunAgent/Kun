@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { UNDATED_NOTE_DAY } from '@shared/daily-notes'
 import { batchDays, collectTaskBatch, type NoteBatchTask, type ParsedNoteTaskLike } from './task-batch'
 
 export type DesktopTaskBatchState = { tasks: NoteBatchTask[]; failedDays: string[] }
@@ -31,7 +32,8 @@ export function useDesktopTaskBatch(input: {
   const revisionRef = useRef(input.notebookRevision)
   revisionRef.current = input.notebookRevision
 
-  const days = batchDays(input.today, [...input.days, input.draftDay])
+  const datedDays = batchDays(input.today, [...input.days, input.draftDay])
+  const days = [UNDATED_NOTE_DAY, ...datedDays]
   const dayKey = days.join(',')
 
   useEffect(() => {

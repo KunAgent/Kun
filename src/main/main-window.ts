@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, nativeTheme } from 'electron'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -14,7 +14,13 @@ import {
 } from './main-window-renderer-recovery'
 import { logError, logInfo, logWarn } from './logger'
 import { appWindowTitleForFlavor } from '../shared/app-environment'
-import { resolveDesktopTitleBarMode } from '../shared/desktop-title-bar'
+import { resolveDesktopTitleBarMode, usesWindowsFusedTitleBar } from '../shared/desktop-title-bar'
+import {
+  applyWindowsTitleBarOverlay,
+  isWindowsOverlayDarkTheme,
+  resolveWindowsTitleBarOverlay
+} from './windows-title-bar-overlay'
+import { isMiniWindowMode } from './window-mini-mode'
 import {
   __dirname,
   appEnvironment,
@@ -92,6 +98,8 @@ export function createWindow(options: {
     options.useSystemTitleBar === true
   )
   const usesCustomDesktopTitleBar = desktopTitleBarMode === 'custom'
+  const usesWindowsOverlay = usesWindowsFusedTitleBar(process.platform, desktopTitleBarMode)
+  const initialTheme = mainState.settledRuntimeSettings?.theme
   const windowTitle = appWindowTitleForFlavor(appEnvironment.flavor)
   const window = new BrowserWindow({
     width: 1280,
@@ -102,6 +110,14 @@ export function createWindow(options: {
     icon: appIcon.isEmpty() ? undefined : appIcon,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : usesCustomDesktopTitleBar ? 'hidden' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 31, y: 22 } : undefined,
+    ...(usesWindowsOverlay
+      ? {
+          titleBarOverlay: resolveWindowsTitleBarOverlay({
+            isDark: isWindowsOverlayDarkTheme(initialTheme),
+            mini: false
+          })
+        }
+      : {}),
     // The sidebar ground is painted translucent over the native material; the
     // under-window material lets a faint, blurred trace of what is behind the
     // window through (the light sidebar material is nearly opaque). The
@@ -119,6 +135,7 @@ export function createWindow(options: {
       // Pass the home dir to the sandboxed preload (it can't require node:os).
       additionalArguments: [
         `--kun-home-dir=${homedir()}`,
+        ...(['darwin', 'win32'].includes(process.platform) ? [`--kundive-workbench=${encodeURIComponent(trustedWorkbenchRendererUrl())}`] : []),
         `--kun-app-environment=${encodeURIComponent(JSON.stringify(appEnvironment))}`,
         `--kun-desktop-title-bar-mode=${desktopTitleBarMode}`
       ]
@@ -246,7 +263,17 @@ export function createWindow(options: {
     if (window.isDestroyed()) return
     handleMainWindowClose(window, event)
   })
+  const onNativeThemeUpdated = (): void => {
+    if (!usesWindowsOverlay) return
+    applyWindowsTitleBarOverlay(window, { mini: isMiniWindowMode(window) })
+  }
+  if (usesWindowsOverlay) {
+    nativeTheme.on('updated', onNativeThemeUpdated)
+  }
   window.on('closed', () => {
+    if (usesWindowsOverlay) {
+      nativeTheme.removeListener('updated', onNativeThemeUpdated)
+    }
     if (recoveryTimer) {
       clearTimeout(recoveryTimer)
       recoveryTimer = null

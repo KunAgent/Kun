@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { CalendarDays, CalendarRange, ChevronRight, Folder, History, Inbox, List, Monitor, MoreHorizontal, Plus, SquareCheck, Tag } from 'lucide-react'
+import { CalendarDays, CalendarRange, ChevronRight, CircleDashed, Folder, History, Inbox, List, ListChecks, Monitor, MoreHorizontal, Plus, SquareCheck, Tag } from 'lucide-react'
 import type { DesktopCopy } from './copy'
 import { desktopListColor, desktopScopeKey, filterDesktopTasks, type DesktopOrganizationSnapshot, type DesktopScope, type DesktopTask } from './model'
 
@@ -7,10 +7,18 @@ export function scopeName(copy: DesktopCopy, snapshot: DesktopOrganizationSnapsh
   return scope.kind === 'list' ? snapshot.lists.find(list => list.id === scope.id)?.name ?? copy.inbox : copy[scope.kind]
 }
 
-export function DesktopNavigation({ copy, snapshot, tasks, today, scope, tags, onScope, onTag, onManage, disabled, inert, hidden, id }: {
+export type DesktopDidaSyncAction = {
+  label: string
+  phase: string
+  conflicts: number
+  onOpen: () => void
+}
+
+export function DesktopNavigation({ copy, snapshot, tasks, today, scope, tags, onScope, onTag, onManage, didaSyncAction, disabled, inert, hidden, id }: {
   copy: DesktopCopy; snapshot: DesktopOrganizationSnapshot; tasks: readonly DesktopTask[]; today: string;
   scope: DesktopScope; tags: readonly string[]; onScope: (scope: DesktopScope) => void; onTag: (tag: string) => void;
-  onManage: (section: 'lists' | 'tags', create?: 'list' | 'tag') => void; disabled: boolean; inert: boolean; hidden: boolean; id: string
+  onManage: (section: 'lists' | 'tags', create?: 'list' | 'tag') => void; didaSyncAction?: DesktopDidaSyncAction;
+  disabled: boolean; inert: boolean; hidden: boolean; id: string
 }) {
   const current = desktopScopeKey(scope)
   const navItem = (target: DesktopScope, Icon: typeof List, nested = false) => {
@@ -36,6 +44,7 @@ export function DesktopNavigation({ copy, snapshot, tasks, today, scope, tags, o
       {navItem({ kind: 'today' }, CalendarDays)}
       {navItem({ kind: 'week' }, CalendarRange)}
       {navItem({ kind: 'inbox' }, Inbox)}
+      {navItem({ kind: 'undated' }, CircleDashed)}
       {navItem({ kind: 'all' }, List)}
       {navItem({ kind: 'completed' }, SquareCheck)}
       {scope.kind === 'earlier' && navItem({ kind: 'earlier' }, History)}
@@ -49,6 +58,21 @@ export function DesktopNavigation({ copy, snapshot, tasks, today, scope, tags, o
         {snapshot.tags.map(tag => <button type="button" key={tag.id} className="dnt-nav-item"
           aria-pressed={tags.includes(tag.id)} onClick={() => onTag(tag.id)}><Tag size={16} aria-hidden="true" /><span className="dnt-ellipsis">{tag.name}</span></button>)}
       </SideDisclosure>
+      {didaSyncAction && (
+        <button
+          type="button"
+          className="dnt-nav-item dnt-side-dida"
+          aria-haspopup="dialog"
+          onClick={didaSyncAction.onOpen}
+        >
+          <span className="dnt-side-dida-dot" data-phase={didaSyncAction.conflicts > 0 ? 'error' : didaSyncAction.phase} aria-hidden="true" />
+          <ListChecks size={15} aria-hidden="true" />
+          <span className="dnt-ellipsis">{didaSyncAction.label}</span>
+          {didaSyncAction.conflicts > 0 && (
+            <span className="dnt-side-dida-badge">{didaSyncAction.conflicts}</span>
+          )}
+        </button>
+      )}
       <footer className="dnt-side-end" title={copy.localOrganization}><Monitor size={15} aria-hidden="true" />{copy.localLabels}</footer>
     </nav>
   )

@@ -94,6 +94,36 @@ describe('reanchorWorkspaceComments', () => {
     expect(comments.find((c) => c.commentId === resolved.commentId)?.line).toBe(2)
   })
 
+  it('validates and rechecks the complete range on the selected side, without a phantom EOF line', async () => {
+    const { repo, baseRevision } = await makeRepo()
+    const workspace = record(repo, baseRevision)
+    const id = workspace.workspaceId
+    const store = new FileReviewStore(await tempDir(), () => NOW, nextId)
+    const rangeLines = ['l1', 'const x = 1', 'l3']
+    const input = {
+      path: 'a.ts', side: 'old' as const, line: 1, body: 'check',
+      anchor: { lineText: 'l1', rangeLines, before: [], after: [] }
+    }
+    await writeFile(join(repo, input.path), 'l1\r\nchanged\r\nl3\r\n')
+    await store.create(id, input, 'user', workspace)
+    await expect(store.create(id, { ...input, side: 'new' }, 'user', workspace)).rejects.toThrow(/range/)
+    await writeFile(join(repo, input.path), `${rangeLines.join('\r\n')}\r\n`)
+    await expect(store.create(id, {
+      ...input, side: 'new', anchor: { ...input.anchor, rangeLines: [...rangeLines, ''] }
+    }, 'user', workspace)).rejects.toThrow(/range/)
+    await store.create(id, { ...input, side: 'new' }, 'user', workspace)
+    await writeFile(join(repo, input.path), `pad\n${rangeLines.join('\n')}`)
+    await reanchorWorkspaceComments(store, workspace)
+    expect((await store.list(id)).comments).toMatchObject([
+      { side: 'old', line: 1, outdated: false }, { side: 'new', line: 2, outdated: false }
+    ])
+    await writeFile(join(repo, input.path), 'pad\nl1\nchanged\nl3')
+    await reanchorWorkspaceComments(store, workspace)
+    expect((await store.list(id)).comments).toMatchObject([
+      { side: 'old', line: 1, outdated: false }, { side: 'new', line: 2, outdated: true, anchor: { rangeLines } }
+    ])
+  })
+
   it('marks comments outdated when the file disappears', async () => {
     const dataDir = await tempDir()
     const { repo, baseRevision } = await makeRepo()

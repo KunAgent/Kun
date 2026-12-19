@@ -8,6 +8,7 @@ export const BUILTIN_HARNESS_IDS = [
   'opencode',
   'opencode2',
   'codemaker',
+  'deveco-code',
   'devin',
   'pi',
   'deepseek-harness',

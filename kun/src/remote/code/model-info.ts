@@ -11,9 +11,9 @@ export type ModelInfoMap = Record<string, RemoteModelInfo>
 type Provider = Pick<ModelConnectionSnapshot['providers'][number], 'id' | 'presetSource' | 'modelCapabilities'>
 
 /** The desktop composer's Fast mode belongs to Codex connections only, as `composerFastModeState` decides. */
-function isCodex(provider: Pick<Provider, 'id' | 'presetSource'>) {
+export function isCodex(provider: Pick<Provider, 'id' | 'presetSource'>) {
   const preset = provider.presetSource?.trim().toLowerCase()
-  return preset === 'codex' || (preset === undefined && provider.id.trim().toLowerCase() === 'codex')
+  return preset === 'codex' || (!preset && /^codex(?:-\d+)?$/iu.test(provider.id.trim()))
 }
 
 /** Known input kinds in wire order; anything else (audio, video…) is not a phone badge. */

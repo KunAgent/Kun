@@ -29,3 +29,15 @@ export function usesCustomDesktopTitleBar(
 ): boolean {
   return resolveDesktopTitleBarMode(platform, mode === 'system') === 'custom'
 }
+
+/**
+ * Windows desktop windows fuse the app menu, workspace switcher, session
+ * header, and native Windows 11 caption buttons (`titleBarOverlay`) into one
+ * 52px top bar. Linux custom mode retains the classic renderer title bar.
+ */
+export function usesWindowsFusedTitleBar(
+  platform: string,
+  mode: DesktopTitleBarMode = resolveDesktopTitleBarMode(platform, false)
+): boolean {
+  return platform === 'win32' && usesCustomDesktopTitleBar(platform, mode)
+}

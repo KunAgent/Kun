@@ -169,7 +169,8 @@ export function useWorkbenchLayout({
     : null
   const rightPanelVisible = route === 'write'
     ? writeAssistantOpen
-    : route === 'papers'
+    // IM has no Code contribution host. Keep its tabs intact for the return trip.
+    : route === 'papers' || route === 'claw'
       ? false
       : route === 'design'
       ? designAssistantOpen || designImplementOpen

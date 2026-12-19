@@ -1,5 +1,6 @@
 import { ModelMetadataStateSchema, ModelMetadataResolutionSchema, ModelCapabilityFactsSchema, ModelReasoningCapabilityMetadata } from '../../../../kun/src/contracts/capabilities-core.js'
 import { ModelMetadataEvidenceSchema } from '../../../../kun/src/contracts/model-metadata-evidence.js'
+import { MemoryExtractionSettingsSchema } from '../../../../kun/src/contracts/agent-memory-extraction.js'
 import { HarnessGatewayBindingSchema } from '../../../../kun/src/contracts/harness-gateway-binding.js'
 import { HarnessProviderOverrideSchema } from '../../../../kun/src/config/kun-config-harness-providers.js'
 import { z } from 'zod'
@@ -566,6 +567,7 @@ export const kunRuntimePatchSchema = z.object({
   memoryDistillationEnabled: z.boolean().optional(),
   memoryDirectivesEnabled: z.boolean().optional(),
   memoryRelationContextEnabled: z.boolean().optional(),
+  memoryExtraction: MemoryExtractionSettingsSchema.optional(),
   instructions: z.object({
     enabled: z.boolean().optional()
   }).strict().optional(),

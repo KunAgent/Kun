@@ -373,30 +373,6 @@ export function RoomsWorkspaceView({
       className="rooms-workspace ds-no-drag relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-ds-main"
     >
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {privateChat && room ? <RoomDirectHeader room={room} models={agentModels.data} onSidebar={onToggleLeftSidebar} onSearch={() => setSearchOpen(!searchOpen)}
-          onProfile={() => isExternalAgent ? drawer.open({ kind: 'agent', agentId }) : openMemoryPanel('soul')} onModels={() => drawer.open({ kind: 'models' })}
-          onFiles={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.files) }} onReminders={openAutomationsPanel}
-          onReset={() => void direct.context('reset')} onConnect={() => void direct.context('workspace')}
-          onApps={() => setAppsOpen(true)}
-          onTasks={() => drawer.section('tasks')} onLookAround={() => void direct.lookAround()} onSession={toggleSession} sessionOpen={sessionOpen} sessionDisabled={false}
-          onMemory={!isExternalAgent && agentId ? toggleMemoryPanel : undefined} memoryOpen={memoryOpen} pendingMemoryCount={companion.candidates.length}
-          onAutomations={toggleAutomationsPanel} automationsOpen={automationsOpen} appsStatus={companion.appsStatus}
-          embedded onToggleLeftSidebar={onToggleLeftSidebar}
-          onInfo={infoBoard.toggle} onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} /> : <RoomHeader room={room} busy={busy} searchOpen={searchOpen}
-          onSidebar={onToggleLeftSidebar}
-          onSearch={() => setSearchOpen((value) => !value)}
-          onApps={() => setAppsOpen(true)}
-          onDetails={() => drawer.section('discussion')}
-          onHandoffs={() => drawer.open({ kind: 'handoffs' })}
-          onMembers={() => drawer.section('members')}
-          onSettings={() => drawer.open({ kind: 'settings' })}
-          onInfo={room?.conversationKind === 'group' ? infoBoard.open : undefined}
-          onRemove={room?.conversationKind === 'group' ? () => removal.request(removalTargetFromRoom(room), 'group') : undefined}
-          onUpdate={(patch) => { if (room) void perform(async () => {
-            const result = await roomsClient.update(room, patch)
-            state.saved(result.room)
-          }) }}
-        />}
         {state.error && dismissedNotices.room !== state.error ? (
           <div
             role="alert"
@@ -547,6 +523,33 @@ export function RoomsWorkspaceView({
             </button>
           </div>
         )}
+      {/* Keep the room header after the scrollable timeline in DOM order (visually
+          pinned first via .rooms-header { order: -1 }) so scrolled no-drag regions
+          cannot mask window dragging in Electron 44/45 (electron/electron#55476). */}
+      {privateChat && room ? <RoomDirectHeader room={room} models={agentModels.data} onSidebar={onToggleLeftSidebar} onSearch={() => setSearchOpen(!searchOpen)}
+        onProfile={() => isExternalAgent ? drawer.open({ kind: 'agent', agentId }) : openMemoryPanel('soul')} onModels={() => drawer.open({ kind: 'models' })}
+        onFiles={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.files) }} onReminders={openAutomationsPanel}
+        onReset={() => void direct.context('reset')} onConnect={() => void direct.context('workspace')}
+        onApps={() => setAppsOpen(true)}
+        onTasks={() => drawer.section('tasks')} onLookAround={() => void direct.lookAround()} onSession={toggleSession} sessionOpen={sessionOpen} sessionDisabled={false}
+        onMemory={!isExternalAgent && agentId ? toggleMemoryPanel : undefined} memoryOpen={memoryOpen} pendingMemoryCount={companion.candidates.length}
+        onAutomations={toggleAutomationsPanel} automationsOpen={automationsOpen} appsStatus={companion.appsStatus}
+        embedded onToggleLeftSidebar={onToggleLeftSidebar}
+        onInfo={infoBoard.toggle} onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} /> : <RoomHeader room={room} busy={busy} searchOpen={searchOpen}
+        onSidebar={onToggleLeftSidebar}
+        onSearch={() => setSearchOpen((value) => !value)}
+        onApps={() => setAppsOpen(true)}
+        onDetails={() => drawer.section('discussion')}
+        onHandoffs={() => drawer.open({ kind: 'handoffs' })}
+        onMembers={() => drawer.section('members')}
+        onSettings={() => drawer.open({ kind: 'settings' })}
+        onInfo={room?.conversationKind === 'group' ? infoBoard.open : undefined}
+        onRemove={room?.conversationKind === 'group' ? () => removal.request(removalTargetFromRoom(room), 'group') : undefined}
+        onUpdate={(patch) => { if (room) void perform(async () => {
+          const result = await roomsClient.update(room, patch)
+          state.saved(result.room)
+        }) }}
+      />}
       {privateChat && room ? <RoomExcalidrawConsumer roomId={room.id} runId={direct.data?.active?.runId} /> : null}
       {openExcalidrawBoard && privateChat ? <RoomExcalidrawPanel boardId={openExcalidrawBoard.boardId}
         workspaceRoot={openExcalidrawBoard.workspaceRoot} title={openExcalidrawBoard.title}

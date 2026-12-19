@@ -14,6 +14,7 @@ import { activePptReviewComposerContexts } from './workbench-ppt-review-context'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
 import { composerSpeedSelection, serviceTierForComposerSelection } from '../chat/composer-fast-mode'
 import type { ComposerFileReference } from '../chat/FloatingComposer'
+import type { ScheduledSendSelection } from '../chat/ScheduledSendPopover'
 import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
 import {
   buildComposerDocumentContextPrompt,
@@ -134,8 +135,15 @@ export function useWorkbenchComposerSubmitController({
     t,
     workspaceRoot
   ])
-  const handleSend = useCallback((): void => {
+  const handleSend = useCallback((schedule?: ScheduledSendSelection): void => {
     void (async (): Promise<void> => {
+      const scheduleOverrides = schedule
+        ? {
+            scheduledFor: schedule.scheduledFor,
+            scheduleTimeZone: schedule.scheduleTimeZone,
+            scheduleMissedPolicy: schedule.scheduleMissedPolicy
+          }
+        : {}
       const v = (input ?? readComposerDraft()).trim()
       const attachmentScope = getAttachmentScope()
       const attachments = route === 'chat' || route === 'ade' || route === 'write' ? composerAttachments : []
@@ -220,7 +228,8 @@ export function useWorkbenchComposerSubmitController({
             agentSurface: taskSurface,
             ...(prepared.displayText ? { displayText: prepared.displayText } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(serviceTier ? { serviceTier } : {}), ...(attachmentIds.length ? { attachmentIds } : {}),
-            ...(publicAttachments.length ? { attachments: publicAttachments } : {}), ...(userFileReferences.length ? { fileReferences: userFileReferences } : {})
+            ...(publicAttachments.length ? { attachments: publicAttachments } : {}), ...(userFileReferences.length ? { fileReferences: userFileReferences } : {}),
+            ...scheduleOverrides
           },
           sendPlanTurn,
           requestAutoPlanBuild,
@@ -385,7 +394,8 @@ export function useWorkbenchComposerSubmitController({
         ...(attachmentIds.length ? { attachmentIds } : {}),
         ...(publicAttachments.length ? { attachments: publicAttachments } : {}),
         ...(userFileReferences.length ? { fileReferences: userFileReferences } : {}),
-        ...(pptReviewContexts.length ? { composerContexts: pptReviewContexts } : {})
+        ...(pptReviewContexts.length ? { composerContexts: pptReviewContexts } : {}),
+        ...scheduleOverrides
       })
     })().catch((error: unknown) => {
       setError(error instanceof Error ? error.message : String(error))

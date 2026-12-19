@@ -354,7 +354,7 @@ describe('JsonSettingsStore', () => {
       openAtLogin: false,
       startMinimized: false,
       useSystemTitleBar: false,
-      closeAction: 'quit',
+      closeAction: 'ask',
       closeToTray: false,
       keepAwake: false
     })

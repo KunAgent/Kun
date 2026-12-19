@@ -26,11 +26,11 @@ async function setup() {
   const params = { threadId: parent.id, intentId: intent.intentId, expectedRevision: intent.revision }
   return { ...f, parent, other, intent, service, start, params, validate }
 }
-it('keeps a native-mode assignment intact when the phone cannot represent its route', async () => {
+it('keeps a native-mode assignment intact on the phone', async () => {
   const { intent } = await setup()
   const assignment = { label: 'Review', agentId: 'codex', model: 'gpt', reasoningEffort: 'ultra' as const }
   const view = dispatchView({ ...intent, recommendation: { ...intent.recommendation, assignments: [assignment] } })
-  expect(view.recommendation.assignments).toBeUndefined()
+  expect(view.recommendation.assignments).toEqual([assignment])
   expect(assignment.reasoningEffort).toBe('ultra')
 })
 it('lists only the authorized parent, sanitizes cards, and advertises exact read/write capabilities', async () => {

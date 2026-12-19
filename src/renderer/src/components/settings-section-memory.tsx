@@ -1,3 +1,4 @@
+import { MemoryExtractionSettings } from './memory/MemoryExtractionSettings'
 import {
   buildMemoryMarkdownExport,
   defaultMemoryExportFileName
@@ -418,6 +419,10 @@ export function MemorySettingsSection({ ctx }: { ctx: Record<string, any> }): Re
               />
             }
           />
+          <div className="border-t border-ds-border-muted py-3">
+            <MemoryExtractionSettings value={kun?.memoryExtraction ?? { mode: 'auto' }}
+              onChange={memoryExtraction => updateKun({ memoryExtraction })} navigate={ctx.openSettingsCategory} />
+          </div>
           <ProjectKnowledgePanel records={memoryRecords ?? []} create={createMemoryRecord} update={updateMemoryRecord} />
           <MemoryDiagnosticsPanel
             diagnostics={memoryDiagnostics}

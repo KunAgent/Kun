@@ -341,7 +341,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
   }
 
   return (
-    <div className="work-tab-strip ds-no-drag" data-work-tab-strip>
+    <div className="work-tab-strip ds-drag" data-work-tab-strip>
       {chrome ? (
         <div className={`flex shrink-0 items-center ${chrome.leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''}`}>
           <SidebarTitlebarToggleButton

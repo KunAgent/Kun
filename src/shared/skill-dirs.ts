@@ -38,3 +38,10 @@ export const COMMON_GLOBAL_SKILL_DIRS: readonly CommonSkillDir[] = [
   { id: 'global-deepseek', scope: 'global', relativePath: '.kun/skills', labelKey: 'pluginSkillRootGlobalDeepseek' }
 ]
 
+/**
+ * Default install target when no writable user preference is saved.
+ * Kun owns and seeds `~/.kun/skills`, whereas shared roots like
+ * `~/.agents/skills` may be created read-only or root-owned by external tools.
+ */
+export const DEFAULT_SKILL_INSTALL_ROOT_ID = 'global-deepseek'
+

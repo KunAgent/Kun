@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ComputerAccessService } from './service'
 import { DesktopUnlockCoordinator } from '../remote-desktop/desktop-unlock'
 import { DesktopActivityGate } from '../remote-desktop/activity-gate'
-import { DESKTOP_DEVICE_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, type Socket, type Frame } from '@kun/remote-protocol'
+import { DESKTOP_DEVICE_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, type ClientDependencies, type Socket, type Frame } from '@kun/remote-protocol'
 
 const host = '11111111-1111-4111-8111-111111111111', controller = '22222222-2222-4222-8222-222222222222'
 const target = '33333333-3333-4333-8333-333333333333', owner = '44444444-4444-4444-8444-444444444444', grant = '55555555-5555-4555-8555-555555555555'
@@ -57,8 +57,9 @@ it('never starts password recovery for Windows, lost focus or a replaced account
   expect(f.invokes.some(call => call.method.startsWith('desktop.unlock.'))).toBe(false)
 })
 afterEach(async () => { for (const service of alive.splice(0)) await service.dispose() })
-function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos') {
-  const calls: Array<{path:string; device:string; body:any}> = [], invokes: any[] = []
+function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos',
+  routing?: { origin: string; routeRelay?(deps: ClientDependencies): ClientDependencies }) {
+  const calls: Array<{path:string; device:string; body:any; routing:string|null}> = [], invokes: any[] = []
   const gate = new DesktopActivityGate()
   let online: Socket | undefined, denyStop = false, currentSession: any
   let paired = initiallyPaired, approvePair = true, preflightDenials = 0, preflightCode = 'REMOTE_SCOPE_REQUIRED'
@@ -67,12 +68,13 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
   let requireGrantForTicket = false, helloDelayMs = 0, presence: boolean | null = true
   const frame = (value: Frame) => online?.onmessage?.({data:JSON.stringify({v:1,...value})})
   const openSystemLogin = vi.fn(async () => {})
-  const service = new ComputerAccessService({ supported:true, name:'Local Mac', origin:'https://api.example.test', gate, openSystemLogin,
+  const service = new ComputerAccessService({ supported:true, name:'Local Mac', origin:'https://api.example.test', gate, openSystemLogin, ...routing,
     account: { getState:async()=>({status:'authenticated',user:{id:owner}}),accessToken:async()=>'token',onState:()=>()=>{},onSessionEnding:()=>()=>{} } as any,
     identity:async(_owner,role)=>({id:role==='host'?host:controller,credential:'a'.repeat(64)}),
     fetch:async(input,init)=>{
       const path=new URL(String(input)).pathname, body=init?.body?JSON.parse(String(init.body)):null
-      calls.push({path,body,device:new Headers(init?.headers).get('X-Kun-Device')!})
+      const headers = new Headers(init?.headers)
+      calls.push({path,body,device:headers.get('X-Kun-Device')!,routing:headers.get('X-Kun-Relay-Routing')})
       if (path.endsWith('/desktop/pairings') && init?.method === 'POST') {
         await pairingDelay
         if (approvePair) paired = true
@@ -123,6 +125,21 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
     denyPreflight:(count:number,code:string)=>{preflightDenials=count;preflightCode=code},presence:(value:boolean|null)=>{presence=value}}
 }
 describe('trusted computer controller',()=>{
+  it.each([
+    ['https://api-kun-server.com', true, true],
+    ['https://api-kun-server.com', false, false],
+    ['https://api.example.test', true, false]
+  ] as const)('negotiates a route only on an enabled official controller (%s, %s)', async (origin, enabled, expected) => {
+    const routeRelay = vi.fn((deps: ClientDependencies) => deps)
+    const f = fixture('max', true, 'macos', { origin, routeRelay: enabled ? routeRelay : undefined })
+    await f.service.refresh()
+    await vi.waitFor(() => expect(f.calls.some(c => c.path.endsWith('/relay-tickets'))).toBe(true))
+    expect(f.calls[0].path).toBe('/api/account/v1/entitlements')
+    expect(routeRelay).toHaveBeenCalledTimes(expected ? 1 : 0)
+    expect(f.calls.filter(c => c.routing).map(c => [c.path, c.device, c.routing]))
+      .toEqual(expected ? [['/api/remote/v1/relay-tickets', controller, '1']] : [])
+  })
+
   it('rechecks the original pairing on return and never requests a replacement grant', async () => {
     const f = fixture()
     await f.service.open(target)
@@ -283,6 +300,18 @@ describe('trusted computer controller',()=>{
     await expect(f.service.open(target)).rejects.toThrow('DESKTOP_CLEANUP_UNCONFIRMED')
     f.denyStop(false);await f.service.confirmClosed()
     expect(f.service.status().active).toBeUndefined();expect(f.gate.busy()).toBe(false)
+  })
+  it('rechecks control intent after membership refresh and before relay dispatch', async () => {
+    const f = fixture()
+    await f.service.open(target)
+    await f.service.invoke('desktop.session.start', { startId: 'start', origin: { kind: 'device', id: target },
+      displayToken: 'display', displayRevision: 'revision', quality: 'balanced' })
+    let focused = true
+    const acquiring = f.service.invoke('desktop.control.acquire', { sessionId: 'session', epoch: 1 }, undefined, () => focused)
+    focused = false
+    await expect(acquiring).rejects.toThrow('DESKTOP_WINDOW_INACTIVE')
+    expect(f.invokes.some(call => call.method === 'desktop.control.acquire')).toBe(false)
+    expect(f.service.status().active?.phase).toBe('connected')
   })
   it('checks a fresh Max entitlement before acquisition and closes the existing session on downgrade',async()=>{
     const f=fixture();await f.service.refresh();await new Promise(resolve=>setTimeout(resolve,10));await f.service.open(target)

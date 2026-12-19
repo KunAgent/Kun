@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const CACHE_VERSION = 3
+const CACHE_VERSION = 4
 
 // Conservative signals that a test mutates module bindings, globals, timers,
 // process state, or shared i18n language and should remain isolated.
@@ -10,6 +10,9 @@ export const GUI_ISOLATION_PATTERN = new RegExp(
     String.raw`\bvi\.(?:mock|doMock|unmock|resetModules|stubEnv|hoisted|useFakeTimers)\s*\(`,
     String.raw`\bvi\.stubGlobal\s*\(\s*(?!['"]IS_REACT_ACT_ENVIRONMENT['"]\s*,)`,
     String.raw`\bmock\.module\s*\(`,
+    // These helpers change the worker's process admission, Manager binding or fs module.
+    String.raw`\b(?:createKunServeRuntime|shutdownOwnedProcesses|configureKunManagerDataPlaneForCurrentProcess)\s*\(`,
+    String.raw`/disk-space-test-support(?:\.js)?['"]`,
     String.raw`\bModule\._load\b`,
     String.raw`\bsyncBuiltinESMExports\b`,
     String.raw`\bprocess\.env(?:\.[A-Za-z0-9_]+|\[[^\]]+\])\s*=`,
@@ -32,10 +35,10 @@ const VITEST_ENV_PATTERN = /@vitest-environment\s+([A-Za-z0-9_-]+)/
 // Explicit isolation overrides for tests that share module-level singletons
 // without matching the static syntax pattern above.
 export const GUI_ALWAYS_ISOLATED = new Set([
-  // Calls setAvailableDiskSpaceForTest(0) on a module-level singleton.
-  'src/main/services/git-checkpoint-service.storage.test.ts',
   // Large base64 data-URL regex hits worker_threads' smaller default V8 stack limit.
   'src/main/kun-account/share-poster-save.test.ts',
+  // The .ts entry imports a .tsx suite that mocks the shared animation clock.
+  'src/renderer/src/components/chat/stream-decode.test.ts',
   // Mutates and asserts module-level lucide lazy-barrel loaded state.
   'src/renderer/src/components/lucide-icon-by-name.test.ts',
   'src/renderer/src/components/lucide-icon-catalog.test.ts'

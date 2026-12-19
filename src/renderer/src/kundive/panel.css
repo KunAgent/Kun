@@ -1,0 +1,114 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f1f4f6;
+  --surface: rgb(255 255 255 / 90%);
+  --ink: #182630;
+  --dim: #536573;
+  --border: rgb(41 63 80 / 14%);
+  --wash: rgb(41 63 80 / 6%);
+  --accent: #006b62;
+  --soft: #def4ee;
+  --danger: #aa3138;
+  --rose: #ffeae8;
+  --primary: #006f64;
+  --on-primary: white;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  accent-color: var(--accent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171b1e;
+    --surface: rgb(37 43 47 / 94%);
+    --ink: #eff5f8;
+    --dim: #b2bfc7;
+    --border: rgb(215 233 255 / 13%);
+    --wash: rgb(215 233 255 / 8%);
+    --accent: #83e4cb;
+    --soft: #20463f;
+    --danger: #ffaaa7;
+    --rose: #482f34;
+    --primary: #77dec4;
+    --on-primary: #10372f;
+  }
+}
+* { box-sizing: border-box; min-width: 0; }
+body, fieldset, p, pre { margin: 0; }
+button, input, textarea, select, fieldset { color: inherit; font: inherit; border: none; margin: 0; padding: 0; background: transparent; }
+button, summary, select, label, .brand, .brand span, .line, .scope strong, .granted, .search { display: flex; align-items: center; gap: 6px; }
+button, summary, select { border-radius: 8px; font-weight: 500; justify-content: center; padding: 6px 9px; }
+button, select { background: var(--wash); }
+button, summary, select, input { cursor: pointer; }
+button:disabled, fieldset:disabled { opacity: .48; cursor: default; }
+button:hover:enabled, summary:hover { background-color: var(--wash); box-shadow: inset 0 0 0 1px var(--border); }
+button:active:enabled { transform: translateY(1px); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
+small, .subtle, .options p, .sharing { font-size: 12px; color: var(--dim); }
+strong { font-weight: 600; }
+.panel { height: 100dvh; display: flex; flex-direction: column; overflow-wrap: anywhere; background: radial-gradient(ellipse at 7% -12%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 52%); }
+.line { justify-content: space-between; }
+header { -webkit-app-region: drag; padding: 11px 14px; user-select: none; }
+header button { -webkit-app-region: no-drag; }
+.brand { margin-right: auto; font-size: 16px; font-weight: 680; letter-spacing: -.5px; }
+.brand span { padding: 6px; border-radius: 10px; background: linear-gradient(140deg, #26b7a0, #03675e); color: white; box-shadow: 0 2px 5px #137c6d25; }
+.brand span svg { width: 19px; height: 19px; }
+.brand small { font-weight: 450; letter-spacing: normal; }
+.close { border-radius: 50%; padding: 6px; color: var(--dim); }
+.stack { display: flex; flex-direction: column; gap: 9px; }
+.stack > * { flex-shrink: 0; }
+main.stack { flex: 1; overflow: auto; scrollbar-width: thin; padding: 2px 14px 14px; gap: 12px; }
+.card { background: var(--surface); border-radius: 15px; box-shadow: inset 0 0 0 1px var(--border), 0 2px 5px #112a4206; padding: 12px; }
+fieldset.card { padding: 4px; }
+.row { width: 100%; background: transparent; justify-content: start; text-align: start; padding: 10px; gap: 8px; }
+.row > svg:first-child, .scope strong svg { color: var(--accent); }
+.row > span, .row > svg:last-child { color: var(--dim); }
+.row strong { margin-left: auto; text-align: end; }
+.row > span, .row small { flex-shrink: 0; max-width: 34%; }
+fieldset.card > div + div { border-top: 1px solid var(--border); }
+.drawer { padding: 6px; }
+.results { max-height: 164px; overflow-y: auto; }
+.results button { width: 100%; background: transparent; text-align: start; justify-content: space-between; }
+.results small { display: block; }
+.search { background: var(--wash); padding: 7px 10px; border-radius: 9px; }
+.search input { flex: 1; cursor: text; }
+.segments { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 11px; padding: 3px; background: var(--wash); }
+.segments button { background: transparent; padding-inline: 4px; }
+.segments button[aria-pressed=true] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 4px #172e4722; }
+.segments + small { text-align: center; }
+.scope .line { flex-wrap: wrap; }
+.scope .line button { font-size: 12px; padding: 4px 7px; }
+.link, .request, .granted { color: var(--accent); }
+.link { background: transparent; }
+input[type=checkbox] { width: 15px; height: 15px; flex: none; }
+.composer { flex: 1 0 auto; }
+textarea { width: 100%; flex: 1 0 64px !important; padding: 4px; font-size: 14px; line-height: 1.6; resize: vertical; border-radius: 7px; }
+textarea::placeholder { color: var(--dim); }
+.voice { display: grid; align-items: center; grid-template-columns: 1fr auto; row-gap: 7px; }
+.voice > .line:first-child { flex-wrap: wrap; }
+.voice > .line:first-child select { max-width: 100%; font-size: 12px; }
+.voice-unavailable { grid-column: 1 / -1; }
+.voice > details { display: contents; }
+summary { font-size: 12px; color: var(--accent); }
+.options, .mic-row, .voice [role=alert] { grid-column: 1 / -1; }
+.options { background: var(--wash); border-radius: 11px; padding: 10px; }
+.mic { flex: 1; touch-action: none; user-select: none; min-height: 35px; color: var(--accent); background: var(--soft); }
+.listening, .listening:disabled { opacity: 1; color: var(--danger); background: var(--rose); }
+.danger, [role=alert], .error { color: var(--danger); }
+.danger { background: var(--rose); }
+.sharing { display: grid; gap: 3px; padding: 4px 2px; }
+.sharing strong { color: var(--ink); }
+.primary, button.primary:hover:enabled { background: var(--primary); color: var(--on-primary); padding: 10px; border-radius: 10px; font-weight: 600; }
+.primary:hover:enabled { filter: brightness(1.08); }
+.step { border-left: 3px solid var(--accent); }
+.step p, pre { white-space: pre-wrap; }
+.step-number { font-variant-numeric: tabular-nums; color: var(--accent); }
+.quote { color: var(--dim); }
+.action { padding: 12px; background: var(--soft); border-radius: 10px; }
+@media (max-width: 365px), (max-height: 600px) {
+  main.stack { gap: 8px; padding: 3px 9px 10px; }
+  header { padding: 8px 9px; }
+  .card { padding: 9px; }
+  .brand small, .segments svg { display: none; }
+}

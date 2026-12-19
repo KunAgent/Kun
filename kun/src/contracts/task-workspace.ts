@@ -163,6 +163,8 @@ export const TaskWorkspaceRecordSchema = z.object({
   workspaceId: z.string().regex(/^tws_[a-z0-9]{8,32}$/),
   ownerThreadId: z.string().min(1),          // initiator: manager thread, one-to-one thread, or Graph thread
   unitId: z.string().optional(),             // bound execution unit
+  /** Host-issued batch intent; never accepted on a workspace creation request. */
+  parallelGroupId: z.string().min(1).optional(),
   label: z.string().max(120).optional(),
   isolation: TaskWorkspaceIsolationSchema,
   sourceRoot: z.string().max(4_096),         // project directory the user picked

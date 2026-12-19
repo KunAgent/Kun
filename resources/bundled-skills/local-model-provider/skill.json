@@ -1,0 +1,27 @@
+{
+  "id": "local-model-provider",
+  "name": "Local Model Provider",
+  "version": "1.0.0",
+  "description": "Create, update, and verify a local Kun extension package that registers a custom model provider on this machine.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/local-model-provider"
+    ],
+    "promptPatterns": [
+      "local-model-provider",
+      "local model provider",
+      "custom model provider extension",
+      "本地模型供应商",
+      "添加本地供应商",
+      "接入本地供应商",
+      "接入自定义供应商"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [
+    "references/provider-extension-guide.md"
+  ],
+  "priority": 15
+}

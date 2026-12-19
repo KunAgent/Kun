@@ -7,10 +7,16 @@ import { rendererRuntimeClient } from '../../agent/runtime-client'
 export function SubagentStopControl({
   childId,
   active,
+  variant = 'default',
+  stopLabel,
+  stoppingLabel,
   t
 }: {
   childId?: string
   active: boolean
+  variant?: 'default' | 'icon'
+  stopLabel?: string
+  stoppingLabel?: string
   t: TFunction<'common'>
 }): ReactElement | null {
   const [stopping, setStopping] = useState(false)
@@ -51,8 +57,9 @@ export function SubagentStopControl({
   }
 
   const action = stopping
-    ? t('subagentStoppingAction', { defaultValue: 'Stopping subagent' })
-    : t('subagentStopAction', { defaultValue: 'Stop subagent' })
+    ? (stoppingLabel ?? t('subagentStoppingAction', { defaultValue: 'Stopping subagent' }))
+    : (stopLabel ?? t('subagentStopAction', { defaultValue: 'Stop subagent' }))
+  const iconOnly = variant === 'icon'
   return (
     <span className="relative shrink-0">
       <button
@@ -62,21 +69,30 @@ export function SubagentStopControl({
           event.stopPropagation()
           void stop()
         }}
-        className="flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold text-ds-faint transition hover:bg-red-500/10 hover:text-ds-danger disabled:cursor-wait disabled:opacity-60"
+        className={iconOnly
+          ? 'flex h-7 w-7 items-center justify-center rounded-full text-ds-muted transition hover:bg-ds-hover hover:text-ds-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60'
+          : 'flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold text-ds-faint transition hover:bg-red-500/10 hover:text-ds-danger disabled:cursor-wait disabled:opacity-60'}
         aria-label={action}
         title={action}
         data-testid="subagent-stop-button"
       >
         {stopping ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+          <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={2} />
+        ) : iconOnly ? (
+          <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
+            <circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" strokeWidth="1.25" />
+            <rect x="6.7" y="6.7" width="6.6" height="6.6" fill="currentColor" rx="1.3" />
+          </svg>
         ) : (
           <Square className="h-3 w-3 fill-current" strokeWidth={2} />
         )}
-        <span className="hidden sm:inline">
-          {stopping
-            ? t('subagentStoppingShort', { defaultValue: 'Stopping' })
-            : t('subagentStopShort', { defaultValue: 'Stop' })}
-        </span>
+        {!iconOnly ? (
+          <span className="hidden sm:inline">
+            {stopping
+              ? t('subagentStoppingShort', { defaultValue: 'Stopping' })
+              : t('subagentStopShort', { defaultValue: 'Stop' })}
+          </span>
+        ) : null}
       </button>
       {error ? (
         <span

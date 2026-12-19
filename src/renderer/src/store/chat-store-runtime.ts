@@ -5,6 +5,7 @@ import type {
   TurnTerminalEvent
 } from '../agent/types'
 import { getProvider } from '../agent/registry'
+import { createTurnRoseObserver } from './turn-rose-signal'
 import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import type { ChatState } from './chat-store-types'
@@ -250,6 +251,7 @@ export function buildThreadEventSink(
   const batch = createBatchedStoreAccess<ChatState>(rawSet, rawGet, isCurrentStream)
   set = batch.set
   get = batch.get
+  const rose = createTurnRoseObserver(binding, get, batch.afterCommit)
   let appliedDeltaSeqFloor = binding.sinceSeq ?? 0
   // Hydrated threads subscribe exactly at their snapshot's high-water mark, so
   // the first accepted event on a stream is live runtime evidence: any pending
@@ -301,6 +303,9 @@ export function buildThreadEventSink(
 
   return {
     runEventBatch: (work) => batch.run(work),
+    onTurnActivity: (event) => {
+      if (isCurrentStream()) rose.observe(event)
+    },
     onSeq: (seq) => {
       if (!isCurrentStream()) return
       heartbeatProbe.noteRealActivity()
@@ -321,6 +326,7 @@ export function buildThreadEventSink(
     },
     onReplaySynchronized: (cursor) => {
       if (!isCurrentStream()) return
+      rose.synchronized()
       resetBusyRecoveryAttempts()
       set((state) => ({
         ...replaySynchronizedPatch(state, boundThreadId, binding.awaitReplaySynchronization, cursor),
@@ -334,6 +340,7 @@ export function buildThreadEventSink(
         armBusyWatchdog(set, get)
         confirmBusyOnce()
       }
+      const previousScheduledCount = get().queuedMessages.filter((message) => Boolean(message.scheduledFor)).length
       set((state) => reduce(state, {
         type: 'user_message_received',
         payload: event,
@@ -341,6 +348,10 @@ export function buildThreadEventSink(
       }))
       const threadId = boundThreadId || get().activeThreadId
       if (threadId) saveQueuedMessagesForThread(threadId, get().queuedMessages)
+      const remainingScheduledCount = get().queuedMessages.filter((message) => Boolean(message.scheduledFor)).length
+      if (remainingScheduledCount !== previousScheduledCount) {
+        void get().refreshThreads()
+      }
     },
     onDeltas: (rawDeltas) => {
       if (!isCurrentStream()) return
@@ -353,6 +364,7 @@ export function buildThreadEventSink(
         deltas.push(delta)
       }
       if (deltas.length === 0) return
+      rose.deltas(deltas)
       resetBusyRecoveryAttempts()
       if (!get().busy) armBusyWatchdog(set, get)
       confirmBusyOnce()
@@ -472,6 +484,40 @@ export function buildThreadEventSink(
     onThreadUpdated: (event) => {
       if (!isCurrentStream()) return
       set((state) => reduce(state, { type: 'thread_metadata_changed', payload: event }))
+    },
+    onTurnScheduleEvent: (event) => {
+      if (!isCurrentStream()) return
+      const threadId = boundThreadId || get().activeThreadId
+      if (event.threadId && threadId && event.threadId !== threadId) return
+      set((state) => {
+        let changed = false
+        const queuedMessages = state.queuedMessages.map((message) => {
+          if (message.deliveryTurnId !== event.turnId) return message
+          changed = true
+          if (event.kind === 'turn_schedule_missed') {
+            return {
+              ...message,
+              scheduleMissedAt: event.scheduleMissedAt ?? new Date().toISOString()
+            }
+          }
+          const updated = { ...message }
+          if (event.scheduledFor) {
+            updated.scheduledFor = event.scheduledFor
+            if (event.scheduleTimeZone) updated.scheduleTimeZone = event.scheduleTimeZone
+            if (event.scheduleMissedPolicy) updated.scheduleMissedPolicy = event.scheduleMissedPolicy
+            delete updated.scheduleMissedAt
+          } else {
+            delete updated.scheduledFor
+            delete updated.scheduleTimeZone
+            delete updated.scheduleMissedPolicy
+            delete updated.scheduleMissedAt
+          }
+          return updated
+        })
+        return changed ? { queuedMessages } : {}
+      })
+      if (threadId) saveQueuedMessagesForThread(threadId, get().queuedMessages)
+      void get().refreshThreads()
     },
     onTurnComplete: (event: TurnTerminalEvent = { status: 'completed' }) => {
       if (!isCurrentStream()) return

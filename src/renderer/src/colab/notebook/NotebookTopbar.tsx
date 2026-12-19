@@ -61,7 +61,7 @@ export function NotebookTopbar({
     : Boolean(runtime.session || runtime.connection)
 
   return (
-    <div className="ds-stage-inset shrink-0 border-b border-ds-border-muted">
+    <div className="ds-stage-inset -order-1 shrink-0 border-b border-ds-border-muted">
       <header className="ds-topbar-surface relative z-20 flex min-h-[50px] w-full items-center justify-between gap-3 overflow-visible px-3.5">
         <div
           className={`flex min-w-0 items-center gap-2 ${

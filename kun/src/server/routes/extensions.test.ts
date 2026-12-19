@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -98,6 +98,93 @@ describe('extension management routes', () => {
     expect(cancelled.status).toBe(200)
     expect(cancelled.body).toMatchObject({ accepted: true, job: { state: 'cancelled' } })
     expect(cancelAdmin).toHaveBeenCalledWith(job.id)
+  })
+
+  it('activates reviewed local providers only in the approved workspace and gates reload escalation', async () => {
+    const runtime = await createRuntime()
+    const router = buildExtensionManagementRouter(runtime)
+    const root = cleanupRoots.at(-1)!
+    const directory = join(root, 'local-model')
+    const workspaceRoot = join(root, 'workspace')
+    const extensionId = 'acme.demo'
+    const permissions = ['accounts.read', 'accounts.use:models', 'providers.register']
+    await writeExtensionSource(directory, '1.0.0', permissions)
+    const path = join(directory, 'kun-extension.json')
+    const manifest = JSON.parse(await readFile(path, 'utf8'))
+    manifest.activationEvents = ['onProvider:models', 'onAuthentication:access']
+    manifest.contributes = {
+      modelProviders: [{ id: 'models', displayName: 'Demo models', authenticationProviderId: 'access' }],
+      authentication: [{ id: 'access', type: 'api-key', displayName: 'Demo access' }]
+    }
+    await writeFile(path, JSON.stringify(manifest))
+    const activate = vi.spyOn(runtime.manager, 'activate').mockResolvedValue({} as never)
+    const install = {
+      source: 'development', path: directory, grantedPermissions: permissions, enable: false,
+      providerReview: { workspaceRoot, extensionId, expectedVersion: '1.0.0' }
+    }
+    const mismatch = await dispatch(router, 'POST', '/v1/extensions/install', {
+      ...install, providerReview: { ...install.providerReview, extensionId: 'acme.other' }
+    }, true)
+    expect(mismatch.status).toBeGreaterThanOrEqual(400)
+    expect(await runtime.registry.get(extensionId)).toBeUndefined()
+    expect((await dispatch(router, 'POST', '/v1/extensions/install', install, true)).status).toBe(201)
+    const key = runtime.packageManager.paths.workspaceKey(workspaceRoot)
+    const entry = await runtime.registry.get(extensionId)
+    expect(entry?.globallyEnabled).toBe(false)
+    expect(entry?.workspaceEnablement).toEqual({ [key]: true })
+    expect(entry?.workspacePermissionGrants).toEqual({ [key]: permissions })
+    expect(activate).toHaveBeenCalledWith(extensionId, 'onProvider:models', { workspaceRoot })
+    const endpoint = `/v1/extensions/${extensionId}`
+    for (const change of ['disable', 'enable']) {
+      expect((await dispatch(router, 'POST', `${endpoint}/${change}`, { workspaceRoot }, true)).status).toBe(200)
+    }
+    expect(activate).toHaveBeenCalledTimes(2)
+    const scope = { workspaceRoot, expectedVersion: '1.0.0', expectedPath: entry!.development!.path }
+    const reload = (body: object) => dispatch(router, 'POST', `${endpoint}/reload`, body, true)
+    expect((await reload(scope)).status).toBe(200)
+    expect(activate).toHaveBeenCalledTimes(3)
+    manifest.version = '1.1.0'
+    manifest.permissions.push('ui.actions')
+    await writeFile(path, JSON.stringify(manifest))
+    const changed = { ...scope, expectedVersion: manifest.version }
+    expect((await reload(changed)).status).toBeGreaterThanOrEqual(400)
+    expect((await reload({ ...changed, permissions })).status).toBeGreaterThanOrEqual(400)
+    expect(activate).toHaveBeenCalledTimes(3)
+    expect((await runtime.registry.get(extensionId))?.workspacePermissionGrants).toEqual({ [key]: permissions })
+    expect((await reload({ ...changed, permissions: manifest.permissions })).status).toBe(200)
+    expect((await runtime.registry.get(extensionId))?.workspacePermissionGrants).toEqual({ [key]: manifest.permissions })
+    expect(activate).toHaveBeenCalledTimes(4)
+  })
+
+  it.each(['archive', 'development'])('projects public authentication text for %s providers', async (source) => {
+    const runtime = await createRuntime()
+    const router = buildExtensionManagementRouter(runtime)
+    const root = cleanupRoots.at(-1)!
+    const directory = join(root, 'provider')
+    const permissions = ['providers.register', 'accounts.read', 'accounts.manage:models']
+    await writeExtensionSource(directory, '1.0.0', permissions)
+    const path = join(directory, 'kun-extension.json')
+    const manifest = JSON.parse(await readFile(path, 'utf8'))
+    const declaration = {
+      id: 'access', type: 'api-key', displayName: 'Demo access',
+      secretLabel: 'Personal token', helpText: 'Open Settings & Tokens.'
+    }
+    manifest.contributes = {
+      modelProviders: [{ id: 'models', displayName: 'Demo models', authenticationProviderId: 'access' }],
+      authentication: [declaration]
+    }
+    await writeFile(path, JSON.stringify(manifest))
+    const archive = join(root, 'provider.kunx')
+    if (source === 'archive') await packKunx(directory, archive, { compatibility })
+    const installed = await dispatch(router, 'POST', '/v1/extensions/install', {
+      source, path: source === 'archive' ? archive : directory, grantedPermissions: permissions
+    }, true)
+    expect(installed.status).toBe(201)
+    const listed = await dispatch(router, 'GET', '/v1/extensions', undefined, true)
+    const entry = listed.body.extensions[0]
+    const version = source === 'archive' ? entry.versions[0] : entry.development
+    expect(version.modelProviders[0].authenticationProviderId).toBe('access')
+    expect(version.authentication).toEqual([declaration])
   })
 
   it('projects launchable view metadata before workspace trust is granted', async () => {

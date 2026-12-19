@@ -12,6 +12,8 @@ import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useDeferredRender } from '../../hooks/use-deferred-render'
 import { DiffView } from '../DiffView'
 import { AssistantMarkdown, stripHtmlComments } from './AssistantMarkdown'
+import { useLiveAssistantStreaming } from './live-assistant-streaming'
+import { StreamedPlainText } from './StreamedInlineText'
 import { GeneratedFilesPanel } from './message-timeline-bubbles'
 import {
   isBackgroundSubagentNoticeBlock
@@ -103,6 +105,7 @@ export function ProcessSectionRow({
         )
       : []
   const hasDetails = sectionHasDetails(section, t)
+  const liveStreaming = useLiveAssistantStreaming()
   const active = processSectionHasActiveWork(section, processing)
   const errorTone = processSectionErrorTone(section.blocks)
   // Tool failures stay quiet on the batch header: only runtime/system errors
@@ -241,7 +244,7 @@ export function ProcessSectionRow({
           onClick={() => canToggleSection && setUserExpanded(true)}
           className="mt-0.5 line-clamp-2 max-w-full text-left text-[12.5px] leading-5 text-ds-faint/85 transition hover:text-ds-muted"
         >
-          {liveReasoningPreview}
+          <StreamedPlainText text={liveReasoningPreview} streaming={liveStreaming && active && processing} unit="grapheme" />
         </button>
       ) : null}
 
@@ -255,6 +258,7 @@ export function ProcessSectionRow({
             section.kind === 'reasoning' ? (
             <div className="ds-markdown text-[13.5px] leading-6 text-ds-faint">
               <AssistantMarkdown
+                decode
                 text={reasoningText}
                 plainText={section.blocks.some((block) => block.renderMode === 'plain-text')}
                 safeMarkdown={section.blocks.some((block) => block.renderMode === 'safe-markdown')}

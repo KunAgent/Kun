@@ -381,27 +381,6 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
 
   return (
     <div className="ds-drag flex h-full min-h-0 flex-col bg-ds-main">
-      <div className="ds-stage-inset shrink-0">
-        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
-          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
-            <div
-              className={`flex min-w-0 items-center gap-2.5 ${
-                leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''
-              }`}
-            >
-              <SidebarTitlebarToggleButton
-                onClick={onToggleLeftSidebar}
-                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              />
-              <h1 className="min-w-0 flex-1 truncate text-[15px] font-medium text-ds-muted">
-                {t('workflow')}
-              </h1>
-            </div>
-          </div>
-        </header>
-      </div>
-
       <main className="ds-no-drag min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-8">
         <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -581,6 +560,27 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
           })()}
         </div>
       </main>
+
+      <div className="ds-stage-inset -order-1 shrink-0">
+        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
+          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <div
+              className={`flex min-w-0 items-center gap-2.5 ${
+                leftSidebarCollapsed ? 'ds-window-controls-collapsed-titlebar-inset' : ''
+              }`}
+            >
+              <SidebarTitlebarToggleButton
+                onClick={onToggleLeftSidebar}
+                title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+                ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
+              />
+              <h1 className="min-w-0 flex-1 truncate text-[15px] font-medium text-ds-muted">
+                {t('workflow')}
+              </h1>
+            </div>
+          </div>
+        </header>
+      </div>
 
       {runInputTarget ? (
         <RunInputDialog

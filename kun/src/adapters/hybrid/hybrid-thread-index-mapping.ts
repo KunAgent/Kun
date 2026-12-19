@@ -10,6 +10,7 @@ import {
 } from '../../contracts/policy.js'
 import type { ThreadStoreListOptions } from '../../ports/thread-store.js'
 import { resolveThreadAgentSurface } from '../../domain/thread.js'
+import { summarizeScheduledTurns } from '../../domain/scheduled-turn.js'
 import { executionTasksAsTodos } from '../../tasks/execution-task-state.js'
 import { isCodeWorkbenchThread, isWorkWorkbenchThread } from '../../domain/thread-list-query.js'
 
@@ -79,7 +80,8 @@ export function rowFromIndexRecord(record: ThreadIndexRecord, paths: {
       planBuildAdmissionCapabilityHash: thread.planBuildAdmissionCapabilityHash,
       planBuildAdmissionFrozen: thread.planBuildAdmissionFrozen,
       // Rows written before this field stay without it; readers treat absence as unknown.
-      turnCount: Array.isArray(thread.turns) ? thread.turns.length : undefined
+      turnCount: Array.isArray(thread.turns) ? thread.turns.length : undefined,
+      ...summarizeScheduledTurns(thread.turns)
     }),
     created_at: thread.createdAt, updated_at: thread.updatedAt,
     created_at_ms: isoToMillis(thread.createdAt), updated_at_ms: isoToMillis(thread.updatedAt),
@@ -121,7 +123,12 @@ type ExtensionThreadMetadata = Pick<ThreadRecord,
   | 'extensionProfile' | 'extensionBudget' | 'toolCatalogEpoch' | 'planBuildRunId' | 'workbenchOrigin' | 'taskOrigin'
   | 'collaboration' | 'executionConfig'
   | 'planBuildAdmissionFingerprint' | 'planBuildAdmissionCapabilityHash'
-  | 'planBuildAdmissionFrozen' | 'activityAt'> & { turnCount?: number }
+  | 'planBuildAdmissionFrozen' | 'activityAt'> & {
+    turnCount?: number
+    scheduledTurnCount?: number
+    nextScheduledTurnAt?: string
+    missedScheduledTurnCount?: number
+  }
 
 export function needsSummaryMetadataRepair(row: ThreadRow): boolean {
   return parseJson<{ summaryMetadataVersion?: number }>(row.extension_metadata_json)?.summaryMetadataVersion !== 1

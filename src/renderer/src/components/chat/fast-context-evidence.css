@@ -1,0 +1,172 @@
+.ds-fc-evidence-summary,
+.ds-fc-coverage-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  list-style: none;
+  user-select: none;
+}
+
+.ds-fc-evidence-summary,
+summary.ds-fc-coverage-label {
+  cursor: pointer;
+}
+
+.ds-fc-evidence-summary::-webkit-details-marker,
+.ds-fc-coverage-label::-webkit-details-marker {
+  display: none;
+}
+
+.ds-fc-evidence-summary:is(:hover, :focus-visible),
+.ds-fc-evidence-item[open] > summary,
+summary.ds-fc-coverage-label:is(:hover, :focus-visible) {
+  background-color: var(--ds-surface-hover);
+}
+
+.ds-fc-coverage-label:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: -2px;
+}
+
+.ds-fc-evidence-list,
+.ds-fc-evidence-item,
+.ds-fc-coverage {
+  min-width: 0;
+}
+
+.ds-fc-evidence-list {
+  margin-block: 2px;
+}
+
+.ds-fc-evidence-list .ds-fc-evidence-summary {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 174px) minmax(min(88px, 40%), 1fr) 14px;
+  gap: 8px;
+  min-height: 24px;
+  margin-inline: -6px;
+  padding: 0 6px;
+  line-height: 18px;
+}
+
+.ds-fc-evidence-list .ds-fc-evidence-item[open] > summary > span:not(.ds-fc-evidence-icon) {
+  font-weight: 600;
+}
+
+.ds-fc-evidence-icon {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+/* FileTypeIcon resolves TS and TSX to the same generic code glyph. */
+.ds-fc-evidence-icon [data-file-icon='ts'] {
+  display: none;
+}
+
+.ds-fc-evidence-icon:has([data-file-icon='ts']) {
+  background: #3178c6;
+  border-radius: 2px;
+  color: white;
+  font: 700 9px/1 sans-serif;
+  direction: ltr;
+}
+
+.ds-fc-evidence-icon:has([data-file-icon='ts'])::before {
+  content: 'TS';
+}
+
+.ds-fc-chevron {
+  flex: none;
+}
+
+.ds-fc-chevron:dir(rtl) {
+  transform: rotate(180deg);
+}
+
+:is(.ds-fc-evidence-item, .ds-fc-coverage)[open] > summary .ds-fc-chevron {
+  transform: rotate(90deg);
+}
+
+@media (hover: hover) {
+  .ds-fc-evidence-list .ds-fc-evidence-item:not([open]) > summary:not(:hover, :focus-visible) .ds-fc-chevron {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-fc-chevron {
+    transition: transform var(--ds-duration-functional) ease, opacity var(--ds-duration-functional) ease;
+  }
+}
+
+.ds-fc-evidence-clip {
+  margin-block: 4px 7px;
+  margin-inline: 23px 0;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+
+/* Share one gutter across wrapped lines without inserting numbers into the source text. */
+.ds-fc-evidence-clip pre:has(.ds-fc-evidence-line) {
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  column-gap: 10px;
+}
+
+.ds-fc-evidence-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-height: 1lh;
+}
+
+.ds-fc-evidence-line::before {
+  content: attr(data-line);
+  color: var(--ds-text-muted);
+  text-align: end;
+  user-select: none;
+}
+
+.ds-fc-coverage-label {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  gap: 5px;
+  margin-inline: -6px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--ds-warning) 60%, var(--ds-text));
+}
+
+.ds-fc-coverage-label svg {
+  flex: none;
+}
+
+.ds-fc-coverage > ul {
+  padding: 0 6px 4px;
+  font-size: 11.5px;
+  color: var(--ds-text-muted);
+  overflow-wrap: anywhere;
+}
+
+@container fast-context (max-width: 440px) {
+  .ds-fc-evidence-list .ds-fc-evidence-summary {
+    grid-template-columns: 15px minmax(0, 1fr) minmax(64px, auto) 14px;
+  }
+}
+
+@container fast-context (max-width: 280px) {
+  .ds-fc-evidence-list .ds-fc-evidence-summary {
+    gap: 4px;
+    margin-inline: -2px;
+    padding-inline: 2px;
+  }
+
+  .ds-fc-evidence-clip {
+    margin-inline: 0;
+  }
+}

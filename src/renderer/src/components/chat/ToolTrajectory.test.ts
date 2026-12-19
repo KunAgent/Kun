@@ -80,6 +80,18 @@ describe('live process trajectory', () => {
     vi.unstubAllGlobals()
   })
 
+  it('draws a settled fork on the first live preview frame, but never on a manual remount', async () => {
+    await render([done, ...settled])
+    const strokes = host.querySelectorAll<SVGGElement>('.ds-trace-draw.ds-trace-merge')
+    expect([...strokes].map(group => group.dataset.lane)).toEqual(['1', '2'])
+    expect([...strokes].map(group => group.style.getPropertyValue('--trace-wait'))).toEqual(['360ms', '360ms'])
+    expect(host.querySelector('[data-lane="0"].ds-trace-draw')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('.ds-trace-preview')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!.click())
+    expect(host.querySelectorAll('.ds-trace-join')).toHaveLength(2)
+    expect(host.querySelector('.ds-trace-draw, .ds-trace-merge')).toBeNull()
+  })
+
   it('only draws new arrivals, then joins a fast batch after the last incoming stroke', async () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
     await render([done, tool('a', 'pending'), tool('b', 'pending')])

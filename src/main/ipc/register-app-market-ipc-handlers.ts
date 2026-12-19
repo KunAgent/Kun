@@ -1,3 +1,4 @@
+import { kunFetch } from '../kun-client-http'
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { KUN_HUB_SOURCE_ID } from '../../shared/market/market-types'
@@ -43,7 +44,7 @@ export function registerAppMarketIpcHandlers(
     fetcher: marketFetch
   })
 
-  const hub = options.account ? new KunHubMarket(options.account, marketFetch) : undefined
+  const hub = options.account ? new KunHubMarket(options.account, kunFetch) : undefined
   handleTrusted('market:list-sources', () => [
     ...(hub ? [KUN_HUB_SOURCE] : []),
     ...service.listSources()

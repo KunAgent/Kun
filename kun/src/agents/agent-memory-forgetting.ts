@@ -33,6 +33,14 @@ function recordRejected(error: unknown) {
   return error instanceof z.ZodError || error instanceof ServiceManagerHttpError && error.status === 400
 }
 
+/** Recheck just this capture before a retry can send evidence to another account. */
+export async function captureForgotten(service: AgentMemoryService, job: AgentMemoryCapture) {
+  if (!job.snapshot) return false
+  const store = service.store()
+  if (!store.isForgotten) throw new Error('memory forgetting ledger unavailable')
+  return jobIsForgotten(service, store.isForgotten.bind(store), job)
+}
+
 async function jobIsForgotten(service: AgentMemoryService, isForgotten: IsForgotten, job: ScrubRow['value']) {
   if (job.phase === 'capture' && job.snapshot) {
     const snapshot = job.snapshot

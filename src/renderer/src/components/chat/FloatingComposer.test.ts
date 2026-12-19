@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, create as createRenderer } from 'react-test-renderer'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import {
   FloatingComposer,
   shouldShowUsageHistory,
@@ -250,7 +251,7 @@ describe('FloatingComposer Graph entry', () => {
       workspaceRoot: '/Users/test/code/acme-project',
       threads: []
     })
-    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),
@@ -380,7 +381,7 @@ describe('FloatingComposer Graph entry', () => {
       workspaceRoot: '/Users/test/code/acme-project',
       threads: []
     })
-    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),
@@ -494,7 +495,7 @@ describe('FloatingComposer Graph entry', () => {
       refreshThread: vi.fn().mockResolvedValue(undefined)
     })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('document', createComposerTestDocument())
     vi.stubGlobal('HTMLElement', class {})
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),

@@ -15,6 +15,7 @@ import {
   kunThreadCancelQueuedPath,
   kunThreadCompactPath,
   kunThreadQueuePositionPath,
+  kunThreadTurnSchedulePath,
   kunThreadQueueResumePath,
   kunThreadGoalPath,
   kunThreadReviewPath,
@@ -42,7 +43,8 @@ import type {
   CoreThreadRuntimeStateJson,
   CoreThreadRuntimeStateBatchResponseJson,
   CoreThreadSummaryJson,
-  CoreThreadTodosResponseJson
+  CoreThreadTodosResponseJson,
+  CoreUpdateQueuedTurnScheduleResponseJson
 } from './kun-contract'
 import type {
   ThreadRuntimeState,
@@ -211,6 +213,30 @@ export class KunRuntimeThreadServices extends KunRuntimeProviderServices {
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'failed to reorder queued turn'))
     }
+  }
+
+  async updateQueuedTurnSchedule(
+    threadId: string,
+    turnId: string,
+    input: {
+      sendNow?: boolean
+      scheduledFor?: string
+      scheduleTimeZone?: string
+      scheduleMissedPolicy?: 'pause' | 'send_immediately'
+    }
+  ): Promise<CoreUpdateQueuedTurnScheduleResponseJson> {
+    const response = await rendererRuntimeClient.runtimeRequest(
+      kunThreadTurnSchedulePath(threadId, turnId),
+      'PATCH',
+      JSON.stringify(input)
+    )
+    if (!response.ok) {
+      throw runtimeErrorToError(readRuntimeError(response.body, 'failed to update scheduled turn'))
+    }
+    return readRuntimeJson<CoreUpdateQueuedTurnScheduleResponseJson>(
+      response.body,
+      'runtime returned an invalid schedule update response'
+    )
   }
 
   async resumeQueuedTurns(threadId: string): Promise<{ started: boolean; turnId?: string }> {

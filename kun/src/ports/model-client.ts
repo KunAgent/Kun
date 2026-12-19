@@ -118,8 +118,10 @@ export type ModelRequest = {
    * reusing the single Kun process (kun#workflow-multi-provider).
    */
   providerId?: string
-  /** App-owned text utility with an explicit provider and no transcript diagnostics. */
+  /** App-owned utility with an explicit provider and no transcript diagnostics. */
   privateModelUtility?: true
+  /** In addition to maxRetryAttempts: 0, forbid HTTP error recovery and diagnostic probes. */
+  disableHttpRecovery?: true
   /**
    * Declared routing identity when a routing layer (route pool, account
    * group) deliberately switches targets within one turn. `providerId` still

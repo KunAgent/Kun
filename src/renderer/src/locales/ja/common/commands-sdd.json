@@ -516,7 +516,7 @@
   "sidebarFolderDeleteConfirmButton": "フォルダーを削除",
   "sidebarFolderAriaLabel": "{{name}}、{{count}} 件のスレッド",
   "sidebarFolderEmpty": "スレッドをここにドラッグ",
-  "sidebarWorkspaceShowMore": "次の {{count}} 件を表示",
+  "sidebarWorkspaceShowMore": "もっと見る",
   "sidebarWorkspaceShowLess": "表示を少なくする",
   "sidebarWorkspaceArchiveThreads": "このプロジェクト内のすべてのスレッドをアーカイブする",
   "sidebarWorkspaceArchiveDialogTitle": "{{name}} のスレッドをアーカイブしますか?",

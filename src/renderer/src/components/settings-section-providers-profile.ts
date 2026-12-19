@@ -276,6 +276,9 @@ export function modelProviderDeletionKunPatch(input: {
   if (matches(currentKun.contextCompaction?.summaryProviderId)) {
     patch.contextCompaction = { summaryProviderId: '', summaryModel: '' }
   }
+  if (matches(currentKun.lab?.kundive?.providerId)) {
+    patch.lab = { kundive: { providerId: '', accountId: '', model: '' } }
+  }
   if (matches(currentKun.fastContext?.providerId)) {
     patch.fastContext = { providerId: '', model: '' }
   }

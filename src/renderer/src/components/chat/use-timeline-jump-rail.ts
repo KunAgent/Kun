@@ -1,5 +1,36 @@
 import { useEffect, type RefObject } from 'react'
-import { activeTimelineTurnKey, timelineJumpRailLeft, timelineJumpRailPreviewLeft } from './message-timeline-jump-preview'
+import { stableTurnKey, type Turn } from './message-timeline-turns'
+import {
+  activeTimelineTurnKey, timelineJumpPreviewMetadata, timelineJumpRailLeft, timelineJumpRailPreviewLeft,
+  turnPreview, turnResponsePreview, type TimelineJumpPreviewMetadata
+} from './message-timeline-jump-preview'
+
+export type TimelineJumpAnchor = TimelineJumpPreviewMetadata & {
+  key: string
+  index: number
+  title: string
+  prompt: string
+}
+
+export function timelineJumpAnchors(
+  turns: readonly Turn[], hiddenTurnCount: number, questionLabel: (index: number) => string
+): TimelineJumpAnchor[] {
+  const anchors: TimelineJumpAnchor[] = []
+  let index = 0
+  turns.forEach((turn, turnIndex) => {
+    if (!turn.user) return
+    index++
+    if (turnIndex < hiddenTurnCount) return
+    const key = stableTurnKey(turn, turnIndex)
+    const fallback = questionLabel(index)
+    anchors.push({
+      key, index,
+      title: turnPreview(turn, fallback), prompt: turnResponsePreview(turn, fallback),
+      ...timelineJumpPreviewMetadata(turn)
+    })
+  })
+  return anchors
+}
 
 export function useTimelineJumpRail({ containerRef, turnRefMap, visibleTurnAnchors, setActiveTurnKey, setJumpRailLayout }: {
   containerRef: RefObject<HTMLDivElement | null>

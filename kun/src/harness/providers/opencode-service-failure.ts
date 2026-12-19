@@ -11,10 +11,18 @@ import { join } from 'node:path'
 import type { ProviderEnv, ProviderFailure, ProviderFailureContext } from './provider-module.js'
 import { xdgDataHome } from './support.js'
 
-export type OpenCodeEngine = { displayName: string; command: string; apps: readonly string[] }
+export type OpenCodeEngine = {
+  displayName: string
+  command: string
+  apps: readonly string[]
+  configFile?: string
+  configEnv?: string
+  dotDir?: string
+}
 
-// OpenCode2 says "Internal service failure"; OpenCode 1.18 says "OpenCode service failure".
-const SERVICE_FAILURE = /(?:internal|opencode) service failure/i
+// OpenCode2 says "Internal service failure"; OpenCode 1.18 says "OpenCode service failure";
+// DevEco Code says "DevEco Code service failure".
+const SERVICE_FAILURE = /(?:internal|opencode|deveco code) service failure/i
 // SQLite errors from a database whose schema another OpenCode version changed.
 const SCHEMA_FAILURE = /no such (?:column|table): [\w.]+|has no session table/i
 const TAIL_BYTES = 256 * 1024
@@ -37,6 +45,14 @@ export function openCodeIsolationEnv(input: { dir: string; message: string }): R
   const file = join(input.dir, 'opencode.json')
   writeFileSync(file, '{}\n')
   return { XDG_CONFIG_HOME: input.dir, OPENCODE_CONFIG_DIR: input.dir, OPENCODE_CONFIG: file, OPENCODE_CONFIG_CONTENT: '{}' }
+}
+
+/** DevEco Code's renamed config isolation equivalent of `openCodeIsolationEnv`. */
+export function devEcoIsolationEnv(input: { dir: string; message: string }): Record<string, string> | undefined {
+  if (!isOpenCodeServiceFailure(input.message)) return undefined
+  const file = join(input.dir, 'deveco.json')
+  writeFileSync(file, '{}\n')
+  return { XDG_CONFIG_HOME: input.dir, DEVECO_CONFIG_DIR: input.dir, DEVECO_CONFIG: file, DEVECO_CONFIG_CONTENT: '{}' }
 }
 
 export type OpenCodeLogEvidence = { file: string; lines: string[] }
@@ -67,14 +83,17 @@ const clip = (value: string): string => value.length > CLIP ? `${value.slice(0, 
 /** One readable line per log entry; undefined when the entry is not evidence. */
 export function summarizeOpenCodeLogLine(line: string, sinceMs: number): string | undefined {
   if (NOISE.some((pattern) => pattern.test(line))) return undefined
-  // OpenCode2: `timestamp=... level=WARN ... message="..." key=value`.
-  const structured = line.match(/\btimestamp=(\S+)\s+level=(\w+)/)
+  // OpenCode2: `timestamp=... level=WARN ...`; DevEco Code quotes local time: `timestamp="2026-12-14 09:00:08" level=ERROR ...`.
+  const structured = line.match(/\btimestamp=(?:"([^"]+)"|(\S+))\s+level=(\w+)/)
   if (structured) {
-    if (Date.parse(structured[1]!) < sinceMs) return undefined
+    const rawStamp = structured[1] ?? structured[2]!
+    const hasZone = /(?:Z|[+-]\d\d:?\d\d)$/i.test(rawStamp)
+    const parsedStamp = Date.parse(rawStamp.includes(' ') ? rawStamp.replace(' ', 'T') : rawStamp)
+    if (hasZone && Number.isFinite(parsedStamp) && parsedStamp < sinceMs) return undefined
     const entry = fields(line)
     const status = Number(entry['http.status'])
     if (status >= 400) return `${entry['http.method'] ?? ''} ${entry['http.url'] ?? ''} -> ${status}`.trim()
-    const level = structured[2]!.toUpperCase()
+    const level = structured[3]!.toUpperCase()
     if (level !== 'ERROR' && level !== 'WARN' && level !== 'FATAL') return undefined
     const text = entry.message ?? entry.msg ?? ''
     const subject = entry.target ?? entry.name ?? entry.plugin ?? entry.id
@@ -125,8 +144,11 @@ export function explainOpenCodeServiceFailure(
   if (!isOpenCodeServiceFailure(message)) return undefined
   const env = context?.env ?? {}
   const evidence = context ? openCodeLogEvidence({ env, apps: engine.apps, sinceMs: context.startedAtMs }) : undefined
+  const configFile = engine.configFile ?? 'opencode.json'
+  const configEnv = engine.configEnv ?? 'OPENCODE_CONFIG'
+  const dotDir = engine.dotDir ?? '.opencode'
   const verdict = context?.isolated === 'passes'
-    ? 'It works with a clean configuration, so a setting or plugin in its opencode.json (global config directory, OPENCODE_CONFIG, ~/.opencode or a project .opencode directory) breaks it.'
+    ? `It works with a clean configuration, so a setting or plugin in its ${configFile} (global config directory, ${configEnv}, ~/${dotDir} or a project ${dotDir} directory) breaks it.`
     : context?.isolated === 'fails'
       ? `It fails even with a clean configuration: check its network or proxy access (it loads its model catalog online), its database under ${xdgDataHome(env, env.HOME || env.USERPROFILE || homedir())}/${engine.apps[0]}, or reinstall it.`
       : undefined

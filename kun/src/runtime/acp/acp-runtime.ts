@@ -36,6 +36,7 @@ import { AcpDraftEmitter } from './acp-turn-emitter.js'
 import { maybeExternalSubagentRouting } from '../external-subagent-routing.js'
 import { acpSubagentSource } from './acp-subagent-source.js'
 import { openCodeDatabasePath, startOpenCodeChildSessions } from './opencode-child-sessions.js'
+import { readOpenCodeSilentError, snapshotOpenCodeMessageBaseline } from './opencode-session-error.js'
 import { devinSessionDatabasePath } from './devin-session-usage.js'
 import { buildAcpPromptBlocks, hasAcpNativeCommand, isBareAcpNativeSlashCommand, isPureCompactSlashCommand } from './acp-prompt.js'
 import { resolveAcpDocuments } from './acp-attachment-documents.js'
@@ -221,7 +222,9 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     if (!lease) return signal.aborted ? 'aborted' : 'failed'
     const conn = lease.connection
     const subagentSource = acpSubagentSource(definition.id)
-    const childSessionDb = openCodeDatabasePath(definition.id, { ...process.env, ...definition.launch?.env })
+    const openCodeDbPath = (): string | undefined =>
+      openCodeDatabasePath(definition.id, { ...process.env, ...definition.launch?.env })
+    const childSessionDb = openCodeDbPath()
     const devinSessionDb = devinSessionDatabasePath(definition.id, { ...process.env, ...definition.launch?.env })
     const subagents = maybeExternalSubagentRouting(this.deps)
     const mapper = new AcpEventMapper({
@@ -549,9 +552,11 @@ export class AcpRuntime implements DelegatedTurnRuntime {
         onPromptUsage: (usage) => companions?.rememberPromptUsage(usage),
         correction: (stopReason, timeLeft) => delivery?.correction(stopReason, timeLeft)
       })
+      const openCodeDb = childSessionDb ?? openCodeDbPath()
+      const openCodeErrorBaseline = snapshotOpenCodeMessageBaseline(openCodeDb, session.sessionId)
       companions = startAcpTurnCompanions({
         harnessId: definition.id, threadId, turnId, model: model ?? 'default', acpSessionId: session.sessionId,
-        ...(childSessionDb ? { sessionDbPath: childSessionDb } : {}),
+        ...(openCodeDb ? { sessionDbPath: openCodeDb } : {}),
         ...(devinSessionDb ? { devinSessionDbPath: devinSessionDb } : {}),
         gatewayMetered: credentialMode === 'kun-gateway', ...(guidance ? { guidance } : {}),
         emitLive: (drafts) => {
@@ -598,6 +603,17 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       await emitter.flush()
       if (streamError) throw streamError
       if (!signal.aborted && promptResult.stopReason !== 'cancelled' && promptResult.stopReason !== 'refusal') {
+        // OpenCode-family ACP servers (including DevEco Code) swallow in-loop
+        // assistant errors into SQLite and still return `stopReason: "end_turn"`.
+        // Surface the error and evict the pooled process so stale in-memory
+        // state (e.g. cached agreement review status) cannot wedge later turns.
+        const silentError = readOpenCodeSilentError(openCodeDb ?? openCodeDbPath(), session.sessionId, openCodeErrorBaseline)
+        if (silentError) {
+          this.pool.markUnhealthy(poolKey)
+          throw new AcpError('agent_error', silentError.message, {
+            data: { source: 'opencode_session_error', name: silentError.name, messageId: silentError.messageId }
+          })
+        }
         delivery?.assertPublished()
       }
       await commitAcpSession(

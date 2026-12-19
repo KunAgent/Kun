@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -100,7 +100,8 @@ async function makeWorkspace(
   return waitReady(service, created.workspaceId)
 }
 
-describe('taskWorkspaceIntegratePreview', () => {
+// Real Git worktrees can take up to 15s to become ready before the preview checks.
+describe('taskWorkspaceIntegratePreview', { timeout: 20_000 }, () => {
   it('enables both modes on a clean committed worktree', async () => {
     const { service } = await makeHarness()()
     const repo = await makeRepo(true)
@@ -214,6 +215,35 @@ describe('taskWorkspaceIntegratePreview', () => {
     await writeFile(join(ws.path, 'a.txt'), 'a changed again\n')
     await expect(service.integrate(ws.workspaceId, 'apply-patch', refreshed.previewToken))
       .rejects.toThrow(/preview expired/)
+  })
+
+  it('requires a current review of the selected parallel workspace before either integration mode', async () => {
+    const { service } = await makeHarness()()
+    const repo = await makeRepo()
+    const signal = new AbortController().signal
+    const pin = await service.resolveParallelStart(repo, { kind: 'current-head' }, signal)
+    const { workspaceId: id } = service.create({
+      ownerThreadId: 'thread-1',
+      unitId: 'unit-1',
+      sourceRoot: repo,
+      isolation: 'worktree',
+      startFrom: { kind: 'commit', sha: pin.sha }
+    }, signal, { parallelGroupId: 'batch-1', targetBranch: pin.targetBranch })
+    const { path } = await waitReady(service, id)
+    await writeFile(join(path, 'a.txt'), 'first alternative\n')
+    const preview = await service.integratePreview(id)
+    expect(preview.previewToken).toBeTruthy()
+    await writeFile(join(path, 'a.txt'), 'revised alternative\n')
+    for (const mode of ['apply-patch', 'merge-branch'] as const) {
+      await expect(service.integrate(id, mode)).rejects.toThrow(/requires a reviewed preview token/)
+      await expect(service.integrate(id, mode, preview.previewToken)).rejects.toThrow(/preview expired/)
+    }
+    expect((await workspaceGit(repo, ['status', '--porcelain'])).trim()).toBe('')
+    const fresh = await service.integratePreview(id)
+    expect(fresh.previewToken).not.toBe(preview.previewToken)
+    await expect(service.integrate(id, 'apply-patch', fresh.previewToken))
+      .resolves.toMatchObject({ outcome: 'applied', previewTokenValidated: true })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('revised alternative\n')
   })
 
   it('accepts a current preview token for apply-patch', async () => {

@@ -33,6 +33,7 @@ type Props = {
   onOpenSettings: (section?: SettingsRouteSection) => void
   onToggleConnectPhone: () => void
   onToggleTheme?: () => void
+  windowsFusedTopBar?: boolean
 }
 
 /**
@@ -48,7 +49,8 @@ export function WriteSidebar({
   onFocusModeChange,
   onOpenSettings,
   onToggleConnectPhone,
-  onToggleTheme
+  onToggleTheme,
+  windowsFusedTopBar = false
 }: Props): ReactElement {
   const { t } = useTranslation('common')
   const clawChannels = useChatStore((s) => s.clawChannels)
@@ -97,19 +99,20 @@ export function WriteSidebar({
       <SidebarFrame
         title={t('appName')}
         showDailyNotes={!hasWorkRail}
+        hideTitlebarSpacer={windowsFusedTopBar}
         footer={
           <SidebarStandardFooter
             focusModeEnabled={focusModeEnabled}
-            connectPhoneSidebarOpen={connectPhoneSidebarOpen}
             onFocusModeChange={onFocusModeChange}
             onOpenSettings={() => onOpenSettings('write')}
-            onToggleConnectPhone={onToggleConnectPhone}
             onToggleTheme={onToggleTheme}
           />
         }
       >
         <div ref={menuHost} className="workspace-mode-controls ds-no-drag relative flex flex-col px-1">
-          <WorkspaceModeTabs activeView={activeView} onCodeOpen={onCodeOpen} onWriteOpen={onWriteOpen} />
+          {!windowsFusedTopBar ? (
+            <WorkspaceModeTabs activeView={activeView} onCodeOpen={onCodeOpen} onWriteOpen={onWriteOpen} />
+          ) : null}
           <WorkSidebarPrimaryActions
             runtimeReady={runtimeReady}
             onNewSession={() => void startWorkSession()}

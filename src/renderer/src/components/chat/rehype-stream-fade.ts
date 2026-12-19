@@ -10,10 +10,12 @@
 export const STREAM_FADE_TAG = 'kun-stream-char'
 
 export type StreamFadeSnapshot = {
-  /** Source offset of the first grapheme that may still be fading. */
+  /** Source offset of the first unit that may still be fading. */
   fadeFrom: number
   births: ReadonlyMap<number, number>
-  /** Render time; graphemes born more than `fadeMs` before it are settled. */
+  /** Optional exclusive end offsets keyed by unit start offset, enabling word-level grouping. */
+  unitEnds?: ReadonlyMap<number, number>
+  /** Render time; units born more than `fadeMs` before it are settled. */
   now: number
   fadeMs: number
 }
@@ -57,13 +59,28 @@ function isSkipped(node: HastNode): boolean {
   return Array.isArray(className) && className.some((name) => String(name).includes('katex'))
 }
 
-function birthAt(snapshot: StreamFadeSnapshot, offset: number, exact: boolean): number | undefined {
-  // An exact position lands on a recorded grapheme start; an approximate one
+type BirthMatch = { offset: number; birth: number; unitEnd?: number }
+
+function birthAt(snapshot: StreamFadeSnapshot, offset: number, exact: boolean): BirthMatch | undefined {
+  // An exact position lands on a recorded unit start; an approximate one
   // (escapes, entities) may sit a few units after it.
   const lookback = exact ? 1 : BIRTH_LOOKBACK
   for (let back = 0; back < lookback; back += 1) {
-    const birth = snapshot.births.get(offset - back)
-    if (birth !== undefined) return birth
+    const candidate = offset - back
+    const birth = snapshot.births.get(candidate)
+    if (birth !== undefined) {
+      return { offset: candidate, birth, unitEnd: snapshot.unitEnds?.get(candidate) }
+    }
+  }
+  // When a word unit is split across sibling inline elements (e.g. `**bo**ld`
+  // or auto-linked paths), let the continuation share the enclosing unit birth.
+  if (snapshot.unitEnds) {
+    for (const [start, end] of snapshot.unitEnds) {
+      if (offset >= start && offset < end) {
+        const birth = snapshot.births.get(start)
+        if (birth !== undefined) return { offset: start, birth, unitEnd: end }
+      }
+    }
   }
   return undefined
 }
@@ -89,20 +106,34 @@ function fadeText(node: HastNode, snapshot: StreamFadeSnapshot, cursor: { offset
   const out: HastNode[] = []
   let plain = value.slice(0, localStart)
   let wrapped = false
-  for (const { index, segment } of graphemes(value.slice(localStart))) {
-    const offset = sourceOffset(localStart + index)
-    const birth = offset >= snapshot.fadeFrom ? birthAt(snapshot, offset, exact) : undefined
-    if (birth === undefined || birth + snapshot.fadeMs <= snapshot.now || !segment.trim()) {
-      plain += segment
+  const list = graphemes(value.slice(localStart))
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index]
+    const offset = sourceOffset(localStart + item.index)
+    const match = offset >= snapshot.fadeFrom ? birthAt(snapshot, offset, exact) : undefined
+    if (match === undefined || match.birth + snapshot.fadeMs <= snapshot.now || !item.segment.trim()) {
+      plain += item.segment
       continue
     }
     if (plain) out.push({ type: 'text', value: plain })
     plain = ''
+
+    let text = item.segment
+    if (match.unitEnd !== undefined && match.unitEnd > offset) {
+      while (index + 1 < list.length) {
+        const nextItem = list[index + 1]
+        const nextOffset = sourceOffset(localStart + nextItem.index)
+        if (nextOffset >= match.unitEnd || !nextItem.segment.trim()) break
+        text += nextItem.segment
+        index += 1
+      }
+    }
+
     out.push({
       type: 'element',
       tagName: STREAM_FADE_TAG,
-      properties: { dataOffset: offset, dataBirth: birth },
-      children: [{ type: 'text', value: segment }]
+      properties: { dataOffset: offset, dataBirth: match.birth, dataFadeMs: snapshot.fadeMs },
+      children: [{ type: 'text', value: text }]
     })
     wrapped = true
   }

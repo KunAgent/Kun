@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { STREAMING_TEXT_EFFECTS } from '../../../shared/streaming-text-effect'
 import {
   MAX_WRITE_AUTOSAVE_DELAY_MS,
   MIN_WRITE_AUTOSAVE_DELAY_MS,
@@ -113,6 +114,7 @@ const appBehaviorPatchSchema = z.object({
   openAtLogin: z.boolean().optional(),
   startMinimized: z.boolean().optional(),
   keepAwake: z.boolean().optional(),
+  remoteDesktopKeepAwake: z.boolean().optional(),
   useSystemTitleBar: z.boolean().optional(),
   closeAction: z.enum(WINDOW_CLOSE_ACTIONS).optional(),
   closeToTray: z.boolean().optional()
@@ -563,6 +565,7 @@ const settingsPatchObjectSchema = z.object({
   composerSendKey: z.enum(['enter', 'shiftEnter']).optional(),
   cursorSpotlight: z.boolean().optional(),
   cursorSpotlightColor: hexColorSchema.optional(),
+  streamingTextEffect: z.enum(STREAMING_TEXT_EFFECTS).optional(),
   homeGlyphRipple: z.boolean().optional(),
   darkUiColors: darkUiColorsPatchSchema.optional(),
   colorPalette: colorPalettePatchSchema.optional(),

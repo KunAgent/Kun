@@ -14,7 +14,45 @@ const meta = {
   model: 'model-policy'
 }
 
+function recordResponse(response: Response) {
+  const recorder = new LlmDebugRecorder()
+  const round = recorder.start(meta)
+  const record = recorder.beginHttpAttempt(round, {
+    endpointFormat: 'responses', attempt: 1, reason: 'initial',
+    url: 'https://example.test/v1/responses', headers: {}, bodyText: '{}'
+  })
+  recorder.captureHttpResponse(round, record, response)
+  return { recorder, round, record }
+}
+
 describe('Agent Perspective thread capture policy', () => {
+  it('finishes a cancelled round even when upstream cancellation does not resolve', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}))
+    const response = new Response(new ReadableStream({ cancel }))
+    const { recorder, round, record } = recordResponse(response)
+    void response.body!.cancel()
+    await recorder.finish(round)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(recorder.activeCaptureCount).toBe(0)
+    expect(record).toMatchObject({ status: 'cancelled', response: { body: { truncated: true } } })
+  }, 2_000)
+
+  it('drains the end of a normal capture without consuming the original body', async () => {
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from('first'))
+        setTimeout(() => {
+          controller.enqueue(Buffer.from(' last'))
+          controller.close()
+        }, 5)
+      }
+    }))
+    const { recorder, round, record } = recordResponse(response)
+    await recorder.finish(round)
+    expect(record.response?.body).toMatchObject({ text: 'first last', truncated: false })
+    expect(await response.text()).toBe('first last')
+  })
+
   it('creates metadata-only rounds when complete content capture is disabled', async () => {
     const recorder = new LlmDebugRecorder({ shouldCapture: async () => false })
 

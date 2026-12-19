@@ -8,6 +8,7 @@ import type {
 } from '@shared/rooms-api'
 import i18n from '../../i18n'
 import { RoomRunInspector } from './RoomRunInspector'
+import { RoomAgentSession } from './RoomAgentSession'
 import { RoomMessageRunButton } from './RoomMessageRunButton'
 import { RoomRunList } from './RoomRunList'
 import { ConversationTurn } from '../chat/MessageTimeline'
@@ -112,9 +113,10 @@ describe('Rooms run inspector', () => {
     api.stop.mockReset().mockResolvedValue(true)
     api.event = null
     api.error = null
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('document', {
       hidden: false,
-      documentElement: { getAttribute: () => null }
+      documentElement: { dataset: {}, getAttribute: () => null }
     })
     vi.stubGlobal('window', {
       kunGui: { startSse: vi.fn() },
@@ -186,8 +188,10 @@ describe('Rooms run inspector', () => {
 
   it('shows the request and reply as a read-only stream without execution controls', async () => {
     await render()
+    // The loading and error fallbacks also contain the reply text, but neither renders Markdown.
+    await act(async () => { await vi.dynamicImportSettled() })
     expect(texts()).toContain('Original requirement run-a')
-    expect(texts()).toContain('Recorded response')
+    expect(renderer!.root.findAllByType('p').flatMap((node) => node.children)).toContain('Recorded response')
     expect(texts()).toContain('Read-only · follows the live conversation')
     expect(button('Open this run in Code')).toBeUndefined()
     expect(button('Allow')).toBeUndefined()
@@ -197,6 +201,50 @@ describe('Rooms run inspector', () => {
     expect(renderer!.root.findAllByType('textarea')).toHaveLength(0)
     expect(renderer!.root.findAllByType('select')).toHaveLength(0)
     expect(renderer!.root.findAllByType('form')).toHaveLength(0)
+  })
+
+  it('counts X attempts once in the private Agent session, separately from calls that never ran', async () => {
+    await i18n.changeLanguage('zh')
+    const detail = runDetail('run-a', { phase: 'conversation' })
+    const items = ['ok', 'unverified', 'blocked'].flatMap((callId, index) => {
+      const fields = { toolName: 'x_search_posts', callId }
+      return [
+        item(String(10 + 2 * index), '', { ...fields, kind: 'tool_call', arguments: { query: 'private-query' } }),
+        item(String(11 + 2 * index), '', { ...fields, kind: 'tool_result', role: 'tool',
+          isError: callId !== 'ok', output: { summary: 'private-result' },
+          ...(callId === 'blocked' ? { meta: { toolCallSuppressed: true } } : {}) })
+      ]
+    })
+    api.request.mockImplementation(async (path: string) => path.includes('/runs?')
+      ? { runs: [detail.run] } : path.endsWith('/items') ? page(items) : detail)
+    await act(async () => { renderer = create(createElement(RoomAgentSession, { roomId: 'room' })) })
+    expect(turnBlockIds()).toHaveLength(3)
+    expect(texts()).toContain('搜索 X 帖子（Grok CLI） × 2')
+    expect(texts()).toContain('1 项未执行')
+    expect(texts()).toContain('1 项失败')
+    expect(texts()).not.toContain('private-')
+  })
+
+  it.each([
+    ['x_search_posts', 'X posts (Grok CLI)', 'ok'],
+    ['x_get_thread', 'X thread (Grok CLI)', 'failed'],
+    ['x_get_user', 'X account (Grok CLI)', 'suppressed']
+  ])('shows the %s source and actual outcome in run details', async (toolName, label, outcome) => {
+    const fields = { toolName, callId: 'x1' }
+    api.request.mockImplementation(async (path: string) => path.endsWith('/items') ? page([
+      item('10', '', { ...fields, kind: 'tool_call', arguments: { query: 'private-query' } }),
+      item('11', '', { ...fields, kind: 'tool_result', role: 'tool', isError: outcome !== 'ok',
+        ...(outcome === 'suppressed' ? { id: 'item_x1_storm' } : {}), output: { message: 'private-result' } })
+    ]) : runDetail())
+    await render()
+    expect(turnBlockIds()).toHaveLength(1)
+    expect(texts()).toContain(label)
+    expect(texts()).not.toContain('private-')
+    if (outcome === 'failed') expect(texts()).toContain('Failed')
+    if (outcome === 'suppressed') {
+      expect(texts()).toContain('Not run')
+      expect(texts()).not.toContain('Failed')
+    }
   })
 
   it('shows running status with the blue running dot and keeps the read-only footer', async () => {

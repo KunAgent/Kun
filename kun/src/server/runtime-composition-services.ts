@@ -103,7 +103,8 @@ import { createHarnessComposition } from '../harness/harness-runtime.js'
 import { harnessSecretRefResolver } from '../harness/harness-secret-env.js'
 import { KunToolsMcpProvider } from '../runtime/acp/kun-tools-mcp.js'
 import { createAcpCredentialEnv } from '../runtime/acp/acp-credential-env.js'
-import { providerKindsForOptions } from './runtime-factory-model.js'
+import { createMemoryHarnessClientFactory } from '../agents/agent-memory-harness.js'
+import { providerKindsForOptions, roomUnsupportedProviderIdsForOptions } from './runtime-factory-model.js'
 import { buildThreadHistoryToolProviders } from '../adapters/tool/thread-history-tool-provider.js'
 import { buildGitHubAppProvider } from '../adapters/tool/github-app-provider.js'
 import { buildGmailToolProvider } from '../adapters/tool/gmail-tool-provider.js'
@@ -407,7 +408,22 @@ export async function createRuntimeServices(
   const memoryDistillationPending = core.activeOptions.serviceManager
     ? new ManagerRemoteMemoryDistillationPendingStore(core.activeOptions.serviceManager)
     : new MemoryDistillationPendingStore({ dataDir: core.activeOptions.dataDir, nowIso })
+  const memoryModels = {
+    modelCapabilities,
+    modelSnapshot: () => model.modelConnections.snapshot(),
+    unsupportedProviderIds: () => [...roomUnsupportedProviderIdsForOptions(core.activeOptions)],
+    memoryExtraction: {
+      settings: () => core.activeOptions.capabilities?.memory?.extraction,
+      assertProviderRevision: (revision: number) => model.modelConnections.assertActiveConfiguration(revision),
+      harnessClient: createMemoryHarnessClientFactory({
+        harnesses, options: () => core.activeOptions,
+        accountSnapshot: () => model.modelConnections.harnessAccounts.snapshot(),
+        resolveHarnessCredential: model.resolveHarnessCredential
+      })
+    }
+  }
   const memoryDistillation = new MemoryDistillationCoordinator({
+    extraction: memoryModels,
     threads: threadStore,
     model: timedModelClient,
     pending: memoryDistillationPending,
@@ -655,6 +671,7 @@ export async function createRuntimeServices(
     migrationImportService,
     knowledgeBaseService,
     memoryDistillation,
+    memoryModels,
     designCanvasProvider,
     officeCliProviders,
     officeCli: { runner: officeCliRunner, providers: officeCliProviders },

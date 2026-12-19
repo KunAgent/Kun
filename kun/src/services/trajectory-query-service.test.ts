@@ -24,6 +24,12 @@ describe('TrajectoryQueryService', () => {
     const reported = { ...usage, requestTtftMs: 25 }
     expect(withTraceTiming(reported, { startedAt: '2026-10-21T00:00:00.000Z', firstTokenAt: '2026-10-21T00:00:09.000Z' })).toBe(reported)
     expect(withTraceTiming(usage, { startedAt: '2026-10-21T00:00:00.000Z' })).toBe(usage)
+    // Sub-threshold buffered responses keep TTFT but do not turn 1ms bursts into TPS.
+    expect(withTraceTiming(usage, {
+      startedAt: '2026-10-21T00:00:00.000Z',
+      firstTokenAt: '2026-10-21T00:00:10.000Z',
+      finishedAt: '2026-10-21T00:00:10.001Z'
+    })).toEqual({ ...usage, requestTtftMs: 10_000, requestGenerationMs: 1, requestGenerationTokens: 0 })
 
     const recorder = new LlmDebugRecorder()
     const round = recorder.start({
@@ -42,6 +48,33 @@ describe('TrajectoryQueryService', () => {
     const record = page.records.find((candidate) => candidate.kind === 'llm_request')
     expect(record?.kind === 'llm_request' ? record.usage?.requestTtftMs : undefined).toEqual(expect.any(Number))
     expect(page.summary.avgTtftMs).toEqual(expect.any(Number))
+
+    // Weighted TPS across requests excludes buffered zero-token-window calls.
+    const tpsRecorder = new LlmDebugRecorder()
+    for (const sample of [
+      { completionTokens: 1_200, requestTtftMs: 500, requestGenerationMs: 1, requestGenerationTokens: 0 },
+      { completionTokens: 50, requestTtftMs: 500, requestGenerationMs: 1_000, requestGenerationTokens: 50 },
+      { completionTokens: 350, requestTtftMs: 500, requestGenerationMs: 3_000, requestGenerationTokens: 350 }
+    ]) {
+      const r = tpsRecorder.start({
+        threadId: 'thread-tps', turnId: 'turn-1', provider: 'test', model: 'gpt-test',
+        roundId: `round-${sample.completionTokens}`, step: 0, captureContent: false
+      })
+      tpsRecorder.beginHttpAttempt(r, {
+        endpointFormat: 'chat_completions', attempt: 1, reason: 'initial',
+        url: 'https://provider.example/v1/chat/completions', headers: {}, bodyText: '{}'
+      })
+      tpsRecorder.captureChunk(r, {
+        kind: 'usage',
+        usage: { promptTokens: 100, totalTokens: 100 + sample.completionTokens, cacheHitRate: null, turns: 1, ...sample }
+      })
+      tpsRecorder.captureChunk(r, { kind: 'completed', stopReason: 'stop' })
+      await tpsRecorder.finish(r)
+    }
+    const tpsService = new TrajectoryQueryService(tpsRecorder, { loadItems: async () => [] } as unknown as SessionStore)
+    const tpsPage = await tpsService.page('thread-tps', { limit: 20, filter: 'llm', query: '' })
+    // Weighted: (50 + 350) / (1s + 3s) = 100 tok/s (unweighted would be (50 + 116.7) / 2 = 83.3).
+    expect(tpsPage.summary.avgTokensPerSecond).toBe(100)
   })
 
   it('joins model attempts with canonical tool and message items', async () => {

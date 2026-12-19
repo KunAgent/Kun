@@ -8,6 +8,7 @@ import { openAgentConversation } from '../rooms/agent-chat-navigation'
 import { loadWhatsNewContent, releaseNotesLanguage } from './whats-new-content'
 import type { WhatsNewDestination } from './WhatsNewDialog'
 import { openArtifactsPage } from '../../artifacts/artifact-library-store'
+import { localKundivePlatform } from '../../kundive/platform'
 import { openCurrentWhatsNew, useWhatsNewStore } from './whats-new-store'
 import { markOverviewTourPending, overviewReplacesNotice, useGuidedTourStore } from '../guided-tour/guided-tour-store'
 import './whats-new.css'
@@ -93,6 +94,17 @@ export function WhatsNewHost(): ReactElement | null {
                 chat.openSettings('providers')
               } else if (destination === 'code-simulator') {
                 chat.setRoute('chat')
+              } else if (destination === 'kundive') {
+                if (!localKundivePlatform()) return
+                if (typeof window.kundiveLauncher?.open === 'function') {
+                  void window.kundiveLauncher.open().catch(() => chat.openSettings('laboratory'))
+                } else {
+                  chat.openSettings('laboratory')
+                }
+              } else if (destination === 'scheduled-send') {
+                chat.setRoute('chat')
+              } else if (destination === 'remote-center') {
+                chat.openClaw()
               }
             }}
           />

@@ -29,6 +29,7 @@ import { threadDisplayUpdatedAt } from '../../lib/empty-thread-activation'
 import type { SddDraftHistoryItem } from '../../sdd/sdd-draft-history'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
+import { RisingTitleText } from './StreamedInlineText'
 import { SidebarIconButton, SidebarTreeRow } from '../sidebar/SidebarPrimitives'
 import type { SidebarThreadWorktreeRecord } from './sidebar-project-selectors'
 import type { ScheduledThreadActivity } from '../../store/chat-store-types'
@@ -154,6 +155,7 @@ export function SddDraftHistoryRows({
 }
 
 type ThreadRowProps = {
+  layout?: 'conversation' | 'project' | 'folder'
   thread: NormalizedThread
   worktreeRecord?: SidebarThreadWorktreeRecord
   active: boolean
@@ -187,6 +189,7 @@ type ThreadRowProps = {
 }
 
 export function ThreadRow({
+  layout = 'conversation',
   thread,
   worktreeRecord,
   active,
@@ -219,6 +222,12 @@ export function ThreadRow({
   const showUnreadDot = showUnread && !showRunning
   const archived = thread.archived === true
   const pinned = thread.pinned === true
+  const inProject = layout !== 'conversation'
+  const running = showRunning && !showAwaitingInput
+  const leadingSpinner = inProject && running
+  const showMeta = !inProject || taskGroup || (!leadingSpinner && (
+    showFailed || showUnreadDot || showAwaitingInput || scheduledActivity
+  ))
   const worktreeBranch = worktreeRecord?.branch?.trim() || 'worktree'
   const worktreeLabel = worktreeRecord
     ? t('sidebarThreadWorktree', { branch: worktreeBranch })
@@ -235,16 +244,18 @@ export function ThreadRow({
       })()
     : ''
   const scheduledLabel = scheduledActivity
-    ? scheduledActivity.taskCount > 1
-      ? t('sidebarThreadScheduledMultiple', {
-          count: scheduledActivity.taskCount,
-          time: scheduledTime || t('sidebarThreadScheduledTimePending')
-        })
-      : scheduledActivity.queued
-        ? t('sidebarThreadScheduledQueued')
-        : t('sidebarThreadScheduled', {
+    ? scheduledActivity.missedCount && scheduledActivity.missedCount > 0
+      ? t('scheduledSend.sidebarMissed', { count: scheduledActivity.missedCount })
+      : scheduledActivity.taskCount > 1
+        ? t('sidebarThreadScheduledMultiple', {
+            count: scheduledActivity.taskCount,
             time: scheduledTime || t('sidebarThreadScheduledTimePending')
           })
+        : scheduledActivity.queued
+          ? t('sidebarThreadScheduledQueued')
+          : t('sidebarThreadScheduled', {
+              time: scheduledTime || t('sidebarThreadScheduledTimePending')
+            })
     : ''
   const ariaLabel = [
     thread.title,
@@ -296,17 +307,19 @@ export function ThreadRow({
                 ? <RotateCcw className="h-3 w-3" strokeWidth={1.9} />
                 : <Archive className="h-3 w-3" strokeWidth={1.9} />}
           </SidebarIconButton>
-          <SidebarIconButton
-            onClick={onDelete}
-            disabled={deleting}
-            tone="danger"
-            title={t('sidebarThreadDelete')}
-            ariaLabel={t('sidebarThreadDelete')}
-            stopPropagation
-            className="!h-[26px] !w-[26px]"
-          >
-            <Trash2 className="h-3 w-3" strokeWidth={1.9} />
-          </SidebarIconButton>
+          {(!inProject || archived) && (
+            <SidebarIconButton
+              onClick={onDelete}
+              disabled={deleting}
+              tone="danger"
+              title={t('sidebarThreadDelete')}
+              ariaLabel={t('sidebarThreadDelete')}
+              stopPropagation
+              className="!h-[26px] !w-[26px]"
+            >
+              <Trash2 className="h-3 w-3" strokeWidth={1.9} />
+            </SidebarIconButton>
+          )}
         </>
       )}
       className={`min-h-[34px] ${
@@ -318,7 +331,9 @@ export function ThreadRow({
             ? "after:absolute after:bottom-0 after:inset-x-2 after:z-10 after:h-0.5 after:rounded-full after:bg-accent after:content-['']"
             : ''
       }`}
-      buttonClassName="items-center gap-2 px-2.5 py-1.5"
+      buttonClassName={inProject
+        ? 'sidebar-project-thread items-center py-1.5 pr-3 group-hover:pr-2 group-focus-within:pr-2'
+        : 'items-center gap-2 px-2.5 py-1.5'}
       disabled={deleting}
       draggable={draggable}
       onDragStart={onDragStart}
@@ -343,8 +358,16 @@ export function ThreadRow({
       }}
       onBlurCapture={() => cancelThreadPrewarm(thread.id)}
     >
+      {inProject ? (
+        <span className={layout === 'project'
+          ? 'sidebar-project-leading shrink-0'
+          : 'sidebar-project-leading-folder flex min-w-6 shrink-0 items-center justify-end gap-0.5 pr-2'}>
+          {taskGroup ? <TaskGroupChevron group={taskGroup} /> : null}
+          {leadingSpinner && !deleting ? <ThreadRunningIndicator label={t('sidebarThreadRunning')} /> : null}
+        </span>
+      ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        {taskGroup ? <TaskGroupChevron group={taskGroup} /> : null}
+        {!inProject && taskGroup ? <TaskGroupChevron group={taskGroup} /> : null}
         {pinned ? <Pin className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.9} /> : null}
         {thread.workbenchOrigin ? (
           <span
@@ -365,34 +388,38 @@ export function ThreadRow({
             <span className="truncate">{worktreeBranch}</span>
           </span>
         ) : null}
-        <span className={`min-w-0 flex-1 truncate text-[13.5px] leading-5 ${
-          showUnreadDot && !active ? 'font-semibold text-ds-ink' : 'text-ds-ink'
-        }`}>
-          {thread.title}
+        <span className={`min-w-0 flex-1 truncate leading-5 text-ds-ink ${
+          inProject ? 'text-[14px]' : 'text-[13.5px]'
+        } ${inProject && active ? 'font-medium' : showUnreadDot && !active ? 'font-semibold' : ''}`}>
+          <RisingTitleText text={thread.title} />
         </span>
-        {!deleting && (
-          <span className={`ml-auto flex min-w-[3.75rem] shrink-0 items-center justify-end gap-1.5 transition ${
-            showRunning && !showAwaitingInput
+        {!deleting && showMeta && (
+          <span className={`ml-auto flex shrink-0 items-center justify-end gap-1.5 transition ${
+            inProject ? '' : 'min-w-[3.75rem]'
+          } ${
+            !inProject && running
               ? 'group-hover:min-w-0 group-focus-within:min-w-0'
               : 'group-hover:hidden group-focus-within:hidden'
           }`}>
             <span className="contents group-hover:hidden group-focus-within:hidden">
-              {taskGroup && !taskGroup.collapsed ? null : <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
+              {inProject || (taskGroup && !taskGroup.collapsed) ? null : <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
                 {updatedLabel}
               </span>}
               {taskGroup ? <TaskGroupChip group={taskGroup} /> : null}
             </span>
-            <ThreadActivityIndicator
-              running={showRunning}
-              failed={showFailed}
-              unread={showUnreadDot}
-              awaitingInput={showAwaitingInput}
-              scheduled={!showRunning && !showFailed && !showUnreadDot ? scheduledActivity : undefined}
-              unreadLabel={t(showRunning ? 'sidebarThreadRunning' : 'sidebarThreadUnread')}
-              failedLabel={t('sidebarThreadFailed')}
-              scheduledLabel={scheduledLabel}
-              awaitingInputLabel={t('sidebarThreadAwaitingInput')}
-            />
+            {!leadingSpinner ? (
+              <ThreadActivityIndicator
+                running={showRunning}
+                failed={showFailed}
+                unread={showUnreadDot}
+                awaitingInput={showAwaitingInput}
+                scheduled={!showRunning && !showFailed && !showUnreadDot ? scheduledActivity : undefined}
+                unreadLabel={t(showRunning ? 'sidebarThreadRunning' : 'sidebarThreadUnread')}
+                failedLabel={t('sidebarThreadFailed')}
+                scheduledLabel={scheduledLabel}
+                awaitingInputLabel={t('sidebarThreadAwaitingInput')}
+              />
+            ) : null}
           </span>
         )}
       </span>
@@ -462,10 +489,11 @@ function ThreadActivityIndicator({
     )
   }
   if (scheduled) {
+    const missed = Boolean(scheduled.missedCount && scheduled.missedCount > 0)
     return (
       <span className="inline-flex" title={scheduledLabel}>
         <CalendarClock
-          className="h-3.5 w-3.5 shrink-0 text-ds-faint"
+          className={`h-3.5 w-3.5 shrink-0 ${missed ? 'text-amber-500' : 'text-ds-faint'}`}
           strokeWidth={1.8}
           role="img"
           aria-label={scheduledLabel}

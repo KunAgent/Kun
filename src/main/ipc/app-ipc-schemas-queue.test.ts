@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { runtimeRequestPayloadSchema } from './app-ipc-schemas/runtime'
 import {
   kunThreadCancelQueuedPath, kunThreadQueuePositionPath,
-  kunThreadQueueResumePath, kunThreadQueuedTurnsPath
+  kunThreadQueueResumePath, kunThreadQueuedTurnsPath, kunThreadTurnSchedulePath
 } from '../../shared/kun-endpoints'
 
 const operations = [
   [kunThreadCancelQueuedPath('thread/one', 'turn/one'), 'POST'],
   [kunThreadQueuePositionPath('thread/one', 'turn/one'), 'PATCH'],
+  [kunThreadTurnSchedulePath('thread/one', 'turn/one'), 'PATCH'],
   [kunThreadQueueResumePath('thread/one'), 'POST'],
   [kunThreadQueuedTurnsPath('thread/one'), 'GET']
 ] as const

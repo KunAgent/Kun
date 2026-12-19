@@ -4,6 +4,7 @@ import { ipcMain } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { admitControlOperation, pauseControlAdmission, resumeControlAdmission } from '../control-host/admission'
 const viewerEntry = resolve('verified release', 'viewer', 'index.html')
+const capabilities = vi.hoisted(() => ({ mini: true }))
 const h = vi.hoisted(() => ({ resource: vi.fn(), windows: [] as any[], handlers: new Map<string, (...args: any[]) => any>() }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -20,9 +21,31 @@ vi.mock('electron', async () => {
     isVisible() { return true }
     isMinimized() { return false }
     isFullScreen() { return this.full }
+    minimum = [640, 460]
+    bounds = { x: -1500, y: 70, width: 1180, height: 780 }
+    top = false
+    maximized = false
+    getBounds() { return { ...this.bounds } }
+    getNormalBounds() { return this.getBounds() }
+    getMinimumSize() { return this.minimum }
+    isMaximized() { return this.maximized }
+    isAlwaysOnTop() { return this.top }
+    isMaximizable() { return true }
+    isFullScreenable() { return true }
+    maximize() { this.maximized = true }
+    unmaximize() { this.maximized = false }
+    setAlwaysOnTop(top: boolean) { this.top = top }
+    setBounds(bounds: typeof this.bounds) { this.bounds = bounds }
+    setMinimumSize(w: number, h: number) { this.minimum = [w, h] }
+    setAspectRatio = vi.fn()
+    setFullScreenable = vi.fn()
+    setMaximizable = vi.fn()
     show() {}
   }
   return { app: {getAppPath: () => '/app'}, BrowserWindow: Window,
+    screen: Object.assign(new EventEmitter(), {
+      getDisplayMatching: () => ({ workArea: { x: -1600, y: 30, width: 1600, height: 900 } })
+    }),
     ipcMain: Object.assign(new EventEmitter(), {handle: (name: string, run: (...args: any[]) => any) => h.handlers.set(name, run),
       removeHandler: (name: string) => h.handlers.delete(name)}), powerMonitor: new EventEmitter() }
 })
@@ -33,7 +56,7 @@ vi.mock('node:child_process', async importOriginal => {
 })
 vi.mock('../control-host/runtime-host', () => ({ controlRuntimeHost: () => ({viewerResource: h.resource}) }))
 vi.mock('../control-host/viewer-resources', () => ({ loadControlViewer: vi.fn(async () => {}), secureControlViewer: vi.fn() }))
-vi.mock('./viewer-title-bar', () => ({ viewerTitleBar: async () => ({ frame: 'mac', options: {} }) }))
+vi.mock('./viewer-title-bar', () => ({ viewerTitleBar: async () => ({ frame: 'mac', options: {}, ...capabilities }) }))
 vi.mock('../main-paths', () => ({ resolveNamedPreloadPath: () => '/app/preload.cjs' }))
 vi.mock('../protected-window-contents', () => ({ markProtectedWindowContents: vi.fn() }))
 import { ComputerViewerWindow } from './viewer-window'
@@ -203,4 +226,100 @@ it('pins manual retries to the original grant without opening a new pairing', as
   authorized = false
   await expect(retry()).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
   expect(service.open).toHaveBeenCalledTimes(2)
+})
+
+function ipc(window: any, channel: string, ...args: unknown[]) {
+  const sender = window.webContents
+  return h.handlers.get('computer-viewer:' + channel)!({ sender, senderFrame: sender.mainFrame }, ...args)
+}
+
+it('passes a launch preference, snaps on the matching monitor and restores without reconnecting', async () => {
+  const service = fixture()
+  await viewer!.open('host', { startMini: true })
+  const w = h.windows[0], original = w.getBounds()
+  expect(ipc(w, 'configuration')).toMatchObject({ startMini: true })
+  expect(w.top).toBe(false) // A viewer must explicitly accept the preference.
+  w.maximized = true
+  await expect(ipc(w, 'mini', true)).resolves.toBe(true)
+  expect(w.top).toBe(true)
+  expect(w.maximized).toBe(false)
+  expect(w.getBounds()).toEqual({ x: -448, y: 638, width: 448, height: 292 })
+  expect(w.setAspectRatio).toHaveBeenCalledWith(16 / 9, { width: 0, height: 40 })
+  w.bounds = { x: -1590, y: 32, width: 512, height: 300 }
+  w.emit('move'); w.emit('resize')
+  await vi.waitFor(() => expect(w.getBounds()).toEqual({ x: -1600, y: 30, width: 512, height: 328 }))
+  await expect(ipc(w, 'mini', false)).resolves.toBe(false)
+  expect(w.getBounds()).toEqual(original)
+  expect(w.top).toBe(false)
+  expect(w.maximized).toBe(true)
+  expect(w.minimum).toEqual([640, 460])
+  expect(w.setAspectRatio).toHaveBeenLastCalledWith(0)
+  expect(h.windows).toHaveLength(1)
+  expect(service.open).toHaveBeenCalledTimes(1)
+  expect(service.close).not.toHaveBeenCalled()
+})
+
+it('keeps an older integrated viewer in its regular frame', async () => {
+  capabilities.mini = false
+  try { fixture(); await viewer!.open('host', { startMini: true }) }
+  finally { capabilities.mini = true }
+  const w = h.windows[0]
+  expect(ipc(w, 'configuration')).not.toHaveProperty('startMini')
+  await expect(ipc(w, 'mini', true)).resolves.toBe(false)
+  expect(w.top).toBe(false)
+})
+
+it('rejects malformed preferences and mini IPC outside the trusted, focused main frame', async () => {
+  const service = fixture()
+  for (const bad of [null, true, [], { startMini: 1 }, { alwaysOnTop: true }])
+    await expect(viewer!.open('host', bad as any)).rejects.toThrow('INVALID_REQUEST')
+  expect(service.open).not.toHaveBeenCalled()
+  await viewer!.open('host')
+  const w = h.windows[0], sender = w.webContents
+  expect(() => ipc(w, 'mini', 'true')).toThrow('INVALID_REQUEST')
+  expect(() => h.handlers.get('computer-viewer:mini')!({ sender, senderFrame: { ...sender.mainFrame } }, true))
+    .toThrow('UNTRUSTED_DESKTOP_VIEWER')
+  w.focused = false
+  expect(() => ipc(w, 'mini', true)).toThrow('DESKTOP_WINDOW_INACTIVE')
+  expect(w.top).toBe(false)
+})
+
+it('leaves native fullscreen before compacting and honours native confirmation on restore', async () => {
+  fixture(); await viewer!.open('host')
+  const w = h.windows[0]
+  w.full = true; w.emit('enter-full-screen')
+  const enter = ipc(w, 'mini', true)
+  expect(w.setFullScreen).toHaveBeenLastCalledWith(false)
+  expect(w.top).toBe(false)
+  w.full = false; w.emit('leave-full-screen')
+  await expect(enter).resolves.toBe(true)
+  await expect(ipc(w, 'fullscreen', true)).resolves.toBe(false)
+  const restore = ipc(w, 'mini', false)
+  expect(w.setFullScreen).toHaveBeenLastCalledWith(true)
+  w.full = true; w.emit('enter-full-screen')
+  await expect(restore).resolves.toBe(false)
+  expect(w.top).toBe(false)
+})
+
+it.each(['mini', 'blur'])('fences a pending acquire even after returning from %s', async reason => {
+  const service = fixture()
+  let finish!: (result: unknown) => void
+  const invoke = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValue({ mode: 'view', controlEpoch: 3 })
+  Object.assign(service, { invoke })
+  await viewer!.open('host')
+  const w = h.windows[0], params = { sessionId: 'session', epoch: 1 }
+  const acquire = () => ipc(w, 'invoke', 'desktop.control.acquire', params)
+  const pending = acquire()
+  if (reason === 'mini') {
+    await ipc(w, 'mini', true)
+    await expect(acquire()).rejects.toThrow('DESKTOP_WINDOW_INACTIVE')
+    await ipc(w, 'mini', false)
+  } else { w.focused = false; w.emit('blur'); w.focused = true }
+  expect(service.release).toHaveBeenCalled()
+  expect(invoke.mock.calls[0][3]()).toBe(false)
+  await expect(acquire()).rejects.toThrow('DESKTOP_BUSY')
+  finish({ mode: 'control', controlEpoch: 2 })
+  await expect(pending).rejects.toThrow('DESKTOP_WINDOW_INACTIVE')
+  expect(invoke).toHaveBeenLastCalledWith('desktop.control.release', params)
 })

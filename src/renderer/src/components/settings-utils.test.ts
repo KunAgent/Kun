@@ -70,6 +70,22 @@ describe('coerceRendererSettings', () => {
 })
 
 describe('diffSettingsPatch', () => {
+  it('sends a complete extraction route when only the fallback or named account is removed', () => {
+    const primary = { kind: 'harness', harnessId: 'claude-code', model: 'fixture' } as const
+    const named = { ...primary, accountId: 'personal' }
+    const fallback = { kind: 'harness', harnessId: 'codex', model: 'backup' } as const
+    let base = settings({ memoryExtraction: { mode: 'custom', primary: named, fallback } })
+    for (const memoryExtraction of [
+      { mode: 'custom', primary: named }, { mode: 'custom', primary }, { mode: 'auto' }
+    ] as const) {
+      const next = settings({ memoryExtraction })
+      const patch = diffSettingsPatch(base, next)
+      expect(patch.agents?.kun?.memoryExtraction).toStrictEqual(memoryExtraction)
+      expect(mergeSettings(base, patch).agents.kun.memoryExtraction).toStrictEqual(memoryExtraction)
+      base = next
+    }
+  })
+
   it('preserves the last valid model when the selected provider is cleared', () => {
     const base = settings({ providerId: 'custom-provider', model: 'custom-model' })
     const next = mergeSettings(base, {

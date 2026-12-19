@@ -3,6 +3,7 @@ import {
   getExtensionIpcElectronMock,
   resetExtensionIpcHandlerTestState
 } from './register-extension-ipc-handlers.test-support'
+import { buildProtectedCredentialDataUrl } from '../extensions/protected-credential-surface'
 import {
   beforeEach,
   describe,
@@ -12,6 +13,26 @@ import {
 } from 'vitest'
 
 const electronMock = getExtensionIpcElectronMock()
+
+function accountPackage(copy: { secretLabel?: string; helpText?: string; displayName?: string } = {}) {
+  return {
+    extensionVersion: '1.2.3',
+    manifest: {
+      contributes: {
+        modelProviders: [{ id: 'models', authenticationProviderId: 'access' }],
+        authentication: [
+          { id: 'other', type: 'api-key', displayName: 'Unrelated key' },
+          { id: 'access', type: 'api-key', displayName: 'Acme token', ...copy }
+        ]
+      }
+    }
+  }
+}
+
+const createRequest = {
+  extensionId: 'acme.example', extensionVersion: '1.2.3', providerId: 'models',
+  authenticationProviderId: 'access', workspaceRoot: '/workspace'
+}
 
 describe('extension IPC security bridge accounts', () => {
   beforeEach(resetExtensionIpcHandlerTestState)
@@ -238,6 +259,7 @@ describe('extension IPC security bridge accounts', () => {
         schemaVersion: 1,
         session: {
           id: 'account-session-device',
+          workspaceRoots: ['/workspace'],
           status: 'pending',
           verificationUrl: 'https://auth.example/device',
           userCode: 'ABCD-EFGH',
@@ -281,9 +303,57 @@ describe('extension IPC security bridge accounts', () => {
     expect(refreshed.body).not.toContain('auth.example')
   })
 
+  it('renders only the bound authentication hints and keeps the submitted value out of consent and IPC results', async () => {
+    const state = fixture()
+    const copy = { secretLabel: 'Personal "token"', helpText: 'Open Settings & Tokens.' }
+    state.descriptors.resolvePackage.mockResolvedValue(accountPackage(copy))
+    state.credentialSurface.prompt.mockResolvedValue({
+      submitted: true, value: 'protected-test-secret', protectedWindowSessionId: 'protected-session-create'
+    })
+    const result = await electronMock.handlers.get('extension:accounts:create-api-key')!(
+      state.trustedEvent, createRequest
+    )
+    const prompt = state.credentialSurface.prompt.mock.calls[0]![1]
+    expect(prompt).toMatchObject({ label: copy.secretLabel, helpText: copy.helpText })
+    const html = decodeURIComponent(buildProtectedCredentialDataUrl(prompt))
+    expect(html).toContain('type="password"')
+    expect(html).toContain('Personal &quot;token&quot;')
+    expect(html).toContain('Open Settings &amp; Tokens.')
+    expect(html).toContain('Extension Webviews never receive it.')
+    expect(html).not.toContain('Unrelated key')
+    const binding = state.protectedActions.performAfterProtectedDecision.mock.calls[0]?.[0]
+    expect(binding).toMatchObject({ parameters: { secretDigest: expect.stringMatching(/^[a-f0-9]{64}$/) } })
+    expect(JSON.stringify({ result, binding, html })).not.toContain('protected-test-secret')
+    expect(JSON.parse(state.runtimeRequest.mock.calls[0]![2]!)).toEqual({
+      ...createRequest, secret: 'protected-test-secret'
+    })
+  })
+
+  it('rejects mismatched authentication and renderer-supplied copy before prompting', async () => {
+    const state = fixture()
+    state.descriptors.resolvePackage.mockResolvedValue(accountPackage())
+    const create = electronMock.handlers.get('extension:accounts:create-api-key')!
+    await expect(create(state.trustedEvent, { ...createRequest, authenticationProviderId: 'other' }))
+      .resolves.toMatchObject({ ok: false, status: 400 })
+    await expect(create(state.trustedEvent, { ...createRequest, secretLabel: 'Forged' })).rejects.toThrow()
+    expect(state.credentialSurface.prompt).not.toHaveBeenCalled()
+    expect(state.runtimeRequest).not.toHaveBeenCalled()
+  })
+
+  it('keeps the default API key label for an unsafe legacy display name', async () => {
+    const state = fixture()
+    state.descriptors.resolvePackage.mockResolvedValue(accountPackage({ displayName: 'Key\u202e' }))
+    state.credentialSurface.prompt.mockResolvedValue({ submitted: false })
+    await electronMock.handlers.get('extension:accounts:create-api-key')!(state.trustedEvent, createRequest)
+    expect(state.credentialSurface.prompt).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      label: 'API key', placeholder: 'Paste API key'
+    }))
+    expect(state.runtimeRequest).not.toHaveBeenCalled()
+  })
+
   it('replaces an API key through the protected surface while binding only its digest to consent', async () => {
     const state = fixture()
-    state.descriptors.resolvePackage.mockResolvedValue({ extensionVersion: '1.2.3' })
+    state.descriptors.resolvePackage.mockResolvedValue(accountPackage({ helpText: 'Rotate in Settings.' }))
     state.credentialSurface.prompt.mockResolvedValue({
       submitted: true,
       value: 'replacement-secret-key',
@@ -298,6 +368,9 @@ describe('extension IPC security bridge accounts', () => {
       workspaceRoot: '/workspace'
     })
 
+    expect(state.credentialSurface.prompt).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      label: 'Acme token', placeholder: 'Paste replacement Acme token', helpText: 'Rotate in Settings.'
+    }))
     const binding = state.protectedActions.performAfterProtectedDecision.mock.calls.at(-1)?.[0]
     expect(binding).toMatchObject({
       operationKind: 'account.replace-api-key',

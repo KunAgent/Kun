@@ -37,40 +37,71 @@ export async function readDesktopLockState(): Promise<DesktopHostLockState> {
   }
 }
 
-export async function runDesktopUnlockHelper(password: string): Promise<void> {
+export type DesktopUnlockDiagnosticMeta = {
+  stage?: string
+  attempts?: number
+}
+
+export class DesktopUnlockError extends Error {
+  readonly stage?: string
+  readonly attempts?: number
+  constructor(code: string, meta?: DesktopUnlockDiagnosticMeta) {
+    super(code)
+    this.name = 'DesktopUnlockError'
+    if (meta?.stage && /^[a-z_]{1,32}$/.test(meta.stage)) this.stage = meta.stage
+    if (typeof meta?.attempts === 'number' && Number.isInteger(meta.attempts) && meta.attempts >= 0 && meta.attempts <= 16) {
+      this.attempts = meta.attempts
+    }
+  }
+}
+
+function sanitizeDiagnosticMeta(value: { stage?: unknown; attempts?: unknown }): DesktopUnlockDiagnosticMeta {
+  const meta: DesktopUnlockDiagnosticMeta = {}
+  if (typeof value.stage === 'string' && /^[a-z_]{1,32}$/.test(value.stage)) meta.stage = value.stage
+  if (typeof value.attempts === 'number' && Number.isInteger(value.attempts) && value.attempts >= 0 && value.attempts <= 16) {
+    meta.attempts = value.attempts
+  }
+  return meta
+}
+
+export async function runDesktopUnlockHelper(password: string): Promise<DesktopUnlockDiagnosticMeta | void> {
   if (!desktopUnlockSupported()) throw new Error('DESKTOP_UNSUPPORTED')
-  await new Promise<void>((resolve, reject) => {
+  return await new Promise<DesktopUnlockDiagnosticMeta>((resolve, reject) => {
     const child = spawn(desktopHelperPath(), ['--unlock'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     let stdout = ''
     let settled = false
-    const finish = (error?: Error) => {
+    const finish = (error?: Error, meta?: DesktopUnlockDiagnosticMeta) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (error) reject(error)
-      else resolve()
+      else resolve(meta ?? {})
     }
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
-      finish(new Error('DESKTOP_UNLOCK_FAILED'))
-    }, 12_000)
+      finish(new DesktopUnlockError('DESKTOP_UNLOCK_FAILED', { stage: 'timeout' }))
+    }, 13_000)
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       stdout += chunk
       if (stdout.length > 4096) {
         child.kill('SIGKILL')
-        finish(new Error('DESKTOP_UNLOCK_FAILED'))
+        finish(new DesktopUnlockError('DESKTOP_UNLOCK_FAILED', { stage: 'overflow' }))
       }
     })
-    child.once('error', () => finish(new Error('DESKTOP_UNLOCK_FAILED')))
+    child.once('error', () => finish(new DesktopUnlockError('DESKTOP_UNLOCK_FAILED', { stage: 'spawn' })))
     child.once('close', (code) => {
       if (settled) return
       try {
-        const result = JSON.parse(stdout.trim()) as { ok?: unknown; error?: unknown }
-        if (code === 0 && result.ok === true) finish()
-        else finish(new Error(typeof result.error === 'string' && /^[A-Z_]+$/.test(result.error) ? result.error : 'DESKTOP_UNLOCK_FAILED'))
+        const result = JSON.parse(stdout.trim()) as { ok?: unknown; error?: unknown; stage?: unknown; attempts?: unknown }
+        const meta = sanitizeDiagnosticMeta(result)
+        if (code === 0 && result.ok === true) finish(undefined, meta)
+        else {
+          const errorCode = typeof result.error === 'string' && /^[A-Z_]+$/.test(result.error) ? result.error : 'DESKTOP_UNLOCK_FAILED'
+          finish(new DesktopUnlockError(errorCode, meta))
+        }
       } catch {
-        finish(new Error('DESKTOP_UNLOCK_FAILED'))
+        finish(new DesktopUnlockError('DESKTOP_UNLOCK_FAILED', { stage: 'parse' }))
       }
     })
     child.stdin.on('error', () => {})
@@ -90,11 +121,11 @@ type StoredChallenge = {
 export type DesktopUnlockCoordinatorDeps = {
   supported?(): boolean
   readLockState?(): Promise<DesktopHostLockState>
-  runUnlock?(password: string): Promise<void>
+  runUnlock?(password: string): Promise<DesktopUnlockDiagnosticMeta | void>
   now?(): number
   random?(size: number): Uint8Array
   id?(): string
-  diagnostic?(event: { event: 'unlock_prepared' | 'unlocked' | 'unlock_failed'; code?: string }): void
+  diagnostic?(event: { event: 'unlock_prepared' | 'unlocked' | 'unlock_failed'; code?: string; stage?: string; attempts?: number }): void
 }
 
 /** Issues single-use ephemeral X25519 challenges; passwords never enter storage, argv, or logs. */
@@ -124,8 +155,11 @@ export class DesktopUnlockCoordinator {
     } finally { this.checks.delete(check) }
   }
   private unlock(password: string) { return (this.deps.runUnlock ?? runDesktopUnlockHelper)(password) }
-  private record(event: 'unlock_prepared' | 'unlocked' | 'unlock_failed', code?: string) {
-    try { this.deps.diagnostic?.({ event, ...(code ? { code } : {}) }) } catch { /* Diagnostics never block unlock cleanup. */ }
+  private record(event: 'unlock_prepared' | 'unlocked' | 'unlock_failed', code?: string, meta?: DesktopUnlockDiagnosticMeta) {
+    const safeMeta = meta ? sanitizeDiagnosticMeta(meta) : {}
+    try {
+      this.deps.diagnostic?.({ event, ...(code ? { code } : {}), ...safeMeta })
+    } catch { /* Diagnostics never block unlock cleanup. */ }
   }
   private prune() {
     const now = this.now()
@@ -212,13 +246,14 @@ export class DesktopUnlockCoordinator {
     }
     this.inFlight = true
     try {
-      await this.unlock(password)
-      this.record('unlocked')
+      const result = await this.unlock(password)
+      this.record('unlocked', undefined, result ?? undefined)
       return { unlocked: true }
     } catch (error) {
       const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'DESKTOP_UNLOCK_FAILED'
+      const meta = error instanceof DesktopUnlockError ? { stage: error.stage, attempts: error.attempts } : undefined
       if (code === 'DESKTOP_UNLOCK_DENIED') this.failures.push(this.now())
-      this.record('unlock_failed', code)
+      this.record('unlock_failed', code, meta)
       throw new Error(code)
     } finally {
       this.inFlight = false

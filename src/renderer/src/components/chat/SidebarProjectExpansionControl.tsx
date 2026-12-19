@@ -18,7 +18,7 @@ export type SidebarProjectExpansionControlProps = {
   t: T
 }
 
-const controlButtonClass = 'rounded-md px-2.5 py-1.5 text-[12.5px] text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-wait disabled:opacity-60'
+const controlButtonClass = 'min-h-[34px] rounded-md px-2.5 py-1.5 text-[13px] text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-wait disabled:opacity-60'
 
 /**
  * Split the old single sidebar control into two single-purpose actions:
@@ -51,7 +51,7 @@ export function SidebarProjectExpansionControl(
   if (!primary && !canCollapse) return <></>
 
   return (
-    <div className="ml-1 mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+    <div className="sidebar-project-expansion ml-7 flex flex-wrap items-center gap-x-1 gap-y-0.5">
       {primary ? (
         <button
           type="button"

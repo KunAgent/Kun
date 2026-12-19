@@ -1,0 +1,26 @@
+{
+  "id": "design-3d-showcase",
+  "name": "Design 3D Showcase",
+  "version": "1.0.0",
+  "description": "Design spatial UI, CSS3D product cards, and declarative 3D WebGL/HTML hero showcases using LUME or zero-dependency CSS3D with safe offline fallbacks.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/design-3d"
+    ],
+    "promptPatterns": [
+      "3D展示",
+      "空间界面",
+      "立体卡片",
+      "LUME",
+      "CSS3D",
+      "3D showcase",
+      "spatial UI",
+      "3D hero"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 0
+}

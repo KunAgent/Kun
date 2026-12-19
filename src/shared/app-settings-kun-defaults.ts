@@ -203,6 +203,7 @@ export function defaultKunRuntimeSettings(
     memoryDistillationEnabled: false,
     memoryDirectivesEnabled: true,
     memoryRelationContextEnabled: false,
+    memoryExtraction: { mode: 'auto' },
     instructions: defaultKunInstructionSettings(),
     computerUse: defaultKunComputerUseSettings(),
     browserUse: defaultKunBrowserUseSettings(),

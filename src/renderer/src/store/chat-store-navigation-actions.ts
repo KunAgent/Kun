@@ -6,6 +6,7 @@ import {
   applyCursorSpotlight,
   applyCursorSpotlightColor,
   applyDarkUiColors,
+  applyStreamingTextEffect,
   applyTheme,
   applyUiFontScale,
   applyWriteTypography
@@ -788,6 +789,7 @@ export function createNavigationRuntimeActions(
         applyChatContentMaxWidth(settings.chatContentMaxWidthPx)
         applyCursorSpotlight(settings.cursorSpotlight !== false)
         applyCursorSpotlightColor(settings.cursorSpotlightColor)
+        applyStreamingTextEffect(settings.streamingTextEffect)
         applyDarkUiColors(settings.darkUiColors)
         applyColorPalette(
           migrateLegacyRetromaPalette(settings.colorPalette, (patch) => rendererRuntimeClient.setSettings(patch)),

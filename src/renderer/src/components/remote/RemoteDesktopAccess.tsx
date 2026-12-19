@@ -30,6 +30,17 @@ export function RemoteDesktopAccess({ link, desktop, onBack }: {
         <RemoteSwitch checked={value.virtualEnabled === true} disabled={busy} label={link.zh ? '允许手机专用桌面' : 'Allow a mobile display'}
           onToggle={event => runTrustedUserActivation(event, () => desktop.setVirtual(!value.virtualEnabled))} />
       </RemoteCompactRow> : null}
+      {value.microphoneSupported && value.enabled && link.enabled && link.state?.desktopAccess ? <RemoteCompactRow
+        title={link.zh ? '允许手机传入麦克风' : 'Allow phone microphone'}
+        subtitle={<>
+          {link.zh ? '手机接管后需手动开启。本机应用的输入设备请选择 ' : 'Start sharing on the phone after taking control. In your app here, select '}
+          {window.kunGui?.platform === 'darwin' ? 'BlackHole 2ch' : 'CABLE Output'}
+          {value.active && <strong className="mt-1 block font-medium text-ds-danger">{link.zh ? '更改将断开当前连接。' : 'Changing this ends the current session.'}</strong>}
+        </>}>
+        <RemoteSwitch checked={value.phoneMicrophoneEnabled === true} disabled={busy || (!link.mobileAllowed && !value.phoneMicrophoneEnabled)}
+          label={link.zh ? '允许手机传入麦克风' : 'Allow phone microphone'}
+          onToggle={event => runTrustedUserActivation(event, () => desktop.setPhoneMicrophone(!value.phoneMicrophoneEnabled))} />
+      </RemoteCompactRow> : null}
       {value.unlockSupported && link.enabled && link.state?.desktopAccess ? <RemoteCompactRow title={link.zh ? '允许锁屏时手动输密码解锁' : 'Allow manual password unlock'}
         subtitle={link.zh ? 'Mac 锁屏时可在获准手机上手动输入本机密码进入桌面，Kun 不保存密码。' : 'Authorized phones can manually enter your Mac password to unlock. Kun never saves the password.'}>
         <RemoteSwitch checked={value.unlockEnabled === true} disabled={busy} label={link.zh ? '允许锁屏时手动输密码解锁' : 'Allow manual password unlock'}

@@ -150,7 +150,7 @@ export function HtmlFrameChrome({
       {showActions ? (
         <div
           className={`pointer-events-auto flex h-full shrink-0 items-center gap-0.5 transition-opacity ${
-            actionsVisible ? 'opacity-100' : 'opacity-0 [&_*]:!pointer-events-none'
+            actionsVisible ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)_*]:!pointer-events-none'
           }`}
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}

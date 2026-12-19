@@ -16,6 +16,7 @@ export const ExternalSubagentSource = z.enum([
   'opencode2',
   'antigravity',
   'codemaker',
+  'deveco-code',
   'codex',
   'claude-code',
   'devin'

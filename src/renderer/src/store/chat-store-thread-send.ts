@@ -45,6 +45,7 @@ import {
 } from './chat-store-ade-send-snapshot'
 import { composerSelectionNeedsProvider, resolveDirectSendComposerSelection, sendFollowsComposerAgent } from './chat-store-send-composer-selection'
 import { submitToRuntimeQueue } from './chat-store-thread-send-enqueue'
+import { applyPromptTagSkillPrefix } from '../lib/prompt-tag-attachment'
 
 export const routeComposerContextsForTests = routeComposerContexts
 
@@ -224,23 +225,49 @@ export async function sendThreadMessage(
       return false
     }
     const ackNoticeIds = adeExtras.ackNoticeIds
+    const scheduledFor = (queued?.scheduledFor ?? overrides?.scheduledFor ?? '').trim() || undefined
+    const scheduleTimeZone = (queued?.scheduleTimeZone ?? overrides?.scheduleTimeZone ?? '').trim() || undefined
+    const scheduleMissedPolicy = queued?.scheduleMissedPolicy ?? overrides?.scheduleMissedPolicy
     const hasPendingActiveTurn = threadHasPendingRuntimeWork(get().blocks)
     const hasPausedRuntimeQueue = get().queuedMessages.some(
-      (row) => row.deliveryState === 'paused' && Boolean(row.clientRequestId || row.deliveryTurnId)
+      (row) => row.deliveryState === 'paused' && !row.scheduledFor && Boolean(row.clientRequestId || row.deliveryTurnId)
     )
     // Task-worktree prep queues locally: the runtime cannot admit
     // a turn until the thread is bound to the ready workspace path.
     const workspacePreparing = threadWorkspaceBlocksSend(get().activeThreadId, get())
-    if (get().busy || hasPendingActiveTurn || hasPausedRuntimeQueue || workspacePreparing || (queued && !shouldWaitForRuntimeAdmission)) {
-      const state = get()
-      const activeThreadId = state.activeThreadId
+    if (Boolean(scheduledFor) || get().busy || hasPendingActiveTurn || hasPausedRuntimeQueue || workspacePreparing || (queued && !shouldWaitForRuntimeAdmission)) {
+      let state = get()
+      let activeThreadId = state.activeThreadId
+      if (scheduledFor && !activeThreadId && !workspacePreparing && !shouldWaitForRuntimeAdmission) {
+        const createdThreadId = await get().createThread({
+          workspaceRoot: adeDraft?.workspaceRoot ?? (state.workspaceRoot || undefined),
+          agentSurface: requestedAgentSurface === 'design' ? 'design' : 'code',
+          ...(selectedRoute.composerModel ? { model: selectedRoute.composerModel } : {}),
+          ...(selectedRoute.composerProviderId ? { providerId: selectedRoute.composerProviderId } : {}),
+          ...(selectedRoute.composerHarnessId ? { harnessId: selectedRoute.composerHarnessId } : {}),
+          ...(selectedRoute.composerCredentialMode
+            ? { credentialMode: selectedRoute.composerCredentialMode as 'native-login' | 'provider' | 'kun-gateway' }
+            : {}),
+          ...(selectedRoute.composerGatewayBinding ? { gatewayBinding: selectedRoute.composerGatewayBinding } : {})
+        })
+        if (!createdThreadId) {
+          settleRuntimeTurnAdmission(clientRequestId, false)
+          return false
+        }
+        state = get()
+        activeThreadId = createdThreadId
+        const provisionalTitle = deriveThreadTitleFromPrompt(queued?.displayText ?? overrides?.displayText?.trim() ?? trimmedText)
+        if (provisionalTitle) {
+          void p.renameThread(createdThreadId, provisionalTitle, true).catch(() => undefined)
+        }
+      }
       const threadSnap = activeThreadId
         ? state.threads.find((thread) => thread.id === activeThreadId)
         : undefined
       const { composerModel, composerProviderId, composerAccountId, composerHarnessId, composerCredentialMode, composerGatewayBinding } = selectedRoute
       const userModelChip =
         queued?.modelLabel ?? overrides?.modelLabel ?? optimisticUserModelLabel(composerModel, threadSnap?.model)
-      const displayText = queued?.displayText ?? overrides?.displayText?.trim()
+      const rawDisplayText = queued?.displayText ?? overrides?.displayText?.trim()
       const reasoningEffort = queued?.reasoningEffort ?? overrides?.reasoningEffort?.trim()
       const requestedServiceTier = queued?.serviceTier ?? overrides?.serviceTier
       const serviceTier = requestedServiceTier === 'priority' || requestedServiceTier === 'ultrafast'
@@ -262,6 +289,9 @@ export async function sendThreadMessage(
         ),
         adeExtras.contexts
       )
+      const taggedPrompt = applyPromptTagSkillPrefix(trimmedText, rawDisplayText, composerContexts)
+      const effectivePromptText = taggedPrompt.prompt
+      const displayText = taggedPrompt.displayText
       // Runtime-owned queue: submit the follow-up directly with
       // enqueueIfBusy so it executes even when this conversation is never
       // opened again. Write sends now carry a durable `writeContext` reference
@@ -270,7 +300,7 @@ export async function sendThreadMessage(
         const submitted = await submitToRuntimeQueue({
           provider: p,
           activeThreadId,
-          trimmedText,
+          trimmedText: effectivePromptText,
           clientRequestId,
           mode,
           orchestration,
@@ -297,6 +327,9 @@ export async function sendThreadMessage(
           fileReferences,
           composerContexts,
           ackNoticeIds,
+          scheduledFor,
+          scheduleTimeZone,
+          scheduleMissedPolicy,
           queued,
           overrides: { ...overrides, ...executionSnapshot },
           submissionGuard: () => expectedThreadStillActive() && activeWriteContextIsValid(),
@@ -304,7 +337,10 @@ export async function sendThreadMessage(
           get,
           persistActiveQueuedMessages: runtime.persistActiveQueuedMessages
         })
-        if (submitted !== null) return submitted
+        if (submitted !== null) {
+          if (submitted && scheduledFor) void get().refreshThreads()
+          return submitted
+        }
       }
       if (!expectedThreadStillActive()) return false
       const prep = activeThreadId ? useTaskWorkspaceStore.getState().prepByThread[activeThreadId] : undefined
@@ -319,7 +355,7 @@ export async function sendThreadMessage(
           ...executionSnapshot,
           ...(taskWorkspace && activeThreadId ? { taskWorkspace, expectedThreadId: activeThreadId } : {}),
           id: queued?.id ?? `q-${clientRequestId}`,
-          text: trimmedText,
+          text: effectivePromptText,
           clientRequestId,
           ...(shouldWaitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
           deliveryState: 'pending' as const,
@@ -356,7 +392,10 @@ export async function sendThreadMessage(
           ...(attachments?.length ? { attachments } : {}),
           ...(fileReferences?.length ? { fileReferences } : {}),
           ...(composerContexts.length ? { composerContexts } : {}),
-          ...(ackNoticeIds?.length ? { ackNoticeIds } : {})
+          ...(ackNoticeIds?.length ? { ackNoticeIds } : {}),
+          ...(scheduledFor ? { scheduledFor } : {}),
+          ...(scheduledFor && scheduleTimeZone ? { scheduleTimeZone } : {}),
+          ...(scheduledFor && scheduleMissedPolicy ? { scheduleMissedPolicy } : {})
         }),
         extensionComposerContexts: withoutConsumedComposerContexts(s, composerContexts),
         error: null
@@ -402,8 +441,14 @@ export async function sendThreadMessage(
       })
       return false
     }
-    const displayText = queued?.displayText ?? overrides?.displayText?.trim() ?? trimmedText
-    const userDisplayText = displayText !== trimmedText ? displayText : undefined
+    const taggedDirectPrompt = applyPromptTagSkillPrefix(
+      trimmedText,
+      queued?.displayText ?? overrides?.displayText?.trim(),
+      composerContexts
+    )
+    const effectiveDirectText = taggedDirectPrompt.prompt
+    const displayText = taggedDirectPrompt.displayText ?? trimmedText
+    const userDisplayText = displayText !== effectiveDirectText ? displayText : undefined
     const generatedTitle = deriveThreadTitleFromPrompt(displayText)
     const shouldAutoRenameForRoute = get().route === 'chat' || get().route === 'artifacts'
     const activeThread = activeThreadId
@@ -430,7 +475,7 @@ export async function sendThreadMessage(
     const submittedMessageForQueue = pendingQueuedMessage({
       ...queued,
       id: queued?.id ?? `q-${clientRequestId}`,
-      text: trimmedText,
+      text: effectiveDirectText,
       clientRequestId,
       ...(shouldWaitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
       ...(displayText ? { displayText } : {}),
@@ -476,7 +521,7 @@ export async function sendThreadMessage(
       runtime,
       provider: p,
       adeDraft,
-      trimmedText,
+      trimmedText: effectiveDirectText,
       mode,
       overrides,
       queued,

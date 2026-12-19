@@ -1,5 +1,6 @@
 import type { TurnItem } from '../contracts/items.js'
 import type { ModelRequestTraceRecord } from '../contracts/model-request-trace.js'
+import { MIN_STREAM_SPAN_MS } from '../loop/model-timing-decorator.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
 import {
   TRAJECTORY_SCHEMA_VERSION,
@@ -245,10 +246,12 @@ export function withTraceTiming(
   const firstToken = Date.parse(trace.firstTokenAt)
   if (!Number.isFinite(started) || !Number.isFinite(firstToken) || firstToken < started) return usage
   const finished = trace.finishedAt ? Date.parse(trace.finishedAt) : Number.NaN
+  const generationMs = Number.isFinite(finished) && finished >= firstToken ? finished - firstToken : undefined
   return {
     ...usage,
     requestTtftMs: firstToken - started,
-    ...(Number.isFinite(finished) && finished >= firstToken ? { requestGenerationMs: finished - firstToken } : {})
+    ...(generationMs !== undefined ? { requestGenerationMs: generationMs } : {}),
+    ...(generationMs !== undefined && generationMs < MIN_STREAM_SPAN_MS ? { requestGenerationTokens: 0 } : {})
   }
 }
 
@@ -504,7 +507,7 @@ function summarize(records: TrajectoryRecord[]): TrajectorySummary {
   let inputTokens = 0; let outputTokens = 0; let reasoningTokens = 0
   let cacheReadTokens = 0; let cacheWriteTokens = 0; let totalDurationMs = 0
   let costUsd = 0; let costCny = 0; let valueEstimateUsd = 0; let valueEstimateCny = 0
-  let ttftTotal = 0; let ttftCount = 0; let tpsTotal = 0; let tpsCount = 0
+  let ttftTotal = 0; let ttftCount = 0; let generationTotalMs = 0; let generatedTokensTotal = 0
   for (const request of requests) {
     const usage = request.usage
     inputTokens += usage?.promptTokens ?? 0
@@ -517,8 +520,9 @@ function summarize(records: TrajectoryRecord[]): TrajectorySummary {
     valueEstimateUsd += usage?.valueEstimateUsd ?? 0; valueEstimateCny += usage?.valueEstimateCny ?? 0
     if (usage?.requestTtftMs !== undefined) { ttftTotal += usage.requestTtftMs; ttftCount += 1 }
     const generatedTokens = usage?.requestGenerationTokens ?? usage?.completionTokens ?? 0
-    if (usage?.requestGenerationMs && generatedTokens > 0) {
-      tpsTotal += generatedTokens / (usage.requestGenerationMs / 1_000); tpsCount += 1
+    if (usage?.requestGenerationMs && usage.requestGenerationMs > 0 && generatedTokens > 0) {
+      generationTotalMs += usage.requestGenerationMs
+      generatedTokensTotal += generatedTokens
     }
   }
   const cacheTotal = cacheReadTokens + Math.max(0, inputTokens - cacheReadTokens)
@@ -531,7 +535,7 @@ function summarize(records: TrajectoryRecord[]): TrajectorySummary {
     inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens,
     cacheHitRate: cacheTotal > 0 ? cacheReadTokens / cacheTotal : null,
     avgTtftMs: ttftCount ? ttftTotal / ttftCount : null,
-    avgTokensPerSecond: tpsCount ? tpsTotal / tpsCount : null,
+    avgTokensPerSecond: generationTotalMs > 0 ? (generatedTokensTotal / generationTotalMs) * 1_000 : null,
     totalDurationMs, costUsd, costCny, valueEstimateUsd, valueEstimateCny,
     lastStatus: requests[0]?.status ?? null
   })

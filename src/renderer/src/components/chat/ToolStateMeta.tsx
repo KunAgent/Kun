@@ -11,7 +11,7 @@ export function ToolStateMeta({ block }: { block: ToolBlock }): ReactElement | n
   const state = presentation.state
   const label = state === 'pending' ? t('toolStatePending')
     : state === 'running' ? t('toolStateRunning')
-      : state === 'failed' ? t('toolStateFailed')
+      : state === 'failed' ? t(block.meta?.toolCallSuppressed ? 'toolStateNotRun' : 'toolStateFailed')
         : state === 'canceled' ? t('toolStateCanceled') : null
   const duration = typeof presentation.durationMs === 'number' &&
     Number.isFinite(presentation.durationMs) && presentation.durationMs >= 0

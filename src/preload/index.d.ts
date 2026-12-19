@@ -7,6 +7,8 @@ export type * from '../shared/kun-gui-api'
 declare global {
   interface Window {
     kunGui: KunGuiApi
+    kundiveLauncher?: import('../shared/kundive').KundiveLauncherApi
+    kundivePanel?: import('../shared/kundive').KundivePanelApi
     kunStorageRelocationRecovery: StorageRelocationRecoveryApi
     kunRuntimeDataRecovery: RuntimeDataRecoveryWindowApi
   }

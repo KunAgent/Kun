@@ -141,6 +141,7 @@ describe('IPC sender trust for pet overlay speech and P0-9 handler groups', () =
       'file:pick-local-files',
       'conversation:create-workspace',
       'skill:save-file',
+      'skill:install-curated',
       'skill:import-github',
       'skill:list',
       'skill:list-roots',

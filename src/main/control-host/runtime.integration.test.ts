@@ -233,6 +233,16 @@ it('defaults computer hosts to every usable display, game input and playback wit
     expect(status.displays.map(d => d.allowed)).toEqual([true, true, false])
     expect(prepareHost).not.toHaveBeenCalledWith(true)
     const displayTokens = [status.displays[1].token]
+    expect(status).toMatchObject({ microphoneEnabled: false, phoneMicrophoneEnabled: false })
+    if (['darwin', 'win32'].includes(process.platform)) {
+      const config = { enabled: true, displayTokens }
+      expect(await desktop.configure({ ...config, allowPhoneMicrophone: true }))
+        .toMatchObject({ microphoneEnabled: false, phoneMicrophoneEnabled: true })
+      expect(await desktop.configure({ ...config, allowMicrophone: true }))
+        .toMatchObject({ microphoneEnabled: true, phoneMicrophoneEnabled: true })
+      expect(await desktop.configure({ ...config, allowPhoneMicrophone: false }))
+        .toMatchObject({ microphoneEnabled: true, phoneMicrophoneEnabled: false })
+    }
     await desktop.configure({ enabled: true, displayTokens, allowSystemAudio: false })
     const changed = await desktop.status()
     expect(changed).toMatchObject({ gameEnabled: true, systemAudioEnabled: false })

@@ -1,5 +1,6 @@
 import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
 import type { Turn } from '../contracts/turns.js'
+import { isImmediatelyExecutableQueuedTurn } from './scheduled-turn.js'
 
 /** Queue inputs (including cancelled/rejected ones) are not executed attempts. */
 export function latestExecutedTurn(thread: Pick<ThreadRecord, 'turns'> | null | undefined): Turn | undefined {
@@ -46,11 +47,12 @@ export function isQueueExecutionBlocked(
  * pin a settled thread in `running`. Archival stays a visibility overlay.
  */
 export function threadStatusForRecord(
-  thread: Pick<ThreadRecord, 'status' | 'turns' | 'queueControl' | 'queueResumeSourceTurnId'>
+  thread: Pick<ThreadRecord, 'status' | 'turns' | 'queueControl' | 'queueResumeSourceTurnId'>,
+  nowMs: number = Date.now()
 ): ThreadStatus {
   if (thread.status === 'archived') return 'archived'
   if (hasRunningTurn(thread)) return 'running'
-  return thread.turns.some((turn) => turn.status === 'queued') && !isQueueExecutionBlocked(thread)
+  return thread.turns.some((turn) => isImmediatelyExecutableQueuedTurn(turn, nowMs)) && !isQueueExecutionBlocked(thread)
     ? 'running'
     : 'idle'
 }

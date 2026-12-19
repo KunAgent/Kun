@@ -83,7 +83,7 @@ type Props = {
   stretch?: boolean
   composerReasoningEffort?: string
   /** Task cards keep model and depth together without changing composer behavior. */
-  reasoningScope?: 'task'
+  reasoningScope?: 'task' | 'memory'
   onOpenChange?: (open: boolean) => void
   composerFastMode?: boolean
   composerSpeedTier?: ComposerSpeedTier
@@ -101,6 +101,10 @@ type Props = {
   /** Adds the Agent rail to the panel and the engine badge to the trigger. */
   agentRail?: ComposerAgentRailProps & {
     kunModelGroups?: ModelProviderModelGroup[]
+    /** A private picker may restrict the preview to its executable routes. */
+    previewRow?: (row: ComposerAgentRailProps['controls']['rows'][number]) => ComposerAgentRailProps['controls']['rows'][number]
+    previewCatalog?: (row: ComposerAgentRailProps['controls']['rows'][number], groups: ModelProviderModelGroup[]) => ModelProviderModelGroup[]
+    onPickPreview?: (id: string, groups: ModelProviderModelGroup[], model: string, groupId?: string) => boolean
     onPickModel?: (harnessId: string, modelId: string, groupId?: string) => boolean
   }
   /** Splits the reasoning level into its own tap/scrub hot zone beside the model. */
@@ -143,7 +147,8 @@ export function FloatingComposerModelPicker({
   quickEffort = false
 }: Props): ReactElement {
   const { t } = useTranslation('common')
-  const taskScoped = reasoningScope === 'task'
+  const memoryScoped = reasoningScope === 'memory'
+  const taskScoped = reasoningScope === 'task' || memoryScoped
   const composerReasoningEffort = configuredReasoningEffort ?? (taskScoped ? undefined : 'max')
   const onOpenChangeRef = useRef(onOpenChange)
   onOpenChangeRef.current = onOpenChange
@@ -158,7 +163,9 @@ export function FloatingComposerModelPicker({
   const previewId = open && railControls && browse?.contextKey === railControls.contextKey &&
     browse && browse.id !== railControls.harnessId ? browse.id : undefined
   const previewRow = railControls?.rows.find((row) => row.definition.id === previewId)
-  const preview = useComposerAgentCatalogPreview(previewRow, agentRail?.kunModelGroups)
+  const rawPreview = useComposerAgentCatalogPreview(previewRow && agentRail?.previewRow ? agentRail.previewRow(previewRow) : previewRow, agentRail?.kunModelGroups)
+  const preview = previewRow && agentRail?.previewCatalog
+    ? { ...rawPreview, groups: agentRail.previewCatalog(previewRow, rawPreview.groups) } : rawPreview
   const previewGroups = previewId ? buildComposerModelMenuGroups({
     composerModelGroups: previewId === 'kun' ? agentRail?.kunModelGroups ?? [] : preview.groups,
     modelOptions: [], ungroupedLabel: t('composerOtherModels')
@@ -171,7 +178,7 @@ export function FloatingComposerModelPicker({
     ungroupedLabel: t('composerOtherModels')
   }), [composerModelGroups, modelOptions, t])
   const currentModel = composerModel.trim()
-  const pinnedAccount = Boolean(accountSettings && composerProviderId.trim())
+  const pinnedAccount = Boolean((memoryScoped || accountSettings) && composerProviderId.trim())
   const sourceGroup = providerMenuGroups.find((group) => group.providerId === composerProviderId.trim() ||
     (pinnedAccount && credentialGroupFromKey(group.providerId)?.providerId === composerProviderId.trim()))
   const selectedProviderId = pinnedAccount ? sourceGroup?.providerId ?? null :
@@ -225,16 +232,17 @@ export function FloatingComposerModelPicker({
   const activeSpeedOptions = visibleSpeedOptions(currentSpeedOptions)
   const activeSpeed = activeSpeedOptions?.some((option) => option.id === storedSpeed) ? storedSpeed : 'standard'
   const currentReasoning = reasoningSelection.current
+  const defaultReasoningLabel = t(memoryScoped ? 'composerReasoningDefault' : 'dispatchIntent.reasoningDefault')
   const currentReasoningLabel = taskScoped && composerReasoningEffort === undefined
-    ? t('dispatchIntent.reasoningDefault')
+    ? defaultReasoningLabel
     : t(reasoningOptions.find((option) => option.id === currentReasoning)?.labelKey ?? reasoningLabelKey(currentReasoning))
-  const reasoningUnavailable = taskScoped && !needsProviderSetup && !emptyModelMessage && reasoningSelection.availability !== 'supported'
+  const reasoningUnavailable = taskScoped && (!memoryScoped || Boolean(currentModel)) && !needsProviderSetup && !emptyModelMessage && reasoningSelection.availability !== 'supported'
     ? reasoningSelection.availability : undefined
   const reasoningTriggerLabel = reasoningUnavailable === 'unsupported' ? t('dispatchIntent.reasoningUnavailable')
-    : reasoningUnavailable === 'unknown' ? t('dispatchIntent.reasoningDefault') : currentReasoningLabel
+    : reasoningUnavailable === 'unknown' ? defaultReasoningLabel : currentReasoningLabel
   const canOpen = canChangeModel || Boolean(agentRail && !agentRail.disabled) ||
     (needsProviderSetup && Boolean(onConfigureProviders)) || Boolean(emptyModelMessage && accountSettings)
-  const modelLabel = emptyModelMessage
+  const modelLabel = memoryScoped && !currentModel ? t('memoryExtractionChoose') : emptyModelMessage
     ? !emptyModelState ? emptyModelMessage : emptyModelState === 'loading' ? t('composerModelsLoading')
       : emptyModelState === 'unavailable' ? t('composerModelsUnavailable')
       : emptyModelState === 'agent-failed' && (!currentModel || currentModel === 'default') ? t('composerModelsUnavailable')
@@ -268,7 +276,7 @@ export function FloatingComposerModelPicker({
   // The Agent's own sign-in already shows its mark as the model source.
   const engineBadgeId = needsProviderSetup || selectedProviderGroup?.agentIconId !== externalEngineId
     ? externalEngineId : null
-  const splitEffort = quickEffort && !taskScoped && reasoningEnabled
+  const splitEffort = quickEffort && reasoningScope !== 'task' && reasoningEnabled
   const harnessCatalogs = useHarnessStore((state) => state.models)
   const claudeAccounts = useHarnessStore((state) => state.claudeAccounts)
   const cursorGroups = useHarnessStore((state) => state.providerGroups.cursor?.groups)
@@ -285,7 +293,7 @@ export function FloatingComposerModelPicker({
       setOpen(false)
     }
   } : undefined
-  const panelWidth = (taskScoped ? 388 : COMPOSER_MODEL_PANEL_WIDTH) + (agentRail ? COMPOSER_MODEL_PANEL_RAIL_WIDTH : 0)
+  const panelWidth = (reasoningScope === 'task' ? 388 : COMPOSER_MODEL_PANEL_WIDTH) + (agentRail ? COMPOSER_MODEL_PANEL_RAIL_WIDTH : 0)
   const controlsTitle = [
     externalEngineId ? agentRail?.controls.harnessLabel : undefined,
     selectedProviderGroup?.label,
@@ -301,6 +309,8 @@ export function FloatingComposerModelPicker({
       : compact ? 'min-w-0 shrink-0 max-w-[232px]' : 'min-w-0 shrink-0 max-w-[min(300px,46vw)]'
 
   useEffect(() => {
+    // A catalog refresh must never rewrite a saved background route.
+    if (memoryScoped) return
     const rawReasoning = normalizeComposerReasoningEffortValue(composerReasoningEffort)
     if (rawReasoning === 'persistent' && reasoningSelection.availability === 'unknown' &&
       (!selectedProviderGroup || selectedProviderGroup.nativeHarnessId === 'codex' || isChatGptSubscriptionGroup(selectedProviderGroup))) return
@@ -314,7 +324,7 @@ export function FloatingComposerModelPicker({
       onComposerReasoningEffortChange?.(currentReasoning)
     }
   }, [agentHarnessId, composerReasoningEffort, currentReasoning, onComposerReasoningEffortChange, reasoningEnabled,
-    reasoningSelection.availability, selectedProviderGroup, taskScoped])
+    reasoningSelection.availability, selectedProviderGroup, taskScoped, memoryScoped])
 
   useEffect(() => { onOpenChangeRef.current?.(open) }, [open])
   useEffect(() => () => { onOpenChangeRef.current?.(false) }, [])
@@ -393,14 +403,15 @@ export function FloatingComposerModelPicker({
     const credential = credentialGroupFromKey(composerProviderId)
     const claudeAccountId = namedClaudeAccountId(agentHarnessId, credential?.mode ?? 'native-login',
       credential ? credential.providerId : composerProviderId)
-    const customFooter = agentHarnessId && agentHarnessId !== 'kun'
+    const customFooter = !memoryScoped && agentHarnessId && agentHarnessId !== 'kun'
       ? <AgentModelCatalogFooter harnessId={agentHarnessId} selectedModel={composerModel} claudeAccountId={claudeAccountId} />
       : renderFooter?.(() => { triggerRef.current?.focus(); setOpen(false) })
     const browseAgent = (id: string): void => setBrowse({ id, contextKey: railControls?.contextKey })
     const workspaceBlocked = Boolean(previewId && previewId !== 'kun' && (railControls?.workspaceRoots?.length ?? 0) > 1 &&
       !railControls?.supportsAdditionalRoots?.(previewId))
-    const canPickPreview = canChangeModel && Boolean(agentRail?.onPickModel) && !workspaceBlocked
-    const previewNotice = previewId ? (
+    const canPickPreview = canChangeModel && Boolean(agentRail?.onPickModel || agentRail?.onPickPreview) && !workspaceBlocked
+    const panelGroups = previewId ? previewGroups : providerMenuGroups
+    const previewNotice = previewId && !memoryScoped ? (
       <div className="px-3 py-2 text-[11.5px] leading-4 text-ds-muted" role="status" data-agent-catalog-preview={previewId}>
         <p className="font-medium text-ds-ink">{previewRow?.definition.displayName ?? (previewId === 'kun' ? 'Kun' : previewId)}</p>
         {workspaceBlocked ? <p data-agent-workspace-blocked>
@@ -408,14 +419,15 @@ export function FloatingComposerModelPicker({
         </p> : <p>{t(canPickPreview ? 'adeHarnessPicker.catalogNextMessage' : 'adeHarnessPicker.catalogReadOnly')}</p>}
       </div>
     ) : null
-    const defaultGroupId = !previewGroups.length ? preview.defaultGroupId : undefined
+    const defaultGroupId = !memoryScoped && !previewGroups.length ? preview.defaultGroupId : undefined
     const previewEmpty = previewId && !previewGroups.length && previewId !== 'kun'
       ? t(defaultGroupId ? 'composerAgentDefaultModelHint' : preview.loading ? 'composerModelsLoading'
+        : memoryScoped ? 'memoryExtractionNoRoute'
         : preview.error ? 'composerModelsUnavailableHint' : 'planBuildAgentModelsEmpty')
       : undefined
     const closePanel = (): void => { triggerRef.current?.focus(); setOpen(false) }
     const previewSpeedTarget = previewId === 'codex' ? composerCodexSpeedTarget(previewGroups, composerModel, '') : undefined
-    const panelSpeedOptions = previewId && previewId !== 'codex' ? undefined
+    const panelSpeedOptions = previewId && (memoryScoped || previewId !== 'codex') ? undefined
       : previewId === 'codex'
         ? visibleSpeedOptions(previewSpeedTarget
           ? composerCodexSpeedOptions(previewGroups, previewSpeedTarget.modelId, previewSpeedTarget.providerId) : undefined)
@@ -425,7 +437,9 @@ export function FloatingComposerModelPicker({
       else onComposerFastModeChange?.(tier === 'priority')
     }
     const pickPreviewModel = (modelId: string, providerId?: string): boolean =>
-      Boolean(previewId && canPickPreview && agentRail?.onPickModel?.(previewId, modelId, providerId))
+      Boolean(previewId && canPickPreview && (agentRail?.onPickPreview
+        ? agentRail.onPickPreview(previewId, previewId === 'kun' ? agentRail.kunModelGroups ?? [] : preview.groups, modelId, providerId)
+        : agentRail?.onPickModel?.(previewId, modelId, providerId)))
     const previewFooter = previewId && preview.systemLogin ? <AgentModelCatalogFooter harnessId={previewId} /> :
       preview.refresh ? <button type="button" className="px-3 py-2 text-[11px] hover:text-ds-ink" onClick={preview.refresh}>
         {t('agentUpdate.refreshModels')}
@@ -439,9 +453,9 @@ export function FloatingComposerModelPicker({
         modelsLocked={previewId ? !canPickPreview : Boolean(agentRail && !canChangeModel)}
         catalogKey={previewId ?? railControls?.harnessId}
         reasoningEnabled={!previewId && reasoningEnabled}
-        reasoningScope={reasoningScope}
-        reasoningUnavailable={reasoningUnavailable}
-        reasoningInherited={taskScoped && composerReasoningEffort === undefined}
+        reasoningScope={memoryScoped ? undefined : reasoningScope}
+        reasoningUnavailable={previewId && memoryScoped ? undefined : reasoningUnavailable}
+        reasoningInherited={reasoningScope === 'task' && composerReasoningEffort === undefined}
         reasoningOptions={reasoningOptions}
         autoReasoningHint={autoReasoningHint}
         currentReasoning={currentReasoning}
@@ -452,10 +466,11 @@ export function FloatingComposerModelPicker({
         speedOptions={panelSpeedOptions}
         speedTier={storedSpeed}
         onSpeedTierChange={changeSpeed}
-        groups={previewId ? previewGroups : providerMenuGroups}
+        groups={panelGroups}
         selectedProviderId={previewId ? null : selectedProviderId}
         currentModel={previewId ? '' : currentModel}
-        emptyModelMessage={previewId ? previewEmpty : emptyModelMessage}
+        emptyModelMessage={memoryScoped && !previewId && needsProviderSetup && railControls?.rows.length
+          ? t('memoryExtractionBrowseAgent') : previewId ? previewEmpty : emptyModelMessage}
         needsProviderSetup={previewId ? previewId === 'kun' && !previewGroups.length : needsProviderSetup}
         onConfigureProviders={!previewId || previewId === 'kun' ? onConfigureProviders : undefined}
         accountSettings={previewId ? undefined : accountSettings}
@@ -483,7 +498,7 @@ export function FloatingComposerModelPicker({
         engines={engines}
         inlineEffort={splitEffort}
         footer={taskScoped ? <>{customFooter}<div className="flex items-center justify-between gap-3 px-4 py-2 text-[11.5px] text-ds-muted" data-dispatch-model-footer>
-          <span>{t('dispatchIntent.reasoningScope')}</span>
+          <span>{t(memoryScoped ? 'memoryExtractionTitle' : 'dispatchIntent.reasoningScope')}</span>
           <button type="button" onClick={() => { triggerRef.current?.focus(); setOpen(false) }}
             className="rounded-md bg-ds-hover px-3 py-1 text-[12px] font-medium text-ds-ink hover:bg-accent-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
             {t('dispatchIntent.reasoningDone')}
@@ -495,7 +510,7 @@ export function FloatingComposerModelPicker({
     return createPortal(panel, portalContainer ?? document.body)
   }
 
-  const triggerIcon = needsProviderSetup ? (
+  const triggerIcon = needsProviderSetup && !memoryScoped ? (
     <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
   ) : selectedProviderGroup ? (
     <ComposerModelSourceIcon
@@ -513,7 +528,7 @@ export function FloatingComposerModelPicker({
     <div
       ref={pickerRef}
       data-pet-model={taskScoped || needsProviderSetup ? undefined : currentModel}
-      data-pet-provider={needsProviderSetup ? undefined : selectedProviderGroup?.presetSource || composerModelGroups.find((group) => group.providerId === selectedProviderId)?.nativeHarnessId || composerProviderId}
+      data-pet-provider={memoryScoped || needsProviderSetup ? undefined : selectedProviderGroup?.presetSource || composerModelGroups.find((group) => group.providerId === selectedProviderId)?.nativeHarnessId || composerProviderId}
       className={`ds-composer-model-picker ds-no-drag relative flex h-9 items-center ${widthClass}${splitEffort ? ' is-split' : ''} ${
         mode === 'combobox' && stretch ? 'justify-end' : ''
       }`}
@@ -534,7 +549,7 @@ export function FloatingComposerModelPicker({
         title={controlsTitle}
         data-composer-model-trigger
         data-reasoning-effort={reasoningEnabled ? currentReasoning : undefined}
-        className={`ds-composer-model-trigger${open ? ' is-open' : ''}${needsProviderSetup ? ' is-setup' : ''}`}
+        className={`ds-composer-model-trigger${open ? ' is-open' : ''}${needsProviderSetup && !memoryScoped ? ' is-setup' : ''}`}
       >
         {engineBadgeId ? (
           <span className="ds-composer-model-trigger-avatar" data-composer-engine-badge={engineBadgeId}>

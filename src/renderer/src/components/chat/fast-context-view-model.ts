@@ -160,6 +160,11 @@ function normalizePathKey(rawPath: string): string {
   return rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
 }
 
+/** A file may contribute several independent evidence rows, even across tasks. */
+export function countFastContextFiles(items: readonly NormalizedEvidenceItem[]): number {
+  return new Set(items.map((item) => normalizePathKey(item.path))).size
+}
+
 function parseRanges(item: Record<string, unknown>): Array<[number, number]> | undefined {
   if (Array.isArray(item.ranges)) {
     const valid: Array<[number, number]> = []
@@ -670,6 +675,21 @@ export function formatStepDuration(ms: number): string {
   return seconds >= 60
     ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
     : `${(ms / 1000).toFixed(1)}s`
+}
+
+export function formatFastContextDurationParts(
+  ms: number,
+  live = false
+): { kind: 'seconds'; seconds: string } | { kind: 'minutes'; text: string } {
+  const safe = Number.isFinite(ms) ? Math.max(0, ms) : 0
+  if (safe < 60_000) {
+    return { kind: 'seconds', seconds: (safe / 1000).toFixed(live ? 1 : 2) }
+  }
+  const totalSeconds = Math.floor(safe / 1000)
+  return {
+    kind: 'minutes',
+    text: `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, '0')}`
+  }
 }
 
 export function ellipsizeMiddle(value: string, max: number): string {

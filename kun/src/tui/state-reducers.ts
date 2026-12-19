@@ -1,4 +1,4 @@
-import type { ContextSnapshotEvent, RuntimeEvent } from '../contracts/events.js'
+import type { ContextSnapshotEvent, RuntimeEvent, TurnLifecycleEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { Turn } from '../contracts/turns.js'
 import type { ThreadDetail } from './client.js'
@@ -133,7 +133,7 @@ export function updateActivityForItem(
 
 export function projectChildLifecycle(
   state: ThreadProjection,
-  event: Extract<RuntimeEvent, { kind: 'turn_started' | 'turn_queued' | 'turn_completed' | 'turn_failed' | 'turn_aborted' | 'turn_steered' }>
+  event: TurnLifecycleEvent
 ): ThreadProjection {
   const child = event.child!
   const index = state.childRuns.findIndex((run) => run.childId === child.childId)

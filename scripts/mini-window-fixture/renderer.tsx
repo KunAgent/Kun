@@ -2,8 +2,13 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { usesWindowsFusedTitleBar } from '@shared/desktop-title-bar'
 import { MiniWindowOverlay } from '../../src/renderer/src/components/MiniWindowOverlay'
 import { useWindowMiniMode } from '../../src/renderer/src/lib/use-window-mini-mode'
+
+if (usesWindowsFusedTitleBar(window.kunGui.platform)) {
+  document.documentElement.dataset.windowsFusedTitleBar = 'on'
+}
 
 function Fixture() {
   const mini = useWindowMiniMode()

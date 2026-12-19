@@ -102,6 +102,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
       const recoverCodexStream = input.recoverCodexStream
       let recoverCodex = false
       const observer = codexObserver(response.body)
+      const codexHttp = input.endpointFormat === 'responses' && !!this.codexSessionId && !observer?.websocket
       let pendingCompletion: Extract<ModelStreamChunk, { kind: 'completed' }> | undefined
       let sawTerminalError = false
       const deferredOutput = new StreamOutputReplayBuffer()
@@ -185,9 +186,9 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             terminalError = overloadError
           }
           sawTerminalError = true
-          // Keep normal HTTP error handling, but a failed Codex recovery
-          // must not release any tool calls from the replacement attempt.
-          if (!codexHttpRecovery) {
+          // A failed Codex response cannot authorize its staged calls, even
+          // when it was sent directly over HTTP without a prior reconnect.
+          if (!codexHttp) {
             for (const deferred of deferredOutput.drain()) {
               committedOutput = true
               yield deferred
@@ -203,6 +204,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           } else {
             yield terminalError
           }
+          if (codexHttp) return
           continue
         }
         if (chunk.kind === 'assistant_reasoning_delta') {
@@ -246,6 +248,9 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         return
       }
       if (input.request.abortSignal.aborted) return
+      // The caller grants replay only for client-side functions. A hosted
+      // tool may have run even if its result was lost on the HTTP stream.
+      const forbidReplay = deliveredText || committedOutput || codexHttpRecovery || (codexHttp && !recoverCodexStream)
       const interruptedFailure = {
         category: recoverableError.failure?.category ?? 'network' as const,
         failoverAllowed: recoverableError.failure?.failoverAllowed ?? true,
@@ -253,10 +258,9 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         responsePhase: 'interrupted' as const,
         partialOutput: deliveredText,
         ...(attemptedStreamRecovery && firstStreamFailure ? { firstStreamFailure } : {}),
-        ...(deliveredText || committedOutput || codexHttpRecovery ? { failoverAllowed: false } : {})
+        ...(forbidReplay ? { failoverAllowed: false } : {})
       }
-      if (deliveredText || committedOutput || codexHttpRecovery ||
-          (submittedOverloadReplay && overloadDelayMs === undefined)) {
+      if (forbidReplay || (submittedOverloadReplay && overloadDelayMs === undefined)) {
         // An ambiguous disconnect on the replacement stream is not another
         // explicit refusal; don't extend the overload recovery into a replay chain.
         yield { ...recoverableError, failure: submittedOverloadReplay
@@ -449,18 +453,11 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         return
       }
 
-      // The HTTP fallback must still return a streamed Responses result.
-      // Do not materialize calls from JSON in place of a terminal event.
-      if (codexHttpRecovery && !response.headers.get('content-type')?.includes('text/event-stream')) {
-        void response.body?.cancel().catch(() => {})
-        yield withFirstStreamFailure({ kind: 'error', code: 'codex_http_recovery_invalid_response',
-          message: 'ChatGPT HTTP recovery did not return an event stream.' }, firstStreamFailure)
-        return
-      }
-      if (
+      // Never materialize calls from JSON in place of a terminal recovery event.
+      if (!codexHttpRecovery && (
         this.config.nonStreaming ||
         response.headers.get('content-type')?.includes('application/json')
-      ) {
+      )) {
         const json = await readLimitedResponseJson(response, input.streamLimits.maxTotalBytes, {
           signal: input.request.abortSignal,
           idleTimeoutMs: 60_000
@@ -530,7 +527,8 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     overloadProof?: ResponsesOverloadProof
   ): AsyncIterable<ModelStreamChunk> {
     const observer = codexObserver(body)
-    let sawCodexCompletion = false
+    const codexHttp = endpointFormat === 'responses' && this.codexSessionId && !observer?.websocket
+      ? { requireId: requireCodexCompletion, completed: false } : undefined
     const decoder = new TextDecoder('utf-8')
     const reader = body.getReader()
     const frameBuffer = new IncrementalSseFrameBuffer()
@@ -627,14 +625,13 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             return
           }
           if (overloadProof) observeResponsesOverload(overloadProof, payload)
+          if (codexHttp && !acceptCodexHttpEvent(codexHttp, payload, completedToolCalls)) {
+            yield { kind: 'error', code: 'stream_invalid_frame', message: 'Invalid or incomplete Codex response.',
+              failure: { category: 'unknown', responseReceived: true, failoverAllowed: false } }
+            return
+          }
           if (payload && typeof payload === 'object') {
-            const event = payload as Record<string, unknown>
-            if (requireCodexCompletion && event.type === 'response.completed') {
-              const completed = event.response as Record<string, unknown> | undefined
-              sawCodexCompletion = typeof completed?.id === 'string' && !!completed.id &&
-                (completed.status === undefined || completed.status === 'completed') && !completed.error
-            }
-            observer?.frame(event)
+            observer?.frame(payload as Record<string, unknown>)
           }
           const result = consumeCompatStreamPayload(
             payload as Record<string, unknown>,
@@ -663,7 +660,9 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           }
           for (const chunk of result.chunks) yield chunk
         }
-        if (sawDone) break
+        // A completed Responses event is terminal. Check buffered frames for
+        // errors, but never wait for a proxy to send [DONE] or close the body.
+        if (sawDone || codexHttp?.completed) break
       }
     } catch (error) {
       if (error instanceof ModelStreamResourceLimitError || error instanceof ModelStreamProtocolError) {
@@ -693,7 +692,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     if (signal.aborted) {
       return
     }
-    if ((!sawDone && !finishReason) || (requireCodexCompletion && !sawCodexCompletion && finishReason !== 'error')) {
+    if ((!sawDone && !finishReason) || (codexHttp && !codexHttp.completed && finishReason !== 'error')) {
       yield {
         kind: 'error',
         message: 'model stream ended before a terminal frame',
@@ -763,6 +762,33 @@ type ResponsesOverloadProof = { preOutput: boolean; refused: boolean }
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined
+}
+
+// HTTP recovery must prove that its terminal event belongs to this response.
+// Direct HTTP also supports streams that consistently omit response IDs.
+function acceptCodexHttpEvent(
+  state: { requireId: boolean; id?: string; completed: boolean }, payload: unknown, calls: ReadonlySet<string>
+): boolean {
+  const event = asRecord(payload)
+  if (!event || state.completed || event.type === 'response.incomplete') return false
+  const response = asRecord(event.response)
+  for (const id of [response?.id, event.response_id]) {
+    if (id === undefined) continue
+    if (typeof id !== 'string' || !id.trim() || (state.id && id !== state.id)) return false
+    state.id = id
+  }
+  if (event.type === 'response.output_item.done') {
+    const item = asRecord(event.item ?? event.output_item)
+    const callId = item?.call_id ?? item?.id
+    if (typeof callId === 'string' && calls.has(callId)) return false
+  }
+  if (event.type === 'response.completed') {
+    if (!response || response.error || (response.status !== undefined && response.status !== 'completed') ||
+        (response.output !== undefined && !Array.isArray(response.output))) return false
+    if (!response.id && (state.requireId || state.id || response.status !== 'completed')) return false
+    state.completed = true
+  }
+  return true
 }
 
 function hasOnlyClientTools(tools: unknown): boolean {

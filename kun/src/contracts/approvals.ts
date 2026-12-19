@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { utf8PrefixWithinBytes } from '../shared/utf8-text-blocks.js'
 import { ApprovalChoiceSchema, ApprovalPermissionOptionSchema } from './approval-choice.js'
 
 export const ApprovalActionKindSchema = z.enum([
@@ -11,10 +12,20 @@ export const ApprovalActionKindSchema = z.enum([
 ])
 export type ApprovalActionKind = z.infer<typeof ApprovalActionKindSchema>
 
+const ApprovalTargetKindSchema = z.enum(['command', 'file', 'url', 'mcp', 'recipient', 'resource'])
+
+// Leave room for other critical fields in the reviewer's 16 KiB input budget.
+export function approvalTargetByteLimit(kind: z.infer<typeof ApprovalTargetKindSchema>): number {
+  return kind === 'command' ? 8 * 1024 : 2_048
+}
+
 export const ApprovalActionTargetSchema = z.object({
-  kind: z.enum(['command', 'file', 'url', 'mcp', 'recipient', 'resource']),
-  value: z.string().min(1).max(2_048)
-}).strict()
+  kind: ApprovalTargetKindSchema,
+  value: z.string().min(1)
+}).strict().refine(({ kind, value }) =>
+  utf8PrefixWithinBytes(value, 0, approvalTargetByteLimit(kind)).end === value.length,
+  { path: ['value'], message: 'Approval target exceeds its UTF-8 byte limit' }
+)
 export type ApprovalActionTarget = z.infer<typeof ApprovalActionTargetSchema>
 
 /**

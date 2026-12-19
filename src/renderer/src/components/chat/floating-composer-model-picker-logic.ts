@@ -66,6 +66,7 @@ export type ComposerModelMenuGroup = {
   nativeHarnessId?: string
   agentIconId?: string
   modelInfo?: ModelProviderModelGroup['modelInfo']
+  extensionProvider?: ModelProviderModelGroup['extensionProvider']
 }
 
 export const FLOATING_MENU_MARGIN = 12

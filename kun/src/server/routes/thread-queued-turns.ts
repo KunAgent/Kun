@@ -23,12 +23,34 @@ export async function getQueuedTurns(
   }
   const queuedTurns = thread.turns
     .filter((turn) => turn.status === 'queued' && !turn.admissionPending)
-    .map((turn, index) => ({
-      turnId: turn.id,
-      ...(turn.clientRequestId ? { clientRequestId: turn.clientRequestId } : {}),
-      position: index,
-      createdAt: turn.createdAt
-    }))
+    .map((turn, index) => {
+      if (!turn.scheduledFor) {
+        return {
+          turnId: turn.id,
+          ...(turn.clientRequestId ? { clientRequestId: turn.clientRequestId } : {}),
+          position: index,
+          createdAt: turn.createdAt
+        }
+      }
+      const userItem = turn.items.find((item) => item.kind === 'user_message')
+      const displayText = userItem && 'displayText' in userItem && typeof userItem.displayText === 'string'
+        ? userItem.displayText
+        : undefined
+      return {
+        turnId: turn.id,
+        ...(turn.clientRequestId ? { clientRequestId: turn.clientRequestId } : {}),
+        position: index,
+        createdAt: turn.createdAt,
+        scheduledFor: turn.scheduledFor,
+        ...(turn.scheduleTimeZone ? { scheduleTimeZone: turn.scheduleTimeZone } : {}),
+        ...(turn.scheduleMissedPolicy ? { scheduleMissedPolicy: turn.scheduleMissedPolicy } : {}),
+        ...(turn.scheduleMissedAt ? { scheduleMissedAt: turn.scheduleMissedAt } : {}),
+        ...(turn.prompt ? { prompt: turn.prompt } : {}),
+        ...(displayText ? { displayText } : {}),
+        ...(turn.model ? { model: turn.model } : {}),
+        ...(turn.mode ? { mode: turn.mode } : {})
+      }
+    })
   const pendingAdmissions = thread.turns.filter((turn) => turn.admissionPending)
     .map((turn) => ({ turnId: turn.id, clientRequestId: turn.clientRequestId, createdAt: turn.createdAt }))
   const settledTurns = thread.turns.filter((turn) => turn.status !== 'queued' && !turn.admissionPending && turn.clientRequestId)

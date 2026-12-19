@@ -7,6 +7,7 @@ const {
   KUN_ROOT_UNPACKED_SHARED_JS_PACKAGES
 } = require('./scripts/after-pack-hoisted-dependencies.cjs')
 const { macSigningEnabled } = require('./scripts/mac-signing-policy.cjs')
+const { speechUsage } = require('./scripts/build-kundive-helper.cjs')
 
 // 品牌升级后构建环境变量改用 KUN_* 前缀;旧的 DEEPSEEK_GUI_* 仍然
 // 兼容读取,避免 CI / 本地发布脚本一刀切失效。
@@ -363,6 +364,8 @@ module.exports = {
   mac: {
     // macOS stores Chromium locales in language-named .lproj directories.
     electronLanguages: chromiumMacLanguages,
+    extraResources: [{ from: '.cache/kundive-native/${arch}/kundive-helper', to: 'native/kundive-helper' }],
+    binaries: ['Contents/Resources/native/kundive-helper'],
     category: 'public.app-category.developer-tools',
     identity: macSigningRequired ? undefined : null,
     // We notarize in scripts/mac-notarize.cjs so APPLE_API_KEY_BASE64 can be supported.
@@ -374,9 +377,8 @@ module.exports = {
     entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.inherit.plist',
     extendInfo: {
-      // 语音输入：渲染进程通过 getUserMedia 录音做语音转文字。
       NSAudioCaptureUsageDescription: 'Share system playback when you enable game audio for a remote desktop session.',
-      NSMicrophoneUsageDescription: 'Kun uses the microphone for voice-to-text input.'
+      ...speechUsage
     },
     // macOS 不会自动套圆角遮罩,图标文件本身需要是「圆角方块 + 透明边距」
     icon: './src/asset/img/kun_mac.png',
@@ -399,15 +401,16 @@ module.exports = {
     iconSize: 88,
     iconTextSize: 13,
     window: {
-      width: 660,
+      width: 408,
       height: 430
     },
     contents: [
-      { x: 364, y: 284, type: 'file' },
-      { x: 548, y: 284, type: 'link', path: '/Applications' }
+      { x: 112, y: 284, type: 'file' },
+      { x: 296, y: 284, type: 'link', path: '/Applications' }
     ]
   },
   win: {
+    extraResources: [{ from: '.cache/kundive-native/${arch}/kundive-helper.exe', to: 'native/kundive-helper.exe' }],
     // Windows and Linux use BCP 47 locale names for Chromium .pak files.
     electronLanguages: chromiumPakLanguages,
     // Windows does not mask app icons for us; use the rounded asset so

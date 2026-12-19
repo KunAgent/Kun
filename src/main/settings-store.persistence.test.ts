@@ -142,6 +142,21 @@ it('ignores null entries in persisted Claw channels and schedule tasks', async (
     expect((await new JsonSettingsStore(userDataDir).load()).darkUiColors).toEqual(saved.darkUiColors)
   })
 
+  it('persists remote sleep opt-out independently of app-wide keep-awake', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kun-desktop-power-'))
+    try {
+      const store = new JsonSettingsStore(dir)
+      expect((await store.load()).appBehavior.remoteDesktopKeepAwake).not.toBe(false)
+      await store.patch({ appBehavior: { remoteDesktopKeepAwake: false } })
+      await store.patch({ appBehavior: { keepAwake: true } })
+      const saved = await new JsonSettingsStore(dir).load()
+      expect(saved.appBehavior).toMatchObject({ keepAwake: true, remoteDesktopKeepAwake: false })
+      const restored = await store.patch({ appBehavior: { remoteDesktopKeepAwake: true } })
+      expect(restored.appBehavior.keepAwake).toBe(true)
+      expect(restored.appBehavior.remoteDesktopKeepAwake).toBe(true)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
   it('merges desktop behavior patches without keeping invalid startup state', async () => {
     const userDataDir = await mkdtemp(join(tmpdir(), 'ds-gui-settings-'))
     const store = new JsonSettingsStore(userDataDir)

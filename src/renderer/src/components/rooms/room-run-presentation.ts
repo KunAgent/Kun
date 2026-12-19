@@ -1,4 +1,15 @@
 import type { CoreTurnItemJson } from '../../agent/kun-contract-runtime'
+import { chatBlockFromItem } from '../../agent/kun-mapper-events'
+import { mergeChatBlocks } from '../../agent/kun-mapper-tools'
+import type { ChatBlock } from '../../agent/types'
+
+/** As in the main timeline, a call and its result are one operation, not two attempts. */
+export function roomRunTimelineBlocks(displayItems: CoreTurnItemJson[]): ChatBlock[] {
+  return mergeChatBlocks(displayItems.flatMap((item) => {
+    const block = chatBlockFromItem(item)
+    return block ? [block] : []
+  }))
+}
 
 /**
  * Presentation transform for recorded room-run items.

@@ -23,20 +23,37 @@ const labels: Record<string, string> = {
   settingsNavShortcuts: 'Shortcuts',
   shortcutsDesc: 'Review and customize global keyboard shortcuts.',
   providersDesc: 'Connect model APIs with keys and base URLs.',
+  labKundiveTitle: 'kundive · 语音屏幕助手',
   labPptTitle: 'PPT skill',
   browserUseSettingsTitle: 'Browser use (supervised web)'
 }
 const t = (key: string): string => labels[key] ?? key
+
+it('only indexes kundive in the Mac and Windows desktop app, without mutating the shared groups', () => {
+  const search = (platform: string, desktopShell: boolean, query = 'kundive') => categories(
+    filterSettingsNavigationGroups(visibleSettingsNavigationGroups({
+      platform, desktopShell, extensionSettingsAvailable: false
+    }), query, t))
+  expect(search('darwin', true)).toEqual(['laboratory'])
+  expect(search('darwin', true, '语音屏幕')).toEqual(['laboratory'])
+  expect(search('darwin', false)).toEqual([])
+  expect(search('linux', true)).toEqual([])
+  expect(search('win32', true)).toEqual(['laboratory'])
+  expect(search('win32', false)).toEqual([])
+})
 
 function categories(groups: ReturnType<typeof visibleSettingsNavigationGroups>): string[] {
   return groups.flatMap((group) => group.items.map((item) => item.category))
 }
 
 describe('settings navigation model', () => {
-  it('gives every destination a decorative tone and a description', () => {
+  it('gives every destination a distinct decorative icon and a description', () => {
+    const icons = new Set()
     for (const group of SETTINGS_NAVIGATION_GROUPS) {
       for (const item of group.items) {
-        expect(item.tone).toBeTruthy()
+        expect(icons.has(item.icon)).toBe(false)
+        icons.add(item.icon)
+        expect(renderToStaticMarkup(createElement(item.icon))).toContain('aria-hidden="true"')
         expect(settingsCategoryDescriptionKey(item.category)).toBeTruthy()
         expect(settingsNavigationItem(item.category)).toBe(item)
       }
@@ -194,15 +211,13 @@ describe('settings page header', () => {
     expect(settingsSaveStatusTone({ explicitSavePanel: false, portError: null, saveStatus: 'idle' })).toBe('idle')
   })
 
-  it('renders the category tile, title, description and a polite live status', () => {
+  it('keeps the page title, description and a polite live status together', () => {
     const html = renderToStaticMarkup(createElement(SettingsPageHeader, {
-      category: 'providers',
       title: 'Providers',
       description: 'Connect model APIs.',
       status: createElement(SettingsSaveStatusPill, { tone: 'saved', t })
     }))
-    expect(html).toContain('data-tone="blue"')
-    expect(html).toContain('Providers')
+    expect(html).toContain('<h1 class="ds-settings-page-title">Providers</h1>')
     expect(html).toContain('Connect model APIs.')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-live="polite"')

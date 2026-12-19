@@ -1,3 +1,5 @@
+import { desktopClientHeaders } from '../shared/client-headers.js'
+import { KUN_VERSION } from '../version.js'
 import { AtomicJsonFile } from '../extensions/atomic-json.js'
 import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
 import { resolveProviderCatalogSource } from '@kun/provider-catalog'
@@ -430,12 +432,13 @@ export class ModelsDevCatalogService {
     proxyUrl: string
   ): Promise<LoadedCatalog> {
     const { source, url, timeoutMs } = attempt
-    const headers: Record<string, string> = { Accept: 'application/json' }
+    const headers: Record<string, string> = { Accept: 'application/json', ...desktopClientHeaders(url, () => KUN_VERSION) }
     if (cached?.source === source && cached.etag) headers['If-None-Match'] = cached.etag
     let response: Response
     try {
       response = await this.fetcher(url, {
         method: 'GET',
+        ...(source === 'kun-agent' ? { redirect: 'error' as const } : {}),
         headers,
         signal: AbortSignal.timeout(timeoutMs)
       }, proxyUrl)

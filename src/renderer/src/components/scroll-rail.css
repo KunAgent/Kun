@@ -1,0 +1,59 @@
+.kun-scroll-anchor { display: none; }
+
+[data-scroll-rail] {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+[data-scroll-rail] > .kun-scroll-anchor {
+  display: block;
+  position: sticky;
+  top: 0;
+  height: 0;
+  flex: none;
+  z-index: 16;
+  pointer-events: none;
+}
+
+.kun-scroll-track {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  width: 12px;
+  border-radius: 99px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  opacity: 0;
+  transition: opacity 160ms, background-color 120ms;
+}
+
+.kun-scroll-track:is([data-persistent], [data-scrolling], :hover, [data-dragging]) {
+  opacity: 1;
+}
+
+.kun-scroll-track > div {
+  margin-inline: auto;
+  width: 4px;
+  border-radius: inherit;
+  background: var(--ds-scrollbar-thumb);
+  transition: width 120ms, background-color 120ms;
+}
+
+.kun-scroll-track:is(:hover, [data-dragging]) {
+  background: color-mix(in srgb, var(--ds-scrollbar-thumb) 30%, transparent);
+}
+
+.kun-scroll-track:is(:hover, [data-dragging]) > div {
+  width: 8px;
+  background: var(--ds-scrollbar-thumb-hover);
+}
+
+.kun-scroll-track[data-dragging] > div {
+  background: color-mix(in srgb, var(--ds-scrollbar-thumb-hover) 65%, var(--ds-text));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kun-scroll-track, .kun-scroll-track > div { transition: none; }
+}

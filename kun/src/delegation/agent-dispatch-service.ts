@@ -608,8 +608,17 @@ export class AgentDispatchService {
     }
     if (intent.revision !== input.expectedRevision) throw new AgentDispatchConflictError(intent.revision)
     if (!adjustable.has(intent.state)) throw new Error('Only a pending dispatch can be adjusted')
-    const { assignments: routeEdits, ...edits } = input.recommendation ?? {}
+    const { assignments: routeEdits, isolateBatch, ...edits } = input.recommendation ?? {}
     const routes = mergeAssignmentRoutes(intent.recommendation, edits, routeEdits)
+    if (isolateBatch && (intent.kind !== 'worker' || !routes || routes.assignments.length < 2)) {
+      throw new Error('Isolation requires a pending worker batch')
+    }
+    // Keep a previously selected worktree even when the user changes the Agent.
+    routes?.assignments.forEach((assignment, index) => {
+      if (isolateBatch || intent.recommendation.assignments?.[index]?.workspaceIsolation === 'worktree') {
+        assignment.workspaceIsolation = 'worktree'
+      }
+    })
     const recommendation = AgentDispatchRecommendationSchema.parse({
       ...intent.recommendation, ...edits,
       permissionMode: kunToolPermissionModeFromSettings(intent.policySnapshot),

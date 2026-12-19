@@ -4,17 +4,23 @@
 
 /* ---------- Cards and rows ---------- */
 
-.ds-settings-surface .ds-settings-card {
-  border-color: var(--ds-border);
+.ds-settings-surface :is(.ds-settings-card-panel, .ds-settings-card--collapsible, .ds-provider-workspace, .ds-settings-feature-list),
+.ds-settings-page--general [data-product-analytics-consent] {
+  border-color: var(--ds-border-muted);
+  border-radius: min(var(--ds-radius-card), 1rem);
   background: var(--ds-surface-card);
   box-shadow: var(--st-card-shadow);
 }
 
-.ds-settings-card-title {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.006em;
+.ds-settings-card-title,
+.ds-settings-feature-group-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+}
+
+.ds-settings-card--collapsible .ds-settings-card-title {
   color: var(--ds-text);
 }
 
@@ -25,11 +31,32 @@
 }
 
 .ds-settings-surface .ds-setting-row-label {
+  font-size: 0.9375rem;
   line-height: 1.35;
+  font-weight: 450;
 }
 
 .ds-settings-surface .ds-setting-row-description {
+  margin-top: 0.1875rem;
+  font-size: 0.8125rem;
   color: var(--ds-text-muted);
+}
+
+.ds-settings-surface :is(.ds-settings-card-body, .ds-settings-reveal-inner, .ds-settings-feature-body) > :not([hidden]) ~ :not([hidden]),
+.ds-settings-feature + .ds-settings-feature {
+  border-top: 1px dashed color-mix(in srgb, var(--ds-text) 12%, transparent);
+}
+
+.ds-settings-page--general [data-first-task-guide] {
+  padding: 0.75rem;
+  border-radius: 0;
+  border-width: 0;
+  font-size: 0.875rem;
+}
+
+.ds-settings-page--general [data-product-analytics-consent] {
+  padding: 1rem var(--settings-space);
+  font-size: 0.9375rem;
 }
 
 /* ---------- Collapsible surfaces ---------- */
@@ -256,6 +283,11 @@
 }
 
 /* ---------- Fields ---------- */
+
+.ds-settings-surface .ds-setting-row-field :is(select, input) {
+  border-radius: var(--ds-radius-control);
+  font-size: 0.875rem;
+}
 
 .ds-settings-surface :is(input, textarea)::placeholder {
   color: var(--text-placeholder, var(--ds-text-faint));

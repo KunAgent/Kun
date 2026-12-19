@@ -361,6 +361,7 @@ export function SettingsCard({
   /** A header-level action, e.g. "Restore all defaults". */
   action?: ReactNode
 }): ReactElement {
+  const titleId = useId()
   if (collapsible && title) {
     return (
       <details
@@ -384,21 +385,21 @@ export function SettingsCard({
   }
 
   return (
-    <section
-      className={`ds-settings-card rounded-[var(--ds-radius-card)] border border-ds-border bg-ds-card ${title ? '' : 'ds-settings-card--headless'} ${className}`}
-    >
+    <section className={`ds-settings-card ${className}`} aria-labelledby={title ? titleId : undefined}>
       {title ? (
-        <div className="ds-settings-card-header flex items-start justify-between gap-4 px-5">
+        <header className="ds-settings-card-header flex items-center justify-between gap-4 px-5">
           <div className="min-w-0">
-            <h2 className="ds-settings-card-title">{title}</h2>
+            <h2 id={titleId} className="ds-settings-card-title">{title}</h2>
             {description ? (
               <p className="ds-settings-card-description mt-1">{description}</p>
             ) : null}
           </div>
           {action ?? null}
-        </div>
+        </header>
       ) : null}
-      <div className="ds-settings-card-body divide-y divide-ds-border-muted px-2">{children}</div>
+      <div className="ds-settings-card-body ds-settings-card-panel divide-y divide-ds-border-muted rounded-[var(--ds-radius-card)] border border-ds-border bg-ds-card px-2">
+        {children}
+      </div>
     </section>
   )
 }
@@ -436,10 +437,17 @@ export function SettingRow({
       : node
   }
   const labelledControl = labelControl(control)
-  const compactControl =
-    !wideControl
-    && isValidElement(control)
-    && (control.type === Toggle || control.type === 'button')
+  const element = !wideControl && isValidElement<Record<string, unknown>>(control) ? control : null
+  const controlType = element?.type
+  const toggle = controlType === Toggle
+  const compactControl = toggle || controlType === 'button'
+  const singleField = controlType === 'select' || controlType === ModelSelect ||
+    (controlType === 'input' && element?.props.type === 'text')
+  const controlClass = wideControl
+    ? 'w-full'
+    : compactControl
+      ? 'flex w-fit max-w-full shrink-0 justify-end'
+      : 'flex w-full justify-end sm:max-w-[420px]'
 
   return (
     <div
@@ -449,7 +457,9 @@ export function SettingRow({
       className={`ds-setting-row flex gap-3 px-3 py-3.5 ${
         wideControl
           ? 'ds-setting-row--wide flex-col sm:gap-3.5'
-          : 'flex-col sm:flex-row sm:items-start sm:justify-between sm:gap-8'
+          : toggle
+            ? 'ds-setting-row--toggle items-center'
+            : 'flex-col sm:flex-row sm:items-start sm:justify-between sm:gap-8'
       }`}
     >
       <div className={`min-w-0 ${wideControl ? 'w-full max-w-none shrink-0' : 'flex-1'}`}>
@@ -458,15 +468,7 @@ export function SettingRow({
           <p id={descriptionId} className="ds-setting-row-description mt-1 text-[12px] leading-[1.45] text-ds-muted">{description}</p>
         ) : null}
       </div>
-      <div
-        className={`w-full min-w-0 ${
-          wideControl
-            ? ''
-            : compactControl
-              ? 'flex justify-end sm:w-fit sm:max-w-none sm:shrink-0'
-              : 'flex justify-end sm:max-w-[420px]'
-        }`}
-      >
+      <div className={`ds-setting-row-control min-w-0 ${controlClass} ${singleField ? 'ds-setting-row-field' : ''}`}>
         {labelledControl}
       </div>
     </div>

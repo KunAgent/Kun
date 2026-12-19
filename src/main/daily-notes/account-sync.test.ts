@@ -7,7 +7,7 @@ import type { KunAccountState } from '../../shared/kun-account'
 
 const mocks = vi.hoisted(() => ({ directory: '', fetch: vi.fn(), entitlements: vi.fn(), dialog: vi.fn() }))
 vi.mock('electron', () => ({
-  app: { getPath: () => mocks.directory, on: vi.fn() },
+  app: { getVersion: () => '0.4.10', getPath: () => mocks.directory, on: vi.fn() },
   net: { fetch: mocks.fetch }, dialog: { showMessageBox: mocks.dialog }, shell: {}
 }))
 vi.mock('../account-entitlements', () => ({ readAccountEntitlements: mocks.entitlements }))
@@ -77,6 +77,9 @@ describe('automatic account todo synchronization', () => {
     expect(await readFile(join(accountPath, `${day}.md`), 'utf8')).toContain('账号笔记，同日保留')
     await sync.syncAccountNotes()
     expect(sent).toHaveLength(1)
+    for (const [, init] of mocks.fetch.mock.calls) {
+      expect(new Headers(init.headers).get('X-Kun-Version')).toBe('0.4.10')
+    }
     await sync.configureTodoSync('pause', (await sync.cloudStatus()).identity!)
     await sync.syncAccountNotes()
     expect(await sync.cloudStatus()).toMatchObject({ enabled: false, bound: true })

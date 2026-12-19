@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { fileURLToPath } from 'node:url'
 import { AcpError } from './acp-schema.js'
-import { AcpJsonRpc, type AcpDebugLog } from './acp-jsonrpc.js'
+import { AcpJsonRpc, type AcpJsonRpcIo, type AcpProcessExitInfo } from './acp-jsonrpc.js'
 import { startAcpProcess, type AcpProcess } from './acp-process.js'
 
 const FIXTURE_AGENT = fileURLToPath(
@@ -26,7 +27,7 @@ type Loopback = {
 }
 
 function makeLoopback(
-  options: { maxLineBytes?: number; debug?: AcpDebugLog } = {}
+  options: Pick<AcpJsonRpcIo, 'maxLineBytes' | 'debug' | 'exitPromise'> = {}
 ): Loopback {
   const toAgent = new PassThrough()
   const fromAgent = new PassThrough()
@@ -173,6 +174,80 @@ describe('AcpJsonRpc', () => {
     )
     await expect(second).resolves.toEqual({ part: 'b' })
     rpc.close()
+  })
+
+  test.each(['end', 'close'])('rejects pending prompts when stdout emits %s without process exit', async event => {
+    const { rpc, fromAgent, nextFrame } = makeLoopback({ exitPromise: new Promise(() => {}) })
+    const closed = vi.fn()
+    rpc.onClose(closed)
+    const pending = Promise.allSettled([rpc.request('session/prompt'), rpc.request('session/prompt')])
+    await nextFrame()
+    await nextFrame()
+    const disconnected = once(fromAgent, event)
+    if (event === 'end') fromAgent.end()
+    else fromAgent.destroy()
+    await disconnected
+    expect(rpc.closed).toBe(true)
+    await expect(rpc.request('session/prompt')).rejects.toMatchObject({ code: 'connection_closed' })
+    const failed = { status: 'rejected', reason: { code: 'connection_closed' } }
+    expect(await pending).toMatchObject([failed, failed])
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(fromAgent.listenerCount('data')).toBe(0)
+    expect(fromAgent.listenerCount('end')).toBe(0)
+    expect(fromAgent.listenerCount('close')).toBe(0)
+  }, 2_000)
+
+  test('preserves completed replies but rejects a partial final frame without leaking its contents', async () => {
+    const { rpc, fromAgent, nextFrame } = makeLoopback()
+    const pending = Promise.allSettled([rpc.request('one'), rpc.request('two')])
+    await nextFrame()
+    await nextFrame()
+    fromAgent.end('{"jsonrpc":"2.0","id":1,"result":"ok"}\n{"jsonrpc":"2.0","id":2,"result":"private')
+    expect(await pending).toMatchObject([
+      { status: 'fulfilled', value: 'ok' },
+      { status: 'rejected', reason: { code: 'harness_protocol_error' } }
+    ])
+    expect(rpc.closeReason?.message).not.toContain('private')
+  }, 2_000)
+
+  test('prefers the process crash diagnostic when stdout ends just before exit', async () => {
+    let exit!: (info: AcpProcessExitInfo) => void
+    const { rpc, fromAgent, nextFrame } = makeLoopback({ exitPromise: new Promise(resolve => { exit = resolve }) })
+    const pending = rpc.request('session/prompt')
+    await nextFrame()
+    const ended = once(fromAgent, 'end')
+    fromAgent.end()
+    await ended
+    exit({ code: 7, signal: null })
+    await expect(pending).rejects.toMatchObject({ code: 'harness_crashed', message: expect.stringContaining('code 7') })
+  })
+
+  test('unblocks a backpressured write when the reply pipe closes', async () => {
+    const stdin = new PassThrough({ highWaterMark: 1 })
+    const stdout = new PassThrough()
+    const rpc = new AcpJsonRpc({ stdin, stdout })
+    const pending = rpc.request('session/prompt', { text: 'test' })
+    await Promise.resolve()
+    expect(stdin.listenerCount('drain')).toBe(1)
+    stdout.end()
+    await expect(pending).rejects.toMatchObject({ code: 'connection_closed' })
+    expect(stdin.listenerCount('drain')).toBe(0)
+    stdin.destroy()
+  }, 2_000)
+
+  test('a quiet open pipe can still return a long-running prompt result', async () => {
+    vi.useFakeTimers()
+    const { rpc, push } = makeLoopback()
+    try {
+      const pending = rpc.request('session/prompt', {}, { timeoutMs: 60 * 60_000 })
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(rpc.closed).toBe(false)
+      push({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } })
+      await expect(pending).resolves.toEqual({ stopReason: 'end_turn' })
+    } finally {
+      rpc.close()
+      vi.useRealTimers()
+    }
   })
 
   test('an oversized line closes the connection with harness_protocol_error', async () => {

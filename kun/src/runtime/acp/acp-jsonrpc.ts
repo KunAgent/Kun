@@ -39,6 +39,7 @@ import {
 
 export const ACP_MAX_LINE_BYTES = 8 * 1024 * 1024
 export const ACP_DEFAULT_REQUEST_TIMEOUT_MS = 60_000
+const STDOUT_EXIT_GRACE_MS = 200
 const DEBUG_FRAME_PREVIEW_CHARS = 2_048
 
 export type AcpDebugLog = (entry: {
@@ -90,12 +91,30 @@ export class AcpJsonRpc {
   private lineBytes = 0
   private writeChain: Promise<void> = Promise.resolve()
   private closedError: AcpError | undefined
+  private stdoutEnded?: { error: AcpError; timer: NodeJS.Timeout }
   private readonly closeListeners = new Set<(error: AcpError) => void>()
+  private readonly onData = (chunk: Buffer | string): void => this.handleChunk(chunk)
+  private readonly onStdoutEnd = (): void => {
+    if (this.closed) return
+    // Only newline-delimited frames are complete. Never publish or quote a
+    // partial last message, even when it happens to contain valid JSON.
+    const error = this.lineBuffer.trimStart().startsWith('{')
+      ? new AcpError('harness_protocol_error', 'ACP stdout ended mid-frame')
+      : new AcpError('connection_closed', 'ACP stdout closed')
+    if (!this.io.exitPromise) return this.close(error)
+    // EOF can precede the process exit event. Stop accepting new work now
+    // but allow its exit code and sanitized stderr to explain the failure.
+    const timer = setTimeout(() => this.close(error), STDOUT_EXIT_GRACE_MS)
+    timer.unref()
+    this.stdoutEnded = { error, timer }
+  }
 
   constructor(io: AcpJsonRpcIo) {
     this.io = io
     this.maxLineBytes = io.maxLineBytes ?? ACP_MAX_LINE_BYTES
-    io.stdout.on('data', (chunk: Buffer | string) => this.handleChunk(chunk))
+    io.stdout.on('data', this.onData)
+    io.stdout.once('end', this.onStdoutEnd)
+    io.stdout.once('close', this.onStdoutEnd)
     io.stdout.on('error', (error) => {
       this.close(
         new AcpError('connection_closed', `ACP stdout stream failed: ${error.message}`)
@@ -107,6 +126,7 @@ export class AcpJsonRpc {
       )
     })
     io.exitPromise?.then((info) => {
+      if (this.closedError) return
       const tail = this.io.stderrTail?.()
       this.close(
         new AcpError(
@@ -116,14 +136,15 @@ export class AcpJsonRpc {
         )
       )
     })
+    if (io.stdout.readableEnded || io.stdout.destroyed) this.onStdoutEnd()
   }
 
   get closed(): boolean {
-    return this.closedError !== undefined
+    return this.closeReason !== undefined
   }
 
   get closeReason(): AcpError | undefined {
-    return this.closedError
+    return this.closedError ?? this.stdoutEnded?.error
   }
 
   onClose(listener: (error: AcpError) => void): () => void {
@@ -145,7 +166,7 @@ export class AcpJsonRpc {
     params?: unknown,
     options: { timeoutMs?: number; signal?: AbortSignal } = {}
   ): Promise<T> {
-    if (this.closedError) return Promise.reject(this.closedError)
+    if (this.closed) return Promise.reject(this.closeReason)
     const id = this.nextId++
     return new Promise<T>((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? ACP_DEFAULT_REQUEST_TIMEOUT_MS
@@ -154,7 +175,7 @@ export class AcpJsonRpc {
         resolve: resolve as (value: unknown) => void,
         reject,
         timer: setTimeout(() => {
-          this.pending.delete(id)
+          this.dropPending(id)
           reject(
             new AcpError(
               'request_timeout',
@@ -171,8 +192,7 @@ export class AcpJsonRpc {
         }
         entry.signal = options.signal
         entry.abort = () => {
-          this.pending.delete(id)
-          clearTimeout(entry.timer)
+          this.dropPending(id)
           reject(new AcpError('request_aborted', `ACP request '${method}' aborted`))
         }
         options.signal.addEventListener('abort', entry.abort, { once: true })
@@ -186,7 +206,7 @@ export class AcpJsonRpc {
   }
 
   notify(method: string, params?: unknown): void {
-    if (this.closedError) return
+    if (this.closed) return
     void this.enqueue(makeAcpNotification(method, params)).catch((error: Error) => {
       this.io.debug?.({
         direction: 'note',
@@ -208,8 +228,14 @@ export class AcpJsonRpc {
   /** Idempotent; rejects all pending requests and detaches stream listeners. */
   close(error?: AcpError): void {
     if (this.closedError) return
-    this.closedError =
-      error ?? new AcpError('connection_closed', 'ACP connection closed')
+    this.closedError = error ?? this.stdoutEnded?.error ?? new AcpError('connection_closed', 'ACP connection closed')
+    clearTimeout(this.stdoutEnded?.timer)
+    this.stdoutEnded = undefined
+    this.io.stdout.off('data', this.onData)
+    this.io.stdout.off('end', this.onStdoutEnd)
+    this.io.stdout.off('close', this.onStdoutEnd)
+    this.lineBuffer = ''
+    this.lineBytes = 0
     for (const [id, entry] of [...this.pending]) {
       this.dropPending(id)
       entry.reject(this.closedError)
@@ -227,13 +253,12 @@ export class AcpJsonRpc {
     } catch {
       // already gone
     }
-    this.io.stdout.removeAllListeners('data')
   }
 
   // -- framing --------------------------------------------------------------
 
   private handleChunk(chunk: Buffer | string): void {
-    if (this.closedError) return
+    if (this.closed) return
     const text =
       typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
     this.lineBuffer += text
@@ -319,7 +344,7 @@ export class AcpJsonRpc {
     if (!handler) {
       await this.enqueue(
         makeAcpErrorResponse(id, ACP_RPC_ERROR.methodNotFound, `Method not found: ${method}`)
-      )
+      ).catch(() => undefined)
       return
     }
     try {
@@ -426,31 +451,21 @@ export class AcpJsonRpc {
   }
 
   private writeRaw(line: string): Promise<void> {
-    if (this.closedError) return Promise.reject(this.closedError)
+    if (this.closed) return Promise.reject(this.closeReason)
     const sink = this.io.stdin
     return new Promise<void>((resolve, reject) => {
-      let settled = false
-      const onError = (error: Error): void => {
-        if (settled) return
-        settled = true
-        reject(error)
-      }
-      const done = (): void => {
-        if (settled) return
-        settled = true
-        sink.off('error', onError)
+      if (sink.write(line)) return resolve()
+      // A blocked writer may never drain once the peer closes stdout.
+      // stdin errors also close the peer through the connection listener.
+      const drained = (): void => {
+        unsubscribe()
         resolve()
       }
-      sink.once('error', onError)
-      try {
-        // `false` means the kernel buffer is full — wait for drain before
-        // resolving so the serialized queue applies real backpressure.
-        if (sink.write(line)) done()
-        else sink.once('drain', done)
-      } catch (error) {
-        sink.off('error', onError)
-        reject(error instanceof Error ? error : new Error(String(error)))
-      }
+      sink.once('drain', drained)
+      const unsubscribe = this.onClose(error => {
+        sink.off('drain', drained)
+        reject(error)
+      })
     })
   }
 }

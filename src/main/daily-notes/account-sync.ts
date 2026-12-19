@@ -1,5 +1,7 @@
+import { kunFetch } from '../kun-client-http'
+import { personalRemoteFetch } from '../regional-api'
 import { chooseTodoLogout, removeNotebookDirectory, removedDraftScopes } from './remove-account-copy'
-import { app, dialog, net, shell } from 'electron'
+import { app, dialog, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync } from 'node:fs'
@@ -141,7 +143,7 @@ export function attachTodoAccount(access: ArtAccountAccess) {
 }
 async function rights(book: AccountNotebook) {
   if (!account) throw Error('LOGIN_REQUIRED')
-  const r = await readAccountEntitlements(account, net.fetch as typeof fetch, origin)
+  const r = await readAccountEntitlements(account, personalRemoteFetch, origin)
   if (notebook !== book || r.userId !== book.owner) throw Error('ACCOUNT_CHANGED')
   if (r.features.todoCloudSync === undefined) throw Error('todo_service_not_ready')
   if (!r.features.todoCloudSync)
@@ -401,7 +403,7 @@ export function syncAccountNotes(): Promise<void> {
     abort = control
     const api = new AccountTodoApi({
       origin,
-      fetch: net.fetch as typeof fetch,
+      fetch: kunFetch,
       token: async () => {
         if (!current()) throw Error('ACCOUNT_CHANGED')
         const token = await account!.accessToken()
@@ -496,7 +498,7 @@ export function ensureCloudAttachment(id: string): Promise<DailyNoteAttachment |
   const attachmentStore = new DailyNoteAttachmentStore(book.directory)
   const api = new AccountTodoApi({
     origin,
-    fetch: net.fetch as typeof fetch,
+    fetch: kunFetch,
     token: async () => {
       if (!current()) throw Error('ACCOUNT_CHANGED')
       const token = await account!.accessToken()

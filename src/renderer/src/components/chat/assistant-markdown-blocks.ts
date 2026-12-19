@@ -199,9 +199,25 @@ export function rebaseFade(fade: StreamFadeSnapshot, start: number): StreamFadeS
   for (const [offset, birth] of fade.births) {
     if (offset >= start) births.set(offset - start, birth)
   }
+  let unitEnds: Map<number, number> | undefined
+  if (fade.unitEnds) {
+    unitEnds = new Map<number, number>()
+    for (const [offset, end] of fade.unitEnds) {
+      if (end > start) {
+        const rebasedStart = Math.max(0, offset - start)
+        const rebasedEnd = end - start
+        unitEnds.set(rebasedStart, rebasedEnd)
+        if (offset < start) {
+          const birth = fade.births.get(offset)
+          if (birth !== undefined && !births.has(rebasedStart)) births.set(rebasedStart, birth)
+        }
+      }
+    }
+  }
   return {
     fadeFrom: Math.max(0, fade.fadeFrom - start),
     births,
+    ...(unitEnds ? { unitEnds } : {}),
     now: fade.now,
     fadeMs: fade.fadeMs
   }

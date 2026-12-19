@@ -121,6 +121,7 @@ import { FloatingComposerStackView } from './FloatingComposerStackView'
 import { useComposerInterrupt } from './use-composer-interrupt'
 import { FloatingComposerTaskProfile } from './FloatingComposerTaskProfile'
 import { FloatingComposerTaskSurfacePicker } from './FloatingComposerTaskSurfacePicker'
+import type { ScheduledSendSelection } from './ScheduledSendPopover'
 export * from './floating-composer-public'
 
 export function FloatingComposer({
@@ -174,6 +175,8 @@ export function FloatingComposer({
   onRestoreQueuedMessageToComposer,
   onReorderQueuedMessage, onResumeQueuedMessages,
   onGuideQueuedMessage,
+  onSendScheduledMessageNow,
+  onRescheduleQueuedMessage,
   attachments = EMPTY_ATTACHMENTS,
   attachmentUploadEnabled = false,
   attachmentUploadBusy = false,
@@ -239,6 +242,8 @@ export function FloatingComposer({
   const resolveUserInput = useChatStore((s) => s.resolveUserInput)
   const storeReorderQueuedMessage = useChatStore((s) => s.reorderQueuedMessage)
   const storeResumeQueuedMessages = useChatStore((s) => s.resumePausedQueuedMessages)
+  const storeSendScheduledMessageNow = useChatStore((s) => s.sendScheduledMessageNow)
+  const storeRescheduleQueuedMessage = useChatStore((s) => s.rescheduleQueuedMessage)
   const openSettings = useChatStore((s) => s.openSettings)
   const compact = variant !== 'default'
   const side = variant === 'side'
@@ -681,6 +686,26 @@ export function FloatingComposer({
     onComposerSubmit()
     return onGuideQueuedMessage(id)
   }), [onGuideQueuedMessage, onComposerSubmit])
+  const sendScheduledMessageNow = onSendScheduledMessageNow ?? storeSendScheduledMessageNow
+  const rescheduleQueuedMessage = onRescheduleQueuedMessage ?? storeRescheduleQueuedMessage
+  const showScheduledSendButton = !side && !compact &&
+    (route === 'chat' || route === 'ade') &&
+    taskSurface !== 'design' &&
+    mode !== 'auto'
+  const scheduledSendDisabled =
+    primaryActionDisabled ||
+    Boolean(highlightedSlashCommand) ||
+    canSetGoalPanelDraft ||
+    goalInputMode ||
+    goalPanelOpen ||
+    input.trim().startsWith('/')
+  const handleScheduledSend = (selection: ScheduledSendSelection): void => {
+    if (scheduledSendDisabled || promptEnhance?.running || sourceConfirmingRef.current || composerInterrupt) return
+    inputHistory.push(input)
+    onComposerSubmit()
+    onSend(selection)
+    draft.focusComposer()
+  }
   const resumeQueuedMessages = onResumeQueuedMessages ?? storeResumeQueuedMessages
   const actionContext: FloatingComposerRenderContext = {
     activeThreadId, archiveThread, attachments, buildResearchPrompt, busy,
@@ -742,7 +767,17 @@ export function FloatingComposer({
       onComposerSubmit()
       return resumeQueuedMessages()
     }),
-    onGuideQueuedMessage: guideQueuedMessage, onInterrupt, onOpenGraph, onOpenGraphChild, onPickAttachments, onRemoveAttachment, onRemoveContextChip, onRemoveFileReference,
+    onGuideQueuedMessage: guideQueuedMessage,
+    onSendScheduledMessageNow: sendScheduledMessageNow && ((id: string) => {
+      if (sourceConfirmingRef.current) return Promise.resolve(false)
+      onComposerSubmit()
+      return sendScheduledMessageNow(id)
+    }),
+    onRescheduleQueuedMessage: rescheduleQueuedMessage,
+    showScheduledSendButton,
+    scheduledSendDisabled,
+    handleScheduledSend,
+    onInterrupt, onOpenGraph, onOpenGraphChild, onPickAttachments, onRemoveAttachment, onRemoveContextChip, onRemoveFileReference,
     onRemoveQueuedMessage, onToggleWorktreeMode, onWorktreeBranchChange, openSettings, orchestration, pendingUserInputBlock, placeholder, primaryActionDisabled,
     primaryActionLabel, primaryActionLoading, promptEnhance, queuedMessages,
     pendingApprovals,

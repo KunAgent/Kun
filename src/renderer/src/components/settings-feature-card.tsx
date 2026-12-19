@@ -1,8 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Toggle } from './settings-controls'
-import { SettingsIconTile } from './settings-icon-tile'
-import type { SettingsIconTone } from './settings-navigation'
+import { SettingsIconTile, type SettingsIconTone } from './settings-icon-tile'
 import { SettingsReveal } from './settings-reveal'
 
 /**

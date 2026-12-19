@@ -51,6 +51,7 @@ import {
 } from './runtime-factory-dependencies.js'
 import { buildPaperSearchToolProvider, resolvePaperSearchCredentials } from '../adapters/tool/paper-search-tool-provider.js'
 import { buildColabToolProviders } from '../adapters/tool/colab-tool-provider.js'
+import { buildEgoBrowserToolProviders } from '../adapters/tool/ego-browser-tool-provider.js'
 import type { CapabilityToolProvider } from '../adapters/tool/capability-registry.js'
 import type { createRuntimeExtensionComposition } from './runtime-composition-extensions.js'
 import { buildHarnessRuntimes } from '../harness/build-harness-runtimes.js'
@@ -400,6 +401,7 @@ export function createRuntimeConfigController(
       buildXGrokToolProvider(model.xGrok, core.threadStore),
 	      ...nextComputerUseProviders.providers,
 	      ...nextBrowserUseProviders.providers,
+	      ...buildEgoBrowserToolProviders({ skillRuntime: nextSkillRuntime }),
 	      ...buildColabToolProviders(),
 	      builtinProvider('goal', buildGoalLocalTools(threadService)),
 	      ...buildDelegationToolProviders(nextDelegationRuntime, subagentRouter),

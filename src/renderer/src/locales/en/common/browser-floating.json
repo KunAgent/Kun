@@ -1,4 +1,17 @@
 {
+  "previewCookieMenu": "Import cookies",
+  "previewCookieHttps": "Open an HTTPS website to import cookies",
+  "previewCookieForSite": "Import or clear cookies for {{host}}",
+  "previewCookies": {
+    "imported": "Cookies imported for {{host}} ({{total}})",
+    "cleared": "Cookies cleared for {{host}} in Kun ({{total}})",
+    "empty": "No valid cookies found for {{host}}.",
+    "locked": "Couldn’t unlock the browser profile. Check Keychain access or import from a file.",
+    "changed": "The page changed. Reopen the cookie menu on the intended site.",
+    "invalidFile": "Choose a cookie JSON or Netscape cookies.txt file up to 2 MB.",
+    "failed": "Couldn’t update cookies for {{host}}. Retry or choose a different source.",
+    "partial": "Some cookies couldn’t be restored. Reload {{host}} and check your sign-in status."
+  },
   "browserUseMovePreview": "Move browser preview",
   "browserUseMovePreviewHint": "Drag to move. Arrow keys move; Shift + arrows resize.",
   "browserUseResizePreview": "Resize browser preview",

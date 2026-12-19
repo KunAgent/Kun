@@ -71,8 +71,9 @@ export function nativeCredentialFiles(definition: HarnessDefinition, overrideEnv
 }
 export function nativeProfileFiles(definition: HarnessDefinition, overrides: Record<string, string> = {}): string[] {
   const env = { ...process.env, ...definition.launch?.env, ...overrides }
-  return [...nativeCredentialFiles(definition, overrides),
-    ...providerModule(definition.id)?.credentials?.profileFiles?.(env, homeOf(env)) ?? []]
+  const credentials = providerModule(definition.id)?.credentials
+  const credentialFiles = credentials?.fingerprintOwnsCredentialFiles ? [] : nativeCredentialFiles(definition, overrides)
+  return [...credentialFiles, ...credentials?.profileFiles?.(env, homeOf(env)) ?? []]
 }
 /** Only the selected engine's deliberately supported variables cross into its probe. */
 export function nativeProfileEnv(definition: HarnessDefinition): Record<string, string> {

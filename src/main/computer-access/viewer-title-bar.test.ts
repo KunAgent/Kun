@@ -18,5 +18,8 @@ it('uses native controls in the viewer row and leaves older control packages fra
       expect(await viewerTitleBar(entry, platform)).toMatchObject({
         frame: 'overlay', options: { titleBarStyle: 'hidden', titleBarOverlay: { height: 40 } }
       })
+    expect((await viewerTitleBar(entry)).mini).toBe(false)
+    await writeFile(entry, '<meta name="kun-window" content="integrated"><body data-mini="false"><button id="mini-toggle"></button></body>')
+    expect((await viewerTitleBar(entry)).mini).toBe(true)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

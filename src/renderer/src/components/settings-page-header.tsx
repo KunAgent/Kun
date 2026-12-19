@@ -1,7 +1,5 @@
 import type { ReactElement } from 'react'
 import { AlertTriangle, Check, CircleAlert, Hand, LoaderCircle, Zap } from 'lucide-react'
-import { SettingsIconTile } from './settings-icon-tile'
-import { settingsNavigationItem, type SettingsCategory } from './settings-navigation'
 
 export type SettingsSaveStatusTone = 'manual' | 'blocked' | 'saving' | 'saved' | 'error' | 'idle'
 
@@ -70,27 +68,19 @@ export function SettingsSaveStatusPill({
 }
 
 export function SettingsPageHeader({
-  category,
   title,
   description,
   status
 }: {
-  category: SettingsCategory
   title: string
   description: string
   status?: ReactElement | null
 }): ReactElement {
-  const item = settingsNavigationItem(category)
   return (
-    <div className="ds-settings-page-header flex items-start justify-between gap-5">
-      <div className="flex min-w-0 items-start gap-4">
-        {item ? <SettingsIconTile icon={item.icon} tone={item.tone} size="lg" className="ds-settings-page-header-tile" /> : null}
-        <div className="min-w-0">
-          <h1 className="ds-settings-page-title">{title}</h1>
-          <p className="ds-settings-page-description">{description}</p>
-        </div>
-      </div>
+    <header className="ds-settings-page-header flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+      <h1 className="ds-settings-page-title">{title}</h1>
       {status ?? null}
-    </div>
+      <p className="ds-settings-page-description w-full">{description}</p>
+    </header>
   )
 }

@@ -221,6 +221,14 @@ button.grip:active {
   color: var(--ds-status-danger);
 }
 
+.leadScheduled {
+  color: var(--ds-accent);
+}
+
+.leadWarning {
+  color: var(--ds-status-warning);
+}
+
 /*
  * Text and meta split the space between the grip and the actions evenly,
  * and whichever needs less than its half gives the rest to the other. So
@@ -311,6 +319,22 @@ button.grip:active {
 .badge:nth-child(1) { order: 3; }
 .badge:nth-child(2) { order: 2; }
 .badge:nth-child(3) { order: 1; }
+.badge:nth-child(4) { order: 0; }
+
+.badgeScheduled {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  order: -1 !important;
+  background: color-mix(in srgb, var(--ds-accent) 12%, var(--ds-surface-hover));
+  color: var(--ds-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.badgeScheduledMissed {
+  background: color-mix(in srgb, var(--ds-status-warning) 16%, var(--ds-surface-hover));
+  color: var(--ds-status-warning);
+}
 
 .attachments {
   flex: 0 1 auto;

@@ -477,13 +477,16 @@ describe('ToolExecutionService', () => {
   })
 
   it('persists storm suppression as a failed result and public event', async () => {
-    const { service, lifecycle, events } = makeService()
+    const { service, lifecycle, events, turns } = makeService()
 
     await service.persistSuppressed({
       threadId: 'thread_1', turnId: 'turn_1', call, reason: 'duplicate call'
     })
 
     expect(lifecycle).toEqual(['update', 'apply'])
+    expect(turns.applyItem).toHaveBeenCalledWith('thread_1', expect.objectContaining({
+      isError: true, meta: { toolCallSuppressed: true }, output: { error: 'duplicate call' }
+    }))
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'tool_storm_suppressed', message: 'duplicate call' })
     ]))

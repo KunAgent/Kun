@@ -29,12 +29,14 @@ export function registerReviewRoutes(router: Router, runtime: ServerRuntime): vo
   router.add('POST', '/v1/reviews/:workspaceId/comments', async (request, ctx) => {
     const store = reviews(request)
     if (denied(store)) return store
-    return createReviewCommentResponse(store, ctx.params.workspaceId, request)
+    return createReviewCommentResponse(store, ctx.params.workspaceId, request,
+      runtime.taskWorkspaces?.get(ctx.params.workspaceId))
   })
   router.add('PATCH', '/v1/reviews/:workspaceId/comments/:commentId', async (request, ctx) => {
     const store = reviews(request)
     if (denied(store)) return store
-    return updateReviewCommentResponse(store, ctx.params.workspaceId, ctx.params.commentId, request)
+    return updateReviewCommentResponse(store, ctx.params.workspaceId, ctx.params.commentId, request,
+      runtime.taskWorkspaces?.get(ctx.params.workspaceId))
   })
   router.add('POST', '/v1/reviews/:workspaceId/send', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

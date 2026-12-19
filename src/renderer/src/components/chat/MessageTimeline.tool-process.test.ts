@@ -350,8 +350,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html).toContain('data-turn-live-status-owner="generic"')
     expect(html).toContain('ds-shiny-text')
     expect(html).toContain('aria-expanded="false"')
-    expect(html.match(/ds-work-logo-phase-trail/g) ?? []).toHaveLength(1)
-    expect(html.indexOf('ds-work-logo-phase-trail')).toBeGreaterThan(
+    expect(html.match(/data-turn-rose=/g) ?? []).toHaveLength(1)
+    expect(html.indexOf('data-turn-rose=')).toBeGreaterThan(
       html.indexOf('Thinking… · Read 1 file')
     )
     expect(html).toContain('current reasoning summary')
@@ -487,8 +487,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html.indexOf('Thinking… · Read 1 file · Searched once')).toBeLessThan(
       html.indexOf('发现阻塞项：继续审阅。')
     )
-    expect(html.match(/ds-work-logo-phase-trail/g) ?? []).toHaveLength(1)
-    expect(html.indexOf('ds-work-logo-phase-trail')).toBeGreaterThan(
+    expect(html.match(/data-turn-rose=/g) ?? []).toHaveLength(1)
+    expect(html.indexOf('data-turn-rose=')).toBeGreaterThan(
       html.indexOf('发现阻塞项：继续审阅。')
     )
   })

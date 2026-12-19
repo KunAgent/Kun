@@ -1,4 +1,6 @@
-import { agentMemoryCaptureInput } from './agent-memory-forgetting.js'
+import { retryMemoryCaptures } from './agent-memory-retry.js'
+import { memoryErrorCode, memoryTargetBinding } from '../memory/memory-extraction-model.js'
+import { agentMemoryCaptureInput, captureForgotten } from './agent-memory-forgetting.js'
 import { planAgentFact } from './agent-memory-facts.js'
 import type { RoomReview } from '../contracts/room-deliveries.js'
 import type { AgentHandoff } from '../contracts/agent-handoffs.js'
@@ -12,7 +14,7 @@ import type { RoomPeerTopic } from '../rooms/room-peer-types.js'
 import { AgentIdentitySchema } from '../contracts/agent-identities.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import { agentStableId } from './agent-identity-service.js'
-import { prepareAgentMemoryCapture, extractAgentMemories } from './agent-memory-extraction.js'
+import { prepareAgentMemoryCapture, extractAgentMemories, memoryExtractionTimeoutMs } from './agent-memory-extraction.js'
 import type { AgentMemoryCapture, AgentMemoryCaptureResult, AgentMemoryCandidate } from './agent-memory-capture-types.js'
 import { evaluateDecisionSalvage, isProtectedDecisionMemory } from './agent-memory-salvage.js'
 
@@ -23,6 +25,9 @@ export class AgentMemoryCoordinator {
   private active?: Active
   private closed = false
   constructor(private readonly deps: RoomRuntimeDeps) {}
+  retry(agentId: string, raw: unknown) {
+    return retryMemoryCaptures(this.deps, agentId, raw, job => this.allowed(job))
+  }
   async close() {
     this.closed = true
     this.active?.controller.abort(new Error('runtime closing'))
@@ -55,6 +60,7 @@ export class AgentMemoryCoordinator {
     let progressed = false
     for (const row of jobs) {
       if (!await this.allowed(row.value)) { await this.save(row, { status: 'cancelled' }); continue }
+      if (row.value.status === 'pending' && (row.value.retryAt ?? 0) > Date.now()) continue
       const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', row.value.rootRequestId)
       const request = await this.deps.store.get<RoomRequestState>('request', row.value.rootRequestId)
       if (topic && !['idle', 'paused'].includes(topic.value.status) || !topic && request?.value.status !== 'completed') continue
@@ -74,10 +80,10 @@ export class AgentMemoryCoordinator {
         if (run) await this.deps.store.commit({ requestId: row.value.runId + ':interrupted',
           checks: [{ kind: 'room_run', id: run.id, expectedRevision: run.revision }],
           puts: [{ kind: 'room_run', id: run.id, roomId: run.roomId, value: {
-            ...(run.value as object), status: 'failed', error: 'Memory extraction interrupted by restart',
+            ...(run.value as object), input: '', status: 'failed', error: 'memory_extraction_failed',
             endedAt: new Date().toISOString(), updatedAt: new Date().toISOString()
           } }], events: [{ roomId: run.roomId!, kind: 'room_run.updated', payload: { id: run.id } }] })
-        await this.save(row, { status: row.value.attempts >= 2 ? 'deferred' : 'pending', error: 'Extraction interrupted by restart' })
+        await this.save(row, { status: row.value.attempts >= 2 ? 'deferred' : 'pending', error: 'memory_extraction_failed' })
         continue
       }
       if (row.value.attempts >= 2) { await this.save(row, { status: 'deferred' }); continue }
@@ -96,10 +102,10 @@ export class AgentMemoryCoordinator {
     if (job.handoffId && (!this.deps.agentHandoffs || !await this.deps.agentHandoffs.current(job.handoffId))) return false
     const row = await this.deps.store.get('agent_identity', job.participantAgentId)
     const agent = row ? AgentIdentitySchema.safeParse(row.value) : null
-    if (!agent?.success || agent.data.archivedAt || !agent.data.memory.captureEnabled) return false
+    if (!agent?.success || agent.data.executor || agent.data.archivedAt || !agent.data.memory.captureEnabled) return false
     const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', job.rootRequestId)
     const request = await this.deps.store.get<RoomRequestState>('request', job.rootRequestId)
-    return !request?.value.cancellationRequested && !['cancelled', 'stopping'].includes(request?.value.status ?? '') &&
+    return Boolean(topic || request) && !request?.value.cancellationRequested && !['cancelled', 'stopping'].includes(request?.value.status ?? '') &&
       (!topic || topic.value.generation === job.generation && !['stopped', 'stopping'].includes(topic.value.status))
   }
   private async discover() {
@@ -165,19 +171,11 @@ export class AgentMemoryCoordinator {
       if (reviewId && !value.reviewIds?.includes(reviewId)) value.reviewIds = [...(value.reviewIds ?? []), reviewId]
       if (taskId && !value.taskIds.includes(taskId)) value.taskIds = [...value.taskIds, taskId]
       if (old?.status === 'completed') value.status = value.attempts < 2 ? 'pending' : 'deferred'
-      const backlog = !old && !handoff && !taskScopeId ? (await this.deps.store.list<AgentMemoryCapture>('agent_memory_job', {
-        roomId: event.roomId, participantAgentId: agentId, phase: 'capture', status: 'deferred', limit: 20
-      })).filter((row) => !row.value.handoffId && !row.value.taskScopeId) : []
-      for (const row of backlog) {
-        value.messageIds = [...new Set([...row.value.messageIds, ...value.messageIds])]
-        value.taskIds = [...new Set([...row.value.taskIds, ...value.taskIds])]
-        value.reviewIds = [...new Set([...(row.value.reviewIds ?? []), ...(value.reviewIds ?? [])])]
-      }
+      // Keep deferred work on its original root. A new message must not silently
+      // resubmit cancelled or quota-blocked sources under a different request.
       await this.deps.store.commit({ requestId: agentStableId('agent-capture-event', jobId, String(event.seq)),
-        checks: [{ kind: 'agent_memory_job', id: jobId, expectedRevision: previous?.revision ?? null },
-          ...backlog.map((row) => ({ kind: 'agent_memory_job' as const, id: row.id, expectedRevision: row.revision }))],
-        puts: [{ kind: 'agent_memory_job', id: jobId, roomId: event.roomId, value },
-          ...backlog.map((row) => ({ kind: 'agent_memory_job' as const, id: row.id, roomId: row.roomId, value: { ...row.value, status: 'completed', messageIds: [], taskIds: [], reviewIds: [] } }))] })
+        checks: [{ kind: 'agent_memory_job', id: jobId, expectedRevision: previous?.revision ?? null }],
+        puts: [{ kind: 'agent_memory_job', id: jobId, roomId: event.roomId, value }] })
     }
     if (events.length) await this.deps.store.commit({
       requestId: cursorId + ':' + events.at(-1)!.seq,
@@ -187,36 +185,41 @@ export class AgentMemoryCoordinator {
   private async start(row: RoomStoredDocument<AgentMemoryCapture>) {
     const job = row.value
     try {
-      const budgetId = agentStableId('agent-memory-budget', job.participantAgentId, job.budgetRootRequestId ?? job.rootRequestId, String(job.budgetGeneration ?? job.generation ?? 0))
+      const generation = job.retryGeneration ? [job.id, String(job.retryGeneration)] : []
+      const budgetId = agentStableId('agent-memory-budget', job.participantAgentId, job.budgetRootRequestId ?? job.rootRequestId,
+        String(job.budgetGeneration ?? job.generation ?? 0), ...generation)
       const budget = await this.deps.store.get<{ attempts: number }>('agent_memory_job', budgetId)
-      if ((budget?.value.attempts ?? 0) >= 2) { await this.save(row, { status: 'deferred', error: 'Memory extraction budget exhausted' }); return }
+      if ((budget?.value.attempts ?? 0) >= 2) { await this.save(row, { status: 'deferred', error: 'memory_extraction_failed' }); return }
       const snapshot = await prepareAgentMemoryCapture(this.deps, job)
-      const runId = agentStableId('agent-memory-run', job.id, String(job.attempts + 1))
+      if ((job.retryGeneration || job.attempts) && await captureForgotten(this.deps.agentMemory!, { ...job, snapshot })) {
+        await this.save(row, { status: 'cancelled' }); return
+      }
+      const runId = agentStableId('agent-memory-run', job.id, String(job.attempts + 1), ...generation)
       const actor = await this.deps.agentMemory!.agents.get(job.participantAgentId)
       const now = new Date().toISOString()
       const run = RoomRunRecordSchema.parse({ id: runId, roomId: job.roomId, rootRequestId: job.rootRequestId,
         participantAgentId: job.participantAgentId, memberId: job.memberId, memberLabel: actor.name,
         phase: 'memory', attempt: job.attempts + 1, clientRequestId: runId, contextId: job.id,
-        input: snapshot.input, status: 'running', createdAt: now, updatedAt: now, startedAt: now,
+        input: '', status: 'running', createdAt: now, updatedAt: now, startedAt: now,
         model: snapshot.model, providerId: snapshot.providerId, accountId: snapshot.accountId, usageStatus: 'unavailable' })
       await this.deps.store.commit({ requestId: runId,
         checks: [{ kind: 'agent_memory_job', id: job.id, expectedRevision: row.revision },
           { kind: 'room_run', id: runId, expectedRevision: null },
           { kind: 'agent_memory_job', id: budgetId, expectedRevision: budget?.revision ?? null }],
         puts: [{ kind: 'agent_memory_job', id: job.id, roomId: job.roomId,
-          value: { ...job, status: 'running', attempts: job.attempts + 1, runId, snapshot } },
+          value: { ...job, status: 'running', retryAt: undefined, error: undefined, attempts: job.attempts + 1, runId, snapshot } },
         { kind: 'room_run', id: runId, roomId: job.roomId, value: run },
         { kind: 'agent_memory_job', id: budgetId, value: { phase: 'budget', attempts: (budget?.value.attempts ?? 0) + 1, participantAgentId: job.participantAgentId } }],
         events: [{ roomId: job.roomId, kind: 'room_run.updated', payload: { id: runId } }] })
       const controller = new AbortController()
       const active: Active = { jobId: job.id, controller, done: false, promise: Promise.resolve() }
-      const timer = setTimeout(() => controller.abort(new Error('memory extraction timeout')), 20000)
+      const timer = setTimeout(() => controller.abort(new Error('memory extraction timeout')), memoryExtractionTimeoutMs(snapshot))
       active.promise = extractAgentMemories(this.deps, snapshot, runId, controller.signal)
         .then((result) => { active.result = result }).finally(() => { clearTimeout(timer); active.done = true })
       this.active = active
     } catch (error) {
       await this.save(row, { attempts: job.attempts + 1, status: job.attempts >= 1 ? 'deferred' : 'pending',
-        error: error instanceof Error ? error.message : String(error) })
+        error: memoryErrorCode(error) })
     }
   }
   private async apply(row: RoomStoredDocument<AgentMemoryCapture>, result: AgentMemoryCaptureResult) {
@@ -275,13 +278,21 @@ export class AgentMemoryCoordinator {
       }
     }
     const run = await this.deps.store.get('room_run', job.runId!)
-    const finished = RoomRunRecordSchema.parse({ ...(run!.value as object),
+    const finished = RoomRunRecordSchema.parse({ ...(run!.value as object), input: '',
+      ...(result.usedTarget ? memoryTargetBinding(result.usedTarget) : {}),
       status: !allowed ? 'cancelled' : result.error ? 'failed' : 'completed',
       reason: !allowed ? 'source_cancelled' : result.error ??
         saved + ' saved; ' + pending + ' need review' +
         (result.diagnostics?.length ? '; ' + result.diagnostics.join('; ') : ''),
       error: result.error, usage: result.usage, usageStatus: result.usage ? 'complete' : 'unavailable',
       elapsedMs: result.elapsedMs, endedAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+    const blocked = ['memory_quota_exhausted', 'memory_auth_required', 'memory_model_unavailable'].includes(result.error ?? '')
+    const remaining = result.error || job.sourceSeq > snapshot.sourceSeq ||
+      job.messageIds.some(id => !snapshot.messageIds.includes(id)) || job.taskIds.some(id => !snapshot.taskIds.includes(id)) ||
+      job.reviewIds?.some(id => !snapshot.reviewIds?.includes(id))
+    const status = !allowed ? 'cancelled' : !remaining ? 'completed' : blocked || job.attempts >= 2 ? 'deferred' : 'pending'
+    const retryAt = status === 'pending' && result.error === 'memory_rate_limited'
+      ? Date.now() + Math.max(1_000, result.retryAfterMs ?? 60_000) : undefined
     await this.deps.store.commit({ requestId: job.runId! + ':finished',
       checks: [{ kind: 'agent_memory_job', id: job.id, expectedRevision: row.revision },
         { kind: 'room_run', id: job.runId!, expectedRevision: run!.revision }],
@@ -290,8 +301,7 @@ export class AgentMemoryCoordinator {
           messageIds: result.error ? job.messageIds : job.messageIds.filter((id) => !snapshot.messageIds.includes(id)),
           taskIds: result.error ? job.taskIds : job.taskIds.filter((id) => !snapshot.taskIds.includes(id)),
           reviewIds: result.error ? job.reviewIds : job.reviewIds?.filter((id) => !snapshot.reviewIds?.includes(id)),
-          status: !allowed ? 'cancelled' : result.error || job.sourceSeq > snapshot.sourceSeq || job.messageIds.some((id) => !snapshot.messageIds.includes(id)) || job.taskIds.some((id) => !snapshot.taskIds.includes(id)) || job.reviewIds?.some((id) => !snapshot.reviewIds?.includes(id)) ? job.attempts < 2 ? 'pending' : 'deferred' : 'completed',
-          error: result.error } },
+          status, retryAt, error: result.error } },
         { kind: 'room_run', id: job.runId!, roomId: job.roomId, value: finished }],
       events: [{ roomId: job.roomId, kind: 'agent.memory.updated', payload: { agentId: job.participantAgentId } },
         { roomId: job.roomId, kind: 'room_run.updated', payload: { id: job.runId } }] })

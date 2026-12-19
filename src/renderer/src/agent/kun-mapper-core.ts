@@ -81,7 +81,14 @@ export function threadFromCore(thread: CoreThreadSummaryJson): NormalizedThread 
     forkedFromTurnCount: thread.forkedFromTurnCount,
     forkedFromTurnId: thread.forkedFromTurnId,
     goal: thread.goal ? goalFromCore(thread.goal) : null,
-    todos: thread.todos ? todosFromCore(thread.todos) : null
+    todos: thread.todos ? todosFromCore(thread.todos) : null,
+    ...(typeof thread.scheduledTurnCount === 'number' && thread.scheduledTurnCount > 0
+      ? { scheduledTurnCount: thread.scheduledTurnCount }
+      : {}),
+    ...(thread.nextScheduledTurnAt ? { nextScheduledTurnAt: thread.nextScheduledTurnAt } : {}),
+    ...(typeof thread.missedScheduledTurnCount === 'number' && thread.missedScheduledTurnCount > 0
+      ? { missedScheduledTurnCount: thread.missedScheduledTurnCount }
+      : {})
   }
 }
 

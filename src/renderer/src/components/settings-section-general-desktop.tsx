@@ -1,4 +1,5 @@
 import { settingsButtonClass } from './settings-button'
+import type { WindowCloseAction } from '@shared/app-settings'
 import type { CliInstallAction, CliInstallStatus } from '@shared/cli-install'
 import { FolderOpen, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactElement } from 'react'
@@ -65,7 +66,17 @@ export function CliCommandSettingsCard({ locale }: { locale: string }): ReactEle
 
 /** Start-up and window behaviour; part of the General page. */
 export function DesktopBehaviorSettingsCard({ view }: { view: Record<string, any> }): ReactElement {
-  const { t, update, desktopBehavior, openAtLoginSupported, startMinimizedSupported, systemTitleBarSupported } = view
+  const {
+    t,
+    update,
+    selectControlClass,
+    desktopBehavior,
+    closeAction,
+    closeActionOptions,
+    openAtLoginSupported,
+    startMinimizedSupported,
+    systemTitleBarSupported
+  } = view
   return (
     <SettingsCard title={t('settingsIaStartupCard')} description={t('settingsIaStartupCardDesc')}>
       <SettingRow
@@ -109,10 +120,36 @@ export function DesktopBehaviorSettingsCard({ view }: { view: Record<string, any
           />
         }
       />
+      {view.remoteDesktopKeepAwakeSupported ? (
+        <SettingRow
+          title={t('remoteDesktopKeepAwake')}
+          description={t('remoteDesktopKeepAwakeDesc')}
+          control={
+            <Toggle
+              checked={desktopBehavior.remoteDesktopKeepAwake !== false}
+              ariaLabel={t('remoteDesktopKeepAwake')}
+              onChange={(v) => update({ appBehavior: { remoteDesktopKeepAwake: v } })}
+            />
+          }
+        />
+      ) : null}
       <SettingRow
         title={t('desktopCloseAction')}
         description={t('desktopCloseActionDesc')}
-        control={<span className="text-[13px] text-ds-muted">{t('desktopCloseAction_quit')}</span>}
+        control={
+          <select
+            className={selectControlClass}
+            aria-label={t('desktopCloseAction')}
+            value={closeAction}
+            onChange={(e) => update({ appBehavior: { closeAction: e.target.value as WindowCloseAction } })}
+          >
+            {(closeActionOptions as readonly WindowCloseAction[]).map((option) => (
+              <option key={option} value={option}>
+                {t(`desktopCloseAction_${option}`)}
+              </option>
+            ))}
+          </select>
+        }
       />
       {systemTitleBarSupported ? (
         <SettingRow

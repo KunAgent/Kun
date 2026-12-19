@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactElement } from 'react'
 import {
   KubaiMoon as Moon,
   KubaiSettings as Settings,
-  KubaiSmartphone as Smartphone,
   KubaiSun as Sun
 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +12,7 @@ import { SidebarGuiUpdate } from './SidebarGuiUpdate'
 import { SidebarControlPackageUpdate } from './SidebarControlPackageUpdate'
 import { GuidedToursButton } from '../guided-tour/GuidedToursButton'
 import { KunAccountControl, kunAccountAvailable } from '../account/KunAccountControl'
+import { KundiveLauncher } from '../../kundive/KundiveLauncher'
 import '../account/kun-account-dock.css'
 
 function useDocumentDarkMode(): boolean {
@@ -32,17 +32,13 @@ function useDocumentDarkMode(): boolean {
 /** Code and Work share the dock. Scene themes and the remote client keep their own footers. */
 export function SidebarStandardFooter({
   focusModeEnabled,
-  connectPhoneSidebarOpen,
   onFocusModeChange,
   onOpenSettings,
-  onToggleConnectPhone,
   onToggleTheme
 }: {
   focusModeEnabled: boolean
-  connectPhoneSidebarOpen: boolean
   onFocusModeChange: (enabled: boolean) => void
   onOpenSettings: () => void
-  onToggleConnectPhone: () => void
   onToggleTheme?: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -57,10 +53,6 @@ export function SidebarStandardFooter({
   const tools = (
     <>
       {window.kunGui?.isRemoteWeb ? null : <GuidedToursButton />}
-      <SidebarIconButton title={t('claw')} ariaLabel={t('claw')} onClick={onToggleConnectPhone} active={connectPhoneSidebarOpen}
-        className="kun-sidebar-phone-button">
-        <Smartphone className="h-4 w-4" strokeWidth={1.75} />
-      </SidebarIconButton>
       {onToggleTheme ? (
         <SidebarIconButton
           title={isDarkMode ? t('switchToLight') : t('switchToDark')}
@@ -85,6 +77,7 @@ export function SidebarStandardFooter({
           <KunAccountControl variant={focusModeEnabled ? 'mini' : 'card'} onOpenSettings={onOpenSettings} />
           <SidebarFocusModeSwitch dock enabled={focusModeEnabled} onChange={onFocusModeChange} />
           <div className="kun-account-dock-tools">
+            <KundiveLauncher />
             {tools}
             {settingsButton}
           </div>
@@ -121,9 +114,10 @@ export function SidebarStandardFooter({
         {!sceneFooter ? (
           <>
             <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
+            <KundiveLauncher />
             {settingsButton}
           </>
-        ) : null}
+        ) : <KundiveLauncher />}
         {tools}
       </div>
     </div>

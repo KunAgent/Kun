@@ -1,6 +1,7 @@
 import { kunAgentTransfer } from '../../ports/model-client.js'
 import { beforeGenerationRefusal } from './codex-socket.js'
-import { CodexTransport } from './codex-transport.js'
+import { CodexTransport, compressCodexHttpBody } from './codex-transport.js'
+import { codexHttpRecoveryResponse } from './codex-http-recovery.js'
 import { fitModelRequestOutput } from './model-request-capacity.js'
 import { modelInputHasNoTextBound } from './model-input-bound.js'
 import { protectInferenceHeaders, ProviderSecretScopeError } from '../../services/provider-request-security.js'
@@ -22,6 +23,7 @@ import {
   buildCompatRequestHeaders,
   classifyCompatHttpError,
   compatHttpFailureLog,
+  mergeHeadersCaseInsensitive,
   redactUrlForLog
 } from './compat-http-diagnostics.js'
 import type { FailureHeaderSource } from './failure-reason.js'
@@ -33,14 +35,17 @@ import {
   requiresReasoningRoundTrip
 } from './compat-request-builder.js'
 import type { CompatModelClientConfig, ChatMessage, CompatPostResult } from './compat-model-types.js'
-import { isCodexEndpoint, ignoreModelTraceFailure } from './compat-model-support.js'
+import { isCodexEndpoint, ignoreModelTraceFailure, normalizeModelStreamLimits, normalizeStreamIdleTimeoutMs } from './compat-model-support.js'
 import { isDeepSeekHost } from './model-error-probe.js'
 import { GatewayBudgetError } from '../../services/gateway-token-budget.js'
 import { budgetRefusalChunk } from './model-attempt-observer.js'
 import { GatewayRouteChangedError } from '../../domain/model-gateway-export-policy.js'
 
-class CodexRecoveryHeadersTimeout extends Error {
-  constructor() { super('ChatGPT HTTP recovery timed out waiting for response headers.') }
+class CodexHeadersTimeout extends Error {
+  constructor(recovery: boolean) {
+    super(recovery ? 'ChatGPT HTTP recovery timed out waiting for response headers.'
+      : 'ChatGPT did not return response headers within the configured wait time. Check your network or proxy.')
+  }
 }
 
 export class CompatModelClientBase {
@@ -136,6 +141,7 @@ export class CompatModelClientBase {
       apiKey: string
       retryWebSocket?: boolean
       codexFallbackReason?: string
+      codexWait?: { headersUntil: number; canReplay: boolean }
       gatewayRouting?: ModelRequest['gatewayRouting']
       paperReadOnly?: ModelRequest['paperReadOnly']
       googleWorkspaceData?: ModelRequest['googleWorkspaceData']
@@ -207,6 +213,12 @@ export class CompatModelClientBase {
         message: 'ChatGPT WebSocket is no longer eligible for reconnect.',
         failure: { category: 'request', failoverAllowed: false, requestSent: false } }
     }
+    // A recovery can only commit a streamed Responses result. Explicitly
+    // negotiate SSE on this HTTP attempt, not on the WebSocket upgrade.
+    if (trace.codexFallbackReason) headers = mergeHeadersCaseInsensitive(headers, { Accept: 'text/event-stream' })
+    const compressed = transfer?.directHttp && !signal.aborted
+      ? await compressCodexHttpBody(bodyText, headers, transfer.metrics) : undefined
+    if (compressed) headers = { ...headers, 'Content-Encoding': 'zstd' }
     const traceRound = trace.round
     const traceSink = this.config.debugSink
     const traceRecord = traceRound && traceSink
@@ -222,8 +234,8 @@ export class CompatModelClientBase {
         }))
       : undefined
     try {
-      // Connecting can yield to credential or route replacement.
-      if (socket || transfer?.metrics.connectMs !== undefined) {
+      // Connecting or compressing can yield to credential or route replacement.
+      if (socket || transfer?.metrics.connectMs !== undefined || transfer?.directHttp) {
         try { await trace.beforeProviderDispatch?.() } catch {
           transfer?.finish(false)
           const message = 'Provider configuration changed before dispatch. Retry with the current configuration.'
@@ -262,22 +274,37 @@ export class CompatModelClientBase {
         }
         return { kind: 'response', response }
       }
+      // Share the configured wait across transport retries. In particular, a
+      // five-minute headers timeout must not restart the clock on each POST.
+      const headersMs = Math.min(trace.codexFallbackReason ? 120_000 : Infinity,
+        (trace.codexWait?.headersUntil ?? Infinity) - Date.now())
+      if (headersMs <= 0) throw new CodexHeadersTimeout(!!trace.codexFallbackReason)
       trace.onWireDispatch?.()
       // The observer is synchronous but can revoke consent or replace credentials itself.
       trace.googleWorkspaceData?.assertCurrent()
-      const options: RequestInit = { method: 'POST', redirect: 'error', headers, body: bodyText, signal }
-      const pending = socket ? socket.send() : trace.codexFallbackReason
-        ? this.postCodexRecovery(url, options, signal)
+      const options: RequestInit = { method: 'POST', redirect: 'error', headers, body: compressed ?? bodyText, signal }
+      const pending = socket ? socket.send(headersMs) : trace.codexWait || trace.codexFallbackReason
+        ? this.postCodexHttp(url, options, signal, headersMs, !!trace.codexFallbackReason)
         : this.fetchImpl(url, options)
       // Delayed progress keeps fast requests off the persistence queue.
       const waiting = transfer && setTimeout(() => {
         if (!signal.aborted) trace.request[kunAgentTransfer]?.(socket ? 'WebSocket' : 'HTTP')
       }, 1_500)
-      const response = await (waiting ? pending.finally(() => clearTimeout(waiting)) : pending)
+      let response = await (waiting ? pending.finally(() => clearTimeout(waiting)) : pending)
       if (traceRound && traceSink && traceRecord) {
         ignoreModelTraceFailure(() => {
           traceSink.captureHttpResponse(traceRound, traceRecord, response)
         })
+      }
+      if (trace.codexFallbackReason && response.ok) {
+        const limits = normalizeModelStreamLimits(this.config.streamLimits)
+        const recovery = await codexHttpRecoveryResponse(response, trace.codexFallbackReason, signal,
+          Math.min(limits.maxBufferBytes, limits.maxTotalBytes), normalizeStreamIdleTimeoutMs(this.config.streamIdleTimeoutMs))
+        if (recovery.kind === 'error') {
+          transfer?.finish(false)
+          return recovery
+        }
+        response = recovery.response
       }
       // Full tracing clones the Response and replaces its body stream.
       // Bind the continuation and replay guard to the decoder's final stream.
@@ -285,10 +312,11 @@ export class CompatModelClientBase {
       return { kind: 'response', response }
     } catch (error) {
       transfer?.finish(false)
-      if (error instanceof CodexRecoveryHeadersTimeout && !signal.aborted) {
+      if (error instanceof CodexHeadersTimeout && !signal.aborted) {
         if (traceRecord) ignoreModelTraceFailure(() => traceSink?.captureHttpError(traceRecord, error))
-        return { kind: 'error', code: 'codex_http_recovery_headers_timeout', message: error.message,
-          failure: { category: 'timeout', responsePhase: 'interrupted', failoverAllowed: false } }
+        return { kind: 'error', code: trace.codexFallbackReason ? 'codex_http_recovery_headers_timeout' : 'model_provider_unreachable',
+          message: error.message, failure: { category: 'timeout', failoverAllowed: false,
+            ...(trace.codexFallbackReason ? { responsePhase: 'interrupted' } : {}) } }
       }
       if (error instanceof GatewayBudgetError) return budgetRefusalChunk(error)
       if (error instanceof GatewayRouteChangedError) {
@@ -318,15 +346,17 @@ export class CompatModelClientBase {
         kind: 'error',
         code: 'model_provider_unreachable',
         message: `model provider did not return a response from ${redactUrlForLog(url)}: ${message}${proxyHint}`,
-        failure: { category: timeout ? 'timeout' : 'network', failoverAllowed: !aborted }
+        failure: { category: timeout ? 'timeout' : 'network', failoverAllowed: !aborted && trace.codexWait?.canReplay !== false }
       }
     }
   }
 
-  private async postCodexRecovery(url: string, options: RequestInit, signal: AbortSignal): Promise<Response> {
+  private async postCodexHttp(url: string, options: RequestInit, signal: AbortSignal,
+    headersMs: number, recovery: boolean): Promise<Response> {
     const timeout = new AbortController()
-    const timer = setTimeout(() => timeout.abort(new CodexRecoveryHeadersTimeout()), 120_000)
-    timer.unref?.()
+    const timer = headersMs <= 2_147_483_647
+      ? setTimeout(() => timeout.abort(new CodexHeadersTimeout(recovery)), headersMs) : undefined
+    timer?.unref?.()
     const attemptSignal = AbortSignal.any([signal, timeout.signal])
     try {
       attemptSignal.throwIfAborted()

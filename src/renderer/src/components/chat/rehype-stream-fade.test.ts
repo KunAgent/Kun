@@ -110,4 +110,28 @@ describe('rehypeStreamFade', () => {
     const html = render(text, snapshotFor(text, text.indexOf('main.tsx')), true)
     expect(fadedText(html)).toBe('main.tsxthencontinue')
   })
+
+  it('groups consecutive graphemes into one word span when unitEnds is supplied', () => {
+    const text = 'Hello world today'
+    const helloStart = text.indexOf('Hello')
+    const worldStart = text.indexOf('world')
+    const todayStart = text.indexOf('today')
+    const snapshot: StreamFadeSnapshot = {
+      fadeFrom: worldStart,
+      births: new Map([
+        [worldStart, NOW],
+        [todayStart, NOW + 20]
+      ]),
+      unitEnds: new Map([
+        [worldStart, worldStart + 'world'.length],
+        [todayStart, todayStart + 'today'.length]
+      ]),
+      now: NOW,
+      fadeMs: 320
+    }
+    const html = render(text, snapshot)
+    const spans = [...html.matchAll(/<span class="ds-stream-char"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1])
+    expect(spans).toEqual(['world', 'today'])
+    expect(html).toContain(`${text.slice(0, helloStart + 'Hello'.length)} `)
+  })
 })

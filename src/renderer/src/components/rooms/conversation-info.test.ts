@@ -24,6 +24,8 @@ vi.mock('./agent-client', async (importActual) => ({
   ...await importActual<typeof import('./agent-client')>(),
   useAgentResource: (path: string | null) => ({ data: path ? mocks.models[path.split('/')[3]] ?? null : null, error: '', refresh: () => undefined })
 }))
+import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
+import { PhoneImContext } from '../chat/PhoneImContext'
 import { AgentInfoBoard } from './AgentInfoBoard'
 import { GroupInfoBoard } from './GroupInfoBoard'
 import {
@@ -89,6 +91,27 @@ describe('conversation info helpers', () => {
 })
 
 describe('conversation info boards', () => {
+  it('only exposes desktop phones and the existing IM action on the active Kun board', async () => {
+    const openIm = vi.fn(), pair = vi.fn()
+    const status = vi.fn(async () => ({ ready: true, grants: [{ id: 'g', name: 'Fixture phone', online: false }] }))
+    const bridge = { isRemoteWeb: false, mobileLink: { direct: { status, pair } } }
+    vi.stubGlobal('kunGui', bridge)
+    const render = async (id: string, active = true) => act(async () => root.render(createElement(PhoneImContext.Provider, { value: openIm },
+      createElement(AgentInfoBoard, { active, agent: agent({ id }), models: null, activity: null,
+        room: { id: 'dm', conversationKind: 'user_agent', members: [member(id)], repositories: [] } as unknown as Room,
+        onEditProfile: vi.fn(), onModels: vi.fn(), onNewContext: vi.fn(), onWorkspace: vi.fn(), onRemove: vi.fn() }))))
+    await render('alpha'); await render(KUN_DEFAULT_AGENT_ID, false)
+    expect(status).not.toHaveBeenCalled()
+    await render(KUN_DEFAULT_AGENT_ID)
+    expect(host.textContent).toContain('Fixture phone')
+    host.querySelector<HTMLButtonElement>('[data-phone-im]')!.click()
+    expect(openIm).toHaveBeenCalledOnce()
+    expect(pair).not.toHaveBeenCalled()
+    bridge.isRemoteWeb = true
+    await render(KUN_DEFAULT_AGENT_ID)
+    expect(host.querySelector('[data-phone-im]')).toBeNull()
+  })
+
   it('manages stored memory using the scoped desktop requests, and resets on reopen', async () => {
     const room = { id: 'dm', conversationKind: 'user_agent', members: [member('alpha')], repositories: [] } as unknown as Room
     const props = { room, agent: agent(), models: null, activity: null, onEditProfile: vi.fn(), onModels: vi.fn(),

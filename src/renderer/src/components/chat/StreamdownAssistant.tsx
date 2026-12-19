@@ -46,7 +46,10 @@ import {
   rebaseFade,
   splitAssistantMarkdown
 } from './assistant-markdown-blocks'
+import { useStreamProseUnit } from './stream-prose-mode'
+import { StreamDecodeScope } from './StreamDecodeScope'
 import { useAssistantTextReveal } from './use-assistant-text-reveal'
+import { stabilizeStreamingMarkdownTail } from './stabilize-streaming-markdown'
 import { useTimelineFilePreviewThreadId, useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
 import { createMathPlugin } from '@streamdown/math'
 import 'katex/dist/katex.min.css'
@@ -294,6 +297,7 @@ type Props = {
    * finishes that tail before showing static text.
    */
   streaming: boolean
+  decode?: boolean
   className?: string
   /** Hide HTML comment nodes for reasoning-summary presentation. */
   hideHtmlComments?: boolean
@@ -377,10 +381,14 @@ export function StreamdownAssistant({
   text,
   streaming,
   className,
-  hideHtmlComments = false
+  hideHtmlComments = false,
+  decode = false
 }: Props): ReactElement {
   const displayText = sanitizeAssistantCanvasToolDisplay(text)
-  const { text: pacedText, fade } = useAssistantTextReveal(displayText, streaming)
+  const proseUnit = useStreamProseUnit()
+  const { text: pacedText, fade } = useAssistantTextReveal(displayText, streaming, {
+    unit: decode ? 'grapheme' : proseUnit
+  })
   useEffect(() => {
     void loadKatexCopyTex()
   }, [])
@@ -398,13 +406,19 @@ export function StreamdownAssistant({
   // block diff to swap children in place, which has been observed to leave
   // stale fragments (bullet tail spliced into the next paragraph) on
   // bullet→paragraph transitions containing inline code.
-  const tailKey = streaming ? 'live' : `static:${displayText.length}`
+  const revealing = streaming || fade !== null || pacedText !== displayText
+  const tailKey = revealing ? 'live' : `static:${displayText.length}`
+  const tailText = revealing ? stabilizeStreamingMarkdownTail(visible.tail.text) : visible.tail.text
 
-  return (
+  const output = (
     // One container keeps the caller's Markdown class (and its
     // `:first-child`/`:last-child` spacing resets) on the element it was
     // written for, exactly like the plain-text Suspense fallback does.
-    <div className={className}>
+    <div
+      className={className}
+      aria-busy={revealing || undefined}
+      data-stream-revealing={fade !== null ? 'true' : undefined}
+    >
       {visible.blocks.map((block, index) => (
         <ClosedMarkdownBlock
           key={assistantMarkdownBlockKey(block, index)}
@@ -412,9 +426,9 @@ export function StreamdownAssistant({
           hideHtmlComments={hideHtmlComments}
         />
       ))}
-      {visible.tail.text.trim() === '' ? null : (
+      {tailText.trim() === '' ? null : (
         <TailMarkdownBlock
-          text={visible.tail.text}
+          text={tailText}
           hideHtmlComments={hideHtmlComments}
           fade={tailFade}
           remountKey={tailKey}
@@ -422,4 +436,5 @@ export function StreamdownAssistant({
       )}
     </div>
   )
+  return decode && revealing ? <StreamDecodeScope>{output}</StreamDecodeScope> : output
 }

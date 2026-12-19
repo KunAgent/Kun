@@ -1,4 +1,5 @@
-import { app, ipcMain, net } from 'electron'
+import { personalRemoteFetch, routeControllerRelay } from '../regional-api'
+import { app, ipcMain } from 'electron'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { ArtAccountAccess } from '../art-assets/account-access'
@@ -20,7 +21,7 @@ export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, a
   const service = new ComputerAccessService({ account, name: hostname(), origin: 'https://api-kun-server.com',
     supported: controllerSupported(), openSystemLogin,
     identity: (owner, role) => loadIdentity(join(links, owner, role === 'host' ? 'identity.enc' : 'computer-controller.enc')),
-    fetch: (input, init) => net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init),
+    fetch: personalRemoteFetch, routeRelay: routeControllerRelay,
     socket: (url, headers) => sockets.open(url, headers), event: value => viewer?.event(value) })
   viewer = new ComputerViewerWindow(service)
   const unregister = registerComputerSession(viewer)
@@ -30,7 +31,7 @@ export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, a
   handle(channels.status, () => service.status())
   handle(channels.refresh, () => service.refresh())
   handle(channels.pair, id => service.pair(id))
-  handle(channels.open, id => viewer.open(id))
+  handle(channels.open, (id, preferences) => viewer.open(id, preferences))
   handle(channels.systemLogin, (id, address) => service.systemLogin(id, address, () => options.getMainWindow()?.isFocused() === true))
   handle(channels.close, async () => { await viewer.close(); return service.status() })
   handle(channels.confirmClosed, () => service.confirmClosed())

@@ -161,6 +161,20 @@ function normalizeQueuedMessage(value: unknown): QueuedUserMessage | null {
   else delete normalized.clientRequestId
   if (source.waitForRuntimeAdmission === true) normalized.waitForRuntimeAdmission = true
   else delete normalized.waitForRuntimeAdmission
+  const scheduledFor = normalizedString(source.scheduledFor)
+  if (scheduledFor) normalized.scheduledFor = scheduledFor
+  else delete normalized.scheduledFor
+  const scheduleTimeZone = normalizedString(source.scheduleTimeZone)
+  if (scheduleTimeZone && scheduledFor) normalized.scheduleTimeZone = scheduleTimeZone
+  else delete normalized.scheduleTimeZone
+  if ((source.scheduleMissedPolicy === 'pause' || source.scheduleMissedPolicy === 'send_immediately') && scheduledFor) {
+    normalized.scheduleMissedPolicy = source.scheduleMissedPolicy
+  } else {
+    delete normalized.scheduleMissedPolicy
+  }
+  const scheduleMissedAt = normalizedString(source.scheduleMissedAt)
+  if (scheduleMissedAt && scheduledFor) normalized.scheduleMissedAt = scheduleMissedAt
+  else delete normalized.scheduleMissedAt
   if (isApprovalPolicy(source.approvalPolicy)) normalized.approvalPolicy = source.approvalPolicy
   else delete normalized.approvalPolicy
   if (isSandboxMode(source.sandboxMode)) normalized.sandboxMode = source.sandboxMode
@@ -332,6 +346,7 @@ export function pauseQueuedMessagesForInterrupt(
   messages: readonly QueuedUserMessage[]
 ): QueuedUserMessage[] {
   return messages.map((message) => {
+    if (message.scheduledFor) return message
     if (message.deliveryState === 'in_flight') {
       // Runtime-owned entry: keep its server turn identity so remove/restore
       // can still cancel the durable queued turn behind it.
@@ -426,13 +441,16 @@ export function reconcileQueuedMessages(
     runtimeQueuedTurns?.queueBlocked === true ||
     Boolean(runtimeQueuedTurns?.some((turn) => turn.queueBlocked === true))
   const queuedTurnByClientRequestId = new Map<string, string>()
+  const queuedTurnById = new Map<string, RuntimeQueuedTurnRef>()
   const queuedTurnIds = new Set<string>()
   for (const turn of runtimeQueuedTurns ?? []) {
     if (turn.status && turn.status !== 'queued') continue
     queuedTurnIds.add(turn.turnId)
+    queuedTurnById.set(turn.turnId, turn)
     const requestId = normalizedString(turn.clientRequestId)
     if (requestId) queuedTurnByClientRequestId.set(requestId, turn.turnId)
   }
+  const matchedTurnIds = new Set<string>()
   const reconciled: QueuedUserMessage[] = []
   for (const message of messages) {
     const state = message.deliveryState ?? 'pending'
@@ -480,12 +498,31 @@ export function reconcileQueuedMessages(
         ? message.deliveryTurnId
         : undefined)
     if (runtimeTurnId) {
-      const blocked = receipt?.queueBlocked === true || serverQueueBlocked
-      reconciled.push({
+      matchedTurnIds.add(runtimeTurnId)
+      const runtimeTurn = queuedTurnById.get(runtimeTurnId) ?? receipt
+      const nextScheduledFor = runtimeTurn?.scheduledFor?.trim() || undefined
+      const isScheduled = Boolean(nextScheduledFor)
+      const blocked = !isScheduled && (receipt?.queueBlocked === true || serverQueueBlocked)
+      const updated: QueuedUserMessage = {
         ...message,
-        deliveryState: state === 'paused' || blocked ? 'paused' : 'in_flight',
+        deliveryState: !isScheduled && (state === 'paused' || blocked) ? 'paused' : 'in_flight',
         deliveryTurnId: runtimeTurnId
-      })
+      }
+      if (nextScheduledFor) {
+        updated.scheduledFor = nextScheduledFor
+        if (runtimeTurn?.scheduleTimeZone) updated.scheduleTimeZone = runtimeTurn.scheduleTimeZone
+        else delete updated.scheduleTimeZone
+        if (runtimeTurn?.scheduleMissedPolicy) updated.scheduleMissedPolicy = runtimeTurn.scheduleMissedPolicy
+        else delete updated.scheduleMissedPolicy
+        if (runtimeTurn?.scheduleMissedAt) updated.scheduleMissedAt = runtimeTurn.scheduleMissedAt
+        else delete updated.scheduleMissedAt
+      } else {
+        delete updated.scheduledFor
+        delete updated.scheduleTimeZone
+        delete updated.scheduleMissedPolicy
+        delete updated.scheduleMissedAt
+      }
+      reconciled.push(updated)
       continue
     }
     if (queuedMessageStartedByRuntime(message, {
@@ -594,6 +631,28 @@ export function reconcileQueuedMessages(
     })
   }
   if (runtimeQueuedTurns) {
+    for (const turn of runtimeQueuedTurns) {
+      if ((turn.status && turn.status !== 'queued') || !turn.scheduledFor || matchedTurnIds.has(turn.turnId)) {
+        continue
+      }
+      const promptText = normalizedString(turn.prompt) || normalizedString(turn.displayText)
+      if (!promptText) continue
+      const displayText = normalizedString(turn.displayText)
+      reconciled.push({
+        id: `sched-${turn.turnId}`,
+        text: promptText,
+        ...(displayText && displayText !== promptText ? { displayText } : {}),
+        ...(turn.clientRequestId ? { clientRequestId: turn.clientRequestId } : {}),
+        deliveryState: 'in_flight',
+        deliveryTurnId: turn.turnId,
+        scheduledFor: turn.scheduledFor,
+        ...(turn.scheduleTimeZone ? { scheduleTimeZone: turn.scheduleTimeZone } : {}),
+        ...(turn.scheduleMissedPolicy ? { scheduleMissedPolicy: turn.scheduleMissedPolicy } : {}),
+        ...(turn.scheduleMissedAt ? { scheduleMissedAt: turn.scheduleMissedAt } : {}),
+        ...(turn.model ? { model: turn.model } : {}),
+        ...(turn.mode ? { mode: turn.mode } : {})
+      })
+    }
     const position = new Map(runtimeQueuedTurns.filter((turn) => !turn.status || turn.status === 'queued')
       .map((turn, index) => [turn.turnId, turn.position ?? index]))
     const owned = reconciled.filter((row) => row.deliveryTurnId && position.has(row.deliveryTurnId))
@@ -615,6 +674,14 @@ export type RuntimeQueuedTurnRef = {
   status?: string
   terminalCode?: string
   queueBlocked?: boolean
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: 'pause' | 'send_immediately'
+  scheduleMissedAt?: string
+  prompt?: string
+  displayText?: string
+  model?: string
+  mode?: string
 }
 
 /**

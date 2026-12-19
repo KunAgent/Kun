@@ -1,44 +1,43 @@
-import {
-  Archive,
-  AudioLines,
-  Bell,
-  Bot,
-  BrainCircuit,
-  Cable,
-  Cloud,
-  CircleFadingArrowUp,
-  CodeXml,
-  FlaskConical,
-  FolderCog,
-  FolderSync,
-  GraduationCap,
-  Eraser,
-  HardDrive,
-  Keyboard,
-  PawPrint,
-  Mic,
-  Palette,
-  PenLine,
-  Plug,
-  Puzzle,
-  Route,
-  Server,
-  Settings,
-  ShieldCheck,
-  SlidersHorizontal,
-  Smartphone,
-  Sparkles,
-  SquareTerminal,
-  Stethoscope,
-  SunMoon,
-  Trash2,
-  UsersRound,
-  WandSparkles,
-  Workflow,
-  Wrench,
-  type LucideIcon
-} from 'lucide-react'
+import type { KubaiIconComponent } from 'kubai-icons-react'
+import Archive from 'kubai-icons-react/icons/archive'
+import AudioLines from 'kubai-icons-react/icons/audio-lines'
+import Bell from 'kubai-icons-react/icons/bell'
+import Bot from 'kubai-icons-react/icons/bot'
+import Brain from 'kubai-icons-react/icons/brain'
+import Broom from 'kubai-icons-react/icons/broom'
+import Cable from 'kubai-icons-react/icons/cable'
+import Cloud from 'kubai-icons-react/icons/cloud'
+import Code from 'kubai-icons-react/icons/code'
+import Flask from 'kubai-icons-react/icons/flask'
+import Folder from 'kubai-icons-react/icons/folder'
+import FolderSync from 'kubai-icons-react/icons/folder-sync'
+import GraduationCap from 'kubai-icons-react/icons/graduation-cap'
+import HardDrive from 'kubai-icons-react/icons/hard-drive'
+import Keyboard from 'kubai-icons-react/icons/keyboard'
+import Mic from 'kubai-icons-react/icons/mic'
+import MoonStar from 'kubai-icons-react/icons/moon-star'
+import PackageUp from 'kubai-icons-react/icons/package-up'
+import Palette from 'kubai-icons-react/icons/palette'
+import Paw from 'kubai-icons-react/icons/paw'
+import Pen from 'kubai-icons-react/icons/pen'
+import Plug from 'kubai-icons-react/icons/plug'
+import Puzzle from 'kubai-icons-react/icons/puzzle'
+import Route from 'kubai-icons-react/icons/route'
+import Server from 'kubai-icons-react/icons/server'
+import Settings from 'kubai-icons-react/icons/settings'
+import ShieldCheck from 'kubai-icons-react/icons/shield-check'
+import Sliders from 'kubai-icons-react/icons/sliders'
+import Smartphone from 'kubai-icons-react/icons/smartphone'
+import Sparkles from 'kubai-icons-react/icons/sparkles'
+import Stethoscope from 'kubai-icons-react/icons/stethoscope'
+import Terminal from 'kubai-icons-react/icons/terminal'
+import Trash from 'kubai-icons-react/icons/trash'
+import UsersRound from 'kubai-icons-react/icons/users-round'
+import Wand from 'kubai-icons-react/icons/wand'
+import Workflow from 'kubai-icons-react/icons/workflow'
+import Wrench from 'kubai-icons-react/icons/wrench'
 import type { SettingsRouteSection } from '../store/settings-route-sections'
+import { supportsKundive } from '../kundive/platform'
 
 export type SettingsCategory =
   | 'general'
@@ -79,26 +78,13 @@ export type SettingsCategory =
   | 'pets'
   | 'cloudCompute'
 
-/** Decorative icon-tile hues. Each one resolves to a theme token in settings-chrome.css. */
-export type SettingsIconTone =
-  | 'slate'
-  | 'blue'
-  | 'teal'
-  | 'green'
-  | 'amber'
-  | 'orange'
-  | 'red'
-  | 'pink'
-  | 'violet'
-
 export type SettingsNavigationItem = {
   category: SettingsCategory
   labelKey: string
   navigationLabelKey?: string
   /** Translation keys of the settings a page holds, so search finds "port" → Advanced runtime. */
   searchKeys?: readonly string[]
-  icon: LucideIcon
-  tone: SettingsIconTone
+  icon: KubaiIconComponent
   extensionOnly?: boolean
   windowsOnly?: boolean
   desktopOnly?: boolean
@@ -120,20 +106,20 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsIaGroupGeneral',
     items: [
       {
-        category: 'general', labelKey: 'general', icon: Settings, tone: 'slate',
+        category: 'general', labelKey: 'general', icon: Settings,
         searchKeys: ['language', 'composerSendKey', 'chatWelcomeMessage', 'desktopBehavior', 'desktopOpenAtLogin', 'desktopKeepAwake', 'onboardingPreview']
       },
       {
-        category: 'appearance', labelKey: 'settingsIaAppearance', icon: SunMoon, tone: 'violet',
-        searchKeys: ['theme', 'fontScale', 'chatContentMaxWidth', 'cursorSpotlight', 'colorPaletteTitle', 'darkUiColorsTitle']
+        category: 'appearance', labelKey: 'settingsIaAppearance', icon: MoonStar,
+        searchKeys: ['theme', 'fontScale', 'chatContentMaxWidth', 'streamingTextEffect', 'cursorSpotlight', 'colorPaletteTitle', 'darkUiColorsTitle']
       },
       {
-        category: 'notifications', labelKey: 'settingsIaNotifications', icon: Bell, tone: 'amber',
+        category: 'notifications', labelKey: 'settingsIaNotifications', icon: Bell,
         searchKeys: ['turnCompleteNotification', 'subagentTurnCompleteNotification', 'quotaReminderNotification']
       },
-      { category: 'shortcuts', labelKey: 'keyboardShortcuts', navigationLabelKey: 'settingsNavShortcuts', icon: Keyboard, tone: 'slate' },
-      { category: 'pets', labelKey: 'petsTitle', navigationLabelKey: 'settingsNavPets', icon: PawPrint, tone: 'pink', desktopOnly: true },
-      { category: 'easterEgg', labelKey: 'easterEgg', navigationLabelKey: 'settingsIaAvatar', icon: Sparkles, tone: 'pink' }
+      { category: 'shortcuts', labelKey: 'keyboardShortcuts', navigationLabelKey: 'settingsNavShortcuts', icon: Keyboard },
+      { category: 'pets', labelKey: 'petsTitle', navigationLabelKey: 'settingsNavPets', icon: Paw, desktopOnly: true },
+      { category: 'easterEgg', labelKey: 'easterEgg', navigationLabelKey: 'settingsIaAvatar', icon: Sparkles }
     ]
   },
   {
@@ -141,16 +127,16 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsIaGroupModels',
     items: [
       {
-        category: 'providers', labelKey: 'settingsIaProviders', icon: Server, tone: 'blue',
+        category: 'providers', labelKey: 'settingsIaProviders', icon: Server,
         searchKeys: ['modelProviderGlobalNetwork']
       },
       {
-        category: 'gateway', labelKey: 'settingsIaGateway', icon: Route, tone: 'teal',
+        category: 'gateway', labelKey: 'settingsIaGateway', icon: Route,
         searchKeys: ['modelProviderModeRoutes']
       },
-      { category: 'speechToText', labelKey: 'speechToText', navigationLabelKey: 'settingsIaSpeechInput', icon: Mic, tone: 'teal' },
+      { category: 'speechToText', labelKey: 'speechToText', navigationLabelKey: 'settingsIaSpeechInput', icon: Mic },
       {
-        category: 'mediaGeneration', labelKey: 'mediaGeneration', icon: AudioLines, tone: 'red',
+        category: 'mediaGeneration', labelKey: 'mediaGeneration', icon: AudioLines,
         searchKeys: ['imageGen', 'textToSpeech', 'musicGeneration', 'videoGeneration']
       }
     ]
@@ -160,18 +146,18 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsIaGroupAssistant',
     items: [
       {
-        category: 'agents', labelKey: 'settingsIaAssistant', icon: Bot, tone: 'blue',
+        category: 'agents', labelKey: 'settingsIaAssistant', icon: Bot,
         searchKeys: ['kunProvider', 'kunModel', 'codePromptPrefix', 'kunPromptOptimization', 'kunComposerPrediction', 'browserUseSettingsTitle', 'autoStart']
       },
       {
-        category: 'permissions', labelKey: 'settingsIaPermissions', icon: ShieldCheck, tone: 'green',
+        category: 'permissions', labelKey: 'settingsIaPermissions', icon: ShieldCheck,
         searchKeys: ['toolPermissionMode', 'approvalReviewModelTitle', 'designQualityTitle']
       },
-      { category: 'skills', labelKey: 'settingsIaSkills', icon: WandSparkles, tone: 'violet', searchKeys: ['skillsDetectedDirs', 'skillsScanDirs', 'labPptTitle', 'labPptImageAssets'] },
-      { category: 'mcp', labelKey: 'settingsIaMcp', icon: Wrench, tone: 'orange', searchKeys: ['mcpSearchEnabled', 'mcpEditor'] },
-      { category: 'memory', labelKey: 'memory', icon: BrainCircuit, tone: 'pink' },
-      { category: 'subagents', labelKey: 'subagents', icon: UsersRound, tone: 'violet' },
-      { category: 'projects', labelKey: 'settingsIaProjects', icon: FolderCog, tone: 'slate', searchKeys: ['projectConfigTitle'] }
+      { category: 'skills', labelKey: 'settingsIaSkills', icon: Wand, searchKeys: ['skillsDetectedDirs', 'skillsScanDirs', 'labPptTitle', 'labPptImageAssets'] },
+      { category: 'mcp', labelKey: 'settingsIaMcp', icon: Wrench, searchKeys: ['mcpSearchEnabled', 'mcpEditor'] },
+      { category: 'memory', labelKey: 'memory', icon: Brain },
+      { category: 'subagents', labelKey: 'subagents', icon: UsersRound },
+      { category: 'projects', labelKey: 'settingsIaProjects', icon: Folder, searchKeys: ['projectConfigTitle'] }
     ]
   },
   {
@@ -179,17 +165,17 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsIaGroupConnect',
     items: [
       {
-        category: 'connections', labelKey: 'settingsIaConnections', icon: Plug, tone: 'teal',
+        category: 'connections', labelKey: 'settingsIaConnections', icon: Plug,
         searchKeys: ['notion', 'figma', 'github', 'gmail', 'personalAccessToken']
       },
       {
-        category: 'cloudCompute', labelKey: 'settingsIaCloudCompute', icon: Cloud, tone: 'blue', desktopOnly: true,
+        category: 'cloudCompute', labelKey: 'settingsIaCloudCompute', icon: Cloud, desktopOnly: true,
         searchKeys: ['colabCliTitle', 'colabConnectionsCardTitle', 'colabSafetyCardTitle']
       },
-      { category: 'harnesses', labelKey: 'settingsIaHarnesses', icon: Cable, tone: 'blue' },
-      { category: 'collaboration', labelKey: 'settingsIaCollaboration', icon: Workflow, tone: 'green' },
-      { category: 'claw', labelKey: 'claw', navigationLabelKey: 'settingsNavPhone', icon: Smartphone, tone: 'green' },
-      { category: 'extensions', labelKey: 'extensions', icon: Puzzle, tone: 'violet', extensionOnly: true }
+      { category: 'harnesses', labelKey: 'settingsIaHarnesses', icon: Cable },
+      { category: 'collaboration', labelKey: 'settingsIaCollaboration', icon: Workflow },
+      { category: 'claw', labelKey: 'claw', navigationLabelKey: 'settingsNavPhone', icon: Smartphone },
+      { category: 'extensions', labelKey: 'extensions', icon: Puzzle, extensionOnly: true }
     ]
   },
   {
@@ -197,32 +183,32 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsIaGroupWorkspaces',
     items: [
       {
-        category: 'code', labelKey: 'settingsIaCode', icon: CodeXml, tone: 'orange',
+        category: 'code', labelKey: 'settingsIaCode', icon: Code,
         searchKeys: ['workspaceRoot', 'conversationWorkspaceRoot', 'worktree', 'gitCheckpointTitle']
       },
-      { category: 'terminal', labelKey: 'terminal', icon: SquareTerminal, tone: 'slate', searchKeys: ['terminalColorMode'] },
+      { category: 'terminal', labelKey: 'terminal', icon: Terminal, searchKeys: ['terminalColorMode'] },
       {
-        category: 'write', labelKey: 'write', icon: PenLine, tone: 'amber',
+        category: 'write', labelKey: 'write', icon: Pen,
         searchKeys: ['writeTypography', 'writeInlineCompletion', 'writeSelectionAssistTitle', 'writeAgentPresets']
       },
-      { category: 'paper', labelKey: 'settingsIaPaper', icon: GraduationCap, tone: 'blue' },
-      { category: 'design', labelKey: 'design', icon: Palette, tone: 'pink' }
+      { category: 'paper', labelKey: 'settingsIaPaper', icon: GraduationCap },
+      { category: 'design', labelKey: 'design', icon: Palette }
     ]
   },
   {
     id: 'data',
     labelKey: 'settingsGroupData',
     items: [
-      { category: 'archives', labelKey: 'archives', navigationLabelKey: 'settingsNavArchives', icon: Archive, tone: 'amber' },
+      { category: 'archives', labelKey: 'archives', navigationLabelKey: 'settingsNavArchives', icon: Archive },
       {
         category: 'dataMigration', labelKey: 'dataMigration', navigationLabelKey: 'settingsNavMigration',
-        icon: FolderSync, tone: 'teal', searchKeys: ['legacyImportTitle']
+        icon: FolderSync, searchKeys: ['legacyImportTitle']
       },
       {
-        category: 'storageCleanup', labelKey: 'storageCleanup', icon: Eraser, tone: 'green',
+        category: 'storageCleanup', labelKey: 'storageCleanup', icon: Broom,
         searchKeys: ['storageCleanupAutoTitle', 'storageCleanupTrashTitle']
       },
-      { category: 'storage', labelKey: 'storageRelocation', icon: HardDrive, tone: 'slate', windowsOnly: true }
+      { category: 'storage', labelKey: 'storageRelocation', icon: HardDrive, windowsOnly: true }
     ]
   },
   {
@@ -230,19 +216,19 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     labelKey: 'settingsGroupSystem',
     items: [
       {
-        category: 'laboratory', labelKey: 'settingsIaLabs', icon: FlaskConical, tone: 'green',
+        category: 'laboratory', labelKey: 'settingsIaLabs', icon: Flask,
         searchKeys: ['computerUseTitle', 'graphSettingsTitle', 'labProjectBoardTitle', 'labContextCompressionTitle', 'labAutoPlanBuildTitle']
       },
       {
-        category: 'agentRuntime', labelKey: 'settingsIaRuntime', icon: SlidersHorizontal, tone: 'slate',
+        category: 'agentRuntime', labelKey: 'settingsIaRuntime', icon: Sliders,
         searchKeys: ['port', 'kunBinary', 'kunDataDir', 'runtimeToken', 'kunTokenEconomy', 'kunInstructions', 'kunStorageBackend', 'kunMaxConcurrentTurns', 'kunToolOutputLimits', 'kunDiagnostics']
       },
       {
-        category: 'debug', labelKey: 'settingsIaDiagnostics', icon: Stethoscope, tone: 'orange',
+        category: 'debug', labelKey: 'settingsIaDiagnostics', icon: Stethoscope,
         searchKeys: ['logTitle', 'logDir', 'llmDebugRecords']
       },
-      { category: 'updates', labelKey: 'updates', navigationLabelKey: 'settingsNavUpdates', icon: CircleFadingArrowUp, tone: 'blue' },
-      { category: 'uninstall', labelKey: 'uninstall', icon: Trash2, tone: 'red' }
+      { category: 'updates', labelKey: 'updates', navigationLabelKey: 'settingsNavUpdates', icon: PackageUp },
+      { category: 'uninstall', labelKey: 'uninstall', icon: Trash }
     ]
   }
 ]
@@ -387,7 +373,9 @@ export function visibleSettingsNavigationGroups({
       (!item.extensionOnly || extensionSettingsAvailable) &&
       (!item.windowsOnly || platform === 'win32') &&
       (!item.desktopOnly || desktopShell)
-    )
+    ).map((item) => item.category === 'laboratory' && supportsKundive(platform) && desktopShell
+      ? { ...item, searchKeys: [...(item.searchKeys ?? []), 'labKundiveTitle'] }
+      : item)
   })).filter((group) => group.items.length > 0)
 }
 

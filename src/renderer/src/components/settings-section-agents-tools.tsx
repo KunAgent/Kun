@@ -70,6 +70,11 @@ export function AgentsToolsSettingsPanels({ view }: { view: Record<string, any> 
                                       {t('skillsDirNotFound')}
                                     </span>
                                   )}
+                                  {root.writable === false ? (
+                                    <span className="rounded-md border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-200">
+                                      {tCommon('pluginsSkillRootReadOnly')}
+                                    </span>
+                                  ) : null}
                                 </div>
                                 <code className="mt-1 block break-all font-mono text-[12px] text-ds-muted">
                                   {compactHomePath(root.path)}

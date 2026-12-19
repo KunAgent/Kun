@@ -1,6 +1,7 @@
+import { kunFetch } from '../kun-client-http'
 import { z } from 'zod'
 import { setDesktopAnalyticsSink } from './report'
-import { app, ipcMain, net } from 'electron'
+import { app, ipcMain } from 'electron'
 import { join } from 'node:path'
 import type { ArtAccountAccess } from '../art-assets/account-access'
 import type { RegisterAppIpcHandlersOptions } from '../ipc/app-ipc-handler-options'
@@ -13,7 +14,7 @@ import { AnalyticsTransport } from './transport'
 export function registerProductAnalytics(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess) {
   const service = new ProductAnalyticsService({
     storage: analyticsStorage(join(app.getPath('userData'), 'product-analytics', 'state.v1.json')),
-    transport: new AnalyticsTransport((input, init) => net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init)),
+    transport: new AnalyticsTransport(kunFetch),
     account, appVersion: app.getVersion(), platform: process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux',
     runtime: (path, method, body) => options.runtimeRequest(path, method, body, undefined,
       { priority: 'background', signal: AbortSignal.timeout(5000) })

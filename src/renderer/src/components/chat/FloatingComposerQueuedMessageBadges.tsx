@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react'
+import { Clock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { kunToolPermissionModeFromSettings } from '@shared/app-settings'
 import { writePromptQuotesFromComposerContexts } from '../../write/write-composer-context-quotes'
 import { messageQuotesFromComposerContexts } from '../../lib/message-quote'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
 import { queuedAttachmentSummary, type QueuedMessageStatus } from './composer-queue-row-state'
+import { formatScheduledSendBadgeTime, formatScheduledSendFullTime } from './scheduled-send-presets'
 import css from './FloatingComposerQueuedMessages.module.css'
 
 /**
@@ -18,10 +20,28 @@ export function QueuedMessageSnapshotBadges({
 }: {
   message: QueuedComposerMessage
 }): ReactElement | null {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const badges: ReactElement[] = []
   const quoteCount = writePromptQuotesFromComposerContexts(message.composerContexts).length +
     messageQuotesFromComposerContexts(message.composerContexts).length
+
+  if (message.scheduledFor) {
+    const badgeTime = formatScheduledSendBadgeTime(message.scheduledFor, i18n.language)
+    const fullTime = formatScheduledSendFullTime(message.scheduledFor, i18n.language)
+    const badgeTitle = message.scheduleTimeZone ? `${fullTime} (${message.scheduleTimeZone})` : fullTime
+    badges.push(
+      <span
+        key="scheduled"
+        className={`${css.badge} ${css.badgeScheduled} ${message.scheduleMissedAt ? css.badgeScheduledMissed : ''}`.trim()}
+        data-queued-message-badge="scheduled"
+        data-missed={message.scheduleMissedAt ? 'true' : undefined}
+        title={badgeTitle}
+      >
+        <Clock size={10} strokeWidth={2.1} aria-hidden="true" />
+        <span>{badgeTime || fullTime}</span>
+      </span>
+    )
+  }
 
   if (quoteCount > 0) {
     badges.push(

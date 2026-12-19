@@ -14,6 +14,7 @@ import { parseAppEnvironment } from './app-environment'
 import { createDesktopStartupPreloadApi } from './startup-state'
 import { createStorageRelocationWorkbenchApi } from './storage-relocation-workbench'
 import { createStorageCleanupApi } from './storage-cleanup-api'
+import { exposeKundiveLauncher } from './kundive-launcher'
 import { createGitHubMcpAuthorizationPreloadApi } from './github-mcp-authorization'
 import { createDataMigrationPreloadApi } from './data-migration'
 import { getWorkspaceCreationTimes } from './workspace-creation-times'
@@ -34,6 +35,7 @@ import { terminalDockApi } from './terminal-dock-api'
 import { kunAccountApi } from './kun-account'
 import { appSandboxPreloadApi } from './app-sandbox-api'
 import { browserUsePreloadApi } from './browser-use-api'
+import { DEV_PREVIEW_COOKIE_MENU_CHANNEL } from '../shared/dev-preview-cookies'
 import { dailyNotesWorkbenchApi } from './daily-notes-workbench-api'
 registerExtensionContentScriptPreload({ contextBridge, ipcRenderer, webFrame })
 // The preload runs sandboxed (webPreferences.sandbox = true), so it cannot
@@ -112,6 +114,8 @@ const api = {
   uploadRuntimeDocumentAttachment: (request) => ipcRenderer.invoke('runtime:attachment:upload-document', request),
   captureDevPreviewRegion: (request) =>
     ipcRenderer.invoke('dev-preview:capture-region', request),
+  openDevPreviewCookieMenu: (request) =>
+    ipcRenderer.invoke(DEV_PREVIEW_COOKIE_MENU_CHANNEL, request),
   readLocalOfficeDocument: (options) => ipcRenderer.invoke('file:read-local-office-document', options),
   readWorkspaceOfficePreview: (options) => ipcRenderer.invoke('file:read-workspace-office-preview', options),
   readWorkspaceOfficeSemantic: (options) => ipcRenderer.invoke('file:read-workspace-office-semantic', options),
@@ -202,6 +206,8 @@ const api = {
     ipcRenderer.invoke('skill:list-roots', { workspaceRoot }),
   saveSkillFile: (rootPath, skillName, content, manifestContent) =>
     ipcRenderer.invoke('skill:save-file', { rootPath, skillName, content, manifestContent }),
+  installCuratedSkill: (rootPath, skillId) =>
+    ipcRenderer.invoke('skill:install-curated', { rootPath, skillId }),
   importSkillsFromGitHub: (rootPath, url) =>
     ipcRenderer.invoke('skill:import-github', { rootPath, url }),
   openSkillRoot: (rootPath) =>
@@ -520,6 +526,10 @@ const api = {
   extensionPickPackage: () => ipcRenderer.invoke('extension:pick-package'),
   extensionPickDevelopmentDirectory: () =>
     ipcRenderer.invoke('extension:pick-development-directory'),
+  extensionListLocalProviderCandidates: () =>
+    ipcRenderer.invoke('extension:list-local-provider-candidates'),
+  extensionOpenLocalProviderDirectory: (path) =>
+    ipcRenderer.invoke('extension:open-local-provider-directory', path),
   extensionGetWorkbench: (request) =>
     ipcRenderer.invoke('extension:workbench:get', request),
   extensionList: (request) => ipcRenderer.invoke('extension:list', request),
@@ -687,3 +697,4 @@ const api = {
   pets: petsPreloadApi
 } satisfies KunGuiApi
 contextBridge.exposeInMainWorld('kunGui', api)
+exposeKundiveLauncher()

@@ -1,0 +1,27 @@
+.ds-first-rose {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  font-size: 13px;
+  line-height: 1.5;
+  transform-origin: left center;
+  animation: ds-rose-enter 280ms ease-out both;
+}
+.ds-first-rose-label {
+  background: linear-gradient(105deg, transparent 38%, currentColor 50%, transparent 62%) 100% 0 / 240% 100% no-repeat;
+  background-clip: text;
+  -webkit-text-fill-color: color-mix(in srgb, currentColor 65%, transparent);
+  animation: ds-rose-band 1.6s linear infinite;
+}
+.ds-first-rose[data-exit='true'] {
+  margin-bottom: calc(-1.5em - var(--rose-gap, 1rem));
+  pointer-events: none;
+  animation: ds-rose-exit var(--rose-exit) ease-out both;
+}
+.gap-2\.5 > .ds-first-rose { --rose-gap: .625rem; }
+@keyframes ds-rose-enter { from { opacity: 0; transform: scale(.9); } }
+@keyframes ds-rose-exit { to { opacity: 0; } }
+@keyframes ds-rose-band { to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .ds-first-rose, .ds-first-rose-label { animation: none; background: none; -webkit-text-fill-color: currentColor; }
+}

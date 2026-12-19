@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import { useChatStore } from '../../store/chat-store'
+import { createComposerTestDocument } from '../../testing/composer-document'
 import { FloatingComposer } from './FloatingComposer'
 
 const captured = vi.hoisted(() => ({ context: {} as FloatingComposerRenderContext }))
@@ -39,7 +40,7 @@ beforeEach(() => {
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   previous = useChatStore.getState()
   vi.clearAllMocks()
-  vi.stubGlobal('document', { activeElement: null })
+  vi.stubGlobal('document', createComposerTestDocument())
   vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('window', {
     addEventListener: vi.fn(), removeEventListener: vi.fn(),

@@ -14,6 +14,7 @@ import {
 // unnecessarily requires the Electron binary during CI.
 import { expandHomePath } from './workspace-paths'
 import { readSkillProvenance } from './market/market-provenance'
+import { isSkillRootWritable } from './skill-root-access'
 import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 export type GuiSkillScope = 'project' | 'global'
@@ -57,6 +58,7 @@ export type GuiSkillRootListItem = {
   labelKey?: string
   exists: boolean
   enabled: boolean
+  writable: boolean
   skillCount: number
 }
 
@@ -142,7 +144,10 @@ export async function listGuiSkillRoots(
     const roots = await Promise.all(
       candidates.map(async (candidate): Promise<GuiSkillRootListItem> => {
         const exists = existsSync(candidate.path)
-        const skillCount = exists ? await countSkillPackages(candidate.path) : 0
+        const [skillCount, writable] = await Promise.all([
+          exists ? countSkillPackages(candidate.path) : Promise.resolve(0),
+          isSkillRootWritable(candidate.path)
+        ])
         return {
           id: candidate.id,
           disableKey: candidate.disableKey,
@@ -152,6 +157,7 @@ export async function listGuiSkillRoots(
           ...(candidate.labelKey ? { labelKey: candidate.labelKey } : {}),
           exists,
           enabled: !isCandidateDisabled(candidate, disabled),
+          writable,
           skillCount
         }
       })

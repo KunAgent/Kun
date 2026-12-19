@@ -47,6 +47,8 @@ export type CompactChromeModel = {
   onToday?: () => void
   onSelectView?: (mode: CompactToolbarViewMode) => void
   onOpenOriginalNote?: () => void
+  onOpenDidaSync?: () => void
+  didaSyncIndicator?: { phase: string; conflicts: number; label: string }
   onCloudAction?: (action: CloudAction) => void
 }
 
@@ -87,6 +89,8 @@ export function CompactNoteChrome(model: CompactChromeModel) {
         onToday={model.onToday}
         onSelectView={model.onSelectView}
         onOpenOriginalNote={model.onOpenOriginalNote}
+        onOpenDidaSync={model.onOpenDidaSync}
+        didaSyncIndicator={model.didaSyncIndicator}
         onCloudAction={model.onCloudAction}
       />
     </>

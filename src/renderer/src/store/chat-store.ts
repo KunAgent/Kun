@@ -7,6 +7,7 @@ import {
   applyCursorSpotlightColor,
   applyDarkUiColors,
   applyDocumentLocale,
+  applyStreamingTextEffect,
   applyTheme,
   applyUiFontScale,
   applyWriteTypography
@@ -120,6 +121,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     applyChatContentMaxWidth,
     applyCursorSpotlight,
     applyCursorSpotlightColor,
+    applyStreamingTextEffect,
     applyDarkUiColors,
     applyWriteTypography,
     applyDocumentLocale,

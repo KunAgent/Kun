@@ -1,0 +1,34 @@
+html:is([data-streaming-text-effect='blur-in'], :not([data-streaming-text-effect]), [data-streaming-text-effect='off'])
+  .ds-code-block-html[data-decode-live] .ds-code-stream-tail {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html .ds-code-block-html[data-decode-live] .ds-code-stream-tail {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-streaming-text-effect='off']) span:is([data-decode], [data-decode-pending]) {
+    position: relative;
+    -webkit-text-fill-color: transparent;
+  }
+
+  html:not([data-streaming-text-effect='off']) span[data-decode]::after {
+    content: attr(data-decode) / '';
+    position: absolute;
+    inset: 0;
+    text-align: center;
+    pointer-events: none;
+    user-select: none;
+    --ds-decode-h: calc(300 + 120 * (0.5 - var(--ds-decode-t)));
+    color: oklch(0.62 0.21 var(--ds-decode-h));
+    -webkit-text-fill-color: currentColor;
+    opacity: calc(0.55 * (0.55 + 0.45 * var(--ds-decode-t)));
+  }
+
+  html[data-theme='dark']:not([data-streaming-text-effect='off']) span[data-decode]::after {
+    color: oklch(0.8 0.15 var(--ds-decode-h));
+  }
+}

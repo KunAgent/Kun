@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DESIGN_CRAFT_LINES,
   defaultDevicePresetForDesignTarget,
   defaultFrameSizeForDesignTarget,
   formatDesignContextLines,
+  formatDesignSystemMarkdown,
   mergeDesignContextWithTokens,
   type DesignContext
 } from './design-context'
+import { NEGATIVE_LETTER_SPACING_RE } from './html-quality/patterns'
 
 const tokens = {
   palette: { primary: { base: '#3b82d8' } },
@@ -50,5 +53,27 @@ describe('design target context', () => {
     expect(lines.join('\n')).toContain('390x844')
     expect(defaultDevicePresetForDesignTarget('app')).toBe('mobile')
     expect(defaultFrameSizeForDesignTarget('app')).toEqual({ width: 390, height: 844 })
+  })
+})
+
+describe('design craft baseline invariants', () => {
+  it('preserves the leading 5 craft-line slots relied on by foundation, pages, canvas, and SVG slices', () => {
+    expect(DESIGN_CRAFT_LINES[0]).toMatch(/^Design craft/)
+    expect(DESIGN_CRAFT_LINES[1]).toMatch(/^- Anti-AI-slop:/)
+    expect(DESIGN_CRAFT_LINES[2]).toMatch(/^- Icons:/)
+    expect(DESIGN_CRAFT_LINES[3]).toMatch(/^- Color:/)
+    expect(DESIGN_CRAFT_LINES[4]).toMatch(/^- Typography:/)
+  })
+
+  it('encodes vocabulary craft rules in DESIGN_SYSTEM.md without contradicting the negative letter-spacing audit', () => {
+    const markdown = formatDesignSystemMarkdown({ designTarget: 'web', brandColor: '#0088ff' })
+    expect(markdown).toContain('innerRadius = outerRadius - padding')
+    expect(markdown).toContain('font-variant-numeric: tabular-nums')
+    expect(markdown).toContain('Tooltip for short read-only labels vs. Popover for clickable content')
+    expect(markdown).toContain('Modal for interrupting confirmations vs. side Drawer')
+    expect(markdown).toContain('Switch for immediate effect vs. Checkbox for form submission')
+    expect(markdown).toContain('thinking disclosure')
+    expect(markdown).toContain('structured approval gate')
+    expect(NEGATIVE_LETTER_SPACING_RE.test(markdown)).toBe(false)
   })
 })

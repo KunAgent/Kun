@@ -4,6 +4,7 @@ import type {
   WritePaperModeSettingsV1
 } from './app-settings-types-paper-mode'
 import type { ColorPaletteSettingsPatchV1, ColorPaletteSettingsV1 } from './app-settings-color-palette'
+import type { StreamingTextEffect } from './streaming-text-effect'
 import type { GuiUpdateChannel } from './gui-update'
 import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
 import type {
@@ -555,7 +556,9 @@ export type AppSettingsV1 = {
   composerSendKey: ComposerSendKey
   cursorSpotlight?: boolean
   cursorSpotlightColor?: string
-  /** Glyph field with click ripples behind the Code home; on unless explicitly false. */
+  /** Streaming AI text reveal transition in conversations; defaults to 'blur-in'. */
+  streamingTextEffect?: StreamingTextEffect
+  /** Glyph field with click ripples behind the Code home; off by default. */
   homeGlyphRipple?: boolean
   /** Legacy snapshots omit this field; normalized settings always populate it. */
   darkUiColors?: DarkUiColorsV1

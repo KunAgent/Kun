@@ -141,6 +141,7 @@ app.on('window-all-closed', () => app.quit())
     }
     await actionStates(config)
   }
+  if (phase === 'after') await checkSettingsReflow()
   assert.deepEqual(report.pageErrors, [], 'The actual SettingsView must render without renderer exceptions')
   assert.deepEqual(report.blockedRequests, [], 'Fixture must not attempt external network requests')
   if (phase === 'after') {
@@ -232,6 +233,9 @@ async function openCategory(category) {
   })
   await settled()
 }
+function paintFrames() {
+  return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+}
 async function capture(category, panel, config) {
   const actual = await measureSettings(page, cdp)
   const native = await electron.evaluate(({ BrowserWindow }) => {
@@ -244,6 +248,9 @@ async function capture(category, panel, config) {
   const key = `${config.theme}-${config.name}-${Math.round(config.zoom * 100)}-${category}-${panel}`
     .replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 200)
   const file = `${phase}-${key}.png`
+  // The measurement pass moves focus through every control and resets scroll.
+  // Let the compositor present the restored view before taking the native frame.
+  await paintFrames()
   const pixels = await captureNativeImage(file)
   report.screenshots.push({ file, category, panel, ...config, native, pixels })
   report.layouts.push({ key, category, panel, ...config, native, ...actual, problems })
@@ -265,7 +272,7 @@ async function capture(category, panel, config) {
     const file = `${phase}-${key}-detail-${detailKind}.png`
     const result = await captureReadySettingsDetail({
       position: () => page.evaluate(scrollSettingsDetail, { kind: detailKind, controlId }),
-      paintFrames: () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))),
+      paintFrames,
       wait: delay => page.waitForTimeout(delay), now: () => performance.now(),
       read: () => page.evaluate(scrollSettingsDetail, { kind: detailKind, controlId, readOnly: true }),
       capture: () => captureNativeImage(file)
@@ -330,7 +337,7 @@ async function captureGatewayClientMenu({ key, category, panel, config, native }
     const file = `${phase}-${key}-detail-gateway-client-menu.png`
     const result = await captureReadySettingsDetail({
       position: async () => { await trigger.click(); await popup.waitFor(); return page.evaluate(readGatewayClientPicker) },
-      paintFrames: () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))),
+      paintFrames,
       wait: delay => page.waitForTimeout(delay), now: () => performance.now(),
       read: async () => {
         const maskAssets = await page.evaluate(verifyGatewayClientMaskAssets)
@@ -439,6 +446,38 @@ async function inspectPanels(category, config) {
     break
   }
   report.layouts.at(-1).discoveredTabs = [...visitedTabs]
+}
+// At the default app scale a 600px window hides the sidebar, but its cards
+// still have space for two columns. Keep the label and field on the same row.
+async function checkSettingsReflow() {
+  const compact = { name: 'compact-zh', theme: 'light', width: 600, height: 720, zoom: 1 }
+  const desktop = { ...compact, name: 'desktop-zh', width: 1200, height: 840 }
+  await page.evaluate(() => window.settingsFixture.theme('light'))
+  await resize(compact)
+  await openCategory('general')
+  const language = page.locator('.ds-setting-row select').filter({ has: page.locator('option[value="zh"]') })
+  await language.selectOption('zh')
+  await page.waitForFunction(() => window.settingsFixture.host.settings.locale === 'zh')
+  await page.locator('.ds-settings-status[data-tone="idle"]').waitFor()
+  const columns = await language.evaluate(field => {
+    const label = field.closest('.ds-setting-row').querySelector('.ds-setting-row-label').getBoundingClientRect()
+    const input = field.getBoundingClientRect()
+    return label.right <= input.left && label.top < input.bottom && label.bottom > input.top
+  })
+  assert.ok(columns, 'A wide card must keep the field beside its label even with the compact picker')
+  await capture('general', 'reflow', compact)
+
+  // The last desktop destination was at the end of the list. The selection
+  // made via the compact picker must be in view without a second click.
+  await resize(desktop)
+  const selected = page.locator('.ds-settings-nav-item[aria-current="page"]')
+  assert.equal(await selected.getAttribute('data-settings-category'), 'general')
+  assert.equal(await selected.evaluate(row => {
+    const nav = row.closest('nav').getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    return item.top >= nav.top - 1 && item.bottom <= nav.bottom + 1
+  }), true, 'The current category must be visible after expanding the sidebar')
+  await capture('general', 'reflow', desktop)
 }
 async function actionStates(config) {
   await openCategory('terminal')

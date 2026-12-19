@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -107,6 +107,7 @@ describe('skill-service', () => {
       source: 'common',
       exists: true,
       enabled: true,
+      writable: true,
       skillCount: 1
     })
     expect((await guiSkillRootsForRuntime(settings, workspaceRoot)).map((root) => comparable(root.path)))
@@ -382,6 +383,30 @@ describe('skill-service', () => {
       .toEqual({ sourceId: 'youdao', version: '1.2.5' })
     expect(result.skills.find((skill) => skill.id === 'handmade')).not.toHaveProperty('market')
   })
+
+  it.skipIf(process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0))(
+    'marks read-only global skill roots as not writable while keeping ~/.kun/skills writable',
+    async () => {
+      const workspaceRoot = join(tempRoot, 'ws-perms')
+      const agentsSkills = join(tempRoot, '.agents', 'skills')
+      const kunSkills = join(tempRoot, '.kun', 'skills')
+      await mkdir(workspaceRoot, { recursive: true })
+      await mkdir(agentsSkills, { recursive: true })
+      await mkdir(kunSkills, { recursive: true })
+      await chmod(agentsSkills, 0o555)
+      try {
+        const list = await listGuiSkillRoots(createSettings(workspaceRoot), workspaceRoot)
+        expect(list.ok).toBe(true)
+        if (!list.ok) return
+        const globalAgents = list.roots.find((entry) => entry.id === 'global-agents')
+        const globalKun = list.roots.find((entry) => entry.id === 'global-deepseek')
+        expect(globalAgents?.writable).toBe(false)
+        expect(globalKun?.writable).toBe(true)
+      } finally {
+        await chmod(agentsSkills, 0o755).catch(() => undefined)
+      }
+    }
+  )
 
   function comparable(path: string): string {
     return path.replace(/\\/g, '/').replace(/\/+$/g, '').toLowerCase()

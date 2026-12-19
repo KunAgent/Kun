@@ -1,4 +1,49 @@
-/* In-flight graphemes of a streaming reply; see rehype-stream-fade.ts. */
+/* In-flight units of a streaming reply; see rehype-stream-fade.ts and assistant-text-reveal.ts. */
+
+@keyframes ds-stream-blur-in {
+  0% {
+    opacity: 0;
+    filter: blur(0.09em);
+  }
+  60% {
+    filter: none;
+  }
+  100% {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes ds-stream-soft-edge {
+  0% {
+    opacity: 0;
+    color: color-mix(in srgb, var(--ds-accent) 48%, var(--ds-text-faint));
+  }
+  60% {
+    opacity: 0.92;
+    color: color-mix(in srgb, var(--ds-accent) 18%, var(--ds-text));
+  }
+  100% {
+    opacity: 1;
+    color: inherit;
+  }
+}
+
+@keyframes ds-stream-soft-edge-dark {
+  0% {
+    opacity: 0;
+    color: oklch(0.8 0.15 245);
+  }
+  60% {
+    opacity: 0.94;
+    color: color-mix(in srgb, oklch(0.8 0.15 245) 28%, var(--ds-text));
+  }
+  100% {
+    opacity: 1;
+    color: inherit;
+  }
+}
+
 @keyframes ds-stream-char-in {
   from {
     opacity: 0;
@@ -8,12 +53,122 @@
   }
 }
 
+@keyframes ds-stream-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ds-code-tail-in {
+  0% {
+    opacity: 0.15;
+    color: color-mix(in srgb, var(--ds-accent) 55%, var(--ds-text-muted));
+  }
+  100% {
+    opacity: 1;
+    color: inherit;
+  }
+}
+
+@keyframes ds-code-tail-in-dark {
+  0% {
+    opacity: 0.2;
+    color: oklch(0.8 0.15 245);
+  }
+  100% {
+    opacity: 1;
+    color: inherit;
+  }
+}
+
+/* Default & explicit Blur-in: word-level optical focus into crisp settled text. */
 .ds-stream-char {
-  animation: ds-stream-char-in 180ms cubic-bezier(0.33, 0, 0.67, 1) both;
+  animation: ds-stream-blur-in var(--ds-stream-fade-ms, 400ms) cubic-bezier(0, 0, 0.2, 1) both;
+}
+
+/* Explicit Soft edge: tinted leading edge settling smoothly into final ink. */
+[data-streaming-text-effect='soft-edge'] .ds-stream-char,
+[data-stream-preview-effect='soft-edge'] .ds-stream-char {
+  animation: ds-stream-soft-edge var(--ds-stream-fade-ms, 320ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-theme='dark'][data-streaming-text-effect='soft-edge'] .ds-stream-char,
+[data-theme='dark'] [data-stream-preview-effect='soft-edge'] .ds-stream-char {
+  animation-name: ds-stream-soft-edge-dark;
+}
+
+/* Classic pure opacity fade. */
+[data-streaming-text-effect='fade'] .ds-stream-char,
+[data-stream-preview-effect='fade'] .ds-stream-char {
+  animation: ds-stream-char-in var(--ds-stream-fade-ms, 180ms) cubic-bezier(0.33, 0, 0.67, 1) both;
+}
+
+/* Blur-in override for settings live preview regardless of active global preference. */
+[data-stream-preview-effect='blur-in'] .ds-stream-char {
+  animation: ds-stream-blur-in var(--ds-stream-fade-ms, 400ms) cubic-bezier(0, 0, 0.2, 1) both;
+}
+
+[data-streaming-text-effect='off'] .ds-stream-char,
+[data-stream-preview-effect='off'] .ds-stream-char {
+  animation: none;
+}
+
+/* Phrase + Rise for suggestions, short titles, and preview line rolls. */
+.ds-stream-rise {
+  display: inline-block;
+  max-width: 100%;
+  animation: ds-stream-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ds-stream-rise-block {
+  animation: ds-stream-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-streaming-text-effect='off'] .ds-stream-rise,
+[data-streaming-text-effect='off'] .ds-stream-rise-block {
+  animation: none;
+}
+
+/* Crisp character-level arrival at the live edge of streaming code & tool output. */
+.ds-code-stream-tail {
+  animation: ds-code-tail-in 160ms ease-out both;
+}
+
+[data-theme='dark'] .ds-code-stream-tail {
+  animation-name: ds-code-tail-in-dark;
+}
+
+[data-streaming-text-effect='off'] .ds-code-stream-tail {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ds-stream-char {
+  .ds-stream-char,
+  [data-streaming-text-effect='soft-edge'] .ds-stream-char,
+  [data-theme='dark'][data-streaming-text-effect='soft-edge'] .ds-stream-char,
+  [data-streaming-text-effect='fade'] .ds-stream-char,
+  [data-stream-preview-effect='blur-in'] .ds-stream-char,
+  [data-stream-preview-effect='soft-edge'] .ds-stream-char,
+  [data-stream-preview-effect='fade'] .ds-stream-char,
+  .ds-stream-rise,
+  .ds-stream-rise-block,
+  .ds-code-stream-tail,
+  [data-theme='dark'] .ds-code-stream-tail {
+    animation: ds-stream-char-in 150ms ease-out both;
+    filter: none;
+    transform: none;
+  }
+
+  [data-streaming-text-effect='off'] .ds-stream-char,
+  [data-stream-preview-effect='off'] .ds-stream-char,
+  [data-streaming-text-effect='off'] .ds-stream-rise,
+  [data-streaming-text-effect='off'] .ds-stream-rise-block,
+  [data-streaming-text-effect='off'] .ds-code-stream-tail {
     animation: none;
   }
 }

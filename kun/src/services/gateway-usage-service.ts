@@ -98,6 +98,9 @@ export class GatewayUsageService {
       finish: (outcome) => {
         if (finished) return finished
         const endedAt = now()
+        const timedTtftMs = usage?.requestTtftMs
+        const timedGenerationMs = usage?.requestGenerationMs
+        const timedGenerationTokens = usage?.requestGenerationTokens
         const delta: UsageSnapshot = {
           ...(attempts.length ? attemptUsage ?? emptyUsageSnapshot() : usage ?? emptyUsageSnapshot()),
           requestedModelId: input.requestedModelId,
@@ -105,10 +108,17 @@ export class GatewayUsageService {
           ...(actualModelId ? { actualModelId } : {}),
           turns: 1,
           hasError: failed || outcome === 'failed',
-          ...(firstTokenAt !== undefined ? {
-            requestTtftMs: Math.max(0, firstTokenAt - startedAt),
-            requestGenerationMs: Math.max(0, endedAt - firstTokenAt)
-          } : {}),
+          ...(timedTtftMs !== undefined
+            ? { requestTtftMs: timedTtftMs }
+            : firstTokenAt !== undefined
+              ? { requestTtftMs: Math.max(0, firstTokenAt - startedAt) }
+              : {}),
+          ...(timedGenerationMs !== undefined
+            ? { requestGenerationMs: timedGenerationMs }
+            : firstTokenAt !== undefined
+              ? { requestGenerationMs: Math.max(0, endedAt - firstTokenAt) }
+              : {}),
+          ...(timedGenerationTokens !== undefined ? { requestGenerationTokens: timedGenerationTokens } : {}),
           gateway: {
             clientId: input.client.clientId,
             requestId: turnId,
@@ -191,7 +201,10 @@ export class GatewayUsageService {
             serviceTier: delta.serviceTier,
             gateway: delta.gateway,
             requestTtftMs: delta.requestTtftMs,
-            requestGenerationMs: delta.requestGenerationMs
+            requestGenerationMs: delta.requestGenerationMs,
+            ...(delta.requestGenerationTokens !== undefined
+              ? { requestGenerationTokens: delta.requestGenerationTokens }
+              : {})
           }
         })
       } finally {

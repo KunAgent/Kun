@@ -519,6 +519,22 @@ describe('CompatModelClient interrupted stream retry', () => {
 })
 
 describe('CompatModelClient refreshed credentials', () => {
+  it('does not block refresh on a 401 body whose cancellation never settles', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}))
+    const post = vi.fn()
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ output_text: 'ok', status: 'completed' }))
+    const oauth = new CompatModelClient({
+      baseUrl: 'https://chatgpt.com/backend-api/codex', apiKey: 'old-access', model: 'gpt-5.6-sol',
+      endpointFormat: 'responses', nonStreaming: true, fetchImpl: post,
+      resolveCredentials: async rejected => ({ apiKey: rejected ? 'new-access' : 'old-access', refreshable: true })
+    })
+    const chunks = await drain(oauth.stream({ ...request(), model: oauth.model }))
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+  })
+
   it('keeps one Codex session across sequential calls and a 401 credential refresh', async () => {
     const sessionIds: string[] = []
     const authorization: string[] = []

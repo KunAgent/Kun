@@ -1,10 +1,11 @@
+import { executeMemoryExtraction } from './memory-extraction-executor.js'
+import { selectedMemoryBinding, type MemoryModelDependencies, type MemoryExtractionBinding } from './memory-extraction-model.js'
 import { memoryComparisonFitsBudget } from './memory-consolidation.js'
 import { canonicalMemoryHash } from './memory-record-normalizer.js'
 import { isBoundGmailSensitiveHistory } from '../gmail/thread-data-state.js'
 import { buildTurnMemoryEvidence } from './memory-distillation-evidence.js'
 import type { TurnItem } from '../contracts/items.js'
 import {
-  parseMemoryDistillationExtractionResponse,
   type MemoryDistillationDecisionRequest,
   type PendingMemoryCandidate
 } from '../contracts/memory-distillation-runtime.js'
@@ -47,6 +48,7 @@ Return at most 8 candidates. If none qualify, return {"candidates":[]}.`
 export type MemoryDistillationCoordinatorOptions = {
   threads: ThreadStore
   model: ModelClient
+  extraction?: MemoryModelDependencies
   pending: MemoryDistillationPendingStorePort
   memoryStore: () => MemoryStore | undefined
   enabled: () => boolean
@@ -124,7 +126,7 @@ export class MemoryDistillationCoordinator {
           memoryComparisonFitsBudget(record) &&
           isMemoryActive(record, Date.parse(this.now()))
         )
-      const route = turn.actingModelRoute ?? {
+      const route = selectedMemoryBinding(this.options.extraction ?? {}) ?? turn.actingModelRoute ?? {
         model: turn.model ?? thread.model,
         providerId: turn.providerId ?? thread.providerId,
         accountId: turn.accountId ?? thread.accountId
@@ -346,7 +348,7 @@ export class MemoryDistillationCoordinator {
     assistantText: string
     sources: readonly MemorySourceEvidence[]
     authorized: readonly MemoryRecord[]
-    route: { model: string; providerId?: string; accountId?: string }
+    route: MemoryExtractionBinding
     serviceTier?: ModelRequest['serviceTier']
   }) {
     const payload = buildExtractionPayload(
@@ -367,55 +369,28 @@ export class MemoryDistillationCoordinator {
     if (this.shuttingDown) {
       controller.abort(new Error('runtime is shutting down during memory distillation'))
     }
-    const timeout = setTimeout(
-      () => controller.abort(new Error('memory distillation timed out')),
-      this.options.timeoutMs ?? MEMORY_DISTILLATION_TIMEOUT_MS
-    )
-    const requestItem = makeUserItem(
-      input.threadId,
-      `${input.turnId}__memory_distillation`,
-      payload.text
-    )
-    let output = ''
+    const turnId = `${input.turnId}__memory_distillation`
     try {
-      const request: ModelRequest = {
-        threadId: input.threadId,
-        turnId: `${input.turnId}__memory_distillation`,
-        model: input.route.model,
-        ...(input.route.providerId ? { providerId: input.route.providerId } : {}),
-        ...(input.route.accountId ? { accountId: input.route.accountId } : {}),
-        systemPrompt: SYSTEM_PROMPT,
-        contextInstructions: [],
-        prefix: [],
-        history: [requestItem],
-        tools: [],
-        stream: false,
-        maxTokens: MEMORY_DISTILLATION_MAX_OUTPUT_TOKENS,
-        temperature: 0,
-        topP: 1,
-        responseFormat: 'json_object',
-        reasoningEffort: 'off',
-        ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
-        abortSignal: controller.signal
-      }
-      for await (const chunk of this.options.model.stream(request)) {
-        if (chunk.kind === 'assistant_text_delta') {
-          output += chunk.text
-          if (output.length > MEMORY_DISTILLATION_MAX_OUTPUT_CHARS) {
-            throw new Error('memory distillation output exceeded its limit')
-          }
-        } else if (chunk.kind === 'tool_call_delta' || chunk.kind === 'tool_call_complete') {
-          throw new Error('memory distillation model attempted a tool call')
-        } else if (chunk.kind === 'usage' && this.options.usage && this.options.events) {
-          const usage = this.options.usage.record(input.threadId, chunk.usage)
+      const attempt = await executeMemoryExtraction({
+        deps: this.options.extraction ?? {}, client: this.options.model, binding: input.route,
+        signal: controller.signal, maxOutputChars: MEMORY_DISTILLATION_MAX_OUTPUT_CHARS,
+        timeoutMs: this.options.timeoutMs ?? (input.route.target ? undefined : MEMORY_DISTILLATION_TIMEOUT_MS),
+        request: {
+          threadId: input.threadId, turnId, systemPrompt: SYSTEM_PROMPT,
+          history: [makeUserItem(input.threadId, turnId, payload.text)], stream: false,
+          maxTokens: MEMORY_DISTILLATION_MAX_OUTPUT_TOKENS, topP: 1, serviceTier: input.serviceTier
+        },
+        onUsage: async (snapshot, route) => {
+          if (!this.options.usage || !this.options.events) return
+          const usage = this.options.usage.record(input.threadId, snapshot)
           try {
             await this.options.events.record({
               kind: 'usage',
               threadId: input.threadId,
               turnId: input.turnId,
-              model: input.route.model,
-              ...(input.route.providerId ? { providerId: input.route.providerId } : {}),
-              ...(input.route.accountId ? { accountId: input.route.accountId } : {}),
+              model: route.model,
+              ...(route.providerId ? { providerId: route.providerId } : {}),
+              ...(route.accountId ? { accountId: route.accountId } : {}),
               attribution: 'memory-distillation',
               usage
             })
@@ -427,12 +402,11 @@ export class MemoryDistillationCoordinator {
               `memory distillation usage persistence failed: ${detail}`
             ))
           }
-        } else if (chunk.kind === 'error') {
-          throw new Error(chunk.message)
         }
-      }
+      })
       controller.signal.throwIfAborted()
-      const parsed = parseMemoryDistillationExtractionResponse(JSON.parse(output))
+      if (attempt.error) throw new Error(attempt.error === 'memory_timeout' ? 'memory distillation timed out' : attempt.error)
+      const parsed = attempt.result
       if (parsed.dropped.length) {
         this.options.onDiagnostic?.({
           threadId: input.threadId,
@@ -460,7 +434,6 @@ export class MemoryDistillationCoordinator {
       // cannot write anything automatically.
       return { candidates: [...parsed.candidates, ...parsed.salvaged.map((entry) => entry.candidate)] }
     } finally {
-      clearTimeout(timeout)
       this.extractionControllers.delete(controller)
     }
   }

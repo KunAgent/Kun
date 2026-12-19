@@ -1,0 +1,618 @@
+/*
+ * Windows 52px fused title bar (Design A):
+ * Merges brand mark, cascading Alt app menu, workspace mode switcher,
+ * session identity, task status/tools, and native Windows 11 titleBarOverlay
+ * caption controls into one 52px strip.
+ */
+
+.ds-workbench-shell[data-windows-fused='true'] {
+  flex-direction: column;
+}
+
+.ds-workbench-shell[data-windows-fused='true'] > .ds-workbench-top-drag-gutter {
+  display: none !important;
+}
+
+.ds-workbench-shell[data-windows-fused='true'] .ds-workbench-card {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.ds-workbench-shell[data-windows-fused='true']
+  .ds-workbench-fused-body
+  > [data-workbench-left-sidebar]
+  .ds-sidebar-shell {
+  border-right: 1px solid var(--ds-sidebar-border);
+  background: var(--ds-bg-sidebar);
+}
+
+.ds-workbench-shell[data-windows-fused='true']
+  .ds-workbench-fused-body
+  > [data-workbench-left-sidebar]
+  .workspace-mode-controls {
+  padding-top: 10px;
+}
+
+/* The fused top bar already owns the sidebar collapse/expand toggle. */
+.ds-workbench-shell[data-windows-fused='true']
+  .ds-workbench-fused-body
+  .ds-titlebar-sidebar-toggle {
+  display: none;
+}
+
+.ds-workbench-shell[data-windows-fused='true'] .kun-rail-slot .ds-workbench-side-rail {
+  border-left: 1px solid var(--ds-border-muted);
+}
+
+.ds-windows-fused-topbar.ds-windows-titlebar,
+.ds-windows-titlebar.ds-windows-titlebar--fused-standalone {
+  position: relative;
+  z-index: 80;
+  display: flex;
+  width: 100%;
+  height: 52px;
+  min-height: 52px;
+  flex: 0 0 52px;
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow: visible;
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-bg-canvas);
+  background-image: none;
+  color: var(--ds-text);
+  user-select: none;
+}
+
+[data-theme='dark'] .ds-windows-fused-topbar.ds-windows-titlebar,
+[data-theme='dark'] .ds-windows-titlebar.ds-windows-titlebar--fused-standalone {
+  background: var(--ds-bg-canvas);
+  background-image: none;
+}
+
+.ds-windows-titlebar--fused-standalone .ds-windows-titlebar-content {
+  padding-left: 14px;
+  padding-right: 8px;
+}
+
+/* Left sidebar-aligned zone */
+.ds-win-fused-left {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 14px;
+  height: 100%;
+}
+
+.ds-win-fused-left.is-expanded {
+  background: var(--ds-bg-sidebar);
+  border-right: 1px solid var(--ds-sidebar-border);
+}
+
+.ds-win-fused-left.is-collapsed {
+  background: transparent;
+  border-right: 1px solid var(--ds-border-muted);
+  padding-right: 10px;
+}
+
+.ds-win-left-drag-fill {
+  flex: 1 1 4px;
+  min-width: 4px;
+  height: 100%;
+}
+
+.ds-win-brand-mark {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--ds-border-strong) 70%, transparent);
+  box-shadow: 0 1px 2px rgba(13, 57, 100, 0.08);
+}
+
+/* Compact workspace mode pill tuned to fit inside the 52px topbar & 280px+ sidebar */
+.ds-win-fused-modes .kun-mode-pill {
+  margin-bottom: 0;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--ds-accent) 10%, var(--ds-surface-subtle));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-border) 75%, transparent);
+}
+
+[data-theme='dark'] .ds-win-fused-modes .kun-mode-pill {
+  background: color-mix(in srgb, var(--ds-surface-card) 85%, transparent);
+}
+
+.ds-win-fused-modes .kun-mode-tab {
+  height: 28px;
+  min-width: 34px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 13px;
+}
+
+.ds-win-fused-modes .kun-mode-tab[data-selected='true'] {
+  padding: 0 11px 0 8px;
+}
+
+.ds-win-fused-modes .kun-mode-tab-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.kun-mode-compact-trigger {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--ds-border);
+  border-radius: 17px;
+  background: var(--ds-surface-card);
+  padding: 0 10px 0 11px;
+  color: var(--ds-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.kun-mode-compact-trigger:hover {
+  background: var(--ds-surface-hover);
+}
+
+.kun-mode-compact-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+}
+
+.kun-mode-compact-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 100;
+  min-width: 164px;
+}
+
+/* Unified 32x32 topbar icon button */
+.ds-win-topbar-btn {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.ds-win-topbar-btn:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.ds-win-topbar-btn.is-active {
+  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
+  color: var(--ds-accent-strong);
+}
+
+[data-theme='dark'] .ds-win-topbar-btn.is-active {
+  background: color-mix(in srgb, var(--ds-accent) 22%, transparent);
+  color: var(--ds-accent);
+}
+
+.ds-windows-fused-topbar .ds-titlebar-sidebar-toggle.ds-win-topbar-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  color: var(--ds-text-muted);
+}
+
+.ds-windows-fused-topbar .ds-titlebar-sidebar-toggle.ds-win-topbar-btn:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+/* Main/right region of the 52px fused bar */
+.ds-win-fused-content {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  height: 100%;
+  padding-left: 18px;
+}
+
+.ds-win-session-identity {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  max-width: min(560px, 100%);
+  padding-block: 4px;
+}
+
+.ds-win-session-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-win-session-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  color: var(--ds-text);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 19px;
+  letter-spacing: -0.01em;
+}
+
+.ds-win-session-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.ds-win-session-meta--empty {
+  font-size: 13px;
+}
+
+.ds-win-meta-project,
+.ds-win-meta-branch {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.ds-win-meta-project {
+  max-width: 190px;
+}
+
+.ds-win-meta-branch {
+  max-width: 160px;
+}
+
+.ds-win-meta-sep {
+  width: 1px;
+  height: 10px;
+  flex: 0 0 1px;
+  background: var(--ds-border-strong);
+}
+
+/* Guaranteed minimum drag hit target (88px per Design A spec) */
+.ds-win-drag-spacer {
+  flex: 1 1 88px;
+  min-width: 88px;
+  height: 100%;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.ds-win-task-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Status / Trajectory pill (Running, Waiting input, Idle Trace) */
+.ds-win-status-pill {
+  display: inline-flex;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ds-win-status-pill--running {
+  background: #e1edff;
+  color: #155bc3;
+}
+
+.ds-win-status-pill--running:hover,
+.ds-win-status-pill--running.is-open {
+  background: #d2e4ff;
+  color: #1049a1;
+}
+
+[data-theme='dark'] .ds-win-status-pill--running {
+  background: color-mix(in srgb, var(--ds-accent) 20%, transparent);
+  color: #9ec8ff;
+}
+
+[data-theme='dark'] .ds-win-status-pill--running:hover,
+[data-theme='dark'] .ds-win-status-pill--running.is-open {
+  background: color-mix(in srgb, var(--ds-accent) 28%, transparent);
+  color: #c2dfff;
+}
+
+.ds-win-status-pill--waiting {
+  border-color: rgba(217, 119, 6, 0.25);
+  background: #fff2d8;
+  color: #9a5200;
+}
+
+.ds-win-status-pill--waiting:hover {
+  background: #ffe7ba;
+  color: #7c4000;
+}
+
+[data-theme='dark'] .ds-win-status-pill--waiting {
+  border-color: rgba(255, 203, 120, 0.22);
+  background: #403120;
+  color: #ffcf86;
+}
+
+[data-theme='dark'] .ds-win-status-pill--waiting:hover {
+  background: #4f3c26;
+  color: #ffdfa8;
+}
+
+.ds-win-status-pill--idle {
+  background: transparent;
+  color: var(--ds-text-muted);
+}
+
+.ds-win-status-pill--idle:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.ds-win-status-pill--idle.is-open {
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent-strong);
+}
+
+[data-theme='dark'] .ds-win-status-pill--idle.is-open {
+  color: var(--ds-accent);
+}
+
+/* Task/window divider + Mini Pane + Native Windows caption controls reservation */
+.ds-win-window-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 8px;
+}
+
+.ds-win-topbar-divider {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 1px;
+  background: var(--ds-border-strong);
+  opacity: 0.72;
+}
+
+.ds-win-caption-spacer {
+  width: var(--ds-win-caption-width, 138px);
+  min-width: var(--ds-win-caption-width, 138px);
+  flex: 0 0 var(--ds-win-caption-width, 138px);
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Shared flyout sheet styling for cascading App Menu, Editor picker & More actions */
+.ds-win-flyout-root {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 30px;
+  z-index: 110;
+  display: flex;
+  align-items: flex-start;
+}
+
+.ds-win-flyout-sheet {
+  border: 1px solid var(--ds-border);
+  border-radius: 11px;
+  background: var(--ds-card-strong);
+  padding: 5px;
+  box-shadow:
+    0 3px 6px rgba(16, 46, 82, 0.08),
+    0 14px 28px rgba(11, 37, 72, 0.14);
+}
+
+[data-theme='dark'] .ds-win-flyout-sheet {
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.28),
+    0 18px 40px rgba(0, 0, 0, 0.44);
+}
+
+.ds-win-flyout-groups {
+  width: 182px;
+}
+
+.ds-win-flyout-submenu {
+  min-width: 242px;
+  margin-left: -2px;
+}
+
+.ds-win-more-popover {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 110;
+  width: 264px;
+}
+
+.ds-win-editor-popover {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 110;
+  width: 248px;
+}
+
+.ds-win-flyout-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 7px 10px;
+  color: var(--ds-text);
+  font-size: 13.5px;
+  font-weight: 450;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.ds-win-flyout-row:hover,
+.ds-win-flyout-row:focus-visible {
+  background: var(--ds-surface-hover);
+  outline: none;
+}
+
+.ds-win-flyout-row.is-selected {
+  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
+  color: var(--ds-accent-strong);
+  font-weight: 600;
+}
+
+[data-theme='dark'] .ds-win-flyout-row.is-selected {
+  background: color-mix(in srgb, var(--ds-accent) 20%, transparent);
+  color: #a9ceff;
+}
+
+.ds-win-flyout-groups .ds-win-flyout-row.is-selected::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+}
+
+.ds-win-flyout-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.ds-win-flyout-row--danger-hint {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+
+.ds-win-flyout-subtext {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.35;
+  color: #91560e;
+}
+
+[data-theme='dark'] .ds-win-flyout-subtext {
+  color: #f4be74;
+}
+
+.ds-win-flyout-shortcut {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-win-flyout-separator {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--ds-border-muted);
+}
+
+.ds-win-more-sublist {
+  margin: 2px 0 4px 12px;
+  border-left: 1px solid var(--ds-border-muted);
+  padding-left: 6px;
+}
+
+.ds-win-flyout-subitem {
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+
+.ds-win-more-expand-btn {
+  display: inline-flex;
+  width: 28px;
+  height: 32px;
+  flex: 0 0 28px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-faint);
+  cursor: pointer;
+}
+
+.ds-win-more-expand-btn:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+/* Compact & ultra-narrow polish */
+.ds-windows-fused-topbar[data-compact='true'] .ds-win-meta-project {
+  max-width: 130px;
+}
+
+.ds-windows-fused-topbar[data-compact='true'] .ds-win-meta-branch {
+  max-width: 100px;
+}
+
+.ds-windows-fused-topbar[data-compact='true'] .ds-win-window-actions {
+  padding-inline: 6px 4px;
+}

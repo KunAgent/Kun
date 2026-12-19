@@ -56,6 +56,7 @@ import {
   type ConversationFilter,
   type ConversationListState
 } from './sidebar-agent-chats'
+import { ScrollRail } from '../ScrollRail'
 import './sidebar-agent-chats.css'
 
 type Props = ComponentProps<typeof SidebarConversationsSection> & {
@@ -292,6 +293,7 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
           <span>{scopeLabel}</span><X size={12} aria-hidden="true" />
         </button> : null}
         <div className="sidebar-agent-chats-list" data-kun-drag-scroll>
+          <ScrollRail compact />
           {!props.runtimeReady ? <div role="status" aria-live="polite" data-agent-chats-waiting
             className="flex min-h-16 items-center justify-center gap-2 text-xs text-ds-faint">
             {!runtimeOffline ? <LoaderCircle size={14} className="animate-spin" /> : null}

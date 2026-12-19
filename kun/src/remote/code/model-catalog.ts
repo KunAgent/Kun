@@ -151,13 +151,12 @@ async function externalAgents(runtime: ServerRuntime, bindings: CodeCatalog['bin
         // Native catalog facts describe only the Agent's own login.
         ...(native ? routeProfiles(models, (model) => {
           const entry = info.get(model)
-          const efforts = definition.transport === 'acp'
-            ? entry?.reasoningEfforts?.map((effort) => effort === 'xhigh' ? 'max' : effort)
-            : entry?.reasoningEfforts
-          const defaultEffort = definition.transport === 'acp' && entry?.defaultReasoningEffort === 'xhigh'
-            ? 'max'
-            : entry?.defaultReasoningEffort
-          return modelProfile(efforts, defaultEffort)
+          const efforts = entry?.reasoningEfforts?.filter((level) => {
+            if (level === 'persistent' || level === 'ultra') return definition.id === 'codex'
+            if (level === 'ultracode') return definition.id === 'claude-code'
+            return level !== 'kun-ultra'
+          })
+          return modelProfile(efforts, entry?.defaultReasoningEffort)
         }) : {}),
         // The Agent's own names and inputs for its login; a Kun connection's inputs otherwise (Fast is Kun's loop only).
         ...routeModelInfo(models, (model) => native ? nativeModelInfo(model, info.get(model))

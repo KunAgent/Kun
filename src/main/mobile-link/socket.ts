@@ -1,3 +1,4 @@
+import { kunClientHeaders } from '../kun-client-http'
 import WebSocket from 'ws'
 import { ProxyAgent } from 'proxy-agent'
 import type { Socket } from '@kun/remote-protocol'
@@ -78,7 +79,7 @@ export class MobileLinkSockets {
     if (this.closed) throw new Error('SOCKET_FACTORY_CLOSED')
     relayUrl(url)
     const socket = new WebSocket(url, {
-      agent: this.agent, headers, maxPayload: 262144,
+      agent: this.agent, headers: { ...headers, ...kunClientHeaders(url) }, maxPayload: 262144,
       handshakeTimeout: 10000, perMessageDeflate: false
     })
     // RemoteClient removes its onerror callback when fencing an old transport.

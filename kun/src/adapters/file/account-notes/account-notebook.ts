@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { localTodoItems } from '@kun/remote-protocol'
 import { DailyNoteFiles, accountNoteRevision, type DailyNoteEditRequest } from '../daily-note-files.js'
 import { rolloverIncompleteDailyNoteTasks } from '../../../contracts/daily-notes-markdown.js'
-import { isNoteDay, type DailyNoteSaveResult } from '../../../contracts/daily-notes.js'
+import { isNoteDay, isNotePageKey, isUndatedNoteDay, UNDATED_NOTE_DAY, type DailyNoteSaveResult } from '../../../contracts/daily-notes.js'
 import { AccountNoteStore } from './account-store.js'
 import { projectMarkdown, renderMarkdown, type PageText, type Rows } from './account-markdown.js'
 import { stageMarkdownChanges } from './account-changes.js'
@@ -106,8 +106,11 @@ export class AccountNotebook {
       for (const doc of docs) Object.assign(previous, JSON.parse(doc.rows))
       for (const day of new Set([...(await this.files.listDays()), ...docs.map((d) => d.day)]))
         disk[day] = await this.files.readMarkdown(day)
-      const changed = { ...disk }
+      const diskUndated = await this.files.readMarkdown(UNDATED_NOTE_DAY)
+      const changed: PageText = { ...disk, [UNDATED_NOTE_DAY]: diskUndated }
       edit?.(changed)
+      const nextUndated = changed[UNDATED_NOTE_DAY] ?? ''
+      delete changed[UNDATED_NOTE_DAY]
       const projected = projectMarkdown(changed, previous)
       this.omitted = projected.omitted
       const removed = Object.keys(previous).some((id) => !projected.rows[id] && !projected.privateIds.has(id))
@@ -140,6 +143,12 @@ export class AccountNotebook {
               .prepare('INSERT OR REPLACE INTO documents(day,markdown,rows) VALUES(?,?,?)')
               .run(day, text, encoded)
         }
+        if (nextUndated !== diskUndated) {
+          this.store.db
+            .prepare('INSERT INTO file_journal(day,before_hash,after_hash,markdown) VALUES(?,?,?,?)')
+            .run(UNDATED_NOTE_DAY, hash(diskUndated), hash(nextUndated), nextUndated)
+        }
+        output[UNDATED_NOTE_DAY] = nextUndated
         onCommit?.()
         return output
       }, authorizeCommit)
@@ -164,12 +173,22 @@ export class AccountNotebook {
       }
     }, false, () => {
       if (!replay) this.store.db.prepare('INSERT INTO agent_edits(id,fingerprint,result) VALUES(?,?,?)')
-        .run(request.id, request.fingerprint, JSON.stringify(result))
+        .run(request.id, request.fingerprint, JSON.stringify(result ?? null))
     }, authorizeCommit)
     return result!
   }
   async save(day: string, text: string, expected: string): Promise<DailyNoteSaveResult> {
-    if (!isNoteDay(day) || typeof text !== 'string') throw Error('invalid_note')
+    if (!isNotePageKey(day) || typeof text !== 'string') throw Error('invalid_note')
+    if (isUndatedNoteDay(day)) {
+      return this.files.mutate(async (write) => {
+        await this.recover(write)
+        const current = await this.files.readMarkdown(day)
+        const revision = this.revision(day, current)
+        if (expected !== revision) return { status: 'conflict' as const, current: { markdown: current, revision } }
+        if (text !== current) await write(day, text)
+        return { status: 'saved' as const, revision: this.revision(day, text), markdown: text }
+      })
+    }
     let conflict: Awaited<ReturnType<AccountNotebook['read']>> | undefined
     const pages = await this.reconcile((all) => {
       const current = all[day] ?? '',
@@ -185,6 +204,16 @@ export class AccountNotebook {
     return { status: 'saved', revision: this.revision(day, markdown), markdown }
   }
   async mutateDay(day: string, fn: (text: string) => string | null) {
+    if (isUndatedNoteDay(day)) {
+      return this.files.mutate(async (write) => {
+        await this.recover(write)
+        const current = await this.files.readMarkdown(day)
+        const result = fn(current)
+        if (result == null || result === current) return false
+        await write(day, result)
+        return true
+      })
+    }
     let changed = false
     await this.reconcile((p) => {
       const result = fn(p[day] ?? '')

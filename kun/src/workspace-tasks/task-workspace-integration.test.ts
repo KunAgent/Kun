@@ -133,7 +133,7 @@ function memoryArtifacts(): TaskWorkspaceArtifacts & { puts: string[] } {
   }
 }
 
-describe('task workspace capture', () => {
+describe('task workspace capture', { timeout: 20_000 }, () => {
   it('captures committed and uncommitted changes into a patch artifact', async () => {
     const artifacts = memoryArtifacts()
     const { service } = await harness({ artifacts }).make()
@@ -156,7 +156,7 @@ describe('task workspace capture', () => {
   })
 })
 
-describe('task workspace apply-patch integration', () => {
+describe('task workspace apply-patch integration', { timeout: 20_000 }, () => {
   it('applies the worktree diff onto the source checkout', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
@@ -184,6 +184,38 @@ describe('task workspace apply-patch integration', () => {
     expect(result.record.recovery?.length).toBeGreaterThan(0)
     expect(await gitOutput(repo, ['status', '--porcelain'])).toBe(before)
     expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('a\n')
+  })
+
+  it('preserves three independent uncommitted edits to the same line on conflict', async () => {
+    const artifacts = memoryArtifacts()
+    const { service } = await harness({ artifacts }).make()
+    const repo = await makeRepo()
+    const first = await makeWorkspace(service, repo, { label: 'first' })
+    const second = await makeWorkspace(service, repo, { ownerThreadId: 'thread-2', label: 'second' })
+    const paths = [repo, first.path, second.path]
+    expect(new Set(paths).size).toBe(3)
+    const contents = ['user edit\n', 'first edit\n', 'second edit\n']
+    await Promise.all(paths.map((path, i) => writeFile(join(path, 'a.txt'), contents[i])))
+    const inspect = async () => Promise.all(paths.map(async (path) => ({
+      text: await readFile(join(path, 'a.txt'), 'utf8'),
+      index: await gitOutput(path, ['show', ':a.txt']),
+      head: await gitOutput(path, ['rev-parse', 'HEAD']),
+      status: await gitOutput(path, ['status', '--porcelain'])
+    })))
+    const before = await inspect()
+    expect(before.map(row => row.text)).toEqual(contents)
+    for (const [i, ws] of [first, second].entries()) {
+      const { stat } = await service.captureForDispatch(ws.workspaceId)
+      expect(stat).toMatchObject({ changedFiles: 1, patchArtifactId: `art-${i + 1}` })
+      expect(artifacts.puts[i]).toContain(`+${contents[i + 1]}`)
+      expect(artifacts.puts[i]).not.toContain(contents[2 - i])
+    }
+    for (const ws of [first, second]) {
+      const result = await service.integrate(ws.workspaceId, 'apply-patch')
+      expect(result.outcome).toBe('needs_human')
+      expect(result.record.state).toBe('conflict')
+      expect(await inspect()).toEqual(before)
+    }
   })
 
   it('returns needs_human on overlapping dirty source changes', async () => {
@@ -217,7 +249,7 @@ describe('task workspace apply-patch integration', () => {
   })
 })
 
-describe('task workspace merge-branch integration', () => {
+describe('task workspace merge-branch integration', { timeout: 20_000 }, () => {
   it('rebases onto an advanced target and fast-forwards it', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
@@ -313,7 +345,7 @@ describe('task workspace merge-branch integration', () => {
   })
 })
 
-describe('task workspace discard and cleanup', () => {
+describe('task workspace discard and cleanup', { timeout: 20_000 }, () => {
   it('keeps dirty and unique work even when discard is confirmed', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()

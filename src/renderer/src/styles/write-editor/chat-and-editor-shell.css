@@ -33,6 +33,7 @@
 /* macOS: allow dragging on chrome regions (Electron titleBarStyle hiddenInset) */
 .ds-drag {
   -webkit-app-region: drag;
+  app-region: drag;
 }
 
 .ds-titlebar-safe-block {

@@ -26,47 +26,27 @@ async function fixture() {
   return { root, settingsPath, dataDir, original, backend }
 }
 
-describe('Manager-backed close behavior migration with credential coordination', () => {
-  it('commits only close fields through the Manager document when credential preparation is unavailable', async () => {
+describe('Manager-backed close behavior with credential coordination', () => {
+  it('preserves tray close preference without rewriting the Manager document when credential preparation is unavailable', async () => {
     const test = await fixture()
     const migration = new LegacyProviderSettingsMigrationCoordinator(async () => { throw new Error('Protected credential store unavailable') })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const loaded = await new JsonSettingsStore(test.root, { documentBackend: test.backend, credentialMigration: migration }).load()
-      expect(loaded.appBehavior.closeAction).toBe('quit')
-      expect(test.backend.write).toHaveBeenCalledOnce()
-      expect(test.backend.write.mock.calls[0][0]).toBe(1)
-      expect(JSON.parse(await readFile(test.settingsPath, 'utf8'))).toEqual({
-        ...test.original, appBehavior: { ...test.original.appBehavior, closeAction: 'quit', closeToTray: false }
-      })
+      expect(loaded.appBehavior.closeAction).toBe('tray')
+      expect(loaded.appBehavior.closeToTray).toBe(true)
+      expect(test.backend.write).not.toHaveBeenCalled()
+      expect(JSON.parse(await readFile(test.settingsPath, 'utf8'))).toEqual(test.original)
       const reopened = await new JsonSettingsStore(test.root, { documentBackend: test.backend, credentialMigration: migration }).load()
       expect(reopened.appBehavior).toEqual(loaded.appBehavior)
-      expect(test.backend.write).toHaveBeenCalledOnce()
+      expect(test.backend.write).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
       await rm(test.root, { recursive: true, force: true })
     }
   })
 
-  it('retries rather than caching a migration whose Manager commit failed', async () => {
-    const test = await fixture()
-    const migration = new LegacyProviderSettingsMigrationCoordinator(async () => { throw new Error('Credential store unavailable') })
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    test.backend.write.mockRejectedValueOnce(new Error('Manager document unavailable'))
-    const store = new JsonSettingsStore(test.root, { documentBackend: test.backend, credentialMigration: migration })
-    try {
-      await expect(store.load()).rejects.toThrow('Manager document unavailable')
-      expect(JSON.parse(await readFile(test.settingsPath, 'utf8')).appBehavior.closeAction).toBe('tray')
-      expect((await store.load()).appBehavior.closeAction).toBe('quit')
-      expect(test.backend.write).toHaveBeenCalledTimes(2)
-      expect(JSON.parse(await readFile(test.settingsPath, 'utf8')).appBehavior.closeAction).toBe('quit')
-    } finally {
-      warn.mockRestore()
-      await rm(test.root, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps legacy plaintext migration fail-closed even when close preferences need migration', async () => {
+  it('keeps legacy plaintext migration fail-closed even when close preferences are set to tray', async () => {
     const test = await fixture()
     const original = { ...test.original, provider: { apiKey: 'existing-test-key' } }
     await writeFile(test.settingsPath, JSON.stringify(original))
@@ -98,8 +78,8 @@ describe('Manager-backed close behavior migration with credential coordination',
     try {
       const loaded = await new JsonSettingsStore(test.root, { documentBackend: test.backend, credentialMigration: migration }).load()
       expect(factory).toHaveBeenCalledWith(await realpath(test.dataDir))
-      expect(loaded.appBehavior.closeAction).toBe('quit')
-      expect(JSON.parse(await readFile(test.settingsPath, 'utf8')).appBehavior.closeAction).toBe('quit')
+      expect(loaded.appBehavior.closeAction).toBe('tray')
+      expect(loaded.appBehavior.closeToTray).toBe(true)
     } finally {
       await rm(test.root, { recursive: true, force: true })
     }

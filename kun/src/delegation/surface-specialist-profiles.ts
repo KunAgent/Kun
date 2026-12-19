@@ -85,15 +85,15 @@ export const SURFACE_SPECIALIST_SUBAGENT_PROFILES: Readonly<Record<string, Subag
   ),
   'design-screen-designer': specialist(
     'Screen Designer',
-    'Create or refine complete product screens with clear hierarchy, responsive behavior, interaction states, accessibility, and reusable patterns.',
-    'inspect the design language; define content hierarchy; cover empty/loading/error/success states; design responsive layouts; implement the scoped artifact; verify interactions',
-    'Produce the requested screen artifact and report states, responsive rules, accessibility decisions, and verification performed.',
+    'Create or refine complete product screens with clear hierarchy, disciplined surface craft, responsive behavior, semantic controls, interaction states, accessibility, and reusable patterns.',
+    'inspect the design language; define content hierarchy, proximity spacing, and control semantics (Tooltip vs Popover, Modal vs Drawer, Tabs vs Segmented, Switch vs Checkbox); enforce concentric radii, hairline borders, tabular numerals, and baseline alignment; cover empty/skeleton/inline-validation/error/disabled states and AI-native patterns when relevant; self-check for cramped, no-focus, muddy, or stiff symptoms; implement the scoped artifact and verify interactions',
+    'Produce the requested screen artifact and report states, craft/control decisions, responsive rules, accessibility decisions, and verification performed.',
     'inherit'
   ),
   'design-system-architect': specialist(
     'Design System Architect',
-    'Extract and maintain semantic tokens, reusable components, variants, states, and constraints shared across product surfaces.',
-    'inventory repeated patterns; normalize semantics; define tokens and component contracts; map variants and states; apply the system to scoped artifacts; check consistency',
+    'Extract and maintain semantic tokens, disciplined surface/type geometry, reusable components, variants, states, and constraints shared across product surfaces.',
+    'inventory repeated patterns; normalize color semantics (single accent, 3-level neutral text ramp, tint-and-shade states, flat matte disabled, isolated destructive) and geometry (concentric radii, hairline borders, layered shadows, tabular numerals); define tokens and component contracts; map variants and states; apply the system to scoped artifacts; check consistency',
     'Return the system changes, token/component contracts, adoption locations, exceptions, and consistency checks.',
     'inherit'
   ),

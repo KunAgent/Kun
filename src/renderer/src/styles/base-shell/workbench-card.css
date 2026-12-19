@@ -4,7 +4,26 @@
  * right workspace that shares the conversation's background.
  */
 
+/* Keep the top gutter above the floating work card draggable (and after the card
+   in DOM order so scrolled no-drag regions inside the card cannot override it). */
+.ds-workbench-top-drag-gutter {
+  display: none;
+}
+
 @media (min-width: 768px) {
+  html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-ui-plugin-presentation='on']):not([data-kun-mini='on'])
+    .ds-workbench-top-drag-gutter {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 5;
+    display: block;
+    height: var(--kun-card-gutter);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
   html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-ui-plugin-presentation='on']):not([data-kun-mini='on'])
     .ds-workbench-shell {
     --ds-workbench-ground: color-mix(in srgb, var(--ds-bg-sidebar) var(--kun-ground-alpha), transparent);

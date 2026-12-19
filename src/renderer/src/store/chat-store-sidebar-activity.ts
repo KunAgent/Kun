@@ -312,16 +312,25 @@ async function runSync(
       const turnCount = activity.turnCount ?? thread.turnCount
       const status = thread.archived ? thread.status : running ? 'running' : 'idle'
       const { latestTurnId, latestTurnStatus } = activity
+      const scheduledTurnCount = summary.scheduledTurnCount
+      const nextScheduledTurnAt = summary.nextScheduledTurnAt
+      const missedScheduledTurnCount = summary.missedScheduledTurnCount
       if (
         thread.updatedAt === updatedAt &&
         thread.latestSeq === latestSeq && thread.turnCount === turnCount &&
-        thread.status === status && thread.latestTurnId === latestTurnId && thread.latestTurnStatus === latestTurnStatus
+        thread.status === status && thread.latestTurnId === latestTurnId && thread.latestTurnStatus === latestTurnStatus &&
+        thread.scheduledTurnCount === scheduledTurnCount &&
+        thread.nextScheduledTurnAt === nextScheduledTurnAt &&
+        thread.missedScheduledTurnCount === missedScheduledTurnCount
       ) return thread
       threadsChanged = true
       return {
         ...thread,
         updatedAt,
-        latestSeq, turnCount, status, latestTurnId, latestTurnStatus
+        latestSeq, turnCount, status, latestTurnId, latestTurnStatus,
+        scheduledTurnCount,
+        nextScheduledTurnAt,
+        missedScheduledTurnCount
       }
     })
     if (threads.length !== state.threads.length) threadsChanged = true
@@ -420,7 +429,10 @@ async function runSync(
         thread.turnCount === synced.turnCount &&
         thread.status === synced.status &&
         thread.latestTurnId === synced.latestTurnId &&
-        thread.latestTurnStatus === synced.latestTurnStatus
+        thread.latestTurnStatus === synced.latestTurnStatus &&
+        thread.scheduledTurnCount === synced.scheduledTurnCount &&
+        thread.nextScheduledTurnAt === synced.nextScheduledTurnAt &&
+        thread.missedScheduledTurnCount === synced.missedScheduledTurnCount
       ) return thread
       adeThreadsChanged = true
       return {
@@ -430,7 +442,10 @@ async function runSync(
         turnCount: synced.turnCount,
         status: synced.status,
         latestTurnId: synced.latestTurnId,
-        latestTurnStatus: synced.latestTurnStatus
+        latestTurnStatus: synced.latestTurnStatus,
+        scheduledTurnCount: synced.scheduledTurnCount,
+        nextScheduledTurnAt: synced.nextScheduledTurnAt,
+        missedScheduledTurnCount: synced.missedScheduledTurnCount
       }
     })
     if (nextAdeThreads.length !== (state.adeThreads?.length ?? 0)) adeThreadsChanged = true

@@ -2,6 +2,15 @@
   "workersEmptyTitle": "अभी कोई सदस्य नहीं",
   "workersUnavailableTitle": "टीम की जानकारी अभी नहीं मिल रही",
   "workersRetry": "फिर से कोशिश करें",
+  "parallelResults": {
+    "title": "समानांतर कार्यों के परिणाम",
+    "review": "पूर्वावलोकन और समीक्षा करें",
+    "base": "आधार संस्करण",
+    "unknown": "अज्ञात",
+    "skipped": "छोड़ा गया",
+    "partial": "आंशिक रूप से पूरा",
+    "changed": "परिणाम बदल गया है या सत्यापित नहीं हो सका। रीफ़्रेश करके फिर से चुनें।"
+  },
   "workersHeader": {
     "members": "{{n}} सदस्य",
     "usageTitle": "पूरी टीम के टोकन",

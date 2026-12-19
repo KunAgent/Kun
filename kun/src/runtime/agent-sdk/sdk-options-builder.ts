@@ -309,7 +309,7 @@ export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOp
   return options
 }
 
-function sdkReasoningOptions(
+export function sdkReasoningOptions(
   effort: string | undefined
 ): Pick<SdkQueryOptions, 'effort' | 'thinking'> {
   const value = effort?.trim().toLowerCase()

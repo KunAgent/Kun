@@ -193,6 +193,8 @@ export function createServerRuntimeComposition(
         return resolution.ok ? resolution.profile : undefined
       },
       peerModels: { client: modelClient, roles: () => config.activeOptions.roles },
+      modelSnapshot: services.memoryModels.modelSnapshot,
+      memoryExtraction: services.memoryModels.memoryExtraction,
       activeBackgroundTurns: () => backgroundShellRuntime.listSessions().filter(item => item.status === 'running')
         .map(item => ({ threadId: item.threadId, turnId: item.turnId })),
       backgroundExecutionActive: (threadId) => backgroundShellRuntime.listSessions(threadId).some((item) => item.status === 'running'),

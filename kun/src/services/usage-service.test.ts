@@ -609,6 +609,19 @@ describe('usage per-turn timing aggregation', () => {
     expect(afterTurnB.turnAvgTtftMs).toBe(500)
   })
 
+  it('keeps zero-duration output out of both TPS sums, even alongside a timed request', () => {
+    const usage = new UsageService()
+    usage.record('t', timed({ completionTokens: 1_800, requestGenerationMs: 0, requestTtftMs: 800 }), undefined, 'turn')
+    const result = usage.record('t', timed({
+      completionTokens: 100, requestGenerationTokens: 40, requestGenerationMs: 1_000, requestTtftMs: 200
+    }), undefined, 'turn')
+    expect(result).toMatchObject({
+      completionTokens: 1_900, turns: 2, avgTtftMs: 500, turnAvgTtftMs: 500,
+      avgTokensPerSecond: 40, turnAvgTokensPerSecond: 40
+    })
+    expect(usage.total().avgTokensPerSecond).toBe(40)
+  })
+
   it('reports null turn averages without timing data', () => {
     const usage = new UsageService()
     const snapshot = usage.record('thread-a', timed({}), undefined, 'turn-a')

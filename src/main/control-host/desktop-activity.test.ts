@@ -41,6 +41,48 @@ async function activeHost() {
   return { host, stop, emit, handle, authority }
 }
 
+it.each(['peerDisconnected', 'authorityChanged'] as const)('releases only the owning view on %s', async method => {
+  const { host, handle } = await activeHost()
+  host.deps.authorizeOrigin = async () => {}
+  const releasePower = vi.fn(), hide = vi.fn()
+  host.deps.indicator = { show: vi.fn(), update: vi.fn(), hide, releasePower }
+  await host.ports.call({ operation: 'authorizeOrigin', authorityId: handle })
+  const stop = vi.spyOn(host, 'stopAll')
+  host[method]('other')
+  expect(releasePower).not.toHaveBeenCalled()
+  host[method]('peer')
+  expect(releasePower).toHaveBeenCalledOnce()
+  expect(hide).not.toHaveBeenCalled()
+  await stop.mock.results[0].value
+  expect(hide).toHaveBeenCalledOnce()
+  expect(desktopActivityGate.busy()).toBe(false)
+})
+
+it('releases power before unconfirmed capture cleanup without dropping safety ownership', async () => {
+  const { host, handle } = await activeHost()
+  const stop = vi.fn(async () => {}).mockRejectedValueOnce(Error('capture failed'))
+  const releasePower = vi.fn(), hide = vi.fn()
+  host.deps.indicator = { show: vi.fn(), update: vi.fn(), hide, releasePower }
+  host.deps.authorizeOrigin = async () => {}
+  host.deps.capture = () => ({ open: vi.fn(), stop } as any)
+  const ports = host.ports
+  await ports.call({ operation: 'authorizeOrigin', authorityId: handle })
+  // Simulate an admitted display without negotiating a second control connection.
+  vi.spyOn(ports as any, 'allowedDisplay').mockReturnValue(true)
+  const resourceId = '00000000-0000-4000-8000-000000000001'
+  await ports.call({ operation: 'capture.open', resourceId, fields: { displayId: 1 } })
+  await ports.call({ operation: 'indicator.show', value: { display: 'Mac', mode: 'view' } })
+  await expect(ports.cleanup()).rejects.toThrow('DESKTOP_CLEANUP_UNCONFIRMED')
+  expect(releasePower).toHaveBeenCalledOnce()
+  expect(hide).not.toHaveBeenCalled()
+  expect(ports.busy()).toBe(true)
+  expect(ports.ownsPeer('peer')).toBe(true)
+  expect(desktopActivityGate.busy()).toBe(true)
+  await host.stopAll('cleanup_retry')
+  expect(hide).toHaveBeenCalledOnce()
+  expect(desktopActivityGate.busy()).toBe(false)
+})
+
 it('records a signaling outage only for the peer that owns the current desktop', async () => {
   const { host } = await activeHost()
   const stop = vi.spyOn(host, 'stopAll')

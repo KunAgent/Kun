@@ -43,7 +43,7 @@ import {
   toolFilePath,
   toolNameForBlock
 } from './message-timeline-process-detail'
-import { summarizeToolLiveAction } from './message-timeline-tool-action'
+import { summarizeToolLiveAction, xGrokActionKey } from './message-timeline-tool-action'
 
 export function ProcessGlyph({
   Icon,
@@ -109,6 +109,19 @@ export function describeProcessSection(
   return summarizeProcessWork(section.blocks, t) || t('processSteps', { count: section.blocks.length })
 }
 
+/** Keep the source visible even when the entire turn is folded. */
+export function xLookupSummary(blocks: ChatBlock[], t: (key: string, opts?: Record<string, unknown>) => string): string {
+  const tools = blocks.filter((block): block is ToolBlock => block.kind === 'tool' && Boolean(xGrokActionKey(block)))
+  if (tools.length !== 1) return tools.length ? summarizeProcessWork(tools, t) : ''
+  const tool = tools[0]
+  const label = t(xGrokActionKey(tool)!)
+  if (tool.meta?.toolCallSuppressed) return `${label} · ${t('toolStateNotRun')}`
+  const state = readToolPresentation(tool).state
+  if (state === 'failed') return `${label} · ${t('toolStateFailed')}`
+  if (state === 'canceled') return `${label} · ${t('toolStateCanceled')}`
+  return state === 'completed' ? label : ''
+}
+
 /** A compact, activity-based recap for a collapsed process phase. */
 export function summarizeProcessWork(
   blocks: ChatBlock[],
@@ -116,6 +129,8 @@ export function summarizeProcessWork(
 ): string {
   const readFiles = new Set<string>()
   let searchCount = 0
+  const xActions = new Map<string, number>()
+  let notRunCount = 0
   const editedFiles = new Set<string>()
   const fetchedPages = new Set<string>()
   let commandCount = 0
@@ -132,8 +147,20 @@ export function summarizeProcessWork(
     }
     if (block.kind !== 'tool') continue
     const presentation = readToolPresentation(block)
+    if (block.meta?.toolCallSuppressed) {
+      notRunCount += 1
+      continue
+    }
     if (presentation.state === 'failed') failedCount += 1
     if (presentation.state === 'canceled') canceledCount += 1
+    const xAction = xGrokActionKey(block)
+    if (xAction) {
+      // Live work already has a phase label. Only recap settled lookups.
+      if (presentation.state !== 'running' && presentation.state !== 'pending') {
+        xActions.set(xAction, (xActions.get(xAction) ?? 0) + 1)
+      }
+      continue
+    }
     const paths = [...new Set([
       presentation.filePath ?? toolFilePath(block),
       ...(presentation.locations ?? []).map((location) => location.path),
@@ -164,6 +191,7 @@ export function summarizeProcessWork(
   const readCount = readFiles.size
   const fileCount = editedFiles.size
   const parts: string[] = []
+  for (const [key, count] of xActions) parts.push(count === 1 ? t(key) : `${t(key)} × ${count}`)
   if (readCount > 0) {
     parts.push(readCount === 1 ? t('groupReadFile') : t('groupReadFiles', { count: readCount }))
   }
@@ -193,6 +221,7 @@ export function summarizeProcessWork(
     parts.push(toolCount === 1 ? t('groupUsedTool') : t('groupUsedTools', { count: toolCount }))
   }
   if (fetchedPages.size > 0) parts.push(t('toolSummaryFetched', { count: fetchedPages.size }))
+  if (notRunCount > 0) parts.push(t('toolSummaryNotRun', { count: notRunCount }))
   if (failedCount > 0) parts.push(t('toolSummaryFailed', { count: failedCount }))
   if (canceledCount > 0) parts.push(t('toolSummaryCanceled', { count: canceledCount }))
   if (approvalCount > 0) {
@@ -248,6 +277,7 @@ export function processBlockIcon(block: ChatBlock): LucideIcon | null {
 }
 
 export function toolBlockIcon(block: ToolBlock): LucideIcon {
+  if (xGrokActionKey(block)) return Search
   const toolName = toolNameForBlock(block)
   switch (toolName) {
     case 'bash':

@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import type { Manifest } from '@kun/control-host'
 import { resolveNamedPreloadPath } from '../main-paths'
+import { bindViewerMicrophone } from './viewer-microphone'
 import { COMPUTER_VIEWER_CHANNELS as channels } from '../../shared/computer-viewer-channels'
 
 /** Only called with a manifest and directory already authenticated by ControlPackageManager. */
@@ -14,20 +15,25 @@ export function controlViewerEntry(directory: string, release: Manifest): string
   return join(directory, release.entrypoints.viewer)
 }
 
-export function secureControlViewer(window: BrowserWindow, entry: string, canLock: () => boolean = () => false) {
+export function secureControlViewer(window: BrowserWindow, entry: string, canLock: () => boolean = () => false,
+  canUseMicrophone?: () => boolean) {
   const url = pathToFileURL(entry)
   const allowed = new Set([url.href, new URL('viewer.js', url).href, new URL('viewer.css', url).href])
   const session = window.webContents.session
   const allowPointer = (contents: Electron.WebContents | null, permission: string) =>
     permission === 'pointerLock' && canLock() && contents === window.webContents && contents.getURL() === url.href && window.isFocused()
+  const microphone = canUseMicrophone && bindViewerMicrophone(window, url.href, canUseMicrophone)
   session.setPermissionRequestHandler((contents, permission, callback, details) => callback(
-    details.isMainFrame === true && allowPointer(contents, permission)))
-  session.setPermissionCheckHandler((contents, permission) => allowPointer(contents, permission))
+    details.isMainFrame === true && (allowPointer(contents, permission) ||
+      permission === 'media' && microphone?.request(contents, details) === true)))
+  session.setPermissionCheckHandler((contents, permission, _origin, details) => allowPointer(contents, permission) ||
+    permission === 'media' && microphone?.check(contents, details) === true)
   session.setDisplayMediaRequestHandler((_request, callback) => callback({}))
   session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allowed.has(details.url) }))
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-redirect', event => event.preventDefault())
+  return microphone?.revoke
 }
 
 /** A parsed HTML file alone is insufficient: wait for the packaged JS to reach its boot handshake. */

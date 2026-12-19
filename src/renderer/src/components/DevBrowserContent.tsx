@@ -30,6 +30,7 @@ import { formatDevPreviewUrlLabel } from '../lib/dev-preview-detection'
 import { type DevPreviewWorkspaceState } from '../lib/dev-preview-state'
 import type { DevWebviewTag } from './dev-browser-types'
 import { iconButtonClass, viewportLabel } from './dev-browser-support'
+import { DevBrowserCookieButton } from './DevBrowserCookieButton'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
@@ -166,7 +167,7 @@ export function DevBrowserContent({
         </div>
       ) : null}
 
-      <div className={`ds-sidebar-surface-chrome relative z-30 flex h-11 shrink-0 items-center border-b border-ds-border-muted ${compact ? 'gap-0.5 px-1' : 'gap-1 px-2'}`}>
+      <div className={`ds-sidebar-surface-chrome relative z-30 flex h-11 shrink-0 items-center border-b border-ds-border-muted ${compact ? 'gap-0.5 px-1 [&>button]:w-[min(10%,2rem)]' : 'gap-1 px-2'}`}>
         <button type="button" onClick={goBack} disabled={!canNavigateBack} className={iconButtonClass()} aria-label={t('browserBack')} title={t('browserBack')}>
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
         </button>
@@ -204,6 +205,17 @@ export function DevBrowserContent({
           </form>
         )}
 
+        {useElectronWebview && typeof window.kunGui?.openDevPreviewCookieMenu === 'function' ? (
+          <DevBrowserCookieButton url={activeUrl} loading={loading || Boolean(loadError)}
+            webview={webviewRef} closeMenus={() => {
+              setAddressMenuOpen(false)
+              setViewportMenuOpen(false)
+              setMoreMenuOpen(false)
+              setIssuesOpen(false)
+              setSelectionMode(false)
+              setHoverRect(null)
+            }} />
+        ) : null}
         <button
           type="button"
           onClick={() => {

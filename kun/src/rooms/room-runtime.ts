@@ -238,6 +238,11 @@ export class RoomRuntime {
     void run.finally(() => { if (this.taskActions.get(id) === run) this.taskActions.delete(id) }).catch(() => undefined)
     return run
   }
+  async retryAgentMemory(agentId: string, input: unknown) {
+    const result = await this.exclusive(() => this.memoryCapture.retry(agentId, input))
+    this.wake()
+    return result
+  }
   notifyThread(threadId: string) { this.taskDue.invalidateThread(threadId); this.wake() }
   exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const run = this.actionQueue.catch(() => undefined).then(operation)

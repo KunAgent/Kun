@@ -187,6 +187,12 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     (next.cacheMissTokens ?? 0) === 0 &&
     (next.cacheWriteTokens ?? 0) === 0
   const hasCacheWrite = current.cacheWriteTokens !== undefined || next.cacheWriteTokens !== undefined
+  const hasReasoning = current.reasoningTokens !== undefined || next.reasoningTokens !== undefined
+  const reasoningTokens = hasReasoning
+    ? Math.min(completionTokens, Math.max(current.reasoningTokens ?? 0, next.reasoningTokens ?? 0))
+    : undefined
+  const hasGenerationTokens =
+    current.requestGenerationTokens !== undefined || next.requestGenerationTokens !== undefined
   const valueEstimateUsd = mergeUsageCost(
     current.valueEstimateUsd,
     next.valueEstimateUsd,
@@ -203,11 +209,12 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     next.completionTokens,
     completionTokens
   )
-  return {
+  const merged: UsageSnapshot = {
     ...current,
     ...next,
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     cachedTokens: Math.max(current.cachedTokens ?? 0, next.cachedTokens ?? 0),
     cacheHitTokens: Math.max(current.cacheHitTokens ?? 0, next.cacheHitTokens ?? 0),
@@ -235,6 +242,14 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     ...(valueEstimateUsd !== undefined ? { valueEstimateUsd } : {}),
     ...(valueEstimateCny !== undefined ? { valueEstimateCny } : {})
   }
+  if (hasGenerationTokens) {
+    if (reasoningTokens !== undefined && reasoningTokens > 0) {
+      merged.requestGenerationTokens = Math.max(0, completionTokens - reasoningTokens)
+    } else {
+      delete merged.requestGenerationTokens
+    }
+  }
+  return merged
 }
 
 export function shouldRetryWithoutStreamUsage(

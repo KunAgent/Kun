@@ -138,7 +138,7 @@
   position: relative;
   justify-self: start;
   height: 32px;
-  max-width: calc(100cqi - var(--face-column) - 116px);
+  max-width: calc(100cqi - var(--face-column) - var(--tool-reserve, 116px));
   margin: 0 8px 0 -5px;
   padding: 0 5px;
   gap: 7px;
@@ -209,6 +209,11 @@
   color: var(--ds-text-muted);
 }
 
+.kun-account-dock-tools .ds-sidebar-icon-button[aria-pressed='true'] {
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
 @container account-dock (max-width: 324px) {
   .kun-account-dock .ds-focus-mode-switch-long { display: none; }
   .kun-account-dock .ds-focus-mode-switch-label { display: block; }
@@ -229,6 +234,35 @@
   .kun-account-dock .ds-focus-mode-switch { padding: 0; margin: 0 6px 0 0; }
   .kun-account-dock .kun-account-card-login { padding-inline: 6px; }
   .kun-account-dock .kun-account-card-login svg { display: none; }
+}
+
+/* Reserve a fourth target only while the launcher is present. */
+.kun-account-dock-surface:has(.kundive-launcher) { --tool-reserve: 144px; }
+@container account-dock (max-width: 352px) {
+  .kun-account-dock .kun-account-dock-surface:has(.kundive-launcher) .ds-focus-mode-switch-long { display: none; }
+  .kun-account-dock .kun-account-dock-surface:has(.kundive-launcher) .ds-focus-mode-switch-label {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container account-dock (230px < width <= 265px) {
+  .kun-account-dock .kun-account-dock-surface:has(.kundive-launcher) .ds-focus-mode-switch-label { display: none; }
+}
+@container account-dock (198px < width <= 230px) {
+  .kun-account-dock-surface:has(.kundive-launcher) { grid-template-rows: 42px 32px 32px; }
+  .kun-account-dock[data-focus] .kun-account-dock-surface:has(.kundive-launcher) { grid-template-rows: 0px 32px 32px; }
+  .kun-account-dock-surface:has(.kundive-launcher) .ds-focus-mode-switch { grid-column: 2 / -1; max-width: 100%; }
+  .kun-account-dock-tools:has(.kundive-launcher) { grid-area: 3 / 1 / 4 / -1; }
+  .kun-account-dock-tools:has(.kundive-launcher)::before { display: none; }
+}
+
+.ds-sidebar-footer-bar:has(> .kundive-launcher) { flex-wrap: wrap; }
+.ds-sidebar-footer-bar:has(> .kundive-launcher) > [data-footer-settings-slot]:not([data-footer-settings-slot='spacer']) { min-width: 32px; }
+@container (max-width: 198px) {
+  .ds-sidebar-footer-bar:has(> .kundive-launcher) > [data-footer-settings-slot='spacer'] { display: none; }
+  .ds-sidebar-footer-bar:has(> .kundive-launcher) > :is(.ds-sidebar-icon-button, [data-guided-tours-button]),
+  .ds-sidebar-footer-bar:has(> .kundive-launcher) > [data-guided-tours-button] .ds-sidebar-icon-button { width: 26px; }
 }
 
 /* Below the usual drag limit the workbench can compress the sidebar to 180px. */

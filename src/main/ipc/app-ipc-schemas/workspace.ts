@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DESIGN_EXPORT_FORMATS, DESIGN_EXPORT_MAX_BOARDS, DESIGN_EXPORT_MAX_DIMENSION } from '../../../shared/design-export'
 import {
   CONVERSATION_EXPORT_BATCH_MAX_ITEMS,
   CONVERSATION_EXPORT_BATCH_MAX_TOTAL_CHARS,
@@ -41,6 +42,13 @@ export const skillSaveFilePayloadSchema = z
     skillName: trimmedString(128),
     content: z.string().max(MAX_SKILL_FILE_BYTES),
     manifestContent: z.string().max(MAX_SKILL_FILE_BYTES).optional()
+  })
+  .strict()
+
+export const skillInstallCuratedPayloadSchema = z
+  .object({
+    rootPath: trimmedString(MAX_PATH_LENGTH),
+    skillId: trimmedString(128)
   })
   .strict()
 
@@ -554,14 +562,27 @@ export const memoryMarkdownExportPayloadSchema = z
   })
   .strict()
 
+const designHtmlPath = trimmedString(MAX_PATH_LENGTH).refine((path) => /\.html?$/i.test(path))
+const designDimension = z.number().min(1).max(DESIGN_EXPORT_MAX_DIMENSION).optional()
+const designBoard = z.object({
+  path: designHtmlPath,
+  title: trimmedString(512),
+  width: designDimension,
+  height: designDimension
+}).strict()
+
 export const designExportPayloadSchema = z
   .object({
-    path: trimmedString(MAX_PATH_LENGTH),
+    path: designHtmlPath,
+    boards: z.array(designBoard).min(1).max(DESIGN_EXPORT_MAX_BOARDS).optional(),
     workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
-    format: z.enum(['html', 'pdf']),
+    format: z.enum(DESIGN_EXPORT_FORMATS),
     filename: optionalTrimmedString(MAX_PATH_LENGTH)
   })
   .strict()
+  .refine(({ boards, path, workspaceRoot }) => !boards || (!!workspaceRoot && boards[0]?.path === path), {
+    message: 'Board exports require a workspace and a matching first path.'
+  })
 
 export const writeRichClipboardPayloadSchema = z
   .object({

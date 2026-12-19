@@ -543,6 +543,7 @@ export class ModelRoundEngine {
     return (providerCallId) => {
       if (
         providerCallId.trim() &&
+        !providerCallId.startsWith('call_kun_ultra_') && // reserved for host-authored rounds
         !COMPAT_FALLBACK_CALL_ID_PATTERN.test(providerCallId)
       ) {
         if (!used.has(providerCallId)) {

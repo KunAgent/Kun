@@ -1,6 +1,8 @@
 import '../styles/base-shell/mini-window.css'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { usesWindowsFusedTitleBar } from '@shared/desktop-title-bar'
+import { useWindowsOverlayInset } from './windows-titlebar/use-windows-overlay-inset'
 
 function ExpandIcon(): ReactElement {
   return (
@@ -20,6 +22,8 @@ function ExpandIcon(): ReactElement {
 // It participates in the app layout instead of covering the conversation.
 export function MiniWindowOverlay(): ReactElement {
   const { t } = useTranslation('common')
+  const platform = typeof window !== 'undefined' ? window.kunGui?.platform ?? 'unknown' : 'unknown'
+  useWindowsOverlayInset(usesWindowsFusedTitleBar(platform))
   const restore = (): void => {
     if (typeof window.kunGui?.runDesktopCommand === 'function') {
       void window.kunGui.runDesktopCommand('toggleMini')

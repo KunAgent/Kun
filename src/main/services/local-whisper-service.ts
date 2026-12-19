@@ -163,8 +163,10 @@ export async function deleteLocalWhisperModel(
 
 export async function transcribeViaLocalWhisper(
   request: SpeechTranscriptionRequest,
-  speechToText: KunSpeechToTextSettingsV1
+  speechToText: KunSpeechToTextSettingsV1,
+  signal?: AbortSignal
 ): Promise<string> {
+  signal?.throwIfAborted()
   if (whisperShuttingDown) throw new Error('local Whisper service is shutting down')
   const modelId = normalizeModelId(speechToText.model)
   const status = await getLocalWhisperModelStatus(modelId)
@@ -177,7 +179,8 @@ export async function transcribeViaLocalWhisper(
   const outputBase = `${tempBase}-out`
   const outputPath = `${outputBase}.txt`
   try {
-    await writeFile(inputPath, Buffer.from(request.audioBase64, 'base64'))
+    signal?.throwIfAborted()
+    await writeFile(inputPath, Buffer.from(request.audioBase64, 'base64'), { mode: 0o600, signal })
     const languageArgs = whisperLanguageArgs(speechToText.language)
     const args = [
       ...runner.argsPrefix,
@@ -191,7 +194,7 @@ export async function transcribeViaLocalWhisper(
       '-nt',
       ...languageArgs
     ]
-    await runWhisper(runner.command, args, speechToText.timeoutMs, runner)
+    await runWhisper(runner.command, args, speechToText.timeoutMs, runner, signal)
     const text = (await readFile(outputPath, 'utf8')).trim()
     if (!text) throw new Error(WHISPER_OUTPUT_EMPTY_MESSAGE)
     return text
@@ -515,10 +518,11 @@ async function runWhisper(
   command: string,
   args: string[],
   timeoutMs: number,
-  runner: Pick<RunnerCommand, 'cwd' | 'env'> = {}
+  runner: Pick<RunnerCommand, 'cwd' | 'env'> = {},
+  signal?: AbortSignal
 ): Promise<void> {
   const run = runOwnedCommand(command, args, {
-    cwd: runner.cwd, env: runner.env, timeoutMs,
+    cwd: runner.cwd, env: runner.env, timeoutMs, signal,
     messages: { timeout: `local Whisper timed out after ${timeoutMs}ms` },
     onSpawn: (child) => { activeWhisperChildren.add(child) },
     onSettled: (child) => { activeWhisperChildren.delete(child) }

@@ -10,6 +10,8 @@ async function main() {
     const runtime = dirname(require.resolve('@kun/control-runtime/package.json'))
     const directory = join(runtime, 'baselines', `${process.platform}-${process.arch}`)
     const release = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
+    const { version } = JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8'))
+    assert.equal(release.version, version, 'Stale control baseline: rebuild without --output before packing')
     const fixture = `
       import {app} from 'electron';
       import {startControlProcess} from ${JSON.stringify(resolve('src/main/control-host/process.ts'))};

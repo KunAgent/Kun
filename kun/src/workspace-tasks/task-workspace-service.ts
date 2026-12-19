@@ -276,7 +276,33 @@ export class TaskWorkspaceService {
     return record
   }
 
-  create(input: CreateTaskWorkspaceRequest, callerSignal?: AbortSignal): TaskWorkspaceRecord {
+  async resolveParallelStart(sourceRoot: string, selector: CreateTaskWorkspaceRequest['startFrom'], signal: AbortSignal) {
+    const repo = await this.detectRepository(sourceRoot)
+    if (!repo) throw new Error('Parallel workers require a Git repository.')
+    const start = await resolveStartFrom(repo, selector, { signal, fetchTimeoutMs: this.options.fetchTimeoutMs })
+    const targetBranch = await this.resolveTargetBranch(repo.root, selector, start, signal)
+    signal.throwIfAborted()
+    return { sha: start.sha, targetBranch, warning: start.warning }
+  }
+
+  create(input: CreateTaskWorkspaceRequest, callerSignal?: AbortSignal,
+    parallel?: { parallelGroupId: string; targetBranch?: string; warning?: string }): TaskWorkspaceRecord {
+    if (parallel) {
+      if (!input.unitId || input.isolation !== 'worktree' || input.startFrom.kind !== 'commit' ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.startFrom.sha)) {
+        throw new TaskWorkspaceError('conflict', 'Parallel workers require a pinned isolated checkout')
+      }
+      const previous = this.list({ ownerThreadId: input.ownerThreadId }).find(record =>
+        record.parallelGroupId === parallel.parallelGroupId && record.unitId === input.unitId)
+      if (previous) {
+        this.reclamation.assertAvailable(previous.workspaceId)
+        if (previous.sourceRoot !== input.sourceRoot || previous.startFrom.kind !== 'commit' ||
+            previous.startFrom.sha !== input.startFrom.sha || previous.targetBranch !== parallel.targetBranch) {
+          throw new TaskWorkspaceError('conflict', 'Parallel worker baseline changed')
+        }
+        return previous
+      }
+    }
     const existing = existingTaskWorkspaceOwner(this.list({ ownerThreadId: input.ownerThreadId }), input)
     if (existing) {
       this.reclamation.assertAvailable(existing.workspaceId)
@@ -293,6 +319,7 @@ export class TaskWorkspaceService {
       sourceRoot: input.sourceRoot,
       path: input.sourceRoot,
       startFrom: input.startFrom,
+      ...(parallel ? { parallelGroupId: parallel.parallelGroupId, targetBranch: parallel.targetBranch } : {}),
       state: 'creating',
       setup: { status: 'pending' },
       changedFiles: [],
@@ -306,7 +333,7 @@ export class TaskWorkspaceService {
     }
     this.controllers.set(record.workspaceId, controller)
     if (record.isolation === 'worktree') this.provisionedHere.add(record.workspaceId)
-    void this.runCreate(record.workspaceId, input, controller.signal)
+    void this.runCreate(record.workspaceId, input, controller.signal, parallel?.warning)
     return record
   }
 
@@ -531,7 +558,8 @@ export class TaskWorkspaceService {
   private async runCreate(
     workspaceId: string,
     input: CreateTaskWorkspaceRequest,
-    signal: AbortSignal
+    signal: AbortSignal,
+    warning?: string
   ): Promise<void> {
     try {
       signal.throwIfAborted()
@@ -573,10 +601,9 @@ export class TaskWorkspaceService {
       }
 
       await this.progress(workspaceId, 'resolve', 'Resolving start point')
-      const start = await resolveStartFrom(repo, input.startFrom, {
-        signal,
-        fetchTimeoutMs: this.options.fetchTimeoutMs
-      })
+      const start = existing?.parallelGroupId && input.startFrom.kind === 'commit'
+        ? { sha: input.startFrom.sha, warning }
+        : await resolveStartFrom(repo, input.startFrom, { signal, fetchTimeoutMs: this.options.fetchTimeoutMs })
       if (start.warning) {
         await this.progress(workspaceId, 'resolve', start.warning.slice(0, 256))
       }
@@ -591,7 +618,8 @@ export class TaskWorkspaceService {
         input.label ?? 'task',
         workspaceId
       )
-      const targetBranch = await this.resolveTargetBranch(repo.root, input.startFrom, start, signal)
+      const targetBranch = existing?.parallelGroupId ? existing.targetBranch
+        : await this.resolveTargetBranch(repo.root, input.startFrom, start, signal)
       await this.withRepoLock(repo.root, () => this.withWriteContext(async () => {
         await this.options.lifecycle.create({ repositoryRoot: repo.root, path, startRevision: start.sha, branch })
         const allocated = this.options.store.update(workspaceId, {

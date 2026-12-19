@@ -183,6 +183,7 @@ describe('ExtensionHostBroker', () => {
         message: expect.stringMatching(/Settings > Extensions/)
       })
       expect(session).not.toHaveProperty('verificationUrl')
+      expect(session).not.toHaveProperty('workspaceRoots')
       expect(session).not.toHaveProperty('transactionId')
       expect(session).not.toHaveProperty('providerId')
 

@@ -5,7 +5,8 @@ import { harnessOwnsAccountKind } from '../../contracts/harness-accounts.js'
 import { PROVIDER_MODULES } from '../../harness/providers/registry.js'
 import { providerModelIds } from '../../server/routes/model-gateway-core.js'
 import { checkedProfiles, modelProfile, routeProfiles } from './model-profiles.js'
-import { checkedModelInfo, providerModelInfo, routeModelInfo } from './model-info.js'
+import { resolveModelMetadata } from '../../services/model-metadata-resolver.js'
+import { isCodex, checkedModelInfo, providerModelInfo, routeModelInfo } from './model-info.js'
 import type { RemoteAgentRoute, RemoteCodeAgent } from './model-catalog.js'
 
 type Provider = ModelConnectionSnapshot['providers'][number]
@@ -66,8 +67,13 @@ export async function kunAgent(runtime: ServerRuntime, legacyModels: string[]): 
           : provider.selectedModel ?? models[0],
         // The provider's declared reasoning metadata is what Kun's own loop sends.
         ...routeProfiles(models, (model) => {
-          const reasoning = provider.modelCapabilities?.[model]?.reasoning
-          return modelProfile(reasoning?.supportedEfforts, reasoning?.defaultEffort)
+          const capability = provider.modelCapabilities?.[model]
+          const resolved = capability?.metadata ? resolveModelMetadata(capability) : capability
+          const reasoning = resolved?.reasoning
+          const declared = resolved?.supportsReasoning === false ? ['off'] : reasoning?.supportedEfforts
+          const levels = declared?.filter(level => level !== 'persistent' || isCodex(provider)) ?? []
+          // Ultra is a Kun workflow, not the native Codex effort. Never default into it.
+          return modelProfile([...(levels.length ? levels : ['auto']), 'kun-ultra'], reasoning?.defaultEffort)
         }),
         // Vision and Fast exactly as the desktop Code picker shows them for this connection.
         ...routeModelInfo(models, (model) => providerModelInfo(provider, model))

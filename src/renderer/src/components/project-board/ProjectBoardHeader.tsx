@@ -17,7 +17,7 @@ export function ProjectBoardHeader(props: Props): ReactElement {
   const { t } = useTranslation('common')
   const tabs: ProjectBoardTab[] = ['overview', 'board', 'archive']
   return (
-    <header className="ds-no-drag shrink-0 border-b border-ds-border-muted bg-ds-main px-6 pt-5 sm:px-8">
+    <header className="ds-drag -order-1 shrink-0 border-b border-ds-border-muted bg-ds-main px-6 pt-5 sm:px-8">
       <div className="flex items-start gap-3">
         {props.leftSidebarCollapsed ? (
           <button

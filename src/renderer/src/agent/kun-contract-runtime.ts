@@ -158,6 +158,8 @@ export type CoreModelRequestFailureJson = {
   retryAfterMs?: number
 }
 
+export type CoreScheduleMissedPolicy = 'pause' | 'send_immediately'
+
 export type CoreTurnJson = {
   id: string
   threadId: string
@@ -171,6 +173,10 @@ export type CoreTurnJson = {
   createdAt: string
   startedAt?: string
   finishedAt?: string
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: CoreScheduleMissedPolicy
+  scheduleMissedAt?: string
   items?: CoreTurnItemJson[]
   attachmentIds?: string[]
   composerContexts?: CoreComposerContextAttachmentJson[]
@@ -319,10 +325,22 @@ export type CoreStartTurnResponseJson = {
   status?: CoreTurnStatus
   /** 1-based position among this thread's queued turns when status is queued. */
   queuedPosition?: number
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: CoreScheduleMissedPolicy
   agentSurface?: 'code' | 'write' | 'design'
   threadAgentSurface?: 'code' | 'write' | 'design'
   designProfile?: DesignTaskProfile
   designDocumentTarget?: DesignDocumentTarget
+}
+
+export type CoreUpdateQueuedTurnScheduleResponseJson = {
+  threadId: string
+  turnId: string
+  status: CoreTurnStatus
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: CoreScheduleMissedPolicy
 }
 
 export type CoreCancelToolCallResponseJson = {
@@ -573,6 +591,10 @@ export type CoreRuntimeEventJson = {
   message?: string
   modelRequestFailure?: CoreModelRequestFailureJson
   severity?: 'info' | 'warning' | 'error'
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: CoreScheduleMissedPolicy
+  scheduleMissedAt?: string
   child?: CoreChildRuntimeMetadataJson
 }
 
@@ -581,6 +603,14 @@ export type CoreQueuedTurnJson = {
   clientRequestId?: string
   position: number
   createdAt: string
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: CoreScheduleMissedPolicy
+  scheduleMissedAt?: string
+  prompt?: string
+  displayText?: string
+  model?: string
+  mode?: string
 }
 
 export type CoreQueuedTurnsResponseJson = {

@@ -18,6 +18,8 @@ import {
   SteeringQueueResponse,
   SteerTurnRequest,
   MoveQueuedTurnRequest,
+  UpdateQueuedTurnScheduleRequest,
+  UpdateQueuedTurnScheduleResponse,
   TurnSchema
 } from '../../contracts/turns.js'
 import { ThreadBusyDetailsSchema } from '../../contracts/errors.js'
@@ -150,6 +152,35 @@ export async function moveQueuedTurn(
       ...(parsed.data.afterTurnId ? { afterTurnId: parsed.data.afterTurnId } : {})
     })
     return jsonResponse(result)
+  } catch (error) {
+    if (error instanceof TurnConflictError) return ERRORS.conflict(error.message)
+    if (error instanceof Error && /not found/i.test(error.message)) return ERRORS.notFound(error.message)
+    throw error
+  }
+}
+
+export async function updateQueuedTurnSchedule(
+  turns: TurnService,
+  threadId: string,
+  turnId: string,
+  request: Request
+): Promise<JsonResponse | Response> {
+  const body = await readJsonBody(request)
+  if (!body.ok) return body.response
+  const parsed = UpdateQueuedTurnScheduleRequest.safeParse(body.value)
+  if (!parsed.success) {
+    return ERRORS.validation('invalid turn schedule body', parsed.error.issues)
+  }
+  try {
+    const result = await turns.updateQueuedTurnSchedule({
+      threadId,
+      turnId,
+      ...(parsed.data.sendNow ? { sendNow: true } : {}),
+      ...(parsed.data.scheduledFor ? { scheduledFor: parsed.data.scheduledFor } : {}),
+      ...(parsed.data.scheduleTimeZone ? { scheduleTimeZone: parsed.data.scheduleTimeZone } : {}),
+      ...(parsed.data.scheduleMissedPolicy ? { scheduleMissedPolicy: parsed.data.scheduleMissedPolicy } : {})
+    })
+    return jsonResponse(UpdateQueuedTurnScheduleResponse.parse(result))
   } catch (error) {
     if (error instanceof TurnConflictError) return ERRORS.conflict(error.message)
     if (error instanceof Error && /not found/i.test(error.message)) return ERRORS.notFound(error.message)

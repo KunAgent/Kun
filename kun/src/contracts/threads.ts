@@ -461,7 +461,13 @@ export const ThreadSummarySchema = ThreadSchemaBase.pick({
   /** Rebuildable event-log high-water mark used by lean activity observers. */
   latestSeq: z.number().int().nonnegative().optional(),
   /** Accepted turns; lets New task find an empty thread without loading its timeline. */
-  turnCount: z.number().int().nonnegative().optional()
+  turnCount: z.number().int().nonnegative().optional(),
+  /** Count of pending scheduled queued turns on this thread (for sidebar indicators). */
+  scheduledTurnCount: z.number().int().nonnegative().optional(),
+  /** Earliest future/due scheduled send ISO timestamp on this thread. */
+  nextScheduledTurnAt: z.string().optional(),
+  /** Count of scheduled turns on this thread that missed their window and await user review. */
+  missedScheduledTurnCount: z.number().int().nonnegative().optional()
 })
 export type ThreadSummary = z.infer<typeof ThreadSummarySchema>
 

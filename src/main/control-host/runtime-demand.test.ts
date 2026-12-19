@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
-const h = vi.hoisted(() => ({ manager: undefined as any, processes: [] as any[], stopViewers: vi.fn(async () => {}) }))
+const h = vi.hoisted(() => ({
+  manager: undefined as any,
+  processes: [] as any[],
+  stopViewers: vi.fn(async () => {}),
+  initialPhase: 'not_installed' as 'not_installed' | 'ready' | 'waiting_for_idle'
+}))
 vi.mock('electron', () => ({ app: {getPath: () => '/fixture', getAppPath: () => '/app'}, net: {fetch: vi.fn()} }))
 vi.mock('../logger', () => ({logWarn: vi.fn()}))
 vi.mock('../computer-access/lifecycle', () => ({stopComputerSessions: h.stopViewers}))
@@ -16,8 +21,13 @@ vi.mock('./process', () => ({startControlProcess: vi.fn(async (_directory, relea
   h.processes.push(process); return process
 })}))
 vi.mock('@kun/control-host', () => ({ControlPackageManager: class {
-  state = {phase: 'starting'}
-  initialize = vi.fn(async () => (this.state = {phase: 'not_installed'}))
+  state: { phase: string; version?: string; releaseId?: string } = {phase: 'starting'}
+  initialize = vi.fn(async () => {
+    if (h.initialPhase === 'not_installed') return this.state = {phase: 'not_installed'}
+    const release = {releaseId: 'installed-package'}
+    await this.options.driver.activate('/installed', release)
+    return this.state = {phase: h.initialPhase, version: '0.2.0', releaseId: release.releaseId}
+  })
   status = () => this.state
   check = vi.fn(async () => this.state)
   apply = vi.fn(async () => this.state)
@@ -44,7 +54,7 @@ function permittedHost() {
   value.configurePackageUpdates({ run: task => task(), fetch: updateFetch }, () => {})
   return value
 }
-afterEach(async () => {await host?.shutdown(); host = undefined; h.processes.length = 0; vi.clearAllMocks(); vi.useRealTimers(); resumeControlAdmission()})
+afterEach(async () => {await host?.shutdown(); host = undefined; h.processes.length = 0; h.initialPhase = 'not_installed'; vi.clearAllMocks(); vi.useRealTimers(); resumeControlAdmission()})
 it('starts without a baseline and does not download for status, disabled desktop or check operations', async () => {
   vi.useFakeTimers(); host = permittedHost()
   expect(h.manager.options.baseline).toBeUndefined()
@@ -126,4 +136,65 @@ it('routes host tickets and events again when a suspended relay starts again', a
     await vi.advanceTimersByTimeAsync(0)
   }
   relay.stop()
+})
+it('checks for control package updates asynchronously on startup when installed and entitled, then keeps 6h polling', async () => {
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    h.initialPhase = 'ready'
+    host = permittedHost()
+    h.manager.check.mockImplementation(() => h.manager.options.fetch('https://updates.test/metadata'))
+    updateFetch.mockResolvedValue(new Response())
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(h.manager.check).toHaveBeenCalledTimes(1)
+    expect(updateFetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(6 * 3600000)
+    expect(h.manager.check).toHaveBeenCalledTimes(2)
+    expect(updateFetch).toHaveBeenCalledTimes(2)
+  } finally { random.mockRestore() }
+})
+it('skips feed access on startup check when membership is missing', async () => {
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    h.initialPhase = 'ready'
+    host = new ControlRuntimeHost()
+    const run = vi.fn(async () => { throw Error('CONTROL_MEMBERSHIP_REQUIRED') })
+    host.configurePackageUpdates({ run, fetch: updateFetch }, () => {})
+    h.manager.check.mockImplementation(() => h.manager.options.fetch('https://updates.test/metadata'))
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(h.manager.check).not.toHaveBeenCalled()
+    expect(updateFetch).not.toHaveBeenCalled()
+    expect(await host.available()).toBeDefined()
+  } finally { random.mockRestore() }
+})
+it('does not clobber waiting_for_idle with an immediate startup check', async () => {
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    h.initialPhase = 'waiting_for_idle'
+    host = permittedHost()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(h.manager.check).not.toHaveBeenCalled()
+  } finally { random.mockRestore() }
+})
+it('runs the startup check once when package updates are configured after initialization finishes', async () => {
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    h.initialPhase = 'ready'
+    host = new ControlRuntimeHost()
+    h.manager.check.mockImplementation(() => h.manager.options.fetch('https://updates.test/metadata'))
+    updateFetch.mockResolvedValue(new Response())
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(h.manager.check).not.toHaveBeenCalled()
+    host.configurePackageUpdates({ run: task => task(), fetch: updateFetch }, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.manager.check).toHaveBeenCalledTimes(1)
+    expect(updateFetch).toHaveBeenCalledTimes(1)
+    host.configurePackageUpdates({ run: task => task(), fetch: updateFetch }, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.manager.check).toHaveBeenCalledTimes(1)
+  } finally { random.mockRestore() }
 })

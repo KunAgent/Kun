@@ -65,6 +65,7 @@ const KUN_ROOT_HOISTED_SUPPORTING_JS_PACKAGES = [
   // Keep every required nested version on disk; do not deduplicate by name.
   '@noble/ciphers',
   '@noble/hashes',
+  'tweetnacl',
   'buffer-crc32',
   'lru-cache',
   'pend',

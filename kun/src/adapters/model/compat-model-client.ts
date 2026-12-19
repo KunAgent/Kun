@@ -1,6 +1,7 @@
 import { GMAIL_CONVERSATION_RECIPIENT } from '../../contracts/gmail.js'
 import { modelRequestCapacityFailure } from './model-request-capacity.js'
 import { codexPreGenerationRefusal } from './codex-socket.js'
+import { isCodexAgentRequest } from './codex-transport.js'
 import { serialToolStream } from './serial-tool-stream.js'
 import { observeModelAttempts } from './model-attempt-observer.js'
 import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
@@ -24,6 +25,7 @@ import {
   isStreamRequiredError,
   normalizeCodexResponsesUrl,
   normalizeModelStreamLimits,
+  normalizeStreamIdleTimeoutMs,
   openCodeSessionRuntimeHeaders,
   readLimitedResponseJson,
   readLimitedResponseText,
@@ -217,6 +219,18 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
     const maxRetryAttempts = request.maxRetryAttempts !== undefined
       ? Math.min(retry.maxAttempts, request.maxRetryAttempts)
       : retry.maxAttempts
+    // Only client-side functions are staged locally. A provider-hosted tool
+    // could already have executed when the connection disappeared.
+    const canReplayCodex = body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
+      tool => tool?.type === 'function'
+    ))
+    const startedAt = Date.now()
+    const idleMs = normalizeStreamIdleTimeoutMs(this.config.streamIdleTimeoutMs)
+    const codexWait = isCodex && isCodexAgentRequest(this.config, request, url)
+      ? { canReplay: canReplayCodex, headersUntil: Math.min(
+        idleMs ? startedAt + idleMs : Infinity, request.deadlineAt ?? Infinity, request.routingBudget?.deadlineAt ?? Infinity
+      ) }
+      : undefined
     let attemptOrdinal = 0
     const post = (
       requestBody: Record<string, unknown>,
@@ -229,6 +243,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       attempt: ++attemptOrdinal,
       reason,
       apiKey: credentials.apiKey,
+      codexWait,
       ...codex,
       ...(request.gatewayRouting ? { gatewayRouting: request.gatewayRouting } : {}),
       ...(request.paperReadOnly ? { paperReadOnly: request.paperReadOnly } : {}),
@@ -239,18 +254,24 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       onWireDispatch: request.onWireDispatch
     })
     const maxWebSocketRetries = Math.min(5, maxRetryAttempts)
-    // Only client-side functions are staged locally. A provider-hosted tool
-    // could have executed even if the socket dropped before the first frame.
-    const canReplayCodex = body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
-      tool => tool?.type === 'function'
-    ))
+    // Allow fast reconnects, but do not spend five more long uploads on a
+    // broken socket path before trying HTTP. Never cut off a live response.
+    const reconnectUntil = Math.min(startedAt + 120_000, codexWait?.headersUntil ?? Infinity)
     const codexInterruption = { code: 'stream_interrupted', retryWebSocket: true }
     let webSocketRetries = 0
     const retryCodex = async function* (
       refusal: { code: string; retryWebSocket: boolean }, afterStreamInterruption: boolean
     ): AsyncGenerator<ModelStreamChunk, { result: CompatPostResult; viaHttp: boolean } | undefined> {
       while (!request.abortSignal.aborted) {
-        if (!refusal.retryWebSocket || webSocketRetries >= maxWebSocketRetries) {
+        if (codexWait && Date.now() >= codexWait.headersUntil) {
+          return { viaHttp: false, result: {
+            kind: 'error', code: 'model_provider_unreachable',
+            message: 'ChatGPT did not respond within the configured wait time. Check your network or proxy.',
+            failure: { category: 'timeout', failoverAllowed: false }
+          } }
+        }
+        const delayMs = Math.min(5_000, exponentialRetryDelayMs(retry.initialDelayMs, webSocketRetries))
+        if (!refusal.retryWebSocket || webSocketRetries >= maxWebSocketRetries || Date.now() + delayMs >= reconnectUntil) {
           if (afterStreamInterruption) {
             yield { kind: 'retrying', attempt: 1, maxAttempts: 1, delayMs: 0, reason: 'stream_transport',
               failureSummary: 'ChatGPT WebSocket unavailable; retrying once over HTTP.' }
@@ -259,11 +280,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           const codexFallbackReason = afterStreamInterruption ? 'stream_interrupted' : refusal.code
           return { result: await post(body, 'request_fallback', { codexFallbackReason }), viaHttp: true }
         }
-        const delayMs = Math.min(5_000, exponentialRetryDelayMs(retry.initialDelayMs, webSocketRetries))
         yield { kind: 'retrying', attempt: ++webSocketRetries, maxAttempts: maxWebSocketRetries, delayMs,
           reason: afterStreamInterruption ? 'stream_transport' : 'network',
           failureSummary: `ChatGPT WebSocket: ${refusal.code}` }
         if (await sleepWithAbort(delayMs, request.abortSignal) || request.abortSignal.aborted) return
+        if (Date.now() >= reconnectUntil) continue
         const result = await post(body, 'transport_retry', { retryWebSocket: true })
         if (result.kind === 'response') {
           const nextRefusal = codexPreGenerationRefusal(result.response)
@@ -282,6 +303,13 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       }
     }
     let result = await post(body, 'initial')
+    // A zero retry ceiling alone still permits auth/format recovery and diagnostic probes.
+    if (request.disableHttpRecovery && result.kind === 'response' && !result.response.ok) {
+      void result.response.body?.cancel().catch(() => {})
+      yield { kind: 'error', code: 'upstream_error', message: 'The model request failed.',
+        failure: { category: 'unknown', httpStatus: result.response.status, failoverAllowed: false } }
+      return
+    }
     let codexHttpFallback = false
     if (result.kind === 'response') {
       const refusal = codexPreGenerationRefusal(result.response)
@@ -320,6 +348,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           (request.failover?.alternatives ?? 0) > 0 ? 3_000 : Number.MAX_SAFE_INTEGER,
           exponentialRetryDelayMs(retry.initialDelayMs, transportRetryAttempt)
         )
+        if (codexWait && Date.now() + delayMs >= codexWait.headersUntil) break
         const failureSummary = summarizeModelRetryFailure(result.message, [credentials.apiKey])
         yield {
           kind: 'retrying',
@@ -345,7 +374,10 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         !credentialRefreshAttempted
       ) {
         credentialRefreshAttempted = true
-        await result.response.body?.cancel().catch(() => {})
+        // A cloned response can keep cancel() pending until tracing finishes
+        // this round. Start cleanup without blocking the credential refresh.
+        void result.response.body?.cancel().catch(() => {})
+        if (request.abortSignal.aborted) return
         try {
           credentials = await this.config.resolveCredentials(credentials.apiKey)
         } catch (error) {
@@ -581,14 +613,8 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       }
       return
     }
-    if (codexHttpFallback && !response.headers.get('content-type')?.includes('text/event-stream')) {
-      void response.body?.cancel().catch(() => {})
-      yield { kind: 'error', code: 'codex_http_recovery_invalid_response',
-        message: 'ChatGPT HTTP recovery did not return an event stream.',
-        failure: { category: 'unknown', failoverAllowed: false } }
-      return
-    }
-    if (this.config.nonStreaming || response.headers.get('content-type')?.includes('application/json')) {
+    // Codex recovery must commit only through the guarded Responses stream.
+    if (!codexHttpFallback && (this.config.nonStreaming || response.headers.get('content-type')?.includes('application/json'))) {
       const json = await readLimitedResponseJson(response, modelStreamLimits.maxTotalBytes, {
         signal: request.abortSignal,
         idleTimeoutMs: 60_000

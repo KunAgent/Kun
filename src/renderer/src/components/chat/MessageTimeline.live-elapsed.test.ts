@@ -19,8 +19,8 @@ vi.mock('./message-timeline-conversation-turn', async () => {
         : createElement('span', { 'data-settled-duration': true }, props.durationMs)
   }
 })
+vi.mock('./AgentRose', () => ({ AgentRose: () => null }))
 vi.mock('./AnimatedWorkLogo', () => ({
-  AnimatedWorkLogo: () => null,
   useWorkLogoSwimMode: () => 'cruise',
   useIkunWorkLogoVariant: () => 'default',
   WORK_LOGO_SWIM_MODE_LABEL_KEYS: { cruise: 'thinkingNow' },

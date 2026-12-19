@@ -7,6 +7,7 @@ import type {
   GuiDesignArtifactContextJson,
   GuiPlanContextJson,
   InterruptedTurnResume,
+  ScheduleMissedPolicy,
   Turn,
   TurnClientSurface,
   TurnReasoningEffort,
@@ -82,6 +83,9 @@ export function createTurnRecord(input: {
   workspaceCheckpointRequestId?: string
   extensionBudgetTokenBaseline?: number
   graphPlanningLifecycle?: import('../contracts/turns.js').GraphPlanningLifecycle
+  scheduledFor?: string
+  scheduleTimeZone?: string
+  scheduleMissedPolicy?: ScheduleMissedPolicy
   createdAt?: string
   status?: TurnStatus
 }): TurnEntity {
@@ -167,6 +171,9 @@ export function createTurnRecord(input: {
     ...(input.graphPlanningLifecycle
       ? { graphPlanningLifecycle: { ...input.graphPlanningLifecycle } }
       : {}),
+    ...(input.scheduledFor ? { scheduledFor: input.scheduledFor } : {}),
+    ...(input.scheduleTimeZone?.trim() ? { scheduleTimeZone: input.scheduleTimeZone.trim() } : {}),
+    ...(input.scheduleMissedPolicy ? { scheduleMissedPolicy: input.scheduleMissedPolicy } : {}),
     createdAt: input.createdAt ?? new Date().toISOString()
   }
 }

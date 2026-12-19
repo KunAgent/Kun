@@ -7,7 +7,10 @@ import {
 } from './settings-store'
 import { preserveRedactedProviderCredentials } from './settings-credential-redaction'
 import { syncLoginItemSettings } from './desktop-behavior'
+import { desktopSessionPower } from './remote-desktop/session-power'
 import { syncNativeThemeSource } from './native-theme-source'
+import { applyWindowsTitleBarOverlay } from './windows-title-bar-overlay'
+import { isMiniWindowMode } from './window-mini-mode'
 import { syncDailyNotesGlobalShortcut } from './daily-notes/shortcut'
 import {
   getKunRuntimeSettings,
@@ -33,6 +36,7 @@ import { createAdeCollaborationSettingsService } from './ade-collaboration-setti
 import { registerAdeProjectDefaultsIpc } from './ipc/register-ade-project-defaults-ipc'
 import { createAdeProjectDefaultsService } from './ade-project-defaults-service'
 import { registerDevPreviewCaptureIpc } from './dev-preview-capture'
+import { registerDevPreviewCookieIpc } from './dev-preview-cookies/register'
 import { registerRuntimeSseIpc } from './runtime-sse-ipc'
 import { registerRemoteAccessIpc } from './remote/remote-ipc-handlers'
 import { RemoteAccessService } from './remote/remote-access-service'
@@ -103,6 +107,7 @@ import type { MainServices } from './main-ready-services'
 import { trustedWorkbenchRendererUrl } from './main-window'
 import { registerMissionControlPopoutIpc } from './mission-control-popout'
 import { registerProviderMutationBarrierIpc } from './provider-mutation-barrier'
+import { registerKundive } from './kundive/host'
 
 export function registerMainIpc(services: MainServices): void {
   registerProviderMutationBarrierIpc(() => mainState.mainWindow)
@@ -141,6 +146,7 @@ export function registerMainIpc(services: MainServices): void {
     })
     const syncAppKeepAwake = (settings: AppSettingsV1): void => {
       mainState.powerSaveController?.setAppKeepAwake(settings.appBehavior.keepAwake === true)
+      desktopSessionPower.setEnabled(settings.appBehavior.remoteDesktopKeepAwake !== false)
     }
     const applySettingsPatch = async (partial: AppSettingsPatch): Promise<AppSettingsV1> => {
       const { previous, saved } = await runtimeSettingsIntents.serializePersistence(async () => {
@@ -163,11 +169,13 @@ export function registerMainIpc(services: MainServices): void {
           if (runtimeValidationError) {
             throw new Error(`Invalid runtime settings: ${runtimeValidationError}`)
           }
+          revokeKundive?.(current, next)
           committedPrevious = current
           return next
         })
         if (!committedPrevious) throw new Error('Settings persistence completed without a source snapshot')
         const previous = committedPrevious
+        revokeKundive?.(previous, saved)
         const reservation = reserveRuntimeSettingsApply(previous, saved)
         // Insert the settings barrier in the same synchronous commit section as
         // generation reservation. No ensure/restart can observe this durable
@@ -199,6 +207,10 @@ export function registerMainIpc(services: MainServices): void {
       }
       syncAppKeepAwake(saved)
       syncNativeThemeSource(saved.theme)
+      applyWindowsTitleBarOverlay(mainState.mainWindow, {
+        theme: saved.theme,
+        mini: isMiniWindowMode(mainState.mainWindow)
+      })
       try {
         mainState.scheduleRuntime?.sync(saved)
         mainState.workflowRuntime?.sync(saved)
@@ -264,7 +276,10 @@ export function registerMainIpc(services: MainServices): void {
       return fetchUpstreamModelIds(settings, key)
     }
 
-    const saveSettingsPatch = async (partial: AppSettingsPatch): Promise<AppSettingsV1> => {
+    const saveSettingsPatch = async (
+      partial: AppSettingsPatch,
+      panelSelectionGuard?: (current: AppSettingsV1) => void
+    ): Promise<AppSettingsV1> => {
       const saved = await runtimeSettingsIntents.serializePersistence(async () => {
         let committedPrevious: AppSettingsV1 | undefined
         const saved = await mainState.store.update((current) => {
@@ -285,11 +300,14 @@ export function registerMainIpc(services: MainServices): void {
           if (runtimeValidationError) {
             throw new Error(`Invalid runtime settings: ${runtimeValidationError}`)
           }
+          if (panelSelectionGuard) panelSelectionGuard(current)
+          else revokeKundive?.(current, next)
           committedPrevious = current
           return next
         })
         if (!committedPrevious) throw new Error('Settings persistence completed without a source snapshot')
         const previous = committedPrevious
+        if (!panelSelectionGuard) revokeKundive?.(previous, saved)
         const reservation = reserveRuntimeSettingsApply(previous, saved)
         // Silent saves still carry durable Runtime intent (for example the
         // composer model/provider selection). Keep them in the same lifecycle
@@ -304,10 +322,23 @@ export function registerMainIpc(services: MainServices): void {
       })
       syncAppKeepAwake(saved)
       syncNativeThemeSource(saved.theme)
+      applyWindowsTitleBarOverlay(mainState.mainWindow, {
+        theme: saved.theme,
+        mini: isMiniWindowMode(mainState.mainWindow)
+      })
       void remoteAccessService.sync()
       requestExtensionWorkbenchEnvironmentPublish()
       return saved
     }
+
+    const revokeKundive = registerKundive({
+      workbench: () => mainState.mainWindow,
+      entry: trustedWorkbenchRendererUrl,
+      load: () => mainState.store.load(),
+      acquire: settings => acquireKunRuntimeRequestLease(settings, ensureRuntime),
+      project: withRegistryCredentials,
+      save: (kundive, guard) => saveSettingsPatch({ agents: { kun: { lab: { kundive } } } }, guard)
+    })
 
     ipcMain.removeHandler('log:open-dir')
     registerAppIpcHandlers({
@@ -416,6 +447,11 @@ export function registerMainIpc(services: MainServices): void {
       })
     })
     registerDevPreviewCaptureIpc({ getMainWindow: () => mainState.mainWindow })
+    registerDevPreviewCookieIpc({
+      ipcMain, getMainWindow: () => mainState.mainWindow, getTrustedRendererUrl: trustedWorkbenchRendererUrl,
+      getLocale: () => mainState.settledRuntimeSettings?.locale ?? app.getLocale(),
+      nativeDialogs: nativeDialogCoordinator
+    })
     mainState.stopLocalSimulator = registerLocalSimulatorIpc({
       ipcMain, getMainWindow: () => mainState.mainWindow, getTrustedRendererUrl: trustedWorkbenchRendererUrl
     })

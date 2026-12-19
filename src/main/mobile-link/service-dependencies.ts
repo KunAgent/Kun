@@ -16,6 +16,7 @@ export type LinkDependencies = {
   computerAccess?: boolean
   computerPreferences?: import('./computer-grant-preferences').ComputerGrantPreferences
   fetch: typeof fetch
+  sharedFetch?: typeof fetch
   socket(url: string, headers: Record<string, string>): Socket
   lease(): Promise<ProtectedRuntimeRequestLease>
   completionAttention?(): WorkboardCompletionAttention

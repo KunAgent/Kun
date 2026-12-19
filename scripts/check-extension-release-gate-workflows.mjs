@@ -460,7 +460,7 @@ requireSharedExtensionReleaseGate(dailyWorkflowDocument, 'Daily prerelease', 'va
 const dailyMacJob = workflowJob(dailyWorkflowDocument, 'build-macos', 'macos-latest')
 requireBoundedJobTimeout(dailyMacJob, 'daily build-macos', 90)
 requireOrderedCommands(dailyMacJob, 'daily build-macos', [
-  'npm run dist:mac',
+  'npm run dist:mac:signed',
   'npm run verify:packaged-macos-native -- --resources dist/mac/Kun.app/Contents/Resources --arch x64',
   'npm run verify:packaged-macos-native -- --resources dist/mac-arm64/Kun.app/Contents/Resources --arch arm64',
   smokePackagedOcrCommand,

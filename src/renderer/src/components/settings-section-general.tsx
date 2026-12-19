@@ -1,12 +1,11 @@
 import { ProductAnalyticsConsent } from '../product-analytics/PrivacyControl'
 import { FirstTaskGuide } from '../product-analytics/FirstTaskGuide'
 import { settingsButtonClass } from './settings-button'
-import type { AppSettingsV1 } from '@shared/app-settings'
-import { APP_LOCALE_OPTIONS, normalizeComposerSendKey } from '@shared/app-settings'
+import type { AppSettingsV1, WindowCloseAction } from '@shared/app-settings'
+import { APP_LOCALE_OPTIONS, WINDOW_CLOSE_ACTIONS, normalizeComposerSendKey } from '@shared/app-settings'
 import type { ReactElement } from 'react'
 import { SettingRow, SettingsCard } from './settings-controls'
 import { DesktopBehaviorSettingsCard } from './settings-section-general-desktop'
-import { AccountDropSettingsCard } from './account/AccountDropSettingsCard'
 
 /** Language, input habits and how Kun behaves on the desktop. */
 export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
@@ -15,8 +14,6 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
 
   return (
     <>
-      <ProductAnalyticsConsent />
-      <FirstTaskGuide />
       <SettingsCard title={t('settingsIaLanguageCard')}>
         <SettingRow
           title={t('language')}
@@ -50,7 +47,6 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
         <SettingRow
           title={t('chatWelcomeMessage')}
           description={t('chatWelcomeMessageDesc')}
-          wideControl
           control={
             <input
               type="text"
@@ -58,7 +54,7 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
               onChange={(e) => update({ chatWelcomeMessage: e.target.value })}
               placeholder={t('chatWelcomeMessagePlaceholder')}
               maxLength={200}
-              className="w-full rounded-xl border border-ds-border bg-ds-main/60 px-3 py-2.5 text-[14px] leading-6 text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
+              className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
             />
           }
         />
@@ -67,13 +63,15 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
       <DesktopBehaviorSettingsCard view={{
         t,
         update,
+        selectControlClass,
         desktopBehavior: form.appBehavior,
+        closeAction: (form.appBehavior.closeAction ?? (form.appBehavior.closeToTray ? 'tray' : 'ask')) as WindowCloseAction,
+        closeActionOptions: WINDOW_CLOSE_ACTIONS,
         openAtLoginSupported: platform === 'win32' || platform === 'darwin',
         startMinimizedSupported: platform === 'win32',
+        remoteDesktopKeepAwakeSupported: platform === 'darwin',
         systemTitleBarSupported: platform === 'linux'
       }} />
-
-      <AccountDropSettingsCard />
 
       <SettingsCard>
         <SettingRow
@@ -89,7 +87,9 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
             </button>
           }
         />
+        <FirstTaskGuide />
       </SettingsCard>
+      <ProductAnalyticsConsent />
     </>
   )
 }

@@ -1,6 +1,10 @@
 .ds-settings-content {
   width: 100%;
-  max-width: 880px;
+  max-width: 920px;
+}
+
+.ds-settings-stage {
+  background: color-mix(in srgb, var(--ds-bg-main) 98%, var(--ds-text));
 }
 
 .ds-settings-content--providers {
@@ -31,7 +35,7 @@
 }
 
 .ds-settings-scroller {
-  padding: 52px 32px 128px;
+  padding: max(2.5rem, var(--ds-window-controls-safe-block)) 32px 5rem;
   scrollbar-gutter: stable;
 }
 
@@ -42,7 +46,7 @@
 .ds-settings-page {
   display: grid;
   min-width: 0;
-  gap: 16px;
+  gap: var(--settings-group-gap);
   animation: ds-settings-page-enter 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -68,7 +72,8 @@
 }
 
 .ds-settings-page-header {
-  margin-bottom: 24px;
+  margin-bottom: var(--settings-group-gap);
+  padding-inline: var(--settings-space);
 }
 
 .ds-settings-tabs,
@@ -93,31 +98,34 @@
 
 .ds-settings-tab-panel:not([hidden]) {
   display: grid;
-  gap: 16px;
+  gap: var(--settings-group-gap, 16px);
 }
 
 .ds-settings-panel-stack {
   display: grid;
   min-width: 0;
-  gap: 16px;
+  gap: var(--settings-group-gap);
 }
 
 .ds-settings-card {
   container-type: inline-size;
   border-radius: var(--ds-radius-card);
-  box-shadow: none;
 }
 
 .ds-settings-card-header {
-  padding-block: 18px 10px;
+  padding-block-end: 0.5rem;
+}
+
+.ds-settings-card--collapsible > summary {
+  padding-block: 1rem;
 }
 
 .ds-settings-card-body {
-  padding-block: 0 6px;
+  padding-block: 0.25rem;
 }
 
 .ds-setting-row {
-  padding-block: 14px;
+  padding-block: 0.875rem;
 }
 
 .ds-setting-row p {
@@ -150,19 +158,6 @@
   display: none;
 }
 
-@container (max-width: 580px) {
-  .ds-setting-row:not(.ds-setting-row--wide) {
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-
-  .ds-setting-row:not(.ds-setting-row--wide) > :last-child {
-    width: 100%;
-    max-width: none;
-    justify-content: flex-start;
-  }
-}
-
 @media (max-width: 1050px) {
   .ds-settings-content {
     width: 100%;
@@ -170,17 +165,6 @@
 
   .ds-provider-workspace {
     min-height: 0;
-  }
-}
-
-@media (max-width: 760px) {
-  .ds-settings-scroller {
-    padding: 32px 20px 80px;
-  }
-
-  .ds-settings-page-header {
-    flex-direction: column;
-    gap: 0.75rem;
   }
 }
 
@@ -194,6 +178,7 @@
 .ds-settings-surface {
   --settings-control-height: 2.25rem;
   --settings-space: 1.25rem;
+  --settings-group-gap: 1.5rem;
 }
 
 .ds-settings-surface :is(button, summary, input, select, textarea):focus-visible {
@@ -282,16 +267,46 @@
 }
 
 .ds-settings-surface .ds-settings-card-body {
-  padding-inline: 0.5rem;
+  padding-inline: calc(var(--settings-space) - 0.75rem);
 }
 
 .ds-settings-surface .ds-setting-row {
   gap: 1.25rem;
-  align-items: start;
+  align-items: center;
 }
 
-.ds-settings-surface .ds-setting-row > :first-child {
-  padding-block-start: 0.4rem;
+.ds-settings-surface .ds-setting-row--wide {
+  gap: 0.75rem;
+}
+
+/* Body zoom can leave a wide card inside a narrow window. Use the card for both
+   the row direction and the column widths, including when the sidebar folds. */
+@container (min-width: 581px) {
+  .ds-settings-surface .ds-setting-row:not(.ds-setting-row--wide) {
+    flex-direction: row;
+  }
+
+  .ds-settings-surface .ds-setting-row:not(.ds-setting-row--wide) > .ds-setting-row-control {
+    max-width: min(50%, var(--st-field-width, 420px));
+  }
+
+  .ds-setting-row-field {
+    --st-field-width: 20rem;
+  }
+}
+
+@container (max-width: 580px) {
+  .ds-settings-surface .ds-setting-row:not(.ds-setting-row--wide, .ds-setting-row--toggle) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.625rem;
+  }
+
+  .ds-settings-surface .ds-setting-row:not(.ds-setting-row--wide, .ds-setting-row--toggle) > .ds-setting-row-control {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+  }
 }
 
 .ds-settings-surface .ds-settings-tabs,
@@ -321,7 +336,11 @@
 }
 
 @media (max-width: 760px) {
-  .ds-settings-surface { flex-direction: column; }
+  .ds-settings-surface {
+    --settings-space: 1rem;
+    --settings-group-gap: 1.25rem;
+    flex-direction: column;
+  }
   .ds-settings-sidebar {
     width: 100%;
     height: auto;
@@ -333,7 +352,6 @@
   }
   .ds-settings-sidebar-header { padding: 0; }
   .ds-settings-sidebar-heading h1 { font-size: 1rem; }
-  .ds-settings-sidebar .ds-titlebar-safe-block,
   .ds-settings-sidebar nav,
   .ds-settings-search,
   .ds-settings-sidebar-footer { display: none; }
@@ -353,10 +371,10 @@
   }
   .ds-settings-scroller,
   .ds-settings-scroller--providers { padding: 1.5rem 1rem 3rem; }
-  .ds-settings-page-header { margin-bottom: 1.25rem; }
-  .ds-settings-page-header h1 { font-size: 1.25rem; }
-  .ds-settings-card { --settings-space: 1rem; }
-  .ds-settings-surface .ds-setting-row > :first-child { padding-block-start: 0; }
+  .ds-settings-page-header h1 { font-size: 1.5rem; }
+  .ds-settings-page-header .ds-settings-status {
+    max-inline-size: 100%;
+  }
   .ds-settings-surface .ds-settings-page :is(.ds-settings-tabs, .ds-settings-subtabs) {
     border-radius: var(--ds-radius-card);
   }

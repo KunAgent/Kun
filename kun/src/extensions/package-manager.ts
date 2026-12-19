@@ -305,7 +305,8 @@ export class ExtensionPackageManager {
     workspaceKey: string,
     permissions: string[] | undefined,
     expectedVersion: string,
-    workspaceRoot?: string
+    workspaceRoot?: string,
+    enableAfterApply = false
   ): Promise<void> {
     await this.serializeExtension(extensionId, async () => {
       await this.recover(extensionId)
@@ -326,7 +327,8 @@ export class ExtensionPackageManager {
         extensionId,
         workspaceKey,
         permissions,
-        expectedVersion
+        expectedVersion,
+        enableAfterApply
       )
     })
   }
@@ -389,12 +391,20 @@ export class ExtensionPackageManager {
 
   async registerDevelopment(
     sourceDirectory: string,
-    options: { grantedPermissions: string[]; enable?: boolean; select?: boolean }
+    options: {
+      grantedPermissions: string[]; enable?: boolean; select?: boolean
+      providerReview?: { workspaceRoot: string; extensionId: string; expectedVersion: string }
+    }
   ): Promise<DevelopmentExtensionRecord> {
     const inspection = await inspectDevelopmentDirectory(sourceDirectory, this.validation)
     this.admitManifest(inspection.manifest)
     validatePermissionGrant(inspection.manifest.permissions, options.grantedPermissions)
     const extensionId = manifestId(inspection.manifest)
+    const review = options.providerReview
+    if (review && (review.extensionId !== extensionId || review.expectedVersion !== inspection.manifest.version ||
+        !inspection.manifest.contributes.modelProviders.length || options.select === false)) {
+      throw extensionError('EXTENSION_VERSION_CONFLICT', 'Model provider changed during installation review', { extensionId })
+    }
     await this.recover(extensionId)
     const timestamp = this.now().toISOString()
     const development: DevelopmentExtensionRecord = {
@@ -418,7 +428,10 @@ export class ExtensionPackageManager {
         reason: 'development-register'
       }
       await this.performVersionSwitch(context, async () => {
-        await this.registry.registerDevelopment(extensionId, development, options)
+        await this.registry.registerDevelopment(extensionId, development, {
+          ...options,
+          reviewedWorkspaceKey: review && this.paths.workspaceKey(review.workspaceRoot)
+        })
       })
       return development
     }
@@ -428,7 +441,10 @@ export class ExtensionPackageManager {
     return development
   }
 
-  async reloadDevelopment(extensionId: string): Promise<DevelopmentExtensionRecord> {
+  async reloadDevelopment(
+    extensionId: string,
+    provider?: { workspaceRoot: string; expectedVersion: string; expectedPath: string; permissions?: string[] }
+  ): Promise<DevelopmentExtensionRecord> {
     await this.recover(extensionId)
     const entry = await this.registry.get(extensionId)
     const current = entry?.development
@@ -446,14 +462,22 @@ export class ExtensionPackageManager {
         { extensionId, current: manifestId(inspection.manifest) }
       )
     }
-    validatePermissionGrant(inspection.manifest.permissions, current.grantedPermissions)
+    if (provider && (!entry?.useDevelopment || inspection.path !== provider.expectedPath ||
+        inspection.manifest.version !== provider.expectedVersion || !inspection.manifest.contributes.modelProviders.length)) {
+      throw extensionError('EXTENSION_VERSION_CONFLICT', 'Model provider changed during review', { extensionId })
+    }
+    // Without an explicit review a provider reload may drop, but never add, permissions.
+    const granted = provider ? provider.permissions ?? current.grantedPermissions.filter(
+      (permission) => inspection.manifest.permissions.includes(permission)
+    ) : current.grantedPermissions
+    validatePermissionGrant(inspection.manifest.permissions, granted)
     const nextDevelopment: DevelopmentExtensionRecord = {
       path: inspection.path,
       source: current.source,
       digest: inspection.digest,
       manifest: inspection.manifest,
       requestedPermissions: [...inspection.manifest.permissions].sort(),
-      grantedPermissions: [...current.grantedPermissions],
+      grantedPermissions: [...granted].sort(),
       registeredAt: current.registeredAt,
       reloadedAt: this.now().toISOString(),
       generation: current.generation + 1,
@@ -465,24 +489,18 @@ export class ExtensionPackageManager {
       to: developmentToResolved(extensionId, nextDevelopment),
       reason: 'development-reload'
     }
-    const replacement = {
-      path: inspection.path,
-      source: current.source,
-      digest: inspection.digest,
-      manifest: inspection.manifest,
-      requestedPermissions: [...inspection.manifest.permissions].sort(),
-      grantedPermissions: [...current.grantedPermissions],
-      reloadedAt: this.now().toISOString(),
-      mutable: true as const
-    }
     let updated
     if (entry?.useDevelopment) {
       await this.performVersionSwitch(context, async () => {
-        updated = await this.registry.reloadDevelopment(extensionId, replacement)
+        updated = await this.registry.reloadDevelopment(extensionId, nextDevelopment, provider && {
+          workspaceKey: this.paths.workspaceKey(provider.workspaceRoot),
+          reviewed: provider.permissions !== undefined,
+          previousDigest: current.digest
+        })
       })
     } else {
       await this.serializeExtension(extensionId, async () => {
-        updated = await this.registry.reloadDevelopment(extensionId, replacement)
+        updated = await this.registry.reloadDevelopment(extensionId, nextDevelopment)
       })
     }
     return updated!.development!

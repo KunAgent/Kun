@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { DailyNoteSnapshot, DailyNotesApi } from '@shared/daily-notes'
+import { isNoteDay, type DailyNoteSnapshot, type DailyNotesApi } from '@shared/daily-notes'
 import { noteDate, shiftDay } from './calendar'
 import type { DailyNotesCopy } from './copy'
 import { TaskTitleRow } from './task-list'
@@ -29,7 +29,8 @@ export function EarlierDayStream({ api, locale, today, selected, days, copy, com
   const [savingDays, setSavingDays] = useState<Record<string, boolean>>({})
   const [issues, setIssues] = useState<Record<string, 'conflict' | 'error' | undefined>>({})
 
-  const candidateDays = days.filter(day => day < selected)
+  const compareAnchor = isNoteDay(selected) ? selected : today
+  const candidateDays = days.filter(day => isNoteDay(day) && day < compareAnchor)
   const visibleCandidates = candidateDays.slice(0, limit)
   const scanEarlier = compactList && selected === today
   const candidatesKey = (scanEarlier ? candidateDays : visibleCandidates).join(',')

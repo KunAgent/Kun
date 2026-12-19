@@ -1,3 +1,4 @@
+import { MemoryExtractionSettingsSchema } from '../../kun/src/contracts/agent-memory-extraction.js'
 import { defaultKunLabSettings, normalizeStoredPptAgentSettings } from './app-settings-kun-lab-defaults'
 export { defaultKunLabSettings } from './app-settings-kun-lab-defaults'
 import {
@@ -70,6 +71,8 @@ export function mergeKunRuntimeSettings(
   current: KunRuntimeSettingsV1,
   patch: KunRuntimeSettingsPatchV1 | undefined
 ): KunRuntimeSettingsV1 {
+  // Replace the entire route: switching accounts or modes must not inherit a fallback.
+  const extraction = MemoryExtractionSettingsSchema.safeParse(patch?.memoryExtraction ?? current.memoryExtraction)
   const currentMcpSearch = normalizeKunMcpSearchSettings(current.mcpSearch)
   const nextMcpSearch = normalizeKunMcpSearchSettings({
     ...currentMcpSearch,
@@ -370,6 +373,7 @@ export function mergeKunRuntimeSettings(
       patch?.memoryDirectivesEnabled ?? current.memoryDirectivesEnabled ?? true,
     memoryRelationContextEnabled:
       (patch?.memoryRelationContextEnabled ?? current.memoryRelationContextEnabled) === true,
+    memoryExtraction: extraction.success ? extraction.data : { mode: 'auto' },
     instructions: nextInstructions,
     computerUse: nextComputerUse,
     browserUse: nextBrowserUse,
@@ -452,7 +456,22 @@ export function mergeKunLabSettings(
   const legacyCurrent = current as Partial<KunLabSettingsV1> | undefined
   const legacyAutomatic = legacyCurrent?.autoPlanBuild
   const legacyScheduled = legacyAutomatic?.scheduledDefaults
+  // Pins belong to one exact account. Never carry a model across a partial rebind.
+  const stored = legacyCurrent?.kundive
+  const change = patch?.kundive
+  const previousProvider = stringOrFallback(stored?.providerId, '').trim()
+  const previousAccount = stringOrFallback(stored?.accountId, '').trim()
+  const providerId = stringOrFallback(change?.providerId, previousProvider).trim()
+  const sameProvider = providerId === previousProvider
+  const accountId = providerId ? stringOrFallback(change?.accountId, sameProvider ? previousAccount : '').trim() : ''
+  const previousModel = sameProvider && accountId === previousAccount ? stringOrFallback(stored?.model, '') : ''
   const base: KunLabSettingsV1 = {
+    kundive: {
+      enabled: typeof change?.enabled === 'boolean' ? change.enabled : stored?.enabled !== false,
+      providerId,
+      accountId,
+      model: providerId ? stringOrFallback(change?.model, previousModel).trim() : ''
+    },
     pptAgent: normalizeStoredPptAgentSettings(legacyCurrent?.pptAgent, defaults.pptAgent),
     conversationVisualization:
       legacyCurrent?.conversationVisualization ?? defaults.conversationVisualization,
@@ -481,6 +500,7 @@ export function mergeKunLabSettings(
   }
   if (!patch) return base
   return {
+    kundive: base.kundive,
     pptAgent: {
       enabled: true,
       imageAssets: patch.pptAgent?.imageAssets ?? base.pptAgent.imageAssets

@@ -227,16 +227,27 @@ pre {
   background: transparent;
 }
 
+*::-webkit-scrollbar:hover {
+  background: color-mix(in srgb, var(--ds-scrollbar-thumb) 25%, transparent);
+}
+
 *::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
+  min-width: 24px;
+  min-height: 24px;
+  border: 3px solid transparent;
   border-radius: 999px;
   background: var(--ds-scrollbar-thumb);
   background-clip: padding-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
+  border-width: 1px;
   background: var(--ds-scrollbar-thumb-hover);
   background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--ds-scrollbar-thumb-hover) 65%, var(--ds-text));
 }
 
 .ds-shell {

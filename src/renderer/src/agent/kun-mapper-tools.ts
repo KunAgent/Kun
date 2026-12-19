@@ -300,11 +300,17 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
     sourceItemKind: item.kind,
     ...(item.callId ? { callId: item.callId } : {}),
     ...(item.toolName ? { toolName: item.toolName } : {}),
+    ...(item.kind === 'tool_call' && item.callId?.startsWith('call_kun_ultra_')
+      ? { ultraStage: item.toolName === 'verify_changes' ? 'Verify' : item.arguments?.label }
+      : {}),
     ...(typeof item.meta?.bridgedHarnessId === 'string' && item.meta.bridgedHarnessId.trim()
       ? { bridgedHarnessId: item.meta.bridgedHarnessId.trim() }
       : {}),
     ...(item.cancelRequestedAt ? { cancelRequestedAt: item.cancelRequestedAt } : {})
   }
+  // Older runtimes only identified persistSuppressed results by their generated item ID.
+  if (item.kind === 'tool_result' && item.isError && (item.meta?.toolCallSuppressed === true ||
+    (item.callId && item.id === `item_${item.callId}_storm`))) meta.toolCallSuppressed = true
   applyRuntimeDisclosureMeta(meta, item, child)
   const externalSubagent = readExternalSubagentMeta(item.meta)
   if (externalSubagent) {

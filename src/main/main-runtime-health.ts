@@ -7,6 +7,7 @@ import {
   kunRuntimeAdapter,
   runtimeAuthHeaders
 } from './runtime/kun-adapter'
+import { probeRuntimeScheduledTurnsStatus } from './scheduled-send-power-save'
 import { KunRuntimeHealthMonitor } from './runtime/kun-runtime-health-monitor'
 import {
   DesktopRuntimeIdleController,
@@ -152,6 +153,12 @@ export const desktopRuntimeIdleController = new DesktopRuntimeIdleController<App
   isStartupReady: () => mainState.startupState.isReady(),
   isStoppingForQuit: () => desktopProcessStack.isStopping() || runtimeShutdown.isQuitInProgress,
   hasPendingLifecycleOperation: () => runtimeSupervisor.hasPendingOperation(),
+  hasPendingBackgroundWork: async () => {
+    const settings = mainState.settledRuntimeSettings ?? await mainState.store.load().catch(() => null)
+    if (!settings) return false
+    const status = await probeRuntimeScheduledTurnsStatus(settings)
+    return Boolean(status && status.pendingThreadCount > 0)
+  },
   isChildRunning: () => kunRuntimeAdapter.isChildRunning(),
   hasActiveWindow: () => BrowserWindow.getAllWindows().some(
     (win) => !win.isDestroyed() && win.isVisible() && !win.isMinimized()

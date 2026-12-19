@@ -49,6 +49,12 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   }
 } }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return { cols: 96, rows: 31 } } } }))
+const gpu = vi.hoisted(() => ({ load: vi.fn(), dispose: vi.fn(), loss: vi.fn<(fn: () => void) => void>() }))
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {
+  constructor() { gpu.load() }
+  dispose = gpu.dispose
+  onContextLoss = gpu.loss
+} }))
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 vi.mock('./terminal-panel-support', () => ({ attachTerminalClipboardKeys() {}, TERMINAL_FONT_FAMILY: 'monospace' }))
 vi.mock('./terminal-search', () => ({ TerminalSearchController: class {} }))
@@ -143,6 +149,7 @@ function startPane() {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  gpu.load.mockReset(); gpu.dispose.mockReset(); gpu.loss.mockReset()
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   localStorage.clear()
   mock.shell = 'powershell'; mock.prompts = []; ids = []
@@ -192,6 +199,31 @@ it('protects monochrome TUI text at startup and on live theme changes without re
   expect(fake.host.style.filter).toBe('')
   await vi.waitFor(() => expect(readSessionStatus(id)?.phase).toBe('ready'))
   expect(io.create).toHaveBeenCalledTimes(1)
+})
+
+it.each(['unsupported', 'context loss'])('keeps TUI rows tight after WebGL %s and restores shell spacing', (failure) => {
+  setup()
+  openLocalShell(scope)
+  const { term } = terminalInstance(startPane().id)!
+  const fake = term as unknown as { buffer: { active: { type: string } }; changeBuffer(): void }
+  expect(gpu.load).not.toHaveBeenCalled()
+  if (failure === 'unsupported') gpu.load.mockImplementationOnce(() => { throw Error('no WebGL2') })
+  fake.buffer.active.type = 'alternate'
+  fake.changeBuffer()
+  if (failure === 'context loss') {
+    expect(term.options.customGlyphs).toBe(true)
+    expect(term.options.lineHeight).toBe(1.45)
+    gpu.loss.mock.calls[0]![0]()
+    expect(gpu.dispose).toHaveBeenCalledOnce()
+  }
+  expect(term.options.lineHeight).toBe(1)
+  const current = terminalRuntimeConfig()
+  configureTerminals({ ...current, settings: { ...current.settings, appearance: { ...current.settings.appearance, lineHeight: 1.2 } } })
+  expect(term.options.lineHeight).toBe(1)
+  fake.buffer.active.type = 'normal'
+  fake.changeBuffer()
+  expect(term.options.lineHeight).toBe(1.2)
+  expect(gpu.load).toHaveBeenCalledOnce()
 })
 
 describe('focused terminal display recovery', () => {

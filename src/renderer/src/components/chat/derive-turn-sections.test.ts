@@ -223,7 +223,12 @@ describe('deriveTurnSections', () => {
       }
     ])
 
-    expect(result.assistantContentBlocks.map((block) => block.id)).toEqual(['partial_1'])
+    expect(result.assistantContentBlocks).toEqual([]) // Only render the partial answer once, in order.
+    expect(result.timelineEntries).toMatchObject([
+      { kind: 'process' },
+      { kind: 'answer', block: { id: 'partial_1', text: 'I found part of the answer.' } },
+      { kind: 'runtime_error', block: { id: 'error_1' } }
+    ])
     expect(result.processBlocks.map((block) => block.id)).toEqual(['reasoning_1'])
     expect(result.runtimeErrorBlocks).toEqual([
       expect.objectContaining({

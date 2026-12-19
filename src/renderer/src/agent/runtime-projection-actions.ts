@@ -89,6 +89,18 @@ type RuntimeProjectionActionPayload =
   | { type: 'turn_completed'; payload: TurnTerminalEvent }
   | { type: 'turn_aborted'; payload: TurnTerminalEvent }
   | {
+      type: 'turn_schedule_changed'
+      payload: {
+        kind: 'turn_schedule_updated' | 'turn_schedule_missed'
+        threadId: string
+        turnId: string
+        scheduledFor?: string
+        scheduleTimeZone?: string
+        scheduleMissedPolicy?: 'pause' | 'send_immediately'
+        scheduleMissedAt?: string
+      }
+    }
+  | {
       type: 'turn_failed'
       payload: {
         threadId?: string

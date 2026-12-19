@@ -343,7 +343,7 @@ export function designQualityRepairDirective(code: string): string | undefined {
     case 'nested-card-layout':
       return 'Layout structure: flatten card-in-card shells into sections, grids, rows, tables, or sibling repeated cards; avoid putting framed cards inside other framed cards.'
     case 'over-rounded-card-styling':
-      return 'Surface radius: keep product cards and panels on a restrained radius scale, usually around 6-8px, reserving large pill radii for intentional controls or media masks.'
+      return 'Surface radius: keep product cards and panels on a restrained radius scale, usually around 6-8px (or 12px outer / 8px inner), compute nested corners concentrically (innerRadius = outerRadius - padding), and reserve large pill radii for intentional controls or media masks.'
     case 'missing-document-title':
     case 'generic-document-title':
       return 'Document title: add a meaningful <title> that names the product, brand, screen, or offer; avoid Untitled, Draft, and prompt/page-type titles.'
@@ -422,7 +422,7 @@ export function designQualityRepairDirective(code: string): string | undefined {
     case 'generic-site-footer-detail':
       return 'Site footer detail: replace generic Product, Company, and Resources footer columns with brand/contact details, legal/status/social/help links, copyright, and product-specific routes.'
     case 'weak-metric-context':
-      return 'Metric context: give KPI cards timeframe labels, previous-period deltas, target/goal comparisons, trend direction, or benchmark notes so numbers are interpretable.'
+      return 'Metric context: give KPI cards timeframe labels, previous-period deltas, target/goal comparisons, trend direction, or benchmark notes so numbers are interpretable; use font-variant-numeric: tabular-nums on values and align-items: baseline between big numbers and small units.'
     case 'generic-metric-card-labels':
       return 'Metric specificity: replace generic Revenue, Users, Growth, and Tasks scorecards with KPI labels that name the business object, workflow, period, owner, SLA, risk, or target.'
     case 'weak-chart-structure':
@@ -446,7 +446,7 @@ export function designQualityRepairDirective(code: string): string | undefined {
     case 'generic-record-discovery-controls':
       return 'Record discovery specificity: replace generic Search, Filter, or All statuses controls with object-specific search labels, domain filters, saved views, sort labels, or pagination copy.'
     case 'weak-status-affordance':
-      return 'Status affordance: render statuses as labeled badges, chips, or state tags with semantic color, sufficient contrast, and accessible labels instead of plain table or list text for critical states.'
+      return 'Status affordance: render statuses as labeled badges, chips, or state tags with semantic color — prefer light same-hue tinted backgrounds with faint hairline borders and deep shade text, or 6px semantic status dots with calm neutral text in dense rows — with sufficient contrast and accessible labels instead of plain table or list text for critical states.'
     case 'unnamed-content-section':
       return 'Module naming: give every meaningful section, panel, list, form, aside, and status module a concise visible heading, legend, aria-label, or aria-labelledby so the page is scannable and accessible.'
     case 'weak-data-realism':
@@ -458,7 +458,7 @@ export function designQualityRepairDirective(code: string): string | undefined {
     case 'one-note-palette':
       return 'Palette range: keep one clear brand color, then add neutral surface/text/border roles plus a distinct secondary accent or semantic color so the design is not all one hue family.'
     case 'weak-spacing-system':
-      return 'Spacing system: define a small spacing scale and vary section, group, and control spacing; avoid using the same 16px gap/padding everywhere.'
+      return 'Spacing system: define a small spacing scale and vary container padding, item gap, and proximity spacing (tight label-to-input gap, wider inter-group gap); separate groups with space before adding hairline dividers and avoid using the same 16px gap/padding everywhere.'
     case 'state-laundry-list':
     case 'missing-ui-states':
       return 'State coverage: replace state-name lists with visible UI states such as skeleton rows, empty panels, retry banners, disabled controls, offline/permission notices, or toast feedback.'
@@ -486,9 +486,9 @@ export function designQualityRepairDirective(code: string): string | undefined {
     case 'generic-workflow-step-labels':
       return 'Workflow step labels: replace Step 1, Step 2, and Phase 3 labels with domain-specific actions or milestones such as Connect source, Map fields, Review exceptions, and Submit approval.'
     case 'weak-destructive-action-safety':
-      return 'Destructive action safety: style destructive actions with a clear danger tone and pair them with confirmation, undo toast/recovery, or explicit irreversible-warning feedback.'
+      return 'Destructive action safety: isolate destructive actions behind a hairline divider with a clear restrained danger tone, and pair reversible actions with an immediate undo toast/recovery or irreversible actions with explicit confirmation / hold-to-confirm warning feedback.'
     case 'weak-dialog-affordance':
-      return 'Dialog affordance: use native <dialog> or role="dialog" with aria-modal/labeling, a visible title, and Close/Cancel/Dismiss controls for modals, drawers, sheets, and popovers.'
+      return 'Dialog affordance: use native <dialog> or role="dialog" with aria-modal/labeling, a visible title, and Close/Cancel/Dismiss controls for modals, drawers, sheets, and popovers; reserve modals (with a soft dark scrim) for interrupting confirmations, prefer side drawers to keep page context visible, and ensure popovers flip inside viewport bounds.'
     case 'generic-dialog-title':
       return 'Dialog title specificity: replace Details, Confirmation, Warning, or Settings-only titles with titles that name the specific object, action, consequence, or workflow.'
     case 'missing-form-labels':

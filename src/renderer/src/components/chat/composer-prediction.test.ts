@@ -134,6 +134,20 @@ describe('next-message prediction', () => {
     expect(preview()).toBeNull()
   })
 
+  it('checks focus only for eligible visible completions', async () => {
+    await render()
+    await render('blocked-before-focus', { blocked: true })
+    expect(document.hasFocus).not.toHaveBeenCalled()
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await render('finished-while-hidden')
+    expect(predict).not.toHaveBeenCalled()
+
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(predict).toHaveBeenCalledTimes(1)
+  })
+
   it('allows only one request for a turn shown in two composers', async () => {
     const renderPair = (turn?: string) => act(async () => root.render(createElement(Fragment, null,
       createElement(Input, { target: 'thread:shared', turn }),
@@ -159,6 +173,54 @@ describe('next-message prediction', () => {
     await act(async () => { window.dispatchEvent(new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: settings(false) })) })
     await render('disabled-queue', { target: 'thread:other', beforeRequest: guard })
     expect(guard).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for confirmed focus when the document lacks a focus API', async () => {
+    const hasFocus = document.hasFocus
+    try {
+      Reflect.set(document, 'hasFocus', undefined)
+      await render()
+      await render('missing-focus-api')
+      expect(predict).not.toHaveBeenCalled()
+    } finally {
+      document.hasFocus = hasFocus
+    }
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(predict).toHaveBeenCalledTimes(1)
+  })
+
+  it('defers a completion finished while unfocused and predicts once when the window regains focus', async () => {
+    vi.useFakeTimers()
+    const focusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    try {
+      await render()
+      await render('finished-in-background')
+      expect(predict).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      focusSpy.mockReturnValue(true)
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(predict).toHaveBeenCalledTimes(1)
+
+      // Transient blur does not discard an in-flight request or finished suggestion.
+      focusSpy.mockReturnValue(false)
+      await act(async () => { window.dispatchEvent(new Event('blur')) })
+      expect(cancel).not.toHaveBeenCalled()
+      await act(async () => pending[0]({ suggestion: '切回来继续验证。' }))
+      focusSpy.mockReturnValue(true)
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(preview()?.textContent).toContain('切回来继续验证。')
+
+      // Stale background completions expire after the focus resume window.
+      focusSpy.mockReturnValue(false)
+      await render('stale-in-background')
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+      focusSpy.mockReturnValue(true)
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(predict).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

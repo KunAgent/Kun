@@ -1,4 +1,5 @@
 import { createElement, createRef, type ComponentProps } from 'react'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { WriteWorkspaceToolbar } from './WriteWorkspaceToolbar'
@@ -122,6 +123,39 @@ describe('WriteWorkspaceToolbar code preview', () => {
     expect(html).toContain('writeUnsaved')
     expect(html).toContain('title="writeUnsaved"')
     expect(html).not.toContain('writeReadOnly')
+  })
+
+  it('opens on file formats and routes copy actions separately from export', async () => {
+    const onExportFile = vi.fn()
+    const onCopyMarkdown = vi.fn()
+    const onCopyXArticleImage = vi.fn()
+    const setExportMenuOpen = vi.fn()
+    let view!: ReactTestRenderer
+    await act(async () => {
+      view = create(createElement(WriteWorkspaceToolbar, {
+        ...textToolbarProps(false), exportMenuOpen: true, onExportFile, setExportMenuOpen,
+        onCopyMarkdown, onCopyXArticleImage, xArticleImageCount: 3, xArticleImageIndex: 1
+      }))
+    })
+    try {
+      const active = () => view.root.find(node => node.type === 'div' && node.props.role === 'menu' &&
+        !node.props.hidden && node.props['aria-label'] !== 'writeExport')
+      expect(active().props['aria-label']).toBe('exportMenuAs')
+      for (const item of active().findAllByType('button')) item.props.onClick()
+      expect(onExportFile.mock.calls.flat()).toEqual(['html', 'docx', 'doc', 'png', 'pdf'])
+      const copy = view.root.find(node => node.type === 'button' && node.props['data-group'] === 'copy')
+      await act(async () => copy.props.onClick())
+      expect(active().props['aria-label']).toBe('exportMenuCopyAs')
+      const buttons = active().findAllByType('button')
+      buttons.find(item => item.props['aria-label'] === 'writeCopyXArticleImage')!.props.onClick()
+      expect(onCopyXArticleImage).toHaveBeenCalledOnce()
+      buttons.find(item => item.props['aria-label'] === 'writeCopyMarkdown')!.props.onClick()
+      expect(onCopyMarkdown).toHaveBeenCalledOnce()
+      expect(setExportMenuOpen).toHaveBeenCalledWith(false)
+      expect(onExportFile).toHaveBeenCalledTimes(5)
+    } finally {
+      await act(async () => view.unmount())
+    }
   })
 
   it('lists X article clipboard copy next to online-doc copy', () => {

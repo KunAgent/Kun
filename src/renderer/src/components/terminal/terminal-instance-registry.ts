@@ -1,5 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import { Terminal, type ITheme } from '@xterm/xterm'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS } from '@shared/terminal'
@@ -50,6 +51,7 @@ type SelectionListener = (text: string) => void
 type TerminalInstance = {
   spec: TerminalInstanceSpec
   term: Terminal
+  renderer: 'dom' | 'webgl' | 'fallback'
   contrast: boolean
   display: TerminalDisplay | null
   fit: FitAddon
@@ -140,7 +142,7 @@ function terminalOptions(settings: TerminalSettingsV1) {
   return {
     fontFamily: fontFamily(settings),
     fontSize: settings.appearance.fontSize,
-    lineHeight: settings.appearance.lineHeight,
+    customGlyphs: true,
     cursorStyle: settings.appearance.cursorStyle,
     cursorBlink: settings.appearance.cursorBlink,
     // Monochrome maps indexed foregrounds AND backgrounds to the same ink.
@@ -149,6 +151,33 @@ function terminalOptions(settings: TerminalSettingsV1) {
     scrollback: settings.behavior.scrollback,
     macOptionIsMeta: settings.behavior.macOptionIsMeta
   } as const
+}
+
+// DOM glyphs leave gaps at shell line spacing. Allocate a GPU context only
+// for panes that actually enter a TUI. WebGL draws boxes/blocks to cell edges.
+function syncGrid(instance: TerminalInstance): void {
+  const { term } = instance
+  const alternate = term.buffer.active.type === 'alternate'
+  if (alternate && instance.renderer === 'dom') {
+    let addon: WebglAddon | undefined
+    try {
+      addon = new WebglAddon()
+      term.loadAddon(addon)
+      const active = addon
+      active.onContextLoss(() => {
+        active.dispose()
+        instance.renderer = 'fallback'
+        syncGrid(instance)
+      })
+      instance.renderer = 'webgl'
+    } catch {
+      addon?.dispose()
+      instance.renderer = 'fallback'
+    }
+  }
+  term.options.lineHeight = alternate && instance.renderer === 'fallback' ? 1 : config.settings.appearance.lineHeight
+  // Never resize the PTY in the middle of parsing a buffer switch.
+  if (instance.container) requestAnimationFrame(() => refit(instance))
 }
 
 // The flat monochrome palette erases TUI backgrounds, including box glyphs
@@ -180,7 +209,7 @@ export function configureTerminals(next: TerminalRuntimeConfig): void {
     Object.assign(instance.term.options, options)
     applyBufferTheme(instance)
     publishDisplay(instance)
-    if (instance.visible) refit(instance)
+    syncGrid(instance)
   }
 }
 
@@ -240,6 +269,7 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
   host.className = 'kun-terminal-host'
   const term = new Terminal({
     ...terminalOptions(settings),
+    lineHeight: settings.appearance.lineHeight,
     allowProposedApi: true,
     theme: config.theme,
     cols: TERMINAL_DEFAULT_COLS,
@@ -255,7 +285,7 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
   attachTerminalClipboardKeys(term)
   term.open(host)
   const instance: TerminalInstance = {
-    spec, term, fit, host, commands: null, contrast: false, display: null,
+    spec, term, fit, host, renderer: 'dom', commands: null, contrast: false, display: null,
     search: new TerminalSearchController(term, () => config.searchColors),
     disposers: [], container: null, resizeObserver: null, startToken: 0,
     visible: false, lastOutputAt: 0, prefilled: false, initialCommandSent: false, actualShell: null, runOnceTimer: null, kunOutput: '',
@@ -273,6 +303,7 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
     }
   }))
   const bufferChange = term.buffer.onBufferChange(() => {
+    syncGrid(instance)
     if (!instance.contrast && config.settings.colors.colorMode === 'none') applyBufferTheme(instance)
     publishDisplay(instance)
   })

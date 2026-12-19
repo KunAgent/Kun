@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { ArrowUpFromLine, CircleAlert, GripVertical, Loader2, Trash2 } from 'lucide-react'
+import { ArrowUpFromLine, CalendarClock, CircleAlert, Clock, GripVertical, Loader2, Send, Trash2 } from 'lucide-react'
 import { KubaiRefresh as RotateCw, KubaiSquarePen as Pencil } from '../icons/kubai-main-icons'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
 import { QueuedMessageSummary } from './QueuedMessageSummary'
@@ -16,7 +16,7 @@ import css from './FloatingComposerQueuedMessages.module.css'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
-export type QueueRowActionKind = 'edit' | 'remove' | 'guide'
+export type QueueRowActionKind = 'edit' | 'remove' | 'guide' | 'send-now'
 
 /**
  * One queued message: grip (drag + keyboard reorder handle), the text on one
@@ -37,6 +37,8 @@ export function QueuedMessageRow({
   busy,
   hasGuide,
   hasRestore,
+  hasSendNow = false,
+  onReschedule,
   exiting = false,
   onAction,
   t
@@ -54,6 +56,8 @@ export function QueuedMessageRow({
   busy: { id: string; kind: QueueRowActionKind } | null
   hasGuide: boolean
   hasRestore: boolean
+  hasSendNow?: boolean
+  onReschedule?: (id: string) => void
   /** When exiting inside a <ListExitRow as="li">, render a <div> to keep <ul> > <li> valid. */
   exiting?: boolean
   onAction: (id: string, kind: QueueRowActionKind) => void
@@ -83,7 +87,14 @@ export function QueuedMessageRow({
 
   const rowBody = (
     <>
-      {reorderEnabled ? (
+      {state.scheduled ? (
+        <span
+          className={`${css.lead} ${state.missedSchedule ? css.leadWarning : css.leadScheduled}`}
+          aria-hidden="true"
+        >
+          <CalendarClock size={14} strokeWidth={1.9} />
+        </span>
+      ) : reorderEnabled ? (
         <button
           type="button"
           className={css.grip}
@@ -114,6 +125,36 @@ export function QueuedMessageRow({
         status={queuedMessageStatus(message, pausedCaptionShown, t)} />
 
       <span className={css.actions}>
+        {state.scheduled && hasSendNow ? (
+          <button
+            type="button"
+            className={css.nowAction}
+            data-composer-send
+            data-queued-message-action="send-now"
+            aria-label={t('scheduledSend.sendNowLabel')}
+            title={t('scheduledSend.sendNowHint')}
+            disabled={interlocked || state.starting || Boolean(message.editIntent) || !message.deliveryTurnId}
+            onClick={() => onAction(message.id, 'send-now')}
+          >
+            {rowBusyKind === 'send-now'
+              ? <Loader2 className={css.spinner} size={12} aria-hidden="true" />
+              : <Send size={12} strokeWidth={2.1} aria-hidden="true" />}
+            <span>{t('scheduledSend.sendNow')}</span>
+          </button>
+        ) : null}
+        {state.scheduled && onReschedule ? (
+          <button
+            type="button"
+            className={css.iconAction}
+            data-queued-message-action="reschedule"
+            aria-label={t('scheduledSend.rescheduleAction')}
+            title={t('scheduledSend.rescheduleAction')}
+            disabled={interlocked || state.starting || Boolean(message.editIntent) || !message.deliveryTurnId}
+            onClick={() => onReschedule(message.id)}
+          >
+            <Clock size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        ) : null}
         {hasGuide ? (
           <button
             type="button"
@@ -178,7 +219,7 @@ export function QueuedMessageRow({
         data-queued-message-id={message.id}
         data-delivery-state={message.deliveryState ?? 'pending'}
         data-first={first || undefined}
-        data-plain={!reorderEnabled && count === 1 && !state.failed ? 'true' : undefined}
+        data-plain={!reorderEnabled && count === 1 && !state.failed && !state.scheduled ? 'true' : undefined}
       >
         {rowBody}
       </div>
@@ -191,7 +232,7 @@ export function QueuedMessageRow({
       data-queued-message-id={message.id}
       data-delivery-state={message.deliveryState ?? 'pending'}
       data-first={first || undefined}
-      data-plain={!reorderEnabled && count === 1 && !state.failed ? 'true' : undefined}
+      data-plain={!reorderEnabled && count === 1 && !state.failed && !state.scheduled ? 'true' : undefined}
       data-queue-dragging={dragState?.sourceId === message.id || undefined}
       data-drop-position={dragState?.targetId === message.id ? dragState.position : undefined}
       onDragOver={(event) => reorder.onRowDragOver(event, message.id)}

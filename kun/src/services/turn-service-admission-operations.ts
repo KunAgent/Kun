@@ -2,6 +2,7 @@ import { initializeGraphPlanning } from './turn-service-graph-initialization.js'
 import { replayNativeFollowUpRequest } from './native-followup-admission.js'
 import { validateAttachmentAliases, type AttachmentAliases } from '../contracts/attachment-aliases.js'
 import { restartSourceIsCurrent, insertRecoveryTurn } from '../domain/queue-execution-state.js'
+import { isImmediatelyExecutableQueuedTurn, validateScheduledForInput } from '../domain/scheduled-turn.js'
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { resolveTurnReviewRequests } from './review-composer-context.js'
 import { recoverWorkSessionTitle } from './work-session-title.js'
@@ -73,6 +74,20 @@ async startTurn(this: TurnService, input: {
       ? null
       : await this['findIdempotentStart'](input, requestFingerprint)
     if (replay) return replay
+    if (input.request.scheduledFor !== undefined) {
+      if (options.expectedLatestFailedTurnId) {
+        throw new TurnConflictError('restart recovery turn cannot be scheduled')
+      }
+      const nowMs = Date.parse(this['deps'].nowIso())
+      const validated = validateScheduledForInput(input.request.scheduledFor, nowMs)
+      if (!validated.ok) throw new TurnConflictError(validated.message)
+      if (validated.dueAtMs > nowMs) {
+        return this.enqueueTurn({
+          threadId: input.threadId,
+          request: { ...input.request, scheduledFor: validated.iso }
+        }, { attachmentAliases })
+      }
+    }
     if (
       !options.expectedLatestFailedTurnId &&
       input.request.enqueueIfBusy === true &&
@@ -101,7 +116,8 @@ async startTurn(this: TurnService, input: {
         if (thread.remoteRewind?.phase === 'pending') throw new TurnConflictError('history reconciliation required')
         await assertHistoryReferenceWorkspace(thread)
         assertRoomTurnAdmission(thread, input.request)
-        if (thread.turns.some((turn) => turn.status === 'running' || turn.status === 'queued')) {
+        const admissionNowMs = Date.parse(this['deps'].nowIso())
+        if (thread.turns.some((turn) => turn.status === 'running' || isImmediatelyExecutableQueuedTurn(turn, admissionNowMs))) {
           if (
             !options.expectedLatestFailedTurnId &&
             input.request.enqueueIfBusy === true
@@ -133,7 +149,7 @@ async startTurn(this: TurnService, input: {
           throw new TurnConflictError(`thread is archived: ${input.threadId}`)
         }
         if (thread.turns.some((turn) => turn.status === 'running' ||
-          (turn.status === 'queued' && !options.expectedLatestFailedTurnId))) {
+          (isImmediatelyExecutableQueuedTurn(turn, admissionNowMs) && !options.expectedLatestFailedTurnId))) {
           throw new TurnConflictError(`thread already has an active turn: ${input.threadId}`)
         }
         thread = promotePendingExecutionConfig(thread)
@@ -339,7 +355,7 @@ async startTurn(this: TurnService, input: {
             ...touchThread(thread, this['deps'].nowIso()),
             status: 'running' as const,
             ...(pendingThreadSurface ? { agentSurface: pendingThreadSurface } : {}),
-            turns: options.expectedLatestFailedTurnId
+            turns: options.expectedLatestFailedTurnId || thread.turns.some((existing) => existing.status === 'queued')
               ? insertRecoveryTurn(thread.turns, startedTurn) : [...thread.turns, startedTurn]
           }
           await this['deps'].threadStore.upsert({ ...next, updatedAt: this['deps'].nowIso() })

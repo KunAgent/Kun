@@ -650,7 +650,14 @@ export abstract class ModelStepPreparationService {
       directiveCount: memoryDirectives.length,
       contextInstructionCount: contextInstructions.length
     })
-    const modeInstruction = buildTurnModeInstruction(turn, planTurnActive, thread.roomContext, historyItems, turnId)
+    const modeInstruction = buildTurnModeInstruction(
+      turn,
+      planTurnActive,
+      thread.roomContext,
+      historyItems,
+      turnId,
+      { egoBrowserEnabled: requestToolSpecs.some((tool) => tool.name === 'ego_browser') }
+    )
     const modelContextUpdate = resolveModelContextUpdate({
       threadId,
       turnId,

@@ -215,7 +215,12 @@ export async function integrateTaskWorkspace(
 }
 
 async function assertPreviewToken(record: TaskWorkspaceRecord, previewToken?: string): Promise<void> {
-  if (!previewToken) return
+  if (!previewToken) {
+    if ('parallelGroupId' in record && record.parallelGroupId !== undefined) {
+      throw new TaskWorkspaceConflictError('parallel workspace integration requires a reviewed preview token')
+    }
+    return
+  }
   const current = await captureIntegrateReviewRevisions(record)
   if (!current.previewToken || current.previewToken !== previewToken) {
     throw new TaskWorkspaceConflictError('integration preview expired; refresh and review both checkouts again')
@@ -404,6 +409,15 @@ async function recordDelivery(
   const integrated = { ...record, ...patch, state: 'integrated' as const }
   let deliveryEvidence: TaskWorkspaceRecord['deliveryEvidence']
   try {
+    // Reclamation needs the delivered tree in the managed index. Only stage after
+    // successful application, never during preview/conflict or over staged work.
+    if (ctx.collectDelivery && patch.delivery.mode === 'apply-patch') {
+      const git = ctx.git ?? workspaceGit
+      const staged = await git(record.path, ['diff', '--cached', '--name-only', '-z', 'HEAD'])
+      if (!staged && patch.changedFiles?.length) {
+        await (ctx.commitGit ?? workspaceCommitGit)(record.path, ['--literal-pathspecs', 'add', '-A', '--', ...patch.changedFiles])
+      }
+    }
     deliveryEvidence = await ctx.collectDelivery?.(integrated, patch.delivery.mode)
     if (deliveryEvidence && patch.delivery.mode === 'apply-patch') {
       const indexPatch = await (ctx.git ?? workspaceGit)(record.path, [

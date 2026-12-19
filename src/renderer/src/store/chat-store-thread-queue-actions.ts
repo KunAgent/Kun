@@ -41,7 +41,7 @@ function isResumablePausedQueuedMessage(message: QueuedUserMessage): boolean {
 export function createThreadQueueActions(
   context: StoreActionContext,
   runtime: ThreadActionRuntime
-): Pick<ChatState, 'drainQueuedMessages' | 'removeQueuedMessage' | 'restoreQueuedMessage' | 'reorderQueuedMessage' | 'guideQueuedMessage' | 'resumeQueuedTurns' | 'resumePausedQueuedMessages'> {
+): Pick<ChatState, 'drainQueuedMessages' | 'removeQueuedMessage' | 'restoreQueuedMessage' | 'reorderQueuedMessage' | 'guideQueuedMessage' | 'sendScheduledMessageNow' | 'rescheduleQueuedMessage' | 'resumeQueuedTurns' | 'resumePausedQueuedMessages'> {
   const { set, get, sseAbortRef } = context
   const cancelRuntimeQueuedTurn = async (threadId: string, message: QueuedUserMessage): Promise<boolean> => {
     const provider = getProvider()
@@ -178,6 +178,7 @@ export function createThreadQueueActions(
       queuedMessages: s.queuedMessages.filter((message) => message.id !== id)
     }))
     runtime.persistActiveQueuedMessages()
+    if (removed?.scheduledFor) void get().refreshThreads()
     if (removed?.waitForRuntimeAdmission) {
       settleRuntimeTurnAdmission(removed.clientRequestId, false)
     }
@@ -227,6 +228,7 @@ export function createThreadQueueActions(
       }
       threadActionSharedState.removedQueuedMessageIds.add(id)
       set({ queuedMessages: next })
+      if (message.scheduledFor) void get().refreshThreads()
       return message
     } catch (error) {
       if (get().activeThreadId === threadId) set({ error: describeRuntimeError(error).message })
@@ -238,6 +240,7 @@ export function createThreadQueueActions(
     const moving = get().queuedMessages.find((message) => message.id === id)
     const anchor = get().queuedMessages.find((message) => message.id === targetId)
     if (moving?.editIntent || anchor?.editIntent) return
+    if (moving?.scheduledFor || anchor?.scheduledFor) return
     const anchorTurnId = anchor?.deliveryTurnId
     const threadId = get().activeThreadId
     if (moving?.deliveryTurnId || anchorTurnId) {
@@ -330,6 +333,7 @@ export function createThreadQueueActions(
     const state = get()
     const message = state.queuedMessages.find((candidate) => candidate.id === id)
     if (!message || message.editIntent || message.deliveryState === 'starting') return false
+    if (message.scheduledFor) return false
     if (message.deliveryState === 'paused' || message.deliveryState === 'failed') {
       if (message.waitForRuntimeAdmission) {
         set({ error: i18n.t('common:queuedMessageRetryUnavailable') })
@@ -544,5 +548,106 @@ export function createThreadQueueActions(
         !get().queuedMessages.some((row) => row.steeringRequest)) void get().drainQueuedMessages?.()
     }
   },
+
+  sendScheduledMessageNow: async (id) => withQueueMutation(get().activeThreadId, false, async () => {
+    const state = get()
+    const threadId = state.activeThreadId
+    const message = state.queuedMessages.find((candidate) => candidate.id === id)
+    if (!threadId || !message || !message.scheduledFor || !message.deliveryTurnId) return false
+    const provider = getProvider()
+    if (typeof provider.updateQueuedTurnSchedule !== 'function') return false
+    try {
+      const updated = await provider.updateQueuedTurnSchedule(threadId, message.deliveryTurnId, { sendNow: true })
+      if (get().activeThreadId !== threadId) {
+        const stored = queuedMessagesForThread(threadId)
+        const nextStored = updated.status === 'running'
+          ? stored.filter((row) => row.id !== id)
+          : stored.map((row) => {
+              if (row.id !== id) return row
+              const next = { ...row, deliveryState: 'in_flight' as const }
+              delete next.scheduledFor
+              delete next.scheduleTimeZone
+              delete next.scheduleMissedPolicy
+              delete next.scheduleMissedAt
+              return next
+            })
+        saveQueuedMessagesForThread(threadId, nextStored)
+        invalidateThreadSnapshot(threadId)
+        void get().refreshThreads()
+        return true
+      }
+      set((current) => ({
+        queuedMessages: updated.status === 'running'
+          ? current.queuedMessages.filter((row) => row.id !== id)
+          : current.queuedMessages.map((row) => {
+              if (row.id !== id) return row
+              const next = { ...row, deliveryState: 'in_flight' as const }
+              delete next.scheduledFor
+              delete next.scheduleTimeZone
+              delete next.scheduleMissedPolicy
+              delete next.scheduleMissedAt
+              return next
+            }),
+        error: null
+      }))
+      runtime.persistActiveQueuedMessages()
+      if (updated.status === 'running') {
+        await get().recoverActiveTurn({ forceTimeline: true })
+      }
+      void get().refreshThreads()
+      return true
+    } catch (error) {
+      if (get().activeThreadId === threadId) set({ error: describeRuntimeError(error).message })
+      return false
+    }
+  }),
+
+  rescheduleQueuedMessage: async (id, input) => withQueueMutation(get().activeThreadId, false, async () => {
+    const state = get()
+    const threadId = state.activeThreadId
+    const message = state.queuedMessages.find((candidate) => candidate.id === id)
+    if (!threadId || !message || !message.deliveryTurnId) return false
+    const provider = getProvider()
+    if (typeof provider.updateQueuedTurnSchedule !== 'function') return false
+    try {
+      const updated = await provider.updateQueuedTurnSchedule(threadId, message.deliveryTurnId, {
+        scheduledFor: input.scheduledFor,
+        ...(input.scheduleTimeZone ? { scheduleTimeZone: input.scheduleTimeZone } : {}),
+        ...(input.scheduleMissedPolicy ? { scheduleMissedPolicy: input.scheduleMissedPolicy } : {})
+      })
+      const patchRow = (row: QueuedUserMessage): QueuedUserMessage => {
+        if (row.id !== id) return row
+        const next: QueuedUserMessage = {
+          ...row,
+          deliveryState: 'in_flight',
+          scheduledFor: updated.scheduledFor ?? input.scheduledFor,
+          ...(updated.scheduleTimeZone ?? input.scheduleTimeZone
+            ? { scheduleTimeZone: updated.scheduleTimeZone ?? input.scheduleTimeZone }
+            : {}),
+          ...(updated.scheduleMissedPolicy ?? input.scheduleMissedPolicy
+            ? { scheduleMissedPolicy: updated.scheduleMissedPolicy ?? input.scheduleMissedPolicy }
+            : {})
+        }
+        delete next.scheduleMissedAt
+        return next
+      }
+      if (get().activeThreadId !== threadId) {
+        saveQueuedMessagesForThread(threadId, queuedMessagesForThread(threadId).map(patchRow))
+        invalidateThreadSnapshot(threadId)
+        void get().refreshThreads()
+        return true
+      }
+      set((current) => ({
+        queuedMessages: current.queuedMessages.map(patchRow),
+        error: null
+      }))
+      runtime.persistActiveQueuedMessages()
+      void get().refreshThreads()
+      return true
+    } catch (error) {
+      if (get().activeThreadId === threadId) set({ error: describeRuntimeError(error).message })
+      return false
+    }
+  }),
   }
 }

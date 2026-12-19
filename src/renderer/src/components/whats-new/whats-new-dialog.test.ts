@@ -15,6 +15,7 @@ const baseStyles = readFileSync(join(stylesDirectory, 'whats-new.css'), 'utf8')
 const workbenchStyles = readFileSync(join(stylesDirectory, 'whats-new-workbench.css'), 'utf8')
 const researchStyles = readFileSync(join(stylesDirectory, 'whats-new-research.css'), 'utf8')
 const studioStyles = readFileSync(join(stylesDirectory, 'whats-new-studio.css'), 'utf8')
+const driveStyles = readFileSync(join(stylesDirectory, 'whats-new-drive.css'), 'utf8')
 
 const localeFiles = import.meta.glob<Record<string, string>>('../../locales/*/common/whats-new.json', {
   eager: true,
@@ -77,6 +78,92 @@ afterEach(async () => {
   host.remove()
   HTMLElement.prototype.scrollIntoView = previousScrollIntoView
   vi.unstubAllGlobals()
+})
+
+describe('0.4.11 update announcement', () => {
+  it.each(['zh', 'en', 'hi', 'ja', 'ko', 'ru', 'th'])('renders localized drive previews and supported Linux actions in %s', async (language) => {
+    vi.stubGlobal('kunGui', { openExternal, platform: 'linux' })
+    await translations.changeLanguage(language)
+    const content = await release('v0.4.11', '0.4.10')
+    await render(content)
+    const copy = resources[language].common
+    expect(host.querySelector('[data-whats-new-dialog="release"]')).not.toBeNull()
+    expect(host.querySelector('[data-release-layout="drive"]')).not.toBeNull()
+    expect(host.querySelector('[data-whats-new-drive]')).not.toBeNull()
+    expect(host.querySelector('h2')?.textContent).toBe(copy.whatsNewDriveTitle)
+    expect(host.textContent).toContain(copy.whatsNewDriveKundiveTitle)
+    expect(host.textContent).toContain(copy.whatsNewDriveKundivePlatforms)
+    expect(host.querySelector('[data-whats-new-action="kundive"]')).toBeNull()
+    expect(button('[data-whats-new-action="scheduled-send"]').textContent).toContain(copy.whatsNewDriveScheduleAction)
+    expect(button('[data-whats-new-action="remote-center"]').textContent).toContain(copy.whatsNewDriveRemoteAction)
+    expect(host.textContent).toContain(copy.whatsNewDriveScheduleBody)
+    expect(host.textContent).toContain(copy.whatsNewDriveRemoteBody)
+    expect(host.querySelectorAll('.kun-wn-preview[aria-hidden="true"]')).toHaveLength(3)
+    expect(host.querySelector('.kun-wn-intro')).toBeNull()
+    expect(host.textContent).not.toContain('whatsNewDrive')
+    expect(button('[data-whats-new-primary]')).toBe(document.activeElement)
+
+    const disclosure = button('[data-whats-new-more-features]')
+    const list = document.getElementById(disclosure.getAttribute('aria-controls')!)!
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(disclosure.querySelector('.kun-wn-count')?.textContent).toBe('5')
+    expect(disclosure.querySelectorAll('.kun-wn-more-pill')).toHaveLength(3)
+    expect(list.hidden).toBe(true)
+    await click('[data-whats-new-more-features]')
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true')
+    expect(disclosure.querySelector('.kun-wn-more-preview')).toBeNull()
+    expect(list.hidden).toBe(false)
+    const additionalTitles = [...list.querySelectorAll('strong')].map((element) => element.textContent)
+    expect(additionalTitles).toEqual(content.current?.features.slice(3).map((item) => item.title))
+    await click('[data-whats-new-fixes]')
+    expect(host.querySelectorAll('.kun-wn-fixes .kun-wn-fix-list > li')).toHaveLength(6)
+  })
+
+  it.each(['win32', 'darwin'])('routes all three desktop card actions on %s while dismissing the dialog', async (platform) => {
+    vi.stubGlobal('kunGui', { openExternal, platform })
+    const content = await release('0.4.11', '0.4.10')
+    for (const destination of ['kundive', 'scheduled-send', 'remote-center'] as const) {
+      await render(content)
+      await click(`[data-whats-new-action="${destination}"]`)
+      expect(onNavigate).toHaveBeenLastCalledWith(destination)
+    }
+    expect(onClose).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not offer local KunDive from a remote Windows session', async () => {
+    vi.stubGlobal('kunGui', { openExternal, platform: 'win32', isRemoteWeb: true })
+    await render(await release('0.4.11', '0.4.10'))
+    expect(host.querySelector('[data-whats-new-feature="kundive"] button')).toBeNull()
+    expect(host.textContent).toContain(resources.zh.common.whatsNewDriveKundivePlatforms)
+  })
+
+  it('keeps skipped 0.4.10 notes separate, preserves compact fix labels, and falls back on incomplete feed notes', async () => {
+    const style = document.createElement('style')
+    style.textContent = `${baseStyles}\n${workbenchStyles}\n${researchStyles}\n${driveStyles}`
+    document.head.append(style)
+    try {
+      await render(await release('0.4.11', '0.4.9'))
+      expect(host.querySelector('[data-release-layout="drive"][data-whats-new-dialog="skipped"]')).not.toBeNull()
+      expect(button('.kun-wn-older button').textContent).toContain('0.4.10')
+      const fixesLabel = host.querySelector<HTMLElement>('.kun-wn-fixes .kun-wn-disclosure-label')!
+      expect(getComputedStyle(fixesLabel).flexGrow).toBe('0')
+    } finally {
+      style.remove()
+    }
+    await render({
+      version: '0.4.11', older: [], changelogUrl: '',
+      current: { version: '0.4.11', intro: '', features: [{ title: 'Single item', body: 'Short note.' }], fixes: [] }
+    })
+    expect(host.querySelector('[data-release-layout]')).toBeNull()
+    expect(host.querySelector('[data-whats-new-drive]')).toBeNull()
+    expect(host.querySelector('.kun-wn-highlights')?.textContent).toContain('Single item')
+  })
+
+  it('does not apply the drive layout to earlier releases', async () => {
+    await render(await release('0.4.10', '0.4.9'))
+    expect(host.querySelector('[data-release-layout="drive"]')).toBeNull()
+    expect(host.querySelector('[data-whats-new-drive]')).toBeNull()
+  })
 })
 
 describe('0.4.10 update announcement', () => {
