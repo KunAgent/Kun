@@ -260,6 +260,10 @@ jobs:
         timeout-minutes: 5
         run: npm run smoke:mini-window
 
+      - name: Smoke Windows KunDive in isolated Electron
+        timeout-minutes: 10
+        run: node scripts/smoke-kundive-windows.cjs
+
       - name: Upload Windows mini window evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -383,6 +387,16 @@ jobs:
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-unpacked/resources
 
+      - name: Smoke Linux x64 CLI and deb
+        timeout-minutes: 5
+        run: >-
+          npm run smoke:packaged-cli -- --resources dist/linux-unpacked/resources
+          --deb "dist/Kun-${KUN_APP_VERSION}-linux-amd64.deb" --expected-version "$KUN_APP_VERSION"
+
+      - name: Smoke final Linux AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -453,6 +467,12 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-arm64-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-arm64-unpacked/resources
+
+      - name: Smoke Linux ARM64 CLI and deb
+        timeout-minutes: 5
+        run: >-
+          npm run smoke:packaged-cli -- --resources dist/linux-arm64-unpacked/resources
+          --deb "dist/Kun-${KUN_APP_VERSION}-linux-arm64.deb" --expected-version "$KUN_APP_VERSION"
 
       - name: Upload Linux ARM64 artifacts
         uses: actions/upload-artifact@v4
