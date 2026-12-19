@@ -203,7 +203,7 @@
     "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "sharp": "^0.35.5",
     "ssh2": "^1.17.0",
     "tar-stream": "3.2.1",
@@ -345,6 +345,9 @@
     "protobufjs": "7.6.6",
     "proxy-addr": "2.0.8",
     "qs": "6.16.1",
+    "semver@^5": "5.7.3",
+    "semver@^6": "6.3.2",
+    "semver@^7": "$semver",
     "terser": "5.51.4",
     "zod": "$zod"
   },
