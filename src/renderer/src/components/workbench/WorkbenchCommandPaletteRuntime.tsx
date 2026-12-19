@@ -8,6 +8,7 @@ import { useKeyboardShortcutSettings } from '../../lib/keyboard-shortcut-setting
 import { openChatFind } from '../chat/chat-find'
 import { CommandPaletteOverlay } from '../../palette/CommandPaletteOverlay'
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal'
+import { useRecentThreadShortcut } from './useRecentThreadShortcut'
 import type { PaletteSourcesInput } from '../../palette/palette-sources'
 import { useCommandPaletteStore } from '../../palette/palette-store'
 import { useWorkbenchCommandPalette } from '../../palette/useWorkbenchCommandPalette'
@@ -91,6 +92,12 @@ export function WorkbenchCommandPaletteRuntime({
     openCommandPalette: openPalette,
     keyboardShortcutBindings: shortcutBindings
   })
+
+  useRecentThreadShortcut(
+    sources,
+    actions.openThread,
+    shortcutsOpen || slashMenuOpen || !!shortcutContext.navigationLocked
+  )
 
   const commandPalette = useWorkbenchCommandPalette({
     ...sources,
