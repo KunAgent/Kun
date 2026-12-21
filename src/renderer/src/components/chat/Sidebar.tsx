@@ -30,7 +30,7 @@ import { registerSidebarDragAutoScroll } from './sidebar-drag-auto-scroll'
 import { SidebarAgentChatsSection } from './SidebarAgentChatsSection'
 import { SidebarKunRow } from './SidebarKunRow'
 import { useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
-import { SidebarMenuRow, SidebarNavRow, SidebarPrimaryActions } from './SidebarCodeNav'
+import { SidebarMenuRow, SidebarMoreTools, SidebarNavRow, SidebarPrimaryActions } from './SidebarCodeNav'
 import { SidebarProjectBoardsSection } from './SidebarProjectBoardsSection'
 import { CodexReferenceDialog } from '../../history-reference/CodexReferenceDialog'
 import { useCodexReferenceEnabled } from '../../history-reference/use-codex-reference-enabled'
@@ -229,6 +229,7 @@ export function Sidebar({
             icon={<Clock3 {...iconProps} />} label={t('codexHistoryCreate')} active={false}
             disabled={!runtimeReady} onClick={() => setCodexDialogOpen(true)}
           /> : null}
+          <SidebarMoreTools label={t('sidebarMore')}>
           <SidebarMenuRow
             icon={<Zap {...iconProps} />}
             label={t('sidebarAutomation')}
@@ -260,6 +261,7 @@ export function Sidebar({
             active={colabActive}
             trailing={<ColabNavBadge workspaceRoot={workspaceRoot} />}
           />
+          </SidebarMoreTools>
           {projectBoardEnabled ? (
             <SidebarNavRow
               icon={<Columns3 {...iconProps} />}

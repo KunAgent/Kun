@@ -25,7 +25,8 @@ export class ControlRelay implements RelayClient {
   async attach(rpc: RpcPeer) {
     if (!this.desired) return
     this.rpc = rpc
-    await rpc.call('relay.create', { id: this.id })
+    const recovery = 'allowReadRecovery' in this.deps && this.deps.allowReadRecovery === true
+    await rpc.call('relay.create', recovery ? { id: this.id, allowReadRecovery: true } : { id: this.id })
     if (this.desired) await rpc.call('relay.command', { id: this.id, method: 'start' })
   }
   start() {

@@ -27,7 +27,9 @@ vi.mock('../services/local-whisper-service', () => ({}))
 vi.mock('../services/gemini-cli-speech-to-text-service', () => ({}))
 vi.mock('../proxy-fetch', () => ({}))
 vi.mock('../main-paths', () => ({ resolveNamedPreloadPath: (_: string, id: string) => `${id}.cjs` }))
+const openPane = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({
+  shell: { openExternal: openPane },
   screen: { on: vi.fn(), removeListener: vi.fn(), getDisplayMatching: (rect?: { x: number }) =>
     ({ workArea: rect?.x === 1200 ? { x: 1200, y: 40, width: 360, height: 300 }
       : { x: rect?.x ?? -1200, y: 26, width: 1200, height: rect?.x === 0 ? 900 : 710 } }) },
@@ -435,6 +437,20 @@ describe('macOS system dictation', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
+  it('opens a missing macOS pane once in foreground, never requesting native access automatically', async () => {
+    const { panel } = await launch()
+    await panel.invoke('config')
+    await panel.invoke('permissions', 'setup')
+    fake.access.mockResolvedValue({ accessibility: 'denied', screenRecording: 'granted' })
+    panel.isFocused = () => false
+    await panel.invoke('permissions', 'setup')
+    expect(openPane).not.toHaveBeenCalled()
+    panel.isFocused = () => true
+    await panel.invoke('permissions', 'setup')
+    await panel.invoke('permissions', 'setup')
+    expect(openPane).toHaveBeenCalledExactlyOnceWith('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+    expect(fake.native.request.mock.calls.every(([op]) => op === 'permissions')).toBe(true)
+  })
   it('refuses cross-frame, malformed and unfocused starts before asking for microphone access', async () => {
     const { panel } = await launch()
     await expect(dictate(panel, 'begin')).rejects.toThrow()

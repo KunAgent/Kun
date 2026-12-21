@@ -116,6 +116,19 @@ it('preserves pending desktop enable and relay start across first-install drains
   expect(calls.some(([method, value]: any[]) => method === 'desktop.command' && value.method === 'configureRemoteAccess' && value.value === true)).toBe(true)
   relay.stop()
 })
+it.each([undefined, false, 'true', true])('forwards only explicit host recovery opt-in (%j)', async value => {
+  vi.useFakeTimers()
+  h.initialPhase = 'ready'
+  host = permittedHost()
+  const settings = value === undefined ? {} : { allowReadRecovery: value }
+  const deps = { ticket: vi.fn(), renew: vi.fn(), socket: vi.fn(), ...settings, relayRequestTimeoutMs: 20000 }
+  const relay = host.relay(deps as any)
+  relay.start()
+  await vi.advanceTimersByTimeAsync(31000)
+  const expected = value === true ? { id: relay.id, allowReadRecovery: true } : { id: relay.id }
+  expect(h.processes.at(-1).rpc.call).toHaveBeenCalledWith('relay.create', expected)
+  relay.stop()
+})
 it('routes host tickets and events again when a suspended relay starts again', async () => {
   vi.useFakeTimers(); host = permittedHost()
   const diagnostic = vi.fn()

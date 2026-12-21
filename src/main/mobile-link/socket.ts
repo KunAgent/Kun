@@ -3,6 +3,10 @@ import WebSocket from 'ws'
 import { ProxyAgent } from 'proxy-agent'
 import type { Socket } from '@kun/remote-protocol'
 import { electronProxyRuleUrl, electronSystemProxyRules } from '../electron-system-proxy'
+
+// Leave room for an 11 s upstream upgrade before RemoteClient's 15 s open deadline.
+const personalRelay = /^wss:\/\/(?:(?!cf\.)[a-z][a-z0-9-]{0,30}[a-z0-9]\.relay\.)?api-kun-server\.com\/api\/remote\/v1\/ws$/
+
 function relayUrl(value: string): URL {
   let url: URL
   try { url = new URL(value) } catch { throw new Error('INVALID_RELAY_URL') }
@@ -52,11 +56,12 @@ export class MobileLinkSockets {
   private agent: ProxyAgent
   private sockets = new Set<WebSocket>()
   private closed = false
+  private readonly note: (code: string) => void
   constructor(
     resolveRules: (url: string) => Promise<string> = electronSystemProxyRules,
     diagnostic: (code: string) => void = () => {}
   ) {
-    const note = (code: string) => { try { diagnostic(code) } catch { /* diagnostics never break the socket */ } }
+    this.note = (code: string) => { try { diagnostic(code) } catch { /* diagnostics never break the socket */ } }
     this.agent = new MobileProxyAgent({
       keepAlive: true,
       getProxyForUrl: async (url, request) => {
@@ -65,11 +70,11 @@ export class MobileLinkSockets {
           // Proxy resolution can outlive a cancelled WebSocket handshake.
           // Do not let ProxyAgent open a late TCP connection for the dead request.
           if (this.closed || request.destroyed) throw new Error('SOCKET_CLOSED')
-          note(proxy ? 'WSS_PROXY' : 'WSS_DIRECT')
+          this.note(proxy ? 'WSS_PROXY' : 'WSS_DIRECT')
           return proxy
         } catch {
           if (this.closed || request.destroyed) throw new Error('SOCKET_CLOSED')
-          note('WSS_PROXY_RESOLUTION_FAILED')
+          this.note('WSS_PROXY_RESOLUTION_FAILED')
           throw new Error('PROXY_RESOLUTION_FAILED')
         }
       }
@@ -78,13 +83,19 @@ export class MobileLinkSockets {
   open(url: string, headers: Record<string, string>): Socket {
     if (this.closed) throw new Error('SOCKET_FACTORY_CLOSED')
     relayUrl(url)
+    const personal = personalRelay.test(url) && /^Ticket [a-f0-9]{64}$/.test(headers.Authorization ?? '')
     const socket = new WebSocket(url, {
       agent: this.agent, headers: { ...headers, ...kunClientHeaders(url) }, maxPayload: 262144,
-      handshakeTimeout: 10000, perMessageDeflate: false
+      handshakeTimeout: personal ? 14_000 : 10_000, perMessageDeflate: false
     })
     // RemoteClient removes its onerror callback when fencing an old transport.
     // ws can still emit an asynchronous abort error during a pending handshake.
-    socket.on('error', () => {})
+    socket.on('error', error => {
+      // The broker passes only a generic error to the control process. Preserve
+      // ws's specific open timeout here without forwarding raw error messages.
+      if (personal && !this.closed && error.message === 'Opening handshake has timed out')
+        this.note('SOCKET_OPEN_TIMEOUT')
+    })
     socket.once('close', () => this.sockets.delete(socket))
     this.sockets.add(socket)
     return socket as unknown as Socket

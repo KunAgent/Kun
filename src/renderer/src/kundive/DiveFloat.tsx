@@ -4,9 +4,9 @@ import type { PanelLabels } from './panel-copy'
 import type { usePanelVoice } from './use-panel-voice'
 
 type Voice = ReturnType<typeof usePanelVoice>
-export function DiveFloat({ voice, t, recipient, draft, change, edit, expand, record, close }: {
+export function DiveFloat({ voice, t, recipient, draft, change, expand, nextLabel, record, close }: {
   voice: Voice; t: PanelLabels; recipient: string; draft: string
-  change: (value: string) => void; edit: () => void; expand: () => void; record: () => void; close: () => void
+  change: (value: string) => void; nextLabel: string; expand: () => void; record: () => void; close: () => void
 }) {
   const { status, startedAtMs, getLevel } = voice
   const recording = status === 'recording'
@@ -30,9 +30,13 @@ export function DiveFloat({ voice, t, recipient, draft, change, edit, expand, re
   }, [recording, startedAtMs, getLevel])
   if (status === 'idle') return <div className="dive-bar glass">
     <input autoFocus className="dive-open" aria-label={t.prompt} placeholder={t.control} value={draft} onChange={e => change(e.target.value)}
-      onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter' && draft.trim()) edit() }} />
+      onKeyDown={e => {
+        if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat || !draft.trim()) return
+        e.preventDefault()
+        expand()
+      }} />
     <button className="dive-setup" aria-label={t.title} title={t.title} onClick={expand}><SlidersHorizontal /></button>
-    {draft.trim() ? <button className="dive-send" aria-label={t.edit} onClick={edit}><ArrowUp /></button>
+    {draft.trim() ? <button className="dive-send" aria-label={nextLabel} title={nextLabel} onClick={expand}><ArrowUp /></button>
       : <button className="dive-record" aria-label={t.record}
         title={voice.system ? t.systemHint : recipient ? `${t.audio} ${recipient}` : t.configure} onClick={record}><Mic /></button>}
     <button className="dive-close" aria-label={t.close} onClick={close}><X /></button>

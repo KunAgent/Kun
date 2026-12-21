@@ -74,7 +74,7 @@ export type KundivePanelApi = {
   setLayout?(layout: KundiveLayout): Promise<void>
   config(): Promise<KundiveConfig>
   select(selection: KundiveSelection): Promise<KundiveConfig>
-  permissions(request?: keyof KundivePermissions): Promise<KundivePermissions>
+  permissions(request?: keyof KundivePermissions | 'setup' | 'setup-input'): Promise<KundivePermissions>
   windows(): Promise<KundiveWindow[]>
   start(task: KundiveTask): Promise<void>
   startDrive(input: KundiveDriveRequest): Promise<void>

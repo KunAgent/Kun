@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { act, createElement as h } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { KundiveState, KundiveTask } from '@shared/kundive'
+import { DriveHud } from './DriveHud'
+import { PanelStep } from './PanelStep'
+import { ProgressHud, ResultHud } from './TaskHud'
+import { panelCopy } from './panel-copy'
+
+const { t } = panelCopy('zh-CN')
+const target = { id: 37, app: 'Fixture', title: 'Notebook' }
+const task: KundiveTask = {
+  windowId: target.id, instruction: '填写备注', mode: 'operate', revision: 1,
+  selection: { providerId: 'studio', accountId: 'blue', model: 'test-model' }, controls: true, image: false
+}
+function review() {
+  const state: KundiveState = {
+    phase: 'approval', step: 2, approvalId: 'review-2', expiresAt: Date.now() + 1200,
+    action: { kind: 'setText', label: '备注', text: '第一行\n第二行' }
+  }
+  return { t, target, task, state, pending: false, approve: vi.fn(), resume: vi.fn(), stop: vi.fn(), edit: vi.fn() }
+}
+let root: Root
+let host: HTMLElement
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+function button(selector: string) {
+  const found = host.querySelector<HTMLButtonElement>(selector)
+  if (!found) throw new Error(`Missing HUD button: ${selector}`)
+  return found
+}
+
+it('shows the current phase and step and prevents another stop while stopping', () => {
+  const stop = vi.fn()
+  const render = (stopping: boolean) => act(() => root.render(h(ProgressHud, {
+    t, stop, stopping, task, target, state: { phase: 'planning', step: 7 }
+  })))
+  render(false)
+  const status = host.querySelector('[role="status"]')
+  expect(status?.textContent).toContain(t.planning)
+  expect(status?.textContent).toContain('7')
+  expect(host.querySelector('.hud-context')?.textContent).toContain(target.title)
+  expect(host.querySelector('.hud-context')?.textContent).toContain(task.instruction)
+  act(() => button('.hud-progress button').click())
+  expect(stop).toHaveBeenCalledTimes(1)
+  render(true)
+  act(() => button('.hud-progress button').click())
+  expect(stop).toHaveBeenCalledTimes(1)
+})
+
+it('shows the target, task and exact proposed text before approving only the current request', () => {
+  const props = review()
+  act(() => root.render(h(PanelStep, props)))
+  expect(host.textContent).toContain(target.title)
+  expect(host.textContent).toContain(task.instruction)
+  expect(host.textContent).toContain(props.state.action!.label)
+  expect(host.textContent).toContain(JSON.stringify(props.state.action!.text))
+  expect(props.approve).not.toHaveBeenCalled()
+  act(() => button('.hud-actions .primary').click())
+  expect(props.approve.mock.calls).toEqual([['review-2']])
+})
+
+it.each(['cancel', 'edit'] as const)('%s during review never grants approval', choice => {
+  const props = review()
+  act(() => root.render(h(PanelStep, props)))
+  const action = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.includes(t[choice]))
+  expect(action).toBeDefined()
+  act(() => action!.click())
+  expect(props.stop).toHaveBeenCalledTimes(choice === 'cancel' ? 1 : 0)
+  expect(props.edit).toHaveBeenCalledTimes(choice === 'edit' ? 1 : 0)
+  expect(props.approve).not.toHaveBeenCalled()
+})
+
+it('rejects a click exactly at expiry, even before the next countdown update', () => {
+  const props = review()
+  act(() => root.render(h(PanelStep, props)))
+  const approve = button('.hud-actions .primary')
+  expect(approve.disabled).toBe(false)
+  act(() => { vi.advanceTimersByTime(1200) })
+  act(() => approve.click())
+  expect(props.approve).not.toHaveBeenCalled()
+  act(() => { vi.advanceTimersByTime(500) })
+  expect(button('.hud-actions .primary').disabled).toBe(true)
+})
+
+it('does not authorize a replacement window with the same title', () => {
+  const props = review()
+  act(() => root.render(h(PanelStep, { ...props, target: { ...target, id: 38 } })))
+  expect(button('.hud-actions .primary').disabled).toBe(true)
+  act(() => button('.hud-actions .primary').click())
+  expect(props.approve).not.toHaveBeenCalled()
+})
+
+it.each([
+  { speaking: true, partial: '改成' }, { tentative: true }, { instruction: '   ' }, { ready: false }
+])('blocks approval but keeps stop available during voice uncertainty: %j', patch => {
+  const props = review()
+  const drive = { ready: true, speaking: false, instruction: task.instruction, partial: '', revision: 1, tentative: false, ...patch }
+  act(() => root.render(h(DriveHud, {
+    ...props, state: { ...props.state, drive }, words: t.driveWords, failed: false, stopping: false, pause: vi.fn()
+  })))
+  expect(button('.hud-actions .primary').disabled).toBe(true)
+  act(() => button('.hud-actions .primary').click())
+  act(() => button('.drive-hud header .danger').click())
+  expect(props.stop).toHaveBeenCalledTimes(1)
+  expect(props.approve).not.toHaveBeenCalled()
+})
+
+it('routes pause and resume separately and never approves on resume', () => {
+  const props = review()
+  const pause = vi.fn()
+  const drive = { ready: true, speaking: false, instruction: task.instruction, partial: '', revision: 1, tentative: false }
+  const render = (phase: 'listening' | 'paused') => act(() => root.render(h(DriveHud, {
+    ...props, state: { phase, step: 1, drive }, words: t.driveWords, failed: false, stopping: false, pause
+  })))
+  render('listening')
+  act(() => button('.drive-hud header button:not(.danger)').click())
+  expect(pause).toHaveBeenCalledTimes(1)
+  render('paused')
+  act(() => button('.hud-actions .primary').click())
+  expect(props.resume).toHaveBeenCalledTimes(1)
+  expect(props.approve).not.toHaveBeenCalled()
+})
+
+it('keeps a long multilingual result intact and distinguishes details from dismissal', () => {
+  const message = 'نتيجة\n' + '完整结果'.repeat(100) + ' END'
+  const expand = vi.fn(), collapse = vi.fn()
+  act(() => root.render(h(ResultHud, { t, state: { phase: 'done', step: 3, message }, expand, collapse })))
+  expect(host.querySelector('.hud-result [role="status"]')?.textContent).toContain(message)
+  act(() => button('.hud-result button:not(.close)').click())
+  expect(expand).toHaveBeenCalledTimes(1)
+  expect(collapse).not.toHaveBeenCalled()
+  act(() => button('.hud-result .close').click())
+  expect(collapse).toHaveBeenCalledTimes(1)
+  expect(expand).toHaveBeenCalledTimes(1)
+})

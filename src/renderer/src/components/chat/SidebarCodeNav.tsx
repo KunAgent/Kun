@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
-import { Check, ChevronRight } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Ellipsis } from 'lucide-react'
 import {
   KubaiMessagePlus as MessageCirclePlus,
   KubaiSquarePen as SquarePen
@@ -7,6 +8,30 @@ import {
 import { RoomPopover } from '../rooms/RoomPopover'
 import { openAgentChatDialog } from '../rooms/agent-chat-picker'
 import './sidebar-code-nav.css'
+
+export function SidebarMoreTools({ label, children }: { label: string; children: ReactNode }): ReactElement {
+  const [expanded, setExpanded] = useState(false)
+  const panelId = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+
+  return <div className="sidebar-more" onKeyDown={(event) => {
+    if (!expanded || event.key !== 'Escape' || event.defaultPrevented) return
+    event.stopPropagation()
+    setExpanded(false)
+    toggle.current?.focus()
+  }}>
+    <button type="button" ref={toggle} className="sidebar-menu-row sidebar-more-toggle"
+      data-cursor-spotlight-target aria-controls={panelId} aria-expanded={expanded}
+      onClick={() => setExpanded((value) => !value)}>
+      <span className="sidebar-menu-row-icon"><Ellipsis size={16} aria-hidden="true" /></span>
+      <span className="sidebar-menu-row-label">{label}</span>
+      <ChevronDown size={14} className="sidebar-more-caret" aria-hidden="true" />
+    </button>
+    <div id={panelId} className="sidebar-more-panel" inert={!expanded}>
+      <div className="sidebar-more-rows">{children}</div>
+    </div>
+  </div>
+}
 
 /** Code's two primary actions: a project task, or a conversation with Agents. */
 export function SidebarPrimaryActions({ runtimeReady, newTaskLabel, newChatLabel, disabledHint, onNewTask }: {

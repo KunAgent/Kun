@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DraftHud, ProgressHud, ResultHud } from './TaskHud'
+import { setupCopy } from './setup-copy'
+import { ProgressHud, ResultHud } from './TaskHud'
 import { DiveFloat } from './DiveFloat'
 import { DriveHud } from './DriveHud'
 import { KundiveIcon } from './KundiveIcon'
@@ -24,6 +25,7 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
   const [mode, setMode] = useState<KundiveMode>('guide')
   const [target, setTarget] = useState<KundiveWindow>()
   const [permissions, setPermissions] = useState<KundivePermissions>()
+  const [checking, setChecking] = useState(false)
   const [scope, setScope] = useState(emptyScope)
   const [includePrevious, setIncludePrevious] = useState(false)
   const [draft, setDraft] = useState('')
@@ -53,24 +55,29 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
   const system = hasSystemOption && !useProvider
   const recipient = system ? t.system : provider
   const available = !loading && (system ? !!config?.speech.system : !!model && !!provider)
-  const destination = !running && !loading && config && target && model &&
+  const destination = !checking && !running && !loading && config && target && model &&
     (mode !== 'operate' || config.canOperate) && permitted(scope, mode, model, permissions)
     ? { mode, windowId: target.id, ...scope, ...handoff, selection: config.selection, revision: config.revision }
     : undefined
   // A one-shot voice command may only go to the destination displayed when armed.
   const sendFor = destination && !draft.trim() ? JSON.stringify(destination) : undefined
-  const [view, setView] = useState<'compact' | 'draft' | 'expanded' | 'result'>('compact')
+  const [view, setView] = useState<'compact' | 'expanded' | 'result'>('compact')
   const expand = () => setView('expanded')
   const collapse = () => setView('compact')
-  const edit = () => setView('draft')
+  const copy = setupCopy[lang]
+  const [listOnOpen, setListOnOpen] = useState(false)
+  function continueSetup() {
+    setListOnOpen(true)
+    expand()
+  }
   const retaking = useRef(false)
   const voice = usePanelVoice(api, t, lang, state, available, running, system, config?.speech.languages, (text, key) => {
     if (key && key === sendFor) return startTask(text)
     const replace = retaking.current
     setDraft(old => !replace && old ? `${old} ${text}` : text)
-    if (view !== 'expanded') edit()
+    if (view !== 'expanded') continueSetup()
   })
-  const preview = voice.partial ? [draft, voice.partial].filter(Boolean).join(' ') : draft
+  const preview = voice.partial ? retaking.current ? voice.partial : [draft, voice.partial].filter(Boolean).join(' ') : draft
   useEffect(() => {
     if (voice.partial && editor.current) editor.current.scrollTop = editor.current.scrollHeight
   }, [voice.partial])
@@ -147,6 +154,37 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
   }, [api, reload, cancelVoice])
   useEffect(() => { document.documentElement.lang = lang }, [lang])
 
+  const setup = config?.platform === 'darwin' && model && view === 'expanded' && !running && !loading && !voice.busy
+    ? mode === 'operate' ? 'setup-input' : 'setup' : undefined
+  useEffect(() => {
+    if (!setup) return
+    let disposed = false
+    let pendingCheck = false
+    async function refresh() {
+      if (disposed || pendingCheck || !document.hasFocus()) return
+      pendingCheck = true
+      setChecking(true)
+      try {
+        const access = await api.permissions(setup)
+        if (disposed) return
+        setPermissions(access)
+        setScope(previous => ({ controls: previous.controls && access.accessibility, image: previous.image && access.screen }))
+        if (access.accessibility && (!model?.vision || access.screen) && (setup !== 'setup-input' || access.input)) {
+          window.removeEventListener('focus', refresh)
+        }
+      } catch {
+        // Leave manual check available if the helper or system settings are unavailable.
+        if (!disposed) { setPermissions(undefined); setScope(emptyScope) }
+      } finally {
+        pendingCheck = false
+        if (!disposed) setChecking(false)
+      }
+    }
+    window.addEventListener('focus', refresh)
+    void refresh()
+    return () => { disposed = true; window.removeEventListener('focus', refresh); setChecking(false) }
+  }, [api, setup, model])
+
   async function run(intent: () => Promise<void>) {
     const token = ++command.current
     setPending(true)
@@ -169,6 +207,7 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
     voice.clearError()
     consumed.current.clear()
     setTask(next)
+    setListOnOpen(false)
     // Main can report a failed observation by state even when start resolves.
     // Keep the instruction locally until a successful terminal state.
     setDraft(instruction)
@@ -223,20 +262,32 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
 
   const record = () => {
     if (!voice.ready) return expand()
-    retaking.current = view === 'draft'
+    retaking.current = view === 'expanded' && !!draft.trim()
     voice.press('capsule')
   }
   if (layout === 'compact' || layout === 'voice') return <DiveFloat voice={voice} t={t} recipient={recipient} draft={draft}
-    change={setDraft} edit={edit} expand={expand} close={close} record={record} />
-  if (layout === 'draft') return <DraftHud t={t} target={target} draft={draft} change={setDraft} collapse={collapse}
-    recipient={recipient} record={record} preview={() => { if (mode !== 'operate') setMode('rehearse'); expand() }} />
-  if (layout === 'progress') return <ProgressHud t={t} state={state} stop={stop} stopping={stopping} />
+    change={setDraft} nextLabel={!model ? t.choose : target ? copy.review : copy.window}
+    expand={draft.trim() ? continueSetup : expand} close={close} record={record} />
+  if (layout === 'progress') return <ProgressHud t={t} state={state} task={task} target={target} stop={stop} stopping={stopping} />
   if (layout === 'result') return <ResultHud t={t} state={state} expand={expand} collapse={collapse} />
   if (state.drive) return <DriveHud t={t} words={voice.language === lang ? t.driveWords : panelCopy(voice.language).t.driveWords}
     state={state} task={task} target={target} failed={failed} stopping={stopping}
     pending={pending || stopping || loading} pause={() => void run(() => api.pauseDrive())}
     stop={stop} approve={approve} resume={resume} />
   const reviewing = layout === 'review'
+  const shortcut = config?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter'
+  const needsControls = mode === 'operate' || !model?.vision
+  const next = loading || checking ? `${t.check}…`
+    : !model ? config?.models.length ? t.choose : t.providers
+    : config?.platform === 'darwin' && !permissions ? t.check
+    : permissions && !permissions.accessibility && (needsControls || !permissions.screen) ? `${t.accessibility} · ${windows ? t.retry : t.request}`
+    : !target ? copy.window
+    : !permissions ? t.check
+    : mode === 'operate' && !permissions.input ? `${t.input} · ${windows ? t.retry : t.request}`
+    : !destination ? needsControls ? `${copy.scope} · ${t.controls}` : copy.scope
+    : !draft.trim() ? t.prompt
+    : draft.trim().length > 4000 ? `${draft.trim().length} / 4000`
+    : !canSubmit ? voice.label : `${t.submit} · ${shortcut}`
   return <div className={reviewing ? 'panel hud-review' : 'panel'}>
     {!reviewing && <header className="line">
       <div className="brand"><span><KundiveIcon /></span>KunDive <small>{t.title}</small></div>
@@ -252,19 +303,45 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
       {state.phase !== 'idle' && <PanelStep state={state} t={t} task={task} target={target} pending={pending || stopping || loading}
         stop={reviewing ? stop : undefined} edit={reviewing && task ? async () => {
           const instruction = task.instruction
-          if (await stop()) { setDraft(instruction); edit() }
+          if (await stop()) { setDraft(instruction); continueSetup() }
         } : undefined}
         approve={approve} resume={resume} />}
       {!running && config && <>
+        <section className="card composer stack">
+          <textarea autoFocus ref={editor} aria-label={t.prompt} aria-describedby="setup-next" value={preview}
+            readOnly={voice.busy && (system || retaking.current)} onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey ||
+                e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat) return
+              e.preventDefault()
+              if (canSubmit) startTask(draft.trim())
+              else if (draft.trim() && !target) setListOnOpen(true)
+            }} placeholder={`${t.prompt}\n${t.example}`} spellCheck={false} />
+          {draft.trim().length > 4000 && <small role="alert">{draft.trim().length} / 4000</small>}
+          <PanelVoice voice={voice} t={t} windows={windows} recipient={recipient} setup={() => settings('speechToText')}
+            provider={provider} changeSource={hasSystemOption ? () => {
+              voice.clearError()
+              setUseProvider(system)
+            } : undefined} />
+          <div className="line">
+            <strong id="setup-next" role="status">{copy.next} · {next}</strong>
+            {draft.trim() && voice.ready && !voice.busy && <button className="link" onClick={record}>{t.retake}</button>}
+            {!system && retaking.current && voice.status === 'recording' &&
+              <button onClick={voice.finishRecording}>{t.stop}</button>}
+          </div>
+        </section>
         {canFollowUp && !loading && (target
           ? <label><input type="checkbox" disabled={voice.busy} checked={includePrevious} onChange={e => setIncludePrevious(e.target.checked)} />{t.followUp}</label>
           : <small>{t.newWindow}</small>)}
-        <fieldset className="card" disabled={loading || (voice.busy && (system || !voice.live))}>
+        <fieldset className="card" disabled={checking || loading || (voice.busy && (system || !voice.live))}>
           <ModelPicker config={config} model={model} t={t} select={reload} setup={() => settings('providers')} />
-          <WindowPicker key={JSON.stringify(config.selection)} api={api} t={t} disabled={!model || voice.status === 'transcribing'}
+          <WindowPicker key={JSON.stringify([config.selection, config.revision])} api={api} t={t}
+            autoList={listOnOpen && !!draft.trim() && !loading && !checking && !voice.busy &&
+              (config.platform !== 'darwin' || !!permissions?.accessibility || !!(model?.vision && permissions?.screen))}
+            disabled={!model || voice.status === 'transcribing'}
             target={target} choose={item => { setTarget(item); setScope(emptyScope); setIncludePrevious(false) }} />
         </fieldset>
-        <fieldset className="stack" disabled={loading || (system && voice.busy)}>
+        <fieldset className="stack" disabled={checking || loading || (system && voice.busy)}>
           <div className="segments">
             {(Object.keys(modes) as KundiveMode[]).map(key => {
               const Icon = modes[key]
@@ -272,20 +349,12 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
                 onClick={() => { setMode(key); if (key === 'operate') setIncludePrevious(false) }}><Icon />{t[key]}</button>
             })}
           </div>
-          <small>{!config.canOperate ? t.readonly : mode === 'operate' ? t.confirm : t.preview}</small>
+          <small>{!config.canOperate ? `${t.readonly} ${t.guide} / ${t.rehearse}` : mode === 'operate' ? t.confirm : t.preview}</small>
           <div className="card"><Permissions api={api} permissions={permissions} mode={mode} scope={scope} model={model} windows={windows}
             change={setScope} t={t} update={p => { setPermissions(p); setScope(emptyScope) }} /></div>
         </fieldset>
-        <section className="card composer stack">
-          <textarea autoFocus ref={editor} aria-label={t.prompt} value={preview} readOnly={system && voice.busy}
-            onChange={e => setDraft(e.target.value)}
-            placeholder={`${t.prompt}\n${t.example}`} spellCheck={false} />
-          {draft.trim().length > 4000 && <small role="alert">{draft.trim().length} / 4000</small>}
-          <PanelVoice voice={voice} t={t} windows={windows} recipient={recipient} setup={() => settings('speechToText')}
-            provider={provider} changeSource={hasSystemOption ? () => {
-              voice.clearError()
-              setUseProvider(system)
-            } : undefined} />
+        <section className="card stack setup-confirm">
+          {!canSubmit && !sendFor && !voice.sending && <small>{next}</small>}
           {model && <Sharing t={t} task={{ selection: config.selection, mode, ...scope, ...handoff }} />}
           {voice.sending && <small role="status">{t.sendHint}</small>}
           {system && voice.ready && !draft.trim() && !voice.busy
@@ -300,7 +369,7 @@ export function KundivePanel({ api }: { api: KundivePanelApi }) {
               </div>
               <small id="drive-hint">{includePrevious ? t.driveNoHistory : sendFor ? t.driveHint : t.driveSetup}</small>
             </>
-            : !voice.sending && <button className="primary" disabled={!canSubmit}
+            : !voice.sending && <button className="primary" disabled={!canSubmit} aria-describedby="setup-next" aria-keyshortcuts="Control+Enter Meta+Enter"
               onClick={() => canSubmit && startTask(draft.trim())}>{t.submit}<ArrowUp /></button>}
         </section>
       </>}

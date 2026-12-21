@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RemoteClient, type Socket } from '@kun/remote-protocol'
 import type { LinkDependencies } from './service'
 import type { MobileLinkStatus } from '../../shared/mobile-link'
 const mock = vi.hoisted(() => ({
@@ -61,6 +62,7 @@ vi.mock('../remote-terminal/engine', () => ({ createTerminalEngine: () => ({
   detachAll: vi.fn(), stopAll: vi.fn(async () => {}), authorityChanged: vi.fn(), peerGone: vi.fn()
 }) }))
 import { registerMobileLink } from './register'
+import { ControlRelay } from '../control-host/transport'
 import { RESUME_RETRY_MS } from './relay-resume'
 
 const account = {
@@ -209,6 +211,34 @@ describe('desktop mobile recovery composition', () => {
     expect(mock.info).toHaveBeenCalledWith('mobile-link', 'TICKET_READY', { elapsedMs: 216 })
     expect(mock.warn).toHaveBeenCalledWith('mobile-link', 'RETRY_SCHEDULED', { attempt: 3, delayMs: 4710 })
     expect(mock.warn).toHaveBeenCalledWith('mobile-link', 'RECONNECT_REQUIRED', undefined)
+  })
+
+  it('retains native upgrade timing, 15 s open stalls and sanitized route switches through the control bridge', async () => {
+    registerMobileLink({ getMainWindow: () => null, acquireRuntimeRequestLease: vi.fn() } as any, account)
+    const socket: Socket = { send() {}, close() {}, onopen: null, onclose: null, onmessage: null, onerror: null }
+    const deps = {
+      ticket: async () => ({ url: 'wss://relay.test/ws', ticket: 'private-ticket' }),
+      renew: async () => {}, socket: () => socket, diagnostic: mock.deps!.diagnostic
+    }
+    const host = new ControlRelay(deps, () => new Promise(() => {}), () => {})
+    const child = new RemoteClient({ ...deps, diagnostic: (code, details) => host.event('diagnostic', { code, details }) })
+    host.start()
+    try {
+      child.start()
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(mock.warn).not.toHaveBeenCalledWith('mobile-link', 'SOCKET_OPEN_TIMEOUT', undefined)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mock.warn).toHaveBeenCalledWith('mobile-link', 'SOCKET_OPEN_TIMEOUT', undefined)
+      child.resume()
+      await vi.advanceTimersByTimeAsync(250)
+      socket.onopen?.()
+      expect(mock.info).toHaveBeenCalledWith('mobile-link', 'SOCKET_OPENED', { elapsedMs: 250 })
+      const details = { elapsedMs: 318, ticket: 'private-ticket', url: 'wss://private', retryAt: Date.now() }
+      host.event('diagnostic', { code: 'RELAY_PATH_FAILOVER', details })
+      host.event('diagnostic', { code: 'RELAY_PATH_FAILOVER_PRIVATE', details })
+      expect(mock.info).toHaveBeenCalledWith('mobile-link', 'RELAY_PATH_FAILOVER', { elapsedMs: 318 })
+      expect(JSON.stringify([mock.info.mock.calls, mock.warn.mock.calls])).not.toMatch(/PRIVATE|private|retryAt/)
+    } finally { child.stop(); host.stop() }
   })
 
   it('requires the trusted workbench before status or start and logs only fixed diagnostic metadata', async () => {

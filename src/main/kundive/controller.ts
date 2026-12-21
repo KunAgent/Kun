@@ -1,4 +1,4 @@
-import { app, systemPreferences } from 'electron'
+import { app, shell, systemPreferences } from 'electron'
 import { z } from 'zod'
 import type { AppSettingsV1 } from '../../shared/app-settings'
 import { APP_LOCALES, type AppLocale } from '../../shared/app-locales'
@@ -48,6 +48,7 @@ function selected(settings: AppSettingsV1): KundiveSelection {
 export function createController(host: KundiveHost, current: () => boolean, publish: (state: KundiveState) => void,
   configChanged: () => void, selectionSaved: (selection: KundiveSelection) => void,
   focused: () => boolean, onDictation: (event: DictationEvent) => void) {
+  const opened = new Set<keyof KundivePermissions>()
   let life = new AbortController()
   const dictation = createDictation(() => current() && focused(), onDictation)
   let locale: AppLocale | undefined
@@ -291,10 +292,25 @@ export function createController(host: KundiveHost, current: () => boolean, publ
       })
     },
     permissions(value: unknown) {
-      const kind = z.enum(['accessibility', 'input', 'screen']).optional().parse(value)
+      const kind = z.enum(['accessibility', 'input', 'screen', 'setup', 'setup-input']).optional().parse(value)
       return exclusive(async signal => {
         const settings = await load(signal)
-        if (kind === 'input' && !canOperate(settings)) throw new Error('scope')
+        if ((kind === 'input' || kind === 'setup-input') && !canOperate(settings)) throw new Error('scope')
+        if (kind === 'setup' || kind === 'setup-input') {
+          const model = catalog?.models.find(item => sameSelection(item, selected(settings)))
+          if (process.platform !== 'darwin' || !model) throw new Error('scope')
+          const access = await permissions(signal)
+          // Only navigate to Settings. Native prompts remain explicit user actions.
+          const missing = !access.accessibility ? 'accessibility'
+            : kind === 'setup-input' && !access.input ? 'input'
+            : model.vision && !access.screen ? 'screen' : undefined
+          if (missing && focused() && !opened.has(missing)) {
+            const panes = { accessibility: 'Privacy_Accessibility', screen: 'Privacy_ScreenCapture', input: 'Privacy_ListenEvent' }
+            await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${panes[missing]}`)
+            opened.add(missing)
+          }
+          return access
+        }
         if (kind === 'screen' && !(await verifyModel(settings, signal)).vision) throw new Error('scope')
         return permissions(signal, kind)
       })
