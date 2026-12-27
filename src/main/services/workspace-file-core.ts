@@ -24,6 +24,7 @@ import type {
   WorkspaceFileWritePayload,
   WorkspaceFileWriteResult,
   WorkspaceImageReadResult,
+  WorkspacePdfReadTarget,
   WorkspacePdfReadResult
 } from '../../shared/workspace-file'
 import {
@@ -35,7 +36,9 @@ import {
   MAX_CONVERTED_IMAGE_SOURCE_BYTES,
   convertImageToPng
 } from './workspace-image-conversion'
-import { decodeWorkspaceText } from './workspace-text-decoding'
+import { decodeWorkspaceText, detectTextBom, encodeCheckedWorkspaceText } from './workspace-text-decoding'
+import { sessionEncodingHints, type WorkspaceEncodingHints } from './workspace-encoding-hints'
+import type { WorkspaceTextEncoding } from '../../shared/workspace-file'
 import {
   compareWorkspaceEntries,
   expandHomePath,
@@ -110,7 +113,11 @@ export async function listWorkspaceDirectory(
   }
 }
 
-export async function readWorkspaceFile(payload: WorkspaceFileReadPayload): Promise<WorkspaceFileReadResult> {
+export async function readWorkspaceFile(
+  payload: WorkspaceFileReadPayload,
+  hints: WorkspaceEncodingHints = sessionEncodingHints,
+  preferredEncoding?: WorkspaceTextEncoding
+): Promise<WorkspaceFileReadResult> {
   try {
     const targetPath = await resolveOpenTargetPath(payload.path, payload.workspaceRoot)
     const fileInfo = await stat(targetPath)
@@ -129,7 +136,8 @@ export async function readWorkspaceFile(payload: WorkspaceFileReadPayload): Prom
       const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0)
       const bytes = buffer.subarray(0, bytesRead)
       const truncated = fileInfo.size > bytesRead
-      const decoded = decodeWorkspaceText(bytes, { forced: payload.encoding, truncated })
+      const forced = payload.encoding ?? (truncated ? undefined : await hints.get(targetPath, bytes))
+      const decoded = decodeWorkspaceText(bytes, { forced, preferred: preferredEncoding, truncated })
       if (!decoded) {
         return {
           ok: false,
@@ -142,6 +150,13 @@ export async function readWorkspaceFile(payload: WorkspaceFileReadPayload): Prom
         }
       }
 
+      if (payload.rememberEncoding && payload.encoding) {
+        const checked = truncated ? null : encodeCheckedWorkspaceText(bytes, decoded.text, decoded.text, payload.encoding)
+        if (!checked || typeof checked === 'string' || !checked.bytes.equals(bytes)) {
+          return { ok: false, path: targetPath, message: 'Cannot reopen the complete file losslessly using this encoding.' }
+        }
+        await hints.remember(targetPath, bytes, detectTextBom(bytes) ? undefined : payload.encoding)
+      }
       return {
         ok: true,
         path: targetPath,
@@ -278,7 +293,7 @@ export async function readResolvedImage(targetPath: string): Promise<WorkspaceIm
 }
 
 export async function readWorkspacePdf(
-  payload: WorkspaceFileTarget
+  payload: WorkspacePdfReadTarget
 ): Promise<WorkspacePdfReadResult> {
   try {
     const targetPath = await resolveOpenTargetPath(payload.path, payload.workspaceRoot)
@@ -286,7 +301,8 @@ export async function readWorkspacePdf(
     if (fileInfo.isDirectory()) {
       return { ok: false, message: 'Cannot preview a directory.' }
     }
-    if (fileInfo.size > MAX_PDF_PREVIEW_BYTES) {
+    const limit = Math.min(payload.maxBytes ?? MAX_PDF_PREVIEW_BYTES, MAX_PDF_PREVIEW_BYTES)
+    if (fileInfo.size > limit) {
       return { ok: false, message: 'This PDF is too large to preview in Work.' }
     }
 
@@ -312,48 +328,106 @@ export async function readWorkspacePdf(
   }
 }
 
+// Separate renderers have separate persistence queues. Serialize each target’s
+// check + rename in the shared main process, so two simultaneous optimistic
+// writes cannot both pass the same mtime check and lose one window's changes.
+const workspaceWrites = new Map<string, Promise<WorkspaceFileWriteResult>>()
+
 export async function writeWorkspaceFile(
-  payload: WorkspaceFileWritePayload
+  payload: WorkspaceFileWritePayload,
+  hints: WorkspaceEncodingHints = sessionEncodingHints
 ): Promise<WorkspaceFileWriteResult> {
-  // Atomic write: stage into a sibling `.tmp` then `rename` over the target.
-  // On POSIX (and NTFS via Win32 MoveFileEx with REPLACE_EXISTING, which Node uses)
-  // this is atomic within a single filesystem, so a crash mid-write leaves the
-  // previous version intact rather than producing a half-written file.
   try {
-    const targetPath = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
-    if (payload.expectedMtimeMs !== undefined && payload.force !== true) {
-      const current = await stat(targetPath).catch(() => null)
-      if (!current || current.mtimeMs !== payload.expectedMtimeMs) {
-        return {
-          ok: false,
-          code: 'modified_on_disk',
-          message: 'This file changed on disk after it was opened.',
-          ...(current ? { mtimeMs: current.mtimeMs } : {})
-        }
-      }
-    }
-    await mkdir(dirname(targetPath), { recursive: true })
-    const tmpPath = `${targetPath}.${randomUUID()}.tmp`
+    const target = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
+    const previous = workspaceWrites.get(target)
+    const write = (async () => {
+      if (previous) await previous.catch(() => undefined)
+      return writeResolvedWorkspaceFile(target, payload, hints)
+    })()
+    workspaceWrites.set(target, write)
     try {
-      await writeFile(tmpPath, payload.content, 'utf8')
-      await rename(tmpPath, targetPath)
-    } catch (writeError) {
-      // Best-effort cleanup; ignore if the tmp file isn't there.
-      await unlink(tmpPath).catch(() => undefined)
-      throw writeError
-    }
-    const saved = await stat(targetPath)
-    return {
-      ok: true,
-      path: targetPath,
-      savedAt: new Date().toISOString(),
-      mtimeMs: saved.mtimeMs
+      return await write
+    } finally {
+      if (workspaceWrites.get(target) === write) workspaceWrites.delete(target)
     }
   } catch (error) {
     return {
       ok: false,
       message: error instanceof Error ? error.message : String(error)
     }
+  }
+}
+
+async function writeResolvedWorkspaceFile(
+  targetPath: string, payload: WorkspaceFileWritePayload, hints: WorkspaceEncodingHints
+): Promise<WorkspaceFileWriteResult> {
+  // Atomic write: stage into a sibling `.tmp` then `rename` over the target.
+  // On POSIX (and NTFS via Win32 MoveFileEx with REPLACE_EXISTING, which Node uses)
+  // this is atomic within a single filesystem, so a crash mid-write leaves the
+  // previous version intact rather than producing a half-written file.
+  if (payload.expectedMtimeMs !== undefined && payload.force !== true) {
+    const current = await stat(targetPath).catch(() => null)
+    if (!current || current.mtimeMs !== payload.expectedMtimeMs) {
+      return {
+        ok: false,
+        code: 'modified_on_disk',
+        message: 'This file changed on disk after it was opened.',
+        ...(current ? { mtimeMs: current.mtimeMs } : {})
+      }
+    }
+  }
+  // Work only replaces a document with a matching, losslessly encodable baseline.
+  // Comparing the bytes catches same-size external edits even with coarse mtimes.
+  const expected = payload.expectedContent
+  const changed = { ok: false, code: 'modified_on_disk', message: 'The file changed on disk. Review both versions before saving.' } as const
+  const before = expected === undefined ? null : await stat(targetPath).catch(() => null)
+  let output: string | Buffer = payload.content
+  let hint: WorkspaceTextEncoding | undefined
+  if (payload.convertToUtf8 && expected === undefined) return changed
+  if (expected !== undefined) {
+    if (!before?.isFile() || before.size > WORKSPACE_TEXT_PREVIEW_MAX_BYTES) return changed
+    const bytes = await readFile(targetPath).catch(() => null)
+    if (!bytes) return changed
+    const baseline = payload.expectedEncoding ?? await hints.get(targetPath, bytes)
+    const encoded = encodeCheckedWorkspaceText(bytes, expected, payload.content, baseline, payload.convertToUtf8)
+    if (encoded === 'modified_on_disk') return changed
+    if (encoded === 'encoding_error') {
+      return {
+        ok: false, code: 'encoding_error',
+        message: 'Cannot save without losing characters in the original encoding. Save a UTF-8 copy instead. The file was not changed.'
+      }
+    }
+    output = encoded.bytes
+    if (!detectTextBom(output) && (encoded.encoding !== 'utf-8' || payload.convertToUtf8)) hint = encoded.encoding
+  } else {
+    await mkdir(dirname(targetPath), { recursive: true })
+  }
+  const tmpPath = `${targetPath}.${randomUUID()}.tmp`
+  try {
+    await writeFile(tmpPath, output, { flag: 'wx', mode: before?.mode })
+    // Publish the revision's decoder before rename can fire a watcher. If the
+    // preference cannot be persisted, leave the original file untouched.
+    if (Buffer.isBuffer(output)) await hints.remember(targetPath, output, hint)
+    if (before) {
+      const now = await stat(targetPath).catch(() => null)
+      if (!now || before.dev !== now.dev || before.ino !== now.ino || before.size !== now.size ||
+          before.mtimeMs !== now.mtimeMs || before.ctimeMs !== now.ctimeMs) {
+        await unlink(tmpPath)
+        return changed
+      }
+    }
+    await rename(tmpPath, targetPath)
+  } catch (writeError) {
+    // Best-effort cleanup; ignore if the tmp file isn't there.
+    await unlink(tmpPath).catch(() => undefined)
+    throw writeError
+  }
+  const saved = await stat(targetPath)
+  return {
+    ok: true,
+    path: targetPath,
+    savedAt: new Date().toISOString(),
+    mtimeMs: saved.mtimeMs
   }
 }
 

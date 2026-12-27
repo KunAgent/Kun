@@ -75,6 +75,7 @@ import {
 } from './use-settings-domain-operations'
 import { useSettingsGuiUpdate } from './use-settings-gui-update'
 import { useSettingsPersistence } from './use-settings-persistence'
+import type { ProviderReferenceDestination } from './provider-deletion'
 import { useSettingsRouteSynchronization } from './use-settings-route-synchronization'
 import { useSettingsViewBootstrap } from './use-settings-view-bootstrap'
 
@@ -545,6 +546,12 @@ export function SettingsView(): ReactElement {
     goBack: guardedGoBack,
     flushPendingSave,
     openStorageSettings: () => setCategory('storage'),
+    openProviderReference: (destination: ProviderReferenceDestination) => {
+      if (destination === 'schedule') return useChatStore.getState().openSchedule()
+      if (destination === 'workflow') return useChatStore.getState().openWorkflow()
+      if (destination === 'im') return useChatStore.getState().openClaw()
+      setCategory(destination)
+    },
     settingsSection,
     form,
     provider,

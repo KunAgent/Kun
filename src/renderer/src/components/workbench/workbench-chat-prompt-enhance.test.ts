@@ -18,8 +18,9 @@ let container: HTMLDivElement
 let root: Root
 
 function CodeComposer() {
+  const activeThreadId = useChatStore((state) => state.activeThreadId)
   const { handleSend } = useWorkbenchComposerSubmitController(controllerParams({
-    route: 'chat', input: undefined, activeThreadId: null, workspaceRoot: '/repo', setInput: setComposerDraft, sendMessage
+    route: 'chat', input: undefined, activeThreadId, workspaceRoot: '/repo', setInput: setComposerDraft, sendMessage
   }))
   return createElement(ChatComposerSurface, {
     emptyTaskLayout: true,
@@ -68,6 +69,51 @@ afterEach(async () => {
   setComposerDraft('')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+describe('Code composer drafts', () => {
+  it('returns a rejected send to its owner without changing another conversation', async () => {
+    let finish!: (sent: boolean) => void
+    sendMessage.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve }))
+    await act(async () => {
+      useChatStore.setState({ activeThreadId: 'pending-a' })
+      setComposerDraft('  保留缩进\n第二行  ')
+    })
+    await act(async () => sendButton().click())
+    expect(sendMessage).toHaveBeenCalledOnce()
+    expect(textarea().value).toBe('')
+    await act(async () => {
+      useChatStore.setState({ activeThreadId: 'pending-b' })
+      setComposerDraft('会话 B 的新内容')
+      finish(false)
+    })
+    expect(textarea().value).toBe('会话 B 的新内容')
+    await act(async () => useChatStore.setState({ activeThreadId: 'pending-a' }))
+    expect(textarea().value).toBe('  保留缩进\n第二行  ')
+  })
+
+  it('switches the visible draft with the conversation and consumes only the sent one', async () => {
+    const select = async (activeThreadId: string | null) => {
+      await act(async () => useChatStore.setState({ activeThreadId }))
+    }
+    await select('draft-a')
+    expect(textarea().value).toBe('')
+    await act(async () => setComposerDraft('草稿 A\n第二行'))
+    await select('draft-b')
+    expect(textarea().value).toBe('')
+    await act(async () => setComposerDraft((current) => `${current}草稿 B`))
+    await select('draft-a')
+    expect(textarea().value).toBe('草稿 A\n第二行')
+    await act(async () => sendButton().click())
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith('草稿 A\n第二行', 'agent', expect.anything())
+    await select('draft-b')
+    expect(textarea().value).toBe('草稿 B')
+    await act(async () => setComposerDraft(''))
+    await select('draft-a')
+    expect(textarea().value).toBe('')
+    await select(null)
+    expect(textarea().value).toBe(original)
+  })
 })
 
 describe('Code composer submit after prompt enhancement', () => {

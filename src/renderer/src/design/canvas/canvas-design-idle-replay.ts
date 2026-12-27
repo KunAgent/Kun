@@ -81,6 +81,7 @@ export function replayIdleDesignCanvas(options: {
   target?: CanvasDesignDocumentTarget
   ready: boolean
   executeOptions?: ExecuteOpsOptions
+  optionsForTurn?: (blocks: readonly ChatBlock[]) => ExecuteOpsOptions | undefined
   errorKey?: string
   affectedIds: Set<string>
   errors: OpError[]
@@ -98,13 +99,19 @@ export function replayIdleDesignCanvas(options: {
   if (!target || !threadId || !options.ready) return
   if (state.activeThreadId !== threadId) return
   if (state.currentTurnId || state.busy || threadHasPendingRuntimeWork(state.blocks)) return
+  if (target.acceptThreadTurns) {
+    replayDurablePptCanvasToolBlocks({
+      threadId, blocks: state.blocks,
+      onToolBlock: (block, blocks, replayKey, turnId) => options.applyToolBlock(block, { blocks, replayKey, turnId })
+    })
+  }
   replayDurableDesignCanvasTurns({
     threadId,
     blocks: state.blocks,
     target,
     onTurnStart: options.resetTurn,
-    onAssistantText: (text, replayKey) => {
-      const result = applyDurableCanvasOpsSince(text, 0, replayKey, options.executeOptions)
+    onAssistantText: (text, replayKey, blocks) => {
+      const result = applyDurableCanvasOpsSince(text, 0, replayKey, options.optionsForTurn?.(blocks) ?? options.executeOptions)
       result.affectedIds.forEach((id) => options.affectedIds.add(id))
       options.errors.push(...result.errors)
     },

@@ -9,6 +9,16 @@ import type {
 } from '@shared/workspace-file'
 import { writeDesignWorkspaceFile } from './design-persistence-coordinator'
 
+// This capability is intentionally not persisted. A rehydrated or imported
+// version with a missing file is never treated as a fresh reservation.
+const deferredScreens = new WeakSet<object>()
+export function deferScreenPreview(version: object): void {
+  deferredScreens.add(version)
+}
+export function takeDeferredScreen(version: object): boolean {
+  return deferredScreens.delete(version)
+}
+
 type DesignPreviewPrepareApi = {
   readWorkspaceFile?: (options: WorkspaceFileTarget) => Promise<WorkspaceFileReadResult>
   writeWorkspaceFile?: (payload: WorkspaceFileWritePayload) => Promise<WorkspaceFileWriteResult>
@@ -207,6 +217,15 @@ export function buildDesignPreviewSkeleton(relativePath: string): string {
 `
 }
 
+/** A requested base is never optional. A failed read must not turn an edit into a new page. */
+export async function readDesignHtmlBase(workspaceRoot: string, path: string, api = currentPrepareApi()): Promise<string> {
+  if (!path.trim() || !api?.readWorkspaceFile) throw new Error(`Cannot read the selected design version: ${path}`)
+  const read = await api.readWorkspaceFile({ path, workspaceRoot })
+  if (!read.ok) throw new Error(`Cannot read the selected design version ${path}: ${read.message}`)
+  if (read.truncated || designPreviewRenderState(read.content) === 'transient') throw new Error(`The selected design version is incomplete or empty: ${path}`)
+  return read.content
+}
+
 export async function prepareDesignPreviewFile(
   workspaceRoot: string,
   relativePath: string,
@@ -223,16 +242,13 @@ export async function prepareDesignPreviewFile(
   let source: 'base' | 'skeleton' = 'skeleton'
   let content = buildDesignPreviewSkeleton(relativePath)
 
-  if (basePath && typeof resolvedApi.readWorkspaceFile === 'function') {
-    const read = await resolvedApi
-      .readWorkspaceFile({ path: basePath, workspaceRoot })
-      .catch((error: unknown): WorkspaceFileReadResult => ({
-        ok: false,
-        message: error instanceof Error ? error.message : String(error)
-      }))
-    if (read.ok && read.content.trim()) {
-      content = read.content
+  if (basePath !== undefined) {
+    if (basePath === relativePath) return { ok: false, message: 'The preview cannot replace the selected design version.' }
+    try {
+      content = await readDesignHtmlBase(workspaceRoot, basePath, resolvedApi)
       source = 'base'
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
   }
 

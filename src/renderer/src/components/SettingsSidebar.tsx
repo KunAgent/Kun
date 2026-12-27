@@ -252,7 +252,7 @@ export function SettingsSidebar({
                       onFocus={() => onPreloadCategory?.(item.category)}
                       onClick={() => setCategory(item.category)}
                     >
-                      <item.icon className="ds-settings-nav-icon" size="1.75rem" trigger="parent" />
+                      <item.icon className="ds-settings-nav-icon" size="1.375rem" trigger="parent" />
                       <span className="min-w-0 flex-1 truncate">{settingsNavigationLabel(item, t)}</span>
                     </button>
                   )

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { KunLoader } from '../KunLoader'
+import { ConversationLoading } from '../chat/ConversationLoading'
 import { WorkbenchConversationStage, type WorkbenchConversationStageProps } from './WorkbenchConversationStage'
 import { normalizeWorkbenchRoute } from './workbench-route'
 import { PaperNoticeToast } from '../paper/PaperNoticeToast'
@@ -12,6 +13,8 @@ import { closeAddAssistantDialog, openAssistantConversation, useAssistantNavigat
 import { closeWardrobePage } from '../wardrobe/wardrobe-route'
 import { useArtifactLibraryStore } from '../../artifacts/artifact-library-store'
 import { WorkTabStrip } from '../write/WorkTabStrip'
+import type { WorkPromptSubmit } from '../../write/work-session-actions'
+import { WorkProjectHost } from '../write/project/WorkProjectHost'
 import { useComposerDraftText } from '../../store/composer-draft-store'
 import { AgentChatStage, WorkPaperHost, WriteWorkspaceView } from './workbench-mode-stages'
 import '../write/work-tabs.css'
@@ -60,7 +63,7 @@ type WriteStageProps = {
   onToggleLeftSidebar: () => void
   input: string
   setInput: (value: string) => void
-  onSubmitPrompt?: (value: string) => void
+  onSubmitPrompt?: WorkPromptSubmit
   /** Attach a base64 image to the composer (paper reader region capture). */
   onAttachImage?: (input: { dataBase64: string; name: string }) => Promise<boolean>
   onOpenAgentSettings?: () => void
@@ -86,9 +89,9 @@ export type WorkbenchStageRouterProps = {
   }
 }
 
-function WorkbenchPaneFallback(): ReactElement {
+function WorkbenchPaneFallback({ conversation = false }: { conversation?: boolean }): ReactElement {
   const { t } = useTranslation('common')
-  return <KunLoader fill label={t('loading')} />
+  return conversation ? <ConversationLoading label={t('loading')} /> : <KunLoader fill label={t('loading')} />
 }
 
 /**
@@ -127,6 +130,7 @@ function WriteStage({ write, route, chat }: {
   }), [write.leftSidebarCollapsed, write.onToggleLeftSidebar])
   return (
     <WorkStageChromeContext.Provider value={chrome}>
+      <WorkProjectHost input={write.input} setInput={write.setInput} />
       <div className={`work-tab-host flex min-h-0 min-w-0 flex-1 flex-col${remoteMobile ? '' : ' has-tab-strip'}`}>
         {route === 'papers' ? (
           <PapersSurface leftSidebarCollapsed={write.leftSidebarCollapsed} onToggleLeftSidebar={write.onToggleLeftSidebar}
@@ -194,7 +198,7 @@ export function WorkbenchStageRouter({
     >
       <div className="ds-stage-route-host relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {normalizedRoute === 'agent-chat' ? (
-          <Suspense fallback={<WorkbenchPaneFallback />}>
+          <Suspense fallback={<WorkbenchPaneFallback conversation />}>
             {/* The 对话 tour points at the whole conversation area, whichever kind is open. */}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-agent-chat-stage>
               <AgentChatStage onOpenThread={onOpenThread} onOpenPlugins={onOpenPlugins}

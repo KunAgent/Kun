@@ -27,6 +27,14 @@ export class XGrokError extends Error {
   constructor(readonly code: string, message: string) { super(message) }
 }
 
+/** Stock Grok 1.x and the unified 2.x CLI both keep the isolated X flags. */
+export function grokCliSupportsX(versionOutput: string): boolean {
+  const version = semver.coerce(versionOutput)
+  if (!version) return false
+  if (semver.satisfies(version, `>=${GROK_CLI_MIN_VERSION} <2`)) return true
+  return /\[unified\]/i.test(versionOutput) && semver.gte(version, '2.0.0')
+}
+
 function executableEnvironment(): NodeJS.ProcessEnv {
   const base = harnessExecutableEnv()
   const path = (base.PATH ?? '').split(delimiter).filter((entry) => isAbsolute(entry)).join(delimiter)
@@ -116,9 +124,9 @@ export async function runGrokCli(options: {
     const env = grokEnvironment(directory, authPath)
     const common = { cwd, isolatedEnv: env, signal }
     const versionResult = await spawnCaptured(executable, ['--version'], { ...common, timeoutMs: VERSION_TIMEOUT_MS })
-    const version = semver.coerce(versionResult.stdout || versionResult.stderr)
-    if (versionResult.exitCode !== 0 || !version || !semver.satisfies(version, `>=${GROK_CLI_MIN_VERSION} <2`)) {
-      throw new XGrokError('unsupported_cli', `Install Grok CLI 1.x, version ${GROK_CLI_MIN_VERSION} or later, to connect X.`)
+    const versionOutput = `${versionResult.stdout}\n${versionResult.stderr}`
+    if (versionResult.exitCode !== 0 || !grokCliSupportsX(versionOutput)) {
+      throw new XGrokError('unsupported_cli', `Install Grok CLI ${GROK_CLI_MIN_VERSION} or later, including the unified 2.x build, to connect X.`)
     }
 
     const socketArgs = ['--leader-socket', join(directory, 'g.sock')]

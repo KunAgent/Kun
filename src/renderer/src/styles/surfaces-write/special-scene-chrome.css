@@ -507,26 +507,6 @@ html:is(
   }
 }
 
-html[data-focus-mode='on'] .ds-ui-plugin-decor-layer,
-html[data-focus-mode='on'] .ds-ui-plugin-character-layer,
-html[data-focus-mode='on'] .ds-ui-plugin-readability-scrim,
-html[data-focus-mode='on'] .ds-ui-plugin-scene-stage-layer,
-html[data-focus-mode='on'] .ds-ui-plugin-scene-visual-zone {
-  display: none !important;
-}
-
-html[data-focus-mode='on'] .ds-ui-plugin-stage-content {
-  --ds-chat-content-effective-max-width: min(
-    var(--ds-chat-content-max-width, 56rem),
-    max(0px, calc(100cqw - 5.25rem))
-  );
-}
-
-html[data-focus-mode='on'] .ds-message-timeline-content,
-html[data-focus-mode='on'] .ds-floating-composer {
-  translate: none !important;
-}
-
 .ds-chat-stage[data-terminal-open='true'] .ds-ui-plugin-decor-layer,
 .ds-chat-stage[data-terminal-open='true'] .ds-ui-plugin-character-layer,
 .ds-chat-stage[data-terminal-open='true'] .ds-ui-plugin-readability-scrim,

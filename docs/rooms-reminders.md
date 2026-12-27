@@ -14,16 +14,46 @@ active private conversation turn. Model arguments never select an identity.
 `kun/src/contracts/room-reminders.ts` retains schema-v1 compatibility. Existing
 records with no scheduling options remain one-off reminders. States are
 `scheduled`, `paused`, `fired`, `cancelled`, and `expired`. Ended records cannot
-be resumed. `occurrence` counts committed wakes. `firedAt` and `firedRequestId`
+be resumed. `occurrence` counts scheduled occurrences, including local checks. `firedAt` and `firedRequestId`
 identify the latest wake, including while a recurrence remains scheduled.
 
 Limits are a 60-second minimum initial delay, 30-day maximum explicit initial
 delay, 20 active schedules per agent (including paused), 24 actual wakes per
 rolling 24 hours, chain depth 3, seven-day lateness allowance, 50 list results,
-and 200 due records processed per runtime tick. Recurrence intervals are at
-least one hour. A per-agent `room_reminder_budget` CAS ledger serializes
-admission and fire accounting; creation and updates/resumption also check
-upcoming reservations. Historical fires still count after a schedule ends.
+and 200 due records processed per runtime tick. Ordinary recurrence intervals are at
+least one hour; local preflights can run every 15 minutes. A per-agent
+`room_reminder_budget` CAS ledger serializes admission and fire accounting.
+The desktop forecast warns about projected overages; actual charges against
+the wake budget happen at execution. Historical fires still count after a schedule ends.
+
+## Local Git patrols
+
+Connect a repository root in a native Kun private chat. In the desktop patrol
+panel, choose **Local Git** under schedules, or type `每小时巡检本地仓库`.
+A room can have one active rule per repository, including paused rules. Cancel
+an old rule before replacing it. The host must be running; GitHub is not needed.
+
+- By default the host reads Git status, not file contents for a model. It
+  reports changes to branch, HEAD, conflict and working tree status, and
+  divergence from *locally cached* upstream refs. It does not fetch or write
+  to the index. A workspace change does not retarget an existing rule.
+- **AI review** is opt-in (`每小时巡检本地仓库，有变化时用 AI 审阅代码`).
+  Try it locally first: `/reminders/preview` returns the model and scope counts
+  without sending a patch. Confirm to allow future filtered relative paths and
+  patch hunks to go to that API model. A changed repository or model destination
+  requires fresh consent. Secret filtering is heuristic: leave AI off for code
+  that must not be shared. API charges may apply.
+- The baseline is HEAD at creation. The review compares the tracked working
+  tree with the previous baseline, including commits since the last check.
+  Branch switches rebase the comparison on the new HEAD. Untracked files,
+  submodules and unsupported files are excluded. The limit is 12 source files
+  and 24,000 diff characters per review; skipped files are not a review backlog.
+  Unchanged patches and committing an already reviewed patch do not wake the model.
+- Model requests share the rolling wake budget. The forecast assumes every
+  check needs a review. Reviews have no tools or chat history and run no tests.
+  Findings appear in the private desktop chat. No findings means no message.
+  Failed reviews keep the last cursor for the next check. See run history for
+  skips, failures and throttling. Raw patches are not stored in the reminder.
 
 ## Scheduling and controls
 

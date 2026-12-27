@@ -1,8 +1,10 @@
+import { explainProjectChoice, handoffProject } from '../../rooms/room-project-actions.js'
+import { projectInbox, projectDetail } from '../../rooms/room-projects.js'
 import { z } from 'zod'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
 import { RoomIdSchema } from '../../contracts/rooms.js'
 import { ResolveWorkbenchLinkSchema, WorkbenchDirectorySchema, WorkbenchLinkStatusSchema } from '../../contracts/workbench-links.js'
-import { buildWorkbenchPlan, confirmWorkbenchLink, dismissWorkbenchLink, requestWorkbenchCancel, runNowWorkbenchLink,
+import { acceptWorkbenchResult, buildWorkbenchPlan, confirmWorkbenchLink, dismissWorkbenchLink, requestWorkbenchCancel, runNowWorkbenchLink,
   setSeriesPaused, skipMissedWorkbenchLink, snoozeWorkbenchLink, updateScheduledWorkbenchLink, watchWorkbenchThread } from '../../workbench-bridge/actions.js'
 import { listWorkbenchLinks, readWorkbenchLink } from '../../workbench-bridge/link-store.js'
 import type { Router, RouteContext } from '../router.js'
@@ -31,6 +33,25 @@ const ListQuery = z.object({
  * a card with a tool; accepting, dismissing or stopping it is bound to these routes.
  */
 export function registerWorkbenchLinkRoutes(add: Add): void {
+  add('GET', '/v1/rooms/:roomId/project-inbox', async (rooms, _request, { params }) => projectInbox(rooms.deps, params.roomId))
+  add('GET', '/v1/rooms/:roomId/project-inbox/:targetId', async (rooms, request, { params }) => {
+    const linkId = RoomIdSchema.optional().parse(new URL(request.url).searchParams.get('linkId') ?? undefined)
+    return projectDetail(rooms.deps, params.roomId, RoomIdSchema.parse(params.targetId), linkId)
+  })
+  add('POST', '/v1/rooms/:roomId/project-inbox/:targetId/handoff', async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => handoffProject(rooms.deps, rooms.service, params.roomId, RoomIdSchema.parse(params.targetId), input))
+  })
+  add('POST', '/v1/rooms/:roomId/project-inbox/:targetId/explain', async (rooms, request, { params }) =>
+    explainProjectChoice(rooms.deps, rooms.service, params.roomId, RoomIdSchema.parse(params.targetId), await body(request), request.signal))
+  add('POST', '/v1/rooms/:roomId/workbench-links/:linkId/accept', async (rooms, request, { params }) =>
+    ({ link: await acceptWorkbenchResult(rooms.workbench, params.roomId, RoomIdSchema.parse(params.linkId), await body(request)) }))
+  add('GET', '/v1/rooms/:roomId/session-watch', (rooms, request, { params }) => {
+    const query = new URL(request.url).searchParams
+    return rooms.sessionWatch.dashboard(params.roomId, query.get('candidates') === '1', query.get('threadId'))
+  })
+  add('POST', '/v1/rooms/:roomId/session-watch', async (rooms, request, { params }) =>
+    rooms.sessionWatch.command(params.roomId, await body(request)))
   add('GET', '/v1/rooms/:roomId/workbench-links', async (rooms, request, { params }) => {
     const query = ListQuery.parse(Object.fromEntries(new URL(request.url).searchParams.entries()))
     const status = query.status ? z.array(WorkbenchLinkStatusSchema).parse(query.status.split(',')) : undefined

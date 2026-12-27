@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { LocalSanottsAssetProgress } from '@shared/local-sanotts'
+import type { SpeakSettings } from '../components/chat/speak-assets'
 
 export type SpeakPhase =
   /** Nothing is speaking. */
@@ -24,11 +25,8 @@ export type SpeakDownloadState = {
 }
 
 type SpeakStoreState = {
-  /**
-   * Whether the Speak answer action is turned on in settings. `null` until the
-   * first settings read lands, so the action stays hidden rather than flashing.
-   */
-  enabled: boolean | null
+  /** Shared by the Speak action and saved recording lookup. Null until resolved. */
+  settings: SpeakSettings | null
   /** Assistant block currently owning playback; only one speaks at a time. */
   activeBlockId: string | null
   phase: SpeakPhase
@@ -39,9 +37,9 @@ type SpeakStoreState = {
   errorBlockId: string | null
   recordingNotice: string | null
   setRecordingNotice: (notice: string | null) => void
-  /** Chunks finished / total, used for the inline progress hint. */
+  /** Chunks queued for playback and an estimate, not playback progress. */
   progress: { spoken: number; total: number } | null
-  setEnabled: (enabled: boolean) => void
+  setSettings: (settings: SpeakSettings) => void
   start: (blockId: string) => void
   setPhase: (phase: SpeakPhase) => void
   setDownload: (download: SpeakDownloadState | null) => void
@@ -60,12 +58,12 @@ const IDLE = {
 
 export const useSpeakStore = create<SpeakStoreState>((set) => ({
   ...IDLE,
-  enabled: null,
+  settings: null,
   error: null,
   errorBlockId: null,
   recordingNotice: null,
   setRecordingNotice: (recordingNotice) => set({ recordingNotice }),
-  setEnabled: (enabled) => set({ enabled }),
+  setSettings: (settings) => set({ settings }),
   start: (blockId) =>
     set({ activeBlockId: blockId, phase: 'preparing', download: null, progress: null, error: null, recordingNotice: null }),
   setPhase: (phase) => set((state) => (state.activeBlockId ? { phase } : state)),
@@ -73,6 +71,6 @@ export const useSpeakStore = create<SpeakStoreState>((set) => ({
   setProgress: (progress) => set({ progress }),
   fail: (error, blockId) => set({ ...IDLE, error, errorBlockId: blockId ?? null }),
   clearError: () => set({ error: null }),
-  reset: () => set({ ...IDLE })
+  reset: () => set({ ...IDLE, recordingNotice: null })
 }))
 

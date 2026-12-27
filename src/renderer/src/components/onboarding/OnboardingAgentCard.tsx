@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { Check, Copy, X } from 'lucide-react'
+import { useEffect, useRef, type ReactElement } from 'react'
+import { Check, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import { managedHarnessAccountId, type ManagedHarnessAccountId } from '../../../../../kun/src/contracts/harness-accounts'
@@ -8,6 +8,7 @@ import { AgentIcon } from '../agent-icon'
 import { setupLoginCommand } from '../ade/agent-center-actions'
 import { useAgentEnablement } from '../ade/use-agent-enablement'
 import { shortAgentVersion, type OnboardingAgentStatus } from './onboarding-agents'
+import { OnboardingLoginCommand } from './OnboardingLoginCommand'
 
 const PHASE_PROGRESS = { preparing: '18%', checking: '62%', activating: '92%' } as const
 
@@ -34,7 +35,6 @@ export function OnboardingAgentCard({ row, settings, status, platform, active, q
   const startedRef = useRef(false)
   const settledRef = useRef(onSettled)
   settledRef.current = onSettled
-  const [copied, setCopied] = useState(false)
   const name = row.definition.displayName
 
   useEffect(() => {
@@ -54,14 +54,6 @@ export function OnboardingAgentCard({ row, settings, status, platform, active, q
   const state = gate.checking ? 'checking' : gate.error ? 'failed' : queued ? 'queued'
     : status === 'connected' ? 'connected' : status
   const errorText = gate.error ? (gate.error.startsWith('agentEnablement.') ? tc(gate.error) : gate.error) : ''
-
-  const copyLogin = (): void => {
-    if (!login) return
-    void navigator.clipboard?.writeText(login.command).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
-    }).catch(() => undefined)
-  }
 
   const statusLine = (): ReactElement => {
     if (state === 'checking') {
@@ -135,10 +127,7 @@ export function OnboardingAgentCard({ row, settings, status, platform, active, q
         </>
       ) : null}
       {state === 'login' && login ? (
-        <button type="button" className="kun-onb-btn" onClick={copyLogin}>
-          {copied ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
-          {t(copied ? 'onboarding.agents.copied' : 'onboarding.agents.copyCommand')}
-        </button>
+        <OnboardingLoginCommand key={login.command} command={login.command} name={name} />
       ) : null}
       {owner && (state === 'login' || state === 'failed') ? (
         <button type="button" className="kun-onb-btn" onClick={() => onManageAccount(owner)}>

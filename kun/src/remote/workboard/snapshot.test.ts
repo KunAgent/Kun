@@ -7,6 +7,49 @@ import { putRoomDocument } from '../../rooms/room-service.js'
 import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import { RoomThreadContextSchema } from '../../contracts/thread-room-context.js'
 describe('workboard durable metadata projection', () => {
+  it('bounds cold reads, prioritizes live and unread tasks and eventually covers old failures', async () => {
+    const f = await remoteFixture()
+    try {
+      const now = Date.now(), old = new Date(now - 3600000).toISOString()
+      const code = await f.code(), started = await f.h.turns.startTurn({ threadId: code.id, request: { prompt: 'work' } })
+      const record = (await f.h.threads.getMetadata(code.id))!
+      const [summary] = await f.h.threads.list()
+      const rows = Array.from({ length: 990 }, (_, index) => ({
+        ...summary, id: `cold_${index}`, updatedAt: old, status: 'idle' as const
+      }))
+      rows.push({ ...rows[0], id: 'unread' })
+      vi.spyOn(f.h.threads, 'list').mockResolvedValue([...rows, { ...summary, updatedAt: old, status: 'running' }])
+      const metadata = vi.spyOn(f.h.threads, 'getMetadata').mockImplementation(async id => ({
+        ...record, id, status: id === code.id ? 'running' : 'idle', updatedAt: old, turns: record.turns.map(turn => ({
+          ...turn, threadId: id, finishedAt: old,
+          status: id === code.id ? 'running' : id === 'cold_989' ? 'failed' : 'completed'
+        }))
+      }))
+      const sample = () => workboardSnapshot(f.runtime, now, { unread: 'completed' })
+      let snapshot = await sample()
+      expect(snapshot.complete).toBe(false)
+      expect(snapshot.sessions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: code.id, runId: started.turnId, phase: 'running' }),
+        expect.objectContaining({ id: 'unread', phase: 'completed', unread: true })
+      ]))
+      for (let poll = 0; poll < 32 && !snapshot.complete; poll++) {
+        expect(metadata.mock.calls.length).toBeLessThanOrEqual(66)
+        metadata.mockClear()
+        snapshot = await sample()
+      }
+      expect(snapshot.complete).toBe(true)
+      expect(snapshot.sessions).toContainEqual(expect.objectContaining({ id: 'cold_989', phase: 'failed' }))
+      metadata.mockClear()
+      await sample()
+      expect(metadata).toHaveBeenCalledTimes(3)
+      rows[0].latestSeq = (rows[0].latestSeq ?? 0) + 1
+      await sample()
+      expect(metadata).toHaveBeenCalledWith('cold_0')
+      const attention = await workboardSnapshot(f.runtime, now, { cold_1: 'completed' })
+      expect(attention.sessions).toContainEqual(expect.objectContaining({ id: 'cold_1', unread: true }))
+    } finally { await f.close() }
+  })
+
   it('projects one human-blocked Code execution without items, text or hidden worker sessions', async () => {
     const f = await remoteFixture()
     try {

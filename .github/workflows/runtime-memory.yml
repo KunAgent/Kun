@@ -1,0 +1,65 @@
+name: Runtime memory comparison
+
+# Optional platform comparison. The short Ubuntu gate lives in ci-tests.yml.
+# Keep the 8/24-hour runs on dedicated hosts, outside hosted runner time limits.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes per platform (0 runs the short suite)
+        type: choice
+        default: '0'
+        options: ['0', '15', '60']
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.1'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            kun/package-lock.json
+      - name: Set up a virtual display on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+      - name: Prepare the universal Service Manager
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - name: Measure isolated Runtime and check recovery
+        env:
+          KUN_MEMORY_SOAK_MINUTES: ${{ inputs.minutes }}
+        run: npm --prefix kun run test:memory-growth
+      - name: Build desktop from the same revision
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npm run build:app
+      - name: Measure built desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          node ./scripts/configure-linux-chrome-sandbox.cjs --resources node_modules/electron/dist/resources
+          xvfb-run -a npm run smoke:idle-memory -- --report-only --idle-seconds 45
+      - name: Measure built desktop (macOS and Windows)
+        if: runner.os != 'Linux'
+        run: npm run smoke:idle-memory -- --report-only --idle-seconds 45
+      - name: Preserve the isolated desktop samples for same-platform comparisons
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-memory-${{ matrix.os }}-${{ github.sha }}
+          path: dist/idle-memory-smoke/idle-memory-report.json
+          if-no-files-found: error
+          retention-days: 7

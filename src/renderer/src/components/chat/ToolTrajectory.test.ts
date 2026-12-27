@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import type { ToolPresentationState } from '@shared/tool-presentation'
+import { chatBlockFromItem, mergeChatBlocks } from '../../agent/kun-mapper'
 import { ProcessSectionRow } from './message-timeline-process'
 import { layoutTrajectory, recentTrajectoryTools, trajectoryGroups } from './tool-trajectory'
 
@@ -21,6 +22,15 @@ function tool(id: string, state: ToolPresentationState, parallelBatchId?: string
     status: state === 'completed' ? 'success' : state === 'failed' || state === 'canceled' ? 'error' : 'running',
     meta: { toolName: 'read', parallelBatchId, toolPresentation: { version: 1, source: 'native', state, kind: 'read' } }
   }
+}
+
+function command(id: string, completed = true, toolName = 'bash'): ChatBlock {
+  const common = { threadId: 'thread', turnId: 'turn', role: 'tool', callId: id, toolName,
+    createdAt: '2026-01-01T00:00:00Z' } as const
+  const call = chatBlockFromItem({ ...common, id, kind: 'tool_call', status: 'running', arguments: { command: 'git status' } })!
+  if (!completed) return call
+  return mergeChatBlocks([call, chatBlockFromItem({ ...common, id: `out-${id}`, kind: 'tool_result', status: 'completed',
+    output: { exit_code: 0, output: 'OK' } })!])[0]
 }
 
 const done = tool('start', 'completed')
@@ -45,15 +55,32 @@ describe('tool trajectory geometry', () => {
     expect(nodes[1].merge).toMatch(/9 6412$/)
   })
 
+  it('shares one side line per serial run, never across turns or unmounted rows', () => {
+    const steps = [command('one'), command('two'), command('three'), { ...command('other'), turnId: 'other' }]
+    const groups = trajectoryGroups(steps)
+    const centers = new Map(steps.map((step, index) => [step.id, [16, 76, 236, 268][index]]))
+    const nodes = layoutTrajectory(groups, centers)
+    expect(nodes.map(node => node.wire.includes(' C'))).toEqual([true, false, false, true])
+    expect(nodes.map(node => Boolean(node.merge))).toEqual([false, false, true, true])
+    expect(nodes[2].wire).toBe('M31 80 V236')
+    centers.delete(steps[1].id)
+    const clipped = layoutTrajectory(groups, centers)
+    expect(clipped[0].merge).toBeUndefined()
+    expect(clipped[1].wire).toBe('M31 222 V236')
+    expect(clipped[1].trunk).toBe('M9 222 V250')
+  })
+
   it('retains an active batch ahead of queued calls and clips older groups as a whole', () => {
     const queue = Array.from({ length: 8 }, (_, i) => tool(`q${i}`, 'pending'))
     const recent = recentTrajectoryTools([done, ...fork, ...queue])
     expect(recent).toHaveLength(4)
-    expect(recent).toEqual([done, ...fork, queue[0]])
+    expect(recent).toEqual([...fork, queue[0], queue[1]])
+    expect(recentTrajectoryTools(queue)).toEqual(queue.slice(0, 4))
+    expect(recentTrajectoryTools([])).toEqual([])
     const full = [...settled, tool('c', 'completed', 'batch'), tool('d', 'completed', 'batch')]
     expect(recentTrajectoryTools([done, ...full, ...queue])).toEqual(full)
     const tail = [tool('x', 'completed'), tool('y', 'completed'), tool('z', 'running')]
-    expect(recentTrajectoryTools([...settled, ...tail])).toEqual(tail)
+    expect(recentTrajectoryTools([...settled, ...tail])).toEqual([tail[2]])
   })
 })
 
@@ -80,7 +107,92 @@ describe('live process trajectory', () => {
     vi.unstubAllGlobals()
   })
 
+  it('does not dispatch a ready placeholder or a suppressed result, but draws the actual call', async () => {
+    const ready: ToolBlock = { kind: 'tool', id: 'tool_turn_a', turnId: 'turn', status: 'running', summary: 'bash',
+      meta: { callId: 'a', toolName: 'bash', runtimeStatus: 'tool_call_ready' } }
+    const skipped: ToolBlock = { ...ready, id: 'skipped', status: 'error',
+      meta: { callId: 'skip', sourceItemKind: 'tool_result', toolCallSuppressed: true } }
+    await render([skipped, ready])
+    expect(host.querySelector('[data-branch], .ds-trace-draw')).toBeNull()
+    expect(host.querySelector('.ds-trace-preview-row[data-state="pending"]')).not.toBeNull()
+    const running: ToolBlock = { ...ready, meta: { ...ready.meta, sourceItemKind: 'tool_call' } }
+    await render([skipped, running])
+    expect(host.querySelectorAll('[data-branch="tool"].ds-trace-draw')).toHaveLength(1)
+    expect(host.querySelector('.ds-trace-join')).toBeNull()
+    await render([skipped, { ...running, status: 'success', meta: { ...running.meta, sourceItemKind: 'tool_result' } }])
+    expect(host.querySelector('[data-branch="tool"]')).toBeNull()
+    expect(host.textContent).toContain('toolStateNotRun')
+  })
+
+  it('folds three successful commands into the existing summary while the model is still thinking', async () => {
+    const complete = [command('a'), command('b'), command('c')]
+    await render([complete[0], complete[1], command('c', false)])
+    expect(host.querySelectorAll('.ds-trace-preview-row')).toHaveLength(1)
+    expect(host.querySelector('.ds-trace-preview-row')?.getAttribute('data-state')).toBe('running')
+    expect(host.querySelector('.ds-trace-join')).toBeNull()
+    expect(host.textContent).not.toContain('git status')
+    await render(complete)
+    expect(host.querySelector('.ds-trace-preview, .ds-trace-rail')).toBeNull()
+    const summary = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
+    expect(summary.textContent).toContain('groupRanCommands')
+    expect(host.textContent).not.toContain('git status')
+    await act(async () => summary.click())
+    expect(host.querySelectorAll('[data-trajectory-row]')).toHaveLength(3)
+    expect(host.textContent).toContain('git status')
+    await act(async () => summary.click())
+    expect(host.querySelector('.ds-tool-trace')).toBeNull()
+  })
+
+  it('separates serial runs at reasoning, with a single split and return per run in detail and history', async () => {
+    const blocks: ChatBlock[] = [
+      { id: 'wait', kind: 'system', text: 'Waiting for model', turnId: 'turn' },
+      ...Array.from({ length: 5 }, (_, i) => command(`bash-${i}`)),
+      { id: 'thought', kind: 'reasoning', text: 'Inspect', turnId: 'turn' },
+      command('bash-5'), command('bash-6'), command('task', true, 'task_create')
+    ]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const index = blocks.findIndex(block => block.id === this.dataset.trajectoryRow)
+      return new DOMRect(0, Math.max(0, index) * 32, 620, 32)
+    })
+    await render(blocks)
+    const sides = () => [...host.querySelectorAll('[data-branch="tool"]')]
+    expect(host.querySelector('.ds-trace-preview')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    for (const live of [true, false]) {
+      await render(blocks, live)
+      expect(sides()).toHaveLength(8)
+      expect(host.querySelectorAll('[data-state="context"]')).toHaveLength(2)
+      expect(host.querySelector('.ds-trace-draw, .ds-trace-merge')).toBeNull()
+      expect(sides().every(side => side.getAttribute('data-lane') === '0')).toBe(true)
+      expect(sides().map(side => side.querySelector('.ds-trace-in path')?.getAttribute('d')?.includes(' C')))
+        .toEqual([true, false, false, false, false, true, false, false])
+      expect(sides().map(side => Boolean(side.querySelector('.ds-trace-join'))))
+        .toEqual([false, false, false, false, true, false, false, true])
+    }
+  })
+
+  it('returns only after the last command and draws a fast new arrival in an open section', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(100)
+    const blocks = [command('a'), command('b', false)]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const index = blocks.findIndex(block => block.id === this.dataset.trajectoryRow)
+      return new DOMRect(0, Math.max(0, index) * 32, 620, 32)
+    })
+    await render([...blocks])
+    expect(host.querySelector('.ds-trace-join')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('.ds-trace-preview')!.click())
+    expect(host.querySelector('.ds-trace-join')).toBeNull()
+    blocks[1] = command('b')
+    await render([...blocks])
+    expect(host.querySelectorAll('.ds-trace-merge')).toHaveLength(1)
+    blocks.push(command('c'))
+    await render([...blocks])
+    expect(host.querySelectorAll('.ds-trace-draw.ds-trace-merge')).toHaveLength(1)
+    expect(host.querySelector('.ds-trace-draw')?.getAttribute('style')).toContain('310ms')
+  })
+
   it('draws a settled fork on the first live preview frame, but never on a manual remount', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(100)
     await render([done, ...settled])
     const strokes = host.querySelectorAll<SVGGElement>('.ds-trace-draw.ds-trace-merge')
     expect([...strokes].map(group => group.dataset.lane)).toEqual(['1', '2'])
@@ -103,7 +215,7 @@ describe('live process trajectory', () => {
     expect(preview.textContent).toContain('toolBuiltinRead')
     expect(preview.textContent).not.toContain('private-')
     expect(preview.querySelectorAll('.ds-trace-draw')).toHaveLength(2)
-    expect(preview.querySelector('[data-lane="0"]')?.classList.contains('ds-trace-draw')).toBe(false)
+    expect(preview.querySelector('[data-lane="0"]')).toBeNull()
     const first = preview.querySelector('[data-lane="1"]')
     await render([done, settled[0], fork[1]])
     expect(preview.querySelector('.ds-trace-join')).toBeNull()
@@ -156,8 +268,8 @@ describe('live process trajectory', () => {
       const top = Number(row?.style.transform.match(/translateY\(([-.\d]+)px\)/)?.[1] ?? 0)
       return new DOMRect(0, this === host ? 0 : top - host.scrollTop, 640, this.offsetHeight)
     })
-    await render(Array.from({ length: 96 }, (_, i) => tool(`row-${i}`, 'completed')))
-    await act(async () => host.querySelector<HTMLButtonElement>('.ds-trace-preview')!.click())
+    await render(Array.from({ length: 96 }, (_, i) => ({ ...tool(`row-${i}`, 'completed'), meta: { callId: `call-${i}` } })))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
     for (const top of [0, 1840, 400]) {
       await act(async () => {
         host.scrollTop = top
@@ -168,7 +280,7 @@ describe('live process trajectory', () => {
       expect(rows.map((row) => row.dataset.trajectoryRow)).toContain(`row-${top / 40}`)
       const dots = [...host.querySelectorAll('.ds-trace-rail g[transform]')]
       expect(dots.map((dot) => dot.getAttribute('transform'))).toEqual(
-        rows.map((row) => `translate(9 ${row.getBoundingClientRect().top + host.scrollTop + 20})`)
+        rows.map((row) => `translate(31 ${row.getBoundingClientRect().top + host.scrollTop + 20})`)
       )
       expect(host.querySelector('.ds-trace-draw')).toBeNull()
     }

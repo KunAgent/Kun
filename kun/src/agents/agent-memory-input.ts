@@ -1,16 +1,24 @@
 import { memoryInjectionReceipt } from '../memory/memory-injection-receipt.js'
+import { memoryRoutineKeys } from '../memory/routine-facts.js'
 import { createHash } from 'node:crypto'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { RoomRequestState, RoomRuntimeDeps } from '../rooms/room-runtime-types.js'
 import { roomBaseContextBudget } from '../rooms/room-context.js'
 import { agentStableId } from './agent-identity-service.js'
 
-type FrozenMemory = { originalHash: string; prompt: string; codeProject?: string; participantAgentId: string }
+type FrozenMemory = { originalHash: string; prompt: string; codeProject?: string; participantAgentId: string; memoryIds?: string[] }
+
+export function frozenAgentMemoryId(threadId: string, requestId: string) {
+  return agentStableId('agent-memory-input', threadId, requestId)
+}
 
 export async function checkFrozenCodeMemory(deps: RoomRuntimeDeps, thread: ThreadRecord, clientRequestId: string,
   frozen?: FrozenMemory) {
   const prior = frozen ?? (await deps.store.get<FrozenMemory>('context',
-    agentStableId('agent-memory-input', thread.id, clientRequestId)))?.value
+    frozenAgentMemoryId(thread.id, clientRequestId)))?.value
+  if (prior?.memoryIds?.length && !deps.agentMemory?.enabled(prior.participantAgentId)) {
+    throw new Error('Agent memory permission changed; start a new request')
+  }
   if (!prior?.codeProject) return
   const scope = thread.roomContext
   if (!scope?.participantAgentId || scope.participantAgentId !== prior.participantAgentId ||
@@ -24,7 +32,7 @@ export async function freezeAgentMemoryInput(deps: RoomRuntimeDeps, thread: Thre
   clientRequestId: string, prompt: string): Promise<string> {
   const scope = thread.roomContext
   if (!scope?.participantAgentId || !deps.agentMemory) return prompt
-  const id = agentStableId('agent-memory-input', thread.id, clientRequestId)
+  const id = frozenAgentMemoryId(thread.id, clientRequestId)
   const originalHash = createHash('sha256').update(prompt).digest('hex')
   const prior = await deps.store.get<FrozenMemory>('context', id)
   if (prior) {
@@ -38,7 +46,7 @@ export async function freezeAgentMemoryInput(deps: RoomRuntimeDeps, thread: Thre
   const handoff = scope.handoffId ? await deps.store.get<import('../contracts/agent-handoffs.js').AgentHandoff>('agent_handoff', scope.handoffId) : null
   const member = request?.value.roomSnapshot.members.find((member) => member.participantAgentId === scope.participantAgentId)
   const repositoryId = request?.value.message.repositoryId ?? task?.value.task.repositoryId ?? handoff?.value.repositoryId ?? member?.defaultRepositoryId
-  const memory = await deps.agentMemory.context(scope.participantAgentId, scope.roomId,
+  const memory = request?.value.privateMemoryDisabled ? { records: [], text: '' } : await deps.agentMemory.context(scope.participantAgentId, scope.roomId,
     request?.value.message.body ?? prompt.slice(0, 4096),
     scope.kind === 'conversation' ? thread.workspace :
       request?.value.roomSnapshot.repositories.find((repository) => repository.id === repositoryId)?.canonicalRoot,
@@ -49,6 +57,7 @@ export async function freezeAgentMemoryInput(deps: RoomRuntimeDeps, thread: Thre
     puts: [{ kind: 'context', id, roomId: scope.roomId, value: { id, roomId: scope.roomId,
       rootRequestId: scope.rootRequestId, memberId: scope.memberId, participantAgentId: scope.participantAgentId,
       codeProject: memory.records.find((record) => record.agentContext?.codeProject)?.agentContext?.codeProject,
-      originalHash, prompt: combined, memoryReceipt: memoryInjectionReceipt(memory.records, memory.text), memoryIds: memory.records.map((record) => record.id) } }] })
+      originalHash, prompt: combined, memoryReceipt: memoryInjectionReceipt(memory.records, memory.text), memoryIds: memory.records.map((record) => record.id),
+      memoryBytes: Buffer.byteLength(memory.text), routineFactKeys: memory.records.flatMap(memoryRoutineKeys) } }] })
   return combined
 }

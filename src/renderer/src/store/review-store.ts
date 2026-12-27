@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { ReviewRevision } from '@shared/review-revision'
+import { reviewRevisionValidity, type ReviewRevision } from '@shared/review-revision'
+import { refreshReviewProgress, type ReviewProgress } from './review-progress'
 import type {
   CreateReviewCommentInput,
   ReviewComment,
@@ -40,6 +41,9 @@ export type ReviewFileEntry = {
 
 export type WorkspaceReview = {
   files: TaskWorkspaceDiffFile[]
+  progress?: ReviewProgress
+  edits?: Record<string, string>
+  movingComment?: string
   headRevision?: string
   revision?: ReviewRevision
   loaded?: boolean
@@ -147,6 +151,7 @@ export async function loadWorkspaceDiff(workspaceId: string): Promise<void> {
       const current = s.workspaces[workspaceId]
       const next = patchWorkspace(s.workspaces, workspaceId, {
         files,
+        progress: refreshReviewProgress(current, files, revision),
         loading: false,
         loaded: true,
         headRevision,
@@ -183,23 +188,28 @@ export async function loadWorkspaceDiffFile(
   if (!provider.getTaskWorkspaceDiffFile || isTaskWorkspacePathUnavailable(workspaceId)) return
   const entry = useReviewStore.getState().workspaces[workspaceId]?.details[path]
   if (entry?.loading || entry?.detail) return
+  const pending = { loading: true }
+  const isCurrent = (): boolean => useReviewStore.getState().workspaces[workspaceId]?.details[path] === pending
   useReviewStore.setState((s) => ({
     workspaces: patchWorkspace(s.workspaces, workspaceId, {
       details: {
         ...s.workspaces[workspaceId]?.details,
-        [path]: { loading: true }
+        [path]: pending
       }
     })
   }))
   try {
     const detail = await provider.getTaskWorkspaceDiffFile(workspaceId, path)
-    if (isTaskWorkspacePathUnavailable(workspaceId)) return
+    if (!isCurrent() || isTaskWorkspacePathUnavailable(workspaceId)) return
+    const expected = useReviewStore.getState().workspaces[workspaceId]?.files.find(f => f.path === path)?.patchDigest
+    if (expected && detail.patchDigest !== expected) throw new Error(i18n.t('common:reviewDiffStale'))
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         details: { ...s.workspaces[workspaceId]?.details, [path]: { loading: false, detail } }
       })
     }))
   } catch (error) {
+    if (!isCurrent()) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         details: {
@@ -209,6 +219,18 @@ export async function loadWorkspaceDiffFile(
       })
     }))
   }
+}
+
+/** A single update prevents one render/fetch cycle per file when folding the whole review. */
+export function setReviewFilesExpanded(workspaceId: string, expanded: boolean, path?: string): void {
+  useReviewStore.setState((s) => {
+    const review = s.workspaces[workspaceId]
+    if (!review) return s
+    const expandedPaths = path === undefined
+      ? Object.fromEntries(review.files.map((file) => [file.path, expanded]))
+      : { ...review.expandedPaths, [path]: expanded }
+    return { workspaces: patchWorkspace(s.workspaces, workspaceId, { expandedPaths }) }
+  })
 }
 
 export function toggleReviewFileExpanded(workspaceId: string, path: string): void {
@@ -222,6 +244,20 @@ export function toggleReviewFileExpanded(workspaceId: string, path: string): voi
         }
       })
     }
+  })
+}
+
+export function setReviewFileViewed(workspaceId: string, path: string, value: boolean): void {
+  useReviewStore.setState((s) => {
+    const ws = s.workspaces[workspaceId]
+    if (!ws || ws.loading || ws.error || !ws.files.some(f => f.path === path)) return s
+    const viewed = new Set(ws.progress?.viewed)
+    const changed = new Map(ws.progress?.changed)
+    if (value) {
+      viewed.add(path)
+      changed.delete(path)
+    } else viewed.delete(path)
+    return { workspaces: patchWorkspace(s.workspaces, workspaceId, { progress: { viewed, changed } }) }
   })
 }
 
@@ -266,11 +302,20 @@ function mergeComments(
   return merged
 }
 
+const commentLoads = new Map<string, number>()
+function nextCommentLoad(workspaceId: string): number {
+  const id = (commentLoads.get(workspaceId) ?? 0) + 1
+  commentLoads.set(workspaceId, id)
+  return id
+}
+
 export function loadReviewComments(workspaceId: string): Promise<void> {
   const provider = getProvider()
   if (!provider.listReviewComments) return Promise.resolve()
+  const load = nextCommentLoad(workspaceId)
   return provider.listReviewComments(workspaceId)
     .then((file) => {
+      if (commentLoads.get(workspaceId) !== load) return
       useReviewStore.setState((s) => {
         const current = s.workspaces[workspaceId] ?? emptyWorkspaceReview()
         return {
@@ -353,7 +398,7 @@ export function resolveReviewComment(workspaceId: string, commentId: string): vo
     const current = s.workspaces[workspaceId] ?? emptyWorkspaceReview()
     const target = current.comments.find((c) => c.commentId === commentId)
     if (!target) return {}
-    if (isLocalCommentId(commentId)) {
+    if (isLocalCommentId(commentId) && !target.body.trim()) {
       // Never synced: a resolved empty draft carries no value — drop it.
       const { [commentId]: _drop, ...dirty } = current.dirtyComments
       return {
@@ -369,11 +414,56 @@ export function resolveReviewComment(workspaceId: string, commentId: string): vo
           state: 'resolved',
           updatedAt: new Date().toISOString()
         }),
-        dirtyComments: { ...current.dirtyComments, [commentId]: 'update' }
+        dirtyComments: { ...current.dirtyComments, [commentId]: isLocalCommentId(commentId) ? 'create' : 'update' }
       })
     }
   })
   scheduleReviewSync(workspaceId)
+}
+
+export function reopenReviewComment(workspaceId: string, commentId: string): void {
+  useReviewStore.setState((s) => {
+    const ws = s.workspaces[workspaceId]
+    const target = ws?.comments.find(c => c.commentId === commentId)
+    if (!target || target.state !== 'resolved' || ws.sending) return s
+    return { workspaces: patchWorkspace(s.workspaces, workspaceId, {
+      comments: patchComment(ws.comments, commentId, {
+        state: target.sentInRequestId ? 'sent' : 'draft', updatedAt: new Date().toISOString()
+      }),
+      dirtyComments: { ...ws.dirtyComments, [commentId]: isLocalCommentId(commentId) ? 'create' : 'update' }
+    }) }
+  })
+  scheduleReviewSync(workspaceId)
+}
+
+/** Editing buffers survive diff layout changes without committing partial text to the runtime. */
+export function setReviewEdit(workspaceId: string, commentId: string, text?: string): void {
+  useReviewStore.setState((s) => {
+    const ws = s.workspaces[workspaceId]
+    if (!ws) return s
+    const edits = { ...ws.edits }
+    if (text === undefined) delete edits[commentId]
+    else edits[commentId] = text
+    return { workspaces: patchWorkspace(s.workspaces, workspaceId, { edits }) }
+  })
+}
+
+export function unsentComments(review: WorkspaceReview): ReviewComment[] {
+  return review.comments.filter(c => c.state === 'draft' && (c.body.trim() || review.edits?.[c.commentId]?.trim()))
+}
+
+export function saveReviewEditors(workspaceId: string): void {
+  const review = useReviewStore.getState().workspaces[workspaceId]
+  for (const draft of unsentComments(review)) {
+    if (review.edits?.[draft.commentId] !== undefined) finishReviewEdit(workspaceId, draft)
+  }
+}
+
+export function finishReviewEdit(workspaceId: string, comment: ReviewComment, cancel = false): void {
+  const text = useReviewStore.getState().workspaces[workspaceId]?.edits?.[comment.commentId]?.trim()
+  setReviewEdit(workspaceId, comment.commentId)
+  if (!cancel && text && text !== comment.body) updateReviewDraftBody(workspaceId, comment.commentId, text)
+  else if (!comment.body && isLocalCommentId(comment.commentId)) discardReviewDraft(workspaceId, comment.commentId)
 }
 
 /** Cancels a local-only draft; synced comments use resolveReviewComment. */
@@ -405,7 +495,16 @@ function scheduleReviewSync(workspaceId: string): void {
  * Push dirty drafts/edits into kun. Failed ops stay dirty so a later
  * flush — e.g. after reconnect — retries them.
  */
-export async function flushReviewDrafts(workspaceId: string): Promise<void> {
+const flushing = new Map<string, Promise<void>>()
+export function flushReviewDrafts(workspaceId: string): Promise<void> {
+  // A send or an undo may overlap the debounce. Never POST a local ID twice.
+  const previous = flushing.get(workspaceId)
+  const run = previous ? previous.then(() => syncDrafts(workspaceId)) : syncDrafts(workspaceId)
+  flushing.set(workspaceId, run)
+  return run.finally(() => { if (flushing.get(workspaceId) === run) flushing.delete(workspaceId) })
+}
+
+async function syncDrafts(workspaceId: string): Promise<void> {
   const provider = getProvider()
   if (!provider.createReviewComment || !provider.updateReviewComment) return
   const pending = Object.entries(
@@ -430,25 +529,30 @@ export async function flushReviewDrafts(workspaceId: string): Promise<void> {
         useReviewStore.setState((s) => {
           const ws = s.workspaces[workspaceId] ?? emptyWorkspaceReview()
           const latest = ws.comments.find((c) => c.commentId === commentId)
+          if (ws.commentsLoaded) nextCommentLoad(workspaceId)
+          if (latest && latest.state !== saved.state) scheduleReviewSync(workspaceId)
           const { [commentId]: _done, ...dirty } = ws.dirtyComments
+          const { [commentId]: edit, ...edits } = ws.edits ?? {}
+          if (edit !== undefined) edits[saved.commentId] = edit
           return {
             workspaces: patchWorkspace(s.workspaces, workspaceId, {
-              comments: ws.comments.map((c) =>
-                c.commentId === commentId ? { ...saved, body: c.body } : c),
+              edits,
+              comments: ws.comments.filter(c => c.commentId !== saved.commentId).map((c) =>
+                c.commentId === commentId ? { ...saved, body: c.body, state: c.state } : c),
               // Edits typed while the create was in flight re-dirty the saved id.
-              dirtyComments: !latest || latest.body === saved.body
+              dirtyComments: !latest || (latest.body === saved.body && latest.state === saved.state)
                 ? dirty
                 : { ...dirty, [saved.commentId]: 'update' }
             })
           }
         })
       } else {
-        await provider.updateReviewComment(workspaceId, commentId, {
-          body: comment.body,
-          state: comment.state
-        })
+        await provider.updateReviewComment(workspaceId, commentId, comment.state === 'sent'
+          ? { restoreSent: true } : { body: comment.body, state: comment.state })
         useReviewStore.setState((s) => {
           const ws = s.workspaces[workspaceId] ?? emptyWorkspaceReview()
+          if (ws.comments.find(c => c.commentId === commentId) !== comment) return s
+          if (ws.commentsLoaded) nextCommentLoad(workspaceId)
           const { [commentId]: _done, ...dirty } = ws.dirtyComments
           return {
             workspaces: patchWorkspace(s.workspaces, workspaceId, { dirtyComments: dirty })
@@ -461,6 +565,38 @@ export async function flushReviewDrafts(workspaceId: string): Promise<void> {
   }
 }
 
+export async function moveReviewDraft(
+  workspaceId: string, commentId: string, line: number, lineText: string, expectedRevision: ReviewRevision
+): Promise<boolean> {
+  const current = (): WorkspaceReview => useReviewStore.getState().workspaces[workspaceId]
+  const provider = getProvider()
+  const valid = (): boolean => !current().loading && !current().error && !current().sending &&
+    !isTaskWorkspacePathUnavailable(workspaceId) && reviewRevisionValidity(expectedRevision, current().revision) === 'current'
+  if (!provider.updateReviewComment || current().movingComment || !valid()) return false
+  useReviewStore.setState(s => ({ workspaces: patchWorkspace(s.workspaces, workspaceId, { movingComment: commentId }) }))
+  try {
+    await flushReviewDrafts(workspaceId)
+    const source = current().comments.find(c => c.commentId === commentId)
+    if (!valid() || source?.state !== 'draft' || current().dirtyComments[commentId]) return false
+    const { comment } = await provider.updateReviewComment(workspaceId, commentId, {
+      move: { line, lineText, expectedRevision }
+    })
+    if (!valid() || comment.commentId !== commentId || comment.line !== line || comment.outdated) {
+      void loadReviewComments(workspaceId)
+      return false
+    }
+    nextCommentLoad(workspaceId)
+    useReviewStore.setState(s => ({ workspaces: patchWorkspace(s.workspaces, workspaceId, {
+      comments: patchComment(current().comments, commentId, comment)
+    }) }))
+    return true
+  } catch {
+    return false
+  } finally {
+    useReviewStore.setState(s => ({ workspaces: patchWorkspace(s.workspaces, workspaceId, { movingComment: undefined }) }))
+  }
+}
+
 /** Unresolved (draft + previously sent) comments — the next batch. */
 export function pendingReviewComments(workspaceId: string): ReviewComment[] {
   const ws = useReviewStore.getState().workspaces[workspaceId]
@@ -470,11 +606,11 @@ export function pendingReviewComments(workspaceId: string): ReviewComment[] {
 const reviewSends = new Map<string, Promise<SendReviewResponse | null>>()
 
 export function sendReviewBatch(
-  workspaceId: string, target: ReviewSendTarget, note?: string
+  workspaceId: string, target: ReviewSendTarget, note?: string, draftsOnly = false
 ): Promise<SendReviewResponse | null> {
   const pending = reviewSends.get(workspaceId)
   if (pending) return pending
-  const request = performReviewSend(workspaceId, target, note).finally(() => reviewSends.delete(workspaceId))
+  const request = performReviewSend(workspaceId, target, note, draftsOnly).finally(() => reviewSends.delete(workspaceId))
   reviewSends.set(workspaceId, request)
   return request
 }
@@ -482,18 +618,28 @@ export function sendReviewBatch(
 async function performReviewSend(
   workspaceId: string,
   target: ReviewSendTarget,
-  note?: string
+  note: string | undefined,
+  draftsOnly: boolean
 ): Promise<SendReviewResponse | null> {
   const provider = getProvider()
-  if (!provider.sendReview) return null
+  const initial = useReviewStore.getState().workspaces[workspaceId]
+  if (!provider.sendReview || initial?.movingComment) return null
+  const batch = (): ReviewComment[] => pendingReviewComments(workspaceId).filter(c => !draftsOnly || (c.state === 'draft' && c.body.trim()))
+  const fingerprint = (): string => JSON.stringify(batch().map(c => [c.path, c.side, c.line, c.body, c.outdated]))
+  const preview = fingerprint()
   useReviewStore.setState((s) => ({
     workspaces: patchWorkspace(s.workspaces, workspaceId, { sending: true, sendError: undefined })
   }))
   try {
     await flushReviewDrafts(workspaceId)
-    const pending = pendingReviewComments(workspaceId)
+    const pending = batch()
     const current = useReviewStore.getState().workspaces[workspaceId]
-    if (pending.some((comment) => isLocalCommentId(comment.commentId)) || Object.keys(current?.dirtyComments ?? {}).length) {
+    if (draftsOnly && (current?.revision !== initial?.revision || current?.loading || current?.error || current?.actionPending ||
+      isTaskWorkspacePathUnavailable(workspaceId) || preview !== fingerprint())) {
+      throw new Error(i18n.t('common:reviewPreviewChanged'))
+    }
+    if (pending.some((comment) => isLocalCommentId(comment.commentId)) || Object.keys(current?.dirtyComments ?? {}).some(id =>
+      !draftsOnly || !isLocalCommentId(id) || current.comments.find(c => c.commentId === id)?.body.trim())) {
       throw new Error(i18n.t('common:reviewSaveBeforeSend'))
     }
     const ids = pending.map((comment) => comment.commentId)
@@ -507,6 +653,7 @@ async function performReviewSend(
       ...(note ? { note } : {})
     }, language)
     finishReviewSendAttempt(workspaceId)
+    nextCommentLoad(workspaceId)
     const sentAt = new Date().toISOString()
     useReviewStore.setState((s) => {
       const ws = s.workspaces[workspaceId] ?? emptyWorkspaceReview()
@@ -582,7 +729,7 @@ export function publishTaskWorkspaceRecord(record: TaskWorkspaceRecord): void {
     if (invalidate) diffGenerations.set(latest.workspaceId, (diffGenerations.get(latest.workspaceId) ?? 0) + 1)
     return {
       workspaces: invalidate ? patchWorkspace(s.workspaces, latest.workspaceId, {
-        loading: false, loaded: false, files: [], details: {}, integratePreview: undefined, integratePreviewLoaded: false
+        loading: false, loaded: false, files: [], details: {}, progress: undefined, integratePreview: undefined, integratePreviewLoaded: false
       }) : s.workspaces,
       bindings: patchBindingRecords(s.bindings, latest.workspaceId, latest),
       lifecycleRecords: { ...s.lifecycleRecords, [latest.workspaceId]: latest }
@@ -599,9 +746,10 @@ export async function loadIntegratePreview(workspaceId: string): Promise<void> {
   if (isTaskWorkspacePathUnavailable(workspaceId)) return
   const provider = getProvider()
   if (!provider.getTaskWorkspaceIntegratePreview) return
+  const generation = diffGenerations.get(workspaceId)
   try {
     const { preview } = await provider.getTaskWorkspaceIntegratePreview(workspaceId)
-    if (isTaskWorkspacePathUnavailable(workspaceId)) return
+    if (isTaskWorkspacePathUnavailable(workspaceId) || diffGenerations.get(workspaceId) !== generation) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         integratePreview: preview,
@@ -609,6 +757,7 @@ export async function loadIntegratePreview(workspaceId: string): Promise<void> {
       })
     }))
   } catch {
+    if (isTaskWorkspacePathUnavailable(workspaceId) || diffGenerations.get(workspaceId) !== generation) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, { integratePreviewLoaded: true })
     }))
@@ -643,6 +792,12 @@ export async function integrateWorkspace(
     publishTaskWorkspaceRecord(response.record)
     // The diff the user was reviewing just became the source checkout.
     void loadIntegratePreview(workspaceId)
+    const ownerThreadId = response.record.ownerThreadId
+    if (ownerThreadId) {
+      void import('../topic-brief/topic-brief-store').then(({ useTopicBriefStore }) => {
+        void useTopicBriefStore.getState().loadBrief(ownerThreadId)
+      })
+    }
     return response
   } catch (error) {
     useReviewStore.setState((s) => ({

@@ -4,7 +4,7 @@ import { makeGoalContextItem, makeModelContextItem, makeToolCallItem, makeToolRe
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import { GRAPH_DEFINE_PLAN_INPUT_JSON_SCHEMA } from '../tool/graph-mode-tool-provider.js'
 import { GeminiCliOAuthSource, GEMINI_CLI_OAUTH_TOKEN_URL } from './gemini-cli-oauth.js'
-import { geminiRetryDelayMs } from './gemini-cli-api-codec.js'
+import { geminiRetryDelayMs, normalizeGeminiUsage } from './gemini-cli-api-codec.js'
 import {
   buildGeminiCliCodeAssistRequest,
   GeminiCliApiModelClient
@@ -51,6 +51,14 @@ function oauth(fetchImpl: typeof fetch): GeminiCliOAuthSource {
     })
   })
 }
+
+it('only derives Gemini misses from a reported cache read count', () => {
+  const input = { promptTokenCount: 9 }
+  expect(normalizeGeminiUsage(input, 'provider', 'model').cacheHitRate).toBeNull()
+  expect(normalizeGeminiUsage({ ...input, cachedContentTokenCount: 0 }, 'provider', 'model')).toMatchObject({
+    cacheHitTokens: 0, cacheMissTokens: 9, cacheHitRate: 0
+  })
+})
 
 describe('GeminiCliApiModelClient', () => {
   it('keeps private model context in chronological contents instead of systemInstruction', () => {

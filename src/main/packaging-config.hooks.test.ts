@@ -548,7 +548,12 @@ it('passes the nested OfficeCLI executable through the Windows signing manager',
     expect(migrationScript).toContain('$Journal.SchemaVersion = 3')
     expect(migrationScript).toContain('function Get-ApplicationIdentityFiles')
     expect(migrationScript).toContain('function Get-AppSpecificUninstallerFiles')
-    expect(migrationScript).toContain("[Environment]::GetEnvironmentVariable('Path', 'User')")
+    expect(migrationScript).not.toContain("[Environment]::GetEnvironmentVariable('Path', 'User')")
+    expect(migrationScript).toContain("GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)")
+    expect(migrationScript).toContain('$snapshot = Get-UserPathSnapshot')
+    expect(migrationScript).toContain('Update-UserPath -RemoveOnly')
+    expect(installerScript).toContain('!insertmacro kunRunMigrationHelper RemovePath')
+    expect(migrationScript).toContain('$result = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json')
     expect(migrationScript).not.toMatch(/Remove-Item[^\n]*(?:APPDATA|USERPROFILE|\.kun|\.deepseekgui)/i)
 
     expect(updaterSource).toContain("const WINDOWS_INSTALLER_UPDATE_SOURCE_ENV = 'KUN_INSTALLER_UPDATE_SOURCE'")

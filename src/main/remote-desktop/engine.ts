@@ -23,7 +23,7 @@ export async function stopBuiltinDesktopEngines() {
 }
 
 export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promise<unknown[]>, authorizeConversation: (authority: DesktopAuthority, origin: { kind: 'code' | 'agent'; id: string }) => Promise<void>,
-  unlockPreference?: DesktopEngineDependencies['unlockPreference']) {
+  unlockPreference?: DesktopEngineDependencies['unlockPreference'], windowPreference?: DesktopEngineDependencies['windowPreference']) {
   const portal = isWayland() ? new WaylandSession(() => { void service.stopAll('host_inactive').catch(() => {}) }) : undefined
   const unlock = new DesktopUnlockCoordinator({ diagnostic: value => logInfo('remote-desktop', 'Desktop unlock state.', value) })
   const service: ControlDesktop = controlRuntimeHost().desktop({
@@ -31,6 +31,8 @@ export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promis
     permissions: async () => portal ? { screenRecording: portal.selection ? 'granted' : 'denied',
       accessibility: portal.selection?.input ? 'granted' : 'denied' } : getComputerUsePermissions(),
     prepareHost: portal ? async enabled => { if (enabled) await portal.prepare(); else portal.close() } : undefined,
+    windowPreference,
+    windowGuardDisplay: ['darwin', 'win32'].includes(process.platform) ? () => screen.getPrimaryDisplay().id : undefined,
     privacySupported: privacyScreenSupported,
     unlockSupported: desktopUnlockSupported,
     unlockPreference,

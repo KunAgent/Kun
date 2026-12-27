@@ -64,6 +64,15 @@ export const MODEL_CONTEXT_PROFILES: readonly ModelContextProfile[] = [
     inputModalities: ['text', 'image'],
     messageParts: ['text', 'image_url']
   },
+  {
+    // DeepSeek V4.1 Flash ships vision input. It arrives under vendor ids such
+    // as `deepseek-v4.1-flash` on relays (Baidu Qianfan, Huawei MaaS), so the
+    // canonical id owns the capability instead of the short `deepseek-flash`
+    // alias that only matches the official endpoint.
+    ...deepseekV4Profile('deepseek-v4.1-flash', ['deepseek-v4.1-flash']),
+    inputModalities: ['text', 'image'],
+    messageParts: ['text', 'image_url']
+  },
   glmReasoningProfile('glm-5.3-flash', 200_000),
   glmReasoningProfile('glm-5.2', 1_000_000),
   glmReasoningProfile('glm-5.1', 200_000),

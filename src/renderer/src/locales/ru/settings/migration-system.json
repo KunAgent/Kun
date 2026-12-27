@@ -128,6 +128,8 @@
   "kundivePhase_done": "Завершено",
   "kundivePhase_error": "Ошибка",
   "kundivePhase_stopped": "Остановлено",
+  "labCodeModeTitle": "Code Mode только для чтения",
+  "labCodeModeDescription": "Сравнение файлов рабочей области в изолированной среде JavaScript без записи и доступа к сети.",
   "labProjectBoardTitle": "Project board",
   "labProjectBoardDescription": "Experimental project board that aggregates task cards per project in the sidebar and tracks plan and task progress.",
   "labProjectBoardEnabled": "Enable project board",

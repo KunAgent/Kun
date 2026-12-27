@@ -10,6 +10,7 @@ import { jsonResponse, type JsonResponse } from '../response.js'
 import { readJsonBody } from '../read-json-body.js'
 import { ERRORS, errorResponse } from './runtime-error.js'
 import type { ServerRuntime } from './server-runtime.js'
+import { loadThreadMetadata } from './thread-projection.js'
 
 export async function getThreadTopicBrief(
   runtime: ServerRuntime,
@@ -18,7 +19,7 @@ export async function getThreadTopicBrief(
   if (!runtime.topicBriefService) {
     return ERRORS.unavailable('topic brief service is unavailable')
   }
-  const thread = await runtime.threadService.get(threadId)
+  const thread = await loadThreadMetadata(runtime.threadService, threadId)
   if (!thread) return ERRORS.notFound(`thread not found: ${threadId}`)
   const brief = await runtime.topicBriefService.get(threadId)
   return jsonResponse(TopicBriefResponseSchema.parse({ brief }))
@@ -32,7 +33,7 @@ export async function patchThreadTopicBrief(
   if (!runtime.topicBriefService) {
     return ERRORS.unavailable('topic brief service is unavailable')
   }
-  const thread = await runtime.threadService.get(threadId)
+  const thread = await loadThreadMetadata(runtime.threadService, threadId)
   if (!thread) return ERRORS.notFound(`thread not found: ${threadId}`)
   const body = await readJsonBody(request)
   if (!body.ok) return body.response
@@ -63,7 +64,7 @@ export async function answerThreadTopicBrief(
   if (!runtime.topicBriefService) {
     return ERRORS.unavailable('topic brief service is unavailable')
   }
-  const thread = await runtime.threadService.get(threadId)
+  const thread = await loadThreadMetadata(runtime.threadService, threadId)
   if (!thread) return ERRORS.notFound(`thread not found: ${threadId}`)
   const body = await readJsonBody(request)
   if (!body.ok) return body.response
@@ -99,39 +100,49 @@ export async function answerThreadTopicBrief(
   }
 
   const itemsRequiringChiefWake = resolvedItems.filter((item) => !deliveredToLiveWorker.has(item.id))
-  let wokeTurnId: string | undefined
-  if (parsed.data.wakeAgent !== false && itemsRequiringChiefWake.length > 0 && runtime.runTurn) {
-    const message = formatBriefAnswerPrompt(itemsRequiringChiefWake)
-    const clientRequestId = `tba_${createHash('sha256')
-      .update(`${threadId}:${brief.revision}:${itemsRequiringChiefWake.map((i) => i.id).join(',')}`)
-      .digest('hex')
-      .slice(0, 24)}`
-    try {
-      if (brief.autopilot) {
-        await runtime.topicBriefService.ensureCollaborationEnabledWhenIdle(threadId)
-      }
-      const started = await runtime.turnService.startTurn({
-        threadId,
-        request: {
-          prompt: message,
-          clientRequestId,
-          clientSurface: 'gui'
-        }
-      }, {
-        onAdmitted: ({ threadId: admittedThreadId, turnId }) => {
-          runtime.runTurn?.(admittedThreadId, turnId)
-        }
-      })
-      wokeTurnId = started.turnId
-    } catch (error) {
-      console.warn(`[kun] topic-brief answer wake skipped for ${threadId}:`, error)
-    }
-  }
+  const wokeTurnId = parsed.data.wakeAgent === false
+    ? undefined
+    : await wakeChiefAfterTopicBriefAnswers(runtime, threadId, brief, itemsRequiringChiefWake)
 
   return jsonResponse(TopicBriefResponseSchema.parse({
     brief,
     ...(wokeTurnId ? { wokeTurnId } : {})
   }))
+}
+
+export async function wakeChiefAfterTopicBriefAnswers(
+  runtime: ServerRuntime,
+  threadId: string,
+  brief: { revision: number; autopilot: boolean },
+  items: readonly TopicBriefWaitingItem[]
+): Promise<string | undefined> {
+  if (items.length === 0 || !runtime.runTurn || !runtime.topicBriefService) return undefined
+  const message = formatBriefAnswerPrompt(items)
+  const clientRequestId = `tba_${createHash('sha256')
+    .update(`${threadId}:${brief.revision}:${items.map((i) => i.id).join(',')}`)
+    .digest('hex')
+    .slice(0, 24)}`
+  try {
+    if (brief.autopilot) {
+      await runtime.topicBriefService.ensureCollaborationEnabledWhenIdle(threadId)
+    }
+    const started = await runtime.turnService.startTurn({
+      threadId,
+      request: {
+        prompt: message,
+        clientRequestId,
+        clientSurface: 'gui'
+      }
+    }, {
+      onAdmitted: ({ threadId: admittedThreadId, turnId }) => {
+        runtime.runTurn?.(admittedThreadId, turnId)
+      }
+    })
+    return started.turnId
+  } catch (error) {
+    console.warn(`[kun] topic-brief answer wake skipped for ${threadId}:`, error)
+    return undefined
+  }
 }
 
 function formatBriefAnswerPrompt(items: readonly TopicBriefWaitingItem[]): string {

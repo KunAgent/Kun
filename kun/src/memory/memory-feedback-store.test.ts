@@ -50,6 +50,29 @@ describe('FileMemoryFeedbackStore', () => {
     })
   })
 
+  it('restores bounded per-revision ratings without giving task outcomes credit or replaying older votes', async () => {
+    const options = { dataDir: await temporaryRoot(), config: feedbackConfig }
+    const store = new FileMemoryFeedbackStore(options)
+    const vote = (signal: string, revision = 1) => MemoryFeedbackEvent.parse({ schemaVersion: 1,
+      kind: 'assessed', id: `rating:${signal}:${revision}`, memoryId: 'mem_1', revision, signal,
+      occurredAt: '2026-12-01T00:00:00.000Z' })
+    await store.append(vote('taskSuccess'))
+    expect(store.assessmentWeight('mem_1', 1)).toBe(0)
+    await store.append(vote('helpful'))
+    await store.append(vote('used'))
+    expect(store.assessmentWeight('mem_1', 1)).toBeGreaterThan(0)
+    expect(store.assessmentWeight('mem_1', 2)).toBe(0)
+    for (const signal of ['stale', 'contradicted', 'ignored', 'taskFailure']) await store.append(vote(signal, 2))
+    await store.append(vote('ignored', 1))
+    const restarted = new FileMemoryFeedbackStore(options)
+    await restarted.ready()
+    expect(await restarted.append(vote('ignored', 2))).toBe('replayed')
+    expect((await restarted.aggregate('mem_1'))?.signals).toEqual({ stale: 1, contradicted: 1, ignored: 1, taskFailure: 1 })
+    expect(restarted.assessmentWeight('mem_1', 1)).toBe(0)
+    expect(restarted.assessmentWeight('mem_1', 2)).toBeGreaterThan(-0.04)
+    expect(restarted.assessmentWeight('mem_1', 2)).toBeLessThan(0)
+  })
+
   it('rebuilds aggregates without rewriting canonical Memory records', async () => {
     const root = await temporaryRoot()
     const memories = new FileMemoryStore({ rootDir: join(root, 'memory'), config: memoryConfig })

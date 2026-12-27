@@ -27,7 +27,8 @@
   align-items: center;
   gap: 7px;
   padding: 0 9px 0 5px;
-  font-size: 12.5px;
+  font-size: var(--kun-type-secondary);
+  line-height: var(--kun-leading-secondary);
   color: var(--ds-text-muted);
 }
 
@@ -37,7 +38,8 @@
   margin-left: auto;
   color: var(--ds-text-faint);
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--kun-type-micro);
+  line-height: var(--kun-leading-micro);
 }
 .ds-trace-preview-row[data-state='running'] .ds-trace-status { color: var(--ds-accent-strong); }
 .ds-trace-preview-row[data-state='failed'] .ds-trace-status { color: var(--ds-warning); }
@@ -59,7 +61,9 @@
 .ds-trace-rail [data-state='pending'],
 .ds-trace-rail [data-state='canceled'] { color: var(--ds-text-faint); }
 .ds-trace-rail [data-state='failed'] { color: var(--ds-warning); }
+.ds-trace-trunk { stroke: var(--ds-text-faint); stroke-width: 1.25; opacity: .48; }
 .ds-trace-line { stroke-width: 1.5; opacity: .52; }
+.ds-trace-rail [data-branch='tool'] .ds-trace-line { opacity: .78; }
 .ds-trace-tip { stroke-width: 2.25; opacity: 0; }
 .ds-trace-dot { fill: currentColor; stroke: currentColor; stroke-width: 1.4; }
 .ds-trace-rail :is([data-state='running'], [data-state='pending']) .ds-trace-dot { fill: var(--ds-bg-main); }
@@ -100,4 +104,13 @@
   from { transform: scale(.4); opacity: 0; }
   65% { transform: scale(1.12); opacity: 1; }
   to { transform: scale(1); }
+}
+
+/* A settled turn's expanded steps hang from one hairline under its fold chevron. */
+.ds-work-steps {
+  min-width: 0;
+  margin-block: 2px 6px;
+  margin-inline-start: 6.5px;
+  border-inline-start: 1px solid var(--kun-hair-2);
+  padding-inline-start: 15px;
 }

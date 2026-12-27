@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { BackgroundShellOutputWriter } from '../../services/background-shell-output.js'
+import { BackgroundShellOutputWriter, DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS } from '../../services/background-shell-output.js'
+import { captureBashStreams } from './builtin-bash-streams.js'
 import type { BashLocalToolOptions } from './builtin-tool-types.js'
 import { createShellCommandRunner, type ShellCommandRunner } from './builtin-tool-utils.js'
 import {
@@ -26,6 +27,7 @@ export async function startBackgroundBashSession(
     threadId: string
     turnId: string
     signal: AbortSignal
+    onSpawn?: (child: ChildProcessWithoutNullStreams) => void
     timeoutSeconds: number
     detached: boolean
     dataDir?: string
@@ -52,6 +54,7 @@ export async function startBackgroundBashSession(
     // Open the bounded log before spawning so a storage failure cannot leave
     // an untracked detached child behind. The runner waits only for the spawn
     // handshake so it can retry pre-spawn failures safely.
+    input.signal.throwIfAborted()
     const started = await shellRunner.spawn(input.command, {
       cwd: input.cwd,
       detached: process.platform !== 'win32',
@@ -60,10 +63,14 @@ export async function startBackgroundBashSession(
     })
     shellRuntime = started.runtime
     child = started.child as ChildProcessWithoutNullStreams
+    input.onSpawn?.(child)
   } catch (error) {
     releaseReservation()
-    if (child) await terminateBashProcessTree(child)
-    if (outputWriter) await outputWriter.close().catch(() => undefined)
+    try {
+      if (child) await terminateBashProcessTree(child)
+    } finally {
+      await outputWriter?.close().catch(() => undefined)
+    }
     throw error
   }
   releaseReservation()
@@ -79,7 +86,10 @@ export async function startBackgroundBashSession(
     // BackgroundShellOutputWriter is the sole durable output path here and
     // caps storage at 10 MiB. Do not also let OutputAccumulator create an
     // unbounded /tmp full-output file after the preview truncates.
-    output: createOutputAccumulator(input.outputLimits, { persistFullOutput: false }),
+    output: createOutputAccumulator({
+      ...input.outputLimits,
+      maxBytes: Math.min(input.outputLimits.maxBytes, 4 * DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS)
+    }, { persistFullOutput: false }),
     outputMaxBytes: input.outputLimits.maxBytes,
     outputWriter,
     startedAt: new Date().toISOString(),
@@ -90,6 +100,9 @@ export async function startBackgroundBashSession(
     detached: input.detached,
     exitWaiters: new Set()
   }
+  // A child can close stdin without exiting. Surface EPIPE to write callers,
+  // not as an uncaught exception or a fictitious process exit.
+  child.stdin.on('error', error => { session.stdinError ??= error })
   bashSessions.set(session.id, session)
   // A fast child may exit while start-hook I/O is still in progress. Every
   // later lifecycle notification waits for this promise so a terminal record
@@ -108,7 +121,8 @@ export async function startBackgroundBashSession(
       await startedNotificationSettled
       while (updateNotificationDirty) {
         updateNotificationDirty = false
-        await hooks.onSessionUpdated?.(await recordFromBackgroundSession(session, input.detached))
+        const record = await recordFromBackgroundSession(session, input.detached)
+        if (liveUpdates) await hooks.onSessionUpdated?.(record)
       }
     })()
     updateNotificationInFlight = flush
@@ -173,15 +187,18 @@ export async function startBackgroundBashSession(
       emitUpdate()
     }, delay)
   }
-  const handleData = (chunk: Buffer | string) => {
-    if (session.finalized) return
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+  let captureFailed = false
+  session.finishCapture = captureBashStreams(child, buffer => {
     session.output.append(buffer)
-    session.outputWriter?.append(buffer)
+    const pressure = session.outputWriter?.append(buffer)
     scheduleUpdate()
-  }
-  child.stdout.on('data', handleData)
-  child.stderr.on('data', handleData)
+    return pressure
+  }, error => {
+    captureFailed = true
+    session.error = error.message
+    if (session.status === 'running') void stopSession(session).catch(() => undefined)
+    else if (session.status === 'completed') session.status = 'failed'
+  })
   let timeoutTimer: NodeJS.Timeout | undefined
   const clearSessionTimeout = () => {
     if (!timeoutTimer) return
@@ -199,6 +216,7 @@ export async function startBackgroundBashSession(
     }
     const settlement = (async () => {
       liveUpdates = false
+      updateNotificationDirty = false
       if (updateTimer) {
         clearTimeout(updateTimer)
         updateTimer = undefined
@@ -214,26 +232,28 @@ export async function startBackgroundBashSession(
     session.settlement = settlement
     return settlement
   }
-  child.once('error', (error) => {
+  child.on('error', (error) => {
     void settleAndNotify('failed', null, error.message).catch(() => undefined)
   })
-  child.once('exit', (code) => {
-    void settleAndNotify(session.stopRequested ? 'stopped' : 'completed', code).catch(() => undefined)
-  })
+  const onExit = (code: number | null) => {
+    const status = captureFailed ? 'failed' : session.stopRequested ? 'stopped' : 'completed'
+    void settleAndNotify(status, code).catch(() => undefined)
+  }
+  child.once('exit', onExit)
+  child.once('close', onExit)
   // A trivial command can exit between the runner's spawn handshake and the
   // lifecycle listeners above. ChildProcess retains its terminal state even
   // when the one-shot event was emitted before these listeners were attached.
   if (child.exitCode !== null || child.signalCode !== null) {
-    void settleAndNotify(
-      session.stopRequested ? 'stopped' : 'completed',
-      child.exitCode
-    ).catch(() => undefined)
+    onExit(child.exitCode)
   }
   if (input.detached) {
     timeoutTimer = setTimeout(() => {
       timeoutTimer = undefined
       if (session.status !== 'running') return
-      void stopSession(session)
+      void stopSession(session).catch(error => {
+        session.error ??= error instanceof Error ? error.message : String(error)
+      })
     }, input.timeoutSeconds * 1000)
     timeoutTimer.unref?.()
     // The child can settle synchronously between the immediate exit check and
@@ -241,8 +261,9 @@ export async function startBackgroundBashSession(
     if (session.status !== 'running') clearSessionTimeout()
   }
 
-  const initialPayload = await sessionPayload(session)
+  let initialPayload: BashPayload
   try {
+    initialPayload = await sessionPayload(session)
     await startedNotification
   } catch (error) {
     // Session admission is transactional: a caller never received this id, so

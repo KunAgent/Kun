@@ -1,4 +1,5 @@
 import { constants } from 'node:fs'
+import { contentDigest, retrievalScope } from './local-retrieval-cache.js'
 import { open, realpath } from 'node:fs/promises'
 import { basename, posix, relative, resolve } from 'node:path'
 import type {
@@ -381,12 +382,12 @@ function summarizeRuntimePrefix(text: string, maxAnchorChars: number): FastConte
   return { prefixLines: lines.length, expToks, declSyms, headToks, dl, tf, firstNonEmpty }
 }
 
-async function loadFileBodySummary(
+async function loadFileBodyPrefix(
   root: string,
   path: string,
   context: ToolHostContext,
   bounds: EffectiveFastContextSearchBounds
-): Promise<FastContextFileBodySummary | null> {
+): Promise<Buffer | null> {
   try {
     if (context.abortSignal.aborted) return null
     const target = await resolveWorkspacePath(resolve(root, path), context)
@@ -403,10 +404,8 @@ async function loadFileBodySummary(
       const length = Math.min(file.size, FAST_CONTEXT_RT_MAX_BODY_BYTES)
       const bytes = Buffer.alloc(length)
       const { bytesRead } = await handle.read(bytes, 0, length, 0)
-      if (bytesRead <= 0) return null
-      const data = bytes.subarray(0, bytesRead)
-      if (isBinaryBuffer(data)) return null
-      return summarizeRuntimePrefix(data.toString('utf8'), Math.max(300, bounds.maxTextCharacters))
+      if (bytesRead !== length || isBinaryBuffer(bytes)) return null
+      return bytes
     } finally {
       await handle.close()
     }
@@ -428,17 +427,24 @@ export async function readFileBodySummary(
   if (!path || path.includes('\0') || path.startsWith('/') || path.split('/').includes('..')) return null
   if (!isPathInsideOrEqual(resolve(root, checkScope), resolve(root, path))) return null
   if (isFastContextDiscoveryExcluded(path, checkScope, bounds)) return null
-  const cacheKey = `${readScopeKey}\u0000${path}`
-  const cached = cache?.get(cacheKey)
-  if (cached) return cached
-  const load = loadFileBodySummary(root, path, context, bounds)
-  if (cache && cache.size < MAX_BODY_CACHE_ENTRIES) {
-    cache.set(cacheKey, load)
+  // A run may span edits and permission changes. Only reuse tokenization,
+  // never the decision to allow a path, a failed read, or an older prefix.
+  const bytes = await loadFileBodyPrefix(root, path, context, bounds)
+  if (!bytes || context.abortSignal.aborted) return null
+  const maxChars = Math.max(300, bounds.maxTextCharacters)
+  if (!cache) return summarizeRuntimePrefix(bytes.toString('utf8'), maxChars)
+  const key = contentDigest(JSON.stringify([
+    retrievalScope(context, root), readScopeKey, path, maxChars, contentDigest(bytes)
+  ]))
+  const cached = cache.get(key)
+  if (cached) {
+    cache.delete(key)
+    cache.set(key, cached)
+    return cached
   }
-  const summary = await load
-  if (summary === null && context.abortSignal.aborted && cache?.get(cacheKey) === load) {
-    cache.delete(cacheKey)
-  }
+  const summary = summarizeRuntimePrefix(bytes.toString('utf8'), maxChars)
+  if (cache.size >= MAX_BODY_CACHE_ENTRIES) cache.delete(cache.keys().next().value!)
+  cache.set(key, Promise.resolve(summary))
   return summary
 }
 

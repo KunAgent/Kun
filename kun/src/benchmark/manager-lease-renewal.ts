@@ -6,7 +6,7 @@ import {
   writePersistedManagerState
 } from '../manager/service-manager-state-persistence.js'
 import { ManagerStateWriteQueue } from '../manager/service-manager-state-write-queue.js'
-import type { ServiceManagerState } from '../manager/service-manager-state.js'
+import { THREAD_EXECUTION_LEASE_TTL_MS, type ServiceManagerState } from '../manager/service-manager-state.js'
 
 export type ManagerLeaseRenewalBenchmarkResult = {
   activeTurns: number
@@ -32,7 +32,7 @@ const RENEWAL_ROUNDS = 5
  * Measures the lease-renewal durability path with the same coalescing policy
  * used by startServiceManager: every mutation enqueues the latest snapshot,
  * an in-flight durable write coalesces later mutations into one trailing
- * write, and renewal responses only wait for the trailing edge of the TTL
+ * write, and renewal responses follow the same bounded wait inside the TTL
  * safe window. Run via the CLI entry; not part of unit tests.
  */
 export async function runManagerLeaseRenewalBenchmark(
@@ -58,14 +58,12 @@ async function benchmarkTurnCount(activeTurns: number): Promise<ManagerLeaseRene
     const queue = new ManagerStateWriteQueue(statePath, {
       writer: async (path, snapshot) => {
         const startedAt = performance.now()
-        durableWriteBytes += JSON.stringify(snapshot).length
+        durableWriteBytes += Buffer.byteLength(JSON.stringify(snapshot))
         await writePersistedManagerState(path, snapshot)
         writeDurations.push(performance.now() - startedAt)
       }
     })
-    state.onMutation(() => {
-      queue.enqueue(state.durableSnapshot())
-    })
+    queue.observe(state)
 
     const leases = []
     for (let index = 0; index < activeTurns; index += 1) {
@@ -82,16 +80,17 @@ async function benchmarkTurnCount(activeTurns: number): Promise<ManagerLeaseRene
     const writesBeforeRenewals = writeDurations.length
     const bytesBeforeRenewals = durableWriteBytes
     for (let round = 0; round < RENEWAL_ROUNDS; round += 1) {
-      const startedAt = performance.now()
-      for (const lease of leases) {
+      // One concurrent burst per round. Record individual handler latencies,
+      // not the duration of a whole round divided by the number of leases.
+      await Promise.all(leases.map(async (lease) => {
+        const startedAt = performance.now()
         renewLeaseOnce(state, lease)
-        // Renewals never await the snapshot chain inside the safe TTL window;
-        // the write cost is reported separately via durableWrite* metrics.
-      }
-      renewalLatencies.push((performance.now() - startedAt) / activeTurns)
+        await queue.flushForRenewal(THREAD_EXECUTION_LEASE_TTL_MS)
+        renewalLatencies.push(performance.now() - startedAt)
+      }))
       renewals += activeTurns
     }
-    await queue.flush()
+    await queue.close()
     const renewalWriteDurations = writeDurations.slice(writesBeforeRenewals)
     return {
       activeTurns,

@@ -1,0 +1,30 @@
+[data-model-viewer] { container: model-viewer / inline-size; }
+[data-model-viewer] .model-stage { position:absolute; inset:0; }
+[data-model-viewer][data-editing=true] .model-stage { right: 306px; }
+.model-inspector { position:absolute; inset:0 0 0 auto; width:306px; line-height:1.45; }
+.model-inspector fieldset, .model-timeline { min-inline-size:0; }
+.model-inspector fieldset { grid-template-columns: minmax(0,1fr); }
+.model-inspector :is(input[type=number],input[type=search],textarea,select) {
+  min-width:0; width:100%; background:var(--ds-hover, #8881); border:1px solid #8883;
+  border-radius:6px; padding:5px 6px; font-size:12px; font-variant-numeric:tabular-nums;
+}
+.model-inspector input::-webkit-inner-spin-button { appearance:none; }
+.model-inspector input[type=color] { height:26px; width:80px; cursor:pointer; }
+.model-inspector :is(input,textarea,button,select):focus-visible { outline:2px solid var(--accent,#5374df); outline-offset:-2px; }
+:is(.model-timeline, .model-inspector) button {
+  min-height:28px; padding:5px 7px; border-radius:6px; display:flex; align-items:center;
+  justify-content:center; gap:6px; font-size:12px; font-weight:500;
+}
+:is(.model-timeline, .model-inspector) button:enabled:hover { background-color:#8882; }
+:is(.model-timeline, .model-inspector) button[aria-pressed=true] {
+  background:var(--accent-soft,#5685ff24); color:var(--accent,#5473d1);
+}
+:is(.model-timeline, .model-inspector) :disabled:not(fieldset) { opacity:.45; cursor:default; }
+.model-inspector button.primary { background:var(--accent,#4569cd); color:white; }
+.model-inspector button.primary:enabled:hover { background:var(--accent,#4569cd); filter:brightness(1.09); }
+.model-inspector .model-parts { overflow:auto; max-height:clamp(88px,18vh,200px); }
+.model-inspector .model-parts button { width:100%; justify-content:flex-start; }
+@container model-viewer (width < 650px) {
+  [data-editing=true] .model-stage { right:0 !important; bottom:52%; }
+  .model-inspector { inset:48% 0 0; width:100%; border-left:0; border-top:1px solid #8883; }
+}

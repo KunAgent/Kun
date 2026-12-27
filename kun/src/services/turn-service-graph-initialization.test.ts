@@ -7,6 +7,7 @@ import { FileSessionStore } from '../adapters/file/file-session-store.js'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
 import { FileGraphPlanningDraftStore } from '../graph/graph-planning-draft-store.js'
 import { createThreadRecord } from '../domain/thread.js'
+import { queueRevision } from '../domain/remote-policy-revision.js'
 import type { GraphPlanningDraftV1 } from '../contracts/graph-planning.js'
 import type { GraphPlanningLifecycle } from '../contracts/turns.js'
 import { ContextCompactor } from '../loop/context-compactor.js'
@@ -124,6 +125,62 @@ afterEach(async () => {
 })
 
 describe('Graph planning admission', () => {
+  it.each([
+    '/swarm 分别检查隐私政策页和帮助页的排版',
+    '/swarm 对比前端和后端逻辑，不要运行测试',
+    '/swarm Compare the frontend and backend without running tests',
+    '/swarm 对比前后端逻辑，不要运行测试命令',
+    '/swarm Compare both modules without running test commands'
+  ])('admits a single Ultra Graph draft and commits the plan: %s', async prompt => {
+    const h = await setup()
+    const request = { prompt, reasoningEffort: 'kun-ultra' as const, orchestration: 'graph' as const, clientRequestId: 'graph-once' }
+    const started = await h.turns.startTurn({ threadId, request })
+    expect((await h.turns.startTurn({ threadId, request })).turnId).toBe(started.turnId)
+    expect(h.createGraphPlanningDraft).toHaveBeenCalledTimes(1)
+    await expectFirstPlanCommits(h, started.turnId)
+  })
+
+  it.each([
+    ['/swarm 检查隐私政策页和用户隐私数据', 'sensitive'],
+    ['/swarm Inspect the public page\n```\nsession_token=example\n```', 'sensitive'],
+    ['/swarm 不要测试，也不要调用子 Agent', 'opt_out'],
+    ['/swarm Compare both implementations. No workers or tests.', 'opt_out'],
+    ['/swarm 串行执行，不要拆分', 'opt_out'],
+    ['/swarm 检查报告，禁止分发任务，只由主 Agent 完成', 'opt_out'],
+    ['/swarm 对比前后端；只用主 Agent，不要创建子任务', 'opt_out']
+  ])('rejects conflicting immediate and queued requests before creating a draft: %s', async (prompt, reason) => {
+    const h = await setup()
+    const request = { prompt, reasoningEffort: 'kun-ultra' as const, orchestration: 'graph' as const }
+    await expect(h.turns.startTurn({ threadId, request })).rejects.toThrow(reason)
+    await expect(h.turns.enqueueTurn({ threadId, request })).rejects.toThrow(reason)
+    expect(h.createGraphPlanningDraft).not.toHaveBeenCalled()
+    expect((await h.threadStore.get(threadId))?.turns).toHaveLength(0)
+  })
+
+  it.each([
+    ['/swarm 检查 UI 和 API', 'auto', '不要委派，直接回答', 'swarm', 'direct'],
+    ['/swarm 检查 UI 和 API', 'auto', '改成简单解释', 'swarm', 'direct'],
+    ['/swarm 检查 UI 和 API', 'auto', '/swarm 只分析接口', 'swarm', 'graph'],
+    ['/swarm 检查 UI 和 API', 'auto', '/swarm 不要委派，直接回答', 'swarm', 'blocked'],
+    ['按依赖分阶段执行：先迁移，再验收', 'kun-ultra', '按依赖分阶段执行是什么意思', 'ultra', 'direct'],
+    ['检查 UI 和 API', 'auto', '改为检查客户端', 'explicit', 'graph']
+  ] as const)('rechecks the queued orchestration after edit and restart: %s → %s / %s', async (prompt, reasoningEffort, text, source, expected) => {
+    const h = await setup()
+    const { turnId } = await h.turns.enqueueTurn({ threadId, request: {
+      clientSurface: 'api', prompt, reasoningEffort, orchestration: 'graph'
+    } })
+    const before = (await h.threadStore.get(threadId))!
+    const edit = { threadId, turnId, expectedRevision: queueRevision(before), operationId: 'edit', text, attachmentIds: [] }
+    await h.turns.editQueuedTurn(edit)
+    const restarted = harness(h.root)
+    await restarted.turns.editQueuedTurn(edit)
+    const started = await restarted.turns.startNextQueuedTurn({ threadId })
+    expect(started).toEqual(expected === 'blocked' ? null : { turnId })
+    expect(await restarted.turns.getTurn(threadId, turnId)).toMatchObject({ prompt: text, orchestrationSource: source,
+      ...(expected === 'blocked' ? { status: 'failed' } : { orchestration: expected }) })
+    expect(restarted.createGraphPlanningDraft).toHaveBeenCalledTimes(expected === 'graph' ? 1 : 0)
+  })
+
   it('initializes an immediate Graph turn before turn_started', async () => {
     const h = await setup()
     const observed: Array<Promise<GraphPlanningDraftV1 | null>> = []

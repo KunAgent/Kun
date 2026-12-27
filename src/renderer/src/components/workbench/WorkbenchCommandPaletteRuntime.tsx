@@ -6,6 +6,7 @@ import type { AppRoute, SettingsRouteSection } from '../../store/chat-store-type
 import type { ExtensionRightRailViewEntry } from '../../extensions/contribution-registry'
 import { useKeyboardShortcutSettings } from '../../lib/keyboard-shortcut-settings'
 import { openChatFind } from '../chat/chat-find'
+import { canTargetWorkbenchThread, selectProjectPreview, useProjectPreview } from '../../history-reference/project-preview-state'
 import { CommandPaletteOverlay } from '../../palette/CommandPaletteOverlay'
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal'
 import { useRecentThreadShortcut } from './useRecentThreadShortcut'
@@ -60,7 +61,9 @@ export function WorkbenchCommandPaletteRuntime({
 }: WorkbenchCommandPaletteRuntimeProps): ReactElement {
   // Draft-dependent flags are derived here so the shell never re-renders on keystrokes.
   const hasComposerDraft = useComposerDraftStore((state) => state.text.trim().length > 0)
-  const slashMenuOpen = useComposerDraftStore((state) => getSlashQuery(state.text) !== null)
+  const preview = useProjectPreview()
+  const activeThreadId = preview ? null : sources.activeThreadId
+  const slashMenuOpen = useComposerDraftStore((state) => !preview && getSlashQuery(state.text) !== null)
   const { t } = useTranslation('common')
   const { t: tSettings } = useTranslation('settings')
   const keyboardShortcuts = useKeyboardShortcutSettings()
@@ -77,13 +80,18 @@ export function WorkbenchCommandPaletteRuntime({
   const effectiveShortcutContext: WorkbenchShortcutCommandContext = useMemo(
     () => ({
       ...shortcutContext,
-      openFindInChat:
-        sources.route === 'chat' && sources.activeThreadId
-          ? () => openChatFind(sources.activeThreadId!)
-          : undefined,
+      setComposerMode: mode => {
+        if (!preview && canTargetWorkbenchThread(activeThreadId)) shortcutContext.setComposerMode(mode)
+      },
+      handleGuiPlanCommand: () => {
+        if (!preview && canTargetWorkbenchThread(activeThreadId)) return shortcutContext.handleGuiPlanCommand()
+      },
+      openFindInChat: sources.route === 'chat' && activeThreadId
+        ? () => { if (canTargetWorkbenchThread(activeThreadId)) openChatFind(activeThreadId) }
+        : undefined,
       openKeyboardShortcuts: () => setShortcutsOpen(true)
     }),
-    [shortcutContext, sources.route, sources.activeThreadId]
+    [shortcutContext, sources.route, activeThreadId, preview]
   )
 
   useWorkbenchKeyboardShortcuts({
@@ -96,11 +104,13 @@ export function WorkbenchCommandPaletteRuntime({
   useRecentThreadShortcut(
     sources,
     actions.openThread,
-    shortcutsOpen || slashMenuOpen || !!shortcutContext.navigationLocked
+    Boolean(preview) || shortcutsOpen || slashMenuOpen || !!shortcutContext.navigationLocked
   )
 
   const commandPalette = useWorkbenchCommandPalette({
     ...sources,
+    activeThreadId,
+    readOnlyPreview: Boolean(preview),
     t,
     tSettings,
     shortcutBindings,
@@ -108,12 +118,13 @@ export function WorkbenchCommandPaletteRuntime({
     handlers: {
       route: (target) => { void actions.routes[target]() },
       settings: (section) => { void actions.openSettings(section) },
-      thread: (threadId) => { void actions.openThread(threadId) },
+      thread: (threadId) => { selectProjectPreview(); void actions.openThread(threadId) },
       workspace: (root) => { void actions.selectWorkspaceRoot(root) },
       'shortcut-command': (commandId) => {
         runWorkbenchShortcutCommand(commandId, effectiveShortcutContext)
       },
       'slash-command': (_commandId, insertText) => {
+        if (preview || !canTargetWorkbenchThread(activeThreadId)) return
         const draft = readComposerDraft().trim()
         const takesArgument = insertText.endsWith(' ')
         if (draft && !takesArgument) {
@@ -132,6 +143,7 @@ export function WorkbenchCommandPaletteRuntime({
         return entry ? actions.selectExtension(entry) : false
       },
       compose: (text) => {
+        if (preview || !canTargetWorkbenchThread(activeThreadId)) return
         actions.setInput(text)
         if (sources.route === 'chat') focusComposer()
         else {
@@ -139,8 +151,11 @@ export function WorkbenchCommandPaletteRuntime({
           window.setTimeout(focusComposer, 0)
         }
       },
-      'select-model': actions.setComposerModel,
+      'select-model': (model, providerId) => {
+        if (!preview && canTargetWorkbenchThread(activeThreadId)) actions.setComposerModel(model, providerId)
+      },
       'thread-action': (action, threadId) => {
+        if (activeThreadId !== threadId || !canTargetWorkbenchThread(threadId)) return
         if (action === 'archive') void actions.archiveThread(threadId, true)
         else void actions.pinThread(threadId, action === 'pin')
       },

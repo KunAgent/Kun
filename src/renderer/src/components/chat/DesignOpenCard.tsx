@@ -32,7 +32,7 @@ export function designOpenCardState(
 
 /**
  * Transcript card for a Code agent's design: the `design_open` calls that
- * built it (same title) share one card. The design lives on the canvas, and
+ * updated the same document share one card. The design lives on the canvas, and
  * the card is the way back to it — one click opens it beside the conversation.
  */
 export function DesignOpenCard({ blocks, threadId, requestTurnLive, featured = false }: {
@@ -51,7 +51,7 @@ export function DesignOpenCard({ blocks, threadId, requestTurnLive, featured = f
   const thread = useChatStore((state) => threadId
     ? state.threads.find((candidate) => candidate.id === threadId)
     : undefined)
-  const surfaceWorkspace = useCodeCanvasDesignSurface((state) => state.surface?.workspaceRoot ?? '')
+  const surfaceWorkspace = useCodeCanvasDesignSurface((state) => state.surface?.threadId === threadId ? state.surface?.workspaceRoot ?? '' : '')
   const [opening, setOpening] = useState(false)
   if (!request) return null
 
@@ -63,16 +63,17 @@ export function DesignOpenCard({ blocks, threadId, requestTurnLive, featured = f
   )
 
   const open = (): void => {
-    if (!canOpen || !threadId || opening) return
+    if (!canOpen || !threadId || opening || useChatStore.getState().activeThreadId !== threadId) return
     if (state === 'legacy' && legacyDocument) {
       useCodeCanvasDesignSurface.getState().showDesignDocument(threadId, workspaceRoot, legacyDocument.documentId, {
         ...(legacyDocument.boardArtifactId ? { boardArtifactId: legacyDocument.boardArtifactId } : {})
       })
-      requestCodeCanvasPanelOpen()
+      requestCodeCanvasPanelOpen({ threadId })
       return
     }
     setOpening(true)
     void openAgentDesignCanvas({ threadId, workspaceRoot, request: { ...request, status: 'ready' } })
+      .catch((error) => console.warn('Unable to open the thread whiteboard', error))
       .finally(() => setOpening(false))
   }
 

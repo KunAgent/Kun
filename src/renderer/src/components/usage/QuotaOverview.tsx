@@ -14,6 +14,7 @@ import {
   quotaValueText,
   quotaWindowLabel
 } from './QuotaMeter'
+import { quotaEntryKey, quotaPercentFigure } from './QuotaNumber'
 import { LocalCostLine, QuotaBalanceGrid, QuotaDetailRow } from './QuotaSections'
 import {
   formatPercent,
@@ -104,7 +105,7 @@ export function QuotaOverviewCard({
           const label = alertWindowTitle(alert, t)
           return (
             <button
-              key={`${alert.entry.providerId}:${alert.metric.id}`}
+              key={`${quotaEntryKey(alert.entry)}:${alert.metric.id}`}
               type="button"
               className="kq-alert-row"
               data-severity={alert.severity}
@@ -121,7 +122,7 @@ export function QuotaOverviewCard({
                 </strong>
                 {reset ? <small>{reset}</small> : null}
               </span>
-              <span className="kq-alert-value">{formatPercent(fill)}</span>
+              <span className="kq-alert-value">{quotaPercentFigure(alert.metric, mode, fill)}</span>
             </button>
           )
         })}
@@ -227,7 +228,7 @@ function CompactSubRow({
         onClick={onToggleMode}
         title={valueText}
       >
-        {formatPercent(fill)}
+        {quotaPercentFigure(metric, mode, fill)}
       </button>
     </div>
   )
@@ -289,7 +290,7 @@ export function QuotaCompactList({
 
     return (
       <div
-        key={entry.providerId}
+        key={quotaEntryKey(entry)}
         className="kq-compact-entry"
         data-quota-provider={entry.providerId}
         data-open={open ? 'true' : 'false'}
@@ -315,6 +316,7 @@ export function QuotaCompactList({
           {tightest ? (
             <>
               <span
+                key={tightest.metric.id}
                 className="kq-track"
                 role={open ? undefined : 'progressbar'}
                 aria-hidden={open ? 'true' : undefined}
@@ -329,7 +331,7 @@ export function QuotaCompactList({
                   <span className="kq-pace" style={{ left: `${paceAt}%` }} data-quota-pace />
                 ) : null}
               </span>
-              <span className="kq-compact-value">{formatPercent(fill)}</span>
+              <span className="kq-compact-value">{quotaPercentFigure(tightest.metric, mode, fill)}</span>
             </>
           ) : (
             <span className="kq-compact-spacer" />

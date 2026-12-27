@@ -29,11 +29,13 @@ export function roomPopoverPlacement(input: {
 }
 
 export function RoomPopover({ label, trigger, children, side = 'bottom', align = 'start',
-  className = '', disabled = false, width = 280, maxHeight }: {
+  className = '', disabled = false, width = 280, maxHeight, unmountOnClose = false }: {
   label: string; trigger: ReactNode; children: (close: () => void) => ReactNode
   side?: 'top' | 'bottom'; align?: 'start' | 'end'; className?: string; disabled?: boolean; width?: number
   /** Long action menus may grow past the default cap; the viewport still bounds them. */
   maxHeight?: number
+  /** Drop sensitive content immediately instead of keeping it through the exit animation. */
+  unmountOnClose?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [placement, setPlacement] = useState<Placement | null>(null)
@@ -87,7 +89,7 @@ export function RoomPopover({ label, trigger, children, side = 'bottom', align =
     }
   }, [open, measure])
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-  const content = open || placement ? (
+  const content = open || (placement && !unmountOnClose) ? (
     <div ref={panel} id={id} role={open ? 'dialog' : undefined} aria-label={label} inert={!open}
       aria-hidden={!open || undefined} data-open={open && Boolean(placement)} className="rooms-popover-surface"
       style={placement ? { ...placement, visibility: 'visible' } : { width, visibility: 'hidden' }}
@@ -95,7 +97,7 @@ export function RoomPopover({ label, trigger, children, side = 'bottom', align =
         if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); close() }
         if (event.key === 'Tab' && panel.current) {
           const controls = Array.from(panel.current.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]'))
+            'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,a[href],[tabindex="0"]'))
           const first = controls[0], last = controls.at(-1)
           if (event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
             event.preventDefault(); close()

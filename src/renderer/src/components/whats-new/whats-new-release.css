@@ -1,0 +1,99 @@
+/* The default scene uses the same 64 × 36 stage as the illustrated feature demos. */
+.wnv-release-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--deck-surface);
+}
+
+.kun-wn-visual:has(.wnv-release-image)::after { display: none; }
+
+.wnv-release {
+  --scene-color: var(--deck-accent);
+  --scene-fill: var(--deck-wash);
+  --scene-sky: var(--deck-cool);
+  display: grid;
+  align-items: center;
+  background:
+    radial-gradient(var(--deck-speck) .08em, transparent .1em) 0 0 / 1.6em 1.6em,
+    radial-gradient(ellipse at 28% 35%, var(--deck-glass), transparent 70%),
+    var(--scene-sky);
+}
+
+.wnv-release[data-tone='0'], .wnv-release[data-tone='fixes'] {
+  --scene-color: var(--deck-mint);
+  --scene-fill: var(--deck-mintbg);
+  --scene-sky: linear-gradient(140deg, var(--deck-mintbg), var(--deck-surface));
+}
+
+.wnv-release[data-tone='1'] {
+  --scene-sky: var(--deck-warm);
+  --scene-color: light-dark(#a45325, #ffb980);
+  --scene-fill: color-mix(in srgb, var(--scene-color) 12%, var(--deck-paper));
+}
+
+.wnv-release-window {
+  position: relative;
+  margin-left: 6.4em;
+  width: 44em;
+  padding: 1.7em;
+  background: var(--deck-glass);
+  border-radius: 2.1em;
+  box-shadow: var(--deck-float);
+}
+
+.wnv-release-bar,
+.wnv-release-row {
+  display: flex;
+  gap: .8em;
+  align-items: center;
+}
+
+.wnv-release-bar {
+  padding: .2em .8em 1em;
+  color: var(--deck-sub);
+  font-size: 1.45em;
+  font-weight: 550;
+}
+
+.wnv-release-bar > .lucide { color: var(--scene-color); }
+.wnv-release-bar .wnv-dots { margin-left: auto; font-size: .65em; }
+
+.wnv-release-row {
+  padding: .7em .85em;
+  min-height: 3.35em;
+  font-size: 1.7em;
+  color: var(--deck-muted);
+  border-radius: .85em;
+  transition: background-color .16s, color .16s;
+}
+
+.wnv-release-row b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wnv-release-row span {
+  display: grid;
+  place-items: center;
+  width: 2.2em;
+  height: 2.2em;
+  background: var(--deck-surface);
+  border-radius: 50%;
+  font-size: .8em;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.wnv-release-row[data-current] {
+  color: var(--scene-color);
+  background: var(--scene-fill);
+}
+
+.wnv-release-row[data-current] span { background: var(--deck-paper); }
+.wnv-release .wnv-mascot { right: 1.2em; bottom: 4em; height: 14.5em; width: 14.5em; }

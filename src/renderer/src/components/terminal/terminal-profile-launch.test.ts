@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { TerminalStatusBar } from './TerminalStatusBar'
 import { initialStatus } from './terminal-dock-model'
+import { applyOrcaTheme } from '../../lib/orca-theme'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalCreatePayload, TerminalCreateResult, TerminalWritePayload, TerminalResizePayload } from '@shared/terminal'
@@ -167,6 +168,25 @@ afterEach(async () => {
   Object.defineProperty(process, 'platform', platform)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('applies and removes Orca colors on a live terminal without restarting its shell', () => {
+  const io = setup()
+  const config = terminalRuntimeConfig()
+  openLocalShell(scope)
+  const { id } = startPane()
+  const { term } = terminalInstance(id)!
+  const undo = applyOrcaTheme({ terminal: { background: '#112233', brightBlue: '#456789' } })
+  try {
+    expect(term.options.theme).toMatchObject({ background: '#112233', brightBlue: '#456789' })
+    expect(config.theme.background).toBeUndefined()
+    configureTerminals({ ...config, settings: { ...config.settings, colors: { ...config.settings.colors, colorMode: 'none' } } })
+    expect(term.options.theme).toBe(config.theme)
+    configureTerminals(config)
+    expect(term.options.theme?.brightBlue).toBe('#456789')
+  } finally { undo() }
+  expect(term.options.theme).toBe(config.theme)
+  expect(io.create).toHaveBeenCalledTimes(1)
 })
 
 it('protects monochrome TUI text at startup and on live theme changes without restarting the shell', async () => {

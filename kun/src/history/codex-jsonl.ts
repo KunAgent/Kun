@@ -19,8 +19,11 @@ export interface CodexLine {
 }
 
 /** One record of transient body memory; offsets always refer to decoded bytes. */
-export async function* readCodexLines(path: string, byteLimit?: number): AsyncGenerator<CodexLine> {
-  const file = createReadStream(path, { highWaterMark: 64 * 1024 })
+export async function* readCodexLines(path: string, byteLimit?: number,
+  { selected, signal }: { selected?: { has(offset: number): boolean }; signal?: AbortSignal } = {}
+): AsyncGenerator<CodexLine> {
+  signal?.throwIfAborted()
+  const file = createReadStream(path, { highWaterMark: 64 * 1024, signal })
   const decoded = path.toLowerCase().endsWith('.zst') ? file.pipe(createZstdDecompress()) : file
   const forwardError = (error: Error): void => { decoded.destroy(error) }
   if (decoded !== file) file.on('error', forwardError)
@@ -32,6 +35,7 @@ export async function* readCodexLines(path: string, byteLimit?: number): AsyncGe
   const hash = createHash('sha256')
   try {
     for await (const rawChunk of decoded) {
+      signal?.throwIfAborted()
       const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
       let start = 0
       while (start < chunk.length) {
@@ -45,17 +49,21 @@ export async function* readCodexLines(path: string, byteLimit?: number): AsyncGe
         hash.update(part)
         size += part.length
         if (size > MAX_RECORD_BYTES) { oversized = true; parts = [] }
-        if (!oversized) parts.push(part)
+        const wanted = !selected || selected.has(offset)
+        if (wanted && !oversized) parts.push(part)
         const complete = part[part.length - 1] === 10
         if (complete) {
           let value: JsonObject = {}
           let malformed = oversized
-          if (!oversized) {
+          if (wanted && !oversized) {
             try { value = object(JSON.parse(Buffer.concat(parts, size).toString('utf8'))) }
             catch { malformed = true }
           }
           ordinal += 1
-          yield { value, offset, end: offset + size, ordinal, sha256: hash.copy().digest('hex'), malformed }
+          // Hash the entire fixed prefix, but decode only requested records during hydration.
+          if (wanted || offset + size === byteLimit) {
+            yield { value, offset, end: offset + size, ordinal, sha256: hash.copy().digest('hex'), malformed }
+          }
           offset += size
           size = 0
           parts = []

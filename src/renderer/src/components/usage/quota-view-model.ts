@@ -1,3 +1,4 @@
+import { isOpenCodeGoQuota, parseGroupedMetricLabel, unsupportedGoQuota } from '../../../../../kun/src/contracts/provider-quota-model'
 import type {
   ProviderQuotaEntry,
   ProviderQuotaMetric
@@ -40,7 +41,9 @@ export function isBalanceMetric(metric: ProviderQuotaMetric): boolean {
 export function classifyQuotaEntries(entries: readonly ProviderQuotaEntry[]): QuotaSections {
   const sections: QuotaSections = { allowances: [], balances: [], problems: [], unsupported: [] }
   for (const entry of entries) {
-    if (entry.status === 'unsupported' && !entry.localCost && !entry.dashboardUrl) {
+    if (isOpenCodeGoQuota(entry)) {
+      sections.problems.push(unsupportedGoQuota(entry))
+    } else if (entry.status === 'unsupported' && !entry.localCost && !entry.dashboardUrl) {
       sections.unsupported.push(entry)
     } else if (entry.status !== 'available') {
       sections.problems.push(entry)
@@ -310,18 +313,7 @@ export type QuotaMetricGroup = {
   items: QuotaMetricGroupItem[]
 }
 
-const GROUPED_WINDOW_TITLE_RE = /^(?:weekly|5h|\d+\s*[mhdw]|five[-\s]?hour|seven[-\s]?day)\s+limit$/i
-
-export function parseGroupedMetricLabel(
-  label: string
-): { groupTitle: string; windowTitle: string } | undefined {
-  const separatorIndex = label.indexOf(' · ')
-  if (separatorIndex <= 0) return undefined
-  const groupTitle = label.slice(0, separatorIndex).trim()
-  const windowTitle = label.slice(separatorIndex + 3).trim()
-  if (!groupTitle || !GROUPED_WINDOW_TITLE_RE.test(windowTitle)) return undefined
-  return { groupTitle, windowTitle }
-}
+export { parseGroupedMetricLabel }
 
 /**
  * Splits grouped quota metrics (`Gemini Models · Weekly limit`, `Gemini Models · 5h limit`,
@@ -386,6 +378,7 @@ function compareMetricUrgency(
 }
 
 function entryMetricEntries(entry: ProviderQuotaEntry): TightestQuotaMetric[] {
+  if (isOpenCodeGoQuota(entry)) return []
   const meters = entry.metrics.filter(isMeterMetric)
   const groups = groupQuotaMetrics(meters)
   if (groups) {

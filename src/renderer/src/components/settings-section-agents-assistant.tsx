@@ -1,3 +1,6 @@
+import { LearningObserverSettings } from '../term-learning/ObserverSettings'
+import { useLearningSession } from '../term-learning/learning-preference'
+import { changeLearningSetting } from '../term-learning/learning-actions'
 import { settingsButtonClass } from './settings-button'
 import type {
   ModelProviderProfileV1
@@ -34,6 +37,7 @@ export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, an
     promptOptimizationDefaultModel, updatePromptOptimization, selectKunProvider, fastContext, updateFastContext,
     browserUse, updateBrowserUse
   } = view
+  const learning = useLearningSession()
   return (
     <div id="agents-settings-panel-assistant" ref={agentsSectionRef} className="ds-settings-panel-stack">
       <SettingsCard title={t('settingsIaModelCard')} description={t('settingsIaModelCardDesc')}>
@@ -187,6 +191,14 @@ export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, an
             }
           />
         </SettingsReveal>
+        <SettingRow
+          id="settings-term-learning"
+          title={t('kunTermLearning')}
+          description={t('kunTermLearningDesc')}
+          control={<Toggle ariaLabel={t('kunTermLearning')} checked={Boolean(learning)} onChange={changeLearningSetting} />}
+        />
+        {learning && <LearningObserverSettings session={learning} providers={modelProviders} value={kun.learningObserver}
+          selectClass={selectControlClass} onChange={learningObserver => updateKun({ learningObserver })} />}
         <ComposerPredictionSettings
           t={t}
           value={kun.composerPrediction ?? { enabled: false, providerId: '', model: '' }}

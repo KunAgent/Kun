@@ -1,3 +1,6 @@
+import { focusedBoardOwner, SCULTA_EDIT_CONTEXT, type FocusedBoard } from './focused-board-turn'
+import { unavailableBoardFiles } from './canvas/board-files'
+import { workspaceRootScopeKey } from '../lib/workspace-path'
 import { validateHtmlElementReference } from './html-element-reference-validation'
 import { bindPatternVersion } from './patterns/binding'
 import { patternForBrief } from './design-turn-prompt/pattern'
@@ -97,6 +100,8 @@ export type SubmitDesignTurnOptions = SubmitDesignTurnDeps & {
   attachments?: AttachmentReference[]
   suppressedIds?: ReadonlySet<string>
   htmlElementContext?: DesignHtmlElementContext | null
+  focusedBoard?: FocusedBoard
+  focusError?: string
   explicitScreenShapeId?: string | null
   explicitSvgArtifactId?: string | null
   imageEditReferencePath?: string
@@ -141,7 +146,7 @@ export async function submitDesignTurn(
     boardArtifactId: options.boardArtifactId
   }
   const fail = (message: string): SubmitDesignTurnResult => {
-    getDesignState().setFileError(message)
+    if ((getDesignState().workspaceRoot || options.workspaceRoot) === options.workspaceRoot) getDesignState().setFileError(message)
     return { status: 'file-error', message }
   }
   let boardArtifact: (DesignArtifact & { kind: 'canvas' }) | null = null
@@ -195,12 +200,13 @@ export async function submitDesignTurn(
   const targetWorkspaceState = designProfile
     ? { ...latestDesignState, designContext: turnDesignContext }
     : latestDesignState
-  if (latestDesignState.activeArtifactId !== boardArtifact.id) {
-    getDesignState().setActiveArtifact(boardArtifact.id)
-  }
 
   const canvasDoc = getCanvasShapeState().document
-  const selectedShapeIds = getCanvasSelectionState().selectedIds
+  const view = options.focusedBoard
+  const focusError = options.focusError || contextError
+  const stillFocused = () => !view || focusedBoardOwner(view, options.explicitScreenShapeId ?? undefined) === boardArtifact?.id
+  if (!stillFocused()) return fail(focusError)
+  const selectedShapeIds = view && options.explicitScreenShapeId ? new Set([options.explicitScreenShapeId]) : getCanvasSelectionState().selectedIds
   const designImagePlacementTarget = canvasEngine !== 'excalidraw' && designProfile?.outputMedium === 'image'
     ? resolveGeneratedImagePlacementTarget({
         document: canvasDoc,
@@ -210,9 +216,11 @@ export async function submitDesignTurn(
     : null
   let resolvedTarget: ResolvedDesignTurnTarget
   try {
-    resolvedTarget = await resolveTarget({
+    resolvedTarget = canvasEngine === 'excalidraw' ? {
+      target: 'canvas', artifactRelativePath: boardArtifact.relativePath, visibleTargets: [], targetAutoRepairKey: ''
+    } : await resolveTarget({
       promptText: options.promptText,
-      workspaceState: targetWorkspaceState,
+      workspaceState: view ? { ...targetWorkspaceState, activeArtifactId: boardArtifact.id } : targetWorkspaceState,
       boardArtifact,
       canvasDocument: canvasDoc,
       selectedShapeIds,
@@ -225,17 +233,13 @@ export async function submitDesignTurn(
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error))
   }
-  if (canvasEngine === 'excalidraw') {
-    resolvedTarget = {
-      target: 'canvas',
-      artifactRelativePath: boardArtifact.relativePath,
-      visibleTargets: [],
-      targetAutoRepairKey: ''
-    }
-  }
+  const { reservation } = resolvedTarget
+  const turnArtifacts = () => getDesignState().artifacts.map(item =>
+    reservation && item.id === reservation.preparedArtifact.id ? reservation.preparedArtifact : item)
   const failAfterResolve = async (message: string): Promise<SubmitDesignTurnResult> => {
     try {
-      await resolvedTarget.rollbackPreparedVersion?.()
+      if (reservation) await reservation.rollback()
+      else await resolvedTarget.rollbackPreparedVersion?.()
     } catch (rollbackError) {
       const detail = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
       return fail(`${message} Rollback failed: ${detail}`)
@@ -243,18 +247,18 @@ export async function submitDesignTurn(
     return fail(message)
   }
   if (!contextMatches(boardArtifact.id)) return failAfterResolve(contextError)
-  if (resolvedTarget.nextIntentMode) {
-    getDesignState().setDesignIntentMode(resolvedTarget.nextIntentMode)
-  }
-  getDesignState().setActiveArtifact(boardArtifact.id)
 
+  if (view && (!stillFocused() || !reservation || resolvedTarget.target !== 'screen' ||
+      resolvedTarget.basePath !== view.path || resolvedTarget.artifactRelativePath === view.path)) {
+    return failAfterResolve(focusError)
+  }
   let turnFiles: PrepareDesignTurnFilesResult
   try {
     turnFiles = await prepareTurn({
       workspaceRoot: options.workspaceRoot,
       promptText: options.promptText,
       resolvedTarget,
-      artifacts: getDesignState().artifacts,
+      artifacts: turnArtifacts(),
       designContext: turnDesignContext
     })
   } catch (error) {
@@ -265,7 +269,7 @@ export async function submitDesignTurn(
     return failAfterResolve(turnFiles.message)
   }
 
-  const livePromptState = getDesignState()
+  const livePromptState = { ...getDesignState(), artifacts: turnArtifacts() }
   const snapshot = designProfile && !resolvedTarget.svgArtifactId &&
     (resolvedTarget.target === 'html' || resolvedTarget.target === 'screen')
     ? patternForBrief(turnDesignContext.patternSnapshot, options.promptText)
@@ -304,13 +308,13 @@ export async function submitDesignTurn(
       target: resolvedTarget.target,
       mode: (options.attachmentIds?.length ?? 0) > 0 ? 'image' : 'text',
       ...(runtimeModePolicy ? { runtimeModePolicy: true } : {}),
-      promptText: options.promptText,
+      promptText: view?.sculta ? `${SCULTA_EDIT_CONTEXT}\n${options.promptText}` : options.promptText,
       artifactRelativePath: resolvedTarget.artifactRelativePath,
       workspaceRoot: options.workspaceRoot,
       promptState,
       boardArtifact,
       visibleTargets: resolvedTarget.visibleTargets,
-      canvasDocument: getCanvasShapeState().document,
+      canvasDocument: canvasDoc,
       designSystem: getDesignSystemState().system,
       ...(projectDesignMd.workspaceRoot === options.workspaceRoot && projectDesignMd.status === 'ready' && projectDesignMd.sourceHash
         ? { projectDesignMdSourceHash: projectDesignMd.sourceHash }
@@ -342,10 +346,38 @@ export async function submitDesignTurn(
     return failAfterResolve(error instanceof Error ? error.message : String(error))
   }
   if (!contextMatches(boardArtifact.id)) return failAfterResolve(contextError)
+  const hasReferences = Boolean(promptPayload.referencePaths?.length)
+  const validateReferences = async () => {
+    if (!promptPayload.referencePaths?.length) return
+    const missing = await unavailableBoardFiles(options.workspaceRoot, promptPayload.referencePaths)
+    if (missing.size) throw new Error(`A design reference is unavailable: ${[...missing].join(', ')}. Please retry.`)
+  }
+  let admissionError: string | undefined
+  const beforeRuntimeAdmission: SendMessageOverrides['beforeRuntimeAdmission'] = async (message, workspace) => {
+    try {
+      const target = message.guiDesignArtifact
+      if ((workspace && workspaceRootScopeKey(workspace) !== workspaceRootScopeKey(options.workspaceRoot)) ||
+          (reservation && (!target || target.relativePath !== reservation.preparedArtifact.relativePath ||
+            target.artifactId !== reservation.preparedArtifact.id || target.kind !== reservation.preparedArtifact.kind))) {
+        throw new Error('The queued design target changed. Please retry.')
+      }
+      await validateReferences()
+      await reservation?.validate(true)
+      // A queued turn can outlive its editor. Never apply a stale board draft.
+      if (view && (!contextMatches(boardArtifact.id) || !stillFocused())) throw new Error(focusError)
+    } catch (error) {
+      admissionError = error instanceof Error ? error.message : String(error)
+      throw error
+    }
+  }
   let sent: boolean
   try {
     await options.onBeforeSend?.()
+    await validateReferences()
     await validateHtmlElementReference(resolvedTarget.htmlElementContext)
+    await reservation?.validate()
+    if (!contextMatches(boardArtifact.id)) return failAfterResolve(contextError)
+    if (!stillFocused()) return failAfterResolve(focusError)
     sent = await options.sendMessage(
       designProfile
         ? applyDesignTaskProfileContract(promptPayload.prompt, designProfile)
@@ -364,7 +396,8 @@ export async function submitDesignTurn(
         ...(canvasEngine === 'excalidraw' ? { canvasEngine: 'excalidraw' as const } : {}),
         ...(!omitLockedProfile && designProfile ? { designProfile, designDocumentTarget } : {}),
         ...(designImagePlacementTarget ? { designImagePlacementTarget } : {}),
-        ...(options.waitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
+        ...(reservation || hasReferences ? { beforeRuntimeAdmission } : {}),
+        ...(options.waitForRuntimeAdmission || reservation || hasReferences ? { waitForRuntimeAdmission: true } : {}),
         ...(options.messageSource ? { messageSource: options.messageSource } : {}),
         attachmentIds: options.attachmentIds ?? [],
         attachments: options.attachments ?? [],
@@ -380,7 +413,18 @@ export async function submitDesignTurn(
   } catch (error) {
     return failAfterResolve(error instanceof Error ? error.message : String(error))
   }
-  if (!sent) return failAfterResolve('Design turn could not be sent.')
+  if (!sent) return failAfterResolve(admissionError ?? 'Design turn could not be sent.')
+  // After runtime admission the file belongs to the running task. A sidecar
+  // error must never roll back that file, or invite a duplicate dispatch.
+  if (contextMatches(boardArtifact.id)) {
+    if (resolvedTarget.nextIntentMode) getDesignState().setDesignIntentMode(resolvedTarget.nextIntentMode)
+    if (getDesignState().activeArtifactId === latestDesignState.activeArtifactId) getDesignState().setActiveArtifact(boardArtifact.id)
+  }
+  try {
+    await reservation?.commit()
+  } catch (error) {
+    if (contextMatches(boardArtifact.id)) getDesignState().setFileError(error instanceof Error ? error.message : String(error))
+  }
   if (snapshot && contextMatches(boardArtifact.id)) {
     bindPatternVersion(getDesignState(), turnContext.documentId, resolvedTarget.artifactRelativePath, snapshot)
   }

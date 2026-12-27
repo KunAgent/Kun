@@ -29,8 +29,8 @@ function toolBlock(id: string, status: ToolBlock['status'], extra?: Record<strin
   }
 }
 
-function ImageGenerationProgressHarness({ expectedDocumentKey }: { expectedDocumentKey: string }): null {
-  useCanvasImageGenerationProgress(true, { expectedCanvasDocumentKey: expectedDocumentKey })
+function ImageGenerationProgressHarness({ expectedDocumentKey, threadId }: { expectedDocumentKey: string; threadId?: string }): null {
+  useCanvasImageGenerationProgress(true, { threadId, expectedCanvasDocumentKey: expectedDocumentKey })
   return null
 }
 
@@ -180,6 +180,26 @@ colors:
       status: 'failed',
       error: 'image_generation_interrupted'
     })
+  })
+
+  it('does not insert a new thread’s placeholder into a still-mounted previous viewport', async () => {
+    const previous = useChatStore.getState()
+    const key = '/workspace\0.kun-design/first/board/canvas.json'
+    useCanvasShapeStore.getState().loadDocument(createEmptyDocument(), key)
+    useChatStore.setState({ activeThreadId: 'first', blocks: [] })
+    let renderer: ReturnType<typeof create> | undefined
+    try {
+      await act(async () => {
+        renderer = create(createElement(ImageGenerationProgressHarness, { expectedDocumentKey: key, threadId: 'first' }))
+      })
+      await act(async () => {
+        useChatStore.setState({ activeThreadId: 'second', blocks: [toolBlock('other_image', 'running')] })
+      })
+      expect(Object.values(useCanvasShapeStore.getState().document.objects).some(shape => shape.aiImageHolder)).toBe(false)
+    } finally {
+      await act(async () => renderer?.unmount())
+      useChatStore.setState(previous, true)
+    }
   })
 
   it('replays a running placeholder after the target canvas document mounts or reloads', async () => {

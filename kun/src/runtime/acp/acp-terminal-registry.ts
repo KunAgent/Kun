@@ -13,6 +13,8 @@ import { randomUUID } from 'node:crypto'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../process/owned-process.js'
 import { ACP_RPC_ERROR, AcpError } from './acp-schema.js'
 import { resolveAcpTerminalCommand } from './acp-terminal-command.js'
+import { isVerificationInvocation } from '../../process/verification-command.js'
+import { acquireVerificationSlot, releaseVerificationOnExit, verificationEnv } from '../../process/verification-queue.js'
 
 /** Default and ceiling for the per-terminal output ring. */
 export const ACP_TERMINAL_DEFAULT_BYTE_LIMIT = 256 * 1024
@@ -43,6 +45,7 @@ type TerminalHandle = {
 }
 
 export type AcpTerminalCreateInput = {
+  signal?: AbortSignal
   sessionId: string
   turnId: string
   command: string
@@ -63,6 +66,7 @@ export type AcpTerminalStop = (child: ChildProcess) => Promise<void>
 
 export class AcpTerminalRegistry {
   private readonly terminals = new Map<string, TerminalHandle>()
+  private readonly pending = new Map<AbortController, { sessionId: string; turnId: string }>()
   private readonly spawn: AcpTerminalSpawn
   private readonly stop: AcpTerminalStop
 
@@ -88,6 +92,30 @@ export class AcpTerminalRegistry {
   }
 
   async create(input: AcpTerminalCreateInput): Promise<{ terminalId: string }> {
+    if (!isVerificationInvocation(input.command, input.args ?? [])) return this.launch(input)
+    // Queued creates don't have a terminal handle yet. A turn can end
+    // normally (without aborting its signal) while one is waiting.
+    const controller = new AbortController()
+    this.pending.set(controller, { sessionId: input.sessionId, turnId: input.turnId })
+    const signal = input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal
+    let release: (() => void) | undefined
+    try {
+      release = await acquireVerificationSlot(signal)
+      signal.throwIfAborted()
+      return await this.launch({ ...input, signal, env: verificationEnv(input.env ?? {}) }, child => {
+        releaseVerificationOnExit(child, release!)
+        release = undefined
+      })
+    } catch (error) {
+      if (signal.aborted) throw new AcpError('request_aborted', 'terminal/create aborted')
+      throw error
+    } finally {
+      this.pending.delete(controller)
+      release?.()
+    }
+  }
+
+  private async launch(input: AcpTerminalCreateInput, onSpawn?: (child: ChildProcess) => void): Promise<{ terminalId: string }> {
     const id = `acp_term_${randomUUID()}`
     const byteLimit = Math.min(
       Math.max(1, Math.trunc(input.outputByteLimit ?? ACP_TERMINAL_DEFAULT_BYTE_LIMIT)),
@@ -96,10 +124,16 @@ export class AcpTerminalRegistry {
     const invocation = await resolveAcpTerminalCommand(input.command, input.args ?? [], {
       cwd: input.cwd, env: input.env ?? {}
     })
+    input.signal?.throwIfAborted()
     const child = await this.spawn(invocation.command, invocation.args, {
       cwd: input.cwd,
       env: input.env ?? {}
     })
+    onSpawn?.(child)
+    if (input.signal?.aborted) {
+      await this.stop(child).catch(() => undefined)
+      throw new AcpError('request_aborted', 'terminal/create aborted')
+    }
     let resolveExit: (status: AcpTerminalExitStatus) => void
     const exitPromise = new Promise<AcpTerminalExitStatus>((resolve) => {
       resolveExit = resolve
@@ -212,6 +246,7 @@ export class AcpTerminalRegistry {
 
   /** Reclaim every terminal a turn spawned — called on turn end/cancel. */
   async releaseForTurn(turnId: string): Promise<void> {
+    for (const [controller, pending] of this.pending) if (pending.turnId === turnId) controller.abort()
     const handles = [...this.terminals.values()].filter((handle) => handle.turnId === turnId)
     for (const handle of handles) {
       await this.releaseHandle(handle)
@@ -220,6 +255,7 @@ export class AcpTerminalRegistry {
 
   /** Reclaim every terminal a session ever spawned (session teardown). */
   async releaseForSession(sessionId: string): Promise<void> {
+    for (const [controller, pending] of this.pending) if (pending.sessionId === sessionId) controller.abort()
     const handles = [...this.terminals.values()].filter((handle) => handle.sessionId === sessionId)
     for (const handle of handles) {
       await this.releaseHandle(handle)

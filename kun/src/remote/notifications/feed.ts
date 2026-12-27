@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { RuntimeEvent } from '../../contracts/events.js'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import { codeNotification, agentNotification, type MobileNotificationEvent } from './events.js'
+
+// Let admissions and dispatch-card reconciliation catch up outside the shared
+// delivery queue. Longer handoffs are guarded by the live continuation check.
+export const CODE_COMPLETION_SETTLE_MS = 2_000
+
 /** One runtime-owned, metadata-only ring. No task writes or execution recovery occur here. */
 export class RemoteNotificationFeed {
   private epoch = randomUUID()
@@ -13,6 +18,7 @@ export class RemoteNotificationFeed {
   private activated = false
   private closed = false
   private pending = 0
+  private settling = new Map<string, { seq: number; timer: ReturnType<typeof setTimeout> }>()
   private work: Promise<void> = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout>
   private roomCursor?: number
@@ -45,8 +51,34 @@ export class RemoteNotificationFeed {
     void this.work.catch(() => {})
     return operation
   }
+  clearThread(threadId: string) {
+    clearTimeout(this.settling.get(threadId)?.timer)
+    this.settling.delete(threadId)
+  }
   record(event: RuntimeEvent) {
-    if (['turn_completed', 'turn_failed', 'approval_requested', 'user_input_requested'].includes(event.kind))
+    if (this.closed || !this.activated) return
+    if (!event.child && ['turn_started', 'turn_aborted', 'turn_failed', 'turn_completed'].includes(event.kind)) {
+      const { threadId, turnId, seq, timestamp } = event
+      const prior = this.settling.get(threadId)
+      if (prior && prior.seq < seq) this.clearThread(threadId)
+      if (event.kind === 'turn_completed') {
+        if (!turnId || this.settling.has(threadId) || this.settling.size >= 128) return
+        // Retain only routing metadata, never the reply. A new turn can also
+        // invalidate this candidate while its store reads are in flight.
+        const current = () => this.settling.get(threadId)?.timer === timer
+        const timer = setTimeout(() => {
+          void this.enqueue(async () => {
+            if (!current()) return null
+            const result = await codeNotification(this.runtime, { kind: 'turn_completed', threadId, turnId, seq, timestamp })
+            return current() ? result : null
+          }).catch(() => {}).finally(() => { if (current()) this.settling.delete(threadId) })
+        }, CODE_COMPLETION_SETTLE_MS)
+        timer.unref?.()
+        this.settling.set(threadId, { seq, timer })
+        return
+      }
+    }
+    if (['turn_failed', 'approval_requested', 'user_input_requested'].includes(event.kind))
       void this.enqueue(() => codeNotification(this.runtime, event)).catch(() => {})
   }
   private async pollRooms() {
@@ -127,6 +159,7 @@ export class RemoteNotificationFeed {
   async close() {
     this.closed = true
     clearTimeout(this.timer); clearTimeout(this.graceTimer)
+    for (const threadId of this.settling.keys()) this.clearThread(threadId)
     for (const close of this.closers) close()
     this.closers.clear(); this.listeners.clear(); this.ring = []; this.seen.clear()
     await this.work.catch(() => {})

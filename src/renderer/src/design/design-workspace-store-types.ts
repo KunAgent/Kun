@@ -1,3 +1,4 @@
+import type { TurnReservation } from './design-workspace-store/turn-reservation'
 import type {
   DesignArtifact,
   DesignArtifactNode,
@@ -176,7 +177,7 @@ export type DesignWorkspaceState = {
   /** Accept/archive a Stitch-style design direction and persist every screen in it. */
   setDirectionStatus: (directionId: string, status: DesignDirectionStatus) => void
   updateArtifactNode: (artifactId: string, patch: Partial<DesignArtifactNode>) => void
-  duplicateArtifact: (artifactId: string) => Promise<void>
+  duplicateArtifact: (artifactId: string, options?: { versionId?: string; position?: { x: number; y: number }; keepBoard?: boolean }) => Promise<void>
   selectArtifactVersion: (artifactId: string, versionId: string) => void
   setDesignIntentMode: (mode: DesignIntentMode) => void
   setDesignTarget: (target: DesignTarget) => void
@@ -198,16 +199,18 @@ export type DesignWorkspaceState = {
    */
   prepareHtmlTurn: (
     brief: string,
-    options?: { forceNew?: boolean; artifactId?: string; activate?: boolean; reusePendingInitial?: boolean }
-  ) => { artifactId: string; relativePath: string; basePath?: string; designMdPath: string }
+    options?: { forceNew?: boolean; artifactId?: string; baseVersionId?: string; activate?: boolean; reusePendingInitial?: boolean; deferCommit?: boolean }
+  ) => Promise<{ artifactId: string; relativePath: string; basePath?: string; designMdPath: string; reservation?: TurnReservation }>
   /** Ensure a first-class SVG artifact exists and advance it to a new turn version. */
   prepareSvgTurn: (
     brief: string,
     options?: {
       forceNew?: boolean
+      baseVersionId?: string
       artifactId?: string
       activate?: boolean
       reusePendingInitial?: boolean
+      deferCommit?: boolean
       width?: number
       height?: number
       title?: string
@@ -219,6 +222,7 @@ export type DesignWorkspaceState = {
     designMdPath: string
     newlyCreated: boolean
     versionCreated: boolean
+    reservation?: TurnReservation
     rollbackPreparedVersion?: () => Promise<void>
   }>
   setAiRailCollapsed: (collapsed: boolean) => void

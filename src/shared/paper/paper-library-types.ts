@@ -20,6 +20,7 @@ export type PaperLibraryEntry = {
   /** Subgroup inside `<papersDir>/` ('' = top level). */
   group: string
   /** Local-only state (never written into the library). */
+  favorite?: boolean
   lastOpenedAt?: string
   lastPage?: number
   pageCount?: number
@@ -34,6 +35,10 @@ export type PaperLibraryFilter = {
   source: '' | PaperImportSource
   /** Restrict to entries opened recently (sidebar「最近阅读」). */
   recent: boolean
+  project?: string
+  researchValue?: '' | PaperUnitMetaV2['researchValue']
+  favoritesOnly?: boolean
+  pdf?: 'ready' | 'missing' | ''
 }
 
 export type PaperLibrarySortKey =
@@ -91,6 +96,10 @@ export type PaperLibraryMetaPatch = {
   arxivId?: string | null
   doi?: string | null
   tags?: string[]
+  projectChange?: { name: string; add: boolean }
+  researchValue?: PaperUnitMetaV2['researchValue']
+  researchNote?: string | null
+  usedInWriting?: boolean
   status?: PaperReadingStatus
   rating?: number | null
   pdfFile?: string | null
@@ -119,6 +128,8 @@ export type PaperLocalLibraryState = {
   units: Record<
     string,
     {
+      /** Imported timestamp; a new paper reusing the same folder must not inherit a star. */
+      favoriteFor?: string | null
       lastOpenedAt?: string
       lastPage?: number
       pageCount?: number

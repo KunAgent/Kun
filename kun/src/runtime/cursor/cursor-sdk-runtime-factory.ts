@@ -10,6 +10,7 @@ import { FAST_CONTEXT_TOOL_NAME } from '../../adapters/tool/fast-context-tool-pr
 import { buildDelegatedFastContextInstruction } from '../../prompt/kun-prompt-context.js'
 import { historyReferenceInstructions } from '../../prompt/history-reference-context.js'
 import {
+  blenderInstructions,
   DESIGN_MODE_INSTRUCTION,
   SVG_ARTIFACT_MODE_INSTRUCTION
 } from '../../loop/design-mode.js'
@@ -194,7 +195,7 @@ export function createCursorSdkRuntime(
       if (signal.aborted) {
         return { instructionBlocks: [], activeSkillIds: [], tools: [], customTools: {} }
       }
-      const todoInstruction = plan.planMode ? null : todoContinuationInstruction(thread.todos, thread.executionTasks)
+      const todoInstruction = plan.planMode ? null : todoContinuationInstruction(thread.todos, thread.executionTasks, tools)
       const graphHarnessInstruction =
         graphPolicy?.phase === 'planning'
           ? await deps.graphHarnessSummary?.().catch(() => undefined)
@@ -206,6 +207,7 @@ export function createCursorSdkRuntime(
         ...(graphPolicy ? [graphPolicy.instruction] : []),
         ...(graphHarnessInstruction ? [graphHarnessInstruction] : []),
         ...(plan.planMode ? [PLAN_MODE_INSTRUCTION] : []),
+        ...blenderInstructions(turn, plan.planMode || !!thread.roomContext),
         ...(turn.guiDesignArtifact?.kind === 'svg'
           ? [SVG_ARTIFACT_MODE_INSTRUCTION]
           : turn.guiDesignMode

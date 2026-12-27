@@ -86,14 +86,13 @@ describe('FloatingComposerFooterView', () => {
     const html = renderFooter()
 
     expect(html).not.toContain('Session usage')
-    expect(html).toContain('title="11.9M tokens · - · 278 turns"')
-    expect(html).toContain('Price unavailable')
+    expect(html).toContain('title="11.9M tokens · - · 278 turns\nTTFT 6.2s · Average timing\nNo trusted price."')
+    expect(html).not.toContain('Price unavailable')
     expect(html).toContain('ds-composer-usage-tokens')
     expect(html).toContain('ds-composer-usage-cache')
-    expect(html).toContain('ds-composer-usage-turns')
-    expect(html).toContain('ds-composer-usage-ttft')
     expect(html).toContain('ds-composer-usage-tps')
-    expect(html).toContain('ds-composer-usage-cache-indicator')
+    expect(html).not.toContain('ds-composer-usage-turns')
+    expect(html).not.toContain('ds-composer-usage-ttft')
     expect(html).toContain('ds-composer-usage-cache-value')
     expect(html).toContain('aria-live="polite"')
     expect(html).toContain('95% cache')
@@ -140,7 +139,7 @@ describe('FloatingComposerFooterView', () => {
     expect(html.indexOf('ds-composer-usage-tps')).toBeLessThan(html.indexOf('ds-composer-usage-money'))
   })
 
-  it('shows an explained unavailable state after throughput when no trusted price exists', () => {
+  it('explains a missing price in the tooltip instead of on the line when no trusted price exists', () => {
     const html = renderFooter({
       threadUsage: usageSummary({
         costUsd: null,
@@ -150,9 +149,8 @@ describe('FloatingComposerFooterView', () => {
       })
     })
 
-    expect(html).toContain('Price unavailable')
-    expect(html).toContain('title="No trusted price."')
-    expect(html.indexOf('ds-composer-usage-tps')).toBeLessThan(html.indexOf('ds-composer-usage-money'))
+    expect(html).not.toContain('ds-composer-usage-money')
+    expect(html).toMatch(/title="[^"]*No trusted price\."/)
   })
 
   it('keeps zero-price estimates visible and puts partial coverage in the tooltip', () => {
@@ -245,21 +243,20 @@ describe('FloatingComposerFooterView', () => {
     const css = await readStylesheetBundle(new URL('../../styles/base-shell.css', import.meta.url))
 
     expect(css).toMatch(/\.ds-composer-footer\s*\{[^}]*height:\s*2\.5rem[^}]*border-top:\s*0/s)
-    expect(css).toMatch(/\.ds-composer-usage-cache-value\s*\{[^}]*min-width:\s*4\.5rem[^}]*overflow:\s*hidden/s)
+    expect(css).toMatch(/\.ds-composer-usage-cache-value\s*\{[^}]*overflow:\s*hidden/s)
     expect(css).toContain('@keyframes ds-composer-cache-value-in')
     expect(css).toContain('@keyframes ds-composer-cache-value-out')
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.ds-composer-usage-cache-value-in/s)
     expect(css).toMatch(/@container \(max-width: 760px\)[\s\S]*?\.ds-composer-footer-hint/s)
     expect(css).toMatch(/@container \(max-width: 640px\)[\s\S]*?\.ds-composer-usage-label/s)
-    expect(css).toMatch(/@container \(max-width: 560px\)[\s\S]*?\.ds-composer-usage-ttft/s)
+    expect(css).toMatch(/@container \(max-width: 560px\)[\s\S]*?\.ds-composer-usage-tps/s)
     expect(css).toContain('.ds-composer-usage-money-estimate')
-    expect(css).toMatch(/@container \(max-width: 460px\)[\s\S]*?\.ds-composer-usage-turns/s)
   })
   it('shows TTFT and tok/s for an external Agent and says Kun measured them on its output stream', () => {
     const usage = usageSummary()
     const external = renderFooter({ threadUsage: usage, timingThreadUsage: usage,
       adeComposerEnabled: true, adeComposer: { harnessId: 'devin' } })
-    expect(external).toContain('ds-composer-usage-ttft')
+    expect(external).toContain('TTFT 6.2s · Agent-measured timing')
     expect(external).toContain('ds-composer-usage-tps')
     expect(external).toContain('title="Agent-measured timing"')
     expect(external).not.toContain('title="Average timing"')
@@ -272,11 +269,10 @@ describe('FloatingComposerFooterView', () => {
     const usage = usageSummary({ costUsd: null, totalTokens: 48_000, turns: 2 })
     const external = renderFooter({ threadUsage: usage, timingThreadUsage: usage,
       adeComposerEnabled: true, adeComposer: { harnessId: 'devin' } })
-    expect(external).toContain('data-session-usage-agent-billed="true"')
     expect(external).toContain('agentUpdate.usageBilledByAgent')
-    expect(external).not.toContain('Price unavailable')
+    expect(external).not.toContain('No trusted price.')
     const native = renderFooter({ threadUsage: usage, timingThreadUsage: usage,
       adeComposerEnabled: true, adeComposer: { harnessId: 'kun' } })
-    expect(native).toContain('Price unavailable')
+    expect(native).toContain('No trusted price.')
   })
 })

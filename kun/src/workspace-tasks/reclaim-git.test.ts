@@ -175,10 +175,15 @@ describe('production Git reclamation using isolated temporary repositories', () 
     const x = await fixture()
     await expect(noChange(x, join(x.path, 'a.txt'))).rejects.toThrow()
   }, timeout)
-  it('deletes only the merged task branch when the verified target contains it', async () => {
+  it('retains even a verified merged branch by default', async () => {
+    const x = await fixture(); await merged(x)
+    expect(await executeReclaimGit(x.record, await safe(x), x.opts)).toMatchObject({ branchKept: true })
+    expect(await line(x.repo, ['rev-parse', x.branch])).toBe(await line(x.repo, ['rev-parse', 'HEAD']))
+  }, timeout)
+  it('deletes only an explicitly selected merged task branch when the verified target contains it', async () => {
     const x = await fixture(); await merged(x)
     await git(x.repo, ['branch', 'keep-me'])
-    expect(await executeReclaimGit(x.record, await safe(x), x.opts)).toEqual({ branchKept: false })
+    expect(await executeReclaimGit(x.record, await safe(x), { ...x.opts, deleteMergedBranch: true })).toEqual({ branchKept: false })
     expect((await git(x.repo, ['branch', '--list', x.branch])).text).toBe('')
     expect((await git(x.repo, ['branch', '--list', 'keep-me'])).text).toContain('keep-me')
     expect(await readFile(join(x.repo, 'a.txt'), 'utf8')).toBe('merged a\n')
@@ -225,7 +230,7 @@ describe('production Git reclamation using isolated temporary repositories', () 
   it('accepts an explicitly applied empty patch, without fabricating a commit', async () => {
     const x = await fixture(); await applied(x)
     expect(x.record.deliveryEvidence).toMatchObject({ kind: 'apply-patch', patchDigest: digest('') })
-    expect(await executeReclaimGit(x.record, await safe(x), x.opts)).toMatchObject({ branchKept: false })
+    expect(await executeReclaimGit(x.record, await safe(x), { ...x.opts, deleteMergedBranch: true })).toMatchObject({ branchKept: true })
     expect(await line(x.repo, ['rev-parse', 'HEAD'])).toBe(x.base)
   }, timeout)
   it('blocks changed delivered target disk content', async () => {

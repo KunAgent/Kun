@@ -68,6 +68,7 @@ export const Envelope = z
   .object({
     accountId: RemoteId,
     deviceId: RemoteId,
+    controllerKind: z.literal('mobile').optional(),
     authorizationId: RemoteId,
     fileSyncGrantId: RemoteId.optional(),
     scopes: z.array(z.enum(REMOTE_SCOPES)).max(REMOTE_SCOPES.length).default(['personal']),

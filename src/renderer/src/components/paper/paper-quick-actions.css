@@ -1,0 +1,42 @@
+.paper-quick {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.paper-quick > button {
+  display: inline-flex;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.paper-quick svg { flex: none; stroke-width: 1.8; }
+.paper-quick .paper-quick-star[aria-pressed='true'] { color: color-mix(in srgb, var(--ds-warning) 68%, var(--ds-text)); }
+.paper-quick .paper-quick-star[aria-pressed='true'] svg { color: var(--ds-warning); }
+.paper-quick .paper-quick-pdf {
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+  color: color-mix(in srgb, var(--ds-accent) 58%, var(--ds-text));
+}
+.paper-quick > button:enabled:hover { background: var(--ds-surface-hover); }
+.paper-quick .paper-quick-pdf:enabled:hover { background: color-mix(in srgb, var(--ds-accent) 18%, transparent); }
+.paper-quick > button:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.paper-quick > button:disabled { cursor: default; background: var(--ds-surface-subtle); color: var(--ds-text-muted); }
+.paper-quick-unavailable { color: var(--ds-text-muted); font-size: 12px; }
+.paper-quick > [role='alert'] { flex-basis: 100%; min-width: 0; text-align: start; }
+@media (prefers-reduced-motion: no-preference) {
+  .paper-quick > button { transition: background-color 150ms, transform 150ms cubic-bezier(.32,.72,0,1); }
+  .paper-quick > button:enabled:active { transform: scale(.97); }
+}

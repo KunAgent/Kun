@@ -60,13 +60,18 @@ namespace KunDive
 
         internal void Show(Rectangle rect)
         {
-            if (rect.Width < 1 || rect.Height < 1 || !SystemInformation.VirtualScreen.IntersectsWith(rect))
-                throw new Failure("changed");
+            var expected = Rectangle.Inflate(rect, 3, 3);
+            bool placed = false;
             Invoke(panel => {
-                panel.Bounds = Rectangle.Inflate(rect, 3, 3);
+                if (!DisplayLayout.PhysicalPixels) return;
+                panel.Bounds = expected;
                 panel.Show();
+                // A cross-monitor WM_DPICHANGED can suggest a resized rectangle.
+                if (panel.Bounds != expected) panel.Bounds = expected;
                 panel.Refresh();
+                placed = panel.Visible && panel.Bounds == expected;
             });
+            if (!placed) throw new Failure("changed");
         }
 
         internal void Clear() => Invoke(panel => panel.Hide());

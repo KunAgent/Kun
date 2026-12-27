@@ -111,7 +111,7 @@ export function WorkAnnotationCard({ annotation, onClose, onSubmit, onResolve, o
       }}>
       <header className="work-annotation-header">
         <MessageSquare /><strong>{t('writeAnnotationAdd')}</strong>
-        {annotation.messages.length > 0 && (
+        {(annotation.highlight || annotation.messages.length > 0) && (
           <button type="button" className="work-annotation-action" disabled={pending}
             onClick={() => onResolve(annotation.id, !annotation.resolved)}>
             {annotation.resolved ? <RotateCcw /> : <Check />}

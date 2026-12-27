@@ -1,6 +1,6 @@
 import type { NativeImage } from 'electron'
 import { readDesign3dBoard, type Design3dScene } from '@shared/design-3d'
-import { DesignBoard3dPreview } from './DesignBoard3dPreview'
+import { DesignBoard3dPreview, type ModelEditorTarget } from './DesignBoard3dPreview'
 import {
   useCallback,
   useEffect,
@@ -40,6 +40,7 @@ export type DesignHtmlPreviewState = {
   ready: boolean
   webviewUrl: string
   is3d: boolean
+  scultaSource?: string
 }
 
 export type DesignHtmlPreviewRenderWebviewOptions = {
@@ -49,6 +50,8 @@ export type DesignHtmlPreviewRenderWebviewOptions = {
   webpreferences?: string
   extraProps?: Record<string, unknown>
   interactive3d?: boolean
+  modelPending?: boolean
+  modelEditor?: Omit<ModelEditorTarget, 'relativePath'>
   onModelThumbnail?: (url: string | null) => void
 }
 
@@ -358,7 +361,8 @@ export function useDesignHtmlPreview({
     error,
     ready,
     webviewUrl,
-    is3d: scene !== null
+    is3d: scene !== null,
+    scultaSource: scene && scene !== 'invalid' ? scene.sculta : undefined
   }), [error, fileUrl, hasRenderableContent, previewRelativePath, ready, renderState, revision, webviewUrl, scene])
 
   const executeScript = useCallback((code: string): Promise<unknown> | null => {
@@ -372,6 +376,9 @@ export function useDesignHtmlPreview({
         <DesignBoard3dPreview
           key={state.fileUrl} scene={scene} workspaceRoot={workspaceRoot}
           className={options.className} style={options.style} title={options.title}
+          modelPending={options.modelPending}
+          editor={options.modelEditor && state.relativePath && scene !== 'invalid'
+            ? { relativePath: state.relativePath, ...options.modelEditor } : undefined}
           interactive={options.interactive3d} onThumbnail={options.onModelThumbnail}
         />
       )
@@ -390,7 +397,7 @@ export function useDesignHtmlPreview({
         {...(options.extraProps ?? {})}
       />
     )
-  }, [partition, scene, setWebviewNode, state.fileUrl, state.webviewUrl, webpreferences, workspaceRoot])
+  }, [partition, scene, setWebviewNode, state.fileUrl, state.relativePath, state.webviewUrl, webpreferences, workspaceRoot])
 
   return {
     state,

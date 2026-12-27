@@ -10,6 +10,8 @@ import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import type { ChatState } from './chat-store-types'
 import { drainBackgroundQueuedMessage } from './chat-store-background-queue'
+import { publishQuotaFailure, quotaExhausted } from './quota-handoff-events'
+import { currentStop, mainRun } from './turn-stop'
 import { isPendingQueuedMessage, pauseQueuedMessagesForInterrupt, saveQueuedMessagesForThread } from './queued-message-persistence'
 import { armBusyWatchdog, createHeartbeatStaleBusyProbe, isQueueBlockingRuntimeErrorCode } from './chat-store-heartbeat-watchdog'
 import {
@@ -23,6 +25,8 @@ import { createBatchedStoreAccess } from './chat-store-batch'
 import {
   bindReadyTaskWorkspace,
   collectAssistantTextForTurn,
+  hasLivePendingUserInput,
+  isTurnMetadataUpdate,
   settlePendingRuntimeWorkAfterInterrupt,
   threadLooksRunning,
   threadSnapshotLooksRunning
@@ -336,7 +340,7 @@ export function buildThreadEventSink(
     onUserMessage: (event, seq) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
-      if (!event.meta?.turnChangedPaths) {
+      if (!isTurnMetadataUpdate(event)) {
         armBusyWatchdog(set, get)
         confirmBusyOnce()
       }
@@ -443,6 +447,9 @@ export function buildThreadEventSink(
     onUserInput: (request) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
+      const previous = get().blocks
+      set((state) => reduce(state, { type: 'user_input_requested', payload: request }))
+      if (get().blocks === previous) return
       clearBusyWatchdog()
       const awaitingThreadId = boundThreadId || get().activeThreadId
       markThreadAwaitingUserInput(set, get, awaitingThreadId)
@@ -451,14 +458,16 @@ export function buildThreadEventSink(
       if (awaitingThreadId && awaitingThreadId !== get().activeThreadId) {
         notifyUserInputAwaiting(awaitingThreadId, get(), `user-input:${request.requestId}`)
       }
-      set((state) => reduce(state, { type: 'user_input_requested', payload: request }))
     },
     onUserInputStatus: (event) => {
       if (!isCurrentStream()) return
+      const before = get().blocks
+      set((state) => reduce(state, { type: 'user_input_status_changed', payload: event }))
+      if (get().blocks === before) return
       resetBusyRecoveryAttempts()
+      if (hasLivePendingUserInput(get().blocks)) return
       clearThreadAwaitingUserInput(set, get, boundThreadId || get().activeThreadId)
       if (event.status === 'submitted' && get().busy) armBusyWatchdog(set, get)
-      set((state) => reduce(state, { type: 'user_input_status_changed', payload: event }))
     },
     onRuntimeStatus: (event) => {
       if (!isCurrentStream()) return
@@ -545,6 +554,7 @@ export function buildThreadEventSink(
       clearBusyWatchdog()
       const completedState = get()
       const completedThreadId = completedState.activeThreadId
+      const explicitStop = status === 'aborted' && Boolean(currentStop(mainRun(completedState)))
       const completedTurnId = event.turnId ?? completedState.currentTurnId
       const completedUserBlockId = completedState.currentTurnUserId
       const completedKey = completedState.currentTurnId
@@ -572,6 +582,8 @@ export function buildThreadEventSink(
         if (!completedThreadId) return patch
         return {
           ...patch,
+          ...(explicitStop && state.queuedMessages?.length
+            ? { queuedMessages: pauseQueuedMessagesForInterrupt(state.queuedMessages) } : {}),
           awaitingUserInputThreadIds: withoutAwaitingUserInput(
             state.awaitingUserInputThreadIds,
             completedThreadId
@@ -581,6 +593,11 @@ export function buildThreadEventSink(
             : resolveUnreadCompletionForTurn(state.unreadThreadIds, state, completedThreadId, completedTurnId, 'completed')
         }
       })
+      if (explicitStop && completedThreadId && get().queuedMessages?.length) {
+        batch.afterCommit(() => {
+          if (rawGet().activeThreadId === completedThreadId) saveQueuedMessagesForThread(completedThreadId, rawGet().queuedMessages)
+        })
+      }
       if (status === 'completed' && completedThreadId && completedTurnId) {
         batch.afterCommit(() => recordComposerPredictionTurn(completedThreadId, completedTurnId))
       }
@@ -604,6 +621,10 @@ export function buildThreadEventSink(
       const active = get()
       if (options?.threadId && options.threadId !== (boundThreadId || active.activeThreadId)) return
       if (options?.turnId && active.currentTurnId && options.turnId !== active.currentTurnId) return
+      if (options?.terminal && currentStop(mainRun(active)) && (!options.turnId || !active.currentTurnId)) {
+        syncTurnCompletionPoll(set, get)
+        return
+      }
       if (options?.terminal === true && options?.turnId) recordCanvasTurnTerminal(options.turnId, 'failed', options.threadId)
       resetBusyRecoveryAttempts()
       clearBusyWatchdog()
@@ -645,6 +666,12 @@ export function buildThreadEventSink(
         saveQueuedMessagesForThread(state.activeThreadId, paused)
       }
       if (terminal) {
+        const turn = binding.quotaTurn
+        if (turn && quotaExhausted(turn, state, options?.turnId, err)) {
+          batch.afterCommit(() => {
+            if (isCurrentStream() && rawGet().lastSettledTurnId === `${turn.threadId}:${turn.turnId}`) publishQuotaFailure(turn)
+          })
+        }
         runEffects(terminalFailureProjectionEffects(
           state.activeThreadId,
           !get().queuedMessages.some(isPendingQueuedMessage),

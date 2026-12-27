@@ -6,6 +6,7 @@ import { isRemoteWeb } from '../../lib/remote-mobile'
  * shell: Design as a Kun surface, Rooms as Code conversations.
  */
 export function normalizeWorkbenchRoute(route: string, remoteWeb = isRemoteWeb()): string {
+  if (route === 'canvas') return remoteWeb ? 'chat' : route
   if (route === 'wardrobe') return remoteWeb ? route : 'chat'
   if (route === 'design' || route === 'ade') return 'chat'
   if (route === 'rooms') return 'agent-chat'

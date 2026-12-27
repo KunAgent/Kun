@@ -75,7 +75,7 @@ export interface ModelConnectionRegistryOperations {
     authoritative: boolean
     apiKey: string
   }>;
-  resolveApiKey(sourceId: string): Promise<{ apiKey: string } | null>;
+  resolveApiKey(sourceId: string, expectedAccountId?: string): Promise<{ apiKey: string } | null>;
   updateResolvedApiKey(
     sourceId: string,
     expectedApiKey: string,

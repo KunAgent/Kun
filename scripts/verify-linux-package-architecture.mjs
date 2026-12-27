@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 
 const ARCHITECTURES = {
   x64: {
@@ -38,13 +39,13 @@ export function assertArchitectureDescription(description, arch, label) {
   }
 }
 
-export function assertUpdateMetadata(source, appImageName, arch) {
-  if (!source.includes(`url: ${appImageName}`)) {
-    throw new Error(`Linux ${arch} update metadata does not reference ${appImageName}`)
-  }
-  const opposite = arch === 'arm64' ? /-linux-x86_64\.AppImage/u : /-linux-arm64\.AppImage/u
-  if (opposite.test(source)) {
-    throw new Error(`Linux ${arch} update metadata references the opposite architecture`)
+export function assertUpdateMetadata(source, version, arch, appVersion = version) {
+  const { appImage, deb } = linuxPackageNames(version, arch)
+  const metadata = parse(source)
+  const files = metadata?.files
+  if (metadata?.version !== appVersion || metadata?.path !== appImage || !Array.isArray(files) ||
+      files.length !== 2 || !files.some(file => file?.url === appImage) || !files.some(file => file?.url === deb)) {
+    throw new Error(`Linux ${arch} update metadata must reference exactly ${appImage} and ${deb}`)
   }
 }
 
@@ -169,7 +170,8 @@ export async function verifyLinuxPackageArchitecture({ distDirectory, version, a
   if (debArch !== ARCHITECTURES[arch].deb) {
     throw new Error(`deb package architecture is ${debArch}, expected ${ARCHITECTURES[arch].deb}`)
   }
-  assertUpdateMetadata(await readFile(update, 'utf8'), names.appImage, arch)
+  // Daily builds use a timestamp in filenames and a prerelease semver in the feed.
+  assertUpdateMetadata(await readFile(update, 'utf8'), version, arch, process.env.KUN_APP_VERSION || version)
   const selectedOfficeCli = JSON.parse(await readFile(join(resources, 'officecli', 'selected.json'), 'utf8'))
   if (selectedOfficeCli?.platform !== 'linux' || selectedOfficeCli?.arch !== arch) {
     throw new Error(`OfficeCLI selected target does not match linux-${arch}`)

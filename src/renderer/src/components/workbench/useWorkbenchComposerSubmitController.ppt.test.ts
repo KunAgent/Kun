@@ -170,10 +170,10 @@ describe('useWorkbenchComposerSubmitController PPT context', () => {
   beforeEach(() => {
     vi.stubGlobal('window', {
       kunGui: {
-        readWorkspaceFile: vi.fn(async () => ({ ok: false as const, message: 'missing' }))
+        readWorkspaceFile: vi.fn(async () => ({ ok: false as const, code: 'not_found', message: 'missing' }))
       }
     })
-    useChatStore.setState({ route: 'write', runtimeConnection: 'ready' })
+    useChatStore.setState({ route: 'write', runtimeConnection: 'ready', activeThreadId: 'thr_mapped' })
     activateTextFile()
     useCanvasSelectionStore.getState().clearSelection()
   })

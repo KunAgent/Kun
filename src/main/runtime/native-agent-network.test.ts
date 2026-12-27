@@ -12,7 +12,7 @@ vi.mock('electron', () => ({ session: { defaultSession: { resolveProxy: vi.fn(as
 
 describe('desktop native Agent network policy', () => {
   it('uses known native destinations and preserves a uniform HTTP proxy', async () => {
-    const resolver = vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT')
+    const resolver = vi.fn(async (_url: string) => 'PROXY 127.0.0.1:7890; DIRECT')
     expect(await resolveNativeAgentNetworkSnapshot(resolver)).toEqual({
       installer: { source: 'system', proxyUrl: 'http://127.0.0.1:7890/' },
       codex: { source: 'system', proxyUrl: 'http://127.0.0.1:7890/' },
@@ -20,8 +20,26 @@ describe('desktop native Agent network policy', () => {
       'claude-code': { source: 'system', proxyUrl: 'http://127.0.0.1:7890/' },
       harnesses: cliPolicy({ source: 'system', proxyUrl: 'http://127.0.0.1:7890/' })
     })
-    expect(resolver.mock.calls).toHaveLength(16 + Object.values(NATIVE_CLI_DESTINATIONS).reduce((sum, urls) => sum + urls.length, 0))
+    expect(resolver.mock.calls).toHaveLength(17 + new Set(Object.values(NATIVE_CLI_DESTINATIONS).flat()).size)
     expect(resolver).toHaveBeenCalledWith('https://api.githubcopilot.com/')
+  })
+
+  it('shares a failed lookup only for identical URLs in one snapshot and retries next time', async () => {
+    const url = 'https://api.openai.com/'
+    let failed = true
+    const resolver = vi.fn(async (target: string) => {
+      if (target === url && failed) throw new Error('system proxy unavailable')
+      return 'DIRECT'
+    })
+    const first = await resolveNativeAgentNetworkSnapshot(resolver)
+    expect(first.harnesses?.goose).toEqual({ source: 'explicit-required' })
+    expect(first.harnesses?.hermes).toEqual({ source: 'explicit-required' })
+    expect(first.codex).toEqual({ source: 'direct' })
+    expect(resolver.mock.calls.filter(([target]) => target === url)).toHaveLength(1)
+    failed = false
+    const second = await resolveNativeAgentNetworkSnapshot(resolver)
+    expect(second.harnesses?.goose).toEqual({ source: 'direct' })
+    expect(resolver.mock.calls.filter(([target]) => target === url)).toHaveLength(2)
   })
 
   it('refuses to flatten per-destination rules and leaves direct PAC first choices direct', async () => {

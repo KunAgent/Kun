@@ -1,9 +1,11 @@
 {
   "sessionId": "sess-loadable",
+  "listedSessions": [{ "cwd": "/tmp/work", "sessionId": "external", "title": "From CLI" }],
   "initialize": {
     "protocolVersion": 1,
     "agentCapabilities": {
       "loadSession": true,
+      "sessionCapabilities": { "list": {} },
       "promptCapabilities": { "image": true }
     },
     "authMethods": []

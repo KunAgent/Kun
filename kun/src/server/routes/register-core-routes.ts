@@ -34,6 +34,7 @@ import {
   streamMigrationExport
 } from './migrations.js'
 import { runtimeInfoJsonResponse, runtimeToolDiagnosticsJsonResponse } from './runtime-info.js'
+import { runtimeMemorySnapshot } from './runtime-memory.js'
 import { runtimeIdentityJsonResponse } from './runtime-identity.js'
 import { jsonResponse } from '../response.js'
 import { shutdownRuntime } from './runtime-shutdown.js'
@@ -227,6 +228,12 @@ export function registerCoreRoutes(router: Router, runtime: ServerRuntime): void
   router.add('GET', '/v1/runtime/info', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return runtimeInfoJsonResponse(runtime)
+  })
+  router.add('GET', '/v1/runtime/memory', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const response = jsonResponse(runtimeMemorySnapshot(runtime))
+    response.headers['cache-control'] = 'no-store'
+    return response
   })
   router.add('GET', '/v1/runtime/identity', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

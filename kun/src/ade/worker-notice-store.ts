@@ -38,8 +38,8 @@ export class FileWorkerNoticeStore {
     })
   }
 
-  async pending(teamId: string): Promise<WorkerNotice[]> {
-    const file = await this.readFile(teamId)
+  async pending(teamId: string, strict = false): Promise<WorkerNotice[]> {
+    const file = await this.readFile(teamId, strict)
     return file.notices
       .filter((entry) => entry.ackedAt === undefined)
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
@@ -94,11 +94,11 @@ export class FileWorkerNoticeStore {
     })
   }
 
-  private async readFile(teamId: string): Promise<{ notices: WorkerNotice[] }> {
+  private async readFile(teamId: string, strict = false): Promise<{ notices: WorkerNotice[] }> {
     const file = await readAdeJson(
       adeNoticesFile(this.dataDir, teamId),
       WorkerNoticeFileSchema,
-      () => ({ version: 1 as const, notices: [] as WorkerNotice[] })
+      () => ({ version: 1 as const, notices: [] as WorkerNotice[] }), strict
     )
     return { notices: [...file.notices] }
   }

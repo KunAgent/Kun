@@ -27,8 +27,8 @@ export function createRuntimeRoomComposition(input: {
   const executionStore = manager
     ? new RemoteRoomStore(manager, { getFence: () => lease!.getFence(), ready: () => lease!.ready() })
     : localStore!
-  // Agent-owned records share the canonical Manager repository, with their own
-  // explicit feature policy. Code's legacy memory toggle is a separate surface.
+  // Keep storage available for management and other agents. RoomRuntime checks
+  // the live desktop policy separately for the default assistant.
   const ownedAgentMemory = manager || !input.services.memoryStore ? createPersistentMemoryStore({
     ...options, capabilities: { ...(options.capabilities ?? DEFAULT_KUN_CAPABILITIES_CONFIG),
       memory: MemoryCapabilityConfig.parse({ enabled: true, maxInjectedRecords: 8 }) }
@@ -37,7 +37,7 @@ export function createRuntimeRoomComposition(input: {
     ...input.services,
     assistantContinuationAuthority: request => assistantContinuationAuthority(input.options(), request),
     memoryStore: ownedAgentMemory ?? input.services.memoryStore,
-    memoryEnabled: () => true,
+    routineMemoryPolicy: input.services.routineMemoryPolicy ?? (() => input.options().capabilities?.memory),
     store: executionStore,
     manualFollowUp: executionStore instanceof RemoteRoomStore ? {
       stage: (agentId, commitmentId, command) => executionStore.stageManualFollowUp(agentId, commitmentId, command),

@@ -1,3 +1,4 @@
+import { buildDesignPreviewSkeleton } from './design-preview-file'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useDesignWorkspaceStore } from './design-workspace-store'
@@ -48,6 +49,10 @@ describe('design workspace artifact actions', () => {
     writeWorkspaceFile.mockClear()
     vi.stubGlobal('window', {
       kunGui: {
+        readWorkspaceFile: async ({ path }: { path: string }) => ({ ok: true, path, truncated: false,
+          mtimeMs: 1, content: path === '.kun-design/documents.json' ? '{"documents":[]}'
+            : path.includes('fresh-screen') ? buildDesignPreviewSkeleton(path) : '<html>source</html>' }),
+        createWorkspaceFile: async () => ({ ok: true }),
         writeWorkspaceFile,
         deleteWorkspaceEntry: vi.fn(async () => ({
           ok: true as const,
@@ -92,8 +97,25 @@ describe('design workspace artifact actions', () => {
     vi.unstubAllGlobals()
   })
 
-  it('can append an HTML version without activating that artifact', () => {
-    const result = useDesignWorkspaceStore
+  it('restores without truncating, then branches from the precise base across gaps', async () => {
+    const state = useDesignWorkspaceStore.getState()
+    const v4 = { id: 'screen-v4', relativePath: '.kun-design/doc/screen/v4.html', createdAt, summary: 'Keep this' }
+    state.addArtifactVersion('screen', v4)
+    state.selectArtifactVersion('screen', 'screen-v1')
+    const screen = () => useDesignWorkspaceStore.getState().artifacts.find(a => a.id === 'screen')!
+    expect(screen().versions[0]).toEqual(v4)
+    expect(screen().relativePath).toContain('/v1.html')
+    const opts = { artifactId: 'screen', activate: false }
+    await expect(state.prepareHtmlTurn('Invalid', { ...opts, baseVersionId: 'gone' })).rejects.toThrow()
+    expect(await state.prepareHtmlTurn('Branch', { ...opts, baseVersionId: 'screen-v1' })).toMatchObject({
+      basePath: '.kun-design/doc/screen/v1.html', relativePath: '.kun-design/doc/screen/v5.html'
+    })
+    expect(screen().versions.map(v => v.id)).toEqual(['screen-v5', 'screen-v4', 'screen-v1'])
+    expect(screen().versions[0].baseVersionId).toBe('screen-v1')
+  })
+
+  it('can append an HTML version without activating that artifact', async () => {
+    const result = await useDesignWorkspaceStore
       .getState()
       .prepareHtmlTurn('Make it a login screen', { artifactId: 'screen', activate: false })
 
@@ -122,7 +144,7 @@ describe('design workspace artifact actions', () => {
     }))
   })
 
-  it('can reuse a freshly pending initial HTML screen without appending a skeleton version', () => {
+  it('can reuse a freshly pending initial HTML screen without appending a skeleton version', async () => {
     const fresh = {
       ...artifact('fresh-screen', 'html'),
       previewStatus: 'pending' as const,
@@ -153,7 +175,7 @@ describe('design workspace artifact actions', () => {
     })
     writeWorkspaceFile.mockClear()
 
-    const result = useDesignWorkspaceStore
+    const result = await useDesignWorkspaceStore
       .getState()
       .prepareHtmlTurn('Build the real first screen', {
         artifactId: fresh.id,
@@ -216,7 +238,7 @@ describe('design workspace artifact actions', () => {
     }))
   })
 
-  it('resets an HTML artifact preview status when selecting another version', () => {
+  it('resets an HTML artifact preview status when selecting another version', async () => {
     vi.useFakeTimers()
     const node = {
       x: 120,
@@ -267,7 +289,7 @@ describe('design workspace artifact actions', () => {
 
     try {
       useDesignWorkspaceStore.getState().selectArtifactVersion('screen', 'screen-v1')
-      vi.advanceTimersByTime(400)
+      await vi.advanceTimersByTimeAsync(400)
 
       const updated = useDesignWorkspaceStore.getState().artifacts.find((a) => a.id === 'screen')
       expect(updated).toMatchObject({
@@ -300,9 +322,9 @@ describe('design workspace artifact actions', () => {
     }
   })
 
-  it('uses app-target preview proportions for newly prepared HTML turns', () => {
+  it('uses app-target preview proportions for newly prepared HTML turns', async () => {
     useDesignWorkspaceStore.getState().setDesignTarget('app')
-    const result = useDesignWorkspaceStore.getState().prepareHtmlTurn('Create a habit tracker')
+    const result = await useDesignWorkspaceStore.getState().prepareHtmlTurn('Create a habit tracker')
 
     const created = useDesignWorkspaceStore.getState().artifacts.find((item) => item.id === result.artifactId)
     expect(created?.node).toMatchObject({

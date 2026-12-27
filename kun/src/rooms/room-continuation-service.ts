@@ -72,6 +72,13 @@ async function sourceFor(deps: RoomRuntimeDeps, input: RoomContinuation) {
   const room = await deps.store.get<Room>('room', scope.roomId)
   const agent = await deps.store.get<AgentIdentity>('agent_identity', scope.participantAgentId)
   if (!room || room.value.archivedAt || room.value.conversationKind !== 'user_agent' || !agent || agent.value.archivedAt) return null
+  if (input.kind === 'restart' && source.harnessId && source.harnessId !== 'kun') {
+    if (room.value.deletedAt || thread.status !== 'idle' || thread.queueControl?.reason === 'user_stop' ||
+      thread.queueResumeSourceTurnId === source.id || room.value.privateExecutorModel !== base.value.roomSnapshot.privateExecutorModel) return null
+    // A newer request can precede its turn (or use a different thread after a reset).
+    const [latest] = await deps.store.list<RoomRequestState>('request', { roomId: room.id, limit: 1 })
+    if (latest?.id !== base.id && latest?.id !== input.key) return null
+  }
   const lifecycle = await lifecycleRow(deps.store, room.value)
   if (lifecycle?.value.state === 'restarting' || contextGeneration(room.value) !== contextGeneration(base.value.roomSnapshot)) return null
   if ((room.value.privateEpoch ?? 0) !== (base.value.roomSnapshot.privateEpoch ?? 0) ||
@@ -130,7 +137,11 @@ export async function enqueuePrivateContinuation(deps: RoomRuntimeDeps, input: R
   const reporting = ['background_subagent', 'background_shell', 'workbench_task', 'personal_assistant'].includes(input.kind)
   const inboxId = reporting ? agentStableId('room-result', id) : undefined
   const now = new Date().toISOString()
-  const model = source.model ? { model: source.model, providerId: source.providerId, accountId: source.accountId }
+  // Native external admissions record the implicit provider as 'default'. The frozen
+  // room route has no explicit provider, so preserve the original omission on resume.
+  const providerId = input.kind === 'restart' && source.harnessId && source.harnessId !== 'kun' &&
+    source.providerId === 'default' && !thread.providerId ? undefined : source.providerId
+  const model = source.model ? { model: source.model, providerId, accountId: source.accountId }
     : { model: thread.model, providerId: thread.providerId, accountId: thread.accountId }
   const result: RoomResultInbox | undefined = inboxId ? { id: inboxId, roomId: room.id,
     participantAgentId: agent.id, rootRequestId: root.id, requestId: id, threadId: thread.id,

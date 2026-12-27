@@ -1,3 +1,5 @@
+import { PublishUltraWorkers, ultraWorkerSummary } from './ultra-worker-status'
+import { useActivityStore } from '../../store/activity-store'
 import { useTeamWorkers } from '../workers/use-team-workers'
 import { useChatStore } from '../../store/chat-store'
 import { useContext, useEffect, useId, useState } from 'react'
@@ -100,6 +102,15 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const [routeFailed, setRouteFailed] = useState(false)
   const [submittingRoutes, setSubmittingRoutes] = useState<AgentDispatchAssignmentRoute[]>()
   const hold = useDispatchInteractionHold(intent, act, (ok) => setRouteFailed(!ok))
+  const publish = useContext(PublishUltraWorkers)
+  const rows = useActivityStore(state => publish ? state.rows : undefined)
+  const summary = publish && rows && intent?.kind === 'worker' && intent.intentId === id && !loadFailed && !loadError
+    ? ultraWorkerSummary(intent, overview, rows, (key, count) => t(key, { count })) : undefined
+  useEffect(() => {
+    if (!publish || !summary) return
+    publish(id, summary)
+    return () => publish(id)
+  }, [id, publish, summary])
   const intentState = intent?.state
   // The editor belongs to a paused card; any other transition (resume elsewhere, cancel) closes it.
   useEffect(() => { if (intentState && intentState !== 'paused') setDraft(undefined) }, [intentState])
@@ -176,7 +187,7 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
     className="inline-flex shrink-0 items-center gap-1 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-accent"
     title={t('conversationBoardOpen')}>
     <Columns3 size={11} aria-hidden />
-    {boardCard?.source.seq !== undefined ? `#${boardCard.source.seq}` : t('rightPanelBoard', { defaultValue: 'Board' })}
+    {boardCard?.source.seq !== undefined ? `#${boardCard.source.seq}` : t('rightPanelBoard', { defaultValue: 'Tasks' })}
   </button>
   const controls = !draft ? <AgentDispatchIntentControls intentId={id} initial={intent} readOnly={locked} showStatus={false} pausable
     compact={!pending} saving={busy} picking={hold.picking} onStart={intent.state === 'paused' ? confirmPaused : undefined}

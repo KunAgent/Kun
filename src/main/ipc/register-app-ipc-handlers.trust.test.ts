@@ -118,7 +118,7 @@ describe('IPC sender trust for pet overlay speech and P0-9 handler groups', () =
     registerAppWorkspaceIpcHandlers(opts)
 
     const channels = [
-      'git:working-state',
+      'git:writing-version', 'git:working-state',
       'git:branch-comparison',
       'git:file-diff',
       'git:stage',

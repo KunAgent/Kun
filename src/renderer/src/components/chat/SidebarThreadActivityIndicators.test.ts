@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createElement, type ComponentProps } from 'react'
+import { act, createElement, type ComponentProps } from 'react'
+import { createRoot } from 'react-dom/client'
+import { useChatStore } from '../../store/chat-store'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
@@ -42,17 +44,51 @@ describe('sidebar thread activity indicators', () => {
     expect(sidebarThreadActivity(items[1]!, context)).toBe('scheduled')
   })
 
-  function renderRow(overrides: Partial<ComponentProps<typeof ThreadRow>>) {
+  function row(overrides: Partial<ComponentProps<typeof ThreadRow>>) {
     const noOp = vi.fn()
-    const root = document.createElement('div')
-    root.innerHTML = renderToStaticMarkup(createElement(ThreadRow, {
+    return createElement(ThreadRow, {
       thread: thread('indicator'), active: false, deleting: false, locale: 'en-US',
       showRunning: false, showUnread: false, onSelect: noOp, onContextMenu: noOp,
       onPreviewOpen: noOp, onPreviewClose: noOp, onPin: noOp, onRename: noOp,
       onArchive: noOp, onDelete: noOp, onRestore: noOp, ...overrides
-    }))
+    })
+  }
+
+  function renderRow(overrides: Partial<ComponentProps<typeof ThreadRow>>) {
+    const root = document.createElement('div')
+    root.innerHTML = renderToStaticMarkup(row(overrides))
     return root
   }
+
+  it('only shows a live action for the selected turn, never a previous or background thread', () => {
+    const initial = useChatStore.getState()
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const glyph = () => host.querySelector('[data-activity-icon]')?.getAttribute('data-activity-icon')
+    try {
+      useChatStore.setState({ activeThreadId: 'indicator', busy: true, currentTurnId: 'turn', blocks: [
+        { kind: 'tool', turnId: 'turn', id: 'edit', summary: '/private/path', status: 'running', meta: { toolName: 'edit' } }
+      ] })
+      act(() => root.render(row({ layout: 'project', active: true, showRunning: true })))
+      expect(glyph()).toBe('edit')
+      expect(host.innerHTML).not.toContain('/private/path')
+      act(() => useChatStore.setState({ currentTurnId: 'next' }))
+      expect(glyph()).toBe('working')
+      act(() => useChatStore.setState({ currentTurnId: 'turn', activeThreadId: 'other' }))
+      expect(glyph()).toBe('working')
+      act(() => root.render(row({ layout: 'project', active: false, showRunning: true })))
+      act(() => useChatStore.setState({ activeThreadId: 'indicator' }))
+      expect(glyph()).toBe('working')
+      expect(host.querySelector('.animate-spin, .animate-pulse')).toBeNull()
+      act(() => root.render(row({ active: true, showRunning: true, showAwaitingInput: true })))
+      expect(glyph()).toBe('waiting')
+    } finally {
+      act(() => root.unmount())
+      useChatStore.setState(initial, true)
+      vi.unstubAllGlobals()
+    }
+  })
 
   it.each(['project', 'folder'] as const)('keeps %s rows free of timestamps and reserves hover for pin and archive', (layout) => {
     const root = renderRow({ layout, showUnread: true })
@@ -109,6 +145,17 @@ describe('sidebar thread activity indicators', () => {
     expect(waiting.querySelector('.animate-spin')).toBeNull()
   })
 
+  it.each(['conversation', 'project', 'folder'] as const)('keeps %s decisions visible when actions replace the time', layout => {
+    for (const waiting of [true, false]) {
+      const root = renderRow({ layout, showAwaitingInput: waiting, showFailed: !waiting })
+      const label = waiting ? 'sidebarThreadAwaitingInput' : 'sidebarThreadFailed'
+      const signal = root.querySelector(`[role="img"][aria-label="${label}"]`)
+      expect(signal).toBeTruthy()
+      expect(signal!.closest('[class~="group-hover:hidden"], [class~="group-focus-within:hidden"]')).toBeNull()
+      expect(root.querySelector('button[aria-label="sidebarThreadArchive"]')).not.toBeNull()
+    }
+  })
+
   it('renders distinct failed and scheduled indicators with accessible labels', () => {
     const failed = renderRow({ showFailed: true })
     const scheduled = renderRow({
@@ -121,7 +168,7 @@ describe('sidebar thread activity indicators', () => {
     expect(scheduled.querySelector('[aria-label="sidebarThreadScheduled"]')).not.toBeNull()
   })
 
-  it('guards the project active-row fill to the neutral host and reserves the scroll-rail gutter', () => {
+  it('gives the selected project row the shared raised card and reserves the scroll-rail gutter', () => {
     const css = readFileSync(
       resolve(__dirname, '../sidebar/sidebar-lean-rows.css'),
       'utf8'
@@ -129,8 +176,7 @@ describe('sidebar thread activity indicators', () => {
     expect(css).toContain('.sidebar-projects-list[data-scroll-rail]')
     expect(css).toContain('--project-rail-gutter: 16px;')
     expect(css).toContain('.sidebar-projects-list[data-scroll-rail] > .kun-scroll-anchor')
-    expect(css).toMatch(
-      /html:not\(\[data-ikun-mode='on'\]\):not\(\[data-color-palette='parchment'\]\):not\(\s*\[data-ui-plugin-presentation='on'\]\s*\):not\(\[data-ui-plugin-scene-chrome-sidebar\]\)\s*\.ds-sidebar-shell\s*\[data-sidebar-section='projects'\]\s*\.ds-sidebar-tree-row\[data-active='true'\]/s
-    )
+    expect(css).not.toContain("[data-sidebar-section='projects']\n  .ds-sidebar-tree-row[data-active='true']")
+    expect(css).toMatch(/\.ds-sidebar-shell \.ds-sidebar-tree-row\[data-active='true'\][^{]*\{\s*box-shadow:/)
   })
 })

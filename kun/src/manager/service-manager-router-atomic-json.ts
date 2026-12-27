@@ -57,16 +57,12 @@ export function addManagerAtomicJsonRoutes(router: Router, input: {
       }).strict().safeParse(body.value)
       if (!parsed.success) return validation('invalid atomic JSON write', parsed.error.issues)
       try {
-        return await fencedAtomicJsonMutation(input, parsed.data, (commitId) =>
+        return await fencedAtomicJsonMutation(input, parsed.data, (beforeCommit) =>
           input.sharedData.writeAtomicJson({
             path: parsed.data.path,
             expectedRevision: parsed.data.expectedRevision,
             value: parsed.data.value,
-            ...(parsed.data.fence && commitId ? {
-              beforeCommit: () => input.state.assertResourceCommit(
-                parsed.data.fence!, commitId
-              )
-            } : {})
+            ...(beforeCommit ? { beforeCommit } : {})
           }))
       } catch (error) {
         if (isResourceFenceStale(error)) return resourceFenceStale()
@@ -94,15 +90,11 @@ export function addManagerAtomicJsonRoutes(router: Router, input: {
       }).strict().safeParse(body.value)
       if (!parsed.success) return validation('invalid atomic JSON delete', parsed.error.issues)
       try {
-        return await fencedAtomicJsonMutation(input, parsed.data, (commitId) =>
+        return await fencedAtomicJsonMutation(input, parsed.data, (beforeCommit) =>
           input.sharedData.deleteAtomicJson({
             path: parsed.data.path,
             expectedRevision: parsed.data.expectedRevision,
-            ...(parsed.data.fence && commitId ? {
-              beforeCommit: () => input.state.assertResourceCommit(
-                parsed.data.fence!, commitId
-              )
-            } : {})
+            ...(beforeCommit ? { beforeCommit } : {})
           }))
       } catch (error) {
         if (isResourceFenceStale(error)) return resourceFenceStale()

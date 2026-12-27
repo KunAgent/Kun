@@ -28,7 +28,10 @@ import { formatRelativeTime } from '../../lib/format-relative-time'
 import { threadDisplayUpdatedAt } from '../../lib/empty-thread-activation'
 import type { SddDraftHistoryItem } from '../../sdd/sdd-draft-history'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
+import { useChatStore } from '../../store/chat-store'
+import { ActivityGlyph } from '../icons/ActivityGlyph'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
+import { latestRunningTool, liveProgressTool, summarizeToolLiveAction, toolLiveAction } from './message-timeline-tool-action'
 import { RisingTitleText } from './StreamedInlineText'
 import { SidebarIconButton, SidebarTreeRow } from '../sidebar/SidebarPrimitives'
 import type { SidebarThreadWorktreeRecord } from './sidebar-project-selectors'
@@ -218,14 +221,22 @@ export function ThreadRow({
   onRestore
 }: ThreadRowProps): ReactElement {
   const { t } = useTranslation('common')
-  const taskGroup = useSidebarTaskGroup(thread.id)
+  const parentActivity = showAwaitingInput ? 'awaiting-input' : showFailed ? 'failed' : showRunning ? 'running'
+    : scheduledActivity?.queued || thread.latestTurnStatus === 'queued' ? 'scheduled' : 'read'
+  const taskGroup = useSidebarTaskGroup(thread.id, parentActivity)
   const showUnreadDot = showUnread && !showRunning
   const archived = thread.archived === true
   const pinned = thread.pinned === true
   const inProject = layout !== 'conversation'
-  const running = showRunning && !showAwaitingInput
-  const leadingSpinner = inProject && running
-  const showMeta = !inProject || taskGroup || (!leadingSpinner && (
+  const running = parentActivity === 'running'
+  const leadingActivity = inProject && running && !taskGroup
+  const currentActivity = active && running && !taskGroup && !deleting
+    ? <CurrentThreadActivity threadId={thread.id} /> : null
+  const chipSpinner = inProject && !!taskGroup && (running || taskGroup.activity === 'running')
+  // Actions may replace the timestamp, never the reason to open the thread.
+  const groupAttention = taskGroup?.collapsed && (taskGroup.activity === 'awaiting-input' || taskGroup.activity === 'failed')
+  const keepStatus = showAwaitingInput || showFailed || groupAttention || chipSpinner || taskGroup?.swarm?.tone === 'retry' || (!inProject && running)
+  const showMeta = !inProject || taskGroup || (!leadingActivity && (
     showFailed || showUnreadDot || showAwaitingInput || scheduledActivity
   ))
   const worktreeBranch = worktreeRecord?.branch?.trim() || 'worktree'
@@ -262,7 +273,11 @@ export function ThreadRow({
     updatedLabel,
     pinned ? t('sidebarThreadPinned') : '',
     showAwaitingInput ? t('sidebarThreadAwaitingInput') : '',
-    showRunning ? t('sidebarThreadRunning') : '',
+    running ? t('sidebarThreadRunning') : '',
+    taskGroup?.graphFirst ? taskGroup.swarm?.compact
+      : groupAttention && taskGroup.activity !== parentActivity ? t(taskGroup.activity === 'failed' ? 'sidebarThreadFailed' : 'sidebarThreadAwaitingInput')
+        : !running && taskGroup?.activity === 'running' ? t('sidebarThreadRunning')
+          : taskGroup?.activity === 'scheduled' && !scheduledLabel ? t('sidebarThreadScheduledQueued') : '',
     showFailed ? t('sidebarThreadFailed') : '',
     showUnreadDot ? t('sidebarThreadUnread') : '',
     !showRunning && !showFailed && !showUnreadDot ? scheduledLabel : '',
@@ -361,9 +376,9 @@ export function ThreadRow({
       {inProject ? (
         <span className={layout === 'project'
           ? 'sidebar-project-leading shrink-0'
-          : 'sidebar-project-leading-folder flex min-w-6 shrink-0 items-center justify-end gap-0.5 pr-2'}>
+          : 'sidebar-project-leading-folder shrink-0'}>
           {taskGroup ? <TaskGroupChevron group={taskGroup} /> : null}
-          {leadingSpinner && !deleting ? <ThreadRunningIndicator label={t('sidebarThreadRunning')} /> : null}
+          {leadingActivity && !deleting ? currentActivity ?? <ThreadRunningIndicator label={t('sidebarThreadRunning')} /> : null}
         </span>
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -388,28 +403,28 @@ export function ThreadRow({
             <span className="truncate">{worktreeBranch}</span>
           </span>
         ) : null}
-        <span className={`min-w-0 flex-1 truncate leading-5 text-ds-ink ${
-          inProject ? 'text-[14px]' : 'text-[13.5px]'
-        } ${inProject && active ? 'font-medium' : showUnreadDot && !active ? 'font-semibold' : ''}`}>
+        <span className={`ds-type-ui min-w-0 flex-1 truncate ${
+          active || running || showUnreadDot || showFailed || showAwaitingInput || groupAttention ? 'text-ds-ink' : 'text-ds-muted'
+        } ${active ? 'font-medium' : showUnreadDot ? 'font-semibold' : 'font-normal'}`}>
           <RisingTitleText text={thread.title} />
         </span>
         {!deleting && showMeta && (
           <span className={`ml-auto flex shrink-0 items-center justify-end gap-1.5 transition ${
-            inProject ? '' : 'min-w-[3.75rem]'
+            taskGroup?.swarm ? 'min-w-0 max-w-[52%]' : inProject ? '' : 'min-w-[3.75rem]'
           } ${
-            !inProject && running
+            keepStatus
               ? 'group-hover:min-w-0 group-focus-within:min-w-0'
               : 'group-hover:hidden group-focus-within:hidden'
           }`}>
-            <span className="contents group-hover:hidden group-focus-within:hidden">
-              {inProject || (taskGroup && !taskGroup.collapsed) ? null : <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
+            {!inProject && !taskGroup?.swarm && (!taskGroup || taskGroup.collapsed) && (
+              <span className="shrink-0 text-right ds-type-caption text-ds-faint tabular-nums group-hover:hidden group-focus-within:hidden">
                 {updatedLabel}
-              </span>}
-              {taskGroup ? <TaskGroupChip group={taskGroup} /> : null}
-            </span>
-            {!leadingSpinner ? (
+              </span>
+            )}
+            {taskGroup ? <TaskGroupChip group={taskGroup} showRunning={chipSpinner} /> : null}
+            {!(inProject && running) ? currentActivity ?? (
               <ThreadActivityIndicator
-                running={showRunning}
+                running={running}
                 failed={showFailed}
                 unread={showUnreadDot}
                 awaitingInput={showAwaitingInput}
@@ -426,6 +441,17 @@ export function ThreadRow({
     </SidebarTreeRow>
     {taskGroup ? <TaskThreadChildren parentId={thread.id} group={taskGroup} /> : null}
   </>)
+}
+
+/** Only the selected, running row observes a tool. Background rows never subscribe to blocks. */
+function CurrentThreadActivity({ threadId }: { threadId: string }) {
+  const { t } = useTranslation('common')
+  const live = useChatStore(s => s.busy && s.activeThreadId === threadId && s.currentTurnId
+    ? latestRunningTool(s.blocks, s.currentTurnId) : undefined)
+  const tool = live && liveProgressTool(live)
+  const action = tool ? toolLiveAction(tool) : 'working'
+  const label = tool ? t('workingToolAction', { action: summarizeToolLiveAction(tool, t, action) }) : t('sidebarThreadRunning')
+  return <ActivityGlyph action={action} size={16} label={label} />
 }
 
 export function ThreadRunningIndicator({

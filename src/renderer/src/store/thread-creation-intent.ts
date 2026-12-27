@@ -6,7 +6,7 @@
  */
 import type { NormalizedThread } from '../agent/types'
 import type { ChatState } from './chat-store-types'
-import { normalizeWorkspaceRoot } from '../lib/workspace-path'
+import { normalizeWorkspaceRoot, workspaceRootScopeKey } from '../lib/workspace-path'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
 import {
   activeThreadIsUntouched,
@@ -18,6 +18,11 @@ import {
 export type ThreadCreationIntentOptions = {
   workspaceRoot?: string
   forceNew?: boolean
+  separateDraft?: boolean
+  historySelection?: string
+  resumeNativeHistory?: boolean
+  handoffId?: number
+  accountId?: string
   agentSurface?: 'code' | 'design'
   workspaceMode?: 'ade'
   conversation?: boolean
@@ -37,25 +42,29 @@ export type ThreadCreationIntentOptions = {
  */
 export function threadCreationIntentKey(
   options: ThreadCreationIntentOptions,
-  state: Pick<ChatState, 'activeThreadId' | 'threads'>
+  state: Pick<ChatState, 'activeThreadId' | 'threads' | 'workspaceRoot' | 'adeThreads'>
 ): string {
   const activeThread = state.activeThreadId
-    ? state.threads.find((thread) => thread.id === state.activeThreadId)
+    ? state.threads.find((thread) => thread.id === state.activeThreadId) ??
+      state.adeThreads?.find((thread) => thread.id === state.activeThreadId)
     : null
-  const workspaceRoot = normalizeWorkspaceRoot(options.workspaceRoot ?? '') ||
-    normalizeWorkspaceRoot(activeThread?.workspace ?? '')
+  // The first click may already have cleared activeThreadId for the blank page.
+  const workspaceRoot = normalizeWorkspaceRoot(options.workspaceRoot) ||
+    normalizeWorkspaceRoot(activeThread?.workspace) || normalizeWorkspaceRoot(state.workspaceRoot)
   return JSON.stringify([
     options.conversation === true ? 'conversation' : 'thread',
-    workspaceRoot,
+    workspaceRootScopeKey(workspaceRoot),
     options.workspaceMode === 'ade' ? 'ade' : options.agentSurface ?? 'code',
     options.forceNew === true ? 'force-new' : 'reuse',
+    options.separateDraft === true,
     options.useWorktreePool === true ? 'worktree' : 'local',
     options.worktreeBranch?.trim() ?? '',
     options.agentId?.trim() ?? '',
     options.harnessId?.trim() ?? '',
     options.providerId?.trim() ?? '',
     options.model?.trim() ?? '',
-    options.credentialMode ?? ''
+    options.credentialMode ?? '',
+    options.historySelection ?? '', options.resumeNativeHistory, options.handoffId, options.accountId
   ])
 }
 

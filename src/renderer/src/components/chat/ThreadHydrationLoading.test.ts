@@ -31,7 +31,11 @@ describe('ThreadHydrationLoading', () => {
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('absolute inset-0')
-    expect(html).toContain('Loading conversation…')
+    expect(html).toContain('bg-ds-canvas')
+    expect(html).not.toContain('bg-white')
+    expect(html).not.toContain('<img')
+    expect(html).toContain('ds-thread-loading-bar')
+    expect(html).toContain('class="sr-only">Loading conversation…')
     expect(html).toContain('Reading messages and restoring the latest conversation state.')
   })
 
@@ -43,7 +47,7 @@ describe('ThreadHydrationLoading', () => {
     expect(html).toContain('正在读取消息并恢复最新会话状态，请稍候。')
   })
 
-  it('offers a retry when replay synchronization takes too long', async () => {
+  it.each([false, true])('offers a retry after slow synchronization (compact: %s)', async (compact) => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     vi.useFakeTimers()
     await i18n.changeLanguage('en')
@@ -53,15 +57,18 @@ describe('ThreadHydrationLoading', () => {
     document.body.appendChild(container)
     const root = createRoot(container)
 
-    await act(async () => root.render(createElement(ThreadHydrationLoading)))
+    await act(async () => root.render(createElement(ThreadHydrationLoading, { compact })))
+    await act(async () => vi.advanceTimersByTimeAsync(THREAD_HYDRATION_SLOW_MS - 1))
     expect(container.querySelector('[data-testid="thread-hydration-retry"]')).toBeNull()
-    await act(async () => vi.advanceTimersByTimeAsync(THREAD_HYDRATION_SLOW_MS))
+    await act(async () => vi.advanceTimersByTimeAsync(1))
 
     const retry = container.querySelector<HTMLButtonElement>('[data-testid="thread-hydration-retry"]')
     expect(container.textContent).toContain('Conversation recovery is taking longer')
     expect(retry).not.toBeNull()
     await act(async () => retry?.click())
     expect(recoverActiveTurn).toHaveBeenCalledOnce()
+    expect(container.querySelector('[data-testid="thread-hydration-retry"]')).toBeNull()
+    expect(container.querySelector('.ds-thread-loading-bar')).not.toBeNull()
     expect(container.textContent).toContain('Loading conversation…')
 
     await act(async () => root.unmount())
@@ -128,7 +135,11 @@ describe('ThreadHydrationLoading', () => {
     expect(container.textContent).toContain('Cached history')
     expect(container.querySelector('[data-testid="trusted-content"]')?.parentElement
       ?.hasAttribute('aria-hidden')).toBe(false)
-    expect(container.querySelector('[data-testid="thread-hydration-loading"]')).not.toBeNull()
+    const status = container.querySelector('[data-testid="thread-hydration-loading"]')
+    expect(status?.classList.contains('pointer-events-none')).toBe(true)
+    expect(status?.classList.contains('bg-ds-canvas')).toBe(false)
+    expect(status?.querySelector('.ds-thread-loading-bar')).not.toBeNull()
+    expect(status?.querySelector('.sr-only')?.textContent).toContain('Loading conversation…')
     await act(async () => root.unmount())
     container.remove()
   })

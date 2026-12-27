@@ -22,6 +22,23 @@ export type { ChatContentMaxWidthPx, UiFontScale }
 const THEME_CACHE_KEY = 'kun.theme.cache'
 
 let removeSystemListener: (() => void) | null = null
+let themeOverride: { mode: 'light' | 'dark'; underlying: string | null } | undefined
+
+/** A temporary desktop palette must not replace the stored preference. Keep tracking
+ * system and settings changes underneath it until the palette is disabled. */
+export function overrideThemeMode(mode: 'light' | 'dark'): () => void {
+  const root = document.documentElement
+  const override = { mode, underlying: themeOverride ? themeOverride.underlying : root.getAttribute('data-theme') }
+  themeOverride = override
+  root.setAttribute('data-theme', mode)
+  return () => {
+    if (themeOverride !== override) return
+    themeOverride = undefined
+    if (root.getAttribute('data-theme') !== mode) return
+    if (override.underlying === null) root.removeAttribute('data-theme')
+    else root.setAttribute('data-theme', override.underlying)
+  }
+}
 
 function readCachedTheme(): ThemePreference | null {
   const cached = readBrowserStorageItem(THEME_CACHE_KEY)
@@ -50,7 +67,8 @@ function applyThemeToDocument(pref: ThemePreference): void {
   const root = document.documentElement
   const apply = (): void => {
     const mode = resolvedMode(pref)
-    root.setAttribute('data-theme', mode)
+    if (themeOverride) themeOverride.underlying = mode
+    root.setAttribute('data-theme', themeOverride?.mode ?? mode)
   }
 
   if (pref === 'system') {

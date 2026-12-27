@@ -1,44 +1,52 @@
 import { useChatStore } from '../../store/chat-store'
-import type { AttachmentReference } from '../../agent/types'
-import type { ComposerFileReference } from '../chat/FloatingComposer'
+import { activeComposerDraft } from '../../store/composer-draft-store'
+import { updateDraftField } from '../../store/composer-drafts'
 import type { ComposerAttachmentScope } from '../workbench-composer-attachments'
 import type { UseWorkbenchComposerSubmitControllerParams } from './workbench-composer-submit-types'
 
-export function restoreWorkbenchChatPrompt(
-  value: string,
-  setInput: UseWorkbenchComposerSubmitControllerParams['setInput'],
-  expectedThreadId: string | null
-): void {
-  const state = useChatStore.getState()
-  // The composer state is shared across routes and threads. Never inject a
-  // stale Chat draft into another route or a different conversation.
-  if (state.route !== 'chat') return
-  if (state.activeThreadId !== expectedThreadId) return
-  setInput((current) => {
-    if (!value) return current
-    if (!current) return value
-    if (current.trim() === value || current.startsWith(`${value}\n\n`)) return current
-    return `${value}\n\n${current}`
-  })
-}
+type Composer = Pick<UseWorkbenchComposerSubmitControllerParams,
+  'route' | 'activeThreadId' | 'input' | 'setInput' | 'composerAttachments' | 'composerFileReferences' |
+  'clearComposerAttachments' | 'clearComposerFileReferences' | 'restoreComposerAttachments' | 'restoreComposerFileReferences'>
 
-export function restoreChatComposerSnapshot(
-  snapshot: {
-    text: string
-    threadId: string | null
-    attachments: readonly AttachmentReference[]
-    fileReferences: readonly ComposerFileReference[]
-    scope: ComposerAttachmentScope
-  },
-  setInput: UseWorkbenchComposerSubmitControllerParams['setInput'],
-  restoreComposerAttachments: UseWorkbenchComposerSubmitControllerParams['restoreComposerAttachments'],
-  restoreComposerFileReferences: UseWorkbenchComposerSubmitControllerParams['restoreComposerFileReferences']
-): void {
-  restoreWorkbenchChatPrompt(snapshot.text, setInput, snapshot.threadId)
-  if (snapshot.attachments.length > 0) {
-    void restoreComposerAttachments(snapshot.attachments, snapshot.scope)
+/** Capture before any async preparation. The store follows a blank composer to its first real thread. */
+export function captureChatComposer(composer: Composer, scope: ComposerAttachmentScope) {
+  const owner = activeComposerDraft()
+  const initial = owner.getState()
+  const text = composer.input ?? initial.text
+  const { route, activeThreadId, composerAttachments, composerFileReferences } = composer
+  const startedInThread = useChatStore.getState().activeThreadId === activeThreadId
+  let consumed = false
+
+  function submissionGuard(): boolean {
+    if (!startedInThread || useChatStore.getState().route !== route || activeComposerDraft() !== owner) return false
+    // Don't clear newer edits while waiting for a file read or a confirmation dialog.
+    const current = owner.getState()
+    return consumed || (current.text === initial.text && current.attachments[scope] === initial.attachments[scope] &&
+      (route !== 'chat' || current.fileReferences === initial.fileReferences))
   }
-  if (snapshot.fileReferences.length > 0) {
-    restoreComposerFileReferences(snapshot.fileReferences)
+
+  function consumeComposer(): void {
+    if (consumed || !submissionGuard()) return
+    consumed = true
+    composer.setInput('')
+    composer.clearComposerAttachments(scope)
+    if (route === 'chat') composer.clearComposerFileReferences()
   }
+
+  function restoreComposer(): void {
+    if (!consumed) return
+    consumed = false
+    const restore = (current: string): string => {
+      if (!text || current === text || current.startsWith(`${text}\n\n`)) return current
+      return current ? `${text}\n\n${current}` : text
+    }
+    // Attachment and file callbacks already bind to the store that rendered them.
+    // The command setter follows the selection, so never use it for an inactive owner.
+    if (activeComposerDraft() === owner) composer.setInput(restore)
+    else updateDraftField(owner, 'text', restore)
+    if (composerAttachments.length) void composer.restoreComposerAttachments(composerAttachments, scope)
+    if (route === 'chat' && composerFileReferences.length) composer.restoreComposerFileReferences(composerFileReferences)
+  }
+
+  return { text, submissionGuard, consumeComposer, restoreComposer }
 }

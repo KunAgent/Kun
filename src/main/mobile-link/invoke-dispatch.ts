@@ -6,14 +6,30 @@ import type { LinkDependencies } from './service-dependencies'
 import type { MobileShareHosts } from './share-host'
 import type { MobileSubscriptions } from './subscriptions'
 import { conditionalCall, conditionalResult } from './read-version'
+import { terminalTaskNotifier } from './terminal-task-notifications'
 import { desktopScheduleDescriptors } from './desktop-schedules'
 import { appendHostMetadata } from './catalog-metadata'
 import { refreshAfterWrite } from './write-refresh'
 import { readMobileQuotas, readMobileUsage, usageDescriptors } from './usage-read'
 const CERTAIN_REJECTIONS = new Set(['INVALID_REQUEST', 'REQUEST_EXPIRED', 'AGENT_NOT_AVAILABLE', 'MODEL_NOT_AVAILABLE'])
 type Dispatch = { link: LinkDependencies; owner?: string; hostId?: string; api?: RemoteApi; filePeers: Set<string>; requestBudget: RequestBudget; totalRequestBudget: RequestBudget; shared?: MobileShareHosts; subscriptions: MobileSubscriptions; authorizationRemaining(): number; terminalAuthorizationRemaining(): number; send(frame: Frame): void }
+/** Attribution only: an offline registry must never prevent answering over a live link. */
+export async function controllerKind(api: RemoteApi | undefined, peer: string) {
+  if (!api) return undefined
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), 1500)
+  try {
+    const { devices } = await api.request<{ devices: { id: string; role: string; platform: string }[] }>(
+      '/devices', 'GET', undefined, false, abort.signal)
+    const device = devices.find(item => item.id === peer && item.role === 'controller')
+    if (device?.platform === 'ios' || device?.platform === 'android') return 'mobile' as const
+  } catch { /* Unknown controller: the renderer labels it as remote, not a phone. */ }
+  finally { clearTimeout(timer) }
+  return undefined
+}
+
 /** A validated peer invocation has one admission/reply path; desktop OS work is dispatched only in Main. */
-export async function dispatchMobileInvoke(frame: Frame, src: string, authority: { id: string; syncKey: string; grantId?: string; purpose?: 'desktop'; scopes: import('../../shared/mobile-link-scopes').MobileLinkScope[] }, current: () => boolean, deps: Dispatch) {
+export async function dispatchMobileInvoke(frame: Frame, src: string, authority: { id: string; syncKey: string; grantId?: string; terminalGrant?: AbortSignal; purpose?: 'desktop'; scopes: import('../../shared/mobile-link-scopes').MobileLinkScope[] }, current: () => boolean, deps: Dispatch) {
     let releaseAdmission: (() => void) | undefined
     let filePeer: string | undefined
     let release: (() => void) | undefined
@@ -84,15 +100,23 @@ export async function dispatchMobileInvoke(frame: Frame, src: string, authority:
         })
       } else if (call.method.startsWith('terminal.')) {
         if (!deps.link.terminal || !deps.owner) throw new Error('TERMINAL_UNSUPPORTED')
+        // Direct connections have no cloud grant or protected notification API.
+        const notifyTask = deps.api && authority.grantId && authority.terminalGrant
+          ? terminalTaskNotifier({ api: deps.api, account: deps.link.account, owner: deps.owner, controllerId: src,
+              grantId: authority.grantId, grant: authority.terminalGrant, remaining: deps.terminalAuthorizationRemaining })
+          : undefined
         // Stable grant identity permits attach after a socket change; current() still fences old transports.
         result = await deps.link.terminal.invoke(call.method, call.params, { accountId: deps.owner, deviceId: src,
-          authorizationId: authority.syncKey, scopes: authority.scopes, current, validForMs: deps.terminalAuthorizationRemaining,
+          authorizationId: authority.syncKey, runtimeAuthorizationId: authority.id, scopes: authority.scopes, current, validForMs: deps.terminalAuthorizationRemaining,
+          ...(notifyTask && { notifyTask }),
           emit: value => { if (current()) deps.send({ kind: 'event', id: randomUUID(), dst: src, payload: value }) } })
       } else if (call.method.startsWith('desktop.schedule.')) {
         if (!deps.link.desktopSchedules || !deps.owner) throw new Error('UNSUPPORTED_OPERATION')
         result = await deps.link.desktopSchedules(call.method, call.params, {
           accountId: deps.owner, deviceId: src, authorizationId: authority.id, scopes: authority.scopes }, lease!)
       } else {
+        const kind = call.method === 'input.resolve' && !authority.purpose ? await controllerKind(deps.api, src) : undefined
+        if (!current()) return
         const shareReceipt = call.method === 'request.get' ? await deps.shared?.ownerInvoke(call.method, call, src, current) : null
         const response = shareReceipt ? { ok: true, status: 200, body: JSON.stringify(shareReceipt) } : await lease!.request(
           '/v1/remote/invoke',
@@ -101,6 +125,7 @@ export async function dispatchMobileInvoke(frame: Frame, src: string, authority:
             accountId: deps.owner,
             deviceId: src,
             authorizationId: authority.id,
+            controllerKind: kind,
             fileSyncGrantId: !authority.purpose && authority.scopes.includes('personal') ? authority.grantId : undefined,
             scopes: authority.scopes,
             call
@@ -112,6 +137,22 @@ export async function dispatchMobileInvoke(frame: Frame, src: string, authority:
           throw new Error(
             typeof value.code === 'string' ? value.code : 'RUNTIME_REJECTED'
           )
+        if (current() && value?.receipt?.status === 'applied' && typeof call.params?.threadId === 'string' &&
+          ['execution.queue.enqueue', 'execution.queue.update', 'execution.queue.remove',
+            'execution.queue.sendNow', 'execution.resume'].includes(call.method)) {
+          // A closing window must not turn a committed write into a failed receipt.
+          try { deps.link.queueChanged?.(call.params.threadId) } catch { /* reconciled on selection */ }
+        }
+        // Only explicit foreground receipts, never ordinary history fetches or subscriptions.
+        if (call.method === 'code.history' && typeof call.params.readTurnId === 'string') {
+          const { threadId, readTurnId, cursor } = call.params
+          const latest = value.turns?.at(-1)
+          const accepted = !cursor && !value.activeTurn && typeof threadId === 'string' &&
+            latest?.id === readTurnId && ['completed', 'failed'].includes(latest.status) && current()
+          if (accepted) deps.link.completionRead?.(threadId, readTurnId)
+          if (current()) deps.send({ kind: 'result', id: frame.id, dst: src, payload: { accepted } })
+          return
+        }
         // Terminal backends load lazily, so a healthy PTY would be missing from
         // the first catalog after a phone connects. Catalog negotiation waits
         // for that memoized probe instead of racing the capability snapshot.

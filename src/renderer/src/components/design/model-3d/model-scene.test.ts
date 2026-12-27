@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildPrimitives, centerModel, disposeModel, frameModel } from './model-scene'
 
 describe('design model primitives', () => {
-  it.each(['box', 'cylinder', 'sphere'] as const)('uses full XYZ extents and center for %s', (shape) => {
+  it.each(['box', 'cylinder', 'sphere', 'cone', 'torus'] as const)('uses full XYZ extents and center for %s', (shape) => {
     const root = buildPrimitives([{
       shape, size: [2, 5, 3], position: [10, -2, 4], name: 'part', color: '#3471ea'
     }])
@@ -15,6 +15,8 @@ describe('design model primitives', () => {
     expect(mesh.material.color.getHexString()).toBe('3471ea')
     if (shape === 'cylinder') expect(mesh.geometry).toBeInstanceOf(THREE.CylinderGeometry)
     if (shape === 'sphere') expect(mesh.geometry).toBeInstanceOf(THREE.SphereGeometry)
+    if (shape === 'cone') expect(mesh.geometry).toBeInstanceOf(THREE.ConeGeometry)
+    if (shape === 'torus') expect(mesh.geometry).toBeInstanceOf(THREE.TorusGeometry)
     disposeModel(root)
   })
 

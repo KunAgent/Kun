@@ -1,119 +1,78 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { ChevronDown, Send } from 'lucide-react'
+import { useId, useRef, useState, type ReactElement } from 'react'
+import { ArrowUpRight, History, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ReviewSendTarget } from '@shared/review-comment'
+import type { ReviewComment, ReviewSendTarget } from '@shared/review-comment'
 import type { TaskWorkspaceRecord } from '@shared/task-workspace'
-import {
-  sendReviewBatch,
-  useReviewStore
-} from '../../store/review-store'
+import { saveReviewEditors, unsentComments, sendReviewBatch, useReviewStore, type WorkspaceReview } from '../../store/review-store'
 import { useChatStore } from '../../store/chat-store'
 import { buildReviewRequestAttachment } from '../../agent/review-composer-context'
+import { ReviewConfirm } from './ReviewConfirm'
 
-type TargetChoice = 'worker' | 'manager' | 'new-worker'
+type TargetChoice = ReviewSendTarget['kind']
+const targets: TargetChoice[] = ['worker', 'manager', 'new-worker']
 
-/**
- * "N 条待发送 · 发送给…" header control: batches all
- * unresolved comments into one revision request — to the worker that owns
- * the workspace, the manager thread's composer, or a fresh worker reusing
- * the same task workspace.
- */
-export function ReviewSendMenu({
-  binding
-}: {
+// IDs change on the first successful sync. Compare what the user actually previewed.
+function fingerprint(review: WorkspaceReview): string {
+  return JSON.stringify([review.revision, unsentComments(review).map(c => [c.path, c.side, c.line, c.body, c.outdated])])
+}
+
+export function ReviewSendMenu({ binding, onJump }: {
   binding: TaskWorkspaceRecord
+  onJump: (comment: ReviewComment) => void
 }): ReactElement | null {
   const { t } = useTranslation('common')
-  const workspaceId = binding.workspaceId
-  const review = useReviewStore((s) => s.workspaces[workspaceId])
-  const [open, setOpen] = useState(false)
+  const { workspaceId, unitId } = binding
+  const review = useReviewStore(s => s.workspaces[workspaceId])
+  const [preview, setPreview] = useState<string>()
+  const [history, setHistory] = useState(false)
   const [target, setTarget] = useState<TargetChoice>('worker')
   const [note, setNote] = useState('')
-  const [localError, setLocalError] = useState<string | null>(null)
+  const [localError, setLocalError] = useState<string>()
   const submitting = useRef(false)
-  const rootRef = useRef<HTMLDivElement>(null)
-
-  const pendingCount = useMemo(
-    () => (review?.comments ?? []).filter((c) => c.state !== 'resolved').length,
-    [review?.comments]
-  )
-  const workerId = binding.unitId
-  const canWorker = Boolean(workerId)
-  const effectiveTarget: TargetChoice = target === 'worker' && !canWorker ? 'manager' : target
-  const sending = review?.sending === true
-  const busy = sending || review?.loading === true
-  const lastSent = review?.lastSent
-  const targetLabel = (kind: TargetChoice): string =>
-    kind === 'worker'
-      ? t('reviewSendWorker')
-      : kind === 'manager'
-        ? t('reviewSendManager')
-        : t('reviewSendNewWorker')
-
-  useEffect(() => {
-    if (!open) return
-    const dismiss = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', dismiss)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', dismiss)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [open])
-
+  const group = useId()
+  if (!review?.commentsLoaded) return null
+  const drafts = unsentComments(review)
+  const effectiveTarget = target === 'worker' && !unitId ? 'manager' : target
+  const busy = Boolean(review.sending || review.loading || review.movingComment || review.actionPending || review.error)
+  const lastSent = review.lastSent
+  const targetLabel = (kind: TargetChoice): string => t(kind === 'worker' ? 'reviewSendWorker' : kind === 'manager' ? 'reviewSendManager' : 'reviewSendNewWorker')
+  const open = (): void => {
+    saveReviewEditors(workspaceId)
+    setLocalError(undefined)
+    setPreview(fingerprint(useReviewStore.getState().workspaces[workspaceId]))
+  }
+  const changed = preview !== undefined && preview !== fingerprint(review)
   const send = async (): Promise<void> => {
-    if (submitting.current || busy) return
+    const live = useReviewStore.getState().workspaces[workspaceId]
+    if (submitting.current || busy || !drafts.length || !live || preview !== fingerprint(live)) return
     submitting.current = true
-    setLocalError(null)
+    setLocalError(undefined)
     const origin = useChatStore.getState()
     const originThreadId = origin.activeThreadId
     const originRoute = origin.route
     try {
-      const sendTarget: ReviewSendTarget =
-        effectiveTarget === 'worker'
-          ? { kind: 'worker', workerId: workerId! }
-          : effectiveTarget === 'manager'
-            ? { kind: 'manager' }
-            : { kind: 'new-worker' }
-      const response = await sendReviewBatch(workspaceId, sendTarget, note.trim() || undefined)
+      const sendTarget: ReviewSendTarget = effectiveTarget === 'worker'
+        ? { kind: 'worker', workerId: unitId! } : { kind: effectiveTarget }
+      const response = await sendReviewBatch(workspaceId, sendTarget, note.trim() || undefined, true)
       if (!response) return
-      setOpen(false)
+      setPreview(undefined)
       setNote('')
-      // Manager target: pin the rendered request on the owner thread's composer
-      // so it attaches to the user's next message as a review card.
+      // The manager option prepares an attachment. It never submits a chat turn.
       if (response.composerContext) {
         const chat = useChatStore.getState()
-        const workspaceRoot = chat.threads.find((thread) => thread.id === binding.ownerThreadId)?.workspace ?? binding.sourceRoot
-        const attachment = await buildReviewRequestAttachment({
-          workspaceRoot,
-          response,
-          commentCount: response.request.commentIds.length
-        })
+        const workspaceRoot = chat.threads.find(thread => thread.id === binding.ownerThreadId)?.workspace ?? binding.sourceRoot
+        const attachment = await buildReviewRequestAttachment({ workspaceRoot, response, commentCount: response.request.commentIds.length })
         const stillInScope = (): boolean => {
           const current = useChatStore.getState()
           return current.route === originRoute &&
             (current.activeThreadId === originThreadId || current.activeThreadId === binding.ownerThreadId)
         }
-        if (!stillInScope()) { setLocalError(t('reviewManagerPreparedElsewhere')); return }
+        if (!stillInScope() || !attachment) { setLocalError(t('reviewManagerPreparedElsewhere')); return }
         if (chat.activeThreadId !== binding.ownerThreadId) {
           await chat.selectThread(binding.ownerThreadId, { selectionGuard: stillInScope })
         }
         if (!stillInScope() || useChatStore.getState().activeThreadId !== binding.ownerThreadId) return
-        if (attachment) {
-          useChatStore.getState().attachComposerContext({
-            attachment,
-            workspaceRoot,
-            threadId: binding.ownerThreadId
-          })
-        }
+        useChatStore.getState().attachComposerContext({ attachment, workspaceRoot, threadId: binding.ownerThreadId })
       }
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : String(cause))
@@ -121,80 +80,50 @@ export function ReviewSendMenu({
       submitting.current = false
     }
   }
-
-  if (!review?.commentsLoaded) return null
-  return (
-    <div ref={rootRef} className="relative flex items-center gap-2">
-      {pendingCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          disabled={busy}
-          className="flex items-center gap-1 rounded-[7px] border border-ds-border-muted px-2 py-1 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-50"
-        >
-          <Send className="h-3 w-3" strokeWidth={1.8} />
-          {t('reviewSendPending', { count: pendingCount })} · {t('reviewSendTo')}
-          <ChevronDown className="h-3 w-3 text-ds-faint" />
+  const message = localError || review.sendError
+  const status = review.sending ? t('reviewSendSending') : message || (lastSent && (lastSent.targetKind === 'manager'
+    ? t('reviewManagerPrepared', { round: lastSent.round })
+    : t('reviewSendDone', { target: targetLabel(lastSent.targetKind), round: lastSent.round })))
+  const pending = t('reviewSendPending', { count: drafts.length })
+  return <div className="rv-send flex items-center gap-2">
+    {status && <span role="status" className={message ? 'rv-del' : 'rv-add'} title={status}>{status}</span>}
+    {review.requests.length > 0 && <button type="button" className="rv-icon" title={t('reviewReceipts')}
+      aria-label={t('reviewReceipts')} onClick={() => setHistory(true)}><History /></button>}
+    {drafts.length > 0 && <button type="button" aria-haspopup="dialog" className="rv-send-trigger" onClick={open} disabled={busy}>
+      <Send />{pending}
+    </button>}
+    {history && <ReviewConfirm title={t('reviewReceipts')} onCancel={() => setHistory(false)}>
+      {review.requests.slice().reverse().map(r => <article key={r.requestId} className="rv-receipt">
+        <b>{r.target.kind === 'manager' ? t('reviewManagerPrepared', { round: r.round })
+          : t('reviewSendDone', { target: targetLabel(r.target.kind), round: r.round })}</b>
+        <small>{new Date(r.sentAt).toLocaleString()} · {r.commentIds.length} {t('reviewCommentList')}</small>
+        {r.note && <p>{r.note}</p>}
+        {r.userReport && <p>{r.userReport}</p>}
+      </article>)}
+    </ReviewConfirm>}
+    {preview !== undefined && <ReviewConfirm title={`${t('reviewSendPreview')} · ${pending}`}
+      action={effectiveTarget === 'manager' ? t('reviewConfirmComposer') : t('reviewConfirmSend')}
+      disabled={busy || changed || !drafts.length} onCancel={() => setPreview(undefined)} onConfirm={() => void send()}>
+      <p>{binding.label || binding.branch || workspaceId} · <code>{review.revision?.contentHash?.slice(0, 8) || t('reviewRevision_unknown')}</code></p>
+      <div className="rv-preview-list">{drafts.map(c => {
+        const missing = !review.files.some(f => f.path === c.path)
+        return <button type="button" key={c.commentId} disabled={busy || !review.files.length} title={t('reviewJump')}
+          onClick={() => { setPreview(undefined); onJump(c) }}>
+          <code>{c.path}:{c.line} · {t(c.side === 'old' ? 'reviewBase' : 'reviewRevision_current')} <ArrowUpRight /></code>
+          <span>{c.body}</span>
+          {(missing || c.outdated) && <small className="rv-warn">{t(missing ? 'reviewCommentMissing' : 'reviewPreviewOutdated')}</small>}
         </button>
-      ) : null}
-      {sending ? (
-        <span className="text-[10.5px] text-ds-faint">{t('reviewSendSending')}</span>
-      ) : null}
-      {(localError || review?.sendError) ? (
-        <span className="max-w-40 truncate text-[10.5px] text-red-600 dark:text-red-400">
-          {t('reviewSendFailed')}: {localError || review?.sendError}
-        </span>
-      ) : lastSent ? (
-        <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400">
-          {lastSent.targetKind === 'manager' ? t('reviewManagerPrepared', { round: lastSent.round }) : t('reviewSendDone', {
-            target: targetLabel(lastSent.targetKind as TargetChoice),
-            round: lastSent.round
-          })}
-        </span>
-      ) : null}
-      {open ? (
-        <div role="dialog" aria-label={t('reviewSendTo')} className="absolute right-0 top-8 z-20 w-64 rounded-[10px] border border-ds-border-muted bg-ds-card p-2 shadow-lg">
-          <p className="mb-1 break-all px-1 text-[10.5px] text-ds-muted">
-            {binding.label || binding.branch || binding.workspaceId} · {review.revision?.contentHash?.slice(0, 8) || t('reviewRevision_unknown')}
-          </p>
-          {(['worker', 'manager', 'new-worker'] as const).map((kind) => (
-            <label
-              key={kind}
-              className={`flex items-center gap-2 rounded-[7px] px-2 py-1.5 text-[12px] ${
-                kind === 'worker' && !canWorker
-                  ? 'cursor-not-allowed text-ds-faint'
-                  : 'cursor-pointer text-ds-ink hover:bg-ds-hover'
-              }`}
-            >
-              <input
-                type="radio"
-                name="review-send-target"
-                disabled={busy || (kind === 'worker' && !canWorker)}
-                checked={effectiveTarget === kind}
-                onChange={() => setTarget(kind)}
-                className="accent-sky-600"
-              />
-              {targetLabel(kind)}
-            </label>
-          ))}
-          <textarea
-            disabled={busy}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            rows={2}
-            placeholder={t('reviewSendNotePlaceholder')}
-            className="mt-1 w-full resize-none rounded-[6px] border border-ds-border-muted bg-ds-sidebar px-2 py-1.5 text-[12px] text-ds-ink outline-none focus:border-sky-500/60"
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void send()}
-            className="mt-1.5 w-full rounded-[7px] bg-sky-600 py-1 text-[12px] font-medium text-white hover:bg-sky-500"
-          >
-            {t('reviewSendSubmit')}
-          </button>
-        </div>
-      ) : null}
-    </div>
-  )
+      })}</div>
+      <fieldset disabled={busy} className="rv-targets"><legend>{t('reviewSendTo')}</legend>
+        {targets.map(kind => <label key={kind}>
+          <input type="radio" name={group} disabled={kind === 'worker' && !unitId} checked={effectiveTarget === kind} onChange={() => setTarget(kind)} />
+          {targetLabel(kind)}
+        </label>)}
+        <p>{t(effectiveTarget === 'manager' ? 'reviewExplainManager' : effectiveTarget === 'worker' ? 'reviewExplainWorker' : 'reviewExplainNew')}</p>
+      </fieldset>
+      <label>{t('reviewPreviewNote')}<textarea disabled={busy} value={note} onChange={e => setNote(e.target.value)} rows={2}
+        maxLength={8000} placeholder={t('reviewSendNotePlaceholder')} /></label>
+      {(changed || message) && <p role="alert" className="rv-del">{changed ? t('reviewPreviewChanged') : message}</p>}
+    </ReviewConfirm>}
+  </div>
 }

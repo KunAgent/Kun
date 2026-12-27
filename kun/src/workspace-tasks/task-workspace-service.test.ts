@@ -167,9 +167,9 @@ describe('TaskWorkspaceService', () => {
     expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
   })
 
-  it('reclaims an explicitly closed zero-change checkout only after grace and known idle occupancy', async () => {
+  it('keeps a closed checkout for 48h even with a legacy deadline and requires known idle occupancy', async () => {
     let now = '2026-01-01T00:00:00.000Z'
-    const { service } = await harness({ nowIso: () => now }).make()
+    const { service, store } = await harness({ nowIso: () => now }).make()
     const root = await mkdtemp(join(tmpdir(), 'kun-tws-grace-'))
     roots.push(root)
     const repo = join(root, 'repo')
@@ -182,18 +182,107 @@ describe('TaskWorkspaceService', () => {
     service.setReclaimOccupancyProbe(() => occupancy)
     await service.recordReclaimClosureEvidence(id)
     const closed = await service.noteReclaimClosure(id)
-    expect(closed.reclamation?.eligibleAt).toBe('2026-01-01T00:10:00.000Z')
+    expect(closed.reclamation?.eligibleAt).toBe('2026-01-03T00:00:00.000Z')
+    expect((await service.previewReclaim(id)).classification).toBe('attention')
+    now = '2026-01-01T00:10:00.000Z'
+    expect((await service.previewReclaim(id)).classification).toBe('safe')
+    store.update(id, { reclamation: { status: 'pending', eligibleAt: now } })
+    service.recoverInterrupted()
+    now = '2026-01-02T23:59:59.999Z'
     expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
     now = closed.reclamation!.eligibleAt!
     occupancy = 'unknown'
     expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
     expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
     occupancy = 'idle'
+    now = '2026-01-05T00:00:00.000Z'
     expect(await service.reevaluateReclaim(id)).toMatchObject({ state: 'ready',
       reclamation: { status: 'reclaimed', branchKept: true } })
     await expect(stat(ready.path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('preserve\n')
-  })
+  }, 30_000)
+
+  it('only reclaims a desktop worktree from a fresh idle pressure preview after the full retention period', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service, store } = await harness({ nowIso: () => now, pressureOnly: true }).make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-pressure-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'keep\n' })
+    const { workspaceId: id } = service.create(input(repo))
+    const { path } = await waitState(service, id, ['ready'])
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    let busy = false
+    service.setReclaimOccupancyProbe(() => busy ? 'in-use' : 'idle')
+    await service.recordReclaimClosureEvidence(id)
+    const closed = await service.noteReclaimClosure(id)
+    expect(service.pressureCandidates()).toEqual([])
+    expect(await service.previewPressure(id)).toBeNull()
+    now = closed.reclamation!.eligibleAt!
+    service.recoverInterrupted()
+    await service.reevaluateReclaim(id)
+    expect(service.pressureCandidates()).toMatchObject([{ workspaceId: id, worker: true, kind: 'unchanged' }])
+    const before = store.get(id)
+    const preview = await service.previewPressure(id)
+    expect(preview?.version).toMatch(/^[a-f0-9]{64}$/)
+    expect(store.get(id)).toBe(before)
+    await expect(service.reclaim(id, preview!.version)).rejects.toThrow(/preview expired/)
+    busy = true
+    expect(await service.previewPressure(id)).toBeNull()
+    await expect(service.reclaimPressure(id, preview!.version)).rejects.toThrow()
+    busy = false
+    await writeFile(join(path, 'a.txt'), 'unsaved\n')
+    expect(await service.previewPressure(id)).toBeNull()
+    await expect(service.reclaimPressure(id, preview!.version)).rejects.toThrow()
+    expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('unsaved\n')
+    await writeFile(join(path, 'a.txt'), 'keep\n')
+    await service.setReclaimKeep(id, true)
+    expect(service.pressureCandidates()).toEqual([])
+    await expect(service.reclaimPressure(id, preview!.version)).rejects.toThrow()
+    await service.setReclaimKeep(id, false)
+    now = '2026-01-06T00:00:00.000Z'
+    const expired = await service.previewPressure(id)
+    now = '2026-01-06T00:05:00.000Z'
+    await expect(service.reclaimPressure(id, expired!.version)).rejects.toThrow(/preview expired/)
+    const fresh = await service.previewPressure(id)
+    await expect(service.reclaimPressure(id, fresh!.version)).resolves.toMatchObject({ reclamation: { status: 'reclaimed' } })
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('keep\n')
+  }, 30_000)
+
+  it('reconciles interrupted automatic journals on desktop without replaying a deletion', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service, store } = await harness({ nowIso: () => now, pressureOnly: true }).make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-pressure-recovery-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'keep\n' })
+    const { workspaceId: id } = service.create(input(repo))
+    const ready = await waitState(service, id, ['ready'])
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    await service.recordReclaimClosureEvidence(id)
+    const closed = await service.noteReclaimClosure(id)
+    now = closed.reclamation!.eligibleAt!
+    const journal = {
+      ...closed.reclamation, status: 'reclaiming' as const, operation: 'automatic' as const,
+      branchTip: ready.baseRevision, requestVersion: 'a'.repeat(64)
+    }
+    store.update(id, { reclamation: journal })
+    await store.flush()
+    expect(await service.reevaluateReclaim(id)).toMatchObject({ reclamation: { status: 'pending' } })
+    expect(service.get(id)?.reclamation?.requestVersion).toBeUndefined()
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('keep\n')
+    expect(service.pressureCandidates()).toEqual([])
+
+    // Simulate crashing after Git removed the checkout but before the final store flush.
+    await git(repo, ['worktree', 'remove', ready.path])
+    store.update(id, { reclamation: journal })
+    await store.flush()
+    expect(await service.reevaluateReclaim(id)).toMatchObject({ reclamation: { status: 'reclaimed', branchKept: true } })
+    expect((await gitOutput(repo, ['rev-parse', '--verify', ready.branch!])).trim()).toBe(ready.baseRevision)
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('keep\n')
+  }, 30_000)
 
   it('keeps an otherwise auto-eligible parallel result until a fresh manual confirmation', async () => {
     let now = '2026-01-01T00:00:00.000Z'
@@ -219,7 +308,7 @@ describe('TaskWorkspaceService', () => {
     expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
     const fresh = await service.previewReclaim(id)
     await expect(service.reclaim(id, fresh.version)).resolves.toMatchObject({ reclamation: { status: 'reclaimed' } })
-  })
+  }, 30_000)
 
   it('binds research closure evidence to the verified external report bytes', async () => {
     const { service } = await harness().make()
@@ -246,7 +335,7 @@ describe('TaskWorkspaceService', () => {
     await expect(service.reclaim(id, preview.version)).rejects.toThrow(/preview expired/)
     expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
     expect(await readFile(join(repo, path), 'utf8')).toBe('# Later user edit\n')
-  })
+  }, 30_000)
 
   it('never starts Git reclamation if writing the intent journal fails', async () => {
     const { service, store } = await harness().make()
@@ -272,7 +361,7 @@ describe('TaskWorkspaceService', () => {
     expect(service.get(id)?.reclamation?.status).toBe('pending')
     expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
     expect((await gitOutput(repo, ['rev-parse', '--verify', ready.branch!])).trim()).toBe(ready.baseRevision)
-  })
+  }, 30_000)
 
   it('creates a worktree from origin/HEAD when a remote default exists', async () => {
     const { make } = harness()

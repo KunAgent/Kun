@@ -11,13 +11,12 @@ import {
   DesignDocumentCanvasSurface,
   type DesignDocumentCanvasSurfaceProps
 } from './DesignDocumentCanvasSurface'
-import { CodeCanvasNativeSurface } from './code-canvas-native-surface'
+import { useChatStore } from '../../../store/chat-store'
+import { resolveThreadWhiteboard } from '../../../design/thread-whiteboard'
+import { activateThreadWhiteboard } from '../../../design/thread-whiteboard-runtime'
 import { CANVAS_CHROME_PILL, canvasChromeButtonClass, useCanvasChromeCompact } from './chrome/canvas-chrome-primitives'
 import { canvasDocumentKey } from '../../../design/canvas/canvas-persistence'
-import {
-  useCodeCanvasDesignSurface,
-  type CodeCanvasDesignSurface
-} from '../../../design/code-canvas-design-surface'
+import { useCodeCanvasDesignSurface } from '../../../design/code-canvas-design-surface'
 import { useDesignWorkspaceStore } from '../../../design/design-workspace-store'
 import { normalizeDesignWorkspaceRoot } from '../../../design/design-workspace-lifecycle'
 import { displayDrawingTitle } from '../../../design/design-drawing-title'
@@ -45,7 +44,7 @@ type Props = Pick<
 > & {
   workspaceRoot: string
   activeThreadId: string | null
-  /** Authoritative bound Design document; keeps the panel off the empty Code canvas during hydration. */
+  /** Authoritative document binding, when the conversation has a locked target. */
   designDocumentId?: string
   /** Board within a multi-board Design document; completes the whiteboard host target. */
   boardArtifactId?: string
@@ -79,70 +78,9 @@ export function codeCanvasPanelDesignHostClass(): string {
   return 'relative flex min-h-0 flex-1 overflow-hidden'
 }
 
-export function resolveCodeCanvasDesignSurface(options: {
-  surface: CodeCanvasDesignSurface
-  workspaceRoot: string
-  activeThreadId: string | null
-  designTaskActive: boolean
-  designDocumentId?: string
-  boardArtifactId?: string
-}): Exclude<CodeCanvasDesignSurface, null> | null {
-  const { surface, workspaceRoot, activeThreadId, designTaskActive } = options
-  if (!activeThreadId) return null
-  const requestedDocumentId = options.designDocumentId?.trim()
-  const browsingCanonicalDocument = Boolean(
-    surface?.readOnly &&
-    requestedDocumentId &&
-    surface.canonicalDocumentId === requestedDocumentId
-  )
-  // Compare the complete whiteboard host target so a mode switch can never
-  // remount a different (possibly blank) canvas under the same thread. When
-  // the caller has no authoritative bound document (e.g. browsing a prototype
-  // card without a locked profile), the thread-scoped surface is kept as-is.
-  if (
-    surface?.threadId === activeThreadId &&
-    (surface.surfaceKind ?? 'kun-design') === 'kun-design' &&
-    normalizeDesignWorkspaceRoot(surface.workspaceRoot) ===
-      normalizeDesignWorkspaceRoot(workspaceRoot) &&
-    (!requestedDocumentId ||
-      surface.documentId === requestedDocumentId ||
-      browsingCanonicalDocument) &&
-    (browsingCanonicalDocument ||
-      !options.boardArtifactId?.trim() ||
-      surface.boardArtifactId === options.boardArtifactId.trim())
-  ) return surface
-  const documentId = requestedDocumentId
-  return designTaskActive && documentId
-    ? {
-        surfaceKind: 'kun-design',
-        threadId: activeThreadId,
-        workspaceRoot,
-        documentId,
-        ...(options.boardArtifactId?.trim()
-          ? { boardArtifactId: options.boardArtifactId.trim() }
-          : {})
-      }
-    : null
-}
+export const resolveCodeCanvasDesignSurface = resolveThreadWhiteboard
 
-export function shouldRehydrateCodeCanvasDesignDocument(
-  documents: readonly { id: string }[],
-  documentId: string
-): boolean {
-  return !documents.some((document) => document.id === documentId)
-}
-
-/**
- * Hosts the reusable {@link CanvasViewport} as a code-workspace right panel.
- * By default the canvas is per-thread (`code-<threadId>`), persisted under
- * {@link CODE_CANVAS_DIR}, and the main chat agent drives it via ShapeOps
- * (Block C).
- *
- * When the user asks to view a 设计稿 (prototype card "open in canvas", sidebar
- * design tree, or a design thread in the sidebar), the panel instead renders
- * that document's design board — a whiteboard-style space with the same
- * zoom/pan/grid tooling — without leaving the chat route.
- */
+/** One host and one document per conversation, regardless of the originating tool. */
 export function CodeCanvasPanel({
   workspaceRoot,
   activeThreadId,
@@ -168,7 +106,9 @@ export function CodeCanvasPanel({
   const designDocuments = useDesignWorkspaceStore((s) => s.documents)
   const [continuingHistorical, setContinuingHistorical] = useState(false)
   const chromeCompact = useCanvasChromeCompact()
-  const activationGenerationRef = useRef(0)
+  const storeRoot = useDesignWorkspaceStore((s) => s.workspaceRoot)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const activeThreadIdRef = useRef(activeThreadId)
   activeThreadIdRef.current = activeThreadId
   const activeDesignSurface = useMemo(() => resolveCodeCanvasDesignSurface({
@@ -179,81 +119,31 @@ export function CodeCanvasPanel({
     designDocumentId,
     boardArtifactId
   }), [activeThreadId, boardArtifactId, designDocumentId, designTaskActive, surface, workspaceRoot])
-  const designMode = Boolean(activeDesignSurface) || Boolean(designTaskActive && activeThreadId)
-
-  // Activate the requested 设计稿 so the design store projects its artifacts
-  // (the board + linked HTML frames for that document).
-  useEffect(() => {
-    if (!activeDesignSurface) return
-    const target = activeDesignSurface
-    const cached = useCodeCanvasDesignSurface.getState().surface
-    if (
-      cached?.threadId !== target.threadId ||
-      cached.documentId !== target.documentId ||
-      normalizeDesignWorkspaceRoot(cached.workspaceRoot) !==
-        normalizeDesignWorkspaceRoot(target.workspaceRoot) ||
-      (cached.boardArtifactId ?? undefined) !== (target.boardArtifactId ?? undefined)
-    ) {
-      useCodeCanvasDesignSurface.getState().showDesignDocument(
-        target.threadId,
-        target.workspaceRoot,
-        target.documentId,
-        {
-          ...(target.boardArtifactId ? { boardArtifactId: target.boardArtifactId } : {}),
-          ...(target.readOnly ? { readOnly: true } : {}),
-          ...(target.canonicalDocumentId
-            ? { canonicalDocumentId: target.canonicalDocumentId }
-            : {}),
-          ...(target.continuationOperationId
-            ? { continuationOperationId: target.continuationOperationId }
-            : {})
-        }
-      )
-    }
-    const generation = ++activationGenerationRef.current
-    const restoreLatestSurface = (): void => {
-      const latest = useCodeCanvasDesignSurface.getState().surface
-      const expectedThreadId = generation === activationGenerationRef.current
-        ? activeThreadId
-        : activeThreadIdRef.current
-      const resolved = latest?.threadId === expectedThreadId &&
-        latest.documentId === target.documentId &&
-        normalizeDesignWorkspaceRoot(latest.workspaceRoot) ===
-          normalizeDesignWorkspaceRoot(target.workspaceRoot)
-        ? latest
-        : generation === activationGenerationRef.current
-          ? target
-          : null
-      if (resolved) {
-        const latestState = useDesignWorkspaceStore.getState()
-        if (latestState.documents.some((document) => document.id === resolved.documentId)) {
-          latestState.switchActiveDocument(resolved.documentId)
-        }
-      }
-    }
-    const state = useDesignWorkspaceStore.getState()
-    if (
-      normalizeDesignWorkspaceRoot(state.workspaceRoot) !==
-      normalizeDesignWorkspaceRoot(target.workspaceRoot)
-    ) {
-      state.setWorkspaceRoot(target.workspaceRoot)
-      void useDesignWorkspaceStore.getState().loadDesignSettings().then(restoreLatestSurface)
-      return
-    }
-    const hasTargetDocument = !shouldRehydrateCodeCanvasDesignDocument(
-      state.documents,
-      target.documentId
-    )
-    if (state.activeDocumentId !== target.documentId && hasTargetDocument) {
-      state.switchActiveDocument(target.documentId)
-    } else if (!hasTargetDocument) {
-      void state.rehydrateArtifacts().then(restoreLatestSurface)
-    }
-  }, [activeDesignSurface, activeThreadId])
-
   const ready = Boolean(workspaceRoot && activeThreadId)
-  const designDoc = activeDesignSurface
-    ? designDocuments.find((document) => document.id === activeDesignSurface.documentId) ?? null
+  const targetId = activeDesignSurface?.documentId
+  const targetBoardId = activeDesignSurface?.boardArtifactId
+  const loadingThread = useChatStore((s) => s.threadLoadingId === activeThreadId)
+  const preview = activeDesignSurface?.readOnly === true
+  useEffect(() => {
+    setLoadError(null)
+    if (!activeThreadId || !targetId || loadingThread) return
+    let cancelled = false
+    const isCurrent = () => !cancelled && activeThreadIdRef.current === activeThreadId &&
+      useChatStore.getState().activeThreadId === activeThreadId
+    void activateThreadWhiteboard({
+      threadId: activeThreadId, workspaceRoot, documentId: targetId,
+      boardArtifactId: targetBoardId, readOnly: preview
+    }, isCurrent).then((activated) => {
+      if (!activated && isCurrent()) setLoadError(t('generatedDocumentOpenFailed'))
+    }).catch((error) => {
+      if (isCurrent()) setLoadError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { cancelled = true }
+    // Message selection, an updated card title and identical cache writes do not remount the board.
+  }, [activeThreadId, targetId, targetBoardId, preview, workspaceRoot, loadingThread, loadAttempt, t])
+
+  const designDoc = targetId && normalizeDesignWorkspaceRoot(storeRoot) === normalizeDesignWorkspaceRoot(workspaceRoot)
+    ? designDocuments.find((document) => document.id === targetId) ?? null
     : null
   const designBoardArtifact = activeDesignSurface && designDoc
     ? activeDesignSurface.boardArtifactId
@@ -267,7 +157,8 @@ export function CodeCanvasPanel({
         `.kun-design/${designDoc.id}`
       )
     : undefined
-  useCanvasImageGenerationProgress(Boolean(activeDesignSurface && expectedDesignCanvasDocumentKey), {
+  useCanvasImageGenerationProgress(Boolean(!preview && !loadingThread && !loadError && expectedDesignCanvasDocumentKey), {
+    threadId: activeThreadId ?? undefined,
     expectedCanvasDocumentKey: expectedDesignCanvasDocumentKey,
     onRetry: (prompt) => {
       if (prompt.trim()) onRequestImageRegenerate?.(prompt.trim())
@@ -305,7 +196,9 @@ export function CodeCanvasPanel({
           sourceTarget: { documentId: designDoc.id, boardArtifactId: board.id },
           operation: { kind: 'bind', sourceId: activeThreadId, relation: 'bind' }
         })
+        if (activeThreadIdRef.current !== activeThreadId) return
         await useDesignWorkspaceStore.getState().rehydrateArtifacts()
+        if (activeThreadIdRef.current !== activeThreadId) return
         const target = prepared.designDocumentTarget
         const state = useDesignWorkspaceStore.getState()
         const cloned = state.documents.find((document) => document.id === target.documentId)
@@ -319,6 +212,7 @@ export function CodeCanvasPanel({
           target.documentId,
           {
             canonicalDocumentId: target.documentId,
+            boardArtifactId: target.boardArtifactId,
             ...(prepared.operationId
               ? { continuationOperationId: prepared.operationId }
               : {})
@@ -335,7 +229,7 @@ export function CodeCanvasPanel({
     })()
   }, [activeDesignSurface, activeThreadId, continuingHistorical, designDoc, workspaceRoot])
 
-  if (designMode) {
+  if (ready) {
     const focusedPresentation = presentation === 'focused'
     const onToggleFocus = focusedPresentation && onExitFocus ? onExitFocus : requestCodeCanvasPanelFocus
     const focusLabel = t(focusedPresentation ? 'designWhiteboardExitFocus' : 'designWhiteboardFocus', {
@@ -409,9 +303,11 @@ export function CodeCanvasPanel({
         ) : null}
 
         <div className={codeCanvasPanelDesignHostClass()}>
-          {designDoc ? (
+          {designDoc && !loadError ? (
             <DesignDocumentCanvasSurface
-              workspaceRoot={workspaceRoot}
+              key={`${storeRoot}:${designDoc.id}:${activeThreadId}`}
+              conversation
+              workspaceRoot={storeRoot}
               documentId={designDoc.id}
               activeThreadId={activeThreadId}
               boardArtifactId={activeDesignSurface?.boardArtifactId}
@@ -432,8 +328,14 @@ export function CodeCanvasPanel({
                 <Shapes className="h-6 w-6" strokeWidth={1.65} />
               </div>
               <div className="max-w-64 text-[12px] leading-5 text-ds-muted">
-                {t('designCanvasLoading')}
+                {loadError || t('designCanvasLoading')}
               </div>
+              {loadError && (
+                <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                  className="rounded-lg px-3 py-1.5 text-xs font-medium text-accent hover:bg-ds-hover">
+                  {t('workbenchRetryLoad')}
+                </button>
+              )}
             </div>
           )}
           {failedGenerations.length > 0 ? (
@@ -487,42 +389,17 @@ export function CodeCanvasPanel({
       <PanelRightClose className="h-4 w-4" strokeWidth={1.85} />
     </button>
   )
-  const nativeReady = Boolean(ready && activeThreadId)
   return (
     <aside className={codeCanvasPanelShellClass(className, presentation)}>
-      {!nativeReady ? (
-        <div className="pointer-events-none absolute left-3 right-3 top-3 z-50 flex min-w-0 items-start">
-          <div className={codeCanvasPanelTitlebarClass()} data-code-canvas-titlebar="true">
-            {collapseButton}
-            <div className="flex min-w-0 items-center gap-1.5 pl-1 pr-2">
-              <Shapes className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.8} />
-              <span className="min-w-0 truncate text-[12.5px] font-medium text-ds-ink">
-                {t('rightPanelWhiteboard')}
-              </span>
-            </div>
-          </div>
+      <div className="pointer-events-none absolute left-3 right-3 top-3 z-50 flex min-w-0 items-start">
+        <div className={codeCanvasPanelTitlebarClass()} data-code-canvas-titlebar="true">
+          {collapseButton}
+          <Shapes className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.8} />
+          <span className="truncate pr-2 text-[12.5px] font-medium text-ds-ink">{t('rightPanelWhiteboard')}</span>
         </div>
-      ) : null}
-
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        {nativeReady && activeThreadId ? (
-          <CodeCanvasNativeSurface
-            workspaceRoot={workspaceRoot}
-            threadId={activeThreadId}
-            chrome={{ title: t('rightPanelWhiteboard') }}
-            presentation={presentation}
-            onExitFocus={onExitFocus}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="rounded-full bg-ds-surface-subtle p-3 text-ds-faint dark:bg-white/6">
-              <Shapes className="h-6 w-6" strokeWidth={1.65} />
-            </div>
-            <div className="max-w-64 text-[12px] leading-5 text-ds-muted">
-              {t('codeCanvasPanelNeedsThread')}
-            </div>
-          </div>
-        )}
+      </div>
+      <div className="flex h-full items-center justify-center px-6 text-center text-[12px] text-ds-muted">
+        {t('codeCanvasPanelNeedsThread')}
       </div>
     </aside>
   )

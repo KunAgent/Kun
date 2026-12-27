@@ -1,6 +1,7 @@
 import { MemoryRelationResult, type MemoryRelationCommand } from '../contracts/memory-relations.js'
-import { MemoryRelationContextResult, emptyMemoryRelationContext, type MemoryRelationContextRequest } from '../contracts/memory-working-context.js'
+import { MemoryRelationContextResult, localEmptyRelationContext, type MemoryRelationContextRequest } from '../contracts/memory-working-context.js'
 import { MemoryErasureIncompleteError } from '../memory/memory-erasure-error.js'
+import { MemoryTimelineResult, type MemoryTimelineRequest } from '../contracts/memory-timeline.js'
 import { MemoryLifecycleResult, MemoryHistoryResult, type MemoryLifecycleRequest } from '../contracts/memory-lifecycle.js'
 import { ImpactSnapshot, type ImpactQuery } from '../memory/memory-impact.js'
 import { MemoryRevisionConflictError } from '../memory/memory-revisions.js'
@@ -12,12 +13,14 @@ import type { MemoryCapabilityConfig } from '../contracts/capabilities.js'
 import {
   MemoryDiagnostics,
   MemoryRecord,
+  RetrievedMemoryRecord,
   type MemoryCreateRequest,
   type MemoryUpdateRequest
 } from '../contracts/memory.js'
 import type { MemoryAccess, MemoryListFilter, MemoryStore } from '../memory/memory-store.js'
 import type { MemoryRetrieveRequest } from '../memory/memory-retrieval.js'
 import type { ServiceManagerConnection } from './manager-client.js'
+import { intersectMemoryPolicy } from '../ports/memory-tool-policy.js'
 import { callManagerStore } from './remote-data-store-request.js'
 
 const MemoryDirectiveResultSchema = z.object({
@@ -31,9 +34,8 @@ export class ManagerRemoteMemoryStore implements MemoryStore {
   private lastInjectedIds: string[] = []
 
   async relationContext(request: MemoryRelationContextRequest): Promise<MemoryRelationContextResult> {
-    if (!this.config.enabled || (request.purpose === 'injection' && !this.config.relationContextEnabled)) {
-      return emptyMemoryRelationContext()
-    }
+    const empty = localEmptyRelationContext(request, this.config)
+    if (empty) return empty
     return MemoryRelationContextResult.parse(await this.call('relationContext', request))
   }
 
@@ -45,6 +47,15 @@ export class ManagerRemoteMemoryStore implements MemoryStore {
     private readonly manager: ServiceManagerConnection,
     private readonly config: MemoryCapabilityConfig
   ) {}
+
+  memoryToolPolicy() {
+    return { enabled: this.config.enabled, scopes: [...this.config.scopes] }
+  }
+
+  private scopedConfig(policy?: MemoryCapabilityConfig): MemoryCapabilityConfig {
+    if (!policy) return this.config
+    return { ...policy, ...intersectMemoryPolicy(this.config, policy) }
+  }
 
   async commitDistillation(candidate: PendingMemoryCandidate): Promise<MemoryRecord> {
     const result = MemoryDistillationCommitResult.parse(await this.call('commitDistillation', candidate))
@@ -69,6 +80,13 @@ export class ManagerRemoteMemoryStore implements MemoryStore {
 
   async history(id: string, access?: MemoryAccess) {
     return MemoryHistoryResult.parse(await this.call('history', { id, access }))
+  }
+
+  async timeline(id: string, request: MemoryTimelineRequest, access: MemoryAccess, policy?: MemoryCapabilityConfig): Promise<MemoryTimelineResult> {
+    return MemoryTimelineResult.parse(await callManagerStore(this.manager, 'memory', 'timeline', {
+      config: this.scopedConfig(policy),
+      value: { id, request, access }
+    }))
   }
 
   async lifecycle(id: string, request: MemoryLifecycleRequest, access?: MemoryAccess) {
@@ -119,9 +137,9 @@ export class ManagerRemoteMemoryStore implements MemoryStore {
     // The Manager accepts retrieval policy in the config envelope, not value.
     // Preserve per-call tool scopes and caps instead of substituting injection defaults.
     const { policy, ...value } = input
-    return MemoryRecord.array().parse(await callManagerStore(this.manager, 'memory', 'retrieve', {
-      config: policy ?? this.config,
-      value
+    return RetrievedMemoryRecord.array().parse(await callManagerStore(this.manager, 'memory', 'retrieve', {
+      config: this.scopedConfig(policy),
+      value: { ...value, includePreviewMetadata: true }
     }))
   }
 

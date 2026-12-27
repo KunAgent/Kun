@@ -2,13 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 
 namespace KunDive
 {
-    // The panel sees a short-lived list index. Process and native identifiers
+    // The panel sees only a short-lived ID. Process and native identifiers
     // never leave this helper. Check the binding both before and after capture.
     internal sealed class DesktopWindow
     {
@@ -63,15 +64,16 @@ namespace KunDive
         readonly DateTime launch;
         readonly uint thread, dpi;
         readonly IntPtr monitor;
+        readonly DisplayLayout.Display[] displays;
 
-        internal static Dictionary<int, DesktopWindow> List(int parentPid)
+        internal static List<DesktopWindow> List(int parentPid)
         {
-            var windows = new Dictionary<int, DesktopWindow>();
+            var windows = new List<DesktopWindow>();
+            var layout = DisplayLayout.Read();
             var elapsed = Stopwatch.StartNew();
             EnumWindows((hwnd, _) => {
                 try {
-                    var window = new DesktopWindow(hwnd, parentPid, Self);
-                    windows.Add(windows.Count + 1, window);
+                    windows.Add(new DesktopWindow(hwnd, parentPid, Self, layout));
                 } catch {
                     // Inaccessible, sensitive, invisible or closing windows
                     // must not be offered, even if another app is usable.
@@ -81,7 +83,7 @@ namespace KunDive
             return windows;
         }
 
-        internal DesktopWindow(IntPtr hwnd, int parentPid, int self)
+        internal DesktopWindow(IntPtr hwnd, int parentPid, int self, DisplayLayout.Display[] layout = null)
         {
             thread = GetWindowThreadProcessId(hwnd, out int pid);
             if (thread == 0 || pid <= 0 || pid == parentPid || pid == self ||
@@ -105,9 +107,11 @@ namespace KunDive
                 if (DesktopPolicy.UnsafeApp(App)) throw new Failure("unsafe");
                 launch = process.StartTime.ToUniversalTime();
             }
+            displays = layout ?? DisplayLayout.Read();
             dpi = GetDpiForWindow(hwnd);
             monitor = MonitorFromWindow(hwnd, 0);
-            if (dpi == 0 || monitor == IntPtr.Zero || !GetWindowRect(hwnd, out var rect)) throw new Failure("changed");
+            if (dpi == 0 || monitor == IntPtr.Zero || !displays.Any(d => d.Handle == monitor) ||
+                !GetWindowRect(hwnd, out var rect)) throw new Failure("changed");
             Bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
             if (Bounds.Width < 40 || Bounds.Width > 16384 || Bounds.Height < 30 || Bounds.Height > 16384 ||
                 GetWindowThreadProcessId(hwnd, out int livePid) != thread || pid != livePid) throw new Failure("changed");
@@ -121,13 +125,18 @@ namespace KunDive
 
         internal object View(int id) => new { id, app = Prefix(App, 80), title = Prefix(Title, 120) };
 
+        internal void RequireVisible(Rectangle rect)
+        {
+            if (!Bounds.Contains(rect) || !DisplayLayout.Covers(displays, rect)) throw new Failure("changed");
+        }
+
         internal void Verify()
         {
             if (!Takeover.Interactive()) throw new Failure("permissions");
             var live = new DesktopWindow(Handle, 0, 0);
-            if (Pid != live.Pid || thread != live.thread || launch != live.launch || App != live.App ||
+            if (Handle != live.Handle || Pid != live.Pid || thread != live.thread || launch != live.launch || App != live.App ||
                 Title != live.Title || windowClass != live.windowClass || Bounds != live.Bounds ||
-                dpi != live.dpi || monitor != live.monitor) throw new Failure("changed");
+                dpi != live.dpi || monitor != live.monitor || !displays.SequenceEqual(live.displays)) throw new Failure("changed");
         }
     }
 }

@@ -127,14 +127,17 @@ describe('upstream proxy selection', () => {
 })
 
 describe('BrowserUsePolicyProxy with a system proxy', () => {
-  it('tunnels CONNECT through the system proxy by hostname after vetting', async () => {
+  it.each([false, true])('tunnels CONNECT by hostname after vetting (DNS placeholder: %s)', async (placeholder) => {
     const origin = createServer((_request, response) => response.end('tunneled'))
     const originPort = await listen(origin)
     const forward = await fakeForwardProxy(originPort)
     const events: BrowserUsePolicyEvent[] = []
     const proxy = new BrowserUsePolicyProxy({
       mode: 'public',
-      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      resolve: async () => [
+        { address: '93.184.216.34', family: 4 },
+        ...(placeholder ? [{ address: '2001::1', family: 6 as const }] : [])
+      ],
       resolveUpstreamProxy: async () => `http://127.0.0.1:${forward.port}`,
       onPolicyEvent: (event) => events.push(event)
     })

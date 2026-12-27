@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ModelToolSpec } from '../ports/model-client.js'
-import { buildToolCatalogFingerprint } from './tool-catalog-fingerprint.js'
+import { toolCatalogDigest } from './tool-catalog-fingerprint.js'
 
 export type PromptCachePhase =
   | 'agent'
@@ -43,7 +43,7 @@ export function buildPromptCachePartition(input: {
   threadProfileInstruction?: string
   tools: readonly ModelToolSpec[]
 }): PromptCachePartition {
-  const toolCatalog = buildToolCatalogFingerprint(input.tools)
+  const toolCatalog = toolCatalogDigest(input.tools)
   const stableInstructionFingerprint = hashValue({
     immutablePrefix: input.immutablePrefixFingerprint,
     threadProfile: input.threadProfileInstruction?.trim() || null
@@ -59,13 +59,13 @@ export function buildPromptCachePartition(input: {
     protocolVariant,
     phase: input.phase,
     stableInstructionFingerprint,
-    toolCatalogFingerprint: toolCatalog.fingerprint
+    toolCatalogFingerprint: toolCatalog
   })
   return {
     hash,
     phase: input.phase,
     stableInstructionFingerprint,
-    toolCatalogFingerprint: toolCatalog.fingerprint,
+    toolCatalogFingerprint: toolCatalog,
     protocolVariant
   }
 }

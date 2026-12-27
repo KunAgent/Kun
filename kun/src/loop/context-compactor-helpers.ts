@@ -1,3 +1,4 @@
+import { detachedText } from '../shared/detached-text.js'
 import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { ModelContextThresholds } from './model-context-profile.js'
@@ -250,7 +251,7 @@ export function buildCompactionSummary(input: {
     lines.push('')
   }
   const durableOutlineLines = fitLinesToBudget(
-    extractDurableOutlineLines(outlineSource),
+    uniqueLines(extractDurableOutlineLines(outlineSource)),
     Math.floor(contentBudget * (previousSummary ? 0.3 : 0.75))
   )
   if (durableOutlineLines.length > 0) {
@@ -286,7 +287,7 @@ export function extractSkillPins(history: readonly TurnItem[]): string[] {
   for (const item of history) {
     if (item.kind !== 'assistant_text' && item.kind !== 'user_message' && item.kind !== 'compaction') continue
     const text = item.kind === 'compaction' ? item.summary : item.text
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of textLines(text)) {
       const trimmed = line.trim()
       if (/^(Active Skill:|Skill Pin:|Pinned Skill:)/i.test(trimmed)) {
         pins.add(clipText(trimmed, 600))
@@ -301,12 +302,13 @@ function summaryCharBudget(budgetTokens: number | undefined): number {
   return Math.max(1_200, Math.min(24_000, budgetTokens * 4))
 }
 
-function extractDurableOutlineLines(history: TurnItem[]): string[] {
-  const lines: string[] = []
+// Stream the outline into its existing character budget. Skill pins above
+// and the separate transcript selection still inspect the whole history.
+function* extractDurableOutlineLines(history: TurnItem[]): Generator<string> {
   for (const item of history) {
     switch (item.kind) {
       case 'user_message':
-        lines.push(...durableTextLines('User request', item.text, { fallback: true }))
+        yield* durableTextLines('User request', item.text, { fallback: true })
         break
       case 'goal_context':
       case 'model_context':
@@ -314,63 +316,77 @@ function extractDurableOutlineLines(history: TurnItem[]): string[] {
       case 'interruption_note':
         break
       case 'assistant_text':
-        lines.push(...durableTextLines('Assistant finding', item.text))
+        yield* durableTextLines('Assistant finding', item.text)
         break
       case 'compaction':
         if (item.replacedTokens > 0) {
-          lines.push(...durableTextLines('Earlier compaction', item.summary))
+          yield* durableTextLines('Earlier compaction', item.summary)
         }
         break
       case 'tool_call': {
         const text = item.summary || stringifyCompact(item.arguments)
         if (isDurableTextLine(text)) {
-          lines.push(`- Tool call ${item.toolName}: ${clipText(text, 520)}`)
+          yield `- Tool call ${item.toolName}: ${clipText(text, 520)}`
         }
         break
       }
       case 'tool_result': {
         const text = stringifyCompact(item.output)
         if (item.isError || isDurableTextLine(text)) {
-          lines.push(`- Tool result ${item.toolName}${item.isError ? ' error' : ''}: ${clipText(text, 520)}`)
+          yield `- Tool result ${item.toolName}${item.isError ? ' error' : ''}: ${clipText(text, 520)}`
         }
         break
       }
       case 'approval':
         if (item.status !== 'allowed') {
-          lines.push(`- Approval ${item.status} for ${item.toolName}: ${clipText(item.summary, 520)}`)
+          yield `- Approval ${item.status} for ${item.toolName}: ${clipText(item.summary, 520)}`
         }
         break
       case 'user_input':
-        lines.push(`- User input ${item.status}: ${clipText(item.prompt, 520)}`)
+        yield `- User input ${item.status}: ${clipText(item.prompt, 520)}`
         break
       case 'review':
-        lines.push(...durableTextLines('Review', item.reviewText || stringifyCompact(item.output)))
+        yield* durableTextLines('Review', item.reviewText || stringifyCompact(item.output))
         break
       case 'error':
-        lines.push(`- Error${item.code ? ` ${item.code}` : ''}: ${clipText(item.message, 520)}`)
+        yield `- Error${item.code ? ` ${item.code}` : ''}: ${clipText(item.message, 520)}`
         break
       case 'assistant_reasoning':
         break
     }
   }
-  return dedupeLines(lines)
 }
 
-function durableTextLines(
+function* textLines(text: string): Generator<string> {
+  let start = 0
+  while (start < text.length) {
+    const end = text.indexOf('\n', start)
+    if (end < 0) {
+      yield text.slice(start)
+      return
+    }
+    // Both callers trim each line, including a CR before the LF.
+    yield text.slice(start, end)
+    start = end + 1
+  }
+}
+
+function* durableTextLines(
   label: string,
   text: string,
   options?: { fallback?: boolean }
-): string[] {
-  const rawLines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  const selected = rawLines.filter(isDurableTextLine)
-  if (selected.length === 0 && options?.fallback) {
-    const clipped = clipText(text, 520)
-    return clipped ? [`- ${label}: ${clipped}`] : []
+): Generator<string> {
+  let selected = false
+  for (const raw of textLines(text)) {
+    const line = raw.trim()
+    if (!isDurableTextLine(line)) continue
+    selected = true
+    yield `- ${label}: ${clipText(line, 520)}`
   }
-  return selected.map((line) => `- ${label}: ${clipText(line, 520)}`)
+  if (!selected && options?.fallback) {
+    const clipped = clipText(text, 520)
+    if (clipped) yield `- ${label}: ${clipped}`
+  }
 }
 
 const DURABLE_OUTLINE_LINE =
@@ -388,16 +404,14 @@ function isDurableTextLine(text: string): boolean {
   return DURABLE_IDENTIFIER_LINE.test(line)
 }
 
-function dedupeLines(lines: string[]): string[] {
+function* uniqueLines(lines: Iterable<string>): Generator<string> {
   const seen = new Set<string>()
-  const out: string[] = []
   for (const line of lines) {
     const key = line.replace(/\s+/g, ' ').trim().toLowerCase()
     if (!key || seen.has(key)) continue
     seen.add(key)
-    out.push(line)
+    yield line
   }
-  return out
 }
 
 function summarizeItem(item: TurnItem): string {
@@ -440,7 +454,7 @@ function selectSummaryLines(lines: string[]): string[] {
   const end = lines.slice(-18)
   const middle = lines.slice(start.length, lines.length - end.length)
   const criticalMiddle = middle.filter(isCriticalSummaryLine)
-  const selected = dedupeLines([...start, ...criticalMiddle, ...end])
+  const selected = [...uniqueLines([...start, ...criticalMiddle, ...end])]
   const omitted = lines.length - selected.length
   if (omitted > 0) {
     selected.splice(
@@ -459,7 +473,7 @@ function isCriticalSummaryLine(line: string): boolean {
   return isDurableTextLine(content)
 }
 
-function fitLinesToBudget(lines: string[], budget: number): string[] {
+function fitLinesToBudget(lines: Iterable<string>, budget: number): string[] {
   const out: string[] = []
   let used = 0
   for (const line of lines) {
@@ -487,9 +501,21 @@ function stringifyCompact(value: unknown): string {
 }
 
 function clipText(text: string, max = 360): string {
-  const compact = text.replace(/\s+/g, ' ').trim()
+  // Read one normalized code unit past the limit to distinguish a full
+  // line from a truncated one, without normalizing a multi-MiB result.
+  let compact = ''
+  let space = false
+  for (let i = 0; i < text.length && compact.length <= max; i++) {
+    if (/\s/.test(text[i])) {
+      space = compact.length > 0
+    } else {
+      if (space) compact += ' '
+      compact += text[i]
+      space = false
+    }
+  }
   if (compact.length <= max) return compact
-  return `${compact.slice(0, Math.max(0, max - 3)).trim()}...`
+  return `${detachedText(compact.slice(0, Math.max(0, max - 3)).trim())}...`
 }
 
 /**

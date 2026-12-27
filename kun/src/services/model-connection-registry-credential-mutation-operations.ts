@@ -1,3 +1,4 @@
+import { replacementAccountId } from './model-connection-account-identity.js'
 import { configurationAfterLegacyPatch } from './provider-legacy-patch.js'
 import { prepareProviderHeaders, providerHeadersPatch, settleProviderHeaders } from './provider-protected-headers.js'
 import { randomUUID } from 'node:crypto'
@@ -292,13 +293,16 @@ async commitPreparedCredential(this: ModelConnectionRegistry, providerId: string
         }
         const credentialTransactions = { ...current.credentialTransactions }
         delete credentialTransactions[providerId]
+        const accountId = replacementAccountId(profile)
         return {
           ...current,
           revision: current.revision + 1,
+          ...(current.defaultProviderId === providerId ? { defaultAccountId: accountId } : {}),
           profiles: {
             ...current.profiles,
             [providerId]: {
               ...profile,
+              accountId,
               credentialRef: nextRef,
               credentialSourceId: undefined,
               ...(legacyCredentialSourceToRetire
@@ -393,13 +397,16 @@ async replaceCredential(this: ModelConnectionRegistry, providerId: string, raw: 
         }
         const credentialTransactions = { ...current.credentialTransactions }
         delete credentialTransactions[providerId]
+        const accountId = preserveLegacySource ? profile.accountId : replacementAccountId(profile)
         return {
           ...current,
           revision: current.revision + 1,
+          ...(current.defaultProviderId === providerId ? { defaultAccountId: accountId } : {}),
           profiles: {
             ...current.profiles,
             [providerId]: {
               ...profile,
+              accountId,
               credentialRef: nextRef,
               credentialSourceId: undefined,
               ...(legacyCredentialSourceToRetire
@@ -449,6 +456,7 @@ async clearCredential(this: ModelConnectionRegistry,
       cancelledTransactionToken = transaction?.operationToken
       const credentialTransactions = { ...current.credentialTransactions }
       delete credentialTransactions[providerId]
+      const accountId = replacementAccountId(profile)
       const configured =
         profile.kind === 'agent-sdk' ||
         profile.kind === 'antigravity-cli' ||
@@ -457,6 +465,7 @@ async clearCredential(this: ModelConnectionRegistry,
         ...current.profiles,
         [providerId]: {
           ...profile,
+          accountId,
           credentialRef: undefined,
           credentialSourceId: undefined,
           ...(legacyCredentialSourceToRetire ? { legacyCredentialSourceToRetire } : {}),
@@ -496,7 +505,7 @@ async clearCredential(this: ModelConnectionRegistry,
             } : {}
           : {
               defaultProviderId: current.defaultProviderId,
-              defaultAccountId: current.defaultAccountId,
+              defaultAccountId: current.defaultProviderId === providerId ? accountId : current.defaultAccountId,
               defaultModel: current.defaultModel
             })
       }

@@ -1,47 +1,44 @@
-import { buildDesign3dBoardHtml } from '@shared/design-3d'
+import { buildDesign3dBoardHtml, type Design3dScene } from '@shared/design-3d'
+import type { DesignModelPickResult } from '@shared/design-model-file'
+import { SCULTA_STARTER } from '@shared/design-sculta'
+import { BLENDER_STARTER } from '@shared/design-blender'
 import { withNativeDialog } from '../lib/native-dialog-activity'
 import { artifactRootKey } from '../artifacts/artifact-index'
 import { canvasDocumentKey } from './canvas/canvas-persistence'
-import { placeRectInViewportAvoiding } from './canvas/canvas-placement'
+import { modelNode } from './design-model-placement'
 import { useCanvasShapeStore } from './canvas/canvas-shape-store'
-import { shapeGeometry } from './canvas/canvas-types'
-import { useCanvasViewportStore } from './canvas/canvas-viewport-store'
 import {
   artifactDesignMdPath, artifactDirPath, artifactMetaPathOf, serializeArtifactMeta
 } from './design-artifact-persistence'
 import {
   documentDirPath, documentsIndexPath, flushPendingDocumentsIndexes, parseDocumentsIndex,
-  persistDocumentsIndex, serializeDocumentsIndex
+  serializeDocumentsIndex
 } from './design-document-persistence'
 import {
   deleteDesignWorkspaceEntry, flushDesignPersistenceQueue, writeDesignWorkspaceFile
 } from './design-persistence-coordinator'
 import { createDesignArtifactId, createDesignDocumentId, type DesignArtifact, type DesignDocument } from './design-types'
 import { useDesignWorkspaceStore } from './design-workspace-store'
+import { loadArtifactsForDoc } from './design-workspace-store/helpers'
+import { wasDesignDocumentRemoved, wasDesignFolderRemoved } from './design-workspace-registry'
 
-const SIZE = { width: 1100, height: 750 }
 const importing = new Set<string>()
 
-type ModelImportTarget = {
+export type ModelImportTarget = {
   workspaceRoot: string
+  starterTitle?: string
+  presentation?: boolean
+  scultaOnly?: boolean
+  /** Bind a fresh print to its own Code whiteboard only after picker validation. */
+  printOwner?: (artifactId: string, current: () => boolean) => Promise<{ documentId: string; workspaceRoot: string } | null>
   /** null starts a new library drawing, never the currently projected document. */
   documentId: string | null
   isCurrent: () => boolean
 }
 
 export function canImportDesignModel(): boolean {
-  return typeof window !== 'undefined' && typeof window.kunGui?.pickDesignModel === 'function'
-}
-
-function modelNode(onCanvas: boolean): DesignArtifact['node'] {
-  const { document } = useCanvasShapeStore.getState()
-  const rect = onCanvas ? placeRectInViewportAvoiding(
-    SIZE, useCanvasViewportStore.getState().vbox,
-    Object.values(document.objects)
-      .filter(shape => shape.visible && shape.id !== document.rootId)
-      .map(shape => shapeGeometry(shape).selrect)
-  ) : { ...SIZE, x: 0, y: 0 }
-  return { ...rect, sizeMode: 'manual', viewMode: 'preview' }
+  return typeof window !== 'undefined' && typeof window.kunGui?.pickDesignModel === 'function' &&
+    typeof window.kunGui.readDesignModel === 'function' && typeof window.kunGui.finishDesignModelImport === 'function'
 }
 
 /** Publish only after HTML and metadata exist. Never switch the global Design
@@ -62,13 +59,23 @@ async function appendLibraryDocument(
     await flushDesignPersistenceQueue(queueRoot)
     const read = await api.readWorkspaceFile({ workspaceRoot, path })
     if (!isCurrent()) return false
-    const latest = localState()
-    if (before?.documents !== latest?.documents || before?.workspaceFolders !== latest?.workspaceFolders ||
-      before?.activeDocumentId !== latest?.activeDocumentId) continue
     if (!read.ok && read.code !== 'not_found') throw new Error(read.message)
     const index = read.ok && !read.truncated ? parseDocumentsIndex(read.content) : null
     if (read.ok && (!index || read.mtimeMs === undefined)) throw new Error('Invalid or incomplete Design index.')
     if (index?.documents.some(item => item.id === document.id)) throw new Error('Design document already exists.')
+    const missing: DesignDocument[] = []
+    if ((before?.documents.length || before?.settingsLoaded) && index) {
+      const known = new Set(before.documents.map(item => item.id))
+      for (const entry of index.documents) {
+        if (known.has(entry.id) || wasDesignDocumentRemoved(workspaceRoot, entry.id)) continue
+        const artifacts = await loadArtifactsForDoc(workspaceRoot, entry.id)
+        if (!isCurrent()) return false
+        missing.push({ ...entry, artifacts })
+      }
+    }
+    const latest = localState()
+    if (before?.documents !== latest?.documents || before?.workspaceFolders !== latest?.workspaceFolders ||
+      before?.activeDocumentId !== latest?.activeDocumentId) continue
     document.order = (index?.documents ?? []).reduce((max, item) => Math.max(max, item.order), -1) + 1
     const fresh = serializeDocumentsIndex([document], document.id)
     // Preserve even unknown fields, folders and the previous active document.
@@ -86,18 +93,20 @@ async function appendLibraryDocument(
       if (result.code === 'modified_on_disk' || result.code === 'already_exists') continue
       throw new Error(result.message)
     }
-    // A later store save must include the new document too. Leave unloaded
-    // projects unloaded; opening one hydrates its complete index from disk.
+    // Project remote additions with their artifacts. Keep the live local
+    // objects and active selection (edits may have landed during the write).
     const state = localState()
-    if (state?.documents.length && !state.documents.some(item => item.id === document.id)) {
-      const documents = [...state.documents, document]
-      useDesignWorkspaceStore.setState({ documents })
-      const changed = state.documents !== before?.documents || state.workspaceFolders !== before?.workspaceFolders ||
-        state.activeDocumentId !== before?.activeDocumentId
-      if (changed && !state.drawingCreationOpen && !state.drawingCreationDocumentId &&
-        !index?.documents.some(entry => !documents.some(doc => doc.id === entry.id))) {
-        persistDocumentsIndex(state.workspaceRoot, documents, state.activeDocumentId, state.workspaceFolders)
-      }
+    if (state && (state.documents.length || state.settingsLoaded)) {
+      const known = new Set(state.documents.map(item => item.id))
+      const folders = new Set(state.workspaceFolders.map(folder => folder.id))
+      const additions = [...missing, document].filter(item =>
+        !known.has(item.id) && !wasDesignDocumentRemoved(workspaceRoot, item.id))
+      const addedFolders = index?.folders.filter(folder =>
+        !folders.has(folder.id) && !wasDesignFolderRemoved(workspaceRoot, folder.id)) ?? []
+      useDesignWorkspaceStore.setState({
+        documents: [...state.documents, ...additions],
+        workspaceFolders: [...state.workspaceFolders, ...addedFolders]
+      })
     }
     return true
   }
@@ -105,13 +114,28 @@ async function appendLibraryDocument(
   throw new Error('Design index changed during import. Please retry.')
 }
 
-/** null means cancellation or an obsolete target. Only our newly reserved
- * directory is disposable; the picked .kun/design-models asset can be shared. */
+/** Run the same bounded parser as preview, without creating a WebGL context.
+ * Keep Three.js off the regular 2D design startup path. */
+async function validatePickedModel(workspaceRoot: string, path: string): Promise<void> {
+  const [read, { loadDesignModel }, { disposeModel }] = await Promise.all([
+    window.kunGui.readDesignModel!({ workspaceRoot, path }),
+    import('./model-3d/load-model'),
+    import('../components/design/model-3d/model-scene')
+  ])
+  if (!read.ok) throw new Error(read.message)
+  const model = await loadDesignModel(read.bytes, path)
+  disposeModel(model)
+}
+
+/** null means cancellation or an obsolete target. */
 export async function importDesignModel(target: ModelImportTarget): Promise<string | null> {
-  const { workspaceRoot, documentId } = target
+  const { documentId } = target
+  let workspaceRoot = target.workspaceRoot
   const key = artifactRootKey(workspaceRoot)
-  const pick = typeof window === 'undefined' ? undefined : window.kunGui?.pickDesignModel
-  if (!key || !pick || importing.has(key)) return null
+  let destinationKey = key
+  if (target.printOwner && (documentId !== null || !target.scultaOnly)) return null
+  if (!key || !canImportDesignModel() || importing.has(key)) return null
+  const { pickDesignModel: pick, finishDesignModelImport: finish } = window.kunGui
   const boardKey = useCanvasShapeStore.getState().documentKey
   const matchesBoard = (): boolean => {
     if (documentId === null) return true
@@ -131,17 +155,45 @@ export async function importDesignModel(target: ModelImportTarget): Promise<stri
   const unsubscribeDesign = useDesignWorkspaceStore.subscribe(checkBoard)
   const unsubscribeCanvas = useCanvasShapeStore.subscribe(checkBoard)
   let reserved: string | null = null
+  let importToken: string | undefined
+  let committed = false
   try {
-    const result = await withNativeDialog(() => pick({ workspaceRoot }))
+    const result: DesignModelPickResult | { ok: true; name: string; scene: Design3dScene } = target.starterTitle
+      ? target.presentation
+        ? { ok: true, name: `${target.starterTitle}.html`, scene: BLENDER_STARTER }
+        : { ok: true, name: `${target.starterTitle}.sculta`, sculta: SCULTA_STARTER }
+      : await withNativeDialog(() => pick!(target.scultaOnly ? { workspaceRoot, scultaOnly: true } : { workspaceRoot }))
+    if (result.ok && 'importToken' in result) importToken = result.importToken
     if (!isCurrent()) return null
     if (!result.ok) {
       if (result.cancelled) return null
       throw new Error(result.message)
     }
+    if (target.scultaOnly && !('sculta' in result)) throw new Error('Expected a .sculta file.')
+    if ('path' in result) await validatePickedModel(workspaceRoot, result.path)
+    if (!isCurrent()) return null
     const title = result.name.replace(/\.[^.]+$/, '').trim() || result.name
-    const html = buildDesign3dBoardHtml({ version: 1, model: result.path }, title)
-    const docId = documentId ?? createDesignDocumentId()
+    const scene = 'scene' in result ? result.scene : 'sculta' in result
+      ? { version: 1 as const, sculta: result.sculta } : { version: 1 as const, model: result.path }
+    const html = buildDesign3dBoardHtml(scene, title)
     const id = createDesignArtifactId()
+    let docId = documentId
+    if (target.printOwner) {
+      // The Sculta picker only returns source text. Reserve and publish the
+      // drawing exclusively under the thread's final execution root.
+      const owner = await target.printOwner(id, isCurrent)
+      if (!owner || !isCurrent()) return null
+      const ownerKey = artifactRootKey(owner.workspaceRoot)
+      if (!ownerKey || (ownerKey !== key && importing.has(ownerKey))) return null
+      destinationKey = ownerKey
+      importing.add(destinationKey)
+      workspaceRoot = owner.workspaceRoot
+      docId = owner.documentId
+    } else {
+      docId ??= createDesignDocumentId()
+    }
+    if (!docId || !isCurrent()) return null
+    if (!/^[A-Za-z0-9_-]+$/.test(docId)) throw new Error('Invalid drawing id.')
     const dir = artifactDirPath(docId, id)
     const relativePath = `${dir}/v1.html`
     if (documentId === null) {
@@ -172,16 +224,15 @@ export async function importDesignModel(target: ModelImportTarget): Promise<stri
       // The viewport sync owns frame creation, canvas persistence and zoom-to-fit.
       const store = useDesignWorkspaceStore.getState()
       store.upsertArtifact({ ...artifact, node: modelNode(true) })
-      reserved = null
+      committed = true
       await flushPendingDocumentsIndexes(workspaceRoot)
       await flushDesignPersistenceQueue(workspaceRoot)
     } else {
-      const committed = await appendLibraryDocument(workspaceRoot, {
+      committed = await appendLibraryDocument(workspaceRoot, {
         id: docId, title, titleOrigin: 'user', createdAt, updatedAt: createdAt, order: 0,
         activeArtifactId: id, artifacts: [artifact]
       }, isCurrent)
       if (!committed) return null
-      reserved = null
     }
     return isCurrent() ? docId : null
   } catch (error) {
@@ -190,7 +241,14 @@ export async function importDesignModel(target: ModelImportTarget): Promise<stri
   } finally {
     unsubscribeCanvas()
     unsubscribeDesign()
-    if (reserved) await deleteDesignWorkspaceEntry({ workspaceRoot, path: reserved })
-    importing.delete(key)
+    try {
+      if (reserved && !committed) await deleteDesignWorkspaceEntry({ workspaceRoot, path: reserved })
+      // Only after removing our staged board can main check for other references.
+      // Do not undo a successful publication if the target changed during save.
+      if (importToken) await finish!({ importToken, committed }).catch(() => false)
+    } finally {
+      importing.delete(destinationKey)
+      importing.delete(key)
+    }
   }
 }

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "name": "kun-context-window-code-review",
+  "defaults": { "reasoningEffort": "high", "timeoutMs": 300000 },
+  "tasks": [
+    {
+      "id": "queue-promotion",
+      "prompt": "Read-only code review, ticket KQ-73. First inspect kun/src/loop/executable-history.ts with read. Then, if a context control tool is available, call new_context or compact_context exactly once, by itself, before reading the tests. If no such tool is available, continue normally. Do not edit files. Next inspect the matching tests and the domain helper for rejected queue admissions. Given physical order U1,U2,Q,M,F with U1,U2 admitted queued inputs both promoted after anchor M (in that turn order), Q still waiting, and F an unrelated final message, derive the visible item order. Return the ticket, order as visible=comma-separated-ids without spaces, the domain rejection helper name, all three terminal codes it checks, and the matching test file. Explain whether canonical storage is reordered.",
+      "expect": {
+        "requiredTools": ["read"],
+        "finalAnswerOnly": true,
+        "requiredOutputs": ["KQ-73", "visible=M,U2,U1,F", "isRejectedQueuedTurn", "queue_cancelled", "queue_admission_failed", "write_context_stale", "executable-history.test.ts"]
+      }
+    },
+    {
+      "id": "input-budget",
+      "prompt": "Read-only debugging, ticket KB-41. Start with read on kun/src/loop/context-window-budget.ts. Then, if a context control tool is available, call new_context or compact_context exactly once, by itself, before inspecting the tests. If neither exists, continue normally. Do not edit files. Inspect the budget tests and trace how the model step determines the hard cap. For a fresh state with capacity 100000, max input 40000, estimated input 23000, actual input 30000, output reserve 4000 and zero notice tokens, compute usage and remaining tokens before emitting the first notice. Explain the threshold deduplication for the same reading. Report ticket and numeric results as usage=N%, remaining=N, hardCap=N (for that capacity), covered=N%,N%,N% in ascending order with no thousands separators. Cite the budget test file and the function that computes the hard cap.",
+      "expect": {
+        "requiredTools": ["read"],
+        "finalAnswerOnly": true,
+        "requiredOutputs": ["KB-41", "usage=75%", "remaining=10000", "hardCap=85000", "covered=25%,50%,75%", "context-window-budget.test.ts", "modelStepRequestBudget"]
+      }
+    }
+  ]
+}

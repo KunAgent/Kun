@@ -44,16 +44,19 @@ test('accepts only matching native architecture descriptions', () => {
 })
 
 test('rejects cross-architecture Linux update metadata', () => {
-  assert.doesNotThrow(() => assertUpdateMetadata(
-    'files:\n  - url: Kun-1.2.3-linux-arm64.AppImage\n',
-    'Kun-1.2.3-linux-arm64.AppImage',
-    'arm64'
-  ))
-  assert.throws(() => assertUpdateMetadata(
-    'files:\n  - url: Kun-1.2.3-linux-x86_64.AppImage\n',
-    'Kun-1.2.3-linux-arm64.AppImage',
-    'arm64'
-  ), /does not reference/)
+  const version = '1.2.3'
+  for (const arch of ['arm64', 'x64']) {
+    const { appImage, deb } = linuxPackageNames(version, arch)
+    const other = linuxPackageNames(version, arch === 'arm64' ? 'x64' : 'arm64')
+    const check = (urls, path = appImage) => assertUpdateMetadata(JSON.stringify({
+      version, path, files: urls.map(url => ({ url }))
+    }), version, arch)
+    check([appImage, deb])
+    for (const urls of [[appImage], [other.appImage, deb], [appImage, other.deb], [appImage, deb, other.deb]]) {
+      assert.throws(() => check(urls), /must reference exactly/)
+    }
+    assert.throws(() => check([appImage, deb], other.appImage), /must reference exactly/)
+  }
 })
 
 test('selects native modules used by the target Linux runtime', () => {

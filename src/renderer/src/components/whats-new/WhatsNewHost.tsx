@@ -9,7 +9,8 @@ import { loadWhatsNewContent, releaseNotesLanguage } from './whats-new-content'
 import type { WhatsNewDestination } from './WhatsNewDialog'
 import { openArtifactsPage } from '../../artifacts/artifact-library-store'
 import { localKundivePlatform } from '../../kundive/platform'
-import { openCurrentWhatsNew, useWhatsNewStore } from './whats-new-store'
+import { isRemoteWeb } from '../../lib/remote-mobile'
+import { openCurrentWhatsNew, useWhatsNewStore, type WhatsNewWorkbenchTarget } from './whats-new-store'
 import { markOverviewTourPending, overviewReplacesNotice, useGuidedTourStore } from '../guided-tour/guided-tour-store'
 import './whats-new.css'
 
@@ -20,6 +21,21 @@ const LAUNCH_DELAY_MS = 1_200
 const HINT_DISMISS_MS = 6_000
 
 let launchChecked = false
+
+async function openWorkbenchTarget(target: WhatsNewWorkbenchTarget): Promise<void> {
+  if (target === 'remote-center' && isRemoteWeb()) return
+  const chat = useChatStore.getState()
+  // Reuse the active conversation (including an unsent draft) when returning from Settings.
+  if (chat.route === 'settings' && (chat.settingsReturnRoute === 'chat' || chat.settingsReturnRoute === 'ade')) {
+    chat.closeSettings()
+  } else if (chat.route !== 'chat' && chat.route !== 'ade') {
+    await chat.openCode()
+  }
+  const { route } = useChatStore.getState()
+  if ((route === 'chat' || route === 'ade') && !useWhatsNewStore.getState().open) {
+    useWhatsNewStore.setState({ workbenchTarget: target })
+  }
+}
 
 async function showLaunchNotice(): Promise<void> {
   const bridge = window.kunGui
@@ -101,10 +117,8 @@ export function WhatsNewHost(): ReactElement | null {
                 } else {
                   chat.openSettings('laboratory')
                 }
-              } else if (destination === 'scheduled-send') {
-                chat.setRoute('chat')
-              } else if (destination === 'remote-center') {
-                chat.openClaw()
+              } else if (destination === 'scheduled-send' || destination === 'remote-center') {
+                void openWorkbenchTarget(destination).catch(error => chat.setError(String(error)))
               }
             }}
           />

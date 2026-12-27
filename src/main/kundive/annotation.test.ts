@@ -81,6 +81,18 @@ describe('Kundive annotation overlay', () => {
       `stroke:${color}`, 'background:rgba(', 'animation:pulse', '@keyframes pulse']) expect(html).toContain(token)
   })
 
+  it('reveals whole graphemes without interpreting markup or injecting real keys', async () => {
+    await createAnnotationOverlay().show({ shape: 'text', text: '👩‍💻é<&>' })
+    const html = decodeURIComponent(fake.load.mock.calls[0][0])
+    expect(html.match(/<span /g)).toHaveLength(5)
+    expect(html).toContain('👩‍💻</span>')
+    expect(html).toContain('&lt;</span>')
+    expect(html).toContain('&amp;</span>')
+    expect(html).toContain('prefers-reduced-motion:reduce')
+    expect(OverlayWindow.all[0].setIgnoreMouseEvents).toHaveBeenCalledWith(true)
+    await expect(createAnnotationOverlay().show({ shape: 'text', text: 'a'.repeat(161) })).rejects.toThrow()
+  })
+
   it('rejects malformed input before creating a window', async () => {
     const overlay = createAnnotationOverlay()
     for (const input of [null, {}, { shape: 'constructor' }, { shape: 'arrow', color: '</style>' }]) {

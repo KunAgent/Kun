@@ -6,9 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActivityRow } from '@shared/activity-row'
 import type { NormalizedThread } from '../../agent/types'
 import { useActivityStore } from '../../store/activity-store'
+import { ThreadRow } from './SidebarProjectRows'
 import { SidebarTaskThreadsProvider, TaskGroupChevron, TaskGroupChip, TaskThreadChildren, useSidebarTaskGroup } from './SidebarTaskThreads'
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key })
+}))
 vi.mock('../../store/activity-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../store/activity-store')>()
   const { useSyncExternalStore } = await import('react')
@@ -65,7 +69,7 @@ function GroupView() {
     createElement(TaskThreadChildren, { parentId: 'parent', group })) : null
 }
 
-async function mountGroup(initial: Partial<GroupValue> = {}) {
+async function mountGroup(initial: Partial<GroupValue> = {}, children: React.ReactNode = createElement(GroupView)) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -77,7 +81,7 @@ async function mountGroup(initial: Partial<GroupValue> = {}) {
       value: {
         childrenByParent: new Map(), activityOf: () => 'read' as const, activeThreadId: null,
         onSelect: vi.fn(), onContextMenu: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(), ...value
-      }, children: createElement(GroupView)
+      }, children
     })))
   }
   await update()
@@ -213,6 +217,34 @@ describe('sidebar task group counts', () => {
 })
 
 describe('sidebar task group disclosure', () => {
+  it.each(['project', 'folder'] as const)('keeps the %s toggle separate from the live Worker count', async (layout) => {
+    setWorker('kun')
+    const onSelect = vi.fn()
+    const row = createElement(ThreadRow, {
+      layout, active: false, deleting: false, locale: 'en-US', showRunning: layout === 'project', showUnread: false,
+      thread: { id: 'parent', title: 'Parent', workspace: '/w', model: 'model', mode: 'agent', updatedAt: new Date().toISOString() },
+      onSelect, onContextMenu: vi.fn(), onPreviewOpen: vi.fn(), onPreviewClose: vi.fn(),
+      onPin: vi.fn(), onRename: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(), onRestore: vi.fn()
+    })
+    const { container, toggle } = await mountGroup({}, row)
+    const parent = container.querySelector('.sidebar-project-thread')!
+    const leading = parent.firstElementChild!
+    const arrow = leading.querySelector('[data-task-group-toggle]')!
+    for (const expanded of ['true', 'false']) {
+      expect(arrow.getAttribute('aria-expanded')).toBe(expanded)
+      expect(leading.children).toHaveLength(1)
+      const chip = parent.querySelector('[data-task-group-chip]')!
+      expect(chip.textContent).toBe('1')
+      const glyph = chip.querySelector('[aria-label="sidebarThreadRunning"]')!
+      expect(glyph.getAttribute('data-activity-icon')).toBe('working')
+      expect(parent.querySelector('.animate-spin')).toBeNull()
+      expect(glyph.closest('[class~="group-hover:hidden"], [class~="group-focus-within:hidden"]')).toBeNull()
+      await toggle(expanded === 'true' ? undefined : 'Enter')
+    }
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(arrow.getAttribute('aria-expanded')).toBe('true')
+  })
+
   it.each([
     ['done', 'completed'], ['failed', 'failed'], ['done', 'cancelled']
   ] as const)('defaults %s/%s workers closed while retaining the count and status', async (state, lastOutcome) => {
@@ -223,6 +255,9 @@ describe('sidebar task group disclosure', () => {
     const chip = container.querySelector('[data-task-group-chip]')!
     expect(chip.textContent).toBe('1')
     expect(chip.classList.contains('text-ds-status-danger')).toBe(state === 'failed')
+    if (state === 'failed') {
+      expect(chip.closest('[class~="group-hover:hidden"], [class~="group-focus-within:hidden"]')).toBeNull()
+    }
   })
 
   it.each(['read', 'unread', 'failed'] as const)('also defaults selected %s task sessions closed', async (activity) => {

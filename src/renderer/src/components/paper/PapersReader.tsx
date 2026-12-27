@@ -5,6 +5,7 @@ import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
 import type { PaperReaderLayoutPreset } from '../../paper/paper-reader-layout'
 import { loadPaperNotesDraft, preparePaperNotesForNavigation, savePaperNotesDraft, usePaperNotesDraftStore } from '../../paper/paper-notes-draft'
 import { paperSpaceItemKey } from '../../paper/paper-space-store'
+import { PaperQuickActions } from './PaperQuickActions'
 import { writeJoinPath } from '../../write/write-workspace-store-helpers'
 import { PaperUnitPdfReader } from './reader/PaperUnitPdfReader'
 import { PaperReaderHostContext, type PaperReaderHost } from './reader/paper-reader-host'
@@ -21,11 +22,12 @@ export type PapersReaderProps = {
   workspaceRoot: string
   entry: PaperLibraryEntry
   onBack: () => void
+  backLabel?: string
   onSubmitPrompt?: (prompt: string, images?: readonly PaperSpaceImage[]) => void
 }
 
 /** Owns a source-scoped PDF tab without changing the current Work folder. */
-export function PapersReader({ workspaceRoot, entry, onBack, onSubmitPrompt }: PapersReaderProps): ReactElement {
+export function PapersReader({ workspaceRoot, entry, onBack, backLabel, onSubmitPrompt }: PapersReaderProps): ReactElement {
   const { t } = useTranslation('common')
   const unitDir = entry.unitDir
   const sourceKey = paperSpaceItemKey(workspaceRoot, unitDir)
@@ -39,10 +41,10 @@ export function PapersReader({ workspaceRoot, entry, onBack, onSubmitPrompt }: P
   const [pdfError, setPdfError] = useState<string | null>(null)
   const [pdfLoading, setPdfLoading] = useState(false)
   const session = usePaperAssistantStore((state) => state.sessions[sourceKey] ?? EMPTY_PAPER_ASSISTANT)
-  const layoutPreset = session.layout
+  const [assistantExpanded, setAssistantExpanded] = useState(false)
+  const layoutPreset = !pdfPath && session.layout === 'assistant' && !session.threadId && !session.input && !session.images.length && !assistantExpanded ? 'read' : session.layout
   const readerRef = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
-  const [assistantExpanded, setAssistantExpanded] = useState(false)
   useLayoutEffect(() => {
     const element = readerRef.current
     if (!element || typeof ResizeObserver === 'undefined') return
@@ -142,12 +144,13 @@ export function PapersReader({ workspaceRoot, entry, onBack, onSubmitPrompt }: P
   }), [entry, applyLayout, layoutPreset, leave, submit, quote, sourceKey, unitDir, workspaceRoot])
 
   const shownPdf = pdf?.key === sourceKey ? pdf : null
-  const showNotes = !pdfPath || layoutPreset === 'notes'
+  const showNotes = layoutPreset === 'notes' || (!pdfPath && !compact && layoutPreset !== 'assistant')
   const showAssistant = layoutPreset === 'assistant' && (!compact || assistantExpanded)
   const readerHeader = <header className="papers-reader-header">
-    <button type="button" className="papers-text-button" onClick={() => void leave()}><ArrowLeft size={15} />{t('workSidebarLibrary')}</button>
+    <button type="button" className="papers-text-button" onClick={() => void leave()}><ArrowLeft size={15} />{backLabel ?? t('workSidebarLibrary')}</button>
     <h2 title={entry.meta.title}>{entry.meta.title}</h2>
-    <button type="button" className="papers-text-button" onClick={() => applyLayout('notes')}>{t('paperSpaceNotes')}</button>
+    <PaperQuickActions target={{ key: sourceKey, libraryRoot: workspaceRoot, entry }} placement="reader" />
+    <button type="button" className="papers-text-button" aria-expanded={showNotes} onClick={() => applyLayout(showNotes && (compact || pdfPath) ? 'read' : 'notes')}>{t('paperSpaceNotes')}</button>
     <button type="button" className="papers-text-button" aria-expanded={showAssistant}
       onClick={() => applyLayout(showAssistant ? 'read' : 'assistant')}><PanelRightOpen size={16} />{t('paperSpaceAssistant')}</button>
   </header>
@@ -163,7 +166,8 @@ export function PapersReader({ workspaceRoot, entry, onBack, onSubmitPrompt }: P
             workspaceRoot={workspaceRoot} unitDirAbs={unitDirAbs} onSelectionChange={() => undefined} />
             : <div className="papers-reader-state" role="status">{pdfLoading ? <><Loader2 size={18} className="animate-spin" />{t('loading')}</> : null}</div>}
         </div> : <div className="papers-reader-metadata"><p>{t('writePaperMissingPdf')}</p><p>{entry.meta.abstract}</p></div>}
-        {showNotes ? <PapersNotesPane key={sourceKey} draftKey={sourceKey} translated={translated} /> : null}
+        {showNotes ? <PapersNotesPane key={sourceKey} draftKey={sourceKey} translated={translated}
+          pdfFile={entry.meta.pdfFile} pdfPath={shownPdf?.filePath} /> : null}
         {showAssistant ? <PapersAssistantPanel workspaceRoot={workspaceRoot} unitDir={unitDir} title={entry.meta.title}
           pdfPath={shownPdf?.filePath} expanded={assistantExpanded} onCollapse={() => applyLayout('read')} /> : null}
       </div>

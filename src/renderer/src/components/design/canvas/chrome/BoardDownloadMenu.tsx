@@ -41,7 +41,8 @@ export function BoardDownloadMenu({
       workspaceRoot,
       format,
       unavailableMessage: t('designPrototypePlayUnavailable'),
-      failedMessage: t('designExportFailed')
+      failedMessage: t('designExportFailed'),
+      modelPdfMessage: t('designModelPdfUnsupported')
     })
       .catch((error: unknown) => setFileError(error instanceof Error ? error.message : String(error)))
       .finally(() => setBusy(false))

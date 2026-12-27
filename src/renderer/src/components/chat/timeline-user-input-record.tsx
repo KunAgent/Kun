@@ -1,9 +1,10 @@
-import type { ReactElement, ReactNode } from 'react'
+import { Fragment, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check } from 'lucide-react'
-import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
+import { Check, ChevronDown } from 'lucide-react'
+import { KubaiClock as Clock3, KubaiGlobe, KubaiSmartphone } from '../icons/kubai-main-icons'
+import { isRemoteAnswer } from '../../agent/user-input-receipt'
 import type { ChatBlock, UserInputQuestion } from '../../agent/types'
-import { AgentRose } from './AgentRose'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { answerDisplayValues, answersByQuestionId } from './user-input-panel-logic'
 import './timeline-records.css'
 
@@ -127,6 +128,9 @@ export function UserInputRecord({
 }): ReactElement {
   const { t } = useTranslation('common')
   const state = userInputRecordState(block)
+  const attribution = block.status === 'submitted' && block.answeredBy === 'kun_watch'
+    ? <div className="text-xs font-medium text-accent" data-watch-answer="true">{t('watch.timelineIdentity')}</div>
+    : null
   const allQuestions = block.questions.map((question) => question.question.trim()).filter(Boolean).join('\n')
   const common = {
     'data-user-input-record': state.kind,
@@ -138,9 +142,54 @@ export function UserInputRecord({
     ? <p className="ds-timeline-record-danger mt-1 pl-[22px] text-[12px] leading-[18px]">{block.errorMessage}</p>
     : null
 
+  if (isRemoteAnswer(block) && (state.kind === 'answered-one' || state.kind === 'answered-many')) {
+    const answers = state.kind === 'answered-one' ? [state.answer] : state.answers
+    const phone = block.answeredBy === 'mobile'
+    const Device = phone ? KubaiSmartphone : KubaiGlobe
+    const date = block.answeredAt ? new Date(block.answeredAt) : null
+    const time = date && Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 8) : null
+    return (
+      <details {...common} className="ds-input-receipt" data-answer-source={block.answeredBy}>
+        <summary className="ds-timeline-record">
+          <RecordCheckIcon />
+          <span className="ds-timeline-record-pair">
+            <span className="ds-timeline-record-lead">{answers.map(a => a.question).join(' · ')}</span>
+            <strong className="ds-timeline-record-lead">{answers.map(a => joinAnswers(a.values, t)).join(' · ')}</strong>
+          </span>
+          <strong className="ds-input-receipt-title">{t('composerRecords.receipt')}</strong>
+          <small>
+            <Device size={14} aria-hidden="true" />
+            {phone ? t('composerRecords.mobileAnswer') : t('composerRecords.remoteAnswer')}
+            {time && <time dateTime={block.answeredAt}>· {time.slice(0, 5)}</time>}
+            <ChevronDown size={14} aria-hidden="true" />
+          </small>
+        </summary>
+        <dl>
+          {answers.map(answer => (
+            <Fragment key={answer.id}>
+              <dt>{t('composerRecords.originalQuestion')}</dt>
+              <dd>{answer.question}</dd>
+              <dt>{t('composerRecords.answer')}</dt>
+              <dd><strong>{joinAnswers(answer.values, t)}</strong></dd>
+            </Fragment>
+          ))}
+          <dt>{t('composerRecords.answerSource')}</dt>
+          <dd>{phone ? t('composerRecords.mobileSource') : t('composerRecords.remoteSource')}</dd>
+          <dt>{t('composerRecords.submissionResult')}</dt>
+          <dd className="ds-input-receipt-result">
+            {t('composerRecords.answerApplied')}
+            {time && <time dateTime={block.answeredAt}>{time}</time>}
+          </dd>
+        </dl>
+        {extraError}
+      </details>
+    )
+  }
+
   if (state.kind === 'answered-many') {
     return (
       <section {...common} className="ds-timeline-record-card" aria-label={t('composerRecords.answeredCount', { count: state.answers.length })}>
+        {attribution}
         <div className="ds-timeline-record">
           <RecordCheckIcon />
           <span className="ds-timeline-record-label">
@@ -165,14 +214,16 @@ export function UserInputRecord({
   let line: ReactElement
   if (state.kind === 'waiting') {
     line = (
-      <div className="ds-timeline-record" title={allQuestions || undefined}>
-        <AgentRose state="waiting" motionKey={block.turnId} />
+      <div className="ds-timeline-record ds-input-waiting" title={allQuestions || undefined}>
+        <TurnStatusIcon state="waiting" />
         <span className="ds-timeline-record-label" role="status" aria-live="polite">
           {state.questionCount > 1
             ? t('composerRecords.waitingCount', { count: state.questionCount })
             : t('composerRecords.waiting')}
         </span>
-        <span className="ds-timeline-record-faint" data-grow="true">{t('composerRecords.answerBelow')}</span>
+        <span className="ds-timeline-record-faint" data-grow="true">
+          {block.questions[0]?.options.length ? t('composerRecords.chooseBelow') : t('composerRecords.answerBelow')}
+        </span>
       </div>
     )
   } else if (state.kind === 'answered-one') {
@@ -238,6 +289,7 @@ export function UserInputRecord({
 
   return (
     <div {...common} className="min-w-0">
+      {attribution}
       {line}
       {extraError}
     </div>

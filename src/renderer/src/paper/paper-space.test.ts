@@ -55,10 +55,13 @@ describe('the global paper space', () => {
     patchPaperSpaceItem('/legacy', 'papers/same', { hasNotes: false })
     expect(usePaperSpaceStore.getState().entriesByRoot['/fixed'][0].hasNotes).toBe(true)
     expect(usePaperSpaceStore.getState().entriesByRoot['/legacy'][0].hasNotes).toBe(false)
+    usePaperSpaceStore.setState({ autoMarkReading: true })
+    Object.assign(window.kunGui, { paperUpdateMeta: vi.fn() })
     await openPaperSpaceItem(state.items.find((item) => item.libraryRoot === '/legacy')!)
     expect(usePaperSpaceStore.getState().readerKey).toBe(paperSpaceItemKey('/legacy', 'papers/same'))
     expect(useWriteWorkspaceStore.getState().workspaceRoot).toBe('/work')
-    expect(window.kunGui.paperLocalStateWrite).toHaveBeenCalledWith(expect.objectContaining({ libraryRoot: '/legacy' }))
+    expect(window.kunGui.paperLocalStateWrite).not.toHaveBeenCalled()
+    expect(window.kunGui.paperUpdateMeta).not.toHaveBeenCalled()
   })
 
   it('preserves an existing source index on a per-root read failure', async () => {

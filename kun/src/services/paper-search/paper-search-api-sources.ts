@@ -104,6 +104,10 @@ export function arxivSearchQuery(query: string): string {
 }
 
 export const searchArxiv: PaperSourceConnector = async (q, { fetch, signal }) => {
+  if (q.exact?.arxivId) {
+    const xml = await getText(fetch, `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(q.exact.arxivId)}`, signal)
+    return parseArxivAtom(xml).filter((hit) => inYearRange(hit.year, q.yearFrom, q.yearTo))
+  }
   let search = arxivSearchQuery(q.query)
   if (!search) return []
   if (q.yearFrom !== undefined || q.yearTo !== undefined) {
@@ -169,7 +173,7 @@ export function mapOpenAlexWork(work: OpenAlexWork): PaperSourceHit | null {
 }
 
 export const searchOpenAlex: PaperSourceConnector = async (q, { fetch, signal, credentials }) => {
-  const filters = [`title_and_abstract.search:${q.query.replace(/[,|:]/g, ' ')}`]
+  const filters = [q.exact?.doi ? `doi:https://doi.org/${q.exact.doi}` : `title_and_abstract.search:${q.query.replace(/[,|:]/g, ' ')}`]
   if (q.yearFrom !== undefined) filters.push(`from_publication_date:${q.yearFrom}-01-01`)
   if (q.yearTo !== undefined) filters.push(`to_publication_date:${q.yearTo}-12-31`)
   const params = new URLSearchParams({
@@ -180,7 +184,9 @@ export const searchOpenAlex: PaperSourceConnector = async (q, { fetch, signal, c
   const mailto = credentials?.openAlexMailto?.trim()
   if (mailto) params.set('mailto', mailto)
   const body = await getJson<{ results?: OpenAlexWork[] }>(fetch, `https://api.openalex.org/works?${params.toString()}`, signal)
-  return (body.results ?? []).map(mapOpenAlexWork).filter((hit): hit is PaperSourceHit => hit !== null)
+  return (body.results ?? [])
+    .filter((work) => !q.exact?.doi || normalizeDoi(work.doi) === q.exact.doi)
+    .map(mapOpenAlexWork).filter((hit): hit is PaperSourceHit => hit !== null)
 }
 
 // ---- Semantic Scholar --------------------------------------------------------
@@ -208,13 +214,23 @@ export const searchSemanticScholar: PaperSourceConnector = async (q, { fetch, si
   }
   const apiKey = credentials?.semanticScholarApiKey
   const headers: Record<string, string> = apiKey ? { 'x-api-key': apiKey } : {}
-  const body = await getJson<{ data?: S2Paper[] }>(
-    fetch,
-    `https://api.semanticscholar.org/graph/v1/paper/search?${params.toString()}`,
-    signal,
-    headers
-  )
-  return (body.data ?? []).flatMap((paper): PaperSourceHit[] => {
+  const base = 'https://api.semanticscholar.org/graph/v1/paper'
+  let papers: S2Paper[]
+  if (q.exact) {
+    const id = q.exact.arxivId ? `ARXIV:${q.exact.arxivId}` : `DOI:${q.exact.doi}`
+    const url = `${base}/${encodeURIComponent(id)}?fields=${params.get('fields')}`
+    try {
+      const paper = await getJson<S2Paper>(fetch, url, signal, headers)
+      papers = inYearRange(paper.year ?? undefined, q.yearFrom, q.yearTo) ? [paper] : []
+    } catch (error) {
+      if (error instanceof PaperSourceHttpError && error.status === 404) return []
+      throw error
+    }
+  } else {
+    const body = await getJson<{ data?: S2Paper[] }>(fetch, `${base}/search?${params.toString()}`, signal, headers)
+    papers = body.data ?? []
+  }
+  return papers.flatMap((paper): PaperSourceHit[] => {
     const title = cleanText(paper.title)
     if (!title) return []
     const arxivId = normalizeArxivId(paper.externalIds?.ArXiv)
@@ -255,6 +271,10 @@ export const searchCrossref: PaperSourceConnector = async (q, { fetch, signal, c
   const mailto = credentials?.openAlexMailto?.trim()
   if (mailto) params.set('mailto', mailto)
   const filters: string[] = []
+  if (q.exact?.doi) {
+    params.delete('query.bibliographic')
+    filters.push(`doi:${q.exact.doi}`)
+  }
   if (q.yearFrom !== undefined) filters.push(`from-pub-date:${q.yearFrom}`)
   if (q.yearTo !== undefined) filters.push(`until-pub-date:${q.yearTo}`)
   if (filters.length) params.set('filter', filters.join(','))
@@ -264,6 +284,7 @@ export const searchCrossref: PaperSourceConnector = async (q, { fetch, signal, c
     signal
   )
   return (body.message?.items ?? []).flatMap((item): PaperSourceHit[] => {
+    if (q.exact?.doi && normalizeDoi(item.DOI) !== q.exact.doi) return []
     const title = cleanText(item.title?.[0])
     if (!title) return []
     return [{

@@ -127,7 +127,7 @@ function traySessionLabels(locale: AppSettingsV1['locale']): {
         recent: '最近会话',
         more: '更多',
         newChat: '新建会话',
-        dailyNotes: '每日待办与笔记',
+        dailyNotes: '待办',
         openApp: '打开 Kun',
         quit: '退出'
       }
@@ -136,7 +136,7 @@ function traySessionLabels(locale: AppSettingsV1['locale']): {
         recent: 'Recent',
         more: 'More',
         newChat: 'New Chat',
-        dailyNotes: 'Daily notes & to-dos',
+        dailyNotes: 'To-dos',
         openApp: 'Open Kun',
         quit: 'Exit'
       }

@@ -1,4 +1,6 @@
 import { parseMemoryRelationMetadata } from './memory-relation-metadata'
+import { CORE_WATCH_ACTIONS } from './kun-contract-runtime'
+import { UltraRunDetails } from '../../../../kun/src/contracts/ultra-plan'
 import type {
   GeneratedFileReference,
   NormalizedThread,
@@ -453,8 +455,21 @@ export function applyRuntimeDisclosureMeta(
   if (typeof item.workspaceCheckpointId === 'string' && item.workspaceCheckpointId.trim()) {
     meta.workspaceCheckpointId = item.workspaceCheckpointId.trim()
   }
-  const changedPaths = item.kind === 'user_message' ? stringArray(item.turnChangedPaths) : undefined
-  if (changedPaths) meta.turnChangedPaths = changedPaths
+  if (item.kind === 'user_message') {
+    if (item.role === 'user' && item.watchAction && CORE_WATCH_ACTIONS.includes(item.watchAction)) {
+      meta.watchAction = item.watchAction
+    }
+    const changedPaths = stringArray(item.turnChangedPaths)
+    if (changedPaths) meta.turnChangedPaths = changedPaths
+    const ultra = item.ultra
+    if (ultra && ['direct', 'investigate', 'verify', 'review', 'synthesize', 'worker', 'graph'].includes(ultra.phase) &&
+      typeof ultra.reason === 'string' && Number.isSafeInteger(ultra.planned) && ultra.planned >= 0) {
+      // Keep v1 status even if a newer scheduler sends unfamiliar diagnostics.
+      const details = ultra.version === 2 ? UltraRunDetails.safeParse(ultra) : undefined
+      meta.ultra = { phase: ultra.phase, reason: ultra.reason, planned: ultra.planned,
+        ...(details?.success ? details.data : {}) }
+    }
+  }
   const attachmentIds = stringArray(item.attachmentIds)
   const activeSkillIds = stringArray(item.activeSkillIds)
   const injectedMemoryIds = stringArray(item.injectedMemoryIds)

@@ -48,6 +48,7 @@ import {
 import { parsePdfByteRange } from './remote-file-range'
 import { resolveOpenTargetPath } from '../services/workspace-paths'
 import { createReadStream, existsSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 
 const REMOTE_PORT_SCAN_START = 18_900
@@ -480,8 +481,14 @@ export class RemoteAccessService {
         'content-security-policy': 'sandbox',
         'x-content-type-options': 'nosniff'
       })
-      createReadStream(resolved, range ?? undefined).pipe(res)
+      await pipeline(createReadStream(resolved, range ?? undefined), res)
     } catch {
+      // A disconnect or disk error after writeHead cannot be turned into a
+      // second HTTP response. pipeline tears down both ends on either error.
+      if (res.headersSent || res.destroyed) {
+        if (!res.destroyed) res.destroy()
+        return
+      }
       sendRemoteJson(res, 404, { error: 'File not found' })
     }
   }

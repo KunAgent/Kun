@@ -31,6 +31,7 @@ import { type DevPreviewWorkspaceState } from '../lib/dev-preview-state'
 import type { DevWebviewTag } from './dev-browser-types'
 import { iconButtonClass, viewportLabel } from './dev-browser-support'
 import { DevBrowserCookieButton } from './DevBrowserCookieButton'
+import { WebReader } from './WebReader'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
@@ -205,6 +206,10 @@ export function DevBrowserContent({
           </form>
         )}
 
+        {useElectronWebview && activeUrl && <WebReader key={activeUrl} disabled={loading || Boolean(loadError)}
+          target={() => webviewRef.current ? {
+            kind: 'preview', url: activeUrl, guestWebContentsId: webviewRef.current.getWebContentsId()
+          } : undefined} />}
         {useElectronWebview && typeof window.kunGui?.openDevPreviewCookieMenu === 'function' ? (
           <DevBrowserCookieButton url={activeUrl} loading={loading || Boolean(loadError)}
             webview={webviewRef} closeMenus={() => {

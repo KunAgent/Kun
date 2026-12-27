@@ -386,7 +386,8 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html).toContain('The final answer is ready.')
     expect(html).toContain('ds-chat-answer')
     expect(html).toMatch(/This turn · 1m 27s|本轮记录 · 1m 27s/)
-    expect(html).not.toContain('Read 1 file')
+    // The folded row says what the turn did; its log stays closed.
+    expect(html).toContain('Read 1 file')
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('I am checking the relevant path.')
     expect(html).not.toContain('intermediate reasoning')

@@ -14,11 +14,54 @@ import {
 } from 'vitest'
 
 import { resolve } from 'node:path'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 
 const electronMock = getExtensionIpcElectronMock()
 
 describe('extension IPC security bridge management', () => {
   beforeEach(resetExtensionIpcHandlerTestState)
+
+  it('blocks DSH downloads outside the trusted workbench', async () => {
+    const state = fixture()
+    await expect(electronMock.handlers.get('extension:dsh-market')!(state.untrustedEvent, {})).rejects.toThrow(/trusted workbench/)
+  })
+
+  it('blocks Orca package operations outside the trusted workbench', async () => {
+    const state = fixture()
+    await expect(electronMock.handlers.get('extension:orca')!(state.untrustedEvent, { op: 'import' })).rejects.toThrow(/trusted workbench/)
+  })
+
+  it('connects a trusted Orca request to the picker, native consent, store, and workbench updates', async () => {
+    const dir = await mkdtemp(resolve(tmpdir(), 'orca-ipc-'))
+    const source = resolve(dir, 'fixture')
+    electronMock.getPath.mockReturnValue(dir)
+    const state = fixture()
+    const invoke = (payload: unknown) => electronMock.handlers.get('extension:orca')!(state.trustedEvent, payload)
+    try {
+      await mkdir(source)
+      await writeFile(resolve(source, 'orca-plugin.json'), JSON.stringify({
+        manifestVersion: 2, id: 'demo', name: 'Test', version: '1.0.0', execution: 'data',
+        engines: { orca: '>=1.4.248' }, contributes: { themes: [{ path: 'theme.json' }] }
+      }))
+      await writeFile(resolve(source, 'theme.json'), JSON.stringify({ base: 'dark', tokens: { '--background': '#123456' } }))
+      electronMock.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] })
+      await expect(invoke({ op: 'import' })).resolves.toMatchObject({ cancelled: true, installed: [] })
+      expect(electronMock.showMessageBox.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0 })
+      electronMock.showMessageBox.mockResolvedValue({ response: 1 })
+      await expect(invoke({ op: 'import' })).resolves.toMatchObject({ installed: [{ id: 'local.demo', enabled: false }] })
+      await expect(invoke({ op: 'enable', id: 'local.demo' })).resolves.toMatchObject({ installed: [{ enabled: true }] })
+      expect(state.mainContents.send).toHaveBeenLastCalledWith('extension:orca-update', expect.objectContaining({
+        theme: { app: { base: 'dark', tokens: { '--background': '#123456' } } }
+      }))
+      await expect(invoke({ op: 'uninstall', id: 'local.demo' })).resolves.toMatchObject({ installed: [] })
+      expect(state.mainContents.send).toHaveBeenLastCalledWith('extension:orca-update', { status: [], theme: {} })
+    } finally {
+      state.registration.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+    expect(electronMock.handlers.has('extension:orca')).toBe(false)
+  })
 
   it('binds provider install to one protected workspace approval and does not install on cancellation', async () => {
     const state = fixture()

@@ -313,6 +313,25 @@ describe('sidebar activity observer', () => {
     expect(h.get().unreadThreadIds).toEqual({ 'thread-1': 'completed' })
   })
 
+  it('ignores a stale pending id after a phone answer but still shows the next question', async () => {
+    const listed = thread({ status: 'running', latestSeq: 2 })
+    const h = harness(listed)
+    h.set({ activeThreadId: listed.id, blocks: [{ kind: 'user_input', id: 'ask', requestId: 'old',
+      status: 'submitted', answeredBy: 'mobile', live: false, questions: [] }] })
+    const state = { status: 'running', updatedAt: '', latestSeq: 2, pendingUserInputIds: ['old'] }
+    provider = {
+      listThreads: vi.fn(async () => [listed]),
+      listThreadsPage: vi.fn(async () => ({ threads: [listed], hasMore: false })),
+      getThreadState: vi.fn(),
+      getThreadStates: vi.fn().mockResolvedValue([{ id: listed.id, ok: true, state }])
+    }
+    await h.action()
+    expect(h.get().awaitingUserInputThreadIds).toEqual({})
+    state.pendingUserInputIds = ['next']
+    await h.action()
+    expect(h.get().awaitingUserInputThreadIds).toEqual({ [listed.id]: true })
+  })
+
   it('shows and clears awaiting-input state from an unselected thread batch read', async () => {
     const getThreadStates = vi.fn()
       .mockResolvedValueOnce([{

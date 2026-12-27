@@ -4,37 +4,35 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import '../../i18n'
 import { StreamdownCode } from './StreamdownCode'
 
-describe('StreamdownCode plain text fences', () => {
-  it('renders text fenced blocks with plain text code block chrome', () => {
-    const html = renderToStaticMarkup(
-      createElement(
-        StreamdownCode,
-        { className: 'language-text', 'data-block': true },
-        'refactor(chat): simplify composer\n\n- Keep only Stop\n'
-      )
-    )
+describe('StreamdownCode fences', () => {
+  it.each(['', 'plain', 'plaintext', 'text', 'TXT'])(
+    'keeps text actions without a language header for "%s"', (language) => {
+      const html = renderToStaticMarkup(createElement(StreamdownCode, {
+        className: language ? `language-${language}` : undefined, 'data-block': true
+      }, 'refactor(chat): simplify composer\n\n- Keep only Stop\n'))
 
-    expect(html).toContain('ds-code-block-header')
-    expect(html).toContain('plain text')
-    expect(html).toContain('refactor(chat): simplify composer')
-    expect(html).toContain('- Keep only Stop')
+      expect(html).toContain('data-language="plain text"')
+      expect(html).not.toContain('ds-code-block-header')
+      expect(html).toContain('refactor(chat): simplify composer')
+      expect(html).toContain('- Keep only Stop')
+      expect(html).toContain('Download text')
+      expect(html).toContain('Copy text')
+    }
+  )
+
+  it('shows the language and line count with a ten-line preview on first render', () => {
+    const lines = Array.from({ length: 14 }, (_, i) => `.row-${i + 1} { left: 0; }`)
+    const html = renderToStaticMarkup(createElement(StreamdownCode, {
+      className: 'language-css', 'data-block': true
+    }, lines.join('\r\n') + '\r\n'))
+
+    expect(html).toContain('data-language="css"')
+    expect(html).toContain('14 lines')
     expect(html).toContain('Download code')
     expect(html).toContain('Copy code')
-  })
-
-  it('renders language-less fenced blocks with plain text code block chrome', () => {
-    const html = renderToStaticMarkup(
-      createElement(
-        StreamdownCode,
-        { 'data-block': true },
-        'echo hello\n'
-      )
-    )
-
-    expect(html).toContain('data-language="plain text"')
-    expect(html).toContain('plain text')
-    expect(html).toContain('echo hello')
-    expect(html).toContain('Copy code')
+    expect(html).toContain('.row-10 ')
+    expect(html).not.toContain('.row-11 ')
+    expect(html).toContain('Show 4 more lines')
   })
 
   it('hides empty plain text fenced blocks', () => {

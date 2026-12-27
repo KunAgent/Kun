@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { InMemoryEventBus } from '../../adapters/in-memory-event-bus.js'
 import { createThreadRecord } from '../../domain/thread.js'
+import { createTurnRecord } from '../../domain/turn.js'
+import { AgentPerformanceSchema } from '../../contracts/trajectory-agent-performance.js'
 import type { SessionStore } from '../../ports/session-store.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import type { ThreadService } from '../../services/thread-service.js'
@@ -8,6 +10,27 @@ import { buildRouter } from './index.js'
 import type { ServerRuntime } from './server-runtime.js'
 
 describe('trajectory routes', () => {
+  it('serves scoped diagnostics without debug capture, item hydration or prompt/error payloads', async () => {
+    const server = runtime(new LlmDebugRecorder())
+    server.llmDebug = undefined
+    const thread = (await server.threadService.getMetadata('thread-1'))!
+    thread.turns.push(...['kun', 'cursor', 'other'].map(harnessId => createTurnRecord({
+      id: harnessId, threadId: thread.id, prompt: 'private', status: 'failed', harnessId
+    })))
+    const loadItems = vi.spyOn(server.sessionStore, 'loadItems')
+    const router = buildRouter(server)
+    const path = '/v1/threads/thread-1/trajectory?view=agent-performance&harnessId=cursor'
+    expect((await dispatch(router, path)).status).toBe(401)
+    expect((await dispatch(router, path.replace('thread-1', 'absent'), auth())).status).toBe(404)
+    const response = await dispatch(router, path, auth())
+    expect(response.status).toBe(200)
+    expect(response.body).not.toContain('private')
+    expect(AgentPerformanceSchema.parse(JSON.parse(response.body))).toMatchObject({
+      partial: true, runs: [{ harnessId: 'cursor', status: 'failed', startupMs: null, totalMs: null }]
+    })
+    expect(loadItems).not.toHaveBeenCalled()
+  })
+
   it('coalesces summaries without hydrating the thread twice and invalidates after progress', async () => {
     const server = runtime(new LlmDebugRecorder())
     const loadItems = vi.spyOn(server.sessionStore, 'loadItems')

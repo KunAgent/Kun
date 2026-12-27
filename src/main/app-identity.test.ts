@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const setName = vi.fn()
@@ -34,8 +36,11 @@ describe('app identity bootstrap', () => {
   })
 
   it('uses a separate kun-dv identity and profile', async () => {
-    const { configureAppIdentity } = await import('./app-identity')
-    const identity = configureAppIdentity({ flavor: 'development', appDataPath: '/app-data' })
+    const { configureAppIdentity, resolveDesktopAppIdentity } = await import('./app-identity')
+    const identity = configureAppIdentity({
+      identity: resolveDesktopAppIdentity({ env: { KUN_APP_FLAVOR: 'development' } }),
+      appDataPath: '/app-data'
+    })
     expect(identity).toEqual({
       flavor: 'development',
       appName: 'kun-dv',
@@ -44,6 +49,41 @@ describe('app identity bootstrap', () => {
     })
     expect(setName).toHaveBeenCalledWith('kun-dv')
     expect(setPath).toHaveBeenCalledWith('userData', join('/app-data', 'kun-dv'))
+  })
+
+  it.each(['win32', 'darwin'] as const)('isolates packaged %s acceptance even with production overrides and protocol opt-in', async platform => {
+    const { configureAppIdentity, resolveDesktopAppIdentity, shouldRegisterKunProtocol } = await import('./app-identity')
+    const appPath = mkdtempSync(join(tmpdir(), 'kundive-identity-'))
+    try {
+      writeFileSync(join(appPath, 'package.json'), JSON.stringify({
+        name: 'kundive-acceptance', productName: 'KunDive Acceptance', kunAppFlavor: 'development'
+      }))
+      const env = { KUN_APP_FLAVOR: 'production', KUN_DEV_REGISTER_PROTOCOL: '1' }
+      const identity = configureAppIdentity({
+        identity: resolveDesktopAppIdentity({ appPath, platform, env, argv: ['--kun-app-flavor=production'] }),
+        appDataPath: '/app-data'
+      })
+      expect(identity).toEqual({
+        flavor: 'development', runtimeFlavor: 'development', appName: 'KunDive Acceptance',
+        appId: 'com.xingyuzhong.deepseekgui.kundive.acceptance'
+      })
+      expect(setName).toHaveBeenCalledWith(identity.appName)
+      expect(setPath).toHaveBeenCalledWith('userData', join('/app-data', identity.appName))
+      expect(shouldRegisterKunProtocol(identity, true, env)).toBe(false)
+      expect(resolveDesktopAppIdentity({ appPath, platform: 'win32' })).toEqual(identity)
+      expect(resolveDesktopAppIdentity({ appPath, platform: 'darwin' })).toEqual(identity)
+    } finally {
+      rmSync(appPath, { recursive: true, force: true })
+    }
+  })
+
+  it('retains protocol registration rules for normal packaged, smoke and unpackaged builds', async () => {
+    const { resolveDesktopAppIdentity, shouldRegisterKunProtocol } = await import('./app-identity')
+    const identity = resolveDesktopAppIdentity({ platform: 'win32' })
+    expect(shouldRegisterKunProtocol(identity, true, {})).toBe(true)
+    expect(shouldRegisterKunProtocol(identity, true, { KUN_PACKAGED_EXTENSION_DESKTOP_SMOKE: '1' })).toBe(false)
+    expect(shouldRegisterKunProtocol(identity, false, {})).toBe(false)
+    expect(shouldRegisterKunProtocol(identity, false, { KUN_DEV_REGISTER_PROTOCOL: '1' })).toBe(true)
   })
 
   it('does not call app.setAppUserModelId (caller responsibility on win32)', async () => {

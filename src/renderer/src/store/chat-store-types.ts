@@ -84,7 +84,7 @@ export type {
   SendMessageOverrides,
   WriteAssistantMessageContext
 }
-export type AppRoute = 'chat' | 'agent-chat' | 'write' | 'papers' | 'rooms' | 'design' | 'settings' | 'plugins' | 'extensions' | 'claw' | 'board' | 'schedule' | 'workflow' | 'ade' | 'wardrobe' | 'artifacts' | 'colab'
+export type AppRoute = 'canvas' | 'chat' | 'agent-chat' | 'write' | 'papers' | 'rooms' | 'design' | 'settings' | 'plugins' | 'extensions' | 'claw' | 'board' | 'schedule' | 'workflow' | 'ade' | 'wardrobe' | 'artifacts' | 'colab'
 export type ThreadCompletionOutcome = 'completed' | 'failed'
 export type CompletionAttentionRegistry = Record<string, ThreadCompletionOutcome | boolean>
 export type ScheduledThreadActivity = {
@@ -145,9 +145,18 @@ export type SideConversation = {
   attachments: AttachmentReference[]
   busy: boolean
   submitting?: boolean
+  disconnected?: boolean
+  turnStop?: TurnStop | null
   turnId: string | null
   userItemId: string | null
   error: string | null
+}
+
+export type TurnStop = {
+  threadId: string | null
+  turnId: string | null
+  userId: string | null
+  phase: 'stopping' | 'unconfirmed'
 }
 
 export type TurnTimingMetrics = {
@@ -290,6 +299,7 @@ export type ChatState = {
    * typewriter replay) while input/disabling decisions still follow `busy`.
    */
   busyUnconfirmed: boolean
+  turnStop?: TurnStop | null
   error: string | null
   runtimeErrorDetail: string | null
   currentTurnId: string | null
@@ -342,7 +352,7 @@ export type ChatState = {
   composerIsolation: 'local' | 'worktree'
   composerIsolationExplicitWorkspaceRoot: string
   composerWorktreeStartFrom?: import('@shared/task-workspace').TaskWorkspaceStartFrom
-  /** User preference; effective only for eligible ChatGPT subscription models. */
+  /** Fast for the active conversation or unsent draft; only effective on eligible models. */
   composerFastMode: boolean
   /** Codex speed. `priority` keeps `composerFastMode` on; Ultrafast does not. */
   composerSpeedTier: 'standard' | 'priority' | 'ultrafast'
@@ -444,7 +454,7 @@ export type ChatState = {
     workspaceRoot?: string,
     activeFilePath?: string,
     /** `route` pins the session to the Work assistant's Agent, like a new Code task. */
-    options?: { title?: string; titleAuto?: boolean; route?: WorkThreadRoute }
+    options?: { title?: string; titleAuto?: boolean; route?: WorkThreadRoute; activationGuard?: () => boolean }
   ) => Promise<string | null>
   ensureDesignThreadForWorkspace: (workspaceRoot?: string, docId?: string) => Promise<string | null>
   createDesignThread: (
@@ -553,6 +563,15 @@ export type ChatState = {
   createThread: (options?: {
     workspaceRoot?: string
     forceNew?: boolean
+    /** Keep an independent task from adopting the blank composer draft. */
+    separateDraft?: boolean
+    /** Isolate an external history selection from pending creations and unsent blank drafts. */
+    historySelection?: string
+    /** Native ACP resume must keep the original, single workspace. */
+    resumeNativeHistory?: boolean
+    /** A reviewed handoff must not claim a blank draft or another creation. */
+    handoffId?: number
+    accountId?: string
     /** Durable ownership for renderer-created Code-workbench threads. */
     agentSurface?: 'code' | 'design'
     /** Owning workspace mode for the new thread; absent counts as 'code'. */
@@ -678,6 +697,7 @@ export type ChatState = {
   openSideConversationDraft: () => void
   sendSideMessage: (sideId: string, text: string, options?: SideMessageSendOptions) => Promise<boolean>
   interruptSide: (sideId: string) => Promise<void>
+  checkSideTurn?: (sideId: string) => Promise<void>
   resolveSideUserInput: (
     sideId: string,
     blockId: string,

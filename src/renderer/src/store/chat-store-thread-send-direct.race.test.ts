@@ -1,3 +1,4 @@
+import { stubTermReference } from '../term-learning/term-reference.test-helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const runtimeClientMock = vi.hoisted(() => ({
@@ -170,6 +171,39 @@ describe('performPreparedThreadSend cross-thread races (H46a)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it.each([false, true])('checks glossary consent after async preparation without touching displayText (revoked=%s)', async revoked => {
+    const { text, reference, disable } = stubTermReference('/repo')
+    const harness = makeHarness()
+    const sendUserMessage = vi.fn(async () => ({ turnId: 'turn_a_1', userMessageItemId: 'u_a_1' }))
+    runtimeClientMock.getSettings.mockImplementationOnce(async () => {
+      if (revoked) disable()
+      return {}
+    })
+    const input = makeInput(harness, { sendUserMessage }, {
+      trimmedText: text, displayText: text, overrides: { termReference: reference }
+    })
+    await performPreparedThreadSend(input)
+    expect(sendUserMessage).toHaveBeenCalledWith('thr_a', revoked ? text : expect.stringContaining('圆角半径'),
+      expect.objectContaining({ displayText: text }))
+    expect(JSON.stringify(harness.state.blocks)).not.toContain('圆角半径')
+  })
+
+  it.each([false, true])('uses the visible design request, never a generated continuation (continuation=%s)', async continuation => {
+    const { text, reference } = stubTermReference('/repo')
+    const harness = makeHarness()
+    const sendUserMessage = vi.fn(async () => ({ turnId: 'turn_a_1', userMessageItemId: 'u_a_1' }))
+    runtimeClientMock.getSettings.mockResolvedValueOnce({})
+    const input = makeInput(harness, { sendUserMessage }, {
+      trimmedText: 'Prepared design prompt', displayText: text, userDisplayText: text,
+      requestedAgentSurface: 'design', messageSource: continuation ? 'design_continuation' : undefined,
+      overrides: { termReference: reference }
+    })
+    await performPreparedThreadSend(input)
+    expect(sendUserMessage).toHaveBeenCalledWith('thr_a',
+      continuation ? 'Prepared design prompt' : expect.stringContaining('圆角半径'),
+      expect.objectContaining({ agentSurface: 'design', displayText: text }))
   })
 
   it('does not touch thread B UI or sseAbortRef when activeThreadId changes during mirrorClawChannelMessage', async () => {
@@ -349,6 +383,56 @@ describe('performPreparedThreadSend cross-thread races (H46a)', () => {
     expect(harness.state.currentTurnId).toBe('turn_accepted_2')
     // clearBusyWatchdog ran once pre-send (line 289), never after turn acceptance.
     expect(schedulersMock.clearBusyWatchdog).toHaveBeenCalledTimes(1)
+  })
+
+  const quotaContinuation = {
+    owner: 'local-order', remaining: [], recovered: false, summaryOnly: true, expectedLatestTurnId: null,
+    order: { enabled: true, plans: [], agents: [], policy: 'confirm', fallback: 'pause' }
+  } as const satisfies NonNullable<PreparedThreadSend['overrides']>['quotaContinuation']
+
+  it('binds the quota order only to the admitted stream, not to the request or persisted queue', async () => {
+    const harness = makeHarness()
+    const sendUserMessage = vi.fn(async () => ({ turnId: 'accepted', userMessageItemId: 'stable' }))
+    const input = makeInput(harness, { sendUserMessage }, { overrides: { quotaContinuation },
+      composerCredentialMode: 'native-login', composerHarnessId: 'codex', composerProviderId: 'default' })
+    await expect(performPreparedThreadSend(input)).resolves.toBe(true)
+    expect(sendUserMessage).toHaveBeenCalledExactlyOnceWith('thr_a', 'hello A', expect.objectContaining({
+      harnessId: 'codex', providerId: 'default', credentialMode: 'native-login', expectedLatestTurnId: null,
+      submissionGuard: expect.any(Function), inheritHarnessPreferences: false
+    }))
+    expect(JSON.stringify(sendUserMessage.mock.calls)).not.toContain('local-order')
+    expect(runtimeMock.buildThreadEventSink).toHaveBeenCalledWith(harness.set, harness.get, expect.objectContaining({
+      quotaTurn: expect.objectContaining({ threadId: 'thr_a', turnId: 'accepted', continuation: quotaContinuation })
+    }))
+    expect(JSON.stringify(persistenceMock.saveQueuedMessagesForThread.mock.calls)).not.toContain('hello A')
+  })
+
+  it.each(['thread_busy', 'fetch_failed'])('never queues a quota continuation after %s', async (code) => {
+    const harness = makeHarness()
+    const sendUserMessage = vi.fn(async () => { throw new Error(JSON.stringify({ code, message: 'unavailable' })) })
+    const onQuotaAdmissionUnknown = vi.fn()
+    const input = makeInput(harness, { sendUserMessage }, { overrides: { quotaContinuation, onQuotaAdmissionUnknown } })
+    await expect(performPreparedThreadSend(input)).resolves.toBe(false)
+    expect(onQuotaAdmissionUnknown).toHaveBeenCalledTimes(code === 'fetch_failed' ? 1 : 0)
+    expect(sendUserMessage).toHaveBeenCalledOnce()
+    expect(harness.state.queuedMessages).toEqual([])
+    expect(harness.recoverActiveTurn).toHaveBeenCalledOnce()
+    expect(persistenceMock.saveQueuedMessagesForThread).not.toHaveBeenCalled()
+  })
+
+  it('drops the quota continuation before POST if its owner has changed during preparation', async () => {
+    const harness = makeHarness()
+    const sendUserMessage = vi.fn()
+    runtimeClientMock.getSettings.mockImplementationOnce(async () => {
+      harness.state.activeThreadId = 'thr_b'
+      return {}
+    })
+    const input = makeInput(harness, { sendUserMessage }, { overrides: { quotaContinuation },
+      expectedThreadStillActive: () => harness.state.activeThreadId === 'thr_a' })
+    await expect(performPreparedThreadSend(input)).resolves.toBe(false)
+    expect(sendUserMessage).not.toHaveBeenCalled()
+    expect(persistenceMock.saveQueuedMessagesForThread).not.toHaveBeenCalled()
+    expect(harness.state.activeThreadId).toBe('thr_b')
   })
 
   it('preserves messages queued mid-flight when a send fails with thread_busy', async () => {

@@ -45,7 +45,7 @@ function preset(id: PresetColorPaletteId, light: readonly string[], dark: readon
 // Column order: bg, sidebar, card, subtle, border, text, muted, accent, accent-soft, user bubble, bubble text.
 export const COLOR_PALETTE_PRESETS: readonly ColorPalettePreset[] = [
   preset('kun',
-    ['#fcfcfd', '#f5f6f8', '#ffffff', '#f4f6f9', '#e7e9ee', '#20242d', '#687083', '#5b78ff', '#eef2ff', '#f5f7fb', '#20242d'],
+    ['#fcfcfd', '#f5f6f8', '#ffffff', '#f4f6f9', '#e7e9ee', '#20242d', '#5a6275', '#5b78ff', '#eef2ff', '#f5f7fb', '#20242d'],
     ['#181818', '#181818', '#2c2c2c', '#2e2e2e', '#272727', '#d4d4d4', '#bfc1c4', '#78a3ea', '#353b46', '#2c2c2c', '#d4d4d4']),
   preset('sky',
     ['#f6f9ff', '#eaf1fd', '#ffffff', '#eef4fe', '#d5e3f7', '#0f2a4a', '#56708f', '#1f6feb', '#e2edff', '#dceaff', '#0f3a78'],

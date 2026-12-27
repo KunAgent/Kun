@@ -21,6 +21,14 @@ import {
   refreshGateFor
 } from './graph-store-refresh'
 
+// A thread stream can outlive the dashboard binding. Forward lifecycle hints
+// without projecting another thread's events onto the foreground cursor.
+const backgroundChanges = new Set<(threadId: string) => void>()
+export function subscribeBackgroundGraphChanges(listener: (threadId: string) => void) {
+  backgroundChanges.add(listener)
+  return () => { backgroundChanges.delete(listener) }
+}
+
 export { selectGraphPlanningCorrectionDraft } from './graph-planning-selection'
 export type { GraphThreadSyncStatus } from './graph-thread-observer'
 
@@ -33,6 +41,7 @@ export const useGraphStore = create<GraphViewState>((set, get) => ({
   childReturnTarget: null,
   selectedRunId: null,
   selectedNodeId: null,
+  swarmDetail: null,
   identity: null,
   profiles: [],
   evidence: [],
@@ -63,6 +72,7 @@ export const useGraphStore = create<GraphViewState>((set, get) => ({
         childRuns: {},
         selectedRunId: null,
         selectedNodeId: null,
+        swarmDetail: null,
         artifactPage: null,
         artifactContent: '',
         artifactLoading: false,
@@ -84,6 +94,7 @@ export const useGraphStore = create<GraphViewState>((set, get) => ({
       childRuns: {},
       selectedRunId: null,
       selectedNodeId: null,
+      swarmDetail: null,
       artifactPage: null,
       artifactContent: '',
       artifactLoading: false,
@@ -193,18 +204,21 @@ export const useGraphStore = create<GraphViewState>((set, get) => ({
   selectRun: (selectedRunId) => set({
     selectedRunId,
     selectedNodeId: null,
+    swarmDetail: null,
     artifactPage: null,
     artifactContent: '',
     artifactLoading: false
   }),
-  selectNode: (selectedNodeId) => set({
+  selectNode: (selectedNodeId, detail) => set({
     selectedNodeId,
+    swarmDetail: detail ?? null,
     artifactPage: null,
     artifactContent: '',
     artifactLoading: false
   }),
   setChildReturnTarget: (childReturnTarget) => set({
     childReturnTarget,
+    swarmDetail: null,
     selectedRunId: childReturnTarget.runId,
     selectedNodeId: childReturnTarget.nodeId
   }),
@@ -256,7 +270,12 @@ export const useGraphStore = create<GraphViewState>((set, get) => ({
   },
 
   receiveEvent: (event) => {
-    if (event.threadId !== get().threadId) return
+    if (event.threadId !== get().threadId) {
+      if (['run_created', 'run_status_changed', 'run_summary_recorded'].includes(event.event.type)) {
+        for (const listener of backgroundChanges) listener(event.threadId)
+      }
+      return
+    }
     const known = get().runs.find((run) => run.id === event.runId)
     // graphSeq is run-local; thread SSE cursor is separate. Gaps and advances
     // both converge via a coalesced silent snapshot — domain listEvents is not

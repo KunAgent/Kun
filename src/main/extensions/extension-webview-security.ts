@@ -7,6 +7,8 @@ import {
   type ExtensionExternalWebviewRecord,
   type ExtensionViewSessionRecord
 } from './extension-view-sessions'
+import { CANVAS_PARTITION } from '../../shared/canvas-browser'
+import type { CanvasGuests } from '../browser-use/canvas-guests'
 import { DEV_PREVIEW_PARTITION } from '../../shared/dev-preview-capture'
 import { isAppSandboxSource, type AppSandboxWebviewGuard } from '../app-sandbox/app-sandbox-guards'
 
@@ -21,6 +23,7 @@ type WebviewSecurityOptions = {
   isAllowedDevPreviewUrl(url: string): boolean
   isAuthorizedPrototypeFileUrl(url: string): boolean
   /** Gen UI / MCP App sandbox pages served from `kun-app://`. */
+  canvas?: Pick<CanvasGuests, 'prepareAttach' | 'didAttach'>
   appSandbox?: AppSandboxWebviewGuard
   onDenied?: (detail: { code: string; url?: string }) => void
 }
@@ -35,6 +38,12 @@ export function installWebviewSecurityGuards(options: WebviewSecurityOptions): v
 
     contents.on('will-attach-webview', (event, webPreferences, params) => {
       const src = typeof params.src === 'string' ? params.src : ''
+      const partition = String(params.partition ?? webPreferences.partition ?? '')
+      if (partition.startsWith(CANVAS_PARTITION)) {
+        if (!options.isTrustedWorkbench(contents) || !options.isAllowedDevPreviewUrl(src) ||
+            !options.canvas?.prepareAttach(contents, partition, src, webPreferences)) event.preventDefault()
+        return
+      }
       if (isAppSandboxSource(src)) {
         if (!options.appSandbox?.prepareAttach(contents, src, webPreferences, params as Record<string, unknown>)) {
           event.preventDefault()
@@ -93,6 +102,7 @@ export function installWebviewSecurityGuards(options: WebviewSecurityOptions): v
     })
 
     contents.on('did-attach-webview', (_event, guest) => {
+      if (options.canvas?.didAttach(contents, guest)) return
       if (options.appSandbox?.didAttach(contents, guest)) return
       const record = options.sessions.bindNextGuest(contents.id, guest)
       if (record) {

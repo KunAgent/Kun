@@ -19,6 +19,7 @@ import { shellSpawnEnv } from './builtin-tool-utils.js'
 import { collectWorkspaceDiagnostics, normalizeDiagnosticReport } from './lsp-diagnostics.js'
 import { getLanguageServer, resolveServerCommand } from './lsp-servers.js'
 import { handleNotification } from './lsp-notifications.js'
+import { LspFrameReader } from './lsp-frame-reader.js'
 
 const CLEANUP_DELAY = 30_000
 const REQUEST_TIMEOUT = 30_000
@@ -40,8 +41,6 @@ interface LspSession {
   pythonPath: string
   refCount: number
   cleanupTimer: NodeJS.Timeout | null
-  /** Sequential buffer for stdout framing. */
-  stdoutBuffer: Buffer
   /** Pending JSON-RPC requests awaiting a response, keyed by id. */
   pending: Map<string, PendingRequest>
   /** Monotonic request id counter. */
@@ -118,10 +117,23 @@ function killSession(session: LspSession): void {
   disposeSession(session, true)
 }
 
+function failSession(session: LspSession): void {
+  if (session.closed) return
+  markBrokenServer(session.workspaceRoot, session.serverKey)
+  sessions.delete(sessionKey(session.workspaceRoot, session.serverKey))
+  killSession(session)
+}
+
 function sendMessage(session: LspSession, message: Record<string, unknown>): void {
   const body = JSON.stringify(message)
   const chunk = `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`
-  session.process.stdin?.write(chunk)
+  if (session.closed) return
+  try {
+    if (!session.process.stdin || session.process.stdin.destroyed) return failSession(session)
+    session.process.stdin.write(chunk)
+  } catch {
+    failSession(session)
+  }
 }
 
 function handleResponse(session: LspSession, msg: Record<string, unknown>): void {
@@ -237,36 +249,19 @@ function handleServerRequest(session: LspSession, msg: Record<string, unknown>):
   }
 }
 
-function processBuffer(session: LspSession): void {
-  const headerSeparator = Buffer.from('\r\n\r\n')
-  while (true) {
-    const headerEnd = session.stdoutBuffer.indexOf(headerSeparator)
-    if (headerEnd === -1) return
-    const header = session.stdoutBuffer.subarray(0, headerEnd).toString('utf8')
-    const lengthMatch = header.match(/Content-Length:\s*(\d+)/i)
-    if (!lengthMatch) {
-      // Malformed; drop the header to resync.
-      session.stdoutBuffer = session.stdoutBuffer.subarray(headerEnd + headerSeparator.length)
-      continue
-    }
-    const contentLength = Number(lengthMatch[1])
-    const bodyStart = headerEnd + headerSeparator.length
-    if (session.stdoutBuffer.length < bodyStart + contentLength) return // incomplete
-    const body = session.stdoutBuffer.subarray(bodyStart, bodyStart + contentLength)
-    session.stdoutBuffer = session.stdoutBuffer.subarray(bodyStart + contentLength)
-    try {
-      const msg = JSON.parse(body.toString('utf8')) as Record<string, unknown>
-      if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
-        handleResponse(session, msg)
-      } else if (msg.id !== undefined && typeof msg.method === 'string') {
-        handleServerRequest(session, msg)
-        handleNotification(session, msg.method, msg.params)
-      } else if (typeof msg.method === 'string') {
-        handleNotification(session, msg.method, msg.params)
-      }
-    } catch {
-      // Malformed JSON; skip.
-    }
+function processFrame(session: LspSession, body: Buffer): void {
+  let msg: Record<string, unknown>
+  try {
+    msg = JSON.parse(body.toString('utf8'))
+  } catch {
+    return // A malformed JSON body does not affect the next framed message.
+  }
+  if (!msg || typeof msg !== 'object' || session.closed) return
+  if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
+    handleResponse(session, msg)
+  } else if (typeof msg.method === 'string') {
+    if (msg.id !== undefined) handleServerRequest(session, msg)
+    handleNotification(session, msg.method, msg.params)
   }
 }
 
@@ -329,6 +324,7 @@ async function initialize(session: LspSession): Promise<void> {
 }
 
 function sendRequest(session: LspSession, method: string, params: Record<string, unknown> | null): Promise<unknown> {
+  if (session.closed) return Promise.reject(new Error('LSP session closed'))
   return new Promise((resolve, reject) => {
     const id = String(session.nextId++)
     const timer = setTimeout(() => {
@@ -392,7 +388,7 @@ export async function acquireLspSession(workspaceRoot: string, serverKey: string
     return session
   } catch (err) {
     // If spawn/init fails, remove the placeholder so the next call can retry.
-    sessions.delete(key)
+    if (sessions.get(key) === sessionPromise) sessions.delete(key)
     throw err
   }
 }
@@ -427,7 +423,6 @@ async function createSession(workspaceRoot: string, serverKey: string): Promise<
     pythonPath: 'python3',
     refCount: 1,
     cleanupTimer: null,
-    stdoutBuffer: Buffer.alloc(0),
     pending: new Map(),
     nextId: 1,
     initialized: false,
@@ -441,34 +436,39 @@ async function createSession(workspaceRoot: string, serverKey: string): Promise<
   }
   activeSessions.add(session)
 
+  // ChildProcess errors and stdio stream errors are independent. Keep the
+  // listeners through shutdown for late EPIPE from a closing server.
+  const fail = () => failSession(session)
+  proc.on('error', fail)
+  proc.stdin?.on('error', fail)
+  proc.stdout?.on('error', fail)
+  proc.stderr?.on('error', fail)
+  const reader = new LspFrameReader()
   proc.stdout?.on('data', (chunk: Buffer) => {
-    session.stdoutBuffer = Buffer.concat([session.stdoutBuffer, chunk])
-    processBuffer(session)
+    if (session.closed) return
+    try {
+      reader.push(chunk, (body) => processFrame(session, body))
+    } catch {
+      fail()
+    }
   })
 
   proc.stderr?.on('data', (chunk: Buffer) => {
+    if (session.closed) return
     const lines = chunk
       .toString('utf-8')
       .split(/\r?\n/)
       .map((line) => line.trimEnd())
       .filter(Boolean)
     if (lines.length === 0) return
-    session.stderrLog.push(...lines)
+    session.stderrLog.push(...lines.slice(-STDERR_LOG_LIMIT))
     if (session.stderrLog.length > STDERR_LOG_LIMIT) {
       session.stderrLog.splice(0, session.stderrLog.length - STDERR_LOG_LIMIT)
     }
   })
 
-  proc.on('error', (err) => {
-    // Kill + reject pending rather than throwing (throw in an event handler
-    // becomes an uncaught exception).
-    markBrokenServer(workspaceRoot, serverKey)
-    killSession(session)
-    sessions.delete(sessionKey(workspaceRoot, serverKey))
-    void err
-  })
-
   proc.on('exit', (code, signal) => {
+    if (session.closed) return
     // Reject all pending requests so callers don't hang for 30s.
     if (!session.closing) {
       markBrokenServer(workspaceRoot, serverKey)
@@ -487,12 +487,11 @@ async function createSession(workspaceRoot: string, serverKey: string): Promise<
 
   try {
     await initialize(session)
+    if (session.closed) throw new Error('LSP session closed')
     clearBrokenServer(workspaceRoot, serverKey)
     return session
   } catch (err) {
-    markBrokenServer(workspaceRoot, serverKey)
-    killSession(session)
-    sessions.delete(sessionKey(workspaceRoot, serverKey))
+    failSession(session)
     throw err
   }
 }

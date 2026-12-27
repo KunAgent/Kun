@@ -1,3 +1,4 @@
+import { isStyleReview } from './experience-rules'
 import { isResponsiveReview } from './responsive-review'
 import type { DesignHtmlQualityAuditSibling, DesignHtmlQualityDetails, DesignHtmlQualityFinding, DesignHtmlQualityStatus } from './types'
 import { BODY_TEXT_SELECTOR_RE, CSS_RULE_BLOCK_RE, EMOJI_RE, FLUID_MEDIA_RULE_RE, GLOBAL_BOX_SIZING_RE, HEADING_SELECTOR_RE, SPACING_DECLARATION_RE, SPACING_TOKEN_RE, VISUAL_MEDIA_TAG_RE, normalizeQualityCode } from './patterns'
@@ -313,7 +314,7 @@ export function formatDesignHtmlQualityFindings(
 ): string[] {
   if (!findings || findings.length === 0) return []
   const ordered = findings
-    .filter(finding => !isResponsiveReview(finding))
+    .filter(finding => !isResponsiveReview(finding) && !isStyleReview(finding.code))
     .sort((a, b) => severityRank(a.severity) - severityRank(b.severity))
     .slice(0, limit)
   if (!ordered.length) return []

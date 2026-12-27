@@ -3,7 +3,7 @@ import { act, create } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { CODE_CANVAS_DIR, codeCanvasArtifactId } from './code-canvas'
+import { threadBoardId, threadDocumentId } from '../thread-whiteboard'
 import { canvasDocumentKey } from './canvas-persistence'
 import { useCanvasSelectionStore } from './canvas-selection-store'
 import { useCanvasShapeStore } from './canvas-shape-store'
@@ -11,14 +11,14 @@ import { createEmptyDocument } from './canvas-types'
 import { useApplyShapeOpsLive } from './use-apply-shape-ops-live'
 
 const threadId = 'thread-code'
-const documentKey = canvasDocumentKey(
-  '/workspace', codeCanvasArtifactId(threadId), CODE_CANVAS_DIR
-)
+const documentId = threadDocumentId(threadId)
+const boardArtifactId = threadBoardId(documentId)
+const documentKey = canvasDocumentKey('/workspace', boardArtifactId, `.kun-design/${documentId}`)
 
 function CodeReplayHarness(): null {
   useApplyShapeOpsLive(
     true, undefined, undefined, undefined, threadId, undefined, undefined,
-    undefined, documentKey, undefined, 'code'
+    { documentId, boardArtifactId, acceptThreadTurns: true }, documentKey
   )
   return null
 }

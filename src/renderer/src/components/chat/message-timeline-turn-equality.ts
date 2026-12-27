@@ -14,6 +14,7 @@ export function sameConversationTurnProps(
   return (
     sameTurnContent(prev.turn, next.turn) &&
     prev.isProcessing === next.isProcessing &&
+    prev.isLatestTurn === next.isLatestTurn &&
     prev.liveReasoning === next.liveReasoning &&
     prev.live === next.live &&
     prev.durationMs === next.durationMs &&

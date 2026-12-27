@@ -40,6 +40,79 @@ function fixture() {
     ctx, disable: () => { enabled = false }, connect: deps.agentFactory.connect, deps }
 }
 
+describe('delegated turn deadline', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it.each(['deadline', 'cancel'])('releases a non-settling prompt on %s and fences late callbacks', async (kind) => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.ctx.limits = { maxWallTimeMs: 100, maxSteps: 20, maxToolCallsPerStep: 2 }
+    f.deps.interruptSettleMs = 10
+    const controller = new AbortController()
+    const applyItem = vi.fn()
+    Object.assign(f.deps.turns, { applyItem })
+    let finish!: () => void
+    vi.mocked(f.session.runTurn).mockImplementation(() => new Promise((resolve) => {
+      finish = () => resolve({ status: 'completed' })
+    }))
+    const running = f.runtime.runTurn('thread', 'turn', controller.signal)
+    await vi.advanceTimersByTimeAsync(0)
+    const [, sink, signal] = vi.mocked(f.session.runTurn).mock.calls[0]
+    if (kind === 'cancel') controller.abort()
+    else await vi.advanceTimersByTimeAsync(100)
+    expect(signal.aborted).toBe(true)
+    expect(f.session.interrupt).toHaveBeenCalledOnce()
+    expect(f.finishTurn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(11)
+    expect(f.finishTurn).toHaveBeenCalledWith(expect.objectContaining(kind === 'deadline'
+      ? { status: 'failed', code: 'turn_wall_time_limit' } : { status: 'aborted' }))
+    expect(await running).toBe(kind === 'deadline' ? 'failed' : 'aborted')
+    expect(f.agent.close).toHaveBeenCalledOnce()
+    expect(f.session.detach).toHaveBeenCalledOnce()
+    await sink.emit([{ kind: 'item_created', threadId: 'thread', turnId: 'turn',
+      item: makeAssistantTextItem({ id: 'late', threadId: 'thread', turnId: 'turn', text: 'late', status: 'completed' }) }])
+    finish()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(applyItem).not.toHaveBeenCalled()
+    expect(f.deps.sessionCoordinator!.commit).not.toHaveBeenCalled()
+    expect(f.finishTurn).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('detaches a late session without starting a prompt after setup timed out', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.deps.turnLimits = { maxWallTimeMs: 50 }
+    f.deps.interruptSettleMs = 10
+    let open!: (session: HarnessSession) => void
+    vi.mocked(f.agent.startSession).mockImplementation(() => new Promise((resolve) => { open = resolve }))
+    const running = f.runtime.runTurn('thread', 'turn', new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(61)
+    expect(f.finishTurn).toHaveBeenCalledWith(expect.objectContaining({ code: 'turn_wall_time_limit' }))
+    expect(await running).toBe('failed')
+    open(f.session)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.session.detach).toHaveBeenCalledOnce()
+    expect(f.session.runTurn).not.toHaveBeenCalled()
+    expect(f.agent.close).toHaveBeenCalledOnce()
+  })
+
+  it('reports timeout rather than cancellation when the transport promptly acknowledges interrupt', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.deps.turnLimits = { maxWallTimeMs: 50 }
+    vi.mocked(f.session.runTurn).mockImplementation((_input, _sink, signal) => new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve({ status: 'cancelled' }), { once: true })
+    }))
+    const running = f.runtime.runTurn('thread', 'turn', new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(51)
+    expect(f.finishTurn).toHaveBeenCalledWith(expect.objectContaining({ code: 'turn_wall_time_limit' }))
+    expect(await running).toBe('failed')
+    expect(f.agent.close).not.toHaveBeenCalled()
+    expect(f.session.detach).toHaveBeenCalledOnce()
+  })
+})
+
 describe('session runtime last admission boundaries', () => {
   it('waits for native output persistence before committing continuation or completing the turn', async () => {
     const f = fixture()

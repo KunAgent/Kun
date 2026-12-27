@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import type { BrowserWindow } from 'electron'
+import { app, type BrowserWindow } from 'electron'
 
 export async function relay(binary: string) {
   const credential = randomUUID()
@@ -79,7 +79,13 @@ export async function startRouteTest(binary: string) {
         await wait('input delivery', 'routeState().control', () => inputs() > before)
       }
       await wait('first direct frame', "routeState().ready && routeState().link.includes('直连')")
-      await evaluate("window.originalStream = document.getElementById('video').srcObject; document.getElementById('control').click()")
+      // The production viewer refuses control in a hidden or unfocused window. Exercise
+      // that boundary using a real foreground receiver, not a mocked document.hasFocus.
+      window.show()
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      window.focus()
+      await wait('foreground receiver', '!document.hidden && document.hasFocus() && routeState().ready')
+      await evaluate("window.originalStream = document.getElementById('video').srcObject; if (!routeState().control) document.getElementById('control').click(); void 0")
       await wait('acquire', 'routeState().control')
       await wait('direct renewal', 'routeState().control', () => calls.includes('desktop.session.get'))
       assert.equal(calls.filter(value => value === 'desktop.session.reconnect').length, 0)

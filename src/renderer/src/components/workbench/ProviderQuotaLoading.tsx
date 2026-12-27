@@ -4,7 +4,10 @@ import { QuotaSummarySkeleton } from '../usage/QuotaSummarySkeleton'
 
 const SLOW_QUOTA_LOAD_MS = 8_000
 
-export function ProviderQuotaLoading({ waitingForData = true }: { waitingForData?: boolean }): ReactElement {
+export function ProviderQuotaLoading({ waitingForData = true, partial = false }: {
+  waitingForData?: boolean
+  partial?: boolean
+}): ReactElement {
   const { t } = useTranslation('common')
   const [slow, setSlow] = useState(false)
 
@@ -15,7 +18,7 @@ export function ProviderQuotaLoading({ waitingForData = true }: { waitingForData
   }, [waitingForData])
 
   return (
-    <div className="kq-board" data-provider-quota-loading>
+    <div className="kq-board" data-provider-quota-loading={!partial || undefined} data-quota-preview={partial || undefined}>
       <div className="provider-quota-load-status" role="status">
         <svg
           className="provider-quota-loader kq-spin"
@@ -33,7 +36,7 @@ export function ProviderQuotaLoading({ waitingForData = true }: { waitingForData
           {slow ? <p>{t('usagePanelQuotaSlowHint')}</p> : null}
         </div>
       </div>
-      <QuotaSummarySkeleton />
+      {!partial && <QuotaSummarySkeleton />}
     </div>
   )
 }

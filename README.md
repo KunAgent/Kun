@@ -5,7 +5,7 @@
 <h1 align="center">Kun</h1>
 
 <p align="center">
-  A local-first AI workbench for code, documents, notebooks, and multi-Agent work.
+  A local-first AI workbench for coding, design, documents, and notebooks with multiple Agents.
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   &nbsp;·&nbsp;
   <a href="https://www.kun-agent.com/docs">Docs</a>
   &nbsp;·&nbsp;
-  <a href="./release/release-v0.4.10.md">Changelog (0.4.10)</a>
+  <a href="./release/release-v0.4.12.md#english">Changelog (0.4.12)</a>
   &nbsp;·&nbsp;
   <a href="./SECURITY.md">Security</a>
   &nbsp;·&nbsp;
@@ -33,9 +33,19 @@
   </picture>
 </p>
 
+## Try Kun 0.4.12
+
+| New on desktop | Try it out |
+| --- | --- |
+| [<img src="./release/previews/v0.4.12/1.webp" width="168" alt="Infinite Canvas: link a terminal selection to a chat">](docs/architecture/infinite-canvas-agent-links.zh-CN.md) | **[Infinite Canvas](docs/architecture/infinite-canvas-agent-links.zh-CN.md) · Share just the error**<br>Open a terminal and a Code chat on the same canvas. Select the error lines, click the terminal’s link icon, then choose the chat and **Once**. Review the preview, click **Attach**, and send your question. Attaching text does not grant control of the terminal. |
+| [<img src="./release/previews/v0.4.12/2.webp" width="168" alt="Parametric 3D modeling: resize a five-hole mounting plate">](docs/SCULTA_3D.md) | **[Parametric 3D modeling](docs/SCULTA_3D.md) · Resize a mounting plate**<br>Pick a project in **Artifacts**, then choose **3D printing → Start with a mounting plate**. Enable Sculta when prompted. Change `width` from 80 to 96 mm and click **Rebuild** to see the corner holes move. Save a new version to export 3MF or STL. |
+| [<img src="./release/previews/v0.4.12/3.webp" width="168" alt="Swarm: parallel tasks feed into a single report">](docs/graph-mode.en.md) | **[Swarm](docs/graph-mode.en.md) · Check test coverage in parallel**<br>Enable **Graph orchestration** under **Settings → Labs → Automation**. In a main Code chat, select Kun Agent and Agent mode. Send `/swarm Check frontend and backend test coverage separately, then summarize the gaps.` Expand the task tree in the sidebar to see progress and results. |
+
+[Read the full 0.4.12 release notes and compatibility tips →](release/release-v0.4.12.md#english)
+
 ## Why Kun
 
-Kun is a cross-platform desktop app backed by a single local HTTP/SSE runtime (`kun serve`). Instead of splitting coding, writing, papers, GPU notebooks, remote control, and Agent chats across separate tools, every surface shares the same threads, approvals, memory, model setup, and cache-first runtime on your machine.
+Collect sources in Work, attach the workspace to a Code chat as a read-only knowledge base, and review a prototype on the Design canvas before asking an Agent to implement it. The desktop app and terminal share a local HTTP/SSE runtime (`kun serve`), so you can switch between them without losing your thread, model settings, or pending approvals.
 
 <table>
   <tr>
@@ -50,12 +60,12 @@ Kun is a cross-platform desktop app backed by a single local HTTP/SSE runtime (`
 
 ## Core workspaces
 
-- **Code & Design**: Single- or multi-folder projects with integrated terminal, Git worktrees, diffs, change inspection, and encoding-aware text preview. Iterate on multi-screen UI layouts on the live **Design canvas**—with bounded previews and thumbnails—before handing the approved direction to an Agent to build. Mount a Work workspace as a read-only structural knowledge base inside any Code thread, and preview live browser sessions in a dockable floating window that pauses the AI whenever you take over.
-  - Open an HTTPS site in the desktop sidebar browser and click the **key icon** beside the address bar. On macOS, choose a local browser profile such as Chrome or Arc. You may see a Keychain prompt. All desktop platforms also accept your own cookie JSON or Netscape `cookies.txt` export up to 2 MB. Kun imports cookies that apply to the current host and reloads the page. The sidebar shares sign-ins across workspaces and keeps them separate from temporary Agent sessions. Use the same menu to clear the site’s cookies in Kun.
-- **Work, Papers & LaTeX**: Organize sessions, Markdown, code, and Office files (`.docx`, `.xlsx`, `.pptx`) in tabs and split panes—rewrite, expand, or quote selected text, edit spreadsheets, or ask Kun to analyze selected cells. An integrated **paper library** opens each PDF in its own tab with a scoped assistant, citation jump-back, and draft-first quotes. Create or import **LaTeX paper projects** (Source, Split, and PDF views) with local `latexmk` or an on-demand checksum-verified TinyTeX toolchain, two-way SyncTeX, library `\cite` completion, and staged edits reviewed before compiling.
-- **Notebooks & Colab training**: Open the dedicated **Notebook** space to create, import, or resume `.ipynb` files on Google Colab GPU/TPU runtimes (including high-memory accelerators where eligible) or local and remote Jupyter servers—run cells, inspect kernel variables, forward ports, upload folders, mount Google Drive at `/content/drive` for persistence, and work alongside the Notebook Assistant. In Code, monitor multi-account `google-colab-cli` training jobs (managed in an isolated virtualenv) with logs, metrics, GPU/VRAM/system trends, pre-launch approval, idle auto-stop, and low-CU alerts.
-- **Agent chats & orchestration**: Hold one-on-one or group chats in Code with persistent personal Agents and external coding Agents. Switch ready Agents directly from the model picker (with handoff notices on compatible threads), tune reasoning effort with a dedicated slider, reference individual tasks or workers from the composer's activity capsule, and inspect shared room approvals or single-turn runs. Turn on **Autopilot** to delegate work into isolated workspaces tracked in a **Topic Brief**—changes merge locally only after checks and review pass, and are never pushed automatically. For complex turns inside Kun's native runtime, per-turn **Graph Mode** compiles work into a validated execution graph.
-- **Models, subscriptions & local gateway**: Bring your own API keys, subscriptions, or local models—covering DeepSeek (including native web search/fetch and ASR/TTS), OpenAI, Anthropic, Gemini, Kimi, GLM, Qwen, MiniMax, xAI, OpenRouter, Amazon Bedrock, Azure OpenAI, Ollama, LM Studio, and dozens more presets, alongside subscription discovery and quota tracking in the composer and per-Agent usage views. Reuse the same provider configuration from other tools through the built-in local model gateway.
+- **Code**: Work across one or more folders with a terminal, Git worktrees, and the Change Inspector. Filter unreviewed files by path, comment on diffs, and mark each file as reviewed. Preview pages in a dockable browser or connect local iOS and Android simulators and USB devices in the right panel (iOS Simulator requires macOS). HTTPS sidebar and dev-preview browsers can import a local sign-in on request.
+- **Design & 3D**: Preview multi-screen prototypes on the [Design canvas](docs/DESIGN_MODE.md) and export boards as PDF, HTML ZIP, or GIF. Build a 3D scene or import GLB, self-contained glTF, OBJ, and STL models. Interactive previews work without Blender. With [Blender 4.2+](docs/BLENDER_3D.md), render 3D presentation boards locally and export a PNG or an editable `.blend` project.
+- **Work, Papers & LaTeX**: Organize sessions, Markdown, code, and Office files (`.docx`, `.xlsx`, `.pptx`) in tabs and split panes. Rewrite, expand, or quote selected text, and edit or analyze spreadsheets. Restore Markdown drafts from local history and compare external changes before saving. Search the **paper library** by title, DOI, or arXiv link and compare papers. Each PDF has its own assistant, links back to citations, and quotes you can review in a draft before sending. Create or import **LaTeX paper projects** with local `latexmk` or on-demand TinyTeX, two-way SyncTeX, `\cite` completion, and staged edits reviewed before compiling.
+- **Notebooks & Colab training**: Create, import, or resume `.ipynb` files on Google Colab GPU/TPU runtimes or local and remote Jupyter servers. Run cells, inspect kernel variables, forward ports, upload folders, and mount Google Drive for persistence, with a Notebook Assistant alongside. In Code, monitor multi-account Colab training jobs with logs, metrics, GPU/VRAM trends, pre-launch approval, idle auto-stop, and low-CU alerts.
+- **Agent chats & orchestration**: Hold one-on-one or group chats in Code with personal Agents and external coding Agents. Switch ready Agents from the model picker, tune reasoning effort up to **Ultra**, and inspect room approvals or single-turn runs. Schedule composer sends with quick presets, including off-peak 00:35; queued items can leave from the tray, and a miss of more than 15 minutes pauses by default. Turn on **Autopilot** to delegate work into isolated workspaces tracked in a **Topic Brief**—changes merge locally only after checks and review pass, and are never pushed automatically. Use `/swarm` to run independent tasks in parallel with **Graph Mode** for one request. Set a deadline for Kun to follow selected chats, notify you, or check results. You still handle approvals.
+- **Models, subscriptions & local gateway**: Bring API keys, subscriptions, or local models—DeepSeek (including native web search/fetch and ASR/TTS), OpenAI, Anthropic, Gemini, Kimi, GLM, Qwen, MiniMax, xAI, OpenRouter, Amazon Bedrock, Azure OpenAI, Ollama, LM Studio, and dozens more presets. The composer shows live subscription quotas and per-Agent usage. Other tools can reuse the same provider setup through the built-in local model gateway.
 
 <details>
 <summary>Supported external Agents &amp; shared runtime tools</summary>
@@ -63,7 +73,7 @@ Kun is a cross-platform desktop app backed by a single local HTTP/SSE runtime (`
 Kun treats both its built-in loop and external engines as first-class participants through `DelegatedTurnRuntime`:
 
 - **First-class engines**: Kun, Claude Code, Codex, Cursor, Antigravity (ACP), OpenCode, Devin, and Pi.
-- **Additional ACP &amp; terminal CLIs**: Built-in detection for GitHub Copilot CLI, Cline CLI, Kimi Code, MiniMax Code, Goose, Factory Droid, Grok Build, Qoder CLI, MiMo Code, Hermes Agent, and terminal-hosted CLIs, plus custom ACP or terminal Agents.
+- **Additional ACP &amp; terminal CLIs**: Built-in detection for GitHub Copilot CLI, Cline CLI, Kimi Code, MiniMax Code, Goose, Factory Droid, Grok Build, Qoder CLI, MiMo Code, Hermes Agent, DevEco Code, and terminal-hosted CLIs, plus custom ACP or terminal Agents.
 - **Shared `kun-tools` MCP bridge**: Compatible external Agents can access turn-scoped Kun capabilities—such as budgeted repository lookup (`fast_context`), editable Excalidraw whiteboards, UI design boards, inline interactive widgets, MCP servers, Skills, memory, and delegation—always bound by the active turn's approval and sandbox grants.
 
 </details>
@@ -72,11 +82,12 @@ Kun treats both its built-in loop and external engines as first-class participan
 
 | Area | What's included |
 | --- | --- |
-| **Canvas, widgets &amp; artifacts** | Ask Kun for governed **reports, charts, and diagrams** saved to a thumbnail-indexed artifacts library; co-edit saved **Excalidraw whiteboard** boards (exportable to `.excalidraw`); prototype components inline; or install **interactive HTML widgets** as standalone desktop mini-apps with local state and confirmation-gated follow-ups back to the source thread. |
-| **Daily notes &amp; desktop to-dos** | Open a standalone window (`Cmd+Shift+D` on macOS, `Ctrl+Shift+D` elsewhere) or dock it beside Code and Work. Stored daily as plain local Markdown with lists, groups, tags, attachments, Today / Next 7 days / Inbox filters, List / Quadrant / Calendar views, unfinished-task rollover, optional conflict-aware cloud sync, and direct handoff or progress sync with Agent sessions. |
-| **Phone &amp; remote desktop** | One remote-access switch manages paired phones, browser access, and **built-in computer-to-computer remote desktop** (separate host/controller controls across macOS, Windows x64, and Linux). Phones can connect **without signing in** over LAN, Tailscale, or your own tunnel via single-use 5-minute pairing codes that bypass the official relay. Scope grants per device (view-only vs. control), optionally enable manual macOS lock-screen unlock via one-time encrypted challenge, and send HTML project files to paired phones for offline reading. |
+| **[Kun Reader](docs/KUN_READER.md)** | Extract the current page in the built-in browser or use **Import web pages** in the knowledge base menu for up to five public links. Compare sources, save Markdown, or add text to a chat draft. For daily or interval schedules, enable **Run only when web pages change** to skip model calls when the text is unchanged after the first successful run. |
+| **Whiteboards, widgets &amp; artifacts** | Revisit and update reports, charts, and diagrams in Artifacts. Draw with an Agent on an Excalidraw whiteboard, animate data flows step by step, and export `.excalidraw`, animated SVG, GIF, or MP4 (requires a compatible encoder). Preview interactive HTML widgets in chat or install them as desktop mini-apps that keep state locally. Confirm before sharing that state in a follow-up. |
+| **To-dos** | Open a standalone window (`Cmd+Shift+D` on macOS, `Ctrl+Shift+D` elsewhere) or dock it beside Code and Work. Stored daily as plain local Markdown with lists, groups, tags, attachments, Today / Next 7 days / Inbox filters, List / Quadrant / Calendar views, unfinished-task rollover, optional conflict-aware cloud sync, and handoff or progress sync with Agent sessions. Optional **Dida365 / TickTick** two-way sync keeps credentials on this device; disconnecting or a remote delete keeps local notes by default. |
+| **Phone &amp; remote desktop** | The **Remote Control Center** manages paired phones, browser access, and computer-to-computer sessions across macOS, Windows x64, and Linux. Phones can connect **without signing in** over LAN, Tailscale, or your own tunnel via single-use 5-minute pairing codes. Sessions start view-only; grant control per device, optionally unlock a locked Mac with a one-time encrypted challenge, extend a Mac as a wireless display, transfer files after local confirmation, pass through a remote microphone when you enable it, keep a Mac awake during an active session, and send HTML project files to paired phones for offline reading. |
 | **Connections, IM &amp; automation** | Connect optional **GitHub App** and **Gmail** integrations, or bind a private personal Agent to **Feishu / Lark** or **WeChat** using official QR flows (no public inbound server needed). Extend Kun with project- or user-scoped **MCP servers and Skills** (plus a bundled skill pack), visual **Workflows &amp; Loops**, **searchable bulk-managed scheduled tasks**, runtime **Hooks**, and the **Extension platform** (including lightweight read-only native mobile views). |
-| **Voice &amp; desktop companions** | Dictate with local Whisper or provider speech-to-text and listen with on-demand local `sanoTTS` read-aloud or provider TTS. Optionally wake a **desktop companion** (Xiao Kun, iKun, Whale Girl, or Kuro the procedural black cat) under **Settings → Pets** for quick chats, voice input, task bubbles, friend visits, and KuroCat / Codex pet imports. Companions are hidden by default and only react to coarse activity states—never reading typed text or audio. |
+| **Voice &amp; desktop companions** | Dictate with local Whisper or provider speech-to-text and listen with on-demand local `sanoTTS` read-aloud or provider TTS. On macOS and [Windows](docs/kundive-windows.md), use [KunDive Live](docs/kundive-live.md) to ask follow-up questions about one window, interrupt replies, or annotate the screen. Pair system dictation with a regular model or authorize a Live provider to receive microphone audio and window frames. Standard builds offer conversation, guidance, and rehearsal without editing the window. Optionally wake a **desktop companion** (Xiao Kun, iKun, Whale Girl, or Kuro the procedural black cat) under **Settings → Pets**. Companions are hidden by default and only react to coarse activity states—never reading typed text or audio. |
 
 ## A quick look
 
@@ -90,8 +101,9 @@ Kun treats both its built-in loop and external engines as first-class participan
 ## Local-first by design
 
 - **Your data stays on your machine.** Threads, turns, approvals, usage, and daily notes live locally (append-only JSONL logs and local Markdown), with one Service Manager owning writes per data directory. With cloud models, only the context for the active request leaves for the provider you chose.
-- **Explicit approval &amp; scoped trust.** Tool calls, workspace roots, remote desktop grants, and launcher installs ask for permission first. Memory records, group chats, and IM text replies never widen permissions.
-- **Inspectable long-term memory.** Threads and durable memory stay separated with provenance metadata. Inspect, edit, or delete saved memories inside a personal Agent's info panel; memory consolidation proposes merges for review rather than overwriting records silently.
+- **Explicit approval &amp; scoped trust.** Tool calls, workspace roots, remote desktop grants, and launcher installs ask for permission first. Remote sessions start view-only. KunDive does not record automatically. Memory records, group chats, and IM text replies never widen permissions.
+- **Choose how to translate.** Translate a draft before sending, look up a selection, or read a reply in two languages. Translation sends the text to the public MyMemory service or your selected model. Avoid sensitive text.
+- **Manage long-term memory.** [Automatic memory](docs/routine-memory.zh-CN.md) is on for new desktop profiles and stays off if you disabled it. Kun and Code can share conventions such as “use pnpm” within the same authorized project. In **Settings → Memory**, check the [timeline](docs/memory-timeline.zh-CN.md), set a temporary exception, or correct an earlier value. Edit or delete records in a personal Agent’s info panel. Memory consolidation only proposes merges for review.
 - **Cache-first runtime shared by GUI &amp; TUI.** An immutable prompt prefix, bounded caches, and summary or windowed compaction focus tokens on real work. The desktop workbench and inline terminal TUI attach to the same `kun serve` instance so sessions, plans, and approvals stay in sync.
 
 ## Get started
@@ -108,13 +120,11 @@ Kun treats both its built-in loop and external engines as first-class participan
 
 On Debian/Ubuntu, install the `.deb` package with `sudo apt install ./Kun-*.deb` so dependencies such as `libnotify4` are resolved automatically (`dpkg -i` does not pull missing dependencies).
 
-See the [0.4.10 changelog](release/release-v0.4.10.md) for release details.
-
 ## Run from source
 
 Requires **Node.js 22.19+**. `npm run dev` does not require Rust or Cargo.
 
-**Production builds and installers:** On macOS and Linux, `npm run build` (also run by `npm run dist:mac`, `npm run dist:linux` and `npm run dist:linux:arm64`) requires a stable Rust toolchain with Cargo. [`scripts/build-service-manager-helper.cjs`](scripts/build-service-manager-helper.cjs) builds the bundled `kun-service-manager` helper, an opt-in gateway that manages the Node Service Manager backend. Install Rust via rustup, or set `CARGO` to the path of your Cargo executable. Install the matching Rust targets with `rustup target add`: `aarch64-apple-darwin` and `x86_64-apple-darwin` for the universal macOS helper (also requires Xcode command-line tools for `xcrun lipo`), or `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` on Linux for x64 / arm64. Windows builds do not build this helper. Installed apps do not require Rust or Cargo at runtime.
+**Production builds and installers:** On macOS and Linux, `npm run build` (also used by `npm run dist:mac`, `npm run dist:linux`, and `npm run dist:linux:arm64`) needs a stable Rust toolchain with Cargo. [`scripts/build-service-manager-helper.cjs`](scripts/build-service-manager-helper.cjs) builds the bundled `kun-service-manager` helper. Install Rust via rustup, or set `CARGO` to your Cargo executable. Add the matching targets with `rustup target add`: `aarch64-apple-darwin` and `x86_64-apple-darwin` for the universal macOS helper (also requires Xcode command-line tools for `xcrun lipo`), or `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu` on Linux. Windows builds skip this helper. Installed apps do not need Rust or Cargo at runtime.
 
 ```bash
 git clone --branch develop https://github.com/KunAgent/Kun.git

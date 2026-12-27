@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setBoundedMap } from '../../shared/bounded-collection.js'
 import { atomicWriteFile } from './atomic-write.js'
 import type { RuntimeEvent } from '../../contracts/events.js'
 
@@ -17,12 +18,20 @@ const cursorFileState = new Map<string, {
   seq: number | null
 }>()
 
+// highestSeq runs before each live delta. Share cold reads (including ENOENT)
+// until the single writer takes over. Eviction never discards append state.
+const cursorReads = new Map<string, number | Promise<number | null>>()
+const CURSOR_READ_MAX_THREADS = 512
+
 export function clearCursorCheckpointState(threadDir: string): void {
-  cursorFileState.delete(join(threadDir, 'events.cursor'))
+  const path = join(threadDir, 'events.cursor')
+  cursorFileState.delete(path)
+  cursorReads.delete(path)
 }
 
 export function resetCursorCheckpointState(): void {
   cursorFileState.clear()
+  cursorReads.clear()
 }
 
 export async function persistCursorCheckpoint(threadDir: string, seq: number): Promise<void> {
@@ -31,6 +40,7 @@ export async function persistCursorCheckpoint(threadDir: string, seq: number): P
   if (!state) {
     state = { dirEnsured: false, size: null, seq: null }
     cursorFileState.set(path, state)
+    cursorReads.delete(path)
   }
   if (!state.dirEnsured) {
     await mkdir(threadDir, { recursive: true, mode: 0o700 })
@@ -67,18 +77,35 @@ export async function persistCursorCheckpointEvent(
   return true
 }
 
-export async function loadCursorCheckpoint(threadDir: string): Promise<number> {
-  const known = cursorFileState.get(join(threadDir, 'events.cursor'))
-  // Only trust a value this process actually appended; a state entry created
-  // by a failed write must fall through to the file.
-  if (known?.seq !== null && known?.seq !== undefined) return known.seq
+async function readCursorCheckpoint(path: string): Promise<number | null> {
   try {
-    const lines = (await readFile(join(threadDir, 'events.cursor'), 'utf8')).trim().split('\n')
+    const lines = (await readFile(path, 'utf8')).trim().split('\n')
     const value = Number.parseInt(lines.at(-1) ?? '', 10)
-    return Number.isSafeInteger(value) && value >= 0 ? value : 0
-  } catch {
-    return 0
+    return Number.isSafeInteger(value) && value >= 0 ? value : null
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 0 : null
   }
+}
+
+export async function loadCursorCheckpoint(threadDir: string): Promise<number> {
+  const path = join(threadDir, 'events.cursor')
+  const known = cursorFileState.get(path)
+  if (known?.seq != null) return known.seq
+  let read = cursorReads.get(path)
+  if (typeof read === 'number') return read
+  if (!read) {
+    read = readCursorCheckpoint(path)
+    // An in-flight or failed first append leaves the file contents uncertain.
+    if (!known) setBoundedMap(cursorReads, path, read, CURSOR_READ_MAX_THREADS)
+  }
+  const seq = await read
+  // Never repopulate after append, eviction or clear. Keep only the number,
+  // not the request context of a settled promise; retry I/O and parse failures.
+  if (cursorReads.get(path) === read) {
+    if (seq === null) cursorReads.delete(path)
+    else cursorReads.set(path, seq)
+  }
+  return cursorFileState.get(path)?.seq ?? seq ?? 0
 }
 
 export function updateHighestSeqCache(input: {

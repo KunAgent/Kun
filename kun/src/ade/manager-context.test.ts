@@ -100,7 +100,7 @@ function makeDeps(overrides: {
 
 describe('createAdeManagerContext', () => {
   it('renders the delegation contract, team state, and harness menu', async () => {
-    const block = await createAdeManagerContext(makeDeps({
+    const { content: block } = await createAdeManagerContext(makeDeps({
       team: team({ workers: [worker()] }),
       dispatches: [dispatch()],
       questions: [question()],
@@ -116,7 +116,7 @@ describe('createAdeManagerContext', () => {
 
   it('carries the user dispatch preference beside the team state, never cut by the size cap', async () => {
     const preference = '- UI work: claude-code / opus\n' + 'x'.repeat(1_800)
-    const block = await createAdeManagerContext({
+    const { content: block } = await createAdeManagerContext({
       ...makeDeps({ team: team({ workers: [worker()] }), harnessSummary: 'Graph worker harnesses: kun (Kun) — native loop' }),
       dispatchPreference: () => preference
     })({ threadId: 'thr_mgr' })
@@ -127,15 +127,27 @@ describe('createAdeManagerContext', () => {
   })
 
   it('leaves the preference out when it is blank or new work is off', async () => {
-    const blank = await createAdeManagerContext({ ...makeDeps(), dispatchPreference: () => '   ' })({ threadId: 'thr_mgr' })
+    const { content: blank } = await createAdeManagerContext({ ...makeDeps(), dispatchPreference: () => '   ' })({ threadId: 'thr_mgr' })
     expect(blank).not.toContain('user_dispatch_preferences')
-    const off = await createAdeManagerContext({ ...makeDeps(), dispatchPreference: () => 'use codex' })({
+    const { content: off } = await createAdeManagerContext({ ...makeDeps(), dispatchPreference: () => 'use codex' })({
       threadId: 'thr_mgr', newWorkAllowed: false })
     expect(off).not.toContain('user_dispatch_preferences')
   })
 
+  it('defers automatic helpers for proposals, active dispatches and outstanding review, not settled work', async () => {
+    const state = (dispatches: DispatchRecord[], intents: AgentDispatchIntent[] = []) =>
+      createAdeManagerContext({ ...makeDeps({ dispatches }), dispatchIntents: { list: async () => intents } })({ threadId: 'thr_mgr' })
+    const completed = dispatch({ state: 'completed', workerReport: { summary: 'done', outcome: 'succeeded', submittedAt: NOW } })
+    expect((await state([], [intent()])).hasPendingWork).toBe(true)
+    expect((await state([dispatch({})])).hasPendingWork).toBe(true)
+    expect((await state([completed])).hasPendingWork).toBe(true)
+    const settled = await state([{ ...completed, verdict: { status: 'passed', checks: [] } }], [intent({ state: 'completed' })])
+    expect(settled.hasPendingWork).toBe(false)
+    expect(settled.content).not.toContain('report awaiting review')
+  })
+
   it('marks terminal dispatches with a worker report as awaiting review', async () => {
-    const block = await createAdeManagerContext(makeDeps({
+    const { content: block } = await createAdeManagerContext(makeDeps({
       dispatches: [dispatch({
         state: 'completed',
         workerReport: {
@@ -149,7 +161,7 @@ describe('createAdeManagerContext', () => {
   })
 
   it('shows dispatch cards that have not started a worker yet', async () => {
-    const block = await createAdeManagerContext({
+    const { content: block } = await createAdeManagerContext({
       ...makeDeps({ team: null }),
       nowMs: () => Date.parse(NOW),
       dispatchIntents: { list: async () => [
@@ -172,7 +184,7 @@ describe('createAdeManagerContext', () => {
   })
 
   it('keeps recently failed dispatches without a report in view', async () => {
-    const block = await createAdeManagerContext({
+    const { content: block } = await createAdeManagerContext({
       ...makeDeps({ dispatches: [dispatch({
         state: 'failed',
         failureReason: 'Interrupted by a Kun runtime restart before the worker started this assignment; no work was done.'
@@ -187,7 +199,7 @@ describe('createAdeManagerContext', () => {
     const rerouted = intent({ state: 'running', startRequestId: 'adi_1:start', replacementCount: 0,
       payload: { items: [{ fallbackCount: 1 }] } })
     const { workerId } = workerDispatchIds(rerouted, 0)
-    const block = await createAdeManagerContext({
+    const { content: block } = await createAdeManagerContext({
       ...makeDeps({ dispatches: [dispatch({ workerId, state: 'failed', failureReason: 'model refused' })] }),
       dispatchIntents: { list: async () => [rerouted] },
       nowMs: () => Date.parse(NOW)
@@ -197,7 +209,7 @@ describe('createAdeManagerContext', () => {
   })
 
   it('still returns guidance when no team exists yet', async () => {
-    const block = await createAdeManagerContext(makeDeps({
+    const { content: block } = await createAdeManagerContext(makeDeps({
       team: null
     }))({ threadId: 'thr_mgr' })
     expect(block).toContain('manager of this ADE team workspace')
@@ -205,7 +217,7 @@ describe('createAdeManagerContext', () => {
   })
 
   it('keeps existing-team guidance without suggesting new dispatches when disabled', async () => {
-    const block = await createAdeManagerContext({
+    const { content: block } = await createAdeManagerContext({
       ...makeDeps({ team: team({ workers: [worker()] }) }),
       canStartNewWork: () => false
     })({ threadId: 'thr_mgr' })
@@ -220,7 +232,7 @@ describe('createAdeManagerContext', () => {
       worker({ workerId: `wrk_${i}`, label: `w${i}` }))
     const dispatches = Array.from({ length: 20 }, (_, i) =>
       dispatch({ dispatchId: `dsp_${i}`, state: 'accepted' }))
-    const block = await createAdeManagerContext(makeDeps({
+    const { content: block } = await createAdeManagerContext(makeDeps({
       team: team({ workers }),
       dispatches
     }))({ threadId: 'thr_mgr' })
@@ -230,7 +242,7 @@ describe('createAdeManagerContext', () => {
   it('tolerates store failures and reports an ended team as absent', async () => {
     const deps = makeDeps({ team: team({ status: 'ended' }) })
     deps.dispatches = { list: async () => { throw new Error('io') } }
-    const block = await createAdeManagerContext(deps)({ threadId: 'thr_mgr' })
+    const { content: block } = await createAdeManagerContext(deps)({ threadId: 'thr_mgr' })
     expect(block).toContain('No team exists yet')
     expect(block).not.toContain('Workers (')
   })

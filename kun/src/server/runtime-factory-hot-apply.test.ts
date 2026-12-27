@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
+import { KunCapabilitiesConfig } from '../contracts/capabilities.js'
 import { localModelGatewayApplyIssue } from './runtime-factory-config.js'
 import { createKunServeRuntime } from './runtime-factory.js'
 
@@ -70,6 +72,27 @@ async function enableGatewayInRegistry(runtime: Awaited<ReturnType<typeof serveR
     localModelGateway: { enabled, exposeProviderModels: false }
   })
 }
+
+it('revokes only the default assistant’s capture lifetime on memory opt-out, including across a fast opt-in', async () => {
+  const capabilities = (enabled: boolean) => KunCapabilitiesConfig.parse({ memory: { enabled } })
+  const runtime = await serveRuntime({ capabilities: capabilities(false) })
+  const { deps, agentMemory } = runtime.rooms!
+  expect(agentMemory.enabled(KUN_DEFAULT_AGENT_ID)).toBe(false)
+  expect(agentMemory.enabled('another-agent')).toBe(true)
+  expect(deps.routineMemorySignal!().aborted).toBe(true)
+  expect(await runtime.applyConfig({ capabilities: capabilities(true) })).toMatchObject({ ok: true })
+  const first = deps.routineMemorySignal!()
+  expect(first.aborted).toBe(false)
+  expect(agentMemory.enabled(KUN_DEFAULT_AGENT_ID)).toBe(true)
+  expect(await runtime.applyConfig({ serve: { model: 'model-after' } })).toMatchObject({ ok: true })
+  expect(deps.routineMemorySignal!()).toBe(first)
+  expect(await runtime.applyConfig({ capabilities: capabilities(false) })).toMatchObject({ ok: true })
+  expect(agentMemory.enabled(KUN_DEFAULT_AGENT_ID)).toBe(false)
+  expect(first.aborted).toBe(true)
+  expect(await runtime.applyConfig({ capabilities: capabilities(true) })).toMatchObject({ ok: true })
+  expect(deps.routineMemorySignal!().aborted).toBe(false)
+  expect(first.aborted).toBe(true)
+})
 
 describe('segmented local model gateway apply', () => {
   it('keeps the native Gmail connection and tools after applying model settings', async () => {

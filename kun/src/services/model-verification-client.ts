@@ -12,6 +12,7 @@ export function withModelVerification(client: ModelClient, providerId: string,
     ...(client.paperReadOnlyDispatchGuard ? { paperReadOnlyDispatchGuard: client.paperReadOnlyDispatchGuard.bind(client) } : {}),
     ...(client.googleWorkspaceDispatchGuard ? { googleWorkspaceDispatchGuard: client.googleWorkspaceDispatchGuard.bind(client) } : {}),
     ...(client.gatewayDispatchGuard ? { gatewayDispatchGuard: client.gatewayDispatchGuard.bind(client) } : {}),
+    ...(client.agentToolProfile ? { agentToolProfile: client.agentToolProfile.bind(client) } : {}),
     ...(client.selectsRouteTargetDuringStream ? { selectsRouteTargetDuringStream: client.selectsRouteTargetDuringStream.bind(client) } : {}),
     async *stream(request) {
       const registry = getRegistry()

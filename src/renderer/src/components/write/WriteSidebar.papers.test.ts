@@ -15,10 +15,12 @@ vi.mock('../../lib/remote-mobile', () => ({ useRemoteMobileLayout: () => mocked.
 vi.mock('../../write/work-session-actions', () => ({ startWorkSession: vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../sidebar/SidebarPrimitives', () => ({
-  SidebarFrame: ({ children, showDailyNotes }: { children: ReactNode; showDailyNotes: boolean }) =>
-    createElement('nav', { 'data-daily-notes': showDailyNotes }, children)
+  SidebarFrame: ({ children, footer }: { children: ReactNode; footer: ReactNode }) =>
+    createElement('nav', null, children, footer)
 }))
-vi.mock('../sidebar/SidebarStandardFooter', () => ({ SidebarStandardFooter: () => null }))
+vi.mock('../sidebar/SidebarStandardFooter', () => ({
+  SidebarStandardFooter: ({ showDailyNotes }: { showDailyNotes: boolean }) => createElement('footer', { 'data-daily-notes': showDailyNotes })
+}))
 vi.mock('../chat/ConnectPhoneView', () => ({ ConnectPhoneSidebarPanel: () => null }))
 vi.mock('../chat/WorkspaceModeTabs', () => ({ WorkspaceModeTabs: () => null }))
 vi.mock('./WorkWhiteboardTitleDialog', () => ({ WorkWhiteboardTitleDialog: () => null }))
@@ -35,8 +37,8 @@ vi.mock('./use-work-directory-actions', () => ({ useWorkDirectoryActions: () => 
 }) }))
 
 const props = {
-  activeView: 'write' as const, connectPhoneSidebarOpen: false, focusModeEnabled: false,
-  onCodeOpen: vi.fn(), onWriteOpen: vi.fn(), onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn()
+  activeView: 'write' as const, connectPhoneSidebarOpen: false,
+  onCodeOpen: vi.fn(), onWriteOpen: vi.fn(), onOpenSettings: vi.fn(), onToggleConnectPhone: vi.fn()
 }
 let tree: ReactTestRenderer | undefined
 beforeEach(() => {

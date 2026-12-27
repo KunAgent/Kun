@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../../../kun/src/shared/native-store-boundary.js'
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -113,6 +114,7 @@ export async function buildCleanupPlan(input: {
   runtime: SlimRuntimeClient
   now?: Date
 }): Promise<{ plan: StorageCleanupPlan; targets: PlanTargets }> {
+  assertLegacyStoreRoot(input.paths.dataDir)
   const now = input.now ?? new Date()
   const idleBeforeMs = now.getTime() - input.olderThanDays * DAY_MS
   const idleBefore = new Date(idleBeforeMs).toISOString()

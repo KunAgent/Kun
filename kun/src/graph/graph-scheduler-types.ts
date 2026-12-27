@@ -65,6 +65,8 @@ export type GraphSchedulerOptions = {
   /** Mission-control activity rows for worker attempts. */
   activity?: Pick<{ register(unit: RegisterUnit): unknown }, 'register'>
   authorityForRun: (run: GraphRunV1) => Promise<GraphParentAuthority> | GraphParentAuthority
+  canDelegate?: (run: GraphRunV1, action?: 'retry') => Promise<boolean>
+  pauseRestricted?: (run: GraphRunV1) => Promise<void>
   artifactStore?: ArtifactStore
   verifyChecks?: (input: {
     run: GraphRunV1

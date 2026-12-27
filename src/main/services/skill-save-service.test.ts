@@ -18,6 +18,13 @@ describe('saveGuiSkillPackage', () => {
     await rm(tempRoot, { recursive: true, force: true })
   })
 
+  it('never replaces an existing skill in create-only mode', async () => {
+    const input = { rootPath: tempRoot, skillName: 'review', content: 'original', createOnly: true }
+    const { path } = await saveGuiSkillPackage(input)
+    await expect(saveGuiSkillPackage({ ...input, content: 'new' })).rejects.toThrow()
+    expect(await readFile(path, 'utf8')).toBe('original')
+  })
+
   it('writes a legacy skill entry when no manifest is provided', async () => {
     const result = await saveGuiSkillPackage({
       rootPath: tempRoot,

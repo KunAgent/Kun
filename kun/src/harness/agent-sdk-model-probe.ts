@@ -204,6 +204,7 @@ export class AgentSdkModelProbe {
     if (inFlight) return inFlight
     const task = this.probeUncached(definition)
       .then((catalog) => {
+        if (key !== this.cacheKey(definition)) return { models: [], modelInfo: [] }
         this.cache.set(key, {
           fetchedAt: this.nowMs(), expiresAt: this.nowMs() + (this.deps.cacheMs ?? AGENT_SDK_MODEL_PROBE_CACHE_MS),
           catalog
@@ -213,7 +214,7 @@ export class AgentSdkModelProbe {
       })
       .catch(() => {
         const catalog: HarnessModelCatalog = { models: [], modelInfo: [] }
-        this.cache.set(key, { fetchedAt: this.nowMs(), expiresAt: this.nowMs() + 30_000, catalog })
+        if (key === this.cacheKey(definition)) this.cache.set(key, { fetchedAt: this.nowMs(), expiresAt: this.nowMs() + 30_000, catalog })
         return catalog
       })
       .finally(() => {

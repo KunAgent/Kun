@@ -1,21 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { Check, ChevronRight, ChevronUp, EyeOff, Minus, RotateCcw, X } from 'lucide-react'
+import {
+  Check, ChevronRight, ChevronUp, CircleHelp, Clock, Columns2, Eye, EyeOff, FileDiff, Folder, GitCompare,
+  Globe, MessageCircle, Minus, RotateCcw, SlidersHorizontal, Sparkles, SquarePen, X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentMemoryCandidate } from '../../../../../kun/src/agents/agent-memory-capture-types'
-import {
-  KubaiCircleHelp,
-  KubaiClock,
-  KubaiColumns,
-  KubaiEye,
-  KubaiFileDiff,
-  KubaiFolder,
-  KubaiGitCompare,
-  KubaiGlobe,
-  KubaiMessageCircle,
-  KubaiSliders,
-  KubaiSparkles,
-  KubaiSquarePen
-} from '../icons/kubai-main-icons'
 import { agentPath } from './agent-client'
 import { diffMemoryText, plainMemoryText, renderInlineCodeRuns, type MemoryRenderedRun } from './memory-diff'
 import { roomRequestId, roomsRequest } from './rooms-client'
@@ -170,7 +159,7 @@ export function RoomInlineMemoryBar({
               aria-label={t('roomsDismissNotice')}
               onClick={() => setReceipt(null)}
             >
-              <X size={12} strokeWidth={1.8} aria-hidden="true" />
+              <X size={14} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -187,7 +176,7 @@ export function RoomInlineMemoryBar({
           </strong>
           {receipt.snippet ? <span className="direct-memory-receipt-snippet">{receipt.snippet}</span> : null}
           <button type="button" className="direct-memory-receipt-pill" onClick={openManage}>
-            <KubaiSliders size={12} aria-hidden="true" />
+            <SlidersHorizontal size={14} aria-hidden="true" />
             <span>{t('directMemoryBarManage')}</span>
           </button>
           <button
@@ -196,7 +185,7 @@ export function RoomInlineMemoryBar({
             aria-label={t('roomsDismissNotice')}
             onClick={() => setReceipt(null)}
           >
-            <X size={12} strokeWidth={1.8} aria-hidden="true" />
+            <X size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -226,10 +215,10 @@ export function RoomInlineMemoryBar({
   const isSharedChanged = canToggleShared && draftShared !== initialShared
 
   const scopeBadge = first.target?.shared
-    ? { icon: KubaiGlobe, label: t('directMemoryBarScopeGlobal') }
+    ? { icon: Globe, label: t('directMemoryBarScopeGlobal') }
     : workspaceLabel
-      ? { icon: KubaiFolder, label: t('directMemoryBarScopeProject', { name: workspaceLabel }) }
-      : { icon: KubaiMessageCircle, label: kindLabel }
+      ? { icon: Folder, label: t('directMemoryBarScopeProject', { name: workspaceLabel }) }
+      : { icon: MessageCircle, label: kindLabel }
   const ScopeIcon = scopeBadge.icon
 
   const startEdit = () => {
@@ -352,11 +341,11 @@ export function RoomInlineMemoryBar({
       <aside className="direct-memory-bar is-editing" aria-label={t('agentsMemoryCandidates')} onKeyDown={onCardKeyDown}>
         <div className="direct-memory-bar-head">
           <span className="direct-memory-bar-icon" aria-hidden="true">
-            <KubaiSquarePen size={15} />
+            <SquarePen size={16} />
           </span>
           <span className="direct-memory-bar-title">{t('directMemoryBarEditTitle')}</span>
           <span className="direct-memory-bar-meta">
-            <KubaiGitCompare size={13} aria-hidden="true" />
+            <GitCompare size={14} aria-hidden="true" />
             <span>{t(isUpdate ? 'directMemoryBarEditReplaceHint' : 'directMemoryBarEditCreateHint')}</span>
           </span>
         </div>
@@ -387,7 +376,7 @@ export function RoomInlineMemoryBar({
                 disabled={busy}
                 onClick={() => setDraftShared(false)}
               >
-                <KubaiMessageCircle size={13} aria-hidden="true" />
+                <MessageCircle size={14} aria-hidden="true" />
                 <span>{t('directMemoryBarScopeConversation')}</span>
               </button>
               <button
@@ -397,7 +386,7 @@ export function RoomInlineMemoryBar({
                 disabled={busy}
                 onClick={() => setDraftShared(true)}
               >
-                <KubaiGlobe size={13} aria-hidden="true" />
+                <Globe size={14} aria-hidden="true" />
                 <span>{t('directMemoryBarScopeGlobal')}</span>
               </button>
             </div>
@@ -431,7 +420,7 @@ export function RoomInlineMemoryBar({
                 disabled={busy}
                 onClick={() => setDraft(first.candidate.candidate.content)}
               >
-                <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
+                <RotateCcw size={14} strokeWidth={1.8} aria-hidden="true" />
                 <span>{t('directMemoryBarRestore')}</span>
               </button>
             ) : null}
@@ -455,7 +444,7 @@ export function RoomInlineMemoryBar({
       <aside className="direct-memory-bar is-compact" aria-label={t('agentsMemoryCandidates')} onKeyDown={onCardKeyDown}>
         <div className="direct-memory-bar-compact">
           <span className="direct-memory-bar-icon" aria-hidden="true">
-            <KubaiSparkles size={15} />
+            <Sparkles size={16} />
           </span>
           <div className="direct-memory-bar-copy">
             <div className="direct-memory-bar-compact-head">
@@ -483,7 +472,7 @@ export function RoomInlineMemoryBar({
             </button>
             {canTweak ? (
               <button type="button" disabled={busy} onClick={startEdit}>
-                <KubaiSquarePen size={14} aria-hidden="true" />
+                <SquarePen size={14} aria-hidden="true" />
                 <span>{t('directMemoryBarTweak')}</span>
               </button>
             ) : null}
@@ -515,7 +504,7 @@ export function RoomInlineMemoryBar({
     <aside className="direct-memory-bar" aria-label={t('agentsMemoryCandidates')} onKeyDown={onCardKeyDown}>
       <div className="direct-memory-bar-head">
         <span className="direct-memory-bar-icon" aria-hidden="true">
-          <KubaiSparkles size={15} />
+          <Sparkles size={16} />
         </span>
         <span className="direct-memory-bar-title">{t('directMemoryBarUpdateHint')}</span>
         <span className="direct-memory-bar-tag">
@@ -523,7 +512,7 @@ export function RoomInlineMemoryBar({
           <span>{scopeBadge.label}</span>
         </span>
         <span className="direct-memory-bar-meta">
-          <KubaiMessageCircle size={13} aria-hidden="true" />
+          <MessageCircle size={14} aria-hidden="true" />
           <span>
             {t('directMemoryBarSourceCurrent')}
             {relativeTime ? ` · ${relativeTime}` : ''}
@@ -550,7 +539,7 @@ export function RoomInlineMemoryBar({
               className={compareMode === 'split' ? 'is-active' : undefined}
               onClick={() => setCompareMode('split')}
             >
-              <KubaiColumns size={13} aria-hidden="true" />
+              <Columns2 size={14} aria-hidden="true" />
               <span>{t('directMemoryBarDiffSplit')}</span>
             </button>
             <button
@@ -560,7 +549,7 @@ export function RoomInlineMemoryBar({
               className={compareMode === 'inline' ? 'is-active' : undefined}
               onClick={() => setCompareMode('inline')}
             >
-              <KubaiFileDiff size={13} aria-hidden="true" />
+              <FileDiff size={14} aria-hidden="true" />
               <span>{t('directMemoryBarDiffInline')}</span>
             </button>
             <button
@@ -570,7 +559,7 @@ export function RoomInlineMemoryBar({
               className={compareMode === 'updated' ? 'is-active' : undefined}
               onClick={() => setCompareMode('updated')}
             >
-              <KubaiEye size={13} aria-hidden="true" />
+              <Eye size={14} aria-hidden="true" />
               <span>{t('directMemoryBarDiffUpdated')}</span>
             </button>
           </div>
@@ -641,8 +630,8 @@ export function RoomInlineMemoryBar({
               setCompareMode('split')
             }}
           >
-            <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-            <KubaiClock size={13} aria-hidden="true" />
+            <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
+            <Clock size={14} aria-hidden="true" />
             <strong>{t('directMemoryBarViewPrevious')}</strong>
             {changeCountLabel ? <span className="direct-memory-bar-change-meta">· {changeCountLabel}</span> : null}
           </button>
@@ -659,12 +648,12 @@ export function RoomInlineMemoryBar({
             aria-expanded={true}
             onClick={() => setCompareOpen(false)}
           >
-            <ChevronUp size={13} strokeWidth={1.8} aria-hidden="true" />
+            <ChevronUp size={14} strokeWidth={1.8} aria-hidden="true" />
             <span>{t('directMemoryBarHideCompare')}</span>
           </button>
         ) : (
           <span className="direct-memory-bar-hint">
-            <KubaiCircleHelp size={13} aria-hidden="true" />
+            <CircleHelp size={14} aria-hidden="true" />
             <span>{t('directMemoryBarManageHint')}</span>
             {onOpenMemory ? (
               <>
@@ -683,12 +672,12 @@ export function RoomInlineMemoryBar({
             </button>
           ) : null}
           <button type="button" className="is-ghost" disabled={busy} onClick={() => void decide('skip')}>
-            {compareOpen ? <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" /> : null}
+            {compareOpen ? <RotateCcw size={14} strokeWidth={1.8} aria-hidden="true" /> : null}
             <span>{t(compareOpen ? 'directMemoryBarKeepOriginal' : 'directMemoryBarIgnore')}</span>
           </button>
           {canTweak ? (
             <button type="button" disabled={busy} onClick={startEdit}>
-              <KubaiSquarePen size={14} aria-hidden="true" />
+              <SquarePen size={14} aria-hidden="true" />
               <span>{t('directMemoryBarTweak')}</span>
             </button>
           ) : null}

@@ -1,0 +1,88 @@
+.ct-compact[data-agenda] .ct-date-row { height: 46px; padding-inline: 18px 12px; }
+.ct-compact[data-agenda] .ct-modes { gap: clamp(10px, 5cqi, 25px); margin-inline: 16px; }
+.agenda-range, .agenda-state, .agenda-classify, .agenda-add-date {
+  position: relative; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap;
+}
+.agenda-range, .agenda-month { font-size: 21px; font-weight: 650; letter-spacing: -.03em; }
+.agenda-month { margin-inline-end: auto; }
+.agenda-range svg, .agenda-total { color: var(--ct-muted); }
+.agenda-range select, .agenda-state select, .agenda-classify select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+:is(.agenda-range,.agenda-state,.agenda-classify):focus-within { outline: 2px solid var(--accent); border-radius: 7px; }
+.agenda-state, .agenda-total { margin-inline-start: auto; align-self: center; font-size: 12px; white-space: nowrap; }
+.agenda-state { padding: 5px 8px; border: 1px solid var(--ct-line); background: var(--ct-paper); border-radius: 8px; }
+.agenda-date { position: relative; display: grid; place-items: center; width: 26px; height: 30px; color: var(--ct-muted); }
+.agenda-date input, .agenda-date input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.agenda-date:focus-within { outline: 2px solid var(--accent); border-radius: 6px; }
+.agenda-day .note-current-rows { border: none; margin: 0; padding: 0; }
+.agenda-day .note-task-row:last-child { border-color: transparent; }
+.daily-notes .agenda .note-quadrant-card .note-task-check-target { align-items: start; padding-top: 9px; }
+.daily-notes .agenda .note-quadrant-card .agenda-classify { align-self: start; margin-top: 2px; }
+.daily-notes .agenda .note-quadrant-card .note-task-title { line-height: 19px; font-weight: 450; }
+.daily-notes .agenda :is(.note-quadrant-number, .note-quadrant), .daily-notes .note-calendar[data-agenda] .note-quadrant {
+  font-size: 0; width: 14px; min-width: 14px; height: 14px; display: grid; grid-template-columns: repeat(2, 6px);
+  grid-auto-rows: 6px; gap: 2px; background: transparent; padding: 0; border: none; color: var(--tile-ink, var(--task-accent));
+}
+:is(.agenda,.note-calendar[data-agenda]) .note-q1 { --tile-ink: light-dark(#bf4149,#ff9fa4); }
+:is(.agenda,.note-calendar[data-agenda]) .note-q2 { --tile-ink: light-dark(#9c600d,#f5c582); }
+:is(.agenda,.note-calendar[data-agenda]) .note-q4 { --tile-ink: light-dark(#218061,#8ad5b5); }
+:is(.agenda,.note-calendar[data-agenda]) .agenda-dot { background: currentColor; opacity: .22; border-radius: 1.5px; }
+:is(.agenda,.note-calendar[data-agenda]) .agenda-dot.active { opacity: 1; }
+@media (max-height: 440px) {
+  .ct-compact[data-agenda] .ct-date-row, .ct-compact[data-agenda] .ct-chrome { height: 40px; }
+  .ct-compact[data-agenda] .ct-modes { height: 32px; }
+  .daily-notes .agenda-footer { padding: 5px 10px; max-height: 43%; }
+}
+.daily-notes .note-overview.agenda { padding: 12px 14px 2px; }
+.agenda-day + .agenda-day { margin-top: 9px; }
+.agenda-day summary {
+  display: flex; gap: 7px; align-items: center; min-height: 31px; padding: 0 7px; cursor: pointer;
+  background: var(--list-subtle); border-radius: 8px; font-size: 12px; color: var(--task-muted);
+}
+.agenda-day:not([open]) summary svg { transform: rotate(-90deg); }
+.agenda-day summary strong { font-size: 13px; color: var(--ink); }
+.agenda-day summary span { background: var(--hover); border-radius: 6px; padding: 1px 6px; }
+.agenda-day summary select { margin-left: auto; width: 29px; height: 28px; appearance: none; text-align: center; border: none; background: transparent; color: inherit; cursor: pointer; }
+.daily-notes :is(.agenda-day,.note-calendar[data-agenda]) .note-task-open { display: flex; padding: 5px; min-height: 37px; }
+.agenda-day .note-task-title, .note-calendar[data-agenda] .note-task-title { margin-right: auto; }
+:is(.agenda,.note-calendar[data-agenda]) .note-task-chevron { display: none; }
+.agenda-meta, .agenda-progress, .agenda-hint { font-size: 11.5px; color: var(--task-muted); }
+.daily-notes .agenda .note-quadrants-view { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
+.daily-notes .agenda .note-quadrants-grid { flex: 1; gap: 10px; grid-auto-rows: 1fr; }
+.daily-notes .agenda .note-quadrant-card {
+  min-height: 65px; padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--tile-ink) 12%, transparent);
+}
+.daily-notes .agenda .note-quadrant-head { gap: 5px; min-height: 32px; }
+.daily-notes .agenda .note-quadrant-head h2 { font-size: 13px; line-height: 1.25; }
+
+.daily-notes .agenda .note-unsorted-tray { margin: 0; background: var(--list-subtle); padding: 4px 10px; }
+.agenda [data-unclassified=true] .note-unsorted-tray { order: -1; }
+.agenda [data-unclassified=true] .note-quadrant-card { justify-content: center; }
+.agenda-hint { padding-block: 7px; text-align: center; }
+.agenda-tile-row { display: grid; grid-template-columns: minmax(0,1fr) 22px; align-items: center; }
+.agenda-classify { justify-content: center; height: 28px; color: var(--task-muted); }
+.daily-notes .agenda .agenda-tile-row .note-task-open { display: flex; gap: 4px; flex-wrap: wrap; padding-block: 7px; }
+.agenda .note-quadrant-card .note-task-title { width: 100%; }
+.agenda .note-unsorted-tray .note-task-title { flex: 1; }
+.daily-notes .agenda-footer { flex: none; padding: 10px 14px 14px; max-height: 55%; overflow: auto; }
+.daily-notes .agenda-footer .note-quick-input { margin: 0; border-color: var(--line); background: var(--paper); border-radius: 11px; box-shadow: 0 2px 6px #2844830d; }
+.daily-notes .agenda-footer .note-quick-input:focus-within { border-color: var(--accent); }
+.agenda-add-date { background: var(--accent-soft); color: var(--task-accent); padding: 5px 8px; border-radius: 7px; font-size: 12px; }
+.daily-notes .note-calendar[data-agenda] .note-month-cell { height: clamp(29px,5.3vh,38px); position: relative; }
+.note-calendar[data-agenda] .note-month-cell sup { position: absolute; top: 2px; right: 4%; font-size: 10px; color: var(--view-link); }
+.daily-notes .note-calendar[data-agenda] .note-month-num { border-radius: 9px; height: 28px; width: 28px; }
+.daily-notes .note-calendar[data-agenda] .note-month-cell:has(sup):not(.is-selected) .note-month-num { background: var(--view-soft); color: var(--view-link); }
+.note-calendar[data-agenda] .note-month-legend span:last-child { margin-left: auto; }
+@container (width < 400px) {
+  .agenda-range, .agenda-month { font-size: 17px; }
+  .agenda-state { gap: 3px; padding-inline: 5px; }
+  .agenda-state svg:first-child { display: none; }
+  .ct-compact[data-agenda] .ct-modes { margin-inline: 10px; gap: 10px; }
+  .ct-compact[data-agenda] .ct-date-row { padding-inline: 11px 6px; }
+  .daily-notes .agenda .note-quadrant-head h2 { font-size: 12px; }
+}
+@container (width < 350px) {
+  .ct-compact[data-agenda] .ct-modes button svg { display: none; }
+  .daily-notes .agenda .note-quadrants-grid { grid-auto-rows: auto; }
+}

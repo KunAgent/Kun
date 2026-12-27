@@ -56,6 +56,7 @@ export type KunLabSettingsV1 = {
   opencodeReferenceBranches: { enabled: boolean }
   claudeCodeReferenceBranches: { enabled: boolean }
   codexReferenceBranches: { enabled: boolean }
+  codeMode?: { enabled: boolean }
   projectBoard: KunLabProjectBoardSettingsV1
   /** Personal assistants (Cue, Grok Bot, Muse, dots) driven through Kun's assistant mailbox. */
   assistantMailbox: { enabled: boolean; autoContinueEnabled?: boolean }
@@ -72,6 +73,7 @@ export type KunLabSettingsPatchV1 = {
   opencodeReferenceBranches?: { enabled?: boolean }
   claudeCodeReferenceBranches?: { enabled?: boolean }
   codexReferenceBranches?: { enabled?: boolean }
+  codeMode?: { enabled?: boolean }
   projectBoard?: Partial<KunLabProjectBoardSettingsV1>
   assistantMailbox?: { enabled?: boolean; autoContinueEnabled?: boolean }
 }

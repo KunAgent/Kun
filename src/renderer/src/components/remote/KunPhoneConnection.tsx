@@ -82,7 +82,7 @@ function PhoneDevices({ link, retry }: { link: MobileLink; retry(): void }) {
             <header className="flex items-center justify-between"><h2 className="text-sm font-semibold">{title}</h2>
               <button type="button" data-dialog-initial aria-label={t('close')} className={`rounded-lg p-2 hover:bg-ds-hover ${REMOTE_FOCUS}`} onClick={close}><X size={16} /></button>
             </header>
-            <p className="text-xs leading-5 text-ds-muted">{text('授权适用于这台电脑。用 Kun 手机端发起请求，或展开局域网与自建连接，选择权限后生成一次性配对码。', 'Access applies to this computer. Request access from Kun on your phone, or expand local connections to choose permissions and create a one-time code.')}</p>
+            <p className="text-xs leading-5 text-ds-muted">{text('授权适用于这台电脑。用 Kun 手机端发起请求，或展开手机配对，选择权限后生成一次性配对码。', 'Access applies to this computer. Request access from Kun on your phone, or expand Phone pairing to choose permissions and create a one-time code.')}</p>
             <MobilePairingRequests link={link} />
             {grants.map(grant => <details key={grant.id} className="rounded-xl bg-ds-card p-3 text-sm">
               <summary className="cursor-pointer">{grant.name || t('remoteCompact.phone')}</summary>
@@ -90,7 +90,7 @@ function PhoneDevices({ link, retry }: { link: MobileLink; retry(): void }) {
             </details>)}
             <MobileChannelRow link={link} />
           </>}
-          <DirectMobileLink hidden={!open} onStatus={setDirect} />
+          <DirectMobileLink link={link} hidden={!open} onStatus={setDirect} />
         </div>
       </div>
     </div>, document.body)}

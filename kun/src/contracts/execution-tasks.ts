@@ -36,6 +36,10 @@ export const ExecutionTaskSchema = z.object({
 export type ExecutionTask = z.infer<typeof ExecutionTaskSchema>
 export type ExecutionTaskStatus = z.infer<typeof ExecutionTaskStatusSchema>
 
+export function isTerminalExecutionTaskStatus(status: ExecutionTaskStatus): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled'
+}
+
 /** Canonical metadata, persisted by the existing manager-owned ThreadStore. */
 export const ExecutionTaskStateSchema = z.object({
   schemaVersion: z.literal(1), revision: z.number().int().nonnegative(),

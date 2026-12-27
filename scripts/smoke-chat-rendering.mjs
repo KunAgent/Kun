@@ -27,7 +27,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8">
 try {
   await mkdir(evidence, { recursive: true })
   server = await createServer({
-    configFile: false, root: repository, cacheDir: join(temporary, 'vite-cache'),
+    configFile: false, root: repository, publicDir: 'src/renderer/public', cacheDir: join(temporary, 'vite-cache'),
     esbuild: { jsx: 'automatic' }, optimizeDeps: { entries: [] }, css: { postcss: repository },
     resolve: { alias: {
       '@renderer': resolve(repository, 'src/renderer/src'), '@shared': resolve(repository, 'src/shared'),
@@ -55,6 +55,9 @@ app.on('window-all-closed',()=>app.quit());`)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   application = await _electron.launch({ executablePath: require('electron'), args: [main], env, timeout: 60_000 })
   page = await application.firstWindow({ timeout: 60_000 })
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`)
+  })
   page.on('pageerror', error => errors.push(error.stack || error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.context().route('**/*', route => new URL(route.request().url()).origin === origin
@@ -167,6 +170,80 @@ app.on('window-all-closed',()=>app.quit());`)
   }
   await page.evaluate(() => window.chatRenderingFixture.zoom(1))
 
+  const toggle = page.locator('[data-inline-agent-toggle]')
+  for (const [width, theme] of [[960, 'light'], [360, 'dark']]) {
+    await page.setViewportSize({ width, height: 760 })
+    await page.evaluate(theme => window.chatRenderingFixture.theme(theme), theme)
+    for (const [stage, active, copy] of [['starting', 0, /3 个 Agent 正在启动/], ['mixed', 2, /2 个 Agent 并行运行中.*1 完成/], ['done', 0, /已完成/]]) {
+      await page.evaluate(stage => window.chatRenderingFixture.ultraSequence(stage), stage)
+      await settle()
+      await toggle.waitFor()
+      const label = await toggle.innerText()
+      const running = await toggle.locator('[data-active="true"]').count()
+      metrics.push({ scenario: `ultra-${stage}`, width, theme, label, running })
+      await page.screenshot({ path: join(evidence, `ultra-${width}-${stage}.png`) })
+      assert.match(label.replace(/\s+/g, ' '), copy)
+      assert.equal(running, active)
+      assert.equal(await toggle.locator('[data-crew-portrait]').count(), 3)
+      assert.ok(await toggle.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
+    }
+    await toggle.click()
+    await settle()
+    assert.equal(await page.locator('[data-testid="subagent-call-card"]').count(), 3)
+    await toggle.click()
+  }
+  await page.setViewportSize({ width: 1040, height: 790 })
+  await page.evaluate(() => window.chatRenderingFixture.theme('light'))
+
+  // The model is still busy even after all three commands have returned.
+  await page.evaluate(() => window.chatRenderingFixture.toolSequence('running'))
+  const previewRows = page.locator('.ds-trace-preview-row')
+  await previewRows.first().waitFor()
+  assert.equal(await previewRows.count(), 1)
+  assert.equal(await previewRows.first().getAttribute('data-state'), 'running')
+  await page.getByRole('button', { name: /运行了 2 条命令/ }).waitFor()
+  await page.evaluate(() => window.chatRenderingFixture.toolSequence('completed'))
+  const summary = page.getByRole('button', { name: '运行了 3 条命令', exact: true })
+  await summary.waitFor()
+  await page.locator('[data-turn-live-status-owner]').filter({ hasText: '正在等待模型回复' }).waitFor()
+  const group = summary.locator('..')
+  assert.equal(await group.locator('.ds-tool-trace').count(), 0)
+  assert.doesNotMatch(await group.innerText(), /已完成|git status/)
+  await group.screenshot({ path: join(evidence, 'commands-collapsed.png'), animations: 'disabled' })
+  const trace = page.locator('.ds-tool-trace:has([data-trajectory-row])')
+  await summary.click()
+  await trace.locator('.ds-trace-dot').last().waitFor()
+  await settle()
+  assert.equal(await trace.locator('[data-trajectory-row]').count(), 3)
+  assert.equal(await trace.locator('.ds-trace-in .ds-trace-line[d*=" C"]').count(), 1)
+  assert.equal(await trace.locator('.ds-trace-join').count(), 1)
+  assert.match(await group.innerText(), /git status/)
+  await group.screenshot({ path: join(evidence, 'commands-expanded.png'), animations: 'disabled' })
+  await summary.click()
+  await trace.waitFor({ state: 'detached' })
+  metrics.push({ scenario: 'three-serial-commands', passed: true })
+
+  // Reasoning separates two runs; neither is a parallel batch.
+  await page.evaluate(() => window.chatRenderingFixture.toolSequence())
+  await page.getByRole('button', { name: /运行了 7 条命令/ }).click()
+  await trace.locator('.ds-trace-dot').last().waitFor()
+  await settle()
+  await trace.screenshot({ path: join(evidence, 'command-sequence.png'), animations: 'disabled' })
+  const points = await trace.evaluate(root => {
+    const rows = [...root.querySelectorAll('[data-trajectory-row]')]
+    return [...root.querySelectorAll('.ds-trace-dot')].map((dot, i) => {
+      const box = dot.getBoundingClientRect(), row = rows[i].getBoundingClientRect()
+      return { x: box.left + box.width / 2, dy: box.top + box.height / 2 - (row.top + row.height / 2) }
+    })
+  })
+  metrics.push({ scenario: 'expanded-command-sequence', points })
+  assert.equal(points.length, 10)
+  assert.equal(await trace.locator('.ds-trace-join').count(), 2, 'One return per uninterrupted run')
+  assert.ok(points.every(({ dy }) => Math.abs(dy) < 1), 'Each point must align with its own row')
+  assert.ok(points.every(({ x }, i) => i === 0 || i === 6 ? x === points[0].x : x > points[0].x + 12),
+    'Seven commands and one tool must branch off the status and reasoning axis')
+  assert.equal(await trace.locator('[data-lane]:not([data-lane="0"])').count(), 0, 'Not a parallel batch')
+
   await page.evaluate(() => window.chatRenderingFixture.text('Live start.'))
   await page.getByTestId('reveal-output').waitFor()
   const burst = 'Live start.' + 'Background result. '.repeat(600) + 'LATEST_RESULT'
@@ -183,7 +260,10 @@ app.on('window-all-closed',()=>app.quit());`)
   // Other debugger sessions may still force document visibility. Record the
   // observed state; hidden-document scheduling is also covered by hook tests.
   const hiddenDocument = await page.evaluate(() => document.hidden)
-  await page.evaluate(text => window.chatRenderingFixture.text(text + ' Hidden addition. '.repeat(20) + 'HIDDEN_RESULT'), burst)
+  // When the debugger keeps the document visible, streaming prose holds its
+  // last word. Give the sentinel a boundary that survives trimEnd().
+  const marker = hiddenDocument ? 'HIDDEN_RESULT' : 'HIDDEN_RESULT received.'
+  await page.evaluate(text => window.chatRenderingFixture.text(text), burst + ' Hidden addition. '.repeat(20) + marker)
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
   assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true)
   await page.waitForFunction(() => document.querySelector('[data-testid="reveal-output"]')?.textContent?.includes('HIDDEN_RESULT'), null, { timeout: 1_000 })

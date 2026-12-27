@@ -12,9 +12,12 @@ import { ComposerHandoffBanner } from './ComposerHandoffBanner'
 import { railQuotaLevel } from './ComposerAgentRailQuota'
 import { useHarnessStore } from '../../store/harness-store'
 
-const quotaState = vi.hoisted(() => ({ entry: null as unknown }))
+const quotaState = vi.hoisted(() => ({ entry: null as unknown, selection: vi.fn() }))
 vi.mock('../../hooks/use-composer-subscription-quota', () => ({
-  useComposerSubscriptionQuota: () => ({ result: quotaState.entry ? { entry: quotaState.entry } : null })
+  useComposerSubscriptionQuota: (selection: unknown) => {
+    quotaState.selection(selection)
+    return { result: quotaState.entry ? { entry: quotaState.entry } : null }
+  }
 }))
 
 const DEEPSEEK: ModelProviderModelGroup = {
@@ -442,6 +445,19 @@ describe('unified composer panel: same-model engines, inline level and quota', (
     await renderPicker({ quickEffort: false })
     await openPanel()
     expect(document.querySelector('[data-model-row-effort]')).toBeNull()
+  })
+
+  it('shares the exact active subscription with the rail and scopes other logins to the workspace', async () => {
+    const quotaSelection = { harnessId: 'claude-code', credentialMode: 'native-login' as const,
+      providerId: 'work', workspaceRoot: '/project' }
+    quotaState.selection.mockClear()
+    await renderPicker({ agentRail: { controls: controls({ harnessId: 'claude-code',
+      credentialMode: 'native-login', quotaSelection }), surface: 'code', disabled: false } })
+    await openPanel()
+    expect(quotaState.selection).toHaveBeenCalledWith(quotaSelection)
+    quotaState.selection.mockClear()
+    await renderPicker({ agentRail: { controls: controls({ workspaceRoots: ['/another'] }), surface: 'code', disabled: false } })
+    expect(quotaState.selection).toHaveBeenCalledWith({ ...quotaSelection, providerId: 'default', workspaceRoot: '/another' })
   })
 
   it('shows the tightest subscription window under the Agent icon only when there is an answer', async () => {

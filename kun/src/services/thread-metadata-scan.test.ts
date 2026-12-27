@@ -30,6 +30,21 @@ function fakeStore(records: Map<string, ThreadRecord>, delayMs = 0) {
 }
 
 describe('scanThreadMetadata', () => {
+  it('bounds Manager requests and falls back without dropping records when the index is unavailable', async () => {
+    const records = new Map(Array.from({ length: 520 }, (_, i) => [`t${i}`, record(`t${i}`, ['completed'])]))
+    const fake = fakeStore(records)
+    const indexed = vi.fn(async (ids: string[]) => {
+      if (ids[0] !== 't0') throw new Error('index unavailable')
+      return [...ids, 't512']
+    })
+    fake.store.settledRestartThreadIds = indexed
+    const scan = await scanThreadMetadata(fake.store)
+    expect(indexed.mock.calls.map(([ids]) => ids.length)).toEqual([512, 9])
+    expect(fake.getMetadata).toHaveBeenCalledTimes(9)
+    expect(scan.metadata.get('t512')?.id).toBe('t512')
+    expect(scan.metadata.get('t0')).toBeNull()
+  })
+
   it('lists side threads once and reads metadata with bounded concurrency', async () => {
     const records = new Map(Array.from({ length: 40 }, (_, index) => [`t${index}`, record(`t${index}`, ['completed'])]))
     const fake = fakeStore(records, 2)
@@ -57,6 +72,7 @@ describe('QueuedTurnDispatcher.drainAllQueued with a shared scan', () => {
       ['still_queued', record('still_queued', ['completed', 'queued'])]
     ])
     const fake = fakeStore(records)
+    fake.store.settledRestartThreadIds = async () => ['idle', 'queued_later']
     const scan = await scanThreadMetadata(fake.store)
     // Restart sweeps change two records after the scan was taken.
     records.set('paused_later', record('paused_later', ['failed', 'queued'], {

@@ -128,6 +128,8 @@
   "kundivePhase_done": "完了",
   "kundivePhase_error": "エラー",
   "kundivePhase_stopped": "停止しました",
+  "labCodeModeTitle": "読み取り専用 Code Mode",
+  "labCodeModeDescription": "隔離した JavaScript でワークスペース内のファイルを比較・集計します。書き込みやネットワーク接続はできません。",
   "labProjectBoardTitle": "Project board",
   "labProjectBoardDescription": "Experimental project board that aggregates task cards per project in the sidebar and tracks plan and task progress.",
   "labProjectBoardEnabled": "Enable project board",

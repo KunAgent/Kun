@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { act, create, type ReactTestRenderer } from 'react-test-renderer'
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import { WriteFileTree } from './WriteFileTree'
@@ -14,6 +14,25 @@ vi.mock('react-i18next', () => {
   const t = (key: string) => labels[key] ?? key
   return { useTranslation: () => ({ t }) }
 })
+
+// The menu portals to the document body, which this renderer has none of; keep its contract only.
+vi.mock('../context-menu/KunContextMenu', () => ({
+  contextMenuPoint: () => ({ x: 0, y: 0 }),
+  contextMenuPointBelow: () => ({ x: 0, y: 0 }),
+  KunContextMenu: (props: unknown) => createElement('menu', props as Record<string, unknown>)
+}))
+type MenuEntry = 'separator' | { id: string; label: string; onSelect: () => void }
+
+/** Opens a row's 更多 menu and picks one entry. */
+async function pickRowAction(root: ReactTestInstance, label: string): Promise<void> {
+  const stopPropagation = vi.fn()
+  await act(async () => root.findByProps({ 'aria-label': 'workSessionMore' }).props.onClick({ stopPropagation, currentTarget: {} }))
+  expect(stopPropagation).toHaveBeenCalledOnce()
+  const entries = root.findByType('menu').props.entries as MenuEntry[]
+  const item = entries.find((candidate) => candidate !== 'separator' && candidate.label === label)
+  if (!item || item === 'separator') throw new Error(`Missing row action: ${label}`)
+  await act(async () => item.onSelect())
+}
 
 const entry: WorkspaceEntry = {
   name: 'draft.md',
@@ -83,12 +102,7 @@ describe('WriteFileTree reveal action', () => {
   })
 
   it('exposes an accessible action and reveals the selected entry', async () => {
-    const revealButton = renderer.root.findByProps({ 'aria-label': 'Reveal in file manager' })
-    const stopPropagation = vi.fn()
-
-    await act(async () => revealButton.props.onClick({ stopPropagation }))
-
-    expect(stopPropagation).toHaveBeenCalled()
+    await pickRowAction(renderer.root, 'Reveal in file manager')
     expect(onRevealEntry).toHaveBeenCalledWith(entry)
   })
 
@@ -184,15 +198,15 @@ describe('WriteFileTree row action layout', () => {
     expect(row.props.title).toBe(longEntry.name)
     const actionWrap = row.findAllByType('div').find((node) =>
       node.children.some((child) => typeof child !== 'string' && child.type === 'div'
-        && child.children.some((action) => typeof action !== 'string' && action.props.title === 'Reveal in file manager'))
+        && child.children.some((action) => typeof action !== 'string' && action.props.title === 'workSessionMore'))
     )!
     const actionClasses = actionWrap.props.className.split(' ')
     expect(actionClasses).not.toContain('absolute')
     expect(actionClasses).toEqual(expect.arrayContaining(['hidden', 'shrink-0', 'group-hover:flex', 'group-focus-within:flex']))
     const primaryButton = row.findAllByType('button')[0]
     expect(primaryButton.props.className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'flex-1']))
-    const label = primaryButton.find((node) => node.type === 'span' && node.children.includes(longEntry.name))
-    expect(label.props.className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'flex-1', 'truncate']))
+    const label = primaryButton.findByProps({ className: 'work-file-name' })
+    expect(label.findAllByType('span').slice(1).map((node) => node.children.join('')).join('')).toBe(longEntry.name)
 
     await act(async () => primaryButton.props.onClick())
     expect(longEntry.type === 'directory' ? onToggleDir : onSelectFile).toHaveBeenCalledWith(longEntry.path)
@@ -201,16 +215,35 @@ describe('WriteFileTree row action layout', () => {
       ['Rename', onRenameEntry, longEntry],
       [longEntry.type === 'directory' ? 'writeDeleteFolder' : 'Delete file', onDeleteEntry, longEntry],
       ...(longEntry.type === 'directory'
-        ? [['writeCreateFileInFolder', onCreateFile, longEntry.path], ['writeCreateFolderInFolder', onCreateDirectory, longEntry.path]] as const
+        ? [['fileTreeNewFile', onCreateFile, longEntry.path], ['fileTreeNewDirectory', onCreateDirectory, longEntry.path]] as const
         : longEntry.ext === '.pdf' ? [['writePaperOpenAsPaper', onOpenPdfAsPaper, longEntry]] as const : [])
     ] as const
     for (const [label, handler, argument] of actionCases) {
-      const stopPropagation = vi.fn()
-      await act(async () => row.findByProps({ 'aria-label': label }).props.onClick({ stopPropagation }))
-      expect(stopPropagation).toHaveBeenCalledOnce()
+      await pickRowAction(renderer!.root, label)
       expect(handler).toHaveBeenCalledWith(argument)
     }
     expect(longEntry.type === 'directory' ? onToggleDir : onSelectFile).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('WriteFileTree dot entries', () => {
+  it('lists tool folders last without hiding them', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal('window', { kunGui: { platform: 'linux' } })
+    const folder = (name: string): WorkspaceEntry => ({ name, path: `/repo/${name}`, type: 'directory', ext: '' })
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(WriteFileTree, {
+        rootDirectory: '/repo', entriesByDir: { '/repo': [folder('.kun'), folder('notes'), entry] },
+        expandedDirs: new Set<string>(), loadingDirs: {}, selectedFilePath: null, error: null,
+        onToggleDir: noop, onSelectFile: noop, onRevealEntry: noop, onRefresh: noop, showHeader: false, showRootLabel: false
+      }))
+    })
+    const rows = renderer.root.findAll((node) => node.type === 'div' && Boolean(node.props['data-work-tree-path']))
+    expect(rows.map((row) => row.props['data-work-tree-path'])).toEqual(['/repo/notes', '/repo/draft.md', '/repo/.kun'])
+    expect(rows.map((row) => row.props['data-dot-entry'])).toEqual([undefined, undefined, true])
+    await act(async () => renderer.unmount())
+    vi.unstubAllGlobals()
   })
 })
 

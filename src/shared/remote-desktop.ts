@@ -4,6 +4,7 @@ export type DesktopAccessStatus = {
   supported: boolean
   enabled: boolean
   ready: boolean
+  windowOnly?: boolean
   /** OS permission, independent of sharing enablement and selected displays. */
   screenRecordingReady?: boolean
   inputReady?: boolean
@@ -27,6 +28,7 @@ export type DesktopAccessStatus = {
 export type DesktopConfiguration = {
   enabled: boolean
   displayTokens: string[]
+  windowOnly?: boolean
   allowVirtual?: boolean
   allowGame?: boolean
   allowSystemAudio?: boolean

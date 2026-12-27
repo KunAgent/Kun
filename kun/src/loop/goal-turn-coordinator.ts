@@ -18,7 +18,7 @@ import type { TurnExecutionStatus, TurnRunOutcome } from './turn-execution-types
 import { resolveTurnClientSurface } from './turn-context-resolver.js'
 import type { ToolCallLike, ToolHostResult } from '../ports/tool-host.js'
 import { launchContinuationTurn } from './continuation-turn-launch.js'
-import type { RestartRecoverySource } from './restart-recovery-source.js'
+import { readRestartCandidate, type RestartRecoverySource } from './restart-recovery-source.js'
 import { dispatchRoomContinuation } from '../rooms/room-continuation-dispatch.js'
 
 const GOAL_RESUME_PROMPT = [
@@ -80,10 +80,11 @@ export class GoalTurnCoordinator {
       },
       isThreadBusy: async (threadId) => {
         const thread = await this.deps.threadStore.get(threadId)
+        // The hydrated history can contain turns missing from the metadata prefilter.
+        const expectedSource = this.restartSourceTurnByThread.get(threadId)
+        if (expectedSource) return hasRunningTurn(thread) || !restartSourceIsCurrent(thread, expectedSource)
         if (!thread) return false
-        return this.restartSourceTurnByThread.has(threadId)
-          ? hasRunningTurn(thread)
-          : hasRunningTurn(thread) || (thread.status === 'running' && !isQueueExecutionBlocked(thread))
+        return hasRunningTurn(thread) || (thread.status === 'running' && !isQueueExecutionBlocked(thread))
       },
       ...this.deps.goalResume
     })
@@ -99,7 +100,7 @@ export class GoalTurnCoordinator {
   async resumeInterruptedGoals(sources: readonly RestartRecoverySource[]): Promise<number> {
     let resumed = 0
     for (const source of sources) {
-      const latest = latestExecutedTurn(await this.deps.threadStore.get(source.threadId))
+      const latest = latestExecutedTurn(await readRestartCandidate(this.deps.threadStore, source))
       if (latest?.id !== source.turnId || latest.status !== 'failed' || latest.paperContext) continue
       this.restartSourceTurnByThread.set(source.threadId, source.turnId)
       if (await this.resume.resumeInterrupted(source.threadId)) resumed += 1

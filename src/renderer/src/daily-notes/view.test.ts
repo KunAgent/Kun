@@ -88,6 +88,14 @@ describe('DailyNotesView title-first navigation and editing', () => {
   let host: HTMLDivElement
   let root: Root
 
+  async function select(selector: string, value: string) {
+    await act(async () => {
+      const input = host.querySelector<HTMLSelectElement>(selector)!
+      input.value = value
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+
   beforeEach(() => {
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -132,21 +140,24 @@ describe('DailyNotesView title-first navigation and editing', () => {
     })
     await act(async () => { root.render(createElement(DailyNotesView, { api })) })
     await flush()
-    await act(async () => { host.querySelector<HTMLElement>('.note-quick-history summary')!.click() })
-    const unfinished = () => host.querySelector('section[aria-label="此前未完成"]')!
+    const unfinished = () => host.querySelector('.agenda')!
     expect(unfinished().textContent).toContain('Older unfinished task')
-    expect(host.querySelector('.note-quick-empty')).not.toBeNull()
-    const failed = () => unfinished().querySelector(`[data-stream-day="${missing}"]`)
-    expect(failed()?.querySelector('[role="alert"]')).not.toBeNull()
+    expect(unfinished().textContent).not.toContain('Completed task')
+    expect(host.querySelector('.note-quick-empty')).toBeNull()
+    const failed = () => host.querySelector('[data-note-host-notice="batch"]')
+    expect(failed()?.getAttribute('role')).toBe('alert')
     fails = false
     vi.mocked(read).mockClear()
-    await act(async () => { failed()!.querySelector<HTMLButtonElement>('.note-stream-issue button')!.click() })
+    await act(async () => { failed()!.querySelector<HTMLButtonElement>('button')!.click() })
     expect(read).toHaveBeenCalledExactlyOnceWith(missing)
     expect(failed()).toBeNull()
     const toggle = () => host.querySelector<HTMLInputElement>(`[data-stream-day="${old}"] input`)
     await act(async () => { toggle()!.click() })
+    expect(toggle()).toBeNull()
+    await select('.agenda-state select', 'done')
     expect(toggle()?.checked).toBe(true)
     await act(async () => { toggle()!.click() })
+    await select('.agenda-state select', 'pending')
     expect(unfinished().textContent).toContain('Older unfinished task')
   })
 
@@ -271,7 +282,7 @@ describe('DailyNotesView title-first navigation and editing', () => {
     await flush()
     await flush()
 
-    // Continuous historical day stream renders yesterday below today.
+    await select('.agenda-state select', 'all')
     const streamSection = host.querySelector(`[data-stream-day="${yesterday}"]`)
     expect(streamSection).not.toBeNull()
     expect(streamSection?.textContent).toContain('完成调研纪要')
@@ -509,7 +520,6 @@ describe('DailyNotesView title-first navigation and editing', () => {
     await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
     await flush()
     const overview = host.querySelector<HTMLElement>('.note-overview')!
-    await act(async () => { overview.querySelector<HTMLElement>('.note-quick-history summary')!.click() })
     const row = overview.querySelector<HTMLButtonElement>(`[data-stream-day="${previous}"] .note-task-open`)!
     expect(overview.textContent).not.toMatch(/paragraph|Child title|Child notes/)
     overview.scrollTop = 48
@@ -548,6 +558,65 @@ describe('DailyNotesView title-first navigation and editing', () => {
     expect(files.get(day)).toBe('- [ ] Today task')
   })
 
+  it('shares scope and status across views and classifies same-line history in its original file', async () => {
+    const old = '2020-03-10'
+    const older = '2020-03-09'
+    const { api, files } = createMemoryApi({ [old]: '- [ ] Review', [older]: '- [ ] Review', '2099-01-01': '- [ ] Later' })
+    await act(async () => { root.render(createElement(DailyNotesView, { api })) })
+    await flush()
+    expect(host.querySelectorAll('.agenda-day')).toHaveLength(2)
+    await select('.agenda-range select', 'today')
+    expect(host.querySelector('.agenda-day')).toBeNull()
+    await select('.agenda-range select', 'past')
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ct-modes button:nth-child(2)')!.click() })
+    expect(host.querySelectorAll('.note-unsorted-tray .note-task-open')).toHaveLength(2)
+    expect(host.querySelector<HTMLSelectElement>('.agenda-range select')!.value).toBe('past')
+    await select('.note-unsorted-tray select', '2')
+    expect(files.get(old)).toContain('!2')
+    expect(files.get(older)).toBe('- [ ] Review')
+    await act(async () => { host.querySelector<HTMLInputElement>('[data-quadrant="2"] input')!.click() })
+    expect(files.get(old)).toContain('[x]')
+    await select('.agenda-state select', 'done')
+    expect(host.querySelector('[data-quadrant="2"] .agenda-meta')?.textContent).toContain('2020')
+    await select('.agenda-state select', 'pending')
+    await select('.agenda-range select', 'all')
+    expect(host.querySelector('.agenda')?.textContent).toContain('Later')
+  })
+
+  it('counts matching root tasks in the calendar and opens the specific day on double click', async () => {
+    const day = '2020-03-16'
+    const { api } = createMemoryApi({ [day]: '- [ ] Parent\n  - [ ] Child\n- [x] Closed', '2020-03-15': '- [ ] Other' })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day, targetViewMode: 'calendar' })) })
+    await flush()
+    const cell = () => host.querySelector<HTMLButtonElement>(`[data-calendar-day="${day}"]`)!
+    expect(cell().querySelector('sup')?.textContent).toBe('1')
+    expect(host.querySelector('.note-month-legend')?.textContent).toContain('本月共 2 项')
+    await select('.agenda-state select', 'all')
+    expect(cell().querySelector('sup')?.textContent).toBe('2')
+    await act(async () => { cell().dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+    expect(host.querySelectorAll('.agenda-day')).toHaveLength(1)
+    expect(host.querySelector('.agenda')?.textContent).toContain('Closed')
+    expect(host.querySelector('.agenda')?.textContent).not.toContain('Other')
+  })
+
+  it('adds to an undated scope without changing the current dated page', async () => {
+    const { api, files } = createMemoryApi({ '2020-03-16': 'Keep' })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: '2020-03-16' })) })
+    await flush()
+    await select('.agenda-range select', 'undated')
+    const title = host.querySelector<HTMLInputElement>('.note-quick-title input')!
+    await act(async () => {
+      title.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Unscheduled')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-quick-input button[type="submit"]')!.click() })
+    await flush()
+    expect(files.get('2020-03-16')).toBe('Keep')
+    expect(files.get('inbox')).toContain('- [ ] Unscheduled')
+    expect(host.querySelector('.agenda-day')?.textContent).toContain('Unscheduled')
+  })
+
   it('checks the displayed revision when toggling a task in the earlier-day stream', async () => {
     const day = '2026-11-27'
     const previous = '2026-11-26'
@@ -556,6 +625,7 @@ describe('DailyNotesView title-first navigation and editing', () => {
     await flush()
     const check = () => host.querySelector<HTMLInputElement>(`[data-stream-day="${previous}"] input[type="checkbox"]`)!
 
+    await select('.agenda-state select', 'all')
     const updated = '- [x] Review\nRemote note'
     files.set(previous, updated)
     await act(async () => { check().click() })

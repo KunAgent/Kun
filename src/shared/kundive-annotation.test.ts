@@ -4,6 +4,9 @@ import { parseAnnotation, type KundiveAnnotation } from './kundive-annotation'
 describe('parseAnnotation', () => {
   it.each<[string, KundiveAnnotation]>([
     ['帮我画个圆', { shape: 'circle' }],
+    ['在屏幕左边用蓝色标注“这里是 API Key 栏”。', { shape: 'text', text: '这里是 API Key 栏', position: 'left', color: 'blue' }],
+    ['屏幕标注：请看这里', { shape: 'text', text: '请看这里' }],
+    ['Screen caption: Hello, Kun!', { shape: 'text', text: 'Hello, Kun!' }],
     ['在屏幕左边画红色圆圈', { shape: 'circle', position: 'left', color: 'red' }],
     [' 请，帮我在桌面右侧，画一个蓝色的矩形。 ', { shape: 'rectangle', position: 'right', color: 'blue' }],
     ['在屏幕上方画一支绿色箭头！', { shape: 'arrow', position: 'top', color: 'green' }],

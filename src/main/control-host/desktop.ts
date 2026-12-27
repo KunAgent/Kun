@@ -1,3 +1,4 @@
+import { WindowShare, WINDOW_DISPLAY } from '../remote-desktop/window-share'
 import { createHash, randomUUID } from 'node:crypto'
 import { DESKTOP_PRIVACY_CAPABILITY, DESKTOP_UNLOCK_CAPABILITY, DESKTOP_CAPABILITY, DESKTOP_GAME_CAPABILITY, DESKTOP_DEVICE_CAPABILITY, DESKTOP_MOBILE_ORIGIN_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, DESKTOP_VIRTUAL_CAPABILITY, DESKTOP_METHODS, validateDesktopParams, type DesktopParams, type DesktopUiContext } from '@kun/remote-protocol'
 import type { RpcPeer } from '@kun/control-host'
@@ -32,25 +33,28 @@ export class ControlDesktop {
   private virtualEnabled = false
   private unlockEnabled = false
   private unlockConfigured?: boolean
+  private readonly windows = new WindowShare()
+  private sources() { return this.windows.sources(this.deps.displays()) }
   private admittedGame = false
   private admittedStartId?: string
   private admittedHandle?: string
   constructor(readonly deps: DesktopEngineDependencies, private ready: (required: boolean) => Promise<RpcPeer | undefined>) {
-    this.ports = new DesktopPorts(this.id, deps, () => this.rpc, id => this.contexts.get(id), id => this.enabled && this.selected.has(id),
+    if (deps.windowPreference?.restricted()) this.windows.restrict(true)
+    this.ports = new DesktopPorts(this.id, deps, () => this.rpc, id => this.contexts.get(id), id => this.enabled && this.selected.has(id) && (id === WINDOW_DISPLAY) === this.windows.enabled,
       reason => { void this.stopAll(reason).catch(() => {}) }, () => this.enabled && this.virtualCapable && this.virtualEnabled,
       () => this.enabled && this.gameCapable && this.gameEnabled && this.admittedGame, () => this.systemAudio,
       () => this.enabled && this.microphoneCapable && this.microphoneEnabled,
       () => this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
       () => this.enabled && this.filesCapable && this.filesEnabled)
   }
-  private snapshot() { return { supported: this.deps.supported(), privacySupported: this.deps.privacySupported?.() === true, gameSupported: this.gameCapable && this.gameEnabled, systemAudioAllowed: this.systemAudio, displays: this.deps.displays(),
+  private snapshot() { return { supported: this.deps.supported(), privacySupported: this.deps.privacySupported?.() === true, gameSupported: this.gameCapable && this.gameEnabled, systemAudioAllowed: this.systemAudio, displays: this.sources(),
     microphoneAllowed: this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
     desktopMicrophoneAllowed: this.enabled && this.microphoneCapable && this.microphoneEnabled,
     desktopFilesAllowed: this.enabled && this.filesCapable && this.filesEnabled,
     virtualSupported: this.deps.virtualSupported?.() === true, mobileOriginSupported: this.deps.mobileOriginSupported?.() === true } }
   private selectedIds(status: DesktopAccessStatus) {
     const allowed = new Set(status.displays.filter(value => value.allowed).map(value => value.revision))
-    return new Set(this.deps.displays().filter(d => allowed.has(createHash('sha256').update(d.fingerprint).digest('hex'))).map(d => d.id))
+    return new Set(this.sources().filter(d => allowed.has(createHash('sha256').update(d.fingerprint).digest('hex'))).map(d => d.id))
   }
   async attach(rpc: RpcPeer) {
     this.rpc = rpc; this.ports.reopen()
@@ -97,12 +101,15 @@ export class ControlDesktop {
     const unlockSupported = this.deps.unlockSupported?.() === true
     return {
       ...status,
+      ...(this.deps.windowGuardDisplay && this.deps.windowPreference ? { windowOnly: this.windows.enabled } : {}),
       microphoneSupported: this.microphoneCapable,
       ...(this.filesCapable ? { desktopFilesSupported: true, desktopFilesEnabled: this.enabled && this.filesEnabled } : {}),
       phoneMicrophoneEnabled: this.enabled && this.microphoneCapable && this.phoneMicrophoneEnabled,
       microphoneEnabled: this.enabled && this.microphoneCapable && this.microphoneEnabled,
       ...(this.gameCapable ? { gameSupported: true, gameEnabled: this.gameEnabled, systemAudioEnabled: this.systemAudio } : {}),
-      ...(unlockSupported ? { unlockSupported: true, unlockEnabled: this.unlockEnabled } : {})
+      ...(unlockSupported ? { unlockSupported: true, unlockEnabled: this.unlockEnabled } : {}),
+      ...(this.windows.enabled ? { virtualSupported: false, microphoneSupported: false, desktopFilesSupported: false,
+        gameSupported: false, unlockSupported: false } : {})
     }
   }
   async status() { this.cached = await this.command<DesktopAccessStatus>('status'); return this.localStatus(this.cached) }
@@ -110,6 +117,24 @@ export class ControlDesktop {
     const revision = ++this.revision
     const known = this.cached ?? await this.status()
     if (!value || typeof value.enabled !== 'boolean' || !Array.isArray(value.displayTokens) || value.displayTokens.some(token => !known.displays.some(item => item.token === token))) throw Error('INVALID_REQUEST')
+    if (value.windowOnly !== undefined) {
+      if (typeof value.windowOnly !== 'boolean' || !this.deps.windowGuardDisplay || !this.deps.windowPreference ||
+        !this.enabled || !value.enabled || !current() || revision !== this.revision || value.displayTokens.length ||
+        Object.keys(value).some(key => !['windowOnly', 'enabled', 'displayTokens'].includes(key))) throw Error('INVALID_REQUEST')
+      if (value.windowOnly === this.windows.enabled) return this.localStatus(known)
+      // Stop and invalidate every existing resource before changing the admissible source family.
+      this.enabled = false
+      this.selected.clear()
+      this.virtualEnabled = false
+      await this.stopAll('configuration_changed')
+      if (revision !== this.revision || !current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      this.deps.windowPreference.set(value.windowOnly)
+      this.windows.restrict(value.windowOnly)
+      this.cached = undefined
+      return this.configureRemoteAccess(true, current)
+    }
+    if (this.windows.enabled && (value.allowVirtual || value.allowGame || value.allowSystemAudio || value.allowUnlock ||
+      value.allowMicrophone || value.allowPhoneMicrophone || value.allowDesktopFiles)) throw Error('DESKTOP_CONTROL_REQUIRED')
     if (value.allowVirtual && !this.virtualCapable) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     const { allowGame, allowSystemAudio, allowUnlock, allowMicrophone, allowPhoneMicrophone, allowDesktopFiles, ...settings } = value
     if ([allowGame, allowSystemAudio, allowUnlock, allowMicrophone, allowPhoneMicrophone, allowDesktopFiles]
@@ -124,7 +149,7 @@ export class ControlDesktop {
     const game = value.enabled && (allowGame ?? this.gameEnabled)
     if (game && !this.gameCapable) throw Error('DESKTOP_GAME_UNAVAILABLE')
     const audio = game && (allowSystemAudio ?? this.systemAudio)
-    const unlock = value.enabled && unlockSupported && (allowUnlock ?? this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
+    const unlock = !this.windows.enabled && value.enabled && unlockSupported && (allowUnlock ?? this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
     this.filesEnabled = false
     this.phoneMicrophoneEnabled = this.microphoneEnabled = false
     this.enabled = false
@@ -172,11 +197,11 @@ export class ControlDesktop {
     }
     if (revision !== this.revision || !current()) { await this.stopAll('authorization_changed'); throw Error('DESKTOP_AUTHORITY_CHANGED') }
     if (!enabled) await this.deps.prepareHost?.(false)
-    this.gameEnabled = enabled && !!source && status.enabled && this.gameCapable
+    this.gameEnabled = !this.windows.enabled && enabled && !!source && status.enabled && this.gameCapable
     this.systemAudio = this.gameEnabled
     this.selected = this.selectedIds(status)
     this.virtualEnabled = status.virtualEnabled === true
-    this.unlockEnabled = status.enabled && this.deps.unlockSupported?.() === true &&
+    this.unlockEnabled = !this.windows.enabled && status.enabled && this.deps.unlockSupported?.() === true &&
       (this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
     this.enabled = status.enabled; this.cached = status; this.ports.reopen(); return this.localStatus(status)
   }
@@ -190,16 +215,16 @@ export class ControlDesktop {
   descriptors(scopes: readonly string[]) {
     const unlockCapable = this.deps.unlockSupported?.() === true
     return DESKTOP_METHODS
-      .filter(operation => operation !== 'desktop.session.privacy' || this.privacyCapable)
+      .filter(operation => operation !== 'desktop.session.privacy' || (this.privacyCapable && !this.windows.enabled))
       .filter(operation => !operation.startsWith('desktop.virtual.') || (this.virtualCapable && this.virtualEnabled))
       .filter(operation => !operation.startsWith('desktop.unlock.') || (unlockCapable && this.unlockEnabled))
       .map(operation => ({
         operation, schemaVersion: 1, resourceKind: 'desktop', supported: this.deps.supported(),
         enabled: this.enabled && Boolean(this.rpc && !this.rpc.closed),
         authorized: scopes.includes('desktop.view') &&
-          (!['desktop.control.acquire', 'desktop.session.privacy'].includes(operation) || scopes.includes('desktop.control')) &&
+          (!['desktop.control.acquire', 'desktop.session.privacy'].includes(operation) || (!this.windows.enabled && scopes.includes('desktop.control'))) &&
           (!['desktop.unlock.prepare', 'desktop.unlock.submit'].includes(operation) || (scopes.includes('desktop.control') && scopes.includes('desktop.unlock'))),
-        online: true, allowedActions: ['read', 'control']
+        online: true, allowedActions: this.windows.enabled ? ['read'] : ['read', 'control']
       }))
   }
   private mobileOriginAllowed(authority: DesktopAuthority) {
@@ -215,6 +240,14 @@ export class ControlDesktop {
     if (this.stopping || this.cleanupBlocked) throw Error('DESKTOP_CLEANUP_UNCONFIRMED')
     validateDesktopParams(method as any, params)
     if (!authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+    if (this.windows.enabled) {
+      if (method === 'desktop.control.acquire' || method === 'desktop.session.privacy' || method.startsWith('desktop.unlock.') ||
+        method.startsWith('desktop.virtual.')) throw Error('DESKTOP_CONTROL_REQUIRED')
+      // Strip control even on reconnects and for older installed runtimes. Preserve live validity checks.
+      const source = authority
+      authority = { ...source, current: () => source.current(), emit: event => source.emit(event),
+        validForMs: () => source.validForMs?.() ?? 60000, scopes: source.scopes.filter(scope => scope === 'desktop.view') }
+    }
     if (method.startsWith('desktop.virtual.') && (authority.purpose === 'desktop' || !this.enabled || !this.virtualCapable || !this.virtualEnabled)) throw Error('DESKTOP_VIRTUAL_UNAVAILABLE')
     const privacy = this.privacyCapable && this.enabled && Boolean(this.rpc && !this.rpc.closed) &&
       authority.purpose !== 'desktop' && authority.scopes.includes('desktop.view') && authority.scopes.includes('desktop.control')
@@ -253,11 +286,13 @@ export class ControlDesktop {
     if (method === 'desktop.control.acquire' && !authority.scopes.includes('desktop.control')) throw Error('DESKTOP_CONTROL_REQUIRED')
     const starting = method === 'desktop.session.start' || method === 'desktop.virtual.start'
     const start = starting ? params as DesktopParams['desktop.session.start'] : undefined
+    if (this.windows.enabled && start?.quality === 'game60') throw Error('DESKTOP_GAME_UNAVAILABLE')
     if (start?.origin.kind === 'device' && (start.origin.id !== authority.hostId ||
       authority.purpose !== 'desktop' && !this.mobileOriginAllowed(authority))) throw Error('DESKTOP_AUTHORITY_CHANGED')
     if (start && this.enabled && this.deps.lockState) {
+      const revision = this.revision
       const hostState = await this.deps.lockState()
-      if (!authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      if (!authority.current() || revision !== this.revision || this.stopping || !this.enabled) throw Error('DESKTOP_AUTHORITY_CHANGED')
       if (hostState.lockState !== 'unlocked') return { state: 'ended', startId: start.startId, reason: 'host_inactive', confirmed: true }
     }
     let handle = [...this.contexts].find(([, entry]) => entry.accountId === authority.accountId && entry.deviceId === authority.deviceId && entry.authorizationId === authority.authorizationId)?.[0]

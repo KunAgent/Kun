@@ -230,8 +230,8 @@ export function useWindowsTitleBarMenus(
       const message = t('windowsMenuAboutMessage', {
         version: version || t('windowsMenuUnknownVersion')
       })
-      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-        window.alert(message)
+      if (typeof window !== 'undefined' && typeof window.kunGui?.alertDialog === 'function') {
+        await window.kunGui.alertDialog({ message })
       }
     }
   }), [chooseWorkspace, createThread, openSettings, t])

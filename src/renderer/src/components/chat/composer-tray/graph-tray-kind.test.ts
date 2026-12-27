@@ -86,6 +86,22 @@ describe('useGraphTrayKind', () => {
     expect(button?.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('renders the Swarm label, activity and live node map only for its own run', async () => {
+    const run = graphTestRun()
+    run.plans[0]!.goal = '[Code managed instructions]\n\ncheck first\n\n---\n[Current user request]\n/swarm build'
+    useGraphStore.setState({ runs: [run] })
+    await render(context())
+    expect(segment()?.dataset.swarmRun).toBe(run.id)
+    expect(segment()?.textContent).toContain('Swarm · 1 running')
+    expect(segment()?.dataset.graphProgress).toBe('1/3')
+    await act(async () => segment()?.click())
+    expect(host.querySelector('[data-graph-tray-sheet]')?.textContent).toContain('Swarm')
+    expect(host.querySelectorAll('[data-graph-preview-node]')).toHaveLength(3)
+    await act(async () => useGraphStore.setState({ runs: [graphTestRun()] }))
+    expect(segment()?.dataset.swarmRun).toBeUndefined()
+    expect(segment()?.textContent).not.toContain('Swarm')
+  })
+
   it('opens the node map on click and folds it when leaving for the full Graph', async () => {
     const ctx = context()
     await render(ctx)

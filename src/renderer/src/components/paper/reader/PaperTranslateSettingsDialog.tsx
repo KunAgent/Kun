@@ -22,8 +22,10 @@ const linkButtonClass =
  */
 export function PaperTranslateSettingsDialog({
   onClose,
-  onSaved
+  onSaved,
+  retry = true
 }: {
+  retry?: boolean
   onClose: () => void
   /** Called after settings are saved so the reader can retry the request. */
   onSaved: () => void
@@ -33,6 +35,7 @@ export function PaperTranslateSettingsDialog({
   const [targetLanguage, setTargetLanguage] = useState<
     WritePaperModeTranslateSettingsV1['targetLanguage']
   >(initial.targetLanguage)
+  const [autoTranslateSelection, setAutoTranslateSelection] = useState(initial.autoTranslateSelection === true)
   const [inheritModel, setInheritModel] = useState(initial.inheritModel !== false)
   const [providerId, setProviderId] = useState(initial.providerId)
   const [model, setModel] = useState(initial.model)
@@ -74,6 +77,7 @@ export function PaperTranslateSettingsDialog({
     setBusy(true)
     setError('')
     const next = {
+      autoTranslateSelection,
       targetLanguage,
       inheritModel,
       providerId: providerId.trim(),
@@ -103,6 +107,7 @@ export function PaperTranslateSettingsDialog({
     >
       <form
         {...focus}
+        data-paper-translation-settings=""
         role="dialog"
         aria-modal="true"
         aria-label={t('writePaperTranslateSettingsTitle')}
@@ -133,6 +138,13 @@ export function PaperTranslateSettingsDialog({
           <option value="en">{t('writePaperLanguageEn')}</option>
         </select>
 
+        <div className="mt-3 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-ds-ink">{t('writePaperAutoTranslateSelection')}</div>
+            <p className="mt-0.5 text-[11.5px] leading-4 text-ds-muted">{t('writePaperAutoTranslateSelectionDesc')}</p>
+          </div>
+          <Toggle disabled={busy} checked={autoTranslateSelection} onChange={setAutoTranslateSelection} ariaLabel={t('writePaperAutoTranslateSelection')} />
+        </div>
         <div className="mt-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[12px] font-medium text-ds-muted">
@@ -243,7 +255,7 @@ export function PaperTranslateSettingsDialog({
             className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-[12.5px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={2} /> : null}
-            {t('writePaperTranslateSaveRetry')}
+            {t(retry ? 'writePaperTranslateSaveRetry' : 'writePaperReaderSave')}
           </button>
         </div>
       </form>

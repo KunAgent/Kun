@@ -280,9 +280,9 @@ export type AgentRosterResolution =
 
 | 档 | 入口 | 什么时候用 | 工作区 | 结果怎么回来 | 准入用途 |
 |---|---|---|---|---|---|
-| 0 | 主 agent 自己做 | 不需要换角色、不需要并行 | 当前 | — | — |
-| 1 | `delegate_task` | 一个角色做一件事，结果要回到本回合 | 父会话，权限取交集 | 工具结果，或后台通知 | `delegate-child` |
-| 2 | `worker_create(_batch)` | 独立任务：自己的工作区或分支，可以并行、可以赛马、要验收 | task workspace | 派活卡片、通知、`worker_verdict` | `manager-worker` |
+| 0 | 主 agent 自己做 | 简单、紧密耦合的步骤；仓库检索优先用可用的 `fast_context` | 当前 | — | — |
+| 1 | `delegate_task` | 本轮需要的有限分析或独立评审 | 父会话，权限取交集 | 工具结果，或后台通知 | `delegate-child` |
+| 2 | `worker_create` / `worker_create_batch` | 需要隔离、独立跟踪进度或单独验收的交付；已有 Worker 续派用 `worker_send` | task workspace | 派活卡片、通知、`worker_verdict` | `manager-worker` |
 | 3 | `graph_define_plan` | 多步、有依赖、需要监工和逐节点审查 | 节点隔离 | Lead 审查后交给下游 | `graph-worker` |
 
 另外有两个东西不是新的一档，而是"来源"或"界面"：
@@ -292,7 +292,13 @@ export type AgentRosterResolution =
 - **Code 对话**是对话界面。成员是身份，真正执行时仍然走上面的阶梯。
   `workbench-bridge` 把任务交给 Code，也落在这四档里。
 
-阶梯的规则（阶段 2 写进每回合的动态上下文，见 4.4）：
+普通 Code 回合按当前可用工具生成选择规则。能否并行不是选择依据；先复用进行中和已完成的工作，不在两条路径重派同一交付。`owns` 仅说明职责，不强制派工。关闭新协作后，历史团队仍可管理，普通子代理按自身权限使用。
+
+Graph、显式子代理恢复和托管模式沿用专用流程。托管中、存在待处理派工或待验收报告时，Ultra 不自动启动分析或评审；本轮已有明确派工时也不会自动追加评审。自动检查不受这条规则影响。这是对自动调用的保护，并非跨会话的语义去重。
+
+侧栏、协作托盘和团队面板按 `childLauncher` 区分团队 Worker 与子代理；`fast_context` 留在对话记录，不计协作人数。缺少来源时用 `teamId` 恢复团队身份；两者都没有的旧记录显示为其他，不按标题猜测。
+
+名册准入规则（见 4.4）：
 
 1. 每一档都从名册选人；模型给的 `profile` 必须是名册里的 id。
 2. 一个条目在它的 `lanes[lane].ok === false` 的那一档里不能被选中：

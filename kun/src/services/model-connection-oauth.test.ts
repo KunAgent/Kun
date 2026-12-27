@@ -79,6 +79,53 @@ describe('ModelConnectionOAuthService', () => {
     service.close()
   })
 
+  it('keeps independent device logins, rotates only the matching subject, and retires old grants', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-accounts-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({ dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-accounts' }) })
+    await registry.initialize()
+    const fetchMock = vi.fn<typeof fetch>()
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock })
+    const login = async (account: string, subject: string, token: string) => {
+      fetchMock.mockResolvedValueOnce(Response.json({ device_auth_id: 'device', user_code: 'CODE', interval: 1 }))
+        .mockResolvedValueOnce(Response.json({ authorization_code: 'auth', code_verifier: 'verifier' }))
+        .mockResolvedValueOnce(Response.json({ refresh_token: token, expires_in: 3600,
+          access_token: jwt({ chatgpt_account_id: account, sub: subject }) }))
+      const session = await service.start({ expectedRevision: (await registry.snapshot()).revision, provider: 'chatgpt' })
+      const result = await service.status(session.sessionId)
+      expect(result.status).toBe('connected')
+      expect(JSON.stringify(result)).not.toContain(subject)
+      return result.snapshot!
+    }
+    try {
+      const a = await login('workspace-A', 'user-private-A', 'first-secret')
+      const b = await login('workspace-B', 'user-private-B', 'second-secret')
+      expect(b.providers).toHaveLength(2)
+      expect(b.defaultProviderId).not.toBe(a.defaultProviderId)
+      expect(b.defaultAccountId).not.toBe(a.defaultAccountId)
+      const c = await login('workspace-B', 'user-private-C', 'third-secret')
+      expect(c.providers).toHaveLength(3)
+      const renewed = await login('workspace-B', 'user-private-B', 'renewed-secret')
+      expect(renewed.providers).toHaveLength(3)
+      expect(renewed.defaultProviderId).toBe(b.defaultProviderId)
+      expect(renewed.defaultAccountId).toBe(b.defaultAccountId)
+      const configs = (await registry.materialize()).providers
+      const saved = async (id: string) => (await registry.resolveApiKey(configs.get(id)!.credentialSourceId!))?.apiKey
+      expect(await saved(a.defaultProviderId!)).toContain('first-secret')
+      expect(await saved(b.defaultProviderId!)).toContain('renewed-secret')
+      expect(await saved(c.defaultProviderId!)).toContain('third-secret')
+      const replaced = await registry.replaceCredential(b.defaultProviderId!, {
+        expectedRevision: renewed.revision, credential: 'other-login' })
+      expect(replaced.defaultAccountId).not.toBe(b.defaultAccountId)
+      expect(replaced.providers.find((p) => p.id === b.defaultProviderId)?.accountId).toBe(replaced.defaultAccountId)
+      await registry.delete(a.defaultProviderId!, replaced.revision)
+      const rebuilt = await login('workspace-D', 'user-private-D', 'last-secret')
+      expect(rebuilt.defaultProviderId).toBe(a.defaultProviderId)
+      expect(rebuilt.defaultAccountId).not.toBe(a.defaultAccountId)
+    } finally { service.close() }
+  })
+
   it('reconnects an existing ChatGPT profile without allocating a duplicate provider', async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-reconnect-'))
     roots.push(dataDir)

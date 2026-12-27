@@ -246,8 +246,8 @@ export async function createRuntimeModelComposition(
     }
   }
   await migrateLegacyProviderCredentials()
-  const resolveHarnessCredential = async (sourceId: string) => isModelConnectionCredentialSourceId(sourceId)
-    ? modelConnections.harnessAccounts.resolveApiKey(sourceId)
+  const resolveHarnessCredential = async (sourceId: string, expectedAccountId?: string) => isModelConnectionCredentialSourceId(sourceId)
+    ? modelConnections.harnessAccounts.resolveApiKey(sourceId, expectedAccountId)
     : resolveLegacyRequestCredentials(sourceId)
   core.activeOptions = await hydrateLegacyCredentialOptions(core.activeOptions, legacyCredentialMigration)
   await mkdir(join(core.activeOptions.dataDir, 'approval-review'), {
@@ -490,8 +490,13 @@ export async function createRuntimeModelComposition(
           : undefined
         if (config?.kind !== 'antigravity-cli' && config?.credentialSourceId && (!config.authProfile || config.authProfile.scope.purposes.includes('quota'))) {
           try {
+            const grokQuota = profile.presetSource === 'grok-subscription' || profile.id === 'grok-subscription'
             if (named) {
-              apiKey = (await resolveHarnessCredential(config.credentialSourceId))?.apiKey ?? ''
+              apiKey = (await resolveHarnessCredential(config.credentialSourceId, profile.accountId))?.apiKey ?? ''
+            } else if (grokQuota) {
+              // Keep the refreshable Grok OAuth JSON so quota probes can renew
+              // tokens and send the official x-userid billing header.
+              apiKey = (await grokCredentialRefresher.resolve(config.credentialSourceId)).rawApiKey
             } else {
               const resolved = await resolveLegacyRequestCredentials(config.credentialSourceId)
               apiKey = resolved.apiKey
@@ -504,6 +509,7 @@ export async function createRuntimeModelComposition(
         return {
           id: profile.id,
           name: profile.name,
+          presetMode: profile.presetMode,
           accountId: profile.accountId,
           authType: profile.authType,
           ...(profile.presetSource ? { presetId: profile.presetSource } : {}),

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RuntimeProjectionAction } from '../agent/runtime-projection-actions'
+import { chatBlockFromItem, runtimeProjectionActionsFromEvent } from '../agent/kun-mapper'
+import { prependOlderHistoryBlocks } from './chat-projection-history-merge'
 import type { ChatState } from './chat-store-types'
 import { reduceChatProjection } from './chat-projection-reducer'
 
@@ -643,6 +645,31 @@ describe('chat projection reducer', () => {
     expect(projected.queuedMessages).toEqual([queuedLater, queuedPending])
   })
 
+})
+
+it('projects Ultra updates onto the opening message without readmission, including paged history', () => {
+  const initial = state()
+  const item = { id: 'old', turnId: 'previous', threadId: 'thread_1', role: 'user' as const, kind: 'user_message',
+    text: 'stale', createdAt: new Date(NOW).toISOString(), status: 'completed',
+    ultra: { phase: 'investigate' as const, reason: 'investigating', planned: 3, version: 2 as const, batches: 2,
+      events: ['turn_started' as const, 'context_ready' as const, 'plan_submitted' as const],
+      assessment: { intent: 'investigation', complexity: 'large', uncertainty: 'high', strategy: 'parallel_research' } as const } }
+  initial.blocks = [{ kind: 'user', id: item.id, turnId: item.turnId, text: 'original', meta: { turnChangedPaths: ['a'] } }]
+  initial.currentTurnId = 'next'
+  const actions = runtimeProjectionActionsFromEvent({ kind: 'item_updated', item, seq: 12 })
+  const live = project(initial, actions)
+  expect(live).toEqual({ ...initial, blocks: [{ ...initial.blocks[0], meta: { turnChangedPaths: ['a'], ultra: item.ultra } }] })
+  const hydrated = chatBlockFromItem(item)!
+  expect(hydrated).toMatchObject({ kind: 'user', meta: { ultra: item.ultra } })
+  const invalid = { ...item.ultra, batches: -1 }
+  const fallback = chatBlockFromItem({ ...item, ultra: invalid })
+  expect(fallback?.kind === 'user' && fallback.meta?.ultra).toEqual({
+    phase: 'investigate', reason: 'investigating', planned: 3
+  })
+  expect(prependOlderHistoryBlocks(initial.blocks, [hydrated])).toEqual(live.blocks)
+  const ultra = { phase: 'synthesize' as const, reason: 'collecting', planned: 3 }
+  const latest = project(live, runtimeProjectionActionsFromEvent({ kind: 'item_updated', item: { ...item, ultra } }))
+  expect(prependOlderHistoryBlocks(latest.blocks, [hydrated])).toMatchObject([{ meta: { ultra } }])
 })
 
 it('attaches late shell paths without restarting the old turn or replacing the current user', () => {

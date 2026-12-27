@@ -39,6 +39,8 @@ import {
   mergeScheduleSettings,
   type AppSettingsPatch
 } from '../../shared/app-settings'
+import { NativeDialogCoordinator } from '../native-dialog-coordinator'
+import { RemoteClientSender, remoteInvokeEvent } from '../remote/remote-sender'
 import {
   registerAppIpcHandlers
 } from './register-app-ipc-handlers'
@@ -90,11 +92,121 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
   })
   afterEach(cleanupAppIpcHandlerTestState)
 
+  it('keeps Blender desktop-only and rejects caller programs, scripts, file paths and export bytes', async () => {
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
+    const remote = new RemoteClientSender('remote', vi.fn())
+    const status = handlers.get('design:blender-status')!
+    const preview = handlers.get('design:preview-blender')!
+    const save = handlers.get('design:export-blender')!
+    const scene = { version: 1, blender: {}, objects: [{ shape: 'box', size: [1, 2, 3], position: [0, 0, 0], color: '#fedcba' }] }
+    try {
+      for (const operation of [status, preview, save]) {
+        await expect(operation(wb.untrustedEvent, {})).rejects.toThrow(/trusted workbench frame/)
+        await expect(operation(remoteInvokeEvent(remote), {})).rejects.toThrow(/local window/)
+      }
+      await expect(status(wb.trustedEvent, { binary: './blender' })).rejects.toThrow(/Invalid payload/)
+      for (const extra of [{ python: 'code' }, { blender: { script: 'code' } }, { blender: undefined }, { model: 'file.blend' }]) {
+        await expect(preview(wb.trustedEvent, { scene: { ...scene, ...extra } })).rejects.toThrow(/Invalid payload/)
+      }
+      for (const extra of [{ format: 'py' }, { filename: '../test' }, { path: '/write' }, { bytes: new ArrayBuffer(8) }]) {
+        await expect(save(wb.trustedEvent, { scene, format: 'blend', filename: 'lamp', ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+    } finally { remote.destroy() }
+  })
+
+  it('restricts Sculta operations to the local workbench, fixed formats and bounded source, never caller paths', async () => {
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
+    const remote = new RemoteClientSender('remote', vi.fn())
+    const preview = handlers.get('design:preview-sculta')!
+    const save = handlers.get('design:export-sculta')!
+    const handoff = handlers.get('design:handoff-sculta')!
+    const request = { source: 'base=box(1,2,3)', format: 'sculta', filename: 'base' }
+    try {
+      for (const operation of [handlers.get('design:enable-sculta')!, preview, save, handoff]) {
+        await expect(operation(wb.untrustedEvent, request)).rejects.toThrow(/trusted workbench frame/)
+        await expect(operation(remoteInvokeEvent(remote), request)).rejects.toThrow(/local window/)
+      }
+      for (const extra of [{ printToken: 'fake' }, { path: '/tmp/plate.stl' }, { action: 'print' }, { binary: '/tmp/app' }]) {
+        await expect(handoff(wb.trustedEvent, { printToken: 'c'.repeat(32), action: 'open', ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+      for (const extra of [{ source: '' }, { source: 'x'.repeat(32_769) }, { cli: 'tool' }, { path: 'a' }]) {
+        await expect(preview(wb.trustedEvent, { source: request.source, ...extra })).rejects.toThrow(/Invalid payload/)
+        await expect(save(wb.trustedEvent, { ...request, ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+      for (const extra of [{ format: 'blend' }, { filename: '../outside' }, { bytes: new ArrayBuffer(8) }]) {
+        await expect(save(wb.trustedEvent, { ...request, ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+      await expect(preview(wb.trustedEvent, { source: 'part = load("file.obj")' }))
+        .resolves.toMatchObject({ ok: false, code: 'invalid' })
+    } finally {
+      remote.destroy()
+    }
+  })
+
+  it('only queues bounded GLB exports from a current local workbench, without caller paths', async () => {
+    const wb = trustedWorkbenchFixture()
+    const nativeDialogs = new NativeDialogCoordinator()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow, nativeDialogs }))
+    const save = handlers.get('file:export-design-model')!
+    const remote = new RemoteClientSender('remote', vi.fn())
+    const { dialog } = await import('electron')
+    const showSaveDialog = vi.fn()
+    const previous = Object.getOwnPropertyDescriptor(dialog, 'showSaveDialog')
+    Object.defineProperty(dialog, 'showSaveDialog', { configurable: true, value: showSaveDialog })
+    const temp = mkdtempSync(join(tmpdir(), 'kun-export-ipc-'))
+    const filePath = join(temp, 'chosen.glb')
+    const json = '{"asset":{"version":"2.0"}}'.padEnd(28)
+    const bytes = new ArrayBuffer(20 + json.length)
+    const glb = Buffer.from(bytes)
+    glb.write('glTF')
+    glb.writeUInt32LE(2, 4)
+    glb.writeUInt32LE(glb.length, 8)
+    glb.writeUInt32LE(json.length, 12)
+    glb.write(`JSON${json}`, 16)
+    const request = { filename: 'model.glb', bytes }
+    try {
+      await expect(save(wb.untrustedEvent, request)).rejects.toThrow(/trusted workbench frame/)
+      await expect(save(remoteInvokeEvent(remote), request)).rejects.toThrow(/local window/)
+      for (const extra of [{ path: filePath }, { filePath }, { workspaceRoot: temp }, { filename: '../x.glb' },
+        { filename: 'C:\\a.glb' }, { filename: '' }, { bytes: new Uint8Array(bytes) }, { bytes: new ArrayBuffer(0) },
+        { bytes: new ArrayBuffer(64 * 1024 * 1024 + 1) }]) {
+        await expect(save(wb.trustedEvent, { ...request, ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+      await expect(save(wb.trustedEvent, { ...request, bytes: new ArrayBuffer(40) })).resolves.toMatchObject({ ok: false })
+      expect(showSaveDialog).not.toHaveBeenCalled()
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+      await expect(save(wb.trustedEvent, request)).resolves.toEqual({ ok: true, path: filePath })
+      expect(showSaveDialog).toHaveBeenCalledWith(wb.mainWindow, expect.objectContaining({ defaultPath: request.filename }))
+      expect(readFileSync(filePath)).toEqual(glb)
+
+      const stalePath = join(temp, 'stale.glb')
+      showSaveDialog.mockImplementationOnce(() => {
+        wb.mainWindow.isDestroyed = () => true
+        return { canceled: false, filePath: stalePath }
+      })
+      const first = save(wb.trustedEvent, request)
+      const queued = save(wb.trustedEvent, request)
+      expect(nativeDialogs.deferUntilIdle(wb.contents)).toBeDefined()
+      await expect(first).resolves.toEqual({ ok: false, canceled: true })
+      await expect(queued).rejects.toThrow(/window closed/)
+      expect(showSaveDialog).toHaveBeenCalledTimes(2)
+      expect(existsSync(stalePath)).toBe(false)
+    } finally {
+      remote.destroy()
+      if (previous) Object.defineProperty(dialog, 'showSaveDialog', previous)
+      else Reflect.deleteProperty(dialog, 'showSaveDialog')
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
   it('restricts design models to trusted frames, native selection and exact stored paths', async () => {
     const wb = trustedWorkbenchFixture()
     registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
     const pick = handlers.get('file:pick-design-model')!
     const read = handlers.get('file:read-design-model')!
+    const finish = handlers.get('file:finish-design-model-import')!
     const workspaceRoot = mkdtempSync(join(tmpdir(), 'kun-design-model-ipc-'))
     const path = `.kun/design-models/${'a'.repeat(32)}.obj`
     const { dialog } = await import('electron')
@@ -104,6 +216,19 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     try {
       await expect(pick(wb.untrustedEvent, { workspaceRoot })).rejects.toThrow(/trusted workbench frame/)
       await expect(read(wb.untrustedEvent, { workspaceRoot, path })).rejects.toThrow(/trusted workbench frame/)
+      const stage = handlers.get('file:stage-design-model-version')!
+      const request = { workspaceRoot, relativePath: '.kun-design/doc/board/v1.html', bytes: new ArrayBuffer(40), title: '', nextVersion: 2 }
+      await expect(stage(wb.untrustedEvent, request)).rejects.toThrow(/trusted workbench frame/)
+      await expect(stage(remoteInvokeEvent(new RemoteClientSender('remote', vi.fn())), request)).rejects.toThrow(/local window/)
+      for (const extra of [{ path }, { sculta: 'part=box(2,3,4)' }, { relativePath: '.kun-design/../board/v1.html' }, { workspaceRoot: 'relative' },
+        { bytes: new Uint8Array(40) }, { bytes: new ArrayBuffer(0) }, { nextVersion: 1.2 }, { title: 'a'.repeat(513) }]) {
+        await expect(stage(wb.trustedEvent, { ...request, ...extra })).rejects.toThrow(/Invalid payload/)
+      }
+      await expect(stage(wb.trustedEvent, request)).resolves.toMatchObject({ ok: false })
+      const rollback = { importToken: 'a'.repeat(32), committed: false }
+      await expect(finish(wb.untrustedEvent, rollback)).rejects.toThrow(/trusted workbench frame/)
+      await expect(finish(wb.trustedEvent, { ...rollback, path })).rejects.toThrow(/Invalid payload/)
+      await expect(finish(wb.trustedEvent, rollback)).resolves.toBe(false)
       for (const payload of [{}, { workspaceRoot: 'relative' }, { workspaceRoot, path },
         { workspaceRoot, sourcePath: '/tmp/other.obj' }]) {
         await expect(pick(wb.trustedEvent, payload)).rejects.toThrow(/Invalid payload/)
@@ -292,6 +417,53 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     )).rejects.toThrow(/trusted workbench frame/)
   })
 
+  it('keeps the encoding hint across checked writes through the workspace IPC handlers', async () => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'kun-encoded-write-'))
+    const path = join(workspaceRoot, 'chapter.md')
+    const file = { workspaceRoot, path }
+    try {
+      writeFileSync(path, Buffer.from('d6d0cec4', 'hex'))
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
+      const read = handlers.get('file:read-workspace')!
+      const write = handlers.get('file:write-workspace')!
+      await expect(read(wb.trustedEvent, file)).resolves.toMatchObject({ ok: true, content: '中文', encoding: 'gb18030' })
+      const check = { ...file, expectedEncoding: 'gb18030' }
+      await expect(write(wb.trustedEvent, { ...check, expectedContent: '中文', content: 'abc' })).resolves.toMatchObject({ ok: true })
+      await expect(write(wb.trustedEvent, { ...check, expectedContent: 'abc', content: '中文' })).resolves.toMatchObject({ ok: true })
+      expect(readFileSync(path).toString('hex')).toBe('d6d0cec4')
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('watches short BOM-less saves with the same decoder as reopen and respects conversion', async () => {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'kun-encoding-watch-'))
+    const path = join(workspaceRoot, 'short.md')
+    const file = { workspaceRoot, path }
+    const wb = trustedWorkbenchFixture()
+    const sender = Object.assign(new EventEmitter(), wb.contents)
+    const event = { sender, senderFrame: wb.mainFrame }
+    try {
+      writeFileSync(path, Buffer.from('Hi', 'utf16le'))
+      registerAppIpcHandlers(registerOptions({ getMainWindow: () => ({ ...wb.mainWindow, webContents: sender }) as never }))
+      const watch = await handlers.get('file:watch-workspace')!(event, { ...file, preferredEncoding: 'utf-16le' })
+      expect(watch).toMatchObject({ ok: true, content: 'Hi', encoding: 'utf-16le' })
+      for (const [expectedContent, content, convertToUtf8] of [['Hi', '中文', false], ['中文', 'Hi', true]] as const) {
+        const write = { ...file, expectedContent, expectedEncoding: 'utf-16le', content, convertToUtf8 }
+        await expect(handlers.get('file:write-workspace')!(event, write)).resolves.toMatchObject({ ok: true })
+        const expected = { ok: true, content, encoding: convertToUtf8 ? 'utf-8' : 'utf-16le' }
+        await vi.waitFor(() => expect(sender.send).toHaveBeenCalledWith(
+          'file:workspace-changed', expect.objectContaining(expected)
+        ), { timeout: 5_000 })
+        await expect(handlers.get('file:read-workspace')!(event, file)).resolves.toMatchObject(expected)
+      }
+    } finally {
+      sender.emit('destroyed')
+      rmSync(workspaceRoot, { recursive: true, force: true })
+    }
+  }, 12_000)
+
   it('keeps workspace watches alive across atomic replacements and releases the sender listener', async () => {
     const temp = mkdtempSync(join(tmpdir(), 'kun-watch-atomic-'))
     const target = join(temp, 'motion.svg')
@@ -314,7 +486,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
         ok: boolean
         watchId?: string
       }
-      expect(result.ok).toBe(true)
+      expect(result).toMatchObject({ ok: true, encoding: 'utf-8' })
       expect(result.watchId).toBeTruthy()
       expect(sender.listenerCount('destroyed')).toBe(1)
       writeFileSync(join(temp, 'other.svg'), '<svg/>')
@@ -334,7 +506,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       await vi.waitFor(() => {
         expect(sender.send).toHaveBeenCalledWith(
           'file:workspace-changed',
-          expect.objectContaining({ ok: true, content: '<svg id="two"/>' })
+          expect.objectContaining({ ok: true, content: '<svg id="two"/>', encoding: 'utf-8' })
         )
       }, { timeout: 5_000 })
 

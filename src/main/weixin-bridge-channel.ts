@@ -1,5 +1,5 @@
 import { protectedWeixinContextRecord, readProtectedWeixinContexts } from './personal-agent-weixin-context'
-import { routePrivateAgentWeixin, officialWeixinApiUrl } from './personal-agent-weixin-boundary'
+import { dropWeixinInbound, routePrivateAgentWeixin, officialWeixinApiUrl } from './personal-agent-weixin-boundary'
 import { assertPersonalImSecretStorage } from './personal-agent-im-secrets'
 import { randomUUID } from 'node:crypto'
 import { logError, logWarn } from './logger'
@@ -493,7 +493,10 @@ export async function postToDeepSeekGuiWebhook(
   if (await routePrivateAgentWeixin(message, accountId)) return { ok: true }
   // A protected personal-Agent account must never fall back into legacy open routing after disconnect/restart.
   const accountData = await loadWeixinAccountData(accountId)
-  if (accountData?.protectedToken) return { ok: true }
+  if (accountData?.protectedToken) {
+    dropWeixinInbound('no_private_route')
+    return { ok: true }
+  }
   const settings = await resolveRuntimeContext()
   const text = textFromItemList(message.item_list)
   if (!text) return { reply: 'Only text messages are supported right now.' }
@@ -601,9 +604,15 @@ export async function monitorWeixinAccount(accountId: string, signal: AbortSigna
       const messages = Array.isArray(resp.msgs) ? resp.msgs as WeixinMessage[] : []
       for (const message of messages) {
         if (signal.aborted) break
-        if (message.message_type === MessageType.BOT) continue
-        const to = message.from_user_id || ''
-        if (!to) continue
+        if (message?.message_type === MessageType.BOT) {
+          dropWeixinInbound('bot_message')
+          continue
+        }
+        const to = message?.from_user_id
+        if (typeof to !== 'string' || !to.trim()) {
+          dropWeixinInbound('missing_sender')
+          continue
+        }
         const contextToken = message.context_token || undefined
         if (contextToken) await setContextToken(account.accountId, to, contextToken)
         dispatchToSender(message, to, contextToken)

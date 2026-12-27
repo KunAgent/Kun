@@ -20,6 +20,7 @@ export class HybridMemoryBackfillCoordinator {
 
   constructor(private readonly deps: {
     readCanonical: () => Promise<CanonicalMemoryReadResult>
+    indexSnapshot?: (records: MemoryRecord[]) => void
     readCanonicalRecordHashes: (ids: readonly string[]) => Promise<Map<string, string>>
     indexedRows: () => IndexedMemoryRow[]
     upsert: (record: MemoryRecord, hash: string) => void
@@ -60,9 +61,11 @@ export class HybridMemoryBackfillCoordinator {
   state(): HybridMemoryBackfillState { return { ...this.stateValue } }
 
   private async run(): Promise<boolean> {
-    const canonical = await this.deps.readCanonical()
-    if (this.stopped) return false
     const snapshotGen = this.deps.generation()
+    const canonical = await this.deps.readCanonical()
+    if (this.stopped || this.deps.generation() !== snapshotGen) return false
+    // The later deletion scan may see newer values than the rows we actually indexed.
+    this.deps.indexSnapshot?.(canonical.records)
     let dirty = false
     const indexed = new Map(this.deps.indexedRows().map((row) => [row.id, row]))
     const total = canonical.records.length + indexed.size

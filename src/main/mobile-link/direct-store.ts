@@ -12,7 +12,7 @@ export const DirectConfiguration = z.object({ enabled: z.boolean(), bind: z.enum
   addresses: z.array(z.string().min(1).max(2048)).max(6), iceServers: z.array(z.object({
     urls: z.union([z.string(), z.array(z.string()).min(1).max(4)]), username: z.string().max(512).optional(), credential: z.string().max(1024).optional()
   }).strict()).max(8).optional() }).strict()
-const Stored = DirectConfiguration.extend({ grants: z.array(z.object({ id: z.string().uuid(), secret: z.string().regex(/^[a-f0-9]{64}$/),
+const Stored = DirectConfiguration.extend({ grants: z.array(z.object({ relay: z.boolean().optional(), id: z.string().uuid(), secret: z.string().regex(/^[a-f0-9]{64}$/),
   deviceId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), name: z.string().min(1).max(180),
   scopes: z.array(z.enum(MOBILE_LINK_SCOPES)).max(MOBILE_LINK_SCOPES.length), expiresAt: z.number().int().positive() }).strict()).max(16) }).strict()
 export function directConfiguration(value: unknown) {

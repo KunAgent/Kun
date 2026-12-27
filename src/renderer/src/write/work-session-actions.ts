@@ -1,5 +1,8 @@
 import { openPaperSpace } from '../paper/paper-space'
 import { useChatStore } from '../store/chat-store'
+import { activeComposerDraft } from '../store/composer-draft-store'
+import type { WriteQuotedSelection } from './quoted-selection'
+import { writeDocumentKey } from './write-editor-layout'
 import { writeConversationResourcePath } from '../paper/paper-mode-actions'
 import { usePaperModeStore } from '../paper/paper-mode-store'
 import { selectPaperResearchSession } from '../paper/paper-research-actions'
@@ -192,13 +195,19 @@ export async function startWorkSession(root?: string): Promise<void> {
  * Returns false when the session could not be prepared.
  */
 export async function prepareWorkSessionForSend(): Promise<boolean> {
+  return (await prepareWorkSession()) !== null
+}
+
+// Return the actual prepared id, not whichever session is current after an await.
+async function prepareWorkSession(matches?: (id: string) => boolean): Promise<string | null> {
   const write = useWriteWorkspaceStore.getState()
   const chat = useChatStore.getState()
   const root = write.workspaceRoot
-  if (!root || chat.route !== 'write') return true
+  if (!root || chat.route !== 'write') return matches ? null : ''
   const board = write.activeWhiteboardId ? write.whiteboards[write.activeWhiteboardId] ?? null : null
-  if (board?.workflowId) return true
   let sessionId = currentWorkSessionId(root)
+  if (matches && !matches(sessionId)) return null
+  if (board?.workflowId) return sessionId
   if (sessionId && sessionId !== chat.activeThreadId) {
     await chat.selectWriteThread(sessionId, root)
     if (useChatStore.getState().activeThreadId !== sessionId) sessionId = ''
@@ -206,20 +215,51 @@ export async function prepareWorkSessionForSend(): Promise<boolean> {
   if (!sessionId) {
     const resource = board ? '' : writeConversationResourcePath(root, write.activeFilePath)
     const draft = useChatStore.getState()
-    sessionId = await chat.createWriteThread(root, resource || undefined, { route: workAssistantThreadRoute(draft) }) ?? ''
-    if (!sessionId) return false
+    sessionId = await chat.createWriteThread(root, resource || undefined, {
+      route: workAssistantThreadRoute(draft),
+      ...(matches ? { activationGuard: () => matches('') } : {})
+    }) ?? ''
+    if (!sessionId || (matches && !matches(sessionId))) return null
     // The new session keeps the reasoning level picked on the draft as well.
     if (useChatStore.getState().activeThreadId === sessionId) {
       useChatStore.setState({ composerReasoningEffort: draft.composerReasoningEffort })
     }
     // The space changed while the session was created: the draft stays in
     // the composer instead of landing in, or binding a board of, another space.
-    if (useWriteWorkspaceStore.getState().workspaceRoot !== root) return false
+    if (useWriteWorkspaceStore.getState().workspaceRoot !== root) return null
   }
   if (board && board.threadId !== sessionId) {
-    return useWriteWorkspaceStore.getState().bindWhiteboardThread(board.id, sessionId)
+    if (!(await useWriteWorkspaceStore.getState().bindWhiteboardThread(board.id, sessionId))) return null
   }
-  return true
+  return sessionId
+}
+
+export type WorkEditorSubmit = (value: string, quote?: WriteQuotedSelection) => void
+export type WorkSelectionTurn = {
+  quote: WriteQuotedSelection
+  threadId: string
+  stillCurrent: () => boolean
+}
+export type WorkPromptSubmit = (value: string, selection?: WorkSelectionTurn) => void
+
+// The blank → first thread transition is valid only if creation adopted the
+// very same draft. Typing in that draft or moving the selection is harmless.
+function captureSelectionGuard(quote: WriteQuotedSelection): (sessionId: string) => boolean {
+  const { workspaceRoot, activeFilePath, activeFileKind, documentEpoch, contentRevision, documentsByPath } =
+    useWriteWorkspaceStore.getState()
+  const key = writeDocumentKey(quote.sourceFilePath)
+  const sourceSha = documentsByPath[key]?.officePreview?.sourceSha256
+  const owner = activeComposerDraft()
+  return (sessionId) => {
+    const write = useWriteWorkspaceStore.getState()
+    const chat = useChatStore.getState()
+    return chat.route === 'write' && (chat.activeThreadId ?? '') === sessionId &&
+      currentWorkSessionId(workspaceRoot) === sessionId && activeComposerDraft() === owner &&
+      write.workspaceRoot === workspaceRoot && !write.activeWhiteboardId &&
+      activeFilePath === quote.sourceFilePath && write.activeFilePath === activeFilePath &&
+      write.activeFileKind === activeFileKind && write.documentEpoch === documentEpoch &&
+      write.contentRevision === contentRevision && write.documentsByPath[key]?.officePreview?.sourceSha256 === sourceSha
+  }
 }
 
 /**
@@ -228,10 +268,21 @@ export async function prepareWorkSessionForSend(): Promise<boolean> {
  */
 export async function submitWorkAssistantPrompt(
   value: string,
-  submit: (value: string) => void
+  submit: WorkPromptSubmit,
+  quote?: WriteQuotedSelection
 ): Promise<boolean> {
   const text = value.trim()
   if (!text) return false
+  if (quote) {
+    const matches = captureSelectionGuard(quote)
+    const initialSession = currentWorkSessionId(useWriteWorkspaceStore.getState().workspaceRoot)
+    if (!matches(initialSession)) return false
+    useWriteWorkspaceStore.getState().setAssistantOpen(true)
+    const threadId = await prepareWorkSession(matches)
+    if (!threadId || !matches(threadId)) return false
+    submit(text, { quote, threadId, stillCurrent: () => matches(threadId) })
+    return true
+  }
   useWriteWorkspaceStore.getState().setAssistantOpen(true)
   if (!(await prepareWorkSessionForSend())) return false
   submit(text)

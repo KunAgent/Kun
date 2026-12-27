@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../shared/native-store-boundary.js'
 import { randomUUID } from 'node:crypto'
 import { open, readFile, rmdir, unlink } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -58,6 +59,7 @@ export async function withRuntimeDataDirConfigWriter<T>(
   let result: T
   try {
     await options.afterClaimAcquired?.()
+    assertLegacyStoreRoot(dataDir)
     result = await action()
   } catch (error) {
     await lease.release().catch(() => undefined)
@@ -240,7 +242,10 @@ async function acquireRuntimeDataDirWriterLease(
       if (resolve(candidateDataDir) !== canonicalDataDir) {
         throw new Error('Kun Runtime data directory writer authority does not cover this path')
       }
-      const operation = authorityQueue.then(action)
+      const operation = authorityQueue.then(() => {
+        assertLegacyStoreRoot(canonicalDataDir)
+        return action()
+      })
       authorityQueue = operation.then(() => undefined, () => undefined)
       return operation
     }

@@ -27,6 +27,13 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer as createNetServer } from 'node:net'
 import { request as httpRequest } from 'node:http'
+import { createReadStream } from 'node:fs'
+import { Readable } from 'node:stream'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  return { ...fs, createReadStream: vi.fn(fs.createReadStream) }
+})
 
 const PASSWORD = 'test-password-1'
 
@@ -251,6 +258,22 @@ describe('RemoteAccessService HTTP surface', () => {
       headers: { cookie }
     })
     expect(noRoot.status).toBe(400)
+  })
+
+  it('closes a failed preview stream without crashing or sending a second response', async () => {
+    const cookie = await login()
+    const dir = await mkdtemp(join(tmpdir(), 'kun-remote-eio-'))
+    const url = `${baseUrl}/remote/file-preview?workspaceRoot=${encodeURIComponent(dir)}&path=note.txt`
+    try {
+      await writeFile(join(dir, 'note.txt'), 'hello')
+      const source = new Readable({ read() { this.destroy(new Error('EIO')) } })
+      vi.mocked(createReadStream).mockReturnValueOnce(source as ReturnType<typeof createReadStream>)
+      await expect(fetch(url, { headers: { cookie }, signal: AbortSignal.timeout(3000) })
+        .then((response) => response.text())).rejects.toThrow()
+      expect(source.destroyed).toBe(true)
+      const recovered = await fetch(url, { headers: { cookie } })
+      expect(await recovered.text()).toBe('hello')
+    } finally { await rm(dir, { recursive: true, force: true }) }
   })
 
   it('streams authenticated PDF byte ranges without exposing another host path', async () => {

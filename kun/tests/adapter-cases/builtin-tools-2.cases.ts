@@ -220,16 +220,34 @@ it.skipIf(process.platform === 'win32')(
   )
 
 it('blocks foreground bash commands until the process exits', async () => {
-    const startedAt = Date.now()
-    const output = await executeTool(host, workspace, 'bash', {
-      command: 'echo ready; sleep 2; echo done'
-    })
-
+    // Observe a live child and explicitly let it exit. Wall-clock adjustments
+    // must not decide whether a completed foreground command ran long enough.
+    await writeFile(join(workspace, 'foreground.cjs'), `
+      const fs = require('node:fs')
+      console.log('ready')
+      fs.writeFileSync('started', 'yes')
+      const deadline = setTimeout(() => process.exit(7), 4000)
+      const wait = setInterval(() => {
+        if (!fs.existsSync('release')) return
+        clearInterval(wait)
+        clearTimeout(deadline)
+        console.log('done')
+      }, 10)
+    `)
+    let settled = false
+    const pending = executeTool(host, workspace, 'bash', { command: 'node foreground.cjs' })
+      .finally(() => { settled = true })
+    try {
+      await vi.waitFor(async () => expect(await readFile(join(workspace, 'started'), 'utf8')).toBe('yes'), { timeout: 2500 })
+      expect(settled).toBe(false)
+    } finally {
+      await writeFile(join(workspace, 'release'), '')
+    }
+    const output = await pending
     expect(output.exit_code).toBe(0)
     expect(String(output.output)).toContain('ready')
     expect(String(output.output)).toContain('done')
     expect(output.session_id).toBeUndefined()
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1800)
   })
 
 it('returns a running background bash session and keeps running after abort', async () => {

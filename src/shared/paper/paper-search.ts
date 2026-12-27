@@ -23,7 +23,9 @@ export type {
 
 /** Pure title matching shared with the engine's merge rules. */
 export {
+  exactPaperId,
   jaccardSimilarity,
+  paperIdsConflict,
   titleKey,
   titleTokens
 } from '../../../kun/src/services/paper-search/paper-search-text.js'

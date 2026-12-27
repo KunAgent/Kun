@@ -1,3 +1,4 @@
+import { desktopInputArbiter } from './input-arbiter'
 import type { DesktopInputPort } from './session-service'
 
 // Drain held keys and suppress new native/Wayland injections during trusted OS prompts.
@@ -16,10 +17,11 @@ export function guardFileConsent(port: DesktopInputPort): DesktopInputPort {
 
 export async function withFileConsent<T>(dialog: () => Promise<T>) {
   if (prompting) throw Error('BUSY')
+  const dismiss = desktopInputArbiter.beginLocalDialog()
   prompting = true
   try {
     await Promise.all([...inputs].map(port => port.release()))
     await new Promise(resolve => setTimeout(resolve, 200))
     return await dialog()
-  } finally { prompting = false }
+  } finally { prompting = false; dismiss() }
 }

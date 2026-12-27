@@ -4,8 +4,9 @@ import { z } from 'zod'
 import type { MemoryRecord } from '../contracts/memory.js'
 import type { AgentMemoryAccess } from './agent-memory-scope.js'
 import type { MemoryStore } from './memory-store.js'
-import { readCanonicalMemoryDirectory } from './memory-canonical-files.js'
+import { readMemoryImpactRecords } from './memory-canonical-files.js'
 import { sameAgentFactScope } from './memory-facts.js'
+import { sameRelationScope } from './memory-relations.js'
 import { MemoryNotFoundError } from './memory-not-found-error.js'
 import { canonicalMemoryHash } from './memory-record-normalizer.js'
 import { MemoryRevisionConflictError } from './memory-revisions.js'
@@ -25,25 +26,29 @@ export async function previewMemoryImpact(store: MemoryStore & { previewImpact?(
   if (!store.getById || !query.agent.manage) throw new MemoryNotFoundError()
   await store.getById(query.id, { agent: query.agent })
   const { rootDir } = await store.diagnostics()
-  const { records, malformedIds } = await readCanonicalMemoryDirectory(rootDir)
-  if (malformedIds.length) throw new MemoryRevisionConflictError('memory impact unavailable')
+  const records = await readMemoryImpactRecords(rootDir)
   return memoryImpact(records, query.id, query.extent, query.agent).snapshot
 }
 
+export function memoryParents(record: MemoryRecord): Set<string> {
+  const parents = new Set(record.consolidation?.sourceMemoryIds)
+  if (record.supersedes) parents.add(record.supersedes)
+  return parents
+}
+
 /** Follow replacement ancestors only, never the other inputs of a mixed summary. */
-export function affectedMemories(records: readonly MemoryRecord[], id: string, extent: z.infer<typeof ImpactExtent>) {
+export function affectedMemories(records: readonly MemoryRecord[], id: string, extent: z.infer<typeof ImpactExtent>,
+  previous: Iterable<string> = []) {
   const byId = new Map(records.map((record) => [record.id, record]))
   const children = new Map<string, string[]>()
   for (const record of records) {
-    const parents = new Set(record.consolidation?.sourceMemoryIds)
-    if (record.supersedes) parents.add(record.supersedes)
-    for (const parent of parents) {
+    for (const parent of memoryParents(record)) {
       const list = children.get(parent) ?? []
       list.push(record.id)
       children.set(parent, list)
     }
   }
-  const ids = new Set([id])
+  const ids = new Set([id, ...previous])
   if (extent === 'fact_chain') {
     let current = byId.get(id)
     while (current?.supersedes && !ids.has(current.supersedes)) {
@@ -76,7 +81,15 @@ export function memoryImpact(records: readonly MemoryRecord[], id: string, exten
 export const confirmedImpact = new AsyncLocalStorage<{ guard: ImpactGuard; agent: AgentMemoryAccess }>()
 export function checkedDescendants(records: readonly MemoryRecord[], id: string): MemoryRecord[] {
   const expected = confirmedImpact.getStore()
-  if (!expected) return affectedMemories(records, id, 'record_and_descendants')
+  if (!expected) {
+    const affected = affectedMemories(records, id, 'record_and_descendants')
+    const target = affected.find(record => record.id === id)
+    if (!target || affected.some(record => target.agentContext
+      ? !sameAgentFactScope(record, target.agentContext) : !sameRelationScope(target, record))) {
+      throw new MemoryRevisionConflictError('memory impact extends beyond the confirmed scope')
+    }
+    return affected
+  }
   const { guard, agent } = expected
   let result: ReturnType<typeof memoryImpact>
   try { result = memoryImpact(records, id, guard.extent, agent) }

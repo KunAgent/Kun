@@ -15,6 +15,7 @@ const installerHelperPaths = [
   installerHelperPath,
   installerSmokePath,
   join(__dirname, 'smoke-windows-installer-update.ps1'),
+  join(__dirname, 'smoke-windows-installer-path.ps1'),
   'windows-installer-migration-paths.ps1',
   'windows-installer-migration-journal.ps1',
   'windows-installer-migration-filesystem.ps1',
@@ -23,6 +24,7 @@ const installerHelperPaths = [
   'windows-installer-migration-runtime-integrity.ps1',
   'windows-installer-migration-recovery-env.ps1',
   'windows-installer-migration-transaction.ps1',
+  'windows-installer-migration-privileged.ps1',
   'windows-installer-pending-lease.ps1'
 ].map((path) => isAbsolute(path) ? path : join(__dirname, '..', 'build', path))
 

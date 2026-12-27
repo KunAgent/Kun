@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import { Quote, Send, Sparkles } from 'lucide-react'
+import type { PaperSearchFilters } from '../../../paper/paper-mode-store'
 import type { ImportCandidate } from '../../../paper/paper-import-plan'
 import { PaperImportAction } from '../import/PaperImportAction'
 import type {
@@ -10,29 +11,30 @@ import type {
 
 export type Translate = (key: string, opts?: Record<string, unknown>) => string
 
-/** Client-side result filters (plan P5): applied to the returned hit list. */
-export type PaperSearchFilters = {
-  hasPdf: boolean
-  venueOnly: boolean
-  minCitations: number
-  /** Non-empty subset restricts hits to these sources; empty = no filter. */
-  sources: PaperSearchSource[]
-}
-
 export const EMPTY_PAPER_SEARCH_FILTERS: PaperSearchFilters = {
   hasPdf: false,
+  onlinePdf: false,
   venueOnly: false,
   minCitations: 0,
   sources: []
 }
 
+/** The source reports where we found the paper, not its publication type.
+ * Only match explicit proceedings/conference names or established venue acronyms. */
+export function isConferenceVenue(venue?: string): boolean {
+  return Boolean(venue && /\b(?:conference|symposium|workshop|NeurIPS|NIPS|ICLR|ICML|AAAI|IJCAI|CVPR|ICCV|ECCV|ACL|EMNLP|NAACL|COLING|KDD|SIGIR|SIGMOD|WWW|WSDM|ICRA|IROS|Interspeech|ICASSP|OSDI|SOSP|USENIX Security|CHI|SIGGRAPH|MICCAI)\b|学术会议|国际会议/i.test(venue))
+}
+
 export function applyPaperSearchFilters(
   hits: PaperSearchHit[],
-  filters: PaperSearchFilters
+  filters: PaperSearchFilters,
+  candidates: ReadonlyMap<string, ImportCandidate>
 ): PaperSearchHit[] {
   return hits.filter((hit) => {
-    if (filters.hasPdf && !hit.pdfUrl) return false
-    if (filters.venueOnly && !hit.sources.includes('venues')) return false
+    const owned = candidates.get(hit.key)?.owned?.entry
+    if (filters.hasPdf && !(owned?.hasPdf && owned.meta.pdfFile)) return false
+    if (filters.onlinePdf && !/^https?:\/\//i.test(hit.pdfUrl ?? '')) return false
+    if (filters.venueOnly && !isConferenceVenue(hit.venue || owned?.meta.venue)) return false
     if (filters.minCitations > 0 && (hit.citations ?? 0) < filters.minCitations) return false
     if (filters.sources.length && !hit.sources.some((s) => filters.sources.includes(s))) return false
     return true
@@ -70,15 +72,20 @@ export function PaperSearchFilterBar({
         onClick={() => onFilters({ ...filters, hasPdf: !filters.hasPdf })}
       />
       <FilterChip
+        active={filters.onlinePdf}
+        label={t('paperSearchOnlinePdf')}
+        onClick={() => onFilters({ ...filters, onlinePdf: !filters.onlinePdf })}
+      />
+      <FilterChip
         active={filters.venueOnly}
         label={t('writePaperSearchFilterVenue')}
         onClick={() => onFilters({ ...filters, venueOnly: !filters.venueOnly })}
       />
-      <span className="inline-flex items-center gap-1 rounded-md border border-ds-border-muted px-1.5 py-0.5 text-[11px] text-ds-muted">
+      <label>
         <Quote className="h-2.5 w-2.5" strokeWidth={1.8} />
         {t('writePaperSearchFilterMinCitations')}
         <select
-          value={filters.minCitations}
+          aria-label={t('writePaperSearchFilterMinCitations')} value={filters.minCitations}
           onChange={(event) =>
             onFilters({ ...filters, minCitations: Number(event.target.value) || 0 })
           }
@@ -91,8 +98,7 @@ export function PaperSearchFilterBar({
             </option>
           ))}
         </select>
-      </span>
-      <span className="mx-0.5 h-4 w-px bg-ds-border-muted" aria-hidden />
+      </label>
       {sourcesAvailable.map((source) => {
         const report = result.sources.find((row) => row.source === source)
         const failed = Boolean(report?.error)
@@ -105,19 +111,12 @@ export function PaperSearchFilterBar({
                 ? `${t('writePaperSearchSourceFailedTitle')}: ${report?.error} — ${t('writePaperSearchSourceRetryHint')}`
                 : t(`writePaperSearchSource_${source}`)
             }
-            aria-pressed={filters.sources.includes(source)}
+            aria-pressed={failed ? undefined : filters.sources.includes(source)} data-failed={failed}
             onClick={() => (failed ? onRetrySource(source) : toggleSource(source))}
             onContextMenu={(event) => {
               event.preventDefault()
               if (failed) onRetrySource(source)
             }}
-            className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition ${
-              failed
-                ? 'border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40'
-                : filters.sources.includes(source)
-                  ? 'border-transparent bg-[var(--ds-sidebar-row-active)] font-medium text-ds-ink'
-                  : 'border-ds-border-muted text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-            }`}
           >
             {t(`writePaperSearchSource_${source}`)}
             <span className="tabular-nums text-ds-faint">{failed ? t('writePaperSearchSourceFailed') : report?.count ?? 0}</span>
@@ -142,11 +141,6 @@ function FilterChip({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`h-6 rounded-md border px-2 text-[11px] transition ${
-        active
-          ? 'border-transparent bg-[var(--ds-sidebar-row-active)] font-medium text-ds-ink'
-          : 'border-ds-border-muted text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-      }`}
     >
       {label}
     </button>

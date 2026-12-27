@@ -123,7 +123,7 @@ export type RaceServiceDeps = {
   notices: WorkerNoticeSink
   /** Worker → taskWorkspaceId resolution for compare/discard. */
   teams: Pick<FileTeamStore, 'get'>
-  taskWorkspaces?: Pick<TaskWorkspaceService, 'discard'>
+  taskWorkspaces?: Pick<TaskWorkspaceService, 'discard'> & Partial<Pick<TaskWorkspaceService, 'assertWorktreeCapacity'>>
   usage?: Pick<UsageService, 'forThread'>
   language?: () => string | undefined
   nowIso: () => string
@@ -136,7 +136,7 @@ export type RaceStartResult = {
   ok: boolean
   raceId?: string
   contenders: Array<RaceContender & { ok: boolean }>
-  refusal?: 'start_from_unresolved' | 'no_contenders'
+  refusal?: 'start_from_unresolved' | 'no_contenders' | 'workspace_unavailable'
   userReport: string
 }
 
@@ -153,6 +153,10 @@ export async function startRace(
 ): Promise<RaceStartResult> {
   const language = reportLanguage(deps.language?.())
   const input = RaceStartInputSchema.parse(rawInput)
+  try { deps.taskWorkspaces?.assertWorktreeCapacity?.(input.contenders.length) }
+  catch (error) {
+    return { ok: false, refusal: 'workspace_unavailable', contenders: [], userReport: raceReport(language, 'fail', errorMessage(error)) }
+  }
   let startSha: string
   try {
     const resolved = await resolveStartFrom(

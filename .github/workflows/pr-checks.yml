@@ -155,6 +155,10 @@ jobs:
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-unpacked/resources
 
+      - name: Smoke final Linux AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
+
       - name: Upload Linux package
         uses: actions/upload-artifact@v4
         with:
@@ -230,6 +234,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-arm64-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-arm64-unpacked/resources
+
+      - name: Smoke final Linux ARM64 AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
 
       - name: Upload Linux ARM64 PR package
         uses: actions/upload-artifact@v4
@@ -469,6 +477,8 @@ jobs:
             baseline: '0.4.3'
           - source: pull-request
             baseline: '0.4.6'
+          - source: pull-request
+            baseline: '0.4.11'
     env:
       GH_TOKEN: ${{ github.token }}
       GUI_UPGRADE_SOURCE: ${{ matrix.source }}
@@ -490,7 +500,7 @@ jobs:
       - name: Upgrade normally launched released ${{ matrix.baseline }} through its real updater
         run: |
           $version = node -p "require('./package.json').version"
-          $scenarios = if ($env:GUI_UPGRADE_BASELINE -eq '0.4.6') { 'normal,busy,rollback,manual' } else { 'normal,busy,rollback' }
+          $scenarios = if ($env:GUI_UPGRADE_BASELINE -in @('0.4.6', '0.4.11')) { 'normal,busy,rollback,manual' } else { 'normal,busy,rollback' }
           node scripts/smoke-gui-upgrade.cjs --directory cross-version-candidate --version $version --baseline-version $env:GUI_UPGRADE_BASELINE --scenarios $scenarios --report windows-cross-version-${{ matrix.baseline }}-pull-request.json
       - name: Stage owned cross-version evidence on the checkout volume
         id: stage_windows_evidence

@@ -1,3 +1,4 @@
+import { SubagentIcon } from '../subagents/SubagentIcon'
 import {
   Fragment,
   useLayoutEffect,
@@ -11,6 +12,7 @@ import {
 import memoryMark from '../../assets/memory-mark.svg'
 import {
   Brain,
+  ListChecks,
   Pin,
   Plus,
   Radar,
@@ -20,7 +22,6 @@ import {
 import {
   KubaiAppWindow as AppWindow,
   KubaiBlocks as Blocks,
-  KubaiBot as Bot,
   KubaiClipboardList as ClipboardList,
   KubaiColumns as Columns3,
   KubaiFileDiff as FileEdit,
@@ -155,8 +156,9 @@ export function CodeRightPanelTabs({
       label: t('rightPanelGraph', { defaultValue: 'Graph' }),
       icon: GitBranch
     },
-    { id: BUILTIN_RIGHT_PANEL_IDS.subagents, label: t('rightPanelSubagents'), icon: Bot },
+    { id: BUILTIN_RIGHT_PANEL_IDS.subagents, label: t('rightPanelSubagents'), icon: SubagentIcon },
     { id: BUILTIN_RIGHT_PANEL_IDS.mcpSkills, label: t('rightPanelMcpSkills'), icon: Blocks },
+    { id: BUILTIN_RIGHT_PANEL_IDS.orca, label: t('plugins'), icon: Puzzle },
     {
       id: BUILTIN_RIGHT_PANEL_IDS.providerQuotas,
       label: t('rightPanelProviderQuotas'),
@@ -175,11 +177,12 @@ export function CodeRightPanelTabs({
     },
     {
       id: BUILTIN_RIGHT_PANEL_IDS.board,
-      label: t('rightPanelBoard', { defaultValue: 'Board' }),
+      label: t('rightPanelBoard', { defaultValue: 'Tasks' }),
       icon: Columns3
     },
     { id: BUILTIN_RIGHT_PANEL_IDS.conversationInfo, label: t('conversationInfoTab'), icon: IdCard },
     { id: BUILTIN_RIGHT_PANEL_IDS.agentMemory, label: t('rightPanelAgentMemory'), icon: Brain },
+    { id: BUILTIN_RIGHT_PANEL_IDS.kunDaily, label: t('kunDailyTitle'), icon: ListChecks },
     { id: BUILTIN_RIGHT_PANEL_IDS.roomAutomations, label: t('rightPanelRoomAutomations'), icon: Radar },
     { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt },
   ], [t])

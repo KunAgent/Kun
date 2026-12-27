@@ -1,6 +1,7 @@
 import type { ScheduleRuntimeStatus } from '@shared/app-settings'
 import { getProvider } from '../agent/registry'
 import { loadThreadStates } from '../agent/thread-state-loader'
+import { isRemoteAnswer } from '../agent/user-input-receipt'
 import type { ThreadRuntimeState } from '../agent/provider-types'
 import type { NormalizedThread } from '../agent/types'
 import type {
@@ -410,7 +411,12 @@ async function runSync(
 
     for (const [id, runtimeState] of runtimeStates) {
       if (runtimeState.pendingUserInputIds === undefined) continue
-      const awaiting = runtimeState.pendingUserInputIds.length > 0
+      // A batch read can finish after SSE has already closed this exact gate.
+      const awaiting = runtimeState.pendingUserInputIds.some(requestId =>
+        id !== state.activeThreadId || !state.blocks?.some(block =>
+          block.kind === 'user_input' && block.requestId === requestId && isRemoteAnswer(block)
+        )
+      )
       if (awaiting === (awaitingUserInputThreadIds[id] === true)) continue
       const next = { ...awaitingUserInputThreadIds }
       if (awaiting) next[id] = true

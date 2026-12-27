@@ -15,6 +15,8 @@ import type { ArtifactStore } from '../artifacts/artifact-store.js'
 
 export type RoomRequestState = {
   privateProtocol?: 'direct-v1'
+  /** Host admission decision: never backfill a message sent while learning was off. */
+  privateMemoryDisabled?: true
   privateInput?: string
   privateModel?: { model: string; providerId?: string; accountId?: string }
   privateRunId?: string
@@ -37,7 +39,7 @@ export type RoomRequestState = {
   /** Provenance of the durable reminder that woke this private request. */
   privateReminder?: import('../contracts/room-reminders.js').RoomPrivateReminder
   /** Host-enforced read-only patrol metadata; blocks all write/dispatch tools. */
-  privateLookAround?: { focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }
+  privateLookAround?: { onlyChanges?: boolean; focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }
   /** Provenance of an authenticated local inbound event trigger; never treated as a human user turn. */
   privateInboundTrigger?: {
     triggerId: string
@@ -132,6 +134,11 @@ export type RoomTaskExecution = {
   contextSnapshot?: RoomContextSnapshot
 }
 export type RoomRuntimeDeps = {
+  explainProjectChoice?: import('./room-project-actions.js').ProjectExplanation
+  watchReasoner?: import('../workbench-bridge/watch-reasoner.js').WatchReasoner
+  watchEvents?: import('../services/runtime-event-recorder.js').RuntimeEventRecorder
+  watchAutopilot?: (threadId: string) => Promise<boolean>
+  watchWorkerBusy?: (threadId: string, turnId: string) => Promise<boolean>
   githubPatrolRead?: import('../github-app/patrol-reader.js').PatrolRead
   followUpFeatures?: () => { enabled: boolean; auto: boolean; github: boolean }
   /**
@@ -162,6 +169,10 @@ export type RoomRuntimeDeps = {
   agentMemory?: import('../agents/agent-memory-service.js').AgentMemoryService
   memoryStore?: import('../memory/memory-store.js').MemoryStore
   memoryEnabled?: () => boolean
+  /** Revoked on opt-out. Work admitted before a later opt-in must stay cancelled. */
+  routineMemorySignal?: () => AbortSignal
+  /** Live Code memory settings for the shared, direct-user memory channel. */
+  routineMemoryPolicy?: () => Pick<import('../contracts/capabilities.js').MemoryCapabilityConfig, 'enabled' | 'scopes' | 'maxInjectedRecords'> | undefined
   validateAgentAvatars?: (members: RoomMember[]) => Promise<void>
   artifacts?: ArtifactStore
   store: RoomStore

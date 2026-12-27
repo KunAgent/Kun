@@ -10,7 +10,7 @@ const MAX_WAIT_FRAMES = 120
  * leading card into view and ring it briefly so the person sees where they
  * arrived. Pages load lazily, so the target is looked up frame by frame.
  */
-export function useSettingsArrivalFlash(pageRef: RefObject<HTMLElement | null>, arrival: number): void {
+export function useSettingsArrivalFlash(pageRef: RefObject<HTMLElement | null>, arrival: number, selector = ARRIVAL_TARGET): void {
   useEffect(() => {
     if (!arrival || typeof window === 'undefined') return
     let frame = 0
@@ -18,7 +18,7 @@ export function useSettingsArrivalFlash(pageRef: RefObject<HTMLElement | null>, 
     let attempts = 0
     let target: HTMLElement | null = null
     const find = (): void => {
-      target = pageRef.current?.querySelector<HTMLElement>(ARRIVAL_TARGET) ?? null
+      target = pageRef.current?.querySelector<HTMLElement>(selector) ?? null
       if (!target) {
         if (attempts++ < MAX_WAIT_FRAMES) frame = window.requestAnimationFrame(find)
         return
@@ -34,5 +34,5 @@ export function useSettingsArrivalFlash(pageRef: RefObject<HTMLElement | null>, 
       window.clearTimeout(timer)
       target?.removeAttribute('data-settings-arrival')
     }
-  }, [arrival, pageRef])
+  }, [arrival, pageRef, selector])
 }

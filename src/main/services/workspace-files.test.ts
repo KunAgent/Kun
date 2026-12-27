@@ -6,6 +6,7 @@ import {
   createWorkspaceDirectory,
   createWorkspaceFile,
   decodeWorkspaceTextPreview,
+  deleteWorkspaceEntry,
   listWorkspaceDirectory,
   readWorkspaceFile,
   writeWorkspaceFile
@@ -24,6 +25,35 @@ async function createWorkspace(): Promise<string> {
 }
 
 describe('workspace tree creation', () => {
+  it('guards cleanup against a file edit or a replacement directory after the last read', async () => {
+    const workspaceRoot = await createWorkspace()
+    const path = '.kun-design/doc/screen/v3.html'
+    const file = join(workspaceRoot, path)
+    await createWorkspaceFile({ workspaceRoot, path, content: 'reserved' })
+    await utimes(file, 1, 1)
+    const expectedMtimeMs = (await stat(file)).mtimeMs
+    await writeFile(file, 'external edit')
+    expect(await deleteWorkspaceEntry({ workspaceRoot, path, expectedMtimeMs })).toMatchObject({ ok: false })
+    expect(await readFile(file, 'utf8')).toBe('external edit')
+    expect(await deleteWorkspaceEntry({ workspaceRoot, path, expectedMtimeMs: (await stat(file)).mtimeMs })).toMatchObject({ ok: true })
+    await mkdir(file)
+    await writeFile(join(file, 'keep.txt'), 'keep')
+    expect(await deleteWorkspaceEntry({ workspaceRoot, path, expectedMtimeMs: (await stat(file)).mtimeMs })).toMatchObject({ ok: false })
+    expect(await readFile(join(file, 'keep.txt'), 'utf8')).toBe('keep')
+  })
+
+  it.each(['.kun-design/documents.json', '.kun-design/document/model/meta.json'])(
+    'accepts only one concurrent update against the same revision of %s', async (path) => {
+    const workspaceRoot = await createWorkspace()
+    await createWorkspaceFile({ workspaceRoot, path, content: 'initial' })
+    await utimes(join(workspaceRoot, path), 1, 1)
+    const expectedMtimeMs = (await stat(join(workspaceRoot, path))).mtimeMs
+    const results = await Promise.all(['first', 'second'].map(content =>
+      writeWorkspaceFile({ workspaceRoot, path, expectedMtimeMs, content })))
+    expect(results.filter(result => result.ok)).toHaveLength(1)
+    expect(results.find(result => !result.ok)).toMatchObject({ code: 'modified_on_disk' })
+  })
+
   it('creates an empty file and a directory without overwriting either kind', async () => {
     const workspaceRoot = await createWorkspace()
     const file = { workspaceRoot, path: '.env', requireExistingParent: true }

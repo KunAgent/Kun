@@ -2,7 +2,8 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readJsonl } from './file-thread-store.js'
+import { createThreadRecord } from '../../domain/thread.js'
+import { FileThreadStore, readJsonl } from './file-thread-store.js'
 
 const roots: string[] = []
 
@@ -15,6 +16,19 @@ async function tempFile(name: string): Promise<string> {
   roots.push(root)
   return join(root, name)
 }
+
+it('orders a delete and conditional write after an in-flight creation', async () => {
+  const dataDir = await tempFile('data')
+  const store = new FileThreadStore({ dataDir })
+  const thread = createThreadRecord({ id: 'ordered', title: 'first', model: 'test', workspace: dataDir })
+  const [, deleted, commit] = await Promise.all([
+    store.upsert(thread), store.delete(thread.id), store.upsertIfRevision(thread, 0)
+  ])
+  expect(deleted).toBe(true)
+  expect(commit).toEqual({ applied: false, revision: 0 })
+  expect(await store.get(thread.id)).toBeNull()
+  expect(await store.list()).toEqual([])
+})
 
 describe('readJsonl', () => {
   it('returns an empty array only when the file is missing', async () => {

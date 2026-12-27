@@ -361,6 +361,7 @@ const LabConfigObjectSchema = z
       enabled: true,
       imageAssets: true
     }),
+    codeMode: z.object({ enabled: z.boolean().default(true) }).strict().optional(),
     conversationVisualization: LabConversationVisualizationConfigSchema.default({
       enabled: false
     }),

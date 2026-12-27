@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -7,13 +8,13 @@ import {
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { InitialSessionUsageHeatmap } from './InitialSessionUsageHeatmap'
+import { UsageHistoryPanel } from './UsageHistoryPanel'
+import styles from './UsageHistoryPanel.module.css'
 
-const POPOVER_MAX_WIDTH = 920
+const POPOVER_MAX_WIDTH = 648
 const POPOVER_MAX_HEIGHT = 720
-const POPOVER_ESTIMATED_HEIGHT = 640
+const POPOVER_ESTIMATED_HEIGHT = 336
 const POPOVER_MARGIN = 12
 const POPOVER_GAP = 8
 
@@ -61,8 +62,7 @@ export function calculateUsageHistoryPopoverPlacement({
   const contentRight = clamp(layoutContentRight, contentLeft, viewportRight)
   const availableWidth = Math.max(1, contentRight - contentLeft)
   const width = Math.max(1, Math.min(POPOVER_MAX_WIDTH, availableWidth))
-  const centeredLeft = contentLeft + (availableWidth - width) / 2
-  const left = clamp(centeredLeft, contentLeft, Math.max(contentLeft, contentRight - width))
+  const left = clamp(layoutAnchorRect.left, contentLeft, Math.max(contentLeft, contentRight - width))
   const spaceAbove = Math.max(1, layoutAnchorRect.top - POPOVER_MARGIN - POPOVER_GAP)
   const spaceBelow = Math.max(1, layoutViewportHeight - layoutAnchorRect.bottom - POPOVER_MARGIN - POPOVER_GAP)
   const viewportMaxHeight = Math.max(1, Math.min(POPOVER_MAX_HEIGHT, layoutViewportHeight - POPOVER_MARGIN * 2))
@@ -104,7 +104,7 @@ export function FloatingComposerUsageHistory({ title, children }: Props): ReactE
   const buttonRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setPlacement(null)
       return
@@ -143,6 +143,7 @@ export function FloatingComposerUsageHistory({ title, children }: Props): ReactE
 
   useEffect(() => {
     if (!open) return
+    popoverRef.current?.focus({ preventScroll: true })
     const onPointerDown = (event: PointerEvent): void => {
       if (!(event.target instanceof Node)) return
       if (buttonRef.current?.contains(event.target) || popoverRef.current?.contains(event.target)) return
@@ -190,7 +191,7 @@ export function FloatingComposerUsageHistory({ title, children }: Props): ReactE
       <button
         ref={buttonRef}
         type="button"
-        className="ds-composer-usage ds-no-drag inline-flex min-h-7 max-w-full min-w-0 flex-nowrap items-center overflow-hidden whitespace-nowrap rounded-lg border border-ds-border-muted bg-ds-card px-2.5 py-0.5 text-[12.5px] font-medium leading-5 text-ds-muted shadow-sm transition hover:border-accent/30 hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+        className={`ds-composer-usage ds-no-drag flex-nowrap overflow-hidden whitespace-nowrap ${styles.trigger}`}
         title={title}
         aria-label={t('usageHistoryOpen', { defaultValue: 'Open usage history' })}
         aria-expanded={open}
@@ -206,33 +207,14 @@ export function FloatingComposerUsageHistory({ title, children }: Props): ReactE
           aria-modal="false"
           aria-label={t('usageHistoryTitle', { defaultValue: 'Usage history' })}
           data-usage-history-popover
-          className="ds-no-drag fixed z-[11000] flex min-h-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_24px_80px_rgba(20,30,55,0.24)]"
+          tabIndex={-1}
+          className={`ds-no-drag ${styles.sheet}`}
           style={popoverStyle}
         >
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-ds-border-muted px-4">
-            <div>
-              <div className="text-[13px] font-semibold text-ds-ink">
-                {t('usageHistoryTitle', { defaultValue: 'Usage history' })}
-              </div>
-              <div className="text-[10px] text-ds-faint">
-                {t('usageHistorySubtitle', { defaultValue: '365-day activity and model usage' })}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="rounded-md p-1.5 text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
-              aria-label={t('close')}
-              onClick={() => {
-                setOpen(false)
-                buttonRef.current?.focus()
-              }}
-            >
-              <X className="h-4 w-4" strokeWidth={1.9} />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overscroll-contain overflow-auto p-3 sm:p-4">
-            <InitialSessionUsageHeatmap hideHero embedded />
-          </div>
+          <UsageHistoryPanel onClose={() => {
+            setOpen(false)
+            buttonRef.current?.focus()
+          }} />
         </div>,
         document.body
       ) : null}

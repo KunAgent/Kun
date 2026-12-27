@@ -1,8 +1,9 @@
-import { BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import { writeClipboardRichText } from '../electron-clipboard'
 import { createRequire } from 'node:module'
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import JSZip from 'jszip'
+import { readDesign3dBoard } from '../../shared/design-3d'
 import { renderDesignBoardsPdf } from './design-boards-pdf'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
@@ -643,7 +644,7 @@ function designExportSaveDialog(
   const base = safe || basename(dirname(sourcePath)) || 'design'
   const options: Electron.SaveDialogOptions = {
     title: 'Export design',
-    defaultPath: join(dirname(sourcePath), `${base}.${ext}`),
+    defaultPath: join(app.getPath('downloads'), `${base}.${ext}`),
     filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
   }
   return parentWindow ? dialog.showSaveDialog(parentWindow, options) : dialog.showSaveDialog(options)
@@ -653,7 +654,9 @@ const MAX_DESIGN_HTML_BYTES = 64 * 1024 * 1024
 
 type LoadedBoard = Omit<DesignExportBoard, 'path'> & { html: string }
 
-async function loadDesignBoards(payload: DesignExportPayload) {
+class DesignModelPdfError extends Error {}
+
+async function loadDesignBoards(payload: DesignExportPayload, allowLocalModels: boolean) {
   const selection: DesignExportBoard[] = payload.boards ?? [{ path: payload.path, title: basename(payload.path) }]
   if (
     payload.boards &&
@@ -664,6 +667,10 @@ async function loadDesignBoards(payload: DesignExportPayload) {
   const boards: LoadedBoard[] = []
   let sourcePath = ''
   let remaining = MAX_DESIGN_HTML_BYTES
+  // Bound model inputs separately so an allowed 64 MiB model still fits.
+  // Count each occurrence, as every page in a ZIP must be usable on its own.
+  let remainingModels = 64 * 1024 * 1024
+  let remainingOutput = 96 * 1024 * 1024
   for (const { path, title, width, height } of selection) {
     if ([width, height].some((v) => v !== undefined && (!Number.isFinite(v) || v < 1 || v > DESIGN_EXPORT_MAX_DIMENSION))) {
       throw new Error('Invalid design board dimensions.')
@@ -678,7 +685,21 @@ async function loadDesignBoards(payload: DesignExportPayload) {
     const data = await readFile(resolved.path)
     remaining -= data.length
     if (remaining < 0) throw new Error('Design export exceeds 64 MiB.')
-    boards.push({ html: data.toString('utf8'), title, width, height })
+    let html = data.toString('utf8')
+    const scene = readDesign3dBoard(html)
+    if (scene) {
+      if (payload.format === 'pdf') {
+        throw new DesignModelPdfError('3D boards cannot be exported to PDF. Export as HTML for an interactive view.')
+      }
+      const { standaloneDesignHtml } = await import('./design-3d-export')
+      const page = await standaloneDesignHtml(scene, payload.boards ? title : payload.filename || title,
+        allowLocalModels ? payload.workspaceRoot : undefined, remainingModels)
+      remainingModels -= page.modelBytes
+      html = page.html
+    }
+    remainingOutput -= Buffer.byteLength(html)
+    if (remainingOutput < 0) throw new Error('Design export exceeds 96 MiB. Export fewer boards.')
+    boards.push({ html, title, width, height })
   }
   return { sourcePath, boards }
 }
@@ -695,6 +716,26 @@ async function zipDesignBoards(boards: LoadedBoard[]): Promise<Buffer> {
   return zip.generateAsync({ type: 'nodebuffer' })
 }
 
+async function designExportTarget(target: string, sourcePath: string): Promise<string> {
+  // Resolve the parent even for a new file, then stage and rename using that same directory.
+  const parent = await realpath(dirname(target))
+  const destination = join(parent, basename(target))
+  if ([dirname(target), parent].some(dir => /(?:^|[\\/])\.kun-design(?:[\\/]|$)/i.test(dir))) {
+    throw new Error('Choose an export location outside .kun-design.')
+  }
+  const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
+  if (existing) {
+    const source = await stat(sourcePath)
+    if (existing.isSymbolicLink() || (existing.dev === source.dev && existing.ino === source.ino)) {
+      throw new Error('Choose a different export file, not the original board or a symbolic link.')
+    }
+  }
+  return destination
+}
+
 async function saveDesignExport(target: string, contents: Buffer | string): Promise<void> {
   // Stage beside the destination so even a failed write cannot truncate an existing export.
   const folder = await mkdtemp(join(dirname(target), '.kun-design-'))
@@ -709,26 +750,28 @@ async function saveDesignExport(target: string, contents: Buffer | string): Prom
 
 export async function exportDesignPrototype(
   payload: DesignExportPayload,
-  options?: { parentWindow?: BrowserWindow | null }
+  options?: { parentWindow?: BrowserWindow | null; allowLocalModels?: boolean }
 ): Promise<DesignExportResult> {
   try {
-    const { sourcePath, boards } = await loadDesignBoards(payload)
+    const { sourcePath, boards } = await loadDesignBoards(payload, options?.allowLocalModels !== false)
     const ext = payload.format === 'html' && boards.length > 1 ? 'zip' : payload.format
     const { canceled, filePath } = await designExportSaveDialog(sourcePath, ext, payload.filename ?? '', options?.parentWindow)
     if (canceled || !filePath) return { ok: false, canceled: true }
     const targetPath = filePath.toLowerCase().endsWith(`.${ext}`) ? filePath : `${filePath}.${ext}`
+    const destination = await designExportTarget(targetPath, sourcePath)
     let contents: Buffer | string
     if (ext === 'pdf') {
       contents = payload.boards ? await renderDesignBoardsPdf(boards) : await renderHtmlDocument(boards[0].html, 'pdf')
     } else {
       contents = ext === 'zip' ? await zipDesignBoards(boards) : boards[0].html
     }
-    await saveDesignExport(targetPath, contents)
+    await saveDesignExport(destination, contents)
     return { ok: true, path: targetPath, format: payload.format, exportedAt: new Date().toISOString() }
   } catch (error) {
     return {
       ok: false,
       canceled: false,
+      ...(error instanceof DesignModelPdfError ? { code: '3d_pdf_unsupported' as const } : {}),
       message: error instanceof Error ? error.message : String(error)
     }
   }

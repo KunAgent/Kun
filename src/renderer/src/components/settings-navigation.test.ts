@@ -114,6 +114,7 @@ describe('settings navigation model', () => {
   })
 
   it('maps old deep links to the page that now owns their content', () => {
+    expect(settingsCategoryForRouteSection('termLearning')).toBe('agents')
     expect(settingsCategoryForRouteSection('agentsHarnesses')).toBe('harnesses')
     expect(settingsCategoryForRouteSection('agentsCollaboration')).toBe('collaboration')
     expect(settingsCategoryForRouteSection('skill')).toBe('skills')

@@ -15,13 +15,16 @@ import { useColabNotebookStore } from '../../colab/notebook/colab-notebook-store
 import { useChatStore } from '../../store/chat-store'
 import { OPEN_WORKER_SESSION_EVENT } from '../workers/worker-view-store'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { resolveThreadWhiteboard } from '../../design/thread-whiteboard'
 import { useCodeCanvasDesignSurface } from '../../design/code-canvas-design-surface'
 import { requestCodeCanvasPanelOpen } from '../../lib/code-canvas-panel-event'
 import { useMessageQuoteStore } from '../../store/message-quote-store'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 import {
   OPEN_PROJECT_BOARD_PANEL_EVENT,
-  type OpenProjectBoardPanelDetail
+  OPEN_TASK_WORKSPACE_REVIEW_EVENT,
+  type OpenProjectBoardPanelDetail,
+  type OpenTaskWorkspaceReviewDetail
 } from '../../topic-brief/topic-brief-types'
 
 type Params = {
@@ -148,12 +151,17 @@ export function useWorkbenchRightTools({
   const openDesignDocumentInWhiteboard = useCallback((documentId: string): void => {
     const root = normalizeWorkspaceRoot(designWorkspaceRoot || workspaceRoot)
     if (!activeThreadId || !root) return
-    const canonicalDocumentId = activeThreadDesignDocumentId?.trim()
-    useCodeCanvasDesignSurface.getState().showDesignDocument(activeThreadId, root, documentId, {
-      readOnly: !canonicalDocumentId || canonicalDocumentId !== documentId,
-      ...(canonicalDocumentId ? { canonicalDocumentId } : {})
+    const surfaceStore = useCodeCanvasDesignSurface.getState()
+    const owner = resolveThreadWhiteboard({
+      surface: surfaceStore.surface, workspaceRoot: root, activeThreadId,
+      designDocumentId: activeThreadDesignDocumentId, preview: false
     })
-    requestCodeCanvasPanelOpen()
+    surfaceStore.showDesignDocument(activeThreadId, root, documentId, {
+      readOnly: owner?.documentId !== documentId,
+      ...(owner?.documentId === documentId ? { boardArtifactId: owner.boardArtifactId } : {}),
+      ...(activeThreadDesignDocumentId ? { canonicalDocumentId: activeThreadDesignDocumentId } : {})
+    })
+    requestCodeCanvasPanelOpen({ threadId: activeThreadId })
   }, [activeThreadDesignDocumentId, activeThreadId, designWorkspaceRoot, workspaceRoot])
 
   const openCodeRightTool = useCallback((id: RightPanelContributionId): void => {
@@ -212,7 +220,7 @@ export function useWorkbenchRightTools({
     return () => window.removeEventListener(OPEN_WORKERS_PANEL_EVENT, open)
   }, [openRightPanelTab])
 
-  // Topic brief capsule and inline #seq task references open or toggle the split Kanban board.
+  // The progress tray and inline task references open Tasks in the current conversation.
   useEffect(() => {
     const handleOpenBoard = (event: Event): void => {
       const detail = (event as CustomEvent<OpenProjectBoardPanelDetail>).detail ?? {}
@@ -229,6 +237,17 @@ export function useWorkbenchRightTools({
     window.addEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
     return () => window.removeEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
   }, [activeThreadId, codeRightTabs.expanded, collapseRightPanel, openRightPanelTab, rightPanelMode])
+
+  useEffect(() => {
+    const handleOpenReview = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenTaskWorkspaceReviewDetail>).detail ?? {}
+      if (!activeThreadId || useChatStore.getState().activeThreadId !== activeThreadId ||
+          (detail.threadId !== undefined && detail.threadId !== activeThreadId)) return
+      openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.changes)
+    }
+    window.addEventListener(OPEN_TASK_WORKSPACE_REVIEW_EVENT, handleOpenReview)
+    return () => window.removeEventListener(OPEN_TASK_WORKSPACE_REVIEW_EVENT, handleOpenReview)
+  }, [activeThreadId, openRightPanelTab])
 
   // Settings replaces the workbench. Its request must survive until Code is mounted.
   const colabPanelRequested = useColabStore((state) => state.panelOpenRequested)

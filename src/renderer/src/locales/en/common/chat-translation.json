@@ -1,0 +1,79 @@
+{
+  "settings": "Translation settings",
+  "service": "Translation service",
+  "mymemory": "Free · MyMemory",
+  "llm": "Model · LLM API",
+  "privacy": {
+    "unset": "Choose a service. Nothing is sent until you save and request a translation. There is no automatic fallback.",
+    "mymemory": "Text goes to the public MyMemory service. No key required. Daily limits apply. Avoid sensitive data. Lookups send only the selection.",
+    "llm": "Uses your configured provider and may incur charges. Word lookups can include the surrounding sentence. No other messages or attachments are sent. Your chat model stays the same."
+  },
+  "provider": "Choose provider",
+  "model": "Choose model",
+  "noProvider": "No matching model is available. Choose another model or manage providers.",
+  "manage": "Manage providers",
+  "write": "Writing to the agent",
+  "draftLanguage": "Draft language",
+  "shortcut": "Composer shortcut",
+  "shortcutConflict": "This shortcut is already in use. Choose a different one or turn it off.",
+  "read": "Reading replies",
+  "readingLanguage": "Reading language",
+  "autoSelection": "Translate selections automatically",
+  "hover": "Hold {{key}} and hover to translate a paragraph",
+  "readHint": "Enabled actions send selected text or the hovered paragraph to your chosen service. Press Esc to close.",
+  "save": "Save",
+  "saveFailed": "Could not save your changes. Try again.",
+  "cancel": "Cancel",
+  "close": "Close",
+  "en": "English",
+  "zh": "Simplified Chinese",
+  "draft": {
+    "en": "Translate to English",
+    "zh": "Translate to Chinese"
+  },
+  "literal": "Keep meaning, tone and formatting",
+  "more": "Writing options and translation settings",
+  "polish": {
+    "en": "Polish and translate to English",
+    "zh": "Polish and translate to Chinese"
+  },
+  "polishHint": "Clarify the prompt before translating",
+  "polishLlm": "Choose an LLM in translation settings first",
+  "optimizeOnly": "Improve wording in the original language",
+  "running": {
+    "en": "Translating to English…",
+    "zh": "Translating to Chinese…"
+  },
+  "done": {
+    "en": "Translated to English · Not sent",
+    "zh": "Translated to Chinese · Not sent"
+  },
+  "source": "Original",
+  "original": "View original",
+  "hideOriginal": "Hide original",
+  "newDraft": "Translate current draft",
+  "retry": "Retry",
+  "error": {
+    "empty": "Enter some text to translate.",
+    "config": "Choose an available translation service or model.",
+    "changed": "Service changed. Check translation settings.",
+    "limit": "Too much text. Translate smaller sections.",
+    "quota": "Free quota reached. Try again later.",
+    "timeout": "Translation timed out. Original unchanged.",
+    "cancelled": "Translation cancelled.",
+    "failed": "Translation failed. Original unchanged. Check your connection and service settings.",
+    "unchanged": "Nothing to translate.",
+    "stale": "Draft changed. Your latest text was kept."
+  },
+  "translate": "Translate",
+  "sentence": "Translate sentence",
+  "whole": "Translate entire reply",
+  "copy": "Copy translation",
+  "copied": "Copied",
+  "copyFailed": "Copy failed",
+  "bilingual": "Bilingual",
+  "collapse": "Hide translation",
+  "readOptions": "Bilingual options",
+  "auto": "Translate future {{language}} replies in this chat",
+  "autoHint": "Completed replies go to {{service}}. Code blocks and earlier replies are skipped. Model fees or free limits may apply."
+}

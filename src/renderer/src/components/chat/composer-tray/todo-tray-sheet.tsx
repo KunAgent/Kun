@@ -8,8 +8,10 @@ import {
   useReferencedTrayTargetIds
 } from '../../../lib/tray-reference-attachment'
 import { useActivityStore } from '../../../store/activity-store'
+import { requestOpenProjectBoardPanel } from '../../../topic-brief/topic-brief-types'
 import type { TrayTone } from './tray-kind'
 import {
+  TrayButton,
   TrayFoldRow,
   TrayRow,
   TraySheetBody,
@@ -145,6 +147,20 @@ export function TodoTraySheet({
           </TodoFold>
         ) : null}
       </TraySheetBody>
+      {!compact && (
+        <div className="mt-1 flex justify-end border-t border-ds-border-muted pt-1">
+          <TrayButton
+            data-todo-open-tasks
+            trailingIcon={<ArrowRight className={ICON_CLASS} aria-hidden />}
+            onClick={() => {
+              onClose()
+              requestOpenProjectBoardPanel({ threadId: todos.threadId })
+            }}
+          >
+            {t('conversationBoardViewAll')}
+          </TrayButton>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,5 +1,10 @@
 import { WorkerBaselineSchema, isolatedBatchItem, resolveWorkerBaselines } from './manager-worker-baseline.js'
 import { workerBatchResult } from './worker-batch-result.js'
+import { withManagerDataMutex } from '../manager/data-mutex.js'
+import {
+  checkWorkerScopes, hasUltraMarker, isUltraIntent, UltraBatchSchema, ultraBatchInputs, ultraCall,
+  ultraHandoff, ultraSlots, PARENT_OWNED, type UltraHandoff
+} from './ultra-worker-admission.js'
 import {
   defaultResearchArtifactPath,
   normalizeResearchArtifactPath
@@ -37,6 +42,8 @@ const SavedItemSchema = z.object({
   fallbackCount: z.number().int().min(0).max(1).optional()
 })
 const PayloadSchema = z.object({
+  ultra: UltraBatchSchema.optional(),
+  autopilotScopes: z.boolean().optional(),
   items: z.array(SavedItemSchema).min(1).max(16),
   baselines: z.array(WorkerBaselineSchema).min(1).max(16).optional(),
   security: ChildSecuritySnapshot,
@@ -53,7 +60,7 @@ function assignmentIds(intent: AgentDispatchIntent, index: number) {
 /** Durable start decisions for ordinary model-initiated Code dispatch. */
 export class ManagerWorkerDispatch {
   private readonly replacing = new Set<string>()
-  private readonly proposingBatches = new Map<string, Promise<WorkerCreateResult>>()
+  private readonly proposingBatches = new Map<string, Promise<WorkerCreateResult & { handoff?: UltraHandoff[] }>>()
   constructor(private readonly deps: ManagerRuntimeDeps, private readonly runtime: ManagerRuntime) {
     deps.agentDispatchService?.registerHandler('worker', {
       validate: (intent, signal) => this.validate(intent, signal),
@@ -70,11 +77,14 @@ export class ManagerWorkerDispatch {
   }
 
   async create(ctx: ManagerToolContext, raw: unknown, context: ToolHostContext): Promise<WorkerCreateResult> {
+    const input = WorkerCreateInputSchema.parse(raw)
+    if (hasUltraMarker(input) || ultraCall(context.activeToolCallId)) {
+      return { ok: false, refusal: 'admission', userReport: 'Ultra requires worker_create_batch.' }
+    }
     if (!this.deps.agentDispatchService || !context.activeToolCallId) {
       return this.runtime.createWorkerNow(ctx, raw, context)
     }
-    const result = await this.propose(ctx, [WorkerCreateInputSchema.parse(raw)], context)
-    return result
+    return this.propose(ctx, [input], context)
   }
 
   async createBatch(ctx: ManagerToolContext, raw: unknown, context: ToolHostContext) {
@@ -82,12 +92,14 @@ export class ManagerWorkerDispatch {
     const id = stableAgentDispatchIntentId({ kind: 'worker', source: {
       threadId: ctx.threadId, turnId: ctx.turnId, toolCallId: context.activeToolCallId!
     } })
+    // Serialize automatic proposals across turns and runtimes, without holding the
+    // worker creation lock during approval or changing the source tool call ID.
     const proposal = this.proposingBatches.get(id) ?? this.propose(ctx, items, context, true)
       .finally(() => this.proposingBatches.delete(id))
     this.proposingBatches.set(id, proposal)
     const result = await proposal
     const intent = result.dispatchIntentId ? await this.deps.agentDispatchService?.get(result.dispatchIntentId) : undefined
-    return workerBatchResult(this.deps, result, intent, intent ? this.inputs(intent) : items)
+    return workerBatchResult(this.deps, result, intent, intent ? this.inputs(intent) : result.handoff ? [] : items)
   }
 
   private async resolve(ctx: ManagerToolContext, input: WorkerCreateInput, previousAgent?: SavedAgent) {
@@ -125,13 +137,27 @@ export class ManagerWorkerDispatch {
     return { ...resolved, permission: permission.effective, definition, isolation }
   }
 
-  private async propose(ctx: ManagerToolContext, items: WorkerCreateInput[], context: ToolHostContext, batch = false): Promise<WorkerCreateResult> {
+  private async propose(ctx: ManagerToolContext, items: WorkerCreateInput[], context: ToolHostContext, batch = false) {
+    const autopilot = Boolean(await Promise.resolve(
+      this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)
+    ).catch(() => false))
+    const automatic = batch && ultraCall(context.activeToolCallId)
+    const propose = () => this.proposeNow(ctx, items, context, batch, automatic, autopilot)
+    return automatic || autopilot ? withManagerDataMutex(`ade-ultra:${ctx.threadId}`, propose) : propose()
+  }
+
+  private async proposeNow(ctx: ManagerToolContext, items: WorkerCreateInput[], context: ToolHostContext,
+    batch: boolean, automatic: boolean, autopilot: boolean): Promise<WorkerCreateResult & { handoff?: UltraHandoff[] }> {
     const refused = await newManagerWorkRefusal(this.deps, ctx.threadId, ctx.turnId)
     if (refused) return refused
     if (!this.deps.delegation) return { ok: false, refusal: 'admission', userReport: 'The delegation runtime is unavailable.' }
-    const existing = await this.deps.agentDispatchService!.get(stableAgentDispatchIntentId({
+    if (!automatic && items.some(hasUltraMarker)) return { ok: false, refusal: 'admission',
+      userReport: 'Ultra requires an automatic batch tool call ID.' }
+    const service = this.deps.agentDispatchService!
+    const existing = await service.get(stableAgentDispatchIntentId({
       kind: 'worker', source: { threadId: ctx.threadId, turnId: ctx.turnId, toolCallId: context.activeToolCallId! }
-    }))
+    })) ?? (automatic ? (await service.list(ctx.threadId)).find(intent =>
+      intent.source.turnId === ctx.turnId && isUltraIntent(intent)) : undefined)
     const capacity = await workerCapacity(this.deps, ctx.threadId)
     if (existing) return {
       ok: !['failed', 'cancelled'].includes(existing.state), capacity,
@@ -141,12 +167,31 @@ export class ManagerWorkerDispatch {
       ...(existing.target?.dispatchIds?.[0] ? { dispatchId: existing.target.dispatchIds[0] } : {}),
       userReport: dispatchReport(existing, this.deps.language?.(), Date.parse(this.deps.nowIso()))
     }
-    if (!capacity.available) return { ok: false, refusal: 'worker_limit', capacity,
+    if (!automatic && !capacity.available) return { ok: false, refusal: 'worker_limit', capacity,
       userReport: workerLimitReport(capacity, this.deps.language?.()) }
     try {
       const saved: Array<{ input: WorkerCreateInput & { agent: import('../contracts/harness.js').HarnessRoute };
         selection?: import('../contracts/ade.js').WorkerRecord['selection']; profileId?: string;
         definition: import('../contracts/harness.js').HarnessDefinition }> = []
+      let ultra: z.infer<typeof UltraBatchSchema> | undefined
+      const autopilotScopes = !automatic && autopilot && items.some(item => item.taskKind !== 'research')
+      if (automatic) {
+        const noSlots = (handoff: UltraHandoff[]) => ({ ok: true, capacity, handoff,
+          userReport: this.deps.language?.()?.startsWith('zh') ? '未创建 worker。' : 'No worker created.' })
+        const prior = await this.deps.teams.ultraHandoff(ctx.threadId, ctx.turnId)
+        if (prior) return noSlots(prior)
+        items = ultraBatchInputs(items)
+        if (!this.deps.taskWorkspaces?.resolveParallelStart || !this.deps.taskWorkspaces.create) {
+          return { ok: false, refusal: 'workspace_unavailable', userReport: 'Ultra requires isolated Git worktrees.' }
+        }
+        const slots = ultraSlots(capacity, await checkWorkerScopes(this.deps, ctx.threadId, items))
+        const omitted = items.slice(slots).map(ultraHandoff)
+        if (!slots) return noSlots((await this.deps.teams.ultraHandoff(ctx.threadId, ctx.turnId, omitted))!)
+        ultra = { omitted }
+        items = items.slice(0, slots)
+      } else if (autopilotScopes) {
+        await checkWorkerScopes(this.deps, ctx.threadId, items)
+      }
       if (batch) items = items.map(isolatedBatchItem)
       for (const input of items) {
         const resolved = await this.resolve(ctx, input)
@@ -206,6 +251,8 @@ export class ManagerWorkerDispatch {
         payload: {
           items: saved.map(({ definition: _definition, ...entry }) => entry),
           ...(batch ? { baselines: await resolveWorkerBaselines(this.deps, ctx, items) } : {}),
+          ...(ultra ? { ultra } : {}),
+          ...(autopilotScopes ? { autopilotScopes } : {}),
           security: childSecurity(context),
           threadPolicy: { approvalPolicy: thread?.approvalPolicy ?? policySnapshot.approvalPolicy,
             sandboxMode: thread?.sandboxMode ?? policySnapshot.sandboxMode,
@@ -215,12 +262,7 @@ export class ManagerWorkerDispatch {
         },
         ...(items.length > 1 ? { batchId: `worker_batch_${ctx.turnId}_${context.activeToolCallId}` } : {})
       })
-      const autopilot = Boolean(
-        await Promise.resolve(
-          this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)
-        ).catch(() => false)
-      )
-      if (autopilot && (intent.state === 'countdown' || intent.state === 'pending_confirmation')) {
+      if (!automatic && autopilot && (intent.state === 'countdown' || intent.state === 'pending_confirmation')) {
         intent = await this.deps.agentDispatchService!.act(intent.intentId, {
           action: 'start_now',
           expectedRevision: intent.revision,
@@ -316,7 +358,19 @@ export class ManagerWorkerDispatch {
     if ((payload.baselines || payload.items.length > 1) && payload.baselines?.length !== payload.items.length) {
       throw new Error('Batch baseline missing; propose a new batch rather than using a moving ref.')
     }
-    for (const [index, input] of this.inputs(intent).entries()) {
+    const inputs = this.inputs(intent)
+    if (payload.ultra) {
+      if (!payload.baselines || !this.deps.taskWorkspaces?.create || inputs.some(input =>
+        !hasUltraMarker(input) || input.taskKind !== 'implement' || input.workspace?.isolation !== 'worktree')) {
+        throw new Error('Ultra requires pinned isolated implementation worktrees.')
+      }
+      if (!ultraCall(intent.source.toolCallId) || inputs.length > 2) throw new Error('Invalid Ultra dispatch source or size.')
+      ultraBatchInputs(inputs)
+    }
+    if (payload.ultra || payload.autopilotScopes) {
+      await checkWorkerScopes(this.deps, ctx.threadId, inputs, { intentId: intent.intentId })
+    }
+    for (const [index, input] of inputs.entries()) {
       const resolved = await this.resolve(ctx, input, payload.items[index].input.agent)
       const assignment = intent.recommendation.assignments?.[index] ?? (payload.items.length === 1
         ? { label: input.label, agentId: resolved.route.harnessId, profileId: resolved.profileId } : undefined)
@@ -362,17 +416,26 @@ export class ManagerWorkerDispatch {
         } : cardProfileId ? { profileId: cardProfileId } : {}) }
       const current = await this.deps.agentDispatchService?.get(intent.intentId)
       if (current?.cancellationRequested || current?.takenOver || signal.aborted) break
+      // A crash between two prelaunch rows must not refill the rest of the batch.
+      const prior = payload.ultra && await this.deps.dispatches.get(ctx.threadId, allocation.dispatchId)
       const pin = payload.baselines?.[index]
-      const result = await this.runtime.createWorkerNow(ctx, inputs[index], context, allocation,
+      const result: WorkerCreateResult = prior?.prelaunchDisposition ? {
+        ok: false, refusal: prior.failureReason?.startsWith(PARENT_OWNED) ? 'worker_limit' : 'admission',
+        userReport: prior.failureReason ?? 'Dispatch did not start.'
+      } : await this.runtime.createWorkerNow(ctx, inputs[index], context, allocation,
         pin ? { ...pin, parallelGroupId: intent.intentId,
           replacement: payload.items[index].fallbackCount === 1 || (inputs.length === 1 && intent.replacementCount === 1) } : undefined)
       if (!result.ok || !result.workerId || !result.dispatchId) {
         for (let skipped = index; skipped < inputs.length; skipped += 1) {
           const skippedIds = assignmentIds(intent, skipped)
+          const handoff = payload.ultra && result.refusal === 'worker_limit' ? ultraHandoff(inputs[skipped]) : undefined
           await this.deps.dispatches.create({ ...skippedIds, dispatchIntentId: intent.intentId, teamId: ctx.threadId, parentTurnId: ctx.turnId,
             title: inputs[skipped].label, task: inputs[skipped].task, mode: 'queue', state: 'failed',
-            prelaunchDisposition: skipped === index ? 'refused' : 'skipped',
-            failureReason: skipped === index ? result.userReport : `Skipped after dispatch refusal: ${result.userReport}`,
+            ...(payload.ultra ? { context: inputs[skipped].context, taskKind: 'implement' } : {}),
+            prelaunchDisposition: skipped !== index || handoff ? 'skipped' : 'refused',
+            failureReason: handoff
+              ? `${PARENT_OWNED}No worker capacity; not started. Do not retry. Parent to handle within existing authorization: ${JSON.stringify(handoff)}`.slice(0, 4000)
+              : skipped === index ? result.userReport : `Skipped after dispatch refusal: ${result.userReport}`,
             createdAt: this.deps.nowIso(), updatedAt: this.deps.nowIso() })
           const failed = await this.deps.dispatches.get(ctx.threadId, skippedIds.dispatchId)
           if (failed) await this.deps.deliverer.notifyFailure(failed)
@@ -494,8 +557,11 @@ export class ManagerWorkerDispatch {
     const records = await Promise.all(inputs.map((_item, index) =>
       this.deps.dispatches.get(intent.source.threadId, assignmentIds(intent, index).dispatchId)))
     if (!records.some(Boolean)) return { state: 'absent' }
-    const live = records.filter((record): record is NonNullable<typeof record> => Boolean(record))
-    const target = { threadId: intent.source.threadId, workerIds: live.map((record) => record.workerId), dispatchIds: live.map((record) => record.dispatchId) }
+    const present = records.filter((record): record is NonNullable<typeof record> => Boolean(record))
+    const ultra = isUltraIntent(intent)
+    const live = ultra ? present.filter(record => record.prelaunchDisposition !== 'skipped') : present
+    const started = ultra ? live.filter(record => !record.prelaunchDisposition) : live
+    const target = { threadId: intent.source.threadId, workerIds: started.map(record => record.workerId), dispatchIds: started.map(record => record.dispatchId) }
     if (intent.cancellationRequested || intent.takenOver) {
       const busy = await Promise.all(live.map(async (record) => {
         const run = await this.deps.childRuns.get(record.workerId).catch(() => null)
@@ -505,15 +571,16 @@ export class ManagerWorkerDispatch {
         ? busy.some(Boolean) ? 'stopping' : 'cancelled'
         : busy.some(Boolean) ? 'running' : 'completed', target }
     }
-    if (live.length < inputs.length) return { state: 'resume' }
+    if (present.length < inputs.length) return { state: 'resume' }
+    if (!live.length) return { state: 'failed', target, error: 'No worker started. ' + present.map(row => row.failureReason).join('\n').slice(0, 8100) }
     if (live.some((record) => record.state === 'uncertain' || record.state === 'delivering')) {
       return { state: 'starting', target }
     }
     // A failed assignment of an automatic batch moves to its next route while its siblings keep running.
     // While one pass reroutes, a concurrent pass holds a stale card and must not publish its state.
-    const failedAssignments = records.flatMap((record, index) => record?.state === 'failed' ? [index] : [])
+    const failedAssignments = records.flatMap((record, index) => record?.state === 'failed' && live.includes(record) ? [index] : [])
     if (inputs.length > 1 && this.replacing.has(intent.intentId)) return null
-    if (inputs.length > 1 && failedAssignments.length) {
+    if (!ultra && inputs.length > 1 && failedAssignments.length) {
       this.replacing.add(intent.intentId)
       try {
         for (const index of failedAssignments) {
@@ -535,7 +602,7 @@ export class ManagerWorkerDispatch {
         error: failed.failureReason ?? 'Some assignments could not start; admitted work is still running.' }
     }
     if (failed) {
-      if (inputs.length === 1 && !this.replacing.has(intent.intentId)) {
+      if (!ultra && inputs.length === 1 && !this.replacing.has(intent.intentId)) {
         this.replacing.add(intent.intentId)
         try {
           if (await settleReplacement(intent, () => replaceFailedWorkerDispatch(this.deps, intent, failed, inputs[0].input))) return null

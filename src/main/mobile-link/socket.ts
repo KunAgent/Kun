@@ -85,7 +85,7 @@ export class MobileLinkSockets {
     relayUrl(url)
     const personal = personalRelay.test(url) && /^Ticket [a-f0-9]{64}$/.test(headers.Authorization ?? '')
     const socket = new WebSocket(url, {
-      agent: this.agent, headers: { ...headers, ...kunClientHeaders(url) }, maxPayload: 262144,
+      agent: this.agent, headers: { ...headers, ...kunClientHeaders(url) }, maxPayload: url === 'wss://api-kun-server.com/api/remote/v1/bridge/host' ? 721000 : 262144,
       handshakeTimeout: personal ? 14_000 : 10_000, perMessageDeflate: false
     })
     // RemoteClient removes its onerror callback when fencing an old transport.

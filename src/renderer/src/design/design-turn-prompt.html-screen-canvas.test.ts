@@ -276,11 +276,11 @@ describe("design turn prompt HTML, screen, and canvas guidance", () => {
       expect(prompt).toContain('media queries')
       expect(prompt).not.toContain('Selected-element edit:')
     })
-    it('injects previous HTML quality findings into iteration prompts', () => {
-      const prompt = buildDesignTurnPrompt({
+    function iterationPrompt(text: string) {
+      return buildDesignTurnPrompt({
         target: 'html',
         mode: 'text',
-        text: 'Polish the page',
+        text,
         artifactRelativePath: '.kun-design/screen/v2.html',
         basePath: '.kun-design/screen/v1.html',
         workspaceRoot: '/workspace',
@@ -293,10 +293,19 @@ describe("design turn prompt HTML, screen, and canvas guidance", () => {
           }
         ]
       })
-  
+    }
+    it('injects previous HTML quality findings into content iteration prompts', () => {
+      const prompt = iterationPrompt('Finish the page content')
       expect(prompt).toContain('Previous version quality audit')
       expect(prompt).toContain('placeholder-content')
       expect(prompt).toContain('Replace them with realistic domain copy')
+    })
+    it('keeps visual polish on the selected version without suggesting copy changes', () => {
+      const prompt = iterationPrompt('Polish the page')
+      expect(prompt).toContain('Style-preserving polish only')
+      expect(prompt).toContain('.kun-design/screen/v1.html')
+      expect(prompt).not.toContain('placeholder-content')
+      expect(prompt).not.toContain('Replace them with realistic domain copy')
     })
     it('tells the agent the path + directory of selected design artifacts (no inlined content)', () => {
       const prompt = buildDesignTurnPrompt({

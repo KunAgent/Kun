@@ -4,9 +4,8 @@ import { Suspense, lazy, useRef } from 'react'
 import { CircleAlert, RotateCw } from 'lucide-react'
 import { ExtensionDeclarativeSettingsPane } from '../extensions/ExtensionDeclarativeSettingsPane'
 import { GeneralSettingsSection } from './settings-section-general'
-import {
-  SettingsSidebar
-} from './SettingsSidebar'
+import { SettingsSidebar } from './SettingsSidebar'
+import { SettingsSidebarFrame } from './SettingsSidebarFrame'
 import { settingsSaveIssueMessage } from './settings-save-error'
 import { SettingsPageHeader, SettingsSaveStatusPill, settingsSaveStatusTone } from './settings-page-header'
 import { lazySection } from './settings-lazy-section'
@@ -164,7 +163,8 @@ function SettingsSectionFallback({ label }: { label: string }): ReactElement {
 export function SettingsViewLayout({ view }: { view: Record<string, any> }): ReactElement {
   const { t, workspaceRoot, extensionWorkspaceRoot, category, setCategory, arrival, saveStatus, saveError, saveIssue, writeDebugModalOpen, setWriteDebugModalOpen, writeCompletionDebugEntries, writeCompletionDebugSelectedId, setWriteCompletionDebugSelectedId, writeDebugLoading, writeDebugError, extensionSettingsService, extensionSettingsContributions, extensionSettingsAvailable, settingsScrollerRef, categoryTitle, categoryDescription, loadWriteDebugEntries, portError, flushPendingSave, goBack, clearWriteDebugEntries, settingsSectionContext } = view
   const pageRef = useRef<HTMLDivElement | null>(null)
-  useSettingsArrivalFlash(pageRef, arrival)
+  useSettingsArrivalFlash(pageRef, arrival,
+    settingsSectionContext?.settingsSection === 'termLearning' ? '#settings-term-learning' : undefined)
   const autoApplyCategory = category !== 'extensions' &&
     category !== 'dataMigration' && category !== 'storage' && category !== 'storageCleanup' &&
     category !== 'uninstall'
@@ -181,16 +181,18 @@ export function SettingsViewLayout({ view }: { view: Record<string, any> }): Rea
   }
   return (
     <div className="ds-settings-surface ds-drag flex h-full min-h-0 w-full min-w-0 bg-ds-main">
-      <SettingsSidebar
-        category={category}
-        setCategory={setCategory}
-        goBack={goBack}
-        extensionSettingsAvailable={extensionSettingsAvailable}
-        platform={window.kunGui.platform}
-        desktopShell={window.kunGui?.isRemoteWeb !== true}
-        onPreloadCategory={preloadSettingsCategory}
-        t={t}
-      />
+      <SettingsSidebarFrame>
+        <SettingsSidebar
+          category={category}
+          setCategory={setCategory}
+          goBack={goBack}
+          extensionSettingsAvailable={extensionSettingsAvailable}
+          platform={window.kunGui.platform}
+          desktopShell={window.kunGui?.isRemoteWeb !== true}
+          onPreloadCategory={preloadSettingsCategory}
+          t={t}
+        />
+      </SettingsSidebarFrame>
 
       <div className="ds-settings-stage relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <div

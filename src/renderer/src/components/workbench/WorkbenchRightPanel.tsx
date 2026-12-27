@@ -46,6 +46,7 @@ import type {
   FilePreviewHostTabsBridge
 } from '../workspace-file-preview-host-tabs'
 
+const OrcaSidePanel = lazy(() => import('../../extensions/OrcaSidePanel'))
 const ChangeInspector = lazy(() =>
   import('../ChangeInspector').then((module) => ({ default: module.ChangeInspector }))
 )
@@ -250,6 +251,8 @@ export function WorkbenchRightPanel({
             <CodeCanvasPanel {...canvas} className="h-full max-h-full w-full" />
           ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.file ? (
             <WorkspaceFilePreviewPanel {...file} className="h-full max-h-full w-full" />
+          ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.orca ? (
+            <OrcaSidePanel active={visible} />
           ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.mcpSkills ? (
             <McpSkillsPanel workspaceRoot={workspaceRoot} onOpenSettings={mcpSkills.onOpenSettings} />
           ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.colab ? (
@@ -423,6 +426,9 @@ function CodeRightPanelWorkspace({
           onTitleChange={(title) => updateTitle(id, title)}
         />
       )
+    }
+    if (id === BUILTIN_RIGHT_PANEL_IDS.orca) {
+      return <OrcaSidePanel active={visible && code.state.activeId === id} />
     }
     if (id === BUILTIN_RIGHT_PANEL_IDS.mcpSkills) {
       return <McpSkillsPanel workspaceRoot={workspaceRoot} onOpenSettings={mcpSkills.onOpenSettings} />

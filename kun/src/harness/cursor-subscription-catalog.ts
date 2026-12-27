@@ -1,3 +1,5 @@
+import { SharedModelProbes } from './shared-model-probes.js'
+import { raceProbeAbort } from './probe-abort.js'
 import { createHash } from 'node:crypto'
 import type { ModelReasoningEffort } from '../contracts/capabilities-core.js'
 import type { HarnessModelInfo } from '../contracts/harness-models.js'
@@ -26,6 +28,7 @@ type CursorCatalogDiscover = (input: {
 }) => Promise<ModelDiscoveryResult>
 
 const cache = new Map<string, CursorCatalogEntry[]>()
+const probes = new SharedModelProbes<CursorCatalogEntry[]>()
 
 function accountKey(apiKey: string): string {
   return createHash('sha256').update(apiKey).digest('hex')
@@ -33,6 +36,7 @@ function accountKey(apiKey: string): string {
 
 export function clearCursorSubscriptionCatalog(): void {
   cache.clear()
+  probes.clear()
 }
 
 export function cursorAccountListedModel(apiKey: string, model: string): boolean {
@@ -99,15 +103,19 @@ export async function loadCursorSubscriptionCatalog(input: {
     if (hit) return hit
   }
   const discover = input.discover ?? discoverCursorSdkModels
-  const result = await discover({
-    apiKey: input.apiKey,
-    signal: input.signal,
-    ...(input.proxyUrl ? { proxyUrl: input.proxyUrl } : {})
-  })
-  const entries = cursorCatalogEntries(result)
-  if (!entries.length) throw new Error('Cursor SDK returned no models')
-  cache.set(key, entries)
-  return entries
+  return probes.run(key, input.signal, async (shared, current) => {
+    const signal = AbortSignal.any([shared, AbortSignal.timeout(30_000)])
+    const result = await raceProbeAbort(discover({
+      apiKey: input.apiKey,
+      signal,
+      ...(input.proxyUrl ? { proxyUrl: input.proxyUrl } : {})
+    }), signal)
+    signal.throwIfAborted()
+    const entries = cursorCatalogEntries(result)
+    if (!entries.length) throw new Error('Cursor SDK returned no models')
+    if (current()) cache.set(key, entries)
+    return entries
+  }, { refresh: input.refresh, variant: input.proxyUrl ? accountKey(input.proxyUrl) : undefined })
 }
 
 /** Thinking `model.params` for one turn. Auto and a cold catalog failure send the model id alone. */

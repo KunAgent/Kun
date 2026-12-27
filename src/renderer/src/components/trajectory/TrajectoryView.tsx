@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trajectoryUiState, useTrajectoryUiStore } from '../../store/trajectory-ui-store'
 import { TrajectoryInspector } from './TrajectoryInspector'
+import { AgentPerformancePanel } from './AgentPerformancePanel'
 import type { fetchTrajectoryDetail } from '../../agent/trajectory'
 import { TrajectoryLedger } from './TrajectoryLedger'
 import { TrajectoryTimeline } from './TrajectoryTimeline'
@@ -84,6 +85,7 @@ export function TrajectoryView({
         onToggleCalls={toggleAllCalls}
         onSearchQueryChange={(query) => update(threadId, { query })}
       />
+      <AgentPerformancePanel key={threadId} threadIds={() => [threadId]} />
       <TrajectoryTimeline
         cells={timelineCells}
         mode={timelineMode}

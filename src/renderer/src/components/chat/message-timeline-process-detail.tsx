@@ -1,5 +1,6 @@
 import { handoffRestartLabel } from '../../agent/handoff-continuation'
 import { AcpToolDetail } from './AcpToolDetail'
+import { useAgentPaint } from './use-agent-paint'
 import { useWorkPresentation } from '../../product-analytics/work-presentation'
 import { ToolBlockDetails } from './ToolBlockDetails'
 import { SourceHistoryReadDetail } from '../../history-reference/SourceHistoryReadDetail'
@@ -447,17 +448,18 @@ export function ProcessEntryDetail({
   allowThreadActions?: boolean
 }): ReactElement | null {
   const workAnalytics = useWorkPresentation(block, false)
+  useAgentPaint(block, workAnalytics.ref)
   if (detail.kind === 'reasoning') {
     const streamReason = block.id === 'live-reasoning' && processing
     return (
-      <div ref={workAnalytics.ref} className="ds-markdown text-[13.5px] leading-6 text-ds-muted">
+      <div ref={workAnalytics.ref} className="ds-markdown ds-type-secondary text-ds-muted">
         <AssistantMarkdown decode plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={detail.text} streaming={streamReason} hideHtmlComments />
       </div>
     )
   }
   if (detail.kind === 'assistant') {
     return (
-      <div ref={workAnalytics.ref} className="ds-markdown text-[13.5px] leading-6 text-ds-ink">
+      <div ref={workAnalytics.ref} className="ds-markdown ds-process-prose text-ds-muted">
         <AssistantMarkdown
           decode
           text={detail.text}
@@ -482,7 +484,7 @@ export function ProcessEntryDetail({
     return block.kind === 'tool' ? <ToolBlockDetails block={block} /> : null
   }
   if (detail.kind === 'text') {
-    return <p className="whitespace-pre-wrap text-[13.5px] leading-6 text-ds-muted">{detail.text}</p>
+    return <p className="whitespace-pre-wrap ds-type-secondary text-ds-muted">{detail.text}</p>
   }
   if (detail.kind === 'paper' && block.kind === 'tool') {
     return <PaperToolDetailView block={block} detail={detail.paper} />
@@ -573,7 +575,7 @@ export function describeProcessBlock(
     return block.summary || t('approvalReviewTitle')
   }
   if (block.kind === 'user_input') {
-    return t('userInputTitle')
+    return block.status === 'submitted' && block.answeredBy === 'kun_watch' ? t('watch.timelineIdentity') : t('userInputTitle')
   }
   if (block.kind === 'system') {
     return block.text

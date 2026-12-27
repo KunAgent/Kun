@@ -148,9 +148,10 @@ export function formatContextLocationLines(locations: DesignContextLocation[] | 
   const rows: string[] = []
   for (const loc of locations) {
     const path = loc.path.trim()
-    if (!path || seen.has(path)) continue
+    if (rows.length >= 12) break
+    if (!path || path.length > 384 || seen.has(path) || /[\r\n]/.test(path)) continue
     seen.add(path)
-    const title = loc.title.trim() || path
+    const title = (loc.title.trim() || path).slice(0, 96).replace(/[\r\n]+/g, ' ')
     rows.push(`- ${title} [${loc.kind}] → \`${path}\` (directory: \`${loc.directory}\`)`)
   }
   if (rows.length === 0) return []

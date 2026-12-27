@@ -3,6 +3,9 @@ import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 import electronProcessBoundaries from './scripts/eslint-rules/electron-process-boundaries.mjs'
+import nativeStorageAccess from './scripts/eslint-rules/native-storage-access.mjs'
+
+const kun = { rules: { 'electron-process-boundaries': electronProcessBoundaries, 'native-storage-access': nativeStorageAccess } }
 
 export default tseslint.config(
   {
@@ -16,6 +19,8 @@ export default tseslint.config(
       '**/out/**',
       '**/coverage/**',
       '.cache/**',
+      '.kun-design/**',
+      '.kun/tmp/**',
       'artifacts/**',
       '.claude/**',
       'promo/**'
@@ -60,8 +65,14 @@ export default tseslint.config(
       'kun/src/contracts/**/*.{js,mjs,cjs,ts,tsx}'
     ],
     ignores: ['**/*.{test,spec,test-support}.{js,mjs,cjs,ts,tsx}', '**/{__fixtures__,testing}/**'],
-    plugins: { kun: { rules: { 'electron-process-boundaries': electronProcessBoundaries } } },
+    plugins: { kun },
     rules: { 'kun/electron-process-boundaries': 'error' }
+  },
+  {
+    files: ['{src,kun/src}/**/*.{js,mjs,cjs,ts,tsx}'],
+    ignores: ['**/*.{test,spec,test-support}.{js,mjs,cjs,ts,tsx}', '**/{__fixtures__,testing}/**'],
+    plugins: { kun },
+    rules: { 'kun/native-storage-access': 'error' }
   },
   {
     files: ['src/renderer/**/*.{ts,tsx}'],

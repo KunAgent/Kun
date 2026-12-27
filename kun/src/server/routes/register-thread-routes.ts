@@ -70,6 +70,8 @@ import {
 import { getThreadSummary } from './thread-summary.js'
 import { getThreadExecutionConfig, patchThreadExecutionConfig } from './thread-execution-config.js'
 import { threadActivityResponse } from './thread-activity.js'
+import { AgentRecoveryChoice, agentChatRecovery, continueAgentChat } from '../../services/agent-chat-recovery.js'
+import { readJsonBody } from '../read-json-body.js'
 import { jsonResponse } from '../response.js'
 import { ERRORS } from './runtime-error.js'
 import type { ServerRuntime } from './server-runtime.js'
@@ -112,7 +114,7 @@ export function registerThreadRoutes(
   // Static content-search suffix must be registered before `/:id`.
   router.add('GET', '/v1/threads/content-search', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
-    return contentSearchThreads(runtime.threadService, runtime.sessionStore, request)
+    return contentSearchThreads(runtime.threadService, runtime.sessionStore, request, Date.now, runtime.threadStore)
   })
   // Static batch suffix must stay before the generic `/:id` detail route.
   router.add('POST', '/v1/threads/states', async (request) => {
@@ -305,6 +307,23 @@ export function registerThreadRoutes(
   router.add('DELETE', '/v1/threads/:id/todos', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return jsonResponse({ code: 'tool_retired', message: 'Cancel individual execution tasks. Historical todo records are read-only.' }, 410)
+  })
+  router.add('GET', '/v1/threads/:id/agent-recovery', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return jsonResponse({ recovery: agentChatRecovery(await runtime.threadService.getMetadata(ctx.params.id)) })
+  })
+  router.add('POST', '/v1/threads/:id/agent-recovery', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request)
+    if (!body.ok) return body.response
+    const parsed = AgentRecoveryChoice.safeParse(body.value)
+    if (!parsed.success) return ERRORS.validation('Invalid Agent recovery choice', parsed.error.issues)
+    const thread = await runtime.threadService.getMetadata(ctx.params.id)
+    if (!thread) return ERRORS.conflict('Agent conversation unavailable')
+    try {
+      const started = await continueAgentChat(thread, parsed.data, runtime.turnService, (id, turn) => runtime.runTurn(id, turn))
+      return jsonResponse({ turnId: started.turnId }, 202)
+    } catch { return ERRORS.conflict('Agent continuation could not be confirmed. Refresh the conversation.') }
   })
   router.add('POST', '/v1/threads/:id/turns', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

@@ -102,7 +102,7 @@ export class RemoteFacade {
     this.receipts = new RemoteReceipts(runtime.rooms!)
     this.approvals = new RemoteApprovals(runtime, call)
     this.conversations = new RemoteAgentConversations(runtime, call)
-    this.approvalQueries = new RemoteApprovalQueries(runtime, call, this.conversations)
+    this.approvalQueries = new RemoteApprovalQueries(runtime, this.conversations)
     this.agents = new RemoteAgents(runtime, call)
     this.agentSearch = new RemoteAgentSearch(runtime)
     this.code = new RemoteCodeManagement(runtime, () => this.tasks.models())

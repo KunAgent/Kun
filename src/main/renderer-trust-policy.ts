@@ -54,6 +54,10 @@ export function isTrustedRendererSurfaceUrl(
 const auxiliaryWorkbenchWindows = new Set<BrowserWindow>()
 const petOverlayWindows = new Set<BrowserWindow>()
 
+export function hasAuxiliaryWorkbenchWindow(): boolean {
+  return auxiliaryWorkbenchWindows.size > 0
+}
+
 export function registerAuxiliaryWorkbenchWindow(window: BrowserWindow): void {
   auxiliaryWorkbenchWindows.add(window)
   window.once('closed', () => auxiliaryWorkbenchWindows.delete(window))

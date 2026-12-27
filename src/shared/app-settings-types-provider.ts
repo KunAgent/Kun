@@ -295,19 +295,19 @@ export const PROVIDER_PROXY_ROUTING_VERSION = 1
 export type { ModelEndpointFormat }
 
 /** Number of retries after the initial model-provider request. */
-export const DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS = 5
+export const DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS = 10
 
 export const DEFAULT_MODEL_REQUEST_RETRY_INITIAL_DELAY_MS = 3_000
 
 export const DEFAULT_MODEL_REQUEST_RETRY_HTTP_STATUS_CODES = [429, 500, 502, 503, 504] as const
 
-export const MODEL_REQUEST_RETRY_DEFAULTS_VERSION = 2
+export const MODEL_REQUEST_RETRY_DEFAULTS_VERSION = 3
 
 export type ModelRequestRetrySettingsV1 = {
   maxAttempts: number
   initialDelayMs: number
   httpStatusCodes: number[]
-  /** Tracks which materialized default status list has been applied. */
+  /** Tracks one-time migrations of the retry count and HTTP status defaults. */
   defaultsVersion?: number
 }
 

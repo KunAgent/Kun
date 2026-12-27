@@ -4,8 +4,9 @@ import type { ItemHistoryPage, ItemHistoryPageOptions } from '../../ports/sessio
 import { buildPublicItemHistoryPage, timelineSafeItem } from '../../services/item-history-page.js'
 import { buildItemContentPage, isItemContentRequest } from '../../services/item-history-content.js'
 import { itemMatchesHistoryScope } from '../../services/item-history-scope.js'
+import { scanJsonlLines } from './jsonl-line-scanner.js'
+import { ITEM_HISTORY_MAX_RECORD_BYTES } from './file-session-live-items.js'
 
-const DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES = 16 * 1024 * 1024
 const serializedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
 
 /**
@@ -31,7 +32,6 @@ export async function readItemPageFromJsonl(
   const maxPinItems = Math.max(2, Math.floor(maxItems / 3))
   const anchorTurnTexts: TurnItem[] = []
   const tail = { turnId: undefined as string | undefined, reply: null as TurnItem | null }
-  let remainder = ''
 
   const pushTurnText = (bucket: TurnItem[], safeItem: TurnItem): void => {
     bucket.push(safeItem)
@@ -44,9 +44,6 @@ export async function readItemPageFromJsonl(
 
   const acceptLine = (line: string): void => {
     if (!line.trim()) return
-    if (Buffer.byteLength(line, 'utf-8') > DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES) {
-      throw new Error(`item history record exceeds ${DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
-    }
     let item: TurnItem
     try {
       item = JSON.parse(line) as TurnItem
@@ -105,29 +102,14 @@ export async function readItemPageFromJsonl(
   }
 
   try {
-    const stream = handle.createReadStream({
-      encoding: 'utf-8',
-      start: 0,
-      end: sourceBytes - 1,
-      autoClose: false,
-      highWaterMark: 64 * 1024
-    })
-    try {
-      for await (const chunk of stream) {
-        remainder += typeof chunk === 'string' ? chunk : chunk.toString('utf-8')
-        let newline = remainder.indexOf('\n')
-        while (newline >= 0) {
-          acceptLine(remainder.slice(0, newline))
-          remainder = remainder.slice(newline + 1)
-          newline = remainder.indexOf('\n')
-        }
-        if (Buffer.byteLength(remainder, 'utf-8') > DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES) {
-          throw new Error(`item history record exceeds ${DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
-        }
-      }
-      acceptLine(remainder)
-    } finally {
-      stream.destroy()
+    const tooLarge = () => new Error(`item history record exceeds ${ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
+    for await (const { line, bytes } of scanJsonlLines(handle, {
+      endExclusive: sourceBytes,
+      maxPendingBytes: ITEM_HISTORY_MAX_RECORD_BYTES,
+      pendingTooLarge: tooLarge
+    })) {
+      if (bytes > ITEM_HISTORY_MAX_RECORD_BYTES) throw tooLarge()
+      acceptLine(line)
     }
   } finally {
     await handle.close().catch(() => undefined)

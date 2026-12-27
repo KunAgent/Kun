@@ -13,6 +13,7 @@ import {
   shouldSendPromptToCodeCanvas,
   snapshotCodeCanvasForPrompt
 } from './code-canvas'
+import { threadDocumentId, threadBoardId } from '../thread-whiteboard'
 import type { DesignSystem } from './design-system-types'
 
 function documentWithRect(name: string, id?: string) {
@@ -34,10 +35,12 @@ const baseOptions = {
   defaultScreenSize: { width: 1280, height: 800 }
 }
 
+const docId = threadDocumentId(baseOptions.threadId)
+const baseDir = `.kun-design/${docId}`
 const threadDocumentKey = canvasDocumentKey(
   baseOptions.workspaceRoot,
-  codeCanvasArtifactId(baseOptions.threadId),
-  CODE_CANVAS_DIR
+  threadBoardId(docId),
+  baseDir
 )
 
 describe('shouldRouteCodePromptToCanvas', () => {
@@ -244,7 +247,7 @@ describe('snapshotCodeCanvasForPrompt', () => {
     expect(resolveCodeCanvasWorkspaceRoot(null, ' /workspace/global ')).toBe('/workspace/global')
   })
 
-  it('places per-thread code canvas data under the canvas document directory', () => {
+  it('retains the legacy directory for migration only', () => {
     expect(codeCanvasThreadBaseDir('thread-1')).toBe(
       `${CODE_CANVAS_DIR}/${codeCanvasArtifactId('thread-1')}`
     )
@@ -262,8 +265,8 @@ describe('snapshotCodeCanvasForPrompt', () => {
 
     expect(loadDocument).toHaveBeenCalledWith(
       '/workspace',
-      codeCanvasArtifactId('thread-1'),
-      CODE_CANVAS_DIR
+      threadBoardId(docId),
+      baseDir
     )
     expect(snapshot?.shapeCount).toBe(1)
     expect(snapshot?.shapes[0].name).toBe('Persisted Card')
@@ -296,8 +299,8 @@ describe('snapshotCodeCanvasForPrompt', () => {
 
     expect(loadDocument).toHaveBeenCalledWith(
       '/workspace',
-      codeCanvasArtifactId('thread-1'),
-      CODE_CANVAS_DIR
+      threadBoardId(docId),
+      baseDir
     )
     expect(snapshot?.shapeCount).toBe(1)
     expect(snapshot?.shapes[0].name).toBe('Persisted Current Thread')
@@ -362,7 +365,7 @@ describe('loadCodeCanvasDesignSystemForPrompt', () => {
       loadSystem
     })
 
-    expect(loadSystem).toHaveBeenCalledWith('/workspace', codeCanvasThreadBaseDir('thread-1'))
+    expect(loadSystem).toHaveBeenCalledWith('/workspace', baseDir)
     expect(loaded).toEqual(system)
   })
 

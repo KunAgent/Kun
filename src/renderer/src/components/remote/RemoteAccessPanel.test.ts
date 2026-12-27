@@ -391,7 +391,7 @@ it('preserves local/private and Max computer access independently of mobile rela
   await render()
   expect(container.textContent).not.toContain('Remote control package')
   expect(container.textContent).not.toContain('Phone remote access')
-  expect(control('Local network and private connections')?.disabled).toBe(false)
+  expect(control('Phone pairing')?.disabled).toBe(false)
   expect(button('Computer details')).toBeTruthy()
   expect(control(i18n.t('remoteAccessEnable')).disabled).toBe(false)
   expect(direct.status).toHaveBeenCalledOnce()

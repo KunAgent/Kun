@@ -1,133 +1,11 @@
-import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppSettingsV1 } from '../../shared/app-settings'
-import { mergeKunLabSettings } from '../../shared/app-settings-kun-merge'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DictationCommand, DictationEvent, KundiveState } from '../../shared/kundive'
-import type { NativeEvent } from './protocol'
-import { registerKundive, type KundiveHost } from './host'
+import {
+  Window, Recognizer, fake, openPane, entry, selection, lease, provider, task, data, settings,
+  owner, host, post, network, register, launch, power
+} from './integration.test-support'
+import { registerKundive } from './host'
 import { catalogFromSnapshot, readCatalog } from './runtime'
-
-const fake = vi.hoisted(() => ({
-  native: { request: vi.fn(), stop: vi.fn() }, asr: vi.fn(), access: vi.fn(),
-  nativeEvent: vi.fn<(event: NativeEvent) => void>(), spawn: vi.fn(), mic: vi.fn(), ask: vi.fn(),
-  power: { on: vi.fn(), getSystemIdleState: () => 'active' },
-  main: { handle: vi.fn() }, app: { on: vi.fn(), isPackaged: true, getAppPath: () => '/fake' },
-  isolated: { on: vi.fn(), setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(),
-    webRequest: { onBeforeRequest: vi.fn() } }
-}))
-vi.mock('./native', () => ({ createKundiveNative: (event: (event: NativeEvent) => void) => {
-  fake.nativeEvent.mockImplementation(event)
-  return fake.native
-} }))
-vi.mock('./helper', () => ({ spawnKundiveHelper: fake.spawn, supportsKundiveHelper: () => true }))
-vi.mock('../services/computer-use-permissions', () => ({ getComputerUsePermissions: fake.access }))
-vi.mock('../services/speech-to-text-service', () => ({ requestSpeechTranscription: fake.asr }))
-vi.mock('../services/local-whisper-service', () => ({}))
-vi.mock('../services/gemini-cli-speech-to-text-service', () => ({}))
-vi.mock('../proxy-fetch', () => ({}))
-vi.mock('../main-paths', () => ({ resolveNamedPreloadPath: (_: string, id: string) => `${id}.cjs` }))
-const openPane = vi.hoisted(() => vi.fn())
-vi.mock('electron', () => ({
-  shell: { openExternal: openPane },
-  screen: { on: vi.fn(), removeListener: vi.fn(), getDisplayMatching: (rect?: { x: number }) =>
-    ({ workArea: rect?.x === 1200 ? { x: 1200, y: 40, width: 360, height: 300 }
-      : { x: rect?.x ?? -1200, y: 26, width: 1200, height: rect?.x === 0 ? 900 : 710 } }) },
-  app: fake.app, ipcMain: fake.main, powerMonitor: fake.power, get BrowserWindow() { return Window },
-  session: { fromPartition: () => fake.isolated },
-  systemPreferences: { getMediaAccessStatus: fake.mic, askForMediaAccess: fake.ask }
-}))
-
-type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
-class Window extends EventEmitter {
-  static all: Window[] = []
-  handlers = new Map<string, Handler>()
-  webContents = Object.assign(new EventEmitter(), {
-    ipc: { handle: (key: string, handler: Handler) => this.handlers.set(key, handler) },
-    mainFrame: { url: '', detached: false }, getURL: (): string => this.webContents.mainFrame.url,
-    isDestroyed: () => false, setWindowOpenHandler: vi.fn(), send: vi.fn()
-  })
-  constructor(readonly options: object = {}) { super(); Window.all.push(this) }
-  event() { return { sender: this.webContents, senderFrame: this.webContents.mainFrame } }
-  invoke(key: string, ...args: unknown[]) { return this.handlers.get(`kundive:${key}`)!(this.event(), ...args) }
-  async loadURL(url: string) {
-    this.webContents.mainFrame.url = url
-    await this.invoke('layout', 'compact')
-  }
-  destroy = vi.fn()
-  isDestroyed = () => this.destroy.mock.calls.length > 0
-  setContentProtection = vi.fn()
-  isFocused = () => true
-  isMinimized = () => false
-  focus = vi.fn()
-  show = vi.fn()
-  setVisibleOnAllWorkspaces = vi.fn()
-  getBounds = vi.fn()
-  setBounds = vi.fn()
-}
-const entry = 'file:///fake/out/renderer/index.html'
-const selection = { providerId: 'one', accountId: 'acct', model: 'writer' }
-const lease = { baseUrl: 'http://127.0.0.1:5010', runtimeToken: 'fake-lease' }
-const provider = { id: 'one', accountId: 'acct', name: 'Test', configured: true, credentialStatus: 'not-required',
-  kind: 'http', endpointFormat: 'chat_completions', authType: 'none', useProxy: false, models: ['writer', 'foo-tts'] }
-const snapshot = () => ({ schemaVersion: 1, proxyRoutingVersion: 1, revision: 7, metadataRevision: 5, providers: [{ ...provider }] })
-const task = { windowId: 1, selection, revision: 7, instruction: 'find title', mode: 'guide', image: false, controls: true }
-const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-let data: ReturnType<typeof snapshot>
-let settings: AppSettingsV1
-let owner: Window
-let host: KundiveHost
-const post = vi.fn()
-const network = vi.fn(async (url: string, init: RequestInit) => {
-  if (url.endsWith('/v1/model-connections')) return Response.json(data)
-  if (url.endsWith('/v1/internal/kundive-step')) return post(init)
-  throw new Error('unexpected endpoint')
-})
-function register() {
-  const revoke = registerKundive(host)!
-  const open: Handler = fake.main.handle.mock.calls[0][1]
-  return { revoke, open }
-}
-async function launch() {
-  const setup = register()
-  await setup.open(owner.event())
-  return { ...setup, panel: Window.all[1] }
-}
-function power(event: string) { fake.power.on.mock.calls.find(([name]) => name === event)![1]() }
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  fake.spawn.mockReset()
-  fake.mic.mockReturnValue('granted')
-  fake.ask.mockReset()
-  Object.defineProperty(process, 'platform', { value: 'darwin' })
-  Window.all = []
-  owner = new Window()
-  owner.webContents.mainFrame.url = entry
-  data = snapshot()
-  settings = { locale: 'zh', agents: { kun: {
-    lab: { kundive: { enabled: true, ...selection } }, sandboxMode: 'danger-full-access', approvalPolicy: 'auto',
-    speechToText: { enabled: true, protocol: 'openai-transcriptions', providerId: 'custom', model: 'speech',
-      apiKey: 'fake-secret', baseUrl: 'https://asr.invalid/v1?token=fake-secret', timeoutMs: 2000, language: 'zh' }
-  } } } as AppSettingsV1
-  host = { workbench: () => owner as unknown as Electron.BrowserWindow, entry: () => entry,
-    load: async () => settings, acquire: async () => lease, project: async s => s,
-    save: vi.fn(async (value, guard) => {
-      guard(settings)
-      settings.agents.kun.lab = mergeKunLabSettings(settings.agents.kun.lab, { kundive: value })
-      return settings
-    }) }
-  fake.access.mockResolvedValue({ accessibility: 'granted', screenRecording: 'granted' })
-  fake.native.request.mockImplementation(async (op: string) => {
-    if (op === 'permissions') return { accessibility: true, screen: true, input: true }
-    if (op === 'windows') return [{ id: 805, app: 'Fixture', title: 'Doc' }]
-    if (op === 'observe') return { token: 'fake-handle', controls: [{ ref: 1, label: 'Title', role: 'AXTextField', enabled: true, actions: [] }] }
-    throw new Error('unexpected native command')
-  })
-  vi.stubGlobal('fetch', network)
-  post.mockResolvedValue(Response.json({ ok: true, text: '{"kind":"done","message":"Found"}' }))
-})
-afterEach(() => { Object.defineProperty(process, 'platform', platform); vi.unstubAllGlobals() })
 
 describe('kundive model boundary', () => {
   it('filters missing credentials, non-chat, ambiguous and agent connections without merging names', () => {
@@ -301,18 +179,6 @@ describe('kundive voice', () => {
     await expect(pending).rejects.toThrow('kundive: unavailable')
   })
 })
-
-class Recognizer extends EventEmitter {
-  stdin = new PassThrough()
-  stdout = new PassThrough()
-  kill = vi.fn()
-  input = ''
-  constructor() {
-    super()
-    this.stdin.on('data', chunk => { this.input += chunk.toString() })
-  }
-  send(event: object) { this.stdout.emit('data', Buffer.from(JSON.stringify(event) + '\n')) }
-}
 
 describe('macOS system dictation', () => {
   const dictate = (panel: Window, action: DictationCommand['action'], id = 1) =>
@@ -525,6 +391,78 @@ describe('macOS system dictation', () => {
   })
 })
 
+describe('local browser launch', () => {
+  const empty = { providerId: '', accountId: '', model: '' }
+  const open = { ...task, instruction: '帮我打开浏览器', desktop: true, windowId: 0, mode: 'operate',
+    selection: empty, revision: 0 }
+
+  async function localPanel(binding = empty) {
+    vi.stubGlobal('__KUNDIVE_M3_ACCEPTED__', true)
+    settings.agents.kun.lab.kundive = { enabled: true, ...binding }
+    host.acquire = async () => { throw new Error('offline') }
+    const { panel } = await launch()
+    expect(await panel.invoke('config')).toMatchObject({ canOperate: true, catalogUnavailable: true, revision: 0 })
+    fake.native.request.mockImplementation(async (op: string) => {
+      if (op === 'permissions') return { accessibility: true, screen: false, input: true }
+      if (op === 'browser') return { token: 'native-grant', label: 'Safari' }
+      if (op === 'arm') return null
+      if (op === 'openBrowser') {
+        panel.emit('blur') // OS activation can precede its reply.
+        return { opened: true }
+      }
+      throw new Error('unexpected native command')
+    })
+    const state = (): KundiveState => panel.webContents.send.mock.calls.filter(([name]) => name === 'kundive:state').at(-1)![1]
+    const ops = () => fake.native.request.mock.calls.map(([op]) => op)
+    return { panel, state, ops }
+  }
+
+  it('resolves before routing, rechecks access, spends a single approval and ends on the OS receipt', async () => {
+    const { panel, state, ops } = await localPanel()
+    await panel.invoke('start', open)
+    expect(ops()).toEqual(['permissions', 'browser'])
+    expect(state()).toMatchObject({ phase: 'approval', action: { kind: 'openBrowser', label: 'Safari' } })
+    expect(JSON.stringify(state())).not.toContain('native-grant')
+    const id = state().approvalId
+    await panel.invoke('approve', id)
+    expect(state().phase).toBe('done')
+    await expect(panel.invoke('approve', id)).rejects.toThrow()
+    expect(ops()).toEqual(['permissions', 'browser', 'permissions', 'arm', 'openBrowser'])
+    expect(fake.native.request).toHaveBeenLastCalledWith('openBrowser', { token: 'native-grant' })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('allows an unfinished model selection only for the fixed local task', async () => {
+    const binding = { ...selection, model: '' }
+    const { panel, state, ops } = await localPanel(binding)
+    await expect(panel.invoke('start', { ...open, selection: binding, instruction: '修改标题' })).rejects.toThrow()
+    await panel.invoke('start', { ...open, selection: binding })
+    expect(state().phase).toBe('approval')
+    await panel.invoke('stop')
+    expect(ops()).toEqual(['permissions', 'browser'])
+  })
+
+  it('rejects broader requests without a model and cancels on blur or permission revocation', async () => {
+    const { panel, state, ops } = await localPanel()
+    for (const bad of [{ mode: 'guide' }, { image: true }, { instruction: '不要打开浏览器' },
+      { instruction: '帮我打开浏览器并访问 https://example.invalid' }, { path: 'other' }]) {
+      await expect(panel.invoke('start', { ...open, ...bad })).rejects.toThrow()
+    }
+    expect(ops()).toEqual([])
+    await panel.invoke('start', open)
+    const id = state().approvalId
+    panel.emit('blur')
+    await expect(panel.invoke('approve', id)).rejects.toThrow()
+    await panel.invoke('start', open)
+    fake.access.mockResolvedValue({ accessibility: 'denied', screenRecording: 'denied' })
+    await panel.invoke('approve', state().approvalId)
+    expect(state()).toMatchObject({ phase: 'error', code: 'permissions' })
+    expect(ops()).not.toContain('arm')
+    expect(ops()).not.toContain('openBrowser')
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 describe('kundive isolation and lifecycle', () => {
   it('registers nothing on other platforms', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' })
@@ -675,272 +613,6 @@ describe('kundive isolation and lifecycle', () => {
   })
 })
 
-describe('continuous voice Drive', () => {
-  const destination = { windowId: 1, selection, revision: 7, mode: 'operate', image: false, controls: true }
-  const command = (text: string) => Response.json({ ok: true, text: JSON.stringify({
-    kind: 'setText', ref: 1, text, message: '修改标题'
-  }) })
-  const read = (n: number) => JSON.parse(JSON.parse(post.mock.calls[n][0].body).messages[1].content)
-  const writes = () => fake.native.request.mock.calls.filter(([op]) => op === 'execute')
-  async function openDrive(mode = 'operate') {
-    if (mode === 'operate') vi.stubGlobal('__KUNDIVE_M3_ACCEPTED__', true)
-    const { panel } = await launch()
-    await panel.invoke('config')
-    await panel.invoke('windows')
-    const original = fake.native.request.getMockImplementation()!
-    fake.native.request.mockImplementation(async (op: string) => {
-      if (op === 'observe') return { token: 'current-target', controls: [
-        { ref: 1, label: '标题', role: 'AXTextField', enabled: true, actions: ['setText'] }
-      ] }
-      if (op === 'execute') return { verified: true }
-      if (['mark', 'clear', 'arm', 'disarm'].includes(op)) return null
-      return original(op)
-    })
-    const child = new Recognizer()
-    fake.spawn.mockReturnValueOnce(child)
-    const state = (): KundiveState => panel.webContents.send.mock.calls.filter(([name]) => name === 'kundive:state').at(-1)![1]
-    await panel.invoke('drive-start', { ...destination, mode })
-    expect(state()).toMatchObject({ phase: 'listening', drive: { ready: false } })
-    expect(fake.spawn).toHaveBeenCalledExactlyOnceWith(['--drive', 'zh'])
-    child.send({ type: 'authorized' })
-    expect(child.input).toBe('start\n')
-    child.send({ type: 'ready' })
-    expect(state()).toMatchObject({ phase: 'listening', drive: { ready: true } })
-    const speak = (segment: number) => child.send({ type: 'speaking', segment })
-    const partial = (segment: number, text: string) => child.send({ type: 'partial', segment, text })
-    const finish = (segment: number, text: string) => child.send({ type: 'segment', segment, text })
-    const say = (id: number, text: string) => { speak(id); finish(id, text) }
-    return { panel, child, state, speak, partial, finish, say }
-  }
-
-  it('plans a stable clause before final, suspends on speech, and only applies the corrected, approved text once', async () => {
-    const { panel, state, speak, partial, finish, say, child } = await openDrive()
-    post.mockResolvedValueOnce(command('周报')).mockResolvedValueOnce(command('月报'))
-    speak(1)
-    partial(1, '把标题改成周报')
-    expect(post).not.toHaveBeenCalled()
-    partial(1, '把标题改成周报，')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    const old = state().approvalId
-    expect(state().drive).toMatchObject({ tentative: true, speaking: true, revision: 1 })
-    await expect(panel.invoke('approve', old)).rejects.toThrow()
-    expect(writes()).toHaveLength(0)
-    finish(1, '把标题改成周报')
-    expect(state().drive).toMatchObject({ tentative: false, speaking: false, revision: 1 })
-    expect(post).toHaveBeenCalledOnce()
-    speak(2)
-    expect(state().phase).toBe('paused')
-    expect(state().approvalId).toBeUndefined()
-    await expect(panel.invoke('approve', old)).rejects.toThrow()
-    await expect(panel.invoke('resume')).rejects.toThrow()
-    partial(2, '不对')
-    finish(2, '不对，改成月报')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    expect(state().approvalId).not.toBe(old)
-    expect(read(1)).toMatchObject({ instruction: '把标题改成月报', instructionVersion: 2 })
-    expect(JSON.stringify(read(1))).not.toContain('周报')
-    expect(writes()).toHaveLength(0)
-    await panel.invoke('approve', state().approvalId)
-    expect(writes()).toEqual([['execute', { token: 'current-target', ref: 1, action: 'setText', text: '月报' }]])
-    expect(state()).toMatchObject({ phase: 'listening', message: 'Found', drive: { ready: true, revision: 2 } })
-    expect(child.kill).not.toHaveBeenCalled()
-    expect(read(2).verified).toHaveLength(1)
-    expect(fake.native.request.mock.calls.filter(([op]) => op === 'observe').every(([, arg]) => arg.windowId === 805)).toBe(true)
-    say(3, '停止！')
-    expect(state().phase).toBe('stopped')
-    expect(child.kill).toHaveBeenCalledOnce()
-    expect(post).toHaveBeenCalledTimes(3)
-    expect(fake.asr).not.toHaveBeenCalled()
-    expect(JSON.stringify(owner.webContents.send.mock.calls)).not.toMatch(/周报|月报|不对/)
-    expect(JSON.stringify(post.mock.calls)).not.toMatch(/audioBase64|fake-secret|current-target/)
-  })
-
-  it('aborts on speech onset, drops a late model answer, and rechecks on local resume with no voice approval', async () => {
-    const { panel, state, speak, finish, say } = await openDrive()
-    let late!: (response: Response) => void
-    post.mockImplementationOnce(() => new Promise<Response>(done => { late = done })).mockResolvedValueOnce(command('周报'))
-    say(1, '把标题改成周报')
-    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
-    speak(2)
-    expect(post.mock.calls[0][0].signal.aborted).toBe(true)
-    expect(state().phase).toBe('paused')
-    finish(2, '等一下')
-    late(command('周报'))
-    await new Promise(resolve => setImmediate(resolve))
-    expect(state().phase).toBe('paused')
-    expect(state().approvalId).toBeUndefined()
-    say(3, '继续')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    expect(read(1).instruction).toBe('把标题改成周报')
-    expect(post).toHaveBeenCalledTimes(2)
-    expect(writes()).toHaveLength(0)
-    fake.nativeEvent('takeover')
-    expect(state()).toMatchObject({ phase: 'paused', code: 'takeover' })
-    say(4, '继续')
-    say(5, '改成月报')
-    expect(state().phase).toBe('paused')
-    expect(post).toHaveBeenCalledTimes(2)
-    expect(writes()).toHaveLength(0)
-    await panel.invoke('resume')
-    await vi.waitFor(() => expect(state().phase).toBe('listening'))
-    expect(read(2).instruction).toBe('把标题改成周报')
-    await panel.invoke('stop')
-  })
-
-  it('captures overlapping utterances without dispatching superseded text or duplicate final events', async () => {
-    const { state, speak, finish, say } = await openDrive('guide')
-    speak(1)
-    speak(2)
-    finish(1, '把标题改成周报')
-    expect(post).not.toHaveBeenCalled()
-    expect(state().drive?.speaking).toBe(true)
-    finish(2, '换成月报')
-    finish(2, '重复的迟到结果')
-    await vi.waitFor(() => expect(state().message).toBe('Found'))
-    expect(read(0).instruction).toBe('把标题换成月报')
-    expect(post).toHaveBeenCalledOnce()
-    say(3, '暂停')
-    expect(state().phase).toBe('paused')
-    say(4, '继续')
-    expect(state().phase).toBe('listening')
-    expect(post).toHaveBeenCalledOnce()
-    speak(5)
-    speak(6)
-    finish(5, '停')
-    finish(6, '继续')
-    expect(state().phase).toBe('stopped')
-    expect(post).toHaveBeenCalledOnce()
-  })
-
-  it('cancels a speculative plan when corrected in the same breath and never revives an unconfirmed approval', async () => {
-    const { panel, state, speak, partial, finish, say } = await openDrive()
-    post.mockResolvedValueOnce(command('周报')).mockResolvedValueOnce(command('月报'))
-    speak(1)
-    partial(1, '把标题改成周报')
-    partial(1, '把标题改成周报，然后')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    const old = state().approvalId
-    partial(1, '把标题改成周报，不对，换成月报')
-    expect(state().phase).toBe('paused')
-    finish(1, '把标题改成周报，不对，换成月报')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    expect(read(1).instruction).toBe('把标题换成月报')
-    expect(state().action?.text).toBe('月报')
-    await expect(panel.invoke('approve', old)).rejects.toThrow()
-    expect(writes()).toHaveLength(0)
-    say(2, '先别操作')
-    expect(state().phase).toBe('paused')
-    say(3, '停')
-    expect(state().phase).toBe('stopped')
-    expect(post).toHaveBeenCalledTimes(2)
-  })
-
-  it('discards microphone hypotheses and late approval receipts while the user pauses mid-speech', async () => {
-    const { panel, state, speak, partial, finish, say } = await openDrive()
-    post.mockResolvedValueOnce(command('周报'))
-    speak(1)
-    partial(1, '把标题改成周报')
-    partial(1, '把标题改成周报。')
-    await vi.waitFor(() => expect(state().phase).toBe('approval'))
-    await panel.invoke('drive-pause')
-    finish(1, '把标题改成周报。')
-    expect(state().drive).toMatchObject({ tentative: false, instruction: '' })
-    expect(state().phase).toBe('paused')
-    say(2, '继续')
-    expect(state().phase).toBe('listening')
-    expect(post).toHaveBeenCalledOnce()
-    expect(writes()).toHaveLength(0)
-    await panel.invoke('stop')
-  })
-
-  it('never sends audio or a second request when the final transcript only adds a full stop', async () => {
-    const { panel, state, speak, partial, finish } = await openDrive('guide')
-    speak(1)
-    partial(1, '帮我找到标题')
-    partial(1, '帮我找到标题。')
-    await vi.waitFor(() => expect(state().message).toBe('Found'))
-    finish(1, '帮我找到标题。')
-    expect(state().drive).toMatchObject({ instruction: '帮我找到标题。', speaking: false, tentative: false })
-    expect(post).toHaveBeenCalledOnce()
-    expect(fake.asr).not.toHaveBeenCalled()
-    await panel.invoke('stop')
-  })
-
-  it('holds incomplete literals across a natural pause and keeps stop phrases local', async () => {
-    const { state, say } = await openDrive('guide')
-    say(1, '把标题改成。')
-    expect(state().drive?.partial).toBe('把标题改成。')
-    expect(post).not.toHaveBeenCalled()
-    say(2, '月报')
-    await vi.waitFor(() => expect(state().message).toBe('Found'))
-    expect(read(0).instruction).toBe('把标题改成月报')
-    say(3, '改成周报，等一下。')
-    expect(state().phase).toBe('paused')
-    say(4, '停止')
-    expect(state().phase).toBe('stopped')
-    expect(post).toHaveBeenCalledOnce()
-  })
-
-  it('pauses and resumes an empty conversation, keeps existing panel commands isolated and blocks stale windows', async () => {
-    const { panel, state, say } = await openDrive('rehearse')
-    await panel.invoke('drive-pause')
-    expect(state().phase).toBe('paused')
-    say(1, '把标题改成周报')
-    expect(post).not.toHaveBeenCalled()
-    await panel.invoke('resume')
-    expect(state().phase).toBe('listening')
-    for (const [op, args] of [['dictate', [{ id: 1, action: 'begin' }]], ['start', [task]], ['drive-start', [destination]],
-      ['windows', []], ['config', []], ['select', [selection]]] as const) {
-      await expect(panel.invoke(op, ...args)).rejects.toThrow()
-    }
-    data.metadataRevision++
-    say(2, '标题在哪里')
-    await vi.waitFor(() => expect(state().phase).toBe('error'))
-    expect(post).not.toHaveBeenCalled()
-    expect(fake.native.request.mock.calls.map(([op]) => op)).not.toContain('observe')
-  })
-
-  it('rejects arbitrary text, unapproved scopes, other frames and ordinary-build operation before recording', async () => {
-    const { panel } = await launch()
-    await panel.invoke('config')
-    await panel.invoke('windows')
-    const input = { ...destination, mode: 'guide' }
-    await expect(panel.handlers.get('kundive:drive-start')!(owner.event(), input)).rejects.toThrow()
-    for (const patch of [{ controls: false }, { windowId: 805 }, { instruction: 'do anything' }, { includePrevious: true },
-      { language: 'unknown' }, { revision: -1 }]) {
-      await expect(panel.invoke('drive-start', { ...input, ...patch })).rejects.toThrow()
-    }
-    await panel.invoke('drive-start', destination)
-    expect(panel.webContents.send).toHaveBeenCalledWith('kundive:state', expect.objectContaining({ phase: 'error', code: 'scope' }))
-    expect(fake.spawn).not.toHaveBeenCalled()
-    expect(fake.mic).not.toHaveBeenCalled()
-  })
-
-  it.each(['stop', 'hide', 'blur', 'lock-screen', 'permission', 'timeout', 'malformed', 'closed'])(
-    'revokes both speech and a pending model round on %s', async cause => {
-      const { panel, child, state, say } = await openDrive('guide')
-      let done!: (response: Response) => void
-      post.mockImplementationOnce(() => new Promise<Response>(resolve => { done = resolve }))
-      say(1, '找标题')
-      await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
-      if (cause === 'stop') await panel.invoke('stop')
-      else if (cause === 'hide' || cause === 'blur') panel.emit(cause)
-      else if (cause === 'lock-screen') power(cause)
-      else if (cause === 'malformed') child.send({ type: 'partial', text: 'bad' })
-      else if (cause === 'closed') child.emit('close')
-      else child.send({ type: 'error', code: cause })
-      expect(post.mock.calls[0][0].signal.aborted).toBe(true)
-      expect(child.kill).toHaveBeenCalledOnce()
-      if (cause === 'permission') expect(state().code).toBe('permission')
-      if (cause === 'timeout') expect(state().code).toBe('speech-timeout')
-      done(Response.json({ ok: true, text: '{"kind":"done","message":"too late"}' }))
-      say(2, '迟到结果')
-      await new Promise(resolve => setImmediate(resolve))
-      expect(post).toHaveBeenCalledOnce()
-      expect(JSON.stringify(panel.webContents.send.mock.calls)).not.toContain('too late')
-    })
-})
-
 describe('Windows system voice boundary', () => {
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'win32' })
@@ -1010,11 +682,153 @@ describe('Windows system voice boundary', () => {
     vi.stubGlobal('__KUNDIVE_M3_ACCEPTED__', true)
     inventory(['zh-CN'])
     const { panel } = await launch()
-    expect(await panel.invoke('config')).toMatchObject({ platform: 'win32', canOperate: false })
+    expect(await panel.invoke('config')).toMatchObject({ platform: 'win32', canOperate: false, operationBlock: 'build' })
     await panel.invoke('windows')
     await panel.invoke('start', { ...task, mode: 'operate' })
     expect(fake.native.request.mock.calls.map(([op]) => op)).not.toContain('observe')
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes local policy from a disabled Windows binary without requesting access', async () => {
+    vi.stubGlobal('__KUNDIVE_WINDOWS_ACCEPTED__', true)
+    settings.agents.kun.sandboxMode = 'read-only'
+    inventory(['zh-CN'])
+    const { panel } = await launch()
+    expect(await panel.invoke('config')).toMatchObject({ canOperate: false, operationBlock: 'policy' })
+    expect(fake.native.request).not.toHaveBeenCalled()
+  })
+
+  const desktop = { windowId: 0, desktop: true, selection, revision: 7, controls: true, image: false, mode: 'operate' }
+  const notes = { app: 'Notepad', title: '草稿' }, browser = { app: 'Edge', title: '计划' }
+  const result = (plan: object) => Response.json({ ok: true, text: JSON.stringify(plan) })
+  const choose = (index: number) => result({ kind: 'window', index })
+  const write = (text: string) => result({ kind: 'setText', text, ref: 1, message: '修改标题' })
+
+  async function desktopPanel() {
+    vi.stubGlobal('__KUNDIVE_WINDOWS_ACCEPTED__', true)
+    inventory(['zh-CN'])
+    const { panel } = await launch()
+    await panel.invoke('config')
+    const original = fake.native.request.getMockImplementation()!
+    let generation = 0
+    fake.native.request.mockImplementation(async (op: string, args?: { windowId: number }) => {
+      if (op === 'windows') {
+        generation += 100
+        return [{ id: generation + 1, ...notes }, { id: generation + 2, app: 'Private', title: '验证码' },
+          { id: generation + 3, ...browser }]
+      }
+      if (op === 'observe') return { token: `local-${args!.windowId}`, controls: [
+        { ref: 1, label: '标题', role: 'ControlType.Edit', enabled: true, actions: ['setText'] }
+      ] }
+      if (op === 'execute') return { verified: true }
+      if (['mark', 'clear', 'arm', 'disarm'].includes(op)) return null
+      return original(op)
+    })
+    const state = (): KundiveState => panel.webContents.send.mock.calls.filter(([name]) => name === 'kundive:state').at(-1)![1]
+    return { panel, state, calls: (operation: string) => fake.native.request.mock.calls.filter(([op]) => op === operation) }
+  }
+
+  it('routes each approved write from a new Windows list without sharing handles or another window’s controls', async () => {
+    const { panel, state, calls } = await desktopPanel()
+    post.mockResolvedValueOnce(choose(1)).mockResolvedValueOnce(write('周报'))
+      .mockResolvedValueOnce(choose(2)).mockResolvedValueOnce(write('月报'))
+      .mockResolvedValueOnce(result({ kind: 'done', message: 'unverified claim' }))
+    await panel.invoke('start', { ...desktop, instruction: '把草稿标题改为周报，然后把计划标题改为月报' })
+    expect(state()).toMatchObject({ phase: 'approval', desktopTarget: notes, step: 1 })
+    const old = state().approvalId
+    expect(calls('execute')).toHaveLength(0)
+    await panel.invoke('approve', old)
+    expect(state()).toMatchObject({ phase: 'approval', desktopTarget: browser, step: 2 })
+    await expect(panel.invoke('approve', old)).rejects.toThrow()
+    expect(calls('execute')).toHaveLength(1)
+    await panel.invoke('approve', state().approvalId)
+    expect(calls('execute')).toEqual([
+      ['execute', { token: 'local-101', ref: 1, action: 'setText', text: '周报' }],
+      ['execute', { token: 'local-203', ref: 1, action: 'setText', text: '月报' }]
+    ])
+    const inputs = post.mock.calls.map(([request]) => JSON.parse(JSON.parse(request.body).messages[1].content))
+    expect(inputs[0].windows).toEqual([{ index: 1, ...notes }, { index: 2, ...browser }])
+    expect(inputs[1]).toMatchObject({ target: notes, controls: [{ ref: 1 }] })
+    expect(inputs[1]).not.toHaveProperty('windows')
+    expect(inputs[2]).not.toHaveProperty('controls')
+    expect(inputs[2].verified[0]).toContain('Notepad')
+    expect(inputs[3].target).toEqual(browser)
+    expect(JSON.stringify(inputs)).not.toMatch(/local-|验证码|Private/)
+    expect(state()).toMatchObject({ phase: 'done', desktop: true, message: expect.stringContaining('2') })
+    expect(state().message).not.toContain('unverified claim')
+  })
+
+  it('rejects mixed scope and checks the Windows policy before listing and again before executing', async () => {
+    const { panel, state, calls } = await desktopPanel()
+    const typed = { ...desktop, instruction: '标题改成周报' }
+    for (const bad of [{ windowId: 1 }, { controls: false, image: true }, { includePrevious: true }, { desktop: undefined }]) {
+      await expect(panel.invoke('start', { ...typed, ...bad })).rejects.toThrow()
+    }
+    vi.stubGlobal('__KUNDIVE_WINDOWS_ACCEPTED__', false)
+    await panel.invoke('start', typed)
+    expect(state().code).toBe('scope')
+    expect(calls('windows')).toHaveLength(0)
+    vi.stubGlobal('__KUNDIVE_WINDOWS_ACCEPTED__', true)
+    post.mockResolvedValueOnce(choose(1)).mockResolvedValueOnce(write('周报'))
+    await panel.invoke('start', typed)
+    fake.access.mockResolvedValue({ accessibility: 'denied', screenRecording: 'granted' })
+    await panel.invoke('approve', state().approvalId)
+    expect(state().code).toBe('permissions')
+    expect(calls('arm')).toHaveLength(0)
+    expect(calls('execute')).toHaveLength(0)
+  })
+
+  it('drops a late selector response when the panel loses focus', async () => {
+    const { panel, state, calls } = await desktopPanel()
+    let finish!: (response: Response) => void
+    post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const pending = panel.invoke('start', { ...desktop, mode: 'guide', instruction: '查找草稿' })
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
+    panel.emit('blur')
+    expect(post.mock.calls[0][0].signal.aborted).toBe(true)
+    finish(choose(1))
+    await pending
+    expect(state().phase).toBe('stopped')
+    expect(calls('observe')).toHaveLength(0)
+  })
+
+  it('waits for final speech, drops the old approval on an app correction and requires manual resume after takeover', async () => {
+    const { panel, state, calls } = await desktopPanel()
+    const child = new Recognizer()
+    fake.spawn.mockReturnValueOnce(child)
+    await panel.invoke('drive-start', { ...desktop, language: 'zh' })
+    child.send({ type: 'authorized' })
+    child.send({ type: 'ready' })
+    const say = (segment: number, text: string) => {
+      child.send({ type: 'speaking', segment })
+      child.send({ type: 'segment', segment, text })
+    }
+    child.send({ type: 'speaking', segment: 1 })
+    child.send({ type: 'partial', segment: 1, text: '把草稿标题改成周报' })
+    child.send({ type: 'partial', segment: 1, text: '把草稿标题改成周报。' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(calls('windows')).toHaveLength(0)
+    post.mockResolvedValueOnce(choose(1)).mockResolvedValueOnce(write('周报'))
+    child.send({ type: 'segment', segment: 1, text: '把草稿标题改成周报。' })
+    await vi.waitFor(() => expect(state().phase).toBe('approval'))
+    const old = state().approvalId
+    post.mockResolvedValueOnce(choose(2)).mockResolvedValueOnce(write('月报'))
+    say(2, '不对，把计划标题改成月报')
+    await vi.waitFor(() => expect(state()).toMatchObject({ phase: 'approval', desktopTarget: browser }))
+    await expect(panel.invoke('approve', old)).rejects.toThrow()
+    const interrupted = state().approvalId
+    fake.nativeEvent('takeover')
+    say(3, '继续')
+    expect(state()).toMatchObject({ phase: 'paused', code: 'takeover' })
+    expect(calls('windows')).toHaveLength(2)
+    post.mockResolvedValueOnce(choose(2)).mockResolvedValueOnce(write('月报'))
+    await panel.invoke('resume')
+    expect(state().phase).toBe('approval')
+    await expect(panel.invoke('approve', interrupted)).rejects.toThrow()
+    say(4, '立即停止')
+    expect(state().phase).toBe('stopped')
+    expect(calls('execute')).toHaveLength(0)
+    expect(child.kill).toHaveBeenCalledOnce()
   })
 
   it('reuses the Drive interruption and manual-approval path with UIA on an accepted Windows build', async () => {

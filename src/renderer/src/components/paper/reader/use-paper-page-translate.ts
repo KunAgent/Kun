@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist/build/pdf.mjs'
 import { extractPdfTextBlocks, type PdfTextBlock } from '../../../paper/pdf-text-blocks'
 import { maskBlockText } from '../../../paper/translate-mask'
@@ -26,7 +26,7 @@ export function usePaperPageTranslate({
 }): {
   statusByPage: ReadonlyMap<number, PageTranslateStatus>
   translationsByPage: ReadonlyMap<number, Record<string, string>>
-  translatePage: (page: number) => Promise<void>
+  translatePage: (page: number, keepOriginal?: boolean) => Promise<void>
   togglePageOverlay: (page: number) => void
   /** Sequential whole-document flow: translate `fromPage`..`pageCount`. */
   translateAllFrom: (fromPage: number, pageCount: number) => void
@@ -41,7 +41,23 @@ export function usePaperPageTranslate({
   const [translatingAll, setTranslatingAll] = useState(false)
   const [allProgress, setAllProgress] = useState<{ done: number; total: number } | null>(null)
   const blocksCacheRef = useRef(new Map<number, Promise<PageBlocksResult>>())
-  const stopAllRef = useRef(false)
+  const sweep = useRef(0)
+  const settings = useWriteWorkspaceStore((s) => s.paperMode.translate)
+  const generation = useRef(0)
+  const pending = useRef(new Set<number>())
+  const invalidate = useCallback(() => {
+    generation.current++
+    sweep.current++
+  }, [])
+  useLayoutEffect(() => {
+    blocksCacheRef.current = new Map()
+    pending.current.clear()
+    setStatusByPage(new Map())
+    setTranslationsByPage(new Map())
+    setTranslatingAll(false)
+    setAllProgress(null)
+    return invalidate
+  }, [invalidate, pdfDocument, workspaceRoot, unitDir, settings.targetLanguage, settings.inheritModel, settings.providerId, settings.model])
 
   const getPageBlocks = useCallback(
     (page: number): Promise<PageBlocksResult> => {
@@ -85,17 +101,22 @@ export function usePaperPageTranslate({
   }, [])
 
   const translatePage = useCallback(
-    async (page: number): Promise<void> => {
+    async (page: number, keepOriginal = false): Promise<void> => {
+      if (!pdfDocument || page < 1 || page > pdfDocument.numPages || pending.current.has(page)) return
       const status = statusByPage.get(page)
-      if (status === 'translating' || status === 'done') return
+      if (status === 'done' || (keepOriginal && status === 'hidden')) return
+      const version = generation.current
+      pending.current.add(page)
+      const complete = keepOriginal ? 'hidden' : 'done'
       setStatus(page, 'translating')
       try {
         const { blocks } = await getPageBlocks(page)
+        if (generation.current !== version) return
         const translatable = blocks.filter(
           (block) => block.kind !== 'reference' && block.text.trim()
         )
         if (!translatable.length) {
-          setStatus(page, 'done')
+          setStatus(page, complete)
           return
         }
         const masked = new Map(translatable.map((b) => [b.id, maskBlockText(b.text)]))
@@ -108,6 +129,7 @@ export function usePaperPageTranslate({
           providerId: translate.inheritModel ? undefined : translate.providerId || undefined,
           model: translate.inheritModel ? undefined : translate.model || undefined
         })
+        if (generation.current !== version) return
         if (!result.ok) {
           setStatus(page, 'error')
           return
@@ -118,12 +140,14 @@ export function usePaperPageTranslate({
           if (raw) restored[block.id] = masked.get(block.id)?.restore(raw) ?? raw
         }
         setTranslationsByPage((prev) => new Map(prev).set(page, restored))
-        setStatus(page, 'done')
+        setStatus(page, Object.keys(restored).length ? complete : 'error')
       } catch {
-        setStatus(page, 'error')
+        if (generation.current === version) setStatus(page, 'error')
+      } finally {
+        if (generation.current === version) pending.current.delete(page)
       }
     },
-    [statusByPage, getPageBlocks, setStatus, workspaceRoot, unitDir]
+    [pdfDocument, statusByPage, getPageBlocks, setStatus, workspaceRoot, unitDir]
   )
 
   const togglePageOverlay = useCallback(
@@ -139,15 +163,16 @@ export function usePaperPageTranslate({
   const translateAllFrom = useCallback(
     (fromPage: number, pageCount: number): void => {
       if (translatingAll) return
-      stopAllRef.current = false
+      const id = ++sweep.current
       setTranslatingAll(true)
       const total = pageCount - fromPage + 1
       setAllProgress({ done: 0, total })
       void (async () => {
         for (let page = fromPage; page <= pageCount; page += 1) {
-          if (stopAllRef.current) break
+          if (sweep.current !== id) return
           // Sequential per-page flow: each page shows as soon as it lands.
           await translatePage(page)
+          if (sweep.current !== id) return
           setAllProgress((p) => (p ? { ...p, done: p.done + 1 } : p))
         }
         setTranslatingAll(false)
@@ -158,7 +183,8 @@ export function usePaperPageTranslate({
   )
 
   const stopTranslateAll = useCallback((): void => {
-    stopAllRef.current = true
+    sweep.current++
+    setAllProgress(null)
     setTranslatingAll(false)
   }, [])
 

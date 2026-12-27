@@ -69,6 +69,42 @@ describe('new Agent dual-path setup UI', () => {
     expect(api.request).toHaveBeenCalledWith('/v1/agents/quick-create', 'POST', expect.objectContaining({ setupMode: 'chat', modelRef: { providerId: 'api', accountId: 'work', model: 'model-a' } }))
   })
 
+  it('creates a project without a repository and sends no implicit sharing or IM consent', async () => {
+    const props = { onAgent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    await act(async () => { renderer = create(createElement(RoomNewChat, props)) })
+    const button = () => renderer.root.findAllByType('button').find(b => b.children.includes('Create project'))
+    expect(button()).toBeUndefined()
+    await act(async () => renderer.update(createElement(RoomNewChat, { ...props, allowProject: true })))
+    act(() => button()!.props.onClick())
+    expect(button()!.props.disabled).toBe(true)
+    act(() => renderer.root.findByType('input').props.onChange({ target: { value: ' Research ' } }))
+    act(() => renderer.root.findAllByType('textarea')[0].props.onChange({ target: { value: 'Compare options' } }))
+    await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }))
+    expect(api.request).toHaveBeenCalledWith('/v1/agents/quick-create', 'POST', {
+      name: 'Research', project: { goal: 'Compare options', acceptance: '', priority: 2 },
+      maxActiveTasks: 2, clientRequestId: expect.any(String), templateId: undefined, workspace: undefined
+    })
+    expect(props.onOpen).toHaveBeenCalledWith('room-1')
+    expect(props.onClose).toHaveBeenCalledOnce()
+  })
+
+  it('waits for explicit confirmation on project choices even for one recommended option', async () => {
+    const input = { id: 'in_1234', prompt: 'Plan?', questions: [{ id: 'q1', question: 'Plan?',
+      options: [{ label: 'Review', description: 'Draft', recommended: true }, { label: 'Skip', description: '' }] }] }
+    const onUpdated = vi.fn(async () => undefined)
+    await act(async () => { renderer = create(createElement(RoomChoiceCard, { input, onUpdated, confirmSelection: true })) })
+    const submit = () => renderer.root.findByProps({ className: 'direct-choice-submit' })
+    expect(submit().props.disabled).toBe(true)
+    act(() => renderer.root.findAllByProps({ className: 'direct-choice-option' })[0].props.onClick())
+    expect(api.request).not.toHaveBeenCalled()
+    expect(submit().props.disabled).toBe(false)
+    await act(async () => submit().props.onClick())
+    expect(api.request).toHaveBeenCalledWith('/v1/user-inputs/in_1234', 'POST', {
+      answers: [{ id: 'q1', label: 'Review', value: 'Review' }]
+    })
+    expect(onUpdated).toHaveBeenCalledOnce()
+  })
+
   it('keeps template creation outside conversational setup', async () => {
     api.templates = [{ id: 'template-a', templateId: 'developer', name: 'Template developer', defaultRole: 'developer' }] as AgentIdentity[]
     await act(async () => { renderer = create(createElement(RoomNewChat, { onClose: vi.fn(), onOpen: vi.fn(), onAgent: vi.fn() })) })

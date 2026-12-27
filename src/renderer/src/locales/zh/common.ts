@@ -2,6 +2,7 @@ import latex from './common/latex.json'
 import writeSelectionMenu from './common/write-selection-menu.json'
 import workAnnotations from './common/work-annotations.json'
 import browserFloating from './common/browser-floating.json'
+import webReader from './common/web-reader.json'
 import githubApp from './common/github-app.json'
 import composerSubscriptionQuota from './common/composer-subscription-quota.json'
 import toolApprovalDetails from './common/tool-approval-details.json'
@@ -23,12 +24,15 @@ import roomsInteractions from './common/rooms-interactions.json'
 import roomsExperience from './common/rooms-experience.json'
 import roomsContent from './common/rooms-content.json'
 import roomsWorkbench from './common/rooms-workbench.json'
+import watchUI from './common/watch-ui.json'
+import watch from './common/session-watch.json'
 import shellWorkflow from './common/shell-workflow.json'
 import workflowConnect from './common/workflow-connect.json'
 import phoneComposer from './common/phone-composer.json'
 import pluginMarket from './common/plugin-market.json'
 import pluginsPage from './common/plugins-page.json'
 import composerFastMode from './common/composer-fast-mode.json'
+import chatTr from './common/chat-translation.json'
 import composerPromptEnhance from './common/composer-prompt-enhance.json'
 import commandsSdd from './common/commands-sdd.json'
 import providerErrors from './common/provider-errors.json'
@@ -107,6 +111,7 @@ import colabNotebook from './common/colab-notebook.json'
 const common = {
   ...latex,
   ...browserFloating,
+  ...webReader,
   ...writeSelectionMenu,
   ...workAnnotations,
   ...githubApp,
@@ -129,18 +134,23 @@ const common = {
   ...roomsContent,
   ...roomsPolish,
   ...roomsWorkbench,
+  watch,
+  watchUI,
   queuedMessageEditAccountUnavailable: '原模型账号不可用或已变更，消息已保留。请恢复原模型连接后重试。',
   queuedMessageEditSteering: '消息正在作为引导送达，暂时无法修改。',
-  queuedMessageRestorePending: '已撤回，待编辑',
-  queuedMessageCancelPending: '正在确认撤回',
+  queuedMessageRestorePending: '待编辑',
+  queuedMessageCancelPending: '撤回待确认',
+  queuedMessageCancelUnconfirmed: '暂时无法确认撤回。消息已保留，请稍后再次点击编辑或移除。',
   queuedMessageStorageFailed: '无法保存待编辑消息，请重试。',
   queuedMessageCancelUnavailable: '当前运行时无法撤回排队消息。',
+  queuedMessageNoLongerQueued: '这条消息已不在队列中，无法撤回。请查看会话记录。',
   ...shellWorkflow,
   ...workflowConnect,
   ...phoneComposer,
   ...pluginMarket,
   ...pluginsPage,
   ...composerFastMode,
+  chatTr,
   ...composerPromptEnhance,
   ...commandsSdd,
   ...executionTasks,

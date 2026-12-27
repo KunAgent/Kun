@@ -46,6 +46,9 @@ final class Lifetime: @unchecked Sendable {
 @main
 struct Helper {
     static func main() {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--speak" {
+            VoiceReply.run(CommandLine.arguments[2])
+        }
         #if KUNDIVE_SELF_TEST
         SelfTests.run()
         #else

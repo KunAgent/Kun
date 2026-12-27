@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import { GatewayClientUsage } from './gateway-client-usage'
 import { GatewayClientPolicyEditor } from './gateway-client-policy-editor'
 import { GatewayClientLimitBar } from './gateway-client-limit'
@@ -39,7 +40,7 @@ export function GatewayClientCredentials({ clientName, active, modelId }: { clie
     finally { setPending(false) }
   }
   const revoke = async (client: GatewayClientCredential, cancelActive = false): Promise<void> => {
-    if (!available || pending || !globalThis.confirm(t('gatewayConnection.confirmRevoke', { name: client.name }))) return
+    if (!available || pending || !await confirmDialog(t('gatewayConnection.confirmRevoke', { name: client.name }), undefined, t('gatewayConnection.revoke'))) return
     setPending(true); setError(''); setCopied(false)
     try {
       const result = await window.kunGui.gatewayClients({ action: 'revoke', clientId: client.clientId, ...(cancelActive ? { cancelActive } : {}) })

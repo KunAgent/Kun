@@ -45,6 +45,7 @@ export const TopicBriefWaitingItemSchema = z.object({
   dispatchIntentId: z.string().min(1).max(256).optional(),
   workerId: z.string().min(1).max(256).optional(),
   questionId: z.string().min(1).max(256).optional(),
+  workspaceId: z.string().trim().min(1).max(128).optional(),
   createdAt: z.string(),
   answeredAt: z.string().optional(),
   answer: z.string().max(TOPIC_BRIEF_MAX_ANSWER_CHARS).optional()
@@ -91,7 +92,8 @@ export const TopicBriefWaitingUpsertSchema = z.object({
   taskSeq: z.number().int().positive().optional(),
   dispatchIntentId: z.string().min(1).max(256).optional(),
   workerId: z.string().min(1).max(256).optional(),
-  questionId: z.string().min(1).max(256).optional()
+  questionId: z.string().min(1).max(256).optional(),
+  workspaceId: z.string().trim().min(1).max(128).optional()
 }).strict()
 export type TopicBriefWaitingUpsert = z.infer<typeof TopicBriefWaitingUpsertSchema>
 

@@ -29,11 +29,13 @@ export function ProgressHud({ t, state, stop, stopping, task, target }: {
   t: PanelLabels; state: KundiveState; stop: () => void; stopping: boolean
   task?: KundiveTask; target?: KundiveWindow
 }) {
+  const current = task?.desktop ? state.desktopTarget : target && target.id === task?.windowId ? target : undefined
+  const position = state.script ? `${state.script.position}/${state.script.total}` : state.step
   return <section className="glass hud hud-progress">
-    <div className="line"><LoaderCircle className="hud-spin"/><strong role="status">{t[state.phase]}{state.step > 0 && ` · ${state.step}`}</strong>
+    <div className="line"><LoaderCircle className="hud-spin"/><strong role="status">{t[state.phase]}{state.step > 0 && ` · ${position}`}</strong>
       <button onClick={stop} disabled={stopping}>{t.stop}</button></div>
-    {task && target && task.windowId === target.id && <div className="hud-context">
-      <bdi title={targetLabel(target)}>{targetLabel(target)}</bdi>
+    {task && current && <div className="hud-context">
+      <bdi title={targetLabel(current)}>{targetLabel(current)}</bdi>
       <bdi title={task.instruction}>{task.instruction}</bdi>
     </div>}
     <div className="hud-track" aria-hidden="true"/>

@@ -248,6 +248,7 @@ describe('thread send model memory', () => {
       'thr_existing',
       'queued with composer policy',
       expect.objectContaining({
+        guiCodeLearning: true,
         approvalPolicy: 'on-request',
         sandboxMode: 'workspace-write',
         approvalReviewer: 'user'
@@ -264,6 +265,7 @@ describe('thread send model memory', () => {
     }
     const queued = {
       id: 'q-exec-snapshot',
+      guiCodeLearning: false,
       text: 'replayed with the original policy',
       mode: 'agent' as const,
       deliveryState: 'starting' as const,
@@ -276,6 +278,7 @@ describe('thread send model memory', () => {
       'thr_existing',
       queued.text,
       expect.objectContaining({
+        guiCodeLearning: false,
         approvalPolicy: 'always',
         sandboxMode: 'read-only',
         approvalReviewer: 'agent'

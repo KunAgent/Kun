@@ -7,6 +7,7 @@ const REQUIRED_PATHS = [
   'kun/node_modules/diff/package.json',
   'kun/node_modules/semver/package.json',
   'kun/node_modules/smol-toml/package.json',
+  'kun/node_modules/webxtract/dist/index.js',
   'kun/node_modules/yauzl/package.json',
   'kun/node_modules/yazl/package.json',
   'kun/node_modules/zod/package.json',
@@ -74,7 +75,7 @@ function remoteProtocolMatchesLock() {
 function patchedDependenciesMatchLock() {
   try {
     const lock = JSON.parse(readFileSync('kun/package-lock.json', 'utf8'))
-    for (const name of ['babel-plugin-module-resolver', 'follow-redirects', 'glob', 'minimatch', 'semver']) {
+    for (const name of ['babel-plugin-module-resolver', 'follow-redirects', 'glob', 'hono', 'minimatch', 'parse5', 'semver']) {
       const expected = lock.packages?.[`node_modules/${name}`]?.version
       const installed = JSON.parse(readFileSync(`kun/node_modules/${name}/package.json`, 'utf8'))
       if (typeof expected !== 'string' || installed.version !== expected) return false

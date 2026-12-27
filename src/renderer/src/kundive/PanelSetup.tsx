@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, ChevronsUpDown, Cpu, Eye, ListFilter, RefreshCw, ShieldCheck } from 'lucide-react'
-import type { KundiveConfig, KundiveMode, KundiveModel, KundivePanelApi, KundivePermissions, KundiveSelection, KundiveWindow } from '@shared/kundive'
+import type { KundiveConfig, KundiveMode, KundiveModel, KundivePanelApi, KundivePermissions, KundiveSelection, KundiveTarget, KundiveWindow } from '@shared/kundive'
 import type { PanelLabels } from './panel-copy'
 
 export function recipient({ providerId, accountId, model }: KundiveSelection) {
   return [providerId, accountId, model].filter(Boolean).join(' / ')
 }
-export function targetLabel({ app, title, id }: KundiveWindow) {
-  return [app, title, `#${id}`].filter(Boolean).join(' · ')
+export function targetLabel({ app, title, id }: KundiveTarget & { id?: number }) {
+  return [app, title, id && `#${id}`].filter(Boolean).join(' · ')
 }
 export function ModelPicker({ config, model, select, setup, t }: {
   config: KundiveConfig; model?: KundiveModel; select: (s: KundiveSelection) => void; setup: () => void; t: PanelLabels
@@ -42,8 +42,8 @@ export function ModelPicker({ config, model, select, setup, t }: {
   </div>
 }
 
-export function WindowPicker({ api, t, target, choose, disabled, autoList }: {
-  autoList: boolean
+export function WindowPicker({ api, t, target, choose, disabled, autoList, live }: {
+  autoList: boolean; live?: boolean
   api: KundivePanelApi; t: PanelLabels; target?: KundiveWindow; choose: (value?: KundiveWindow) => void; disabled: boolean
 }) {
   const [items, setItems] = useState<KundiveWindow[]>()
@@ -55,8 +55,8 @@ export function WindowPicker({ api, t, target, choose, disabled, autoList }: {
     setItems(undefined)
     setBusy(true)
     setFailed(false)
-    try { setItems(await api.windows()) } catch { setFailed(true) } finally { setBusy(false) }
-  }, [api])
+    try { setItems(live ? await api.windows('live') : await api.windows()) } catch { setFailed(true) } finally { setBusy(false) }
+  }, [api, live])
   useEffect(() => {
     if (autoList && !disabled && !target && !requested.current) void list()
   }, [autoList, disabled, target, list])

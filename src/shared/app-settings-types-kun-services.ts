@@ -292,7 +292,7 @@ export type KunRuntimeTuningSettingsV1 = {
    * servers that stay silent while prefilling a very large prompt.
    */
   streamIdleTimeoutMs: number
-  codexTransport?: 'http' | 'observe' | 'websocket'
+  codexTransport?: 'auto' | 'http' | 'observe' | 'websocket'
   toolStorm: KunToolStormSettingsV1
   toolArgumentRepair: KunToolArgumentRepairSettingsV1
   interruptedTurnResume: KunInterruptedTurnResumeSettingsV1
@@ -380,7 +380,7 @@ export type KunWorktreeSettingsPatchV1 = {
 export type KunRuntimeSettingsPatchV1 = Partial<
   Omit<
     KunRuntimeSettingsV1,
-    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'composerPrediction' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
+    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'composerPrediction' | 'learningObserver' | 'chatTranslation' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
   >
 > & {
   mcpSearch?: Partial<KunMcpSearchSettingsV1>
@@ -396,7 +396,9 @@ export type KunRuntimeSettingsPatchV1 = Partial<
   speechToText?: Partial<KunSpeechToTextSettingsV1>
   speak?: Partial<KunSpeakSettingsV1>
   textToSpeech?: Partial<KunTextToSpeechSettingsV1>
+  learningObserver?: Partial<KunRuntimeSettingsV1['learningObserver']>
   composerPrediction?: Partial<KunComposerPredictionSettingsV1>
+  chatTranslation?: Partial<KunRuntimeSettingsV1['chatTranslation']>
   promptOptimization?: Partial<KunPromptOptimizationSettingsV1>
   musicGeneration?: Partial<KunMusicGenerationSettingsV1>
   videoGeneration?: Partial<KunVideoGenerationSettingsV1>
@@ -586,6 +588,8 @@ export type ScheduledTaskV1 = {
   dependsOn?: string[]
   /** Run the task in an isolated worktree from workspaceRoot. */
   useWorktree?: boolean
+  /** Optional local preflight. Only successful scheduled analyses advance the baseline. */
+  webWatch?: import('./web-reader').WebWatch
   /** External Agent for a handed-off plan build; absent = Kun. */
   harness?: ScheduledTaskHarnessV1
   schedule: ScheduledTaskScheduleV1

@@ -40,6 +40,9 @@ export const EMOJI_RE =
   /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu
 
 export const VAGUE_TEMPLATE_COPY_PATTERNS = [
+  /(?:重新定义|颠覆)(?:未来|体验|工作方式|生产力)/,
+  /(?:释放|激发)(?:无限|你的|您的)(?:潜能|可能|创造力)/,
+  /(?:一站式解决方案|全方位赋能|开启全新体验)/,
   /\btransform (your|the) (workflow|business|team|experience)\b/i,
   /\bunleash (your|the)? ?(creative )?potential\b/i,
   /\b(all[- ]in[- ]one|one[- ]stop) (platform|solution|toolkit|workspace)\b/i,

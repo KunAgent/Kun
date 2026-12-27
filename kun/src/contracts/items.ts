@@ -1,5 +1,6 @@
 import { AttachmentAliasesSchema } from './attachment-aliases.js'
 import { z } from 'zod'
+import { UltraRunDetails } from './ultra-plan.js'
 import { MAX_REVIEW_REQUEST_CHARS, ReviewOutputSchema, ReviewTargetSchema } from './review.js'
 import { RuntimeErrorSeverity } from './errors.js'
 import {
@@ -95,13 +96,28 @@ export const UserMessageSource = z.enum([
 ])
 export type UserMessageSource = z.infer<typeof UserMessageSource>
 
+/** Durable, display-only scheduler decision. Planned work is not a concurrency measurement. */
+export const UltraRunStatus = z.object({
+  phase: z.enum(['direct', 'investigate', 'verify', 'review', 'synthesize', 'worker', 'graph']),
+  reason: z.enum(['direct', 'focused', 'restricted', 'opt_out', 'sensitive', 'unavailable', 'manager',
+    'budget', 'assigned', 'investigating', 'verifying', 'reviewing', 'collecting', 'failed', 'graph']),
+  planned: z.number().int().nonnegative(),
+  ...UltraRunDetails.partial().shape
+})
+export type UltraRunStatus = z.infer<typeof UltraRunStatus>
+
+export const WatchAction = z.enum(['design', 'build', 'verify', 'repair', 'continue', 'recover', 'investigate'])
+
 export const UserTurnItem = TurnItemBase.extend({
+  ultra: UltraRunStatus.optional(),
   /** Host-owned identity for JSONL-only branch recovery; never user-provided. */
   historyRefId: z.string().min(1).optional(),
   kind: z.literal('user_message'),
   text: z.string(),
   displayText: z.string().optional(),
   messageSource: UserMessageSource.optional(),
+  /** Host provenance, deliberately absent from the public turn request. */
+  watchAction: WatchAction.optional(),
   attachmentIds: z.array(z.string().min(1)).optional(),
   attachmentAliases: AttachmentAliasesSchema.optional(),
   composerContexts: z.array(ComposerContextAttachmentSchema).max(MAX_COMPOSER_CONTEXT_ATTACHMENTS).optional(),
@@ -245,6 +261,11 @@ export const ToolCallTurnItem = TurnItemBase.extend({
   kind: z.literal('tool_call'),
   toolName: z.string().min(1),
   callId: z.string().min(1),
+  /** Runtime-owned reservation. Mutable tool presentation metadata cannot overwrite it. */
+  ultraResearch: z.object({
+    batch: z.number().int().positive(),
+    scope: z.array(z.string().min(1).max(256)).min(1).max(6).optional()
+  }).strict().optional(),
   /** Set when a user requested cancellation of this still-running call. */
   cancelRequestedAt: z.string().optional(),
   toolKind: z.enum(['tool_call', 'command_execution', 'file_change']),
@@ -329,6 +350,7 @@ export const UserInputTurnItem = TurnItemBase.extend({
   inputId: z.string().min(1),
   prompt: z.string(),
   questions: z.array(UserInputQuestionSchema).default([]),
+  answeredBy: z.enum(['kun_watch', 'watch_user', 'mobile', 'remote']).optional(),
   answers: z.array(UserInputAnswerSchema).optional(),
   status: z.enum(['pending', 'submitted', 'cancelled', 'timeout']),
   timeoutSeconds: z.number().int().positive().optional()

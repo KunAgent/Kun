@@ -8,9 +8,9 @@ import { MemoryRelationContextRequest, emptyMemoryRelationContext, type MemoryRe
 import { assembleMemoryRelationContext } from './memory-working-context.js'
 import type { MemoryAccess } from './memory-store.js'
 import { MemoryErasureIncompleteError } from './memory-erasure-error.js'
-import { memoryRecordPath } from './memory-canonical-files.js'
+import { memoryRecordPath, visibleCanonicalRecords } from './memory-canonical-files.js'
 import { normalizeMemoryRecord } from './memory-record-normalizer.js'
-import { applyMemoryForgetting, readMemoryForgetting } from './memory-forgetting.js'
+import { readMemoryForgetting } from './memory-forgetting.js'
 import {
   MemoryRelationConflictError, relationBindingMatches, relationEvidenceValid,
   relationId, relationRecordEligible, sameRelationScope
@@ -55,7 +55,7 @@ export async function executeMemoryRelationCommand(options: {
         const raw = JSON.parse(await readFile(memoryRecordPath(rootDir, binding.id), 'utf8'))
         const parsed = normalizeMemoryRecord(raw, binding.id)
         if (!parsed.ok) throw new Error('Invalid relation endpoint')
-        cache.set(binding.id, applyMemoryForgetting(forgetting, parsed.record))
+        cache.set(binding.id, (await visibleCanonicalRecords(rootDir, forgetting, [parsed.record], Date.parse(now)))[0])
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           // IO/parse failures are not deletion evidence. Preserve the ledger.

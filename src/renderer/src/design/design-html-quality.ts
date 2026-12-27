@@ -22,3 +22,4 @@ export {
 } from './html-quality/helper-index'
 export { buildDesignRuntimeQualityAuditScript } from './html-quality/runtime-script'
 export { auditDesignHtmlQuality } from './html-quality/static-audit'
+export { designReviewBasePath, readReviewSource, reviewableDesignHtml, reviewDesignHtmlVersion, designQualityRegressions } from './html-quality/version-review'

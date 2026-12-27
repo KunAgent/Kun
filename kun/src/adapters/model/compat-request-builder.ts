@@ -37,11 +37,11 @@ type AnthropicMessage = {
 
 const CODEX_NATIVE_IMAGE_GENERATION_MODELS = new Set(['gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'])
 
-export function createCompatRequestCodecs(): CompatRequestCodecs {
+export function createCompatRequestCodecs(codexAgent = false): CompatRequestCodecs {
   return new CompatRequestCodecs({
     splitOpenAiMessages: (value) =>
       splitToolImageMessagesForOpenAi(value as CompatChatMessage[]),
-    responsesInput: (value) => messagesToResponsesInput(value as CompatChatMessage[]),
+    responsesInput: (value) => messagesToResponsesInput(value as CompatChatMessage[], codexAgent),
     toAnthropic: (value, thinkingMode) =>
       messagesToAnthropic(value as CompatChatMessage[], thinkingMode),
     applyAnthropicCacheControl: (value) =>
@@ -73,7 +73,7 @@ export function codexModelSupportsNativeImageGeneration(model: string): boolean 
   return CODEX_NATIVE_IMAGE_GENERATION_MODELS.has(normalizeModelId(model))
 }
 
-function messagesToResponsesInput(messages: CompatChatMessage[]): Array<Record<string, unknown>> {
+function messagesToResponsesInput(messages: CompatChatMessage[], codexAgent: boolean): Array<Record<string, unknown>> {
   const input: Array<Record<string, unknown>> = []
   for (const message of messages) {
     if (message.role === 'tool') {
@@ -86,7 +86,11 @@ function messagesToResponsesInput(messages: CompatChatMessage[]): Array<Record<s
       }
       continue
     }
-    const content = chatContentToResponsesContent(message.content)
+    // Tool-only blocks in the neutral chat projection have a synthetic ''
+    // content field. Responses already represents them as function_call items;
+    // inventing a message before them would break exact prefix matching.
+    const toolOnly = codexAgent && message.role === 'assistant' && message.tool_calls?.length && message.content === ''
+    const content = toolOnly ? undefined : chatContentToResponsesContent(message.content)
     if (content !== undefined && !(Array.isArray(content) && content.length === 0)) {
       input.push({
         role: message.role,

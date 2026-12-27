@@ -5,7 +5,6 @@ import { confirmDialog } from '../lib/confirm-dialog'
 import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { requestCodeCanvasPanelOpen } from '../lib/code-canvas-panel-event'
 import { effectiveHarnessId } from '../lib/ade-composer-harness'
-import { prepareCodeCanvasResend } from '../design/canvas/code-canvas-resend'
 import {
   cloneDesignDocumentForFork,
   type PreparedDesignDocumentFork
@@ -13,6 +12,7 @@ import {
 import { forgetThreadFork, saveThreadForkRegistry } from '../lib/thread-fork-registry'
 import { forgetStoredThreadRightPanelExpansion } from '../lib/thread-right-panel-expansion'
 import { forgetEmptyThreadActivations } from '../lib/empty-thread-activation'
+import { forgetThreadComposerSpeed } from './thread-composer-speed'
 import {
   forgetThreadWorktree,
   readThreadWorktreeRegistry,
@@ -38,6 +38,7 @@ import { flushDesignPersistenceQueue } from '../design/design-persistence-coordi
 import type { ChatState } from './chat-store-types'
 import { resolvePreparedDesignCloneAfterError } from './chat-store-design-clone-recovery'
 import { emptyLiveProjection } from './chat-store-live-projection'
+import { forgetThreadComposerDraft } from './composer-drafts'
 import { resetFilesForRewind } from './chat-store-rewind-file-reset'
 import { clearWatchedCompletionNotification, shouldOpenSettingsForError } from './chat-store-runtime'
 import {
@@ -295,6 +296,8 @@ export function createMaintenanceSessionActions(
 
     for (const threadId of orderedRuntimeDeletedIds) {
       forgetQueuedMessagesForThread(threadId)
+      forgetThreadComposerDraft(threadId)
+      forgetThreadComposerSpeed(threadId)
       saveWriteThreadRegistry(forgetWriteThread(threadId))
       saveThreadForkRegistry(forgetThreadFork(threadId))
       releaseThreadWorktreeIfNeeded(threadId)
@@ -452,9 +455,14 @@ export function createMaintenanceRecoveryActions(
   dependencies: MaintenanceActionDependencies = {}
 ): Pick<ChatState, 'deleteThread' | 'rewindAndResend' | 'rollbackWorkspaceToCheckpoint'> {
   const rewindAndResendInFlight = new Set<string>()
-  const prepareCanvasResend = dependencies.prepareCodeCanvasResend ?? prepareCodeCanvasResend
-    const openCodeCanvasPanel =
-      dependencies.requestCodeCanvasPanelOpen ?? requestCodeCanvasPanelOpen
+  // The whiteboard runtime imports chat-store. Load it only on resend, not
+  // while registering the actions that delete threads and their drafts.
+  const prepareCanvasResend: NonNullable<MaintenanceActionDependencies['prepareCodeCanvasResend']> =
+    dependencies.prepareCodeCanvasResend ?? (async (options) => {
+      const { prepareCodeCanvasResend } = await import('../design/canvas/code-canvas-resend')
+      return prepareCodeCanvasResend(options)
+    })
+  const openCodeCanvasPanel = dependencies.requestCodeCanvasPanelOpen ?? requestCodeCanvasPanelOpen
   return {
   deleteThread: async (threadId) => {
     const targetId = threadId.trim()
@@ -469,6 +477,8 @@ export function createMaintenanceRecoveryActions(
       await p.deleteThread(targetId)
       invalidateThreadSnapshot(targetId)
       forgetQueuedMessagesForThread(targetId)
+      forgetThreadComposerDraft(targetId)
+      forgetThreadComposerSpeed(targetId)
       saveWriteThreadRegistry(forgetWriteThread(targetId))
       void useWriteWorkspaceStore.getState().forgetWhiteboardThread(targetId).catch(() => undefined)
       saveDesignThreadRegistry(forgetDesignThread(targetId))

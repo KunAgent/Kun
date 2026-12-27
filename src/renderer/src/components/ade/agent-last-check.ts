@@ -1,4 +1,4 @@
-import type { AdeHarnessReadiness } from '@shared/ade-harnesses'
+import type { AdeHarnessReadiness, AdeHarnessTestResult } from '@shared/ade-harnesses'
 
 /**
  * The most recent readiness check for one connection, kept so the result is
@@ -7,6 +7,7 @@ import type { AdeHarnessReadiness } from '@shared/ade-harnesses'
  */
 export type LastCheck = {
   readiness?: AdeHarnessReadiness
+  evidence?: ReturnType<typeof handshakeEvidence>
   /** An `agentEnablement.` key or a raw message; empty when the check passed. */
   error: string
   errorDetail: string
@@ -14,6 +15,19 @@ export type LastCheck = {
   at: number
   /** The connection the check was for; a result for another connection is never shown. */
   profileKey: string
+}
+
+/** Keep only the facts missing from persisted proofs, never account or handshake output. */
+export function handshakeEvidence(result: AdeHarnessTestResult, id: string, profileKey: string) {
+  if (result.level !== 'handshake' || result.harnessId !== id || result.readiness?.profileKey !== profileKey ||
+    result.detect?.status?.harnessId !== id) return undefined
+  const handshake = result.handshake
+  const capabilities = handshake?.ok && handshake.supported ? handshake.capabilities : undefined
+  return {
+    transport: result.transport, version: result.detect.status.version,
+    supported: handshake?.supported, ok: handshake?.ok, protocolVersion: handshake?.protocolVersion,
+    imageInput: capabilities?.imageInput, nativeResume: capabilities?.sessionResume
+  }
 }
 
 export function checkFromProof(readiness: AdeHarnessReadiness, profileKey: string): LastCheck {

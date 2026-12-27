@@ -1,3 +1,4 @@
+import { assertLegacyIndex, assertLegacyStoreRoot } from '../../kun/src/shared/native-store-boundary.js'
 import {
   closeSync,
   constants,
@@ -140,6 +141,12 @@ export function copyRegularFilePreservingMetadata(sourcePath: string, targetPath
 }
 
 export function copyRuntimeTreePreservingSource(sourcePath: string, targetPath: string): void {
+  assertLegacyStoreRoot(sourcePath)
+  assertLegacyStoreRoot(targetPath)
+  copyDirectoryContents(sourcePath, targetPath)
+}
+
+function copyDirectoryContents(sourcePath: string, targetPath: string): void {
   const sourceMetadata = lstatSync(sourcePath)
   if (!sourceMetadata.isDirectory()) {
     throw new Error(`Runtime copy source is not a directory: ${sourcePath}`)
@@ -172,7 +179,7 @@ export function copyRuntimeTreePreservingSource(sourcePath: string, targetPath: 
     const targetEntry = join(targetPath, name)
     const metadata = lstatSync(sourceEntry)
     if (metadata.isDirectory()) {
-      copyRuntimeTreePreservingSource(sourceEntry, targetEntry)
+      copyDirectoryContents(sourceEntry, targetEntry)
       continue
     }
     if (metadata.isSymbolicLink()) {
@@ -221,6 +228,7 @@ export function assertStoreInventoryContains(
 
 export function validateSqliteIndex(dataDir: string): 'missing' | 'ok' | 'invalid' {
   const sqlitePath = join(dataDir, 'index.sqlite3')
+  assertLegacyIndex(dataDir, sqlitePath)
   const state = pathState(sqlitePath)
   if (state === 'missing') return 'missing'
   if (state !== 'other' && state !== 'symlink') {

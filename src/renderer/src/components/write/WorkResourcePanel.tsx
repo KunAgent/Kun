@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ArrowUpRight, BookOpen, FolderPlus, RefreshCw, Search, X, ZoomOut } from 'lucide-react'
+import { ArrowUpRight, BookOpen, FolderPlus, RefreshCw, Search, Shapes, X, ZoomOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ARTIFACT_KIND_ICONS } from '../../artifacts/ArtifactCard'
 import { openWhiteboard } from '../../artifacts/artifact-actions'
@@ -10,19 +10,22 @@ import { ARTIFACT_KIND_LABEL_KEYS, filterArtifacts, formatArtifactTime } from '.
 import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { filterPaperEntries, sortPaperEntries } from '../../paper/paper-library-filter'
 import { emptyPaperLibraryFilter, PAPER_DEFAULT_SORT } from '../../paper/paper-mode-store'
+import { buildResearchPool } from '../../paper/paper-research-pool'
 import { openPaperSpaceItem, refreshPaperSpace } from '../../paper/paper-space'
 import { usePaperSpaceStore } from '../../paper/paper-space-store'
 import { useChatStore } from '../../store/chat-store'
 import { openPaperView } from '../../write/work-session-actions'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useWorkDirectoryActions } from './use-work-directory-actions'
-import { WorkPaperActions, WorkSessionPapersPanel } from './WorkSessionPapersPanel'
+import { WorkFileName } from './WorkFileName'
+import { PaperEmptyState, WorkPaperActions, WorkSessionPapersPanel } from './WorkSessionPapersPanel'
 
 const actionClass = 'inline-flex min-h-7 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-const rowClass = 'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-ds-hover'
+const rowClass = 'flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-ds-hover'
+const tileClass = 'grid h-8 w-8 shrink-0 place-items-center rounded-lg'
 const messageClass = 'px-4 py-8 text-center text-[12.5px] leading-6 text-ds-muted'
 
-function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultCount, children }: {
+function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultCount, sortControl, children }: {
   kind: 'papers' | 'artifacts'
   query: string
   onChange: (value: string) => void
@@ -30,6 +33,7 @@ function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultC
   refresh: () => void
   onOpen: () => void
   resultCount: number | null
+  sortControl?: ReactNode
   children: ReactNode
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -44,8 +48,8 @@ function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultC
   }
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1.5 px-3 pb-2 pt-3">
-        <div className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-lg border border-ds-border-muted bg-ds-main px-2.5 focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-tint/10">
+      <div className="shrink-0 px-3 pt-2.5">
+        <div className="flex h-8 items-center gap-2 rounded-lg bg-ds-subtle px-2.5 focus-within:ring-2 focus-within:ring-accent-tint/30">
           <Search size={15} className="shrink-0 text-ds-muted" aria-hidden />
           <input ref={input} className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ds-ink outline-none placeholder:text-ds-faint"
             aria-label={label} placeholder={label} value={query} onChange={(event) => onChange(event.target.value)}
@@ -64,19 +68,19 @@ function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultC
             <X size={15} aria-hidden />
           </button> : null}
         </div>
-        <button type="button" className={actionClass} disabled={loading} title={refreshLabel} aria-label={refreshLabel} onClick={refresh}>
-          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden />
-        </button>
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-ds-border-muted px-3 pb-1.5 text-[12px] text-ds-muted">
-        <span role="status" className="tabular-nums">{count === null
+      <div className="flex h-9 shrink-0 items-center gap-0.5 pl-3 pr-2 text-[12px] text-ds-muted">
+        {count === null && sortControl ? sortControl : <span role="status" className="min-w-0 flex-1 truncate tabular-nums">{count === null
           ? t(papers ? 'paperSpaceRecentlyImported' : 'artifactsSortRecent')
-          : t('workSearchResults', { count })}</span>
+          : t('workSearchResults', { count })}</span>}
         <button type="button" className={actionClass} onClick={onOpen}>
-          {t(papers ? 'paperNextLibrary' : 'whatsNewArtifactsOpen')}<ArrowUpRight size={14} className="shrink-0" aria-hidden />
+          {t(papers ? 'paperNextLibrary' : 'whatsNewArtifactsOpen')} <ArrowUpRight size={14} className="shrink-0" aria-hidden />
+        </button>
+        <button type="button" className={`${actionClass} w-7 !px-0`} disabled={loading} title={refreshLabel} aria-label={refreshLabel} onClick={refresh}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" aria-busy={loading}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-3" aria-busy={loading}>
         {count === 0 ? (
           <div className="px-2 pt-[clamp(24px,10vh,85px)] text-center">
             <ZoomOut size={38} strokeWidth={1.3} className="mx-auto text-ds-faint" aria-hidden />
@@ -95,6 +99,7 @@ function ResourceList({ kind, query, onChange, loading, refresh, onOpen, resultC
 
 function PaperLibrary({ active, query, onChange }: { active: boolean; query: string; onChange: (value: string) => void }): ReactElement {
   const { t } = useTranslation('common')
+  const [recent, setRecent] = useState(false)
   const items = usePaperSpaceStore((state) => state.items)
   const loading = usePaperSpaceStore((state) => state.loading)
   const failed = usePaperSpaceStore((state) => state.status === 'error' || Object.keys(state.errorsByRoot).length > 0)
@@ -105,32 +110,55 @@ function PaperLibrary({ active, query, onChange }: { active: boolean; query: str
   const visible = useMemo(() => {
     const byEntry = new Map(items.map((item) => [item.entry, item]))
     const matches = filterPaperEntries([...byEntry.keys()], { ...emptyPaperLibraryFilter(), query })
-    return sortPaperEntries(matches, PAPER_DEFAULT_SORT).map((entry) => byEntry.get(entry)!)
-  }, [items, query])
+    return sortPaperEntries(matches, recent ? { key: 'lastOpenedAt', dir: 'desc' } : PAPER_DEFAULT_SORT).map((entry) => byEntry.get(entry)!)
+  }, [items, query, recent])
 
+  const empty = !items.length && !loading && !failed
   return (
     <>
       <ResourceList kind="papers" query={query} onChange={onChange} loading={loading}
+        sortControl={items.length > 0 && <select className="min-w-0 flex-1 cursor-pointer truncate bg-transparent text-xs text-ds-muted"
+          aria-label={t('paperResearchPoolSort')} value={recent ? 'read' : 'import'} onChange={(event) => setRecent(event.target.value === 'read')}>
+          <option value="import">{t('paperSpaceRecentlyImported')}</option>
+          <option value="read">{t('paperSpaceRecentlyRead')}</option>
+        </select>}
         resultCount={!loading && !failed && items.length ? visible.length : null}
         refresh={() => void refreshPaperSpace()} onOpen={() => void openPaperView('library')}>
-        {failed ? <p role="status" className="px-2 py-2 text-[12px] text-ds-muted">{t(items.length ? 'paperSpacePartialError' : 'paperSpaceLoadError')}</p> : null}
-        {!items.length && !loading && !failed ? <p className={messageClass}>{t('writePaperLibraryEmpty')}</p> : null}
+        {failed && items.length ? <p role="status" className="px-2 py-2 text-[12px] text-ds-muted">{t('paperSpacePartialError')}</p> : null}
+        {failed && !items.length ? <LoadFailed message={t('paperSpaceLoadError')} onRetry={() => void refreshPaperSpace()} /> : null}
+        {empty ? <PaperEmptyState title={t('writePaperLibraryEmpty')} /> : null}
         {visible.map((item) => {
-          const { meta } = item.entry
+          const { meta, lastPage, pageCount } = item.entry
           const details = [meta.authors[0], meta.year, meta.venue].filter(Boolean).join(' · ')
           return (
             <button type="button" key={item.key} title={meta.title} className={rowClass} onClick={() => void openPaperSpaceItem(item)}>
-              <BookOpen size={16} className="shrink-0 text-ds-muted" aria-hidden />
-              <span className="min-w-0">
+              <span className={`${tileClass} bg-ds-subtle text-ds-muted`}><BookOpen size={16} aria-hidden /></span>
+              <span className="min-w-0 flex-1">
                 <span className="line-clamp-2 break-words text-[13px] font-medium text-ds-ink">{meta.title}</span>
                 {details ? <span className="mt-0.5 block truncate text-[11.5px] text-ds-muted">{details}</span> : null}
+                {lastPage && lastPage > 0 ? <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-accent">
+                  {pageCount ? t('writePaperInfoProgress', { page: lastPage, total: pageCount }) : t('writePdfPageLabel', { page: lastPage })}
+                  {pageCount && pageCount >= lastPage ? <span className="h-1 w-16 overflow-hidden rounded-full bg-ds-subtle" aria-hidden>
+                    <span className="block h-full rounded-full bg-accent" style={{ width: `${lastPage / pageCount * 100}%` }} />
+                  </span> : null}
+                </span> : null}
               </span>
             </button>
           )
         })}
       </ResourceList>
-      <WorkPaperActions />
+      {empty ? null : <WorkPaperActions />}
     </>
+  )
+}
+
+function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }): ReactElement {
+  const { t } = useTranslation('common')
+  return (
+    <div role="status" className={messageClass}>
+      <p>{message}</p>
+      <button type="button" className={`${actionClass} mt-1 !text-accent`} onClick={onRetry}>{t('workSessionRetry')}</button>
+    </div>
   )
 }
 
@@ -198,10 +226,12 @@ function RecentArtifacts({ active, workspaceRoot, query, onChange }: {
   return (
     <ResourceList kind="artifacts" query={query} onChange={onChange} loading={status === 'loading'}
       resultCount={status === 'ready' && items.length ? visible.length : null} refresh={refresh} onOpen={() => open()}>
-      {status === 'error' ? <p role="status" className={messageClass}>{t('artifactsError')}</p> : null}
+      {status === 'error' ? <LoadFailed message={t('artifactsError')} onRetry={refresh} /> : null}
       {status === 'ready' && !items.length ? (
-        <div className={messageClass}>
-          <p>{t('artifactsWorkEmptyTitle')}</p><p>{t('artifactsWorkEmptyBody')}</p>
+        <div className="px-5 pt-[clamp(24px,10vh,73px)] text-center">
+          <Shapes size={34} strokeWidth={1.3} className="mx-auto text-ds-faint" aria-hidden />
+          <h3 className="mt-3 text-[14px] font-semibold text-ds-ink">{t('artifactsWorkEmptyTitle')}</h3>
+          <p className="mx-auto mt-1.5 max-w-[18rem] text-balance text-[12.5px] leading-[1.75] text-ds-muted">{t('artifactsWorkEmptyBody')}</p>
         </div>
       ) : null}
       {visible.map((item) => {
@@ -209,11 +239,11 @@ function RecentArtifacts({ active, workspaceRoot, query, onChange }: {
         const time = formatArtifactTime(item.updatedAt, i18n.resolvedLanguage ?? i18n.language)
         return (
           <button type="button" key={item.id} title={item.path} className={rowClass} onClick={() => open(item)}>
-            <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${LIBRARY_ARTIFACT_KIND_STYLE[item.kind].tile}`}>
+            <span className={`${tileClass} ${LIBRARY_ARTIFACT_KIND_STYLE[item.kind].tile}`}>
               <Icon size={16} aria-hidden />
             </span>
-            <span className="min-w-0">
-              <span className="block truncate text-[13px] font-medium text-ds-ink">{item.title}</span>
+            <span className="min-w-0 flex-1">
+              <span className="flex text-[13px] font-medium text-ds-ink"><WorkFileName name={item.title} /></span>
               <span className="mt-0.5 block truncate text-[11.5px] text-ds-muted">{[t(ARTIFACT_KIND_LABEL_KEYS[item.kind]), time].filter(Boolean).join(' · ')}</span>
             </span>
           </button>
@@ -223,31 +253,47 @@ function RecentArtifacts({ active, workspaceRoot, query, onChange }: {
   )
 }
 
-export function WorkResourcePanel({ kind, active }: { kind: 'papers' | 'artifacts'; active: boolean }): ReactElement {
+function PapersPanel({ active }: { active: boolean }): ReactElement {
   const { t } = useTranslation('common')
-  const workspaceRoot = useWriteWorkspaceStore((state) => state.workspaceRoot.trim())
   const [tab, setTab] = useState<'session' | 'library'>('session')
-  const [paperQuery, setPaperQuery] = useState('')
+  const [query, setQuery] = useState('')
+  const blocks = useChatStore((state) => state.blocks)
+  const busy = useChatStore((state) => state.busy)
+  const pool = useMemo(() => buildResearchPool(blocks), [blocks])
+  const libraryCount = usePaperSpaceStore((state) => state.items.length)
+  const tabs = [
+    ['session', t('conversationBoardCurrent'), pool.entries.length],
+    ['library', t('writePaperModeLibraryView'), libraryCount]
+  ] as const
+  return (
+    <>
+      <div role="tablist" aria-label={t('workRailPapers')} onKeyDown={selectTabByKey} className="mx-3 mt-3 flex shrink-0 rounded-[9px] bg-ds-subtle p-0.5">
+        {tabs.map(([id, label, count]) => (
+          <button type="button" key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)} className={`flex min-h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-2 text-[12px] ${
+              tab === id ? 'bg-ds-main font-medium text-ds-ink shadow-sm dark:bg-white/[0.12]' : 'text-ds-muted hover:text-ds-ink'
+            }`}>
+            {id === 'session' && busy && count > 0
+              ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title={t('paperResearchPoolLive')} aria-hidden /> : null}
+            <span className="truncate">{label}</span>
+            {count > 0 ? <span className="font-normal tabular-nums text-ds-faint">{count}</span> : null}
+          </button>
+        ))}
+      </div>
+      <WorkSessionPapersPanel pool={pool} hidden={tab !== 'session'} />
+      {tab === 'library' ? <PaperLibrary active={active} query={query} onChange={setQuery} /> : null}
+    </>
+  )
+}
+
+export function WorkResourcePanel({ kind, active }: { kind: 'papers' | 'artifacts'; active: boolean }): ReactElement {
+  const workspaceRoot = useWriteWorkspaceStore((state) => state.workspaceRoot.trim())
   const [artifactQuery, setArtifactQuery] = useState('')
-  const tabs = [['session', t('conversationBoardCurrent')], ['library', t('writePaperModeLibraryView')]] as const
 
   return (
     <div data-work-resource-panel={kind} hidden={!active} className="ds-no-drag h-full min-h-0 min-w-0 overflow-y-auto">
       <div className="flex h-full min-h-[280px] flex-col">
-        {kind === 'papers' ? (
-          <>
-            <div role="tablist" aria-label={t('workRailPapers')} onKeyDown={selectTabByKey} className="mx-3 mt-3 flex shrink-0 rounded-lg bg-ds-subtle p-0.5">
-              {tabs.map(([id, label]) => (
-                <button type="button" key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
-                  onClick={() => setTab(id)} className={`min-h-7 min-w-0 flex-1 truncate rounded-md px-2 text-[12px] ${
-                    tab === id ? 'bg-ds-main font-medium text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'
-                  }`}>{label}</button>
-              ))}
-            </div>
-            <WorkSessionPapersPanel hidden={tab !== 'session'} />
-            {tab === 'library' ? <PaperLibrary active={active} query={paperQuery} onChange={setPaperQuery} /> : null}
-          </>
-        ) : workspaceRoot ? (
+        {kind === 'papers' ? <PapersPanel active={active} /> : workspaceRoot ? (
           <RecentArtifacts key={workspaceRoot} workspaceRoot={workspaceRoot} active={active} query={artifactQuery} onChange={setArtifactQuery} />
         ) : <ChooseSpace />}
       </div>

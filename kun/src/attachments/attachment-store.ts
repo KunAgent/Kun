@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
@@ -243,7 +243,7 @@ export class FileAttachmentStore implements AttachmentStore {
         if (!isAuthorized(metadata, scope)) {
           throw new Error(`attachment is not authorized for this turn: ${id}`)
         }
-        await readFile(this.contentPath(id))
+        await this.checkContent(id)
         return { id, metadata, metadataText }
       }))
       const now = this.options.nowIso?.() ?? new Date().toISOString()
@@ -362,7 +362,7 @@ export class FileAttachmentStore implements AttachmentStore {
     if (!ATTACHMENT_ID_PATTERN.test(parsed.id)) throw new Error(`invalid attachment id: ${parsed.id}`)
     await this.ensureRoot()
     await this.mutate(parsed.id, async () => {
-      await readFile(this.contentPath(parsed.id))
+      await this.checkContent(parsed.id)
       const existing = await this.getStored(parsed.id)
       await this.writeStored(StoredAttachmentMetadataSchema.parse({
         ...parsed,
@@ -411,6 +411,25 @@ export class FileAttachmentStore implements AttachmentStore {
       textFallbackMaxBase64Bytes: this.options.config.textFallbackMaxBase64Bytes,
       textFallbackMaxImageDimension: this.options.config.textFallbackMaxImageDimension,
       textFallbackPreferredMimeType: this.options.config.textFallbackPreferredMimeType
+    }
+  }
+
+  // Preserve readFile's late I/O failures before committing metadata, without
+  // holding a second copy of every upload during a multi-attachment bind.
+  private async checkContent(id: string): Promise<void> {
+    const file = await open(this.contentPath(id), 'r')
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile()) throw new Error(`attachment not found: ${id}`)
+      const chunk = Buffer.allocUnsafe(Math.min(stat.size || 1, 64 * 1024))
+      let offset = 0
+      do {
+        const { bytesRead } = await file.read(chunk, 0, chunk.length, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      } while (offset < stat.size)
+    } finally {
+      await file.close()
     }
   }
 

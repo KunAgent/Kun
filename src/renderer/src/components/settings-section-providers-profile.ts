@@ -230,13 +230,14 @@ export function modelProviderDeletionKunPatch(input: {
   currentKun: KunRuntimeSettingsV1
   deletedProviderIds: ReadonlySet<string>
   fallbackProvider?: ModelProviderProfileV1
+  preserveChat?: boolean
 }): KunRuntimeSettingsPatchV1 {
   const { currentKun, deletedProviderIds, fallbackProvider } = input
   const patch: KunRuntimeSettingsPatchV1 = {}
   const matches = (value: string | undefined): boolean =>
     typeof value === 'string' && deletedProviderIds.has(value.trim())
 
-  if (matches(currentKun.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID)) {
+  if (!input.preserveChat && matches(currentKun.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID)) {
     Object.assign(patch, fallbackProvider ? kunProviderSelectionPatch({
       providerId: fallbackProvider.id,
       model: nonEmptyModelId(fallbackProvider.models[0])
@@ -246,12 +247,19 @@ export function modelProviderDeletionKunPatch(input: {
     'imageGeneration',
     'speechToText',
     'textToSpeech',
-    'composerPrediction',
-    'promptOptimization',
     'musicGeneration',
     'videoGeneration'
   ] as const) {
+    if (matches(currentKun[key]?.providerId)) patch[key] = { enabled: false, providerId: '', model: '' }
+  }
+  for (const key of ['composerPrediction', 'promptOptimization'] as const) {
     if (matches(currentKun[key]?.providerId)) patch[key] = { providerId: '', model: '' }
+  }
+  if (matches(currentKun.learningObserver?.providerId)) patch.learningObserver = { providerId: '', model: '', session: '' }
+  if (matches(currentKun.chatTranslation?.providerId)) {
+    patch.chatTranslation = {
+      providerId: '', model: '', ...(currentKun.chatTranslation.backend === 'llm' ? { backend: 'unset' } : {})
+    }
   }
   clearDeletedProviderRoleSlot(
     patch, currentKun, deletedProviderIds,
@@ -279,6 +287,9 @@ export function modelProviderDeletionKunPatch(input: {
   if (matches(currentKun.lab?.kundive?.providerId)) {
     patch.lab = { kundive: { providerId: '', accountId: '', model: '' } }
   }
+  if (matches(currentKun.lab?.autoPlanBuild?.scheduledDefaults?.providerId)) {
+    patch.lab = { ...patch.lab, autoPlanBuild: { scheduledDefaults: { providerId: '', model: '' } } }
+  }
   if (matches(currentKun.fastContext?.providerId)) {
     patch.fastContext = { providerId: '', model: '' }
   }
@@ -305,11 +316,10 @@ export function modelProviderDeletionWritePatch(
   inlineCompletion: WriteInlineCompletionSettingsV1 | undefined,
   deletedProviderIds: ReadonlySet<string>
 ): Pick<AppSettingsPatch, 'write'> | undefined {
-  if (
-    !inlineCompletion ||
-    inlineCompletion.inheritProvider ||
-    !deletedProviderIds.has(inlineCompletion.providerId.trim())
-  ) return undefined
+  if (!inlineCompletion || !deletedProviderIds.has(inlineCompletion.providerId.trim())) return undefined
+  // Inherited Write settings may still store an old, inactive override. Only
+  // remove that reference; keep any independent model preference intact.
+  if (inlineCompletion.inheritProvider) return { write: { inlineCompletion: { providerId: '' } } }
   return {
     write: {
       inlineCompletion: {
@@ -339,7 +349,8 @@ export function modelProvidersSettingsPatch(input: {
     .filter((id) => !input.providers.some((item) => item.id === id) &&
       (input.provider.excludedBuiltinProviderIds?.includes(id) ||
         input.provider.providers.some((item) => item.id === id)))
-  const miniMaxMediaDefaults = defaultMiniMaxMediaGenerationKunPatch({
+  // Removal must not silently enable another provider for a just-disabled media service.
+  const miniMaxMediaDefaults = input.failover ? undefined : defaultMiniMaxMediaGenerationKunPatch({
     providers: input.providers,
     currentKun: input.currentKun,
     kunPatch: input.kun

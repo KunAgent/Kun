@@ -25,14 +25,14 @@ vi.mock('./excalidraw-apply', async (importOriginal) => {
   }
 })
 
-function Harness(): null {
+function Harness({ conversation = false }: { conversation?: boolean }): null {
   useApplyExcalidrawLive({
     enabled: true,
     threadId: 'thread-1',
     workspaceRoot: '/work',
     identityId: 'board-1',
-    baseDir: '.kun-whiteboards',
-    surface: 'write'
+    baseDir: conversation ? '.kun-design' : '.kun-whiteboards',
+    surface: conversation ? 'conversation' : 'write'
   })
   return null
 }
@@ -191,6 +191,23 @@ describe('useApplyExcalidrawLive', () => {
     })
     expect(mocks.apply).not.toHaveBeenCalled()
     expect(mocks.sendReceipt).not.toHaveBeenCalled()
+  })
+
+  it('shares one conversation scene between Code and Design and excludes Work and rooms', async () => {
+    await act(async () => { renderer = create(createElement(Harness, { conversation: true })) })
+    await act(async () => {
+      useChatStore.setState({
+        blocks: ['code', 'design', 'write', 'room'].map((surface) => ({
+          kind: 'tool' as const, id: `apply-${surface}`, turnId: 'turn-1', summary: 'apply', status: 'success' as const,
+          meta: { toolName: 'design_apply_excalidraw', sourceItemKind: 'tool_result' as const },
+          detail: JSON.stringify({ tool: 'design_apply_excalidraw', action: 'apply_excalidraw',
+            status: 'accepted', receiptKey: `receipt-${surface}`, surface })
+        }))
+      })
+    })
+    expect(mocks.apply).toHaveBeenCalledTimes(2)
+    expect(mocks.apply).toHaveBeenCalledWith('/work', 'board-1', '.kun-design', undefined)
+    expect(mocks.sendReceipt.mock.calls.map(([payload]) => payload.receiptKey)).toEqual(['receipt-code', 'receipt-design'])
   })
 
   it('ignores a request stamped for another surface', async () => {

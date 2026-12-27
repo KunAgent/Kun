@@ -1,0 +1,15 @@
+.memory-timeline { color: var(--ds-text); }
+.memory-timeline fieldset { padding: 0; border: 0; min-width: 0; }
+.memory-timeline summary { cursor: pointer; font-weight: 500; }
+.memory-timeline .rooms-run-note { margin: .35rem 0; line-height: 1.55; }
+.memory-timeline label { display: grid; min-width: 0; gap: .3rem; margin-top: .6rem; font-size: .75rem; }
+.memory-timeline input, .memory-timeline select {
+  width: 100%; min-width: 0; padding: .45rem; border: 1px solid var(--ds-border);
+  border-radius: .5rem; background: var(--ds-surface-card); color: var(--ds-text); font: inherit;
+}
+.memory-time-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0 .6rem; }
+.memory-timeline .agent-memory-actions { margin-bottom: .6rem; }
+.memory-timeline .agent-memory-actions button:not(:disabled):hover { border-color: var(--ds-accent); }
+.memory-timeline [role='alert'] { margin: .5rem 0; color: var(--ds-text); border-inline-start: 3px solid var(--ds-accent); padding-inline-start: .6rem; }
+.memory-timeline [role='status'] button { text-decoration: underline; }
+.memory-timeline .memory-diff { max-height: 14rem; overflow: auto; }

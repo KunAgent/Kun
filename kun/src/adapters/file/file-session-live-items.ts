@@ -174,9 +174,12 @@ export function replayLiveItemDeltas(
 
 export async function readRecoveredLiveItems(
   path: string,
-  loadEvents: (sinceSeq: number) => Promise<RuntimeEvent[]>
+  loadEvents: (sinceSeq: number) => Promise<RuntimeEvent[]>,
+  itemId?: string
 ): Promise<LiveItemCheckpoint[]> {
-  const live = await readLiveItems(path)
+  const entries = await readLiveItems(path)
+  // A tool update must not replay unrelated live assistant streams.
+  const live = itemId === undefined ? entries : entries.filter(entry => entry.item.id === itemId)
   if (live.length === 0) return live
   return replayLiveItemDeltas(live, await loadEvents(liveReplayAfterSeq(live) ?? 0))
 }
@@ -221,19 +224,20 @@ export class FileSessionLiveItems {
     await atomicWriteFile(path, serializeLiveItems(entries))
   }
 
+  /** True when a cold read must still overlay checkpoints and replay deltas. */
   async reconcileAfterRewrite(
     path: string,
     threadId: string,
     canonical: readonly TurnItem[]
-  ): Promise<void> {
+  ): Promise<boolean> {
     const current = await readLiveItems(path)
     if (current.length === 0) {
       this.clearThread(threadId)
       await rm(path, { force: true })
-      return
+      return false
     }
     const entries = liveItemsAfterCanonicalRewrite(current, canonical)
-    if (entries.length === current.length) return
+    if (entries.length === current.length) return true
     const retainedIds = new Set(entries.map((entry) => entry.item.id))
     for (const entry of current) {
       if (!retainedIds.has(entry.item.id)) {
@@ -242,9 +246,10 @@ export class FileSessionLiveItems {
     }
     if (entries.length === 0) {
       await rm(path, { force: true })
-      return
+      return false
     }
     await atomicWriteFile(path, serializeLiveItems(entries))
+    return true
   }
 
   /** Stage the full terminal item so either side of the canonical append is recoverable. */

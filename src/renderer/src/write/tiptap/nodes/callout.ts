@@ -45,11 +45,13 @@ function createCalloutNodeView(node: PmNode, editor: Editor, getPos: () => numbe
   iconButton.type = 'button'
   iconButton.className = 'write-callout-icon'
   iconButton.title = 'callout type'
+  iconButton.disabled = !editor.options.editable
 
   const title = document.createElement('input')
   title.className = 'write-callout-title'
   title.placeholder = 'Callout'
   title.spellcheck = false
+  title.readOnly = !editor.options.editable
 
   const body = document.createElement('div')
   body.className = 'write-callout-body'
@@ -63,7 +65,6 @@ function createCalloutNodeView(node: PmNode, editor: Editor, getPos: () => numbe
     dom.dataset.calloutTone = WORK_CALLOUT_TYPES[canonical]?.tone ?? 'blue'
     iconButton.textContent = iconFor(typeRaw)
     iconButton.title = `callout: ${typeRaw}`
-    title.value = ''
     title.placeholder = typeRaw
   }
   applyType(String(node.attrs.calloutTypeRaw ?? node.attrs.calloutType ?? 'note'))
@@ -81,6 +82,10 @@ function createCalloutNodeView(node: PmNode, editor: Editor, getPos: () => numbe
   })
 
   title.addEventListener('input', () => {
+    if (!editor.isEditable) {
+      title.value = String(node.attrs.title ?? '')
+      return
+    }
     const pos = getPos()
     if (pos === undefined) return
     editor.view.dispatch(
@@ -99,6 +104,7 @@ function createCalloutNodeView(node: PmNode, editor: Editor, getPos: () => numbe
     contentDOM: body,
     update: (updated) => {
       if (updated.type.name !== node.type.name) return false
+      node = updated
       applyType(String(updated.attrs.calloutTypeRaw ?? updated.attrs.calloutType ?? 'note'))
       if (document.activeElement !== title) {
         title.value = String(updated.attrs.title ?? '')

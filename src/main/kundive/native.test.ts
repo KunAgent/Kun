@@ -66,6 +66,23 @@ describe('Kundive native pipe', () => {
     })
   })
 
+  it.each([[{ version: 2 }, false], [{ version: 2, canOperate: false }, false],
+    [{ version: 2, canOperate: true }, true]] as const)('requires explicit operation capability from %j', async (result, expected) => {
+    const ready = native.canOperate()
+    expect(child.writes).toEqual([{ op: 'ping', id: 1 }])
+    child.reply(result)
+    await expect(ready).resolves.toBe(expected)
+  })
+
+  it('rejects a malformed capability and a subsequent old helper cannot inherit one', async () => {
+    const ready = native.canOperate()
+    child.reply({ version: 2, canOperate: 'true' })
+    await expect(ready).rejects.toThrow()
+    const next = native.canOperate()
+    child.reply()
+    await expect(next).resolves.toBe(false)
+  })
+
   it('does not launch on construction, stop, unsupported platforms or before macOS 13', async () => {
     native.stop()
     override('platform', 'linux')
@@ -260,6 +277,43 @@ describe('Kundive native pipe', () => {
     child.stdout.write('x')
     await expect(pending).rejects.toThrow('limit')
     expect(child.kill).toHaveBeenCalledOnce()
+  })
+
+  it('requests only a window frame and preserves the pipe on a capture rejection', async () => {
+    const frame = native.request('frame', { windowId: 12 })
+    child.reply()
+    await Promise.resolve()
+    expect(child.writes[1]).toEqual({ id: 2, op: 'frame', windowId: 12 })
+    const image = jpeg(1024 * 1024)
+    child.reply({ image })
+    await expect(frame).resolves.toEqual({ image })
+    const rejected = native.request('frame', { windowId: 12 })
+    child.send({ id: 3, ok: false, error: 'stale' })
+    await expect(rejected).rejects.toThrow('stale')
+    expect(child.writes.map(w => w.op)).toEqual(['ping', 'frame', 'frame'])
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(event).not.toHaveBeenCalled()
+  })
+
+  it('rejects missing, invalid or extra frame parameters before dispatch', async () => {
+    for (const args of [undefined, { windowId: 0 }, { windowId: -1 }, { windowId: 1.5 }, observe]) {
+      await expect(native.request('frame', args)).rejects.toThrow('invalid')
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+  })
+
+  it.each(['missing', 'controls', 'token', 'not JPEG', 'oversize'])('rejects an invalid frame: %s', async kind => {
+    const pending = native.request('frame', { windowId: 12 })
+    child.reply()
+    await Promise.resolve()
+    const image = jpeg(32)
+    if (kind === 'missing') child.reply({})
+    if (kind === 'controls') child.reply({ image, controls: [] })
+    if (kind === 'token') child.reply({ image, token: 't' })
+    if (kind === 'not JPEG') child.reply({ image: 'YWJj' })
+    if (kind === 'oversize') child.reply({ image: jpeg(1024 * 1024 + 1) })
+    await expect(pending).rejects.toThrow('unavailable')
+    expect(event.mock.calls).toEqual([['lost']])
   })
 
   it('accepts 256 unique controls and exactly 1 MiB of canonical JPEG', async () => {

@@ -51,7 +51,7 @@ type ShapeState = {
   reorderShape: (id: string, newIndex: number) => void
   /** Returns false when the requested parent would make the shape tree invalid. */
   reparentShape: (id: string, newParentId: string, index?: number) => boolean
-  duplicateShape: (id: string, options?: { skipUndo?: boolean }) => string | null
+  duplicateShape: (id: string, options?: { skipUndo?: boolean; offset?: { x: number; y: number } }) => string | null
 
   setMotionDocument: (
     motion: CanvasMotionDocument,
@@ -156,6 +156,8 @@ function deepCloneShape(
     frameId: newFrameId,
     children: clonedChildren
   }
+  delete clone.reviewStatus
+  delete clone.reviewVersions
   delete clone.htmlArtifactId
   delete clone.embeddedArtifact
   allClones.push(clone)
@@ -536,6 +538,10 @@ export const useCanvasShapeStore = create<ShapeState>((set, get) => ({
     const objects = { ...s.document.objects }
 
     for (const clone of clones) {
+      if (options?.offset) {
+        clone.x += options.offset.x
+        clone.y += options.offset.y
+      }
       objects[clone.id] = clone
       patches.push({ id: clone.id, before: {}, after: { ...clone } })
     }

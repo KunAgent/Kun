@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { HarnessIdSchema } from '../contracts/harness.js'
+import { RegistryReceipt } from '../contracts/acp-registry.js'
 
 const EnvNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/)
 
@@ -17,6 +18,7 @@ export const HarnessSecretEnvRowSchema = z.object({
  */
 export const HarnessProviderOverrideSchema = z.object({
   extends: HarnessIdSchema.optional(),
+  acpRegistry: RegistryReceipt.optional(),
   label: z.string().trim().min(1).max(64).optional(),
   /** Executable name or path; replaces the engine binary and keeps its arguments. */
   command: z.string().trim().min(1).max(4_096).optional(),

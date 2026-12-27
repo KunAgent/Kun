@@ -51,7 +51,7 @@ export function taskCardCountdown(card: TaskSuggestionView, nowMs: number): { re
 
 export function formatClock(ms: number): string {
   const seconds = Math.ceil(ms / 1000)
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
 }
 
 /** Rows the card may still edit or start from: suggested, or failed to start. */

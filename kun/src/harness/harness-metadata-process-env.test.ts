@@ -82,7 +82,9 @@ it('merges Windows env keys case-insensitively and resolves Windows PATH/identit
     'C:\\Users\\Alice\\.local\\bin',
     'C:\\Users\\Alice\\.bun\\bin',
     'D:\\Local\\agy\\bin',
-    'C:\\Users\\Alice\\.codemaker\\bin'
+    'C:\\Users\\Alice\\.codemaker\\bin',
+    'C:\\Users\\Alice\\.grok\\bin',
+    'D:\\Local\\Volta\\bin'
   ])
   expect(winEnv).not.toHaveProperty('Path')
 

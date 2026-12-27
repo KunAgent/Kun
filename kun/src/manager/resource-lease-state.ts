@@ -90,7 +90,8 @@ export class ManagerResourceLeaseRegistry {
     const productionPreemptsDevelopment =
       (input.resource === 'desktop-host' || input.resource === 'desktop-background-services') &&
       input.ownerFlavor === 'production' && existing?.ownerFlavor === 'development'
-    if (existing && commitActive && expired) return { acquired: false, lease: existing }
+    // Desktop preference can replace an idle owner, never an in-flight commit.
+    if (existing && commitActive && (expired || !sameOwner)) return { acquired: false, lease: existing }
     if (existing && !expired && !sameOwner && !productionPreemptsDevelopment) {
       return { acquired: false, lease: existing }
     }
@@ -190,13 +191,13 @@ export class ManagerResourceLeaseRegistry {
       (ignoreExpiry || Date.parse(existing.commitExpiresAt) > now.getTime()))
   }
 
-  release(fence: ManagerResourceFence): boolean {
+  release(fence: ManagerResourceFence, now = new Date()): boolean {
     const existing = this.leases.get(fence.resource)
     if (!existing || existing.ownerFlavor !== fence.ownerFlavor ||
       existing.ownerInstanceId !== fence.ownerInstanceId ||
       existing.fencingToken !== fence.fencingToken ||
       Boolean(existing.commitId && existing.commitExpiresAt &&
-        Date.parse(existing.commitExpiresAt) > Date.now())) return false
+        Date.parse(existing.commitExpiresAt) > now.getTime())) return false
     return this.leases.delete(fence.resource)
   }
 

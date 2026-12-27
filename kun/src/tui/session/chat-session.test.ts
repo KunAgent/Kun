@@ -66,6 +66,30 @@ describe('ChatSession', () => {
     expect(composer.text).toBe('')
   })
 
+  it('does not splice an earlier completion into a command when Enter beats the new suggestions', async () => {
+    const { session, composer } = await harness()
+    composer.setText('/thin')
+    session.onComposerChanged()
+    await waitFor(() => session.autocomplete?.prefix === '/thin')
+    composer.insertText('king')
+    session.onComposerChanged()
+    // The terminal can deliver the final characters and Enter in one batch.
+    if (!session.handleKey(keys.enter)) await session.submitComposer()
+    expect(session.showReasoning).toBe(true)
+    expect(composer.text).toBe('')
+  })
+
+  it('drops an outstanding completion when the draft leaves the slash context', async () => {
+    const { session, composer } = await harness()
+    composer.setText('/thin')
+    session.onComposerChanged()
+    composer.setText('regular prompt')
+    session.onComposerChanged()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(session.autocomplete).toBeUndefined()
+    expect(composer.text).toBe('regular prompt')
+  })
+
   it('opens the command palette as a page and closes it with Escape', async () => {
     const { session } = await harness()
     session.handleKey(key('\x10')) // Ctrl+P

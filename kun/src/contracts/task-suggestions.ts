@@ -123,8 +123,8 @@ export const TaskSuggestionActionSchema = z.object({
   action: z.enum(['start', 'pause', 'resume', 'update', 'ignore', 'retry', 'continue_here', 'acknowledge']),
   expectedRevision: z.number().int().positive(),
   requestId: z.string().min(1).max(256),
-  /** start / ignore / acknowledge: omitted means every eligible row. */
-  taskIds: z.array(z.string().min(1).max(64)).max(TASK_SUGGESTION_MAX_TASKS).optional(),
+  /** start / ignore / acknowledge: omitted means every eligible row. For a shared route update, explicitly list the selected rows. */
+  taskIds: z.array(z.string().min(1).max(64)).min(1).max(TASK_SUGGESTION_MAX_TASKS).optional(),
   /** update / retry / continue_here: the one row to change. */
   taskId: z.string().min(1).max(64).optional(),
   changes: TaskSuggestionTaskChangesSchema.optional()

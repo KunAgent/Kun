@@ -12,7 +12,7 @@
     "next": "계속",
     "steps": {
       "welcome": { "title": "환영합니다", "detail": "언어와 테마" },
-      "model": { "title": "모델 연결", "detail": "서비스를 고르고 키 입력" },
+      "model": { "title": "모델 연결", "detail": "서비스 또는 로컬 모델 선택" },
       "permission": { "title": "작업 방식", "detail": "Kun이 스스로 하는 범위" },
       "agents": { "title": "Agent 데려오기", "detail": "이 컴퓨터의 코딩 Agent 연결" },
       "account": { "title": "로그인", "detail": "선택 · 옷장 동기화" },
@@ -35,6 +35,24 @@
       "accountWaiting": "브라우저에서 좋은 소식이 오길 기다리는 중…",
       "accountSignedIn": "환영해요, {{name}}님! 이제 옷장이 어디든 따라가요.",
       "ready": "모두 준비됐어요! 필요할 때 언제든 불러 주세요."
+    },
+    "local": {
+      "pick": "시작 방법 선택",
+      "options": "로컬 에이전트 또는 모델 서비스",
+      "subtitle": "Kun으로 코드를 작성하고 문서를 만들거나 데이터를 분석하세요. 설치된 에이전트를 선택하거나 ‘모델 설정’을 누르세요.",
+      "later": "지금은 건너뛰고 나중에 입력창에서 ‘에이전트 또는 모델 연결’을 눌러도 됩니다.",
+      "hint": "기존 로그인 정보를 사용하므로 Kun에 API 키를 입력할 필요가 없습니다. 다음 화면에서 권한을 확인한 후에만 연결을 검사합니다.",
+      "empty": "로컬 에이전트를 찾지 못했습니다. 모델을 설정하거나 Codex, Claude Code 등의 도구를 설치하고 다시 감지하세요.",
+      "failed": "감지를 완료하지 못했습니다. ‘다시 감지’를 누르거나 먼저 모델을 설정하세요.",
+      "needsAction": "이 에이전트는 사용하기 전에 추가 작업이 필요합니다. 아래 안내를 따르거나 먼저 모델을 설정하세요.",
+      "upgrade": "에이전트를 업데이트한 다음 ‘다시 감지’를 누르세요.",
+      "title": "로컬 에이전트 사용",
+      "login": "터미널에서 로그인한 후 다시 검색하세요.",
+      "loginInSession": "터미널에서 명령을 실행하고 /login을 입력하세요. 로그인 후 다시 감지하세요.",
+      "choose": "{{name}} 사용",
+      "model": "모델 설정",
+      "confirm": "연결되면 새 대화의 기본 에이전트는 {{name}}입니다. 명령 실행 및 파일 수정 권한을 선택하세요.",
+      "start": "연결 후 시작"
     },
     "welcome": {
       "title": "Kun에 오신 것을 환영합니다",
@@ -140,6 +158,7 @@
       }
     },
     "permission": {
+      "tip": "잘 모르겠다면 ‘{{mode}}’부터 시작하세요. 나중에 변경할 수 있습니다.",
       "title": "Kun이 어디까지 스스로 해도 될까요?",
       "subtitle": "명령을 실행하거나 파일을 바꾸기 전에 Kun이 먼저 물어볼지 정합니다.",
       "default": "기본값",
@@ -165,9 +184,9 @@
       "connectAll": "모두 연결",
       "allConnected": "모두 추가됨",
       "emptyTitle": "연결할 수 있는 Agent를 찾지 못했습니다",
-      "emptyBody": "Claude Code, Codex, Gemini CLI를 설치한 뒤 \"다시 감지\"를 누르세요. 건너뛰고 나중에 설정 › Agent 센터에서 추가해도 됩니다.",
+      "emptyBody": "Claude Code, Codex 또는 Antigravity(agy)를 설치한 뒤 “다시 감지”를 누르세요. 건너뛰고 나중에 채팅의 모델 메뉴에서 연결해도 됩니다.",
       "suggestions": "설치할 수 있는 Agent",
-      "suggestionsHint": "설치 후 설정 › Agent 센터에서 연결",
+      "suggestionsHint": "설치 후 채팅의 모델 메뉴에서 연결하세요",
       "handshakeHint": "연결할 때 핸드셰이크 확인을 한 번만 합니다",
       "skipNext": "지금은 연결하지 않고 계속",
       "connect": "연결",

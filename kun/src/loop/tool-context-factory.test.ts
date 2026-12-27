@@ -31,6 +31,26 @@ function dispatchInput(signal: AbortSignal): ToolDispatchInput {
 }
 
 describe('createToolExecutionContext', () => {
+  it('intersects discovery, caller and live scopes without restoring an empty grant', () => {
+    const input = { ...dispatchInput(new AbortController().signal),
+      memoryPolicy: { enabled: true, scopes: ['user', 'workspace', 'unknown'] } }
+    const deps = { memoryEnabled: true, memoryScopes: ['project', 'workspace'],
+      interactiveToolBridge: { awaitApproval: vi.fn(), awaitUserInput: vi.fn() } }
+    const discovery = createToolDiscoveryContext(input, deps)
+    expect(discovery.memoryPolicy).toEqual({ enabled: true, scopes: ['workspace'] })
+    const captured = { ...input, memoryPolicy: discovery.memoryPolicy }
+    for (const memoryScopes of [[], ['project'], ['unknown']]) {
+      const live = { ...deps, memoryScopes }
+      const denied = { enabled: false, scopes: [] }
+      expect(createToolDiscoveryContext(input, live).memoryPolicy).toEqual(denied)
+      expect(createToolExecutionContext(captured, live).memoryPolicy).toEqual(denied)
+    }
+    const expanded = { ...deps, memoryScopes: ['user', 'workspace', 'project'] }
+    expect(createToolExecutionContext(captured, expanded).memoryPolicy).toEqual(discovery.memoryPolicy)
+    expect(createToolExecutionContext({ ...input, memoryPolicy: { enabled: true, scopes: [] } }, expanded)
+      .memoryPolicy).toEqual({ enabled: false, scopes: [] })
+  })
+
   it.each([true, false])('preserves the same preview fence for discovery and execution: %s', (designPreviewOnly) => {
     const input = { ...dispatchInput(new AbortController().signal), designPreviewOnly }
     const deps = {

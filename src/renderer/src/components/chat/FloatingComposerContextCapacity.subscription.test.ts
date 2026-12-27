@@ -55,7 +55,7 @@ describe('composer context and subscription popup', () => {
     vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined)
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
   })
-  afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks() })
+  afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
   const render = async (): Promise<void> => {
     await act(async () => root.render(createElement(FloatingComposerContextCapacity, {
       compact: false, route: 'chat', activeThreadId: 'thread', selectedModel: 'gpt', selectedProviderId: 'default',
@@ -143,6 +143,24 @@ describe('composer context and subscription popup', () => {
     expect(popup.querySelectorAll('[role="dialog"]')).toHaveLength(0)
     await act(async () => popup.querySelector<HTMLButtonElement>('[aria-label="Refresh subscription limits"]')!.click())
     expect(state.quota.refresh).toHaveBeenCalledOnce()
+  })
+
+  it('rolls changed figures but never rolls between subscription identities', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+    const select = (scopeKey: string, usedPercent: number) => {
+      state.quota.result = { ...quota, scopeKey, entry: { ...quota.entry!,
+        metrics: [{ id: 'weekly', label: 'Weekly', unit: 'percent', usedPercent }] } }
+    }
+    select('first', 30)
+    await render(); await open()
+    expect(document.querySelector('.kq-number')).toBeNull()
+    select('first', 32)
+    await render()
+    expect(document.querySelector('.kq-number[data-motion="down"] .kq-number-label')?.textContent).toBe('68% left')
+    select('second', 55)
+    await render()
+    expect(document.querySelector('.kq-number')).toBeNull()
+    expect(document.querySelector('[data-context-capacity-popover]')?.textContent).toContain('45% left')
   })
 
   it('revalidates on opening and hides previous-account figures while retaining the existing trigger', async () => {

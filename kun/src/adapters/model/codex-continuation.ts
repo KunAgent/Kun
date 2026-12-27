@@ -1,7 +1,8 @@
 import { createHash, type Hash } from 'node:crypto'
 
 type Item = Record<string, unknown>
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const digestJson = (json: string) => createHash('sha256').update(json).digest('hex')
+const digest = (value: unknown) => digestJson(JSON.stringify(value))
 const record = (v: unknown): v is Item => !!v && typeof v === 'object' && !Array.isArray(v)
 const only = (item: Item, keys: string[]) => Object.keys(item).every(key => keys.includes(key))
 
@@ -13,20 +14,31 @@ export type Continuation = {
   output?: CompletedOutput
 }
 
+export function supportsCodexInput(body: Item): boolean {
+  return Array.isArray(body.input) && body.store === false && body.stream === true &&
+    body.previous_response_id === undefined && body.conversation === undefined
+}
+
 // Compare the actual Responses input, after image eviction, argument repair,
 // history hygiene and all provider-specific projection. Keep hashes only.
 // Each item contributes a fixed-length digest, so boundaries are unambiguous.
 export function inspectCodexInput(body: Item, scope: string, previous?: Continuation) {
   const { input, stream: _stream, ...settings } = body
-  if (!Array.isArray(input) || body.store !== false || body.stream !== true ||
-      body.previous_response_id !== undefined || body.conversation !== undefined) return
-  const key = digest([scope, settings])
+  if (!supportsCodexInput(body) || !Array.isArray(input)) return
+  // Count the exact full HTTP JSON during prefix verification. A delta need
+  // not build a second, potentially multi-megabyte history string just for
+  // diagnostics and admission. The order of top-level keys does not affect size.
+  const envelope = JSON.stringify({ ...settings, stream: true, input: [] })
+  let fullBytes = Buffer.byteLength(envelope) + Math.max(0, input.length - 1)
+  const key = createHash('sha256').update(scope).update('\0').update(envelope).digest('hex')
   const hash = createHash('sha256')
   const prior = previous?.output
   let sameInput = false
   let matched = false
   for (let i = 0; i < input.length; i++) {
-    hash.update(digest(input[i]))
+    const json = JSON.stringify(input[i])
+    fullBytes += Buffer.byteLength(json)
+    hash.update(digestJson(json))
     if (previous && i + 1 === previous.inputLength) sameInput = hash.copy().digest('hex') === previous.inputPrefix
     if (prior && i + 1 === prior.length) matched = hash.copy().digest('hex') === prior.prefix
   }
@@ -39,7 +51,7 @@ export function inspectCodexInput(body: Item, scope: string, previous?: Continua
         input: input.slice(prior.length) })
     : undefined
   return {
-    reason, delta,
+    reason, delta, fullBytes,
     full: () => JSON.stringify({ type: 'response.create', ...settings, input }),
     baseline: { settings: key, inputLength: input.length, inputPrefix: hash.copy().digest('hex') },
     output: new CodexOutput(hash, key, input.length)

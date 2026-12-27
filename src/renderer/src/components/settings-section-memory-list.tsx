@@ -157,8 +157,9 @@ export function MemoryRecordList({
         filteredRecords.map((memory) => {
           const project = projectForMemory(memory)
           const isDirective = memory.authority === 'directive'
+          const unavailable = memory.timelineBodyUnavailable ? t('mtBodyUnavailable') : memory.timelineUnresolved ? t('mtUnresolved') : null
           const canPromote =
-            !isDirective &&
+            !isDirective && !memory.timelineManaged &&
             memory.scope !== 'project' &&
             memory.content.trim().length <= MEMORY_DIRECTIVE_MAX_CONTENT_CHARS
           return (
@@ -172,8 +173,8 @@ export function MemoryRecordList({
             >
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-[13px] font-medium text-ds-ink" title={memory.content}>
-                    {memoryPreview(memory.content)}
+                  <div className="truncate text-[13px] font-medium text-ds-ink" title={unavailable ?? memory.content}>
+                    {unavailable ?? memoryPreview(memory.content)}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ds-faint">
                     <span className="rounded bg-ds-hover/60 px-1.5 py-0.5 font-medium">{memory.scope}</span>
@@ -198,6 +199,8 @@ export function MemoryRecordList({
                         </span>
                       </span>
                     ) : null}
+                    {memory.timelineManaged ? <span>{t('mtTitle')}</span> : null}
+                    {memory.timelinePending ? <span className="text-amber-600">{t('mtPending')} ({memory.timelinePending})</span> : null}
                     {memory.disabledAt ? <span className="text-amber-600">{t('memoryDisabled')}</span> : null}
                     <span className="font-mono opacity-60">{memory.id.slice(0, 8)}</span>
                   </div>
@@ -241,6 +244,7 @@ export function MemoryRecordList({
                   {memory.disabledAt ? (
                     <button
                       type="button"
+                      disabled={memory.timelineBodyUnavailable}
                       onClick={() => onRestore(memory.id)}
                       className={settingsButtonClass({ variant: 'ghost', size: 'icon' })}
                       aria-label={t('memoryRestore')}

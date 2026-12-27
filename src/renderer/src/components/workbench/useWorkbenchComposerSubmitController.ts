@@ -1,14 +1,17 @@
+import { draftReference } from '../../term-learning/term-reference'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
-import { readComposerDraft } from '../../store/composer-draft-store'
 import { parseClawCommand } from '@shared/claw-commands'
 import { resolveCodeAgentPersona } from '../chat/code-agent-presets'
 import { parseGuiPlanCommand } from '../../plan/plan-command'
+import { parseSwarmCommand, SWARM_PREFIX } from '../../../../../kun/src/shared/swarm-command'
+import { graphAdmissionConflict, requestsUltraGraph } from '../../../../../kun/src/shared/ultra-routing'
+import { swarmCommandHint } from '../chat/floating-composer-commands'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { buildComposerFileContextPrompt } from '../../lib/composer-file-references'
 import { effectiveHarnessId } from '../../lib/ade-composer-harness'
-import { resolveCodeCanvasComposerRoute, codeCanvasAdvertisesShapeOps, codeCanvasAdvertisesExcalidraw } from '../../design/canvas/code-canvas'
+import { resolveCodeCanvasComposerRoute, resolveCodeCanvasEngine } from '../../design/canvas/code-canvas'
 import { useCanvasSelectionStore } from '../../design/canvas/canvas-selection-store'
 import { activePptReviewComposerContexts } from './workbench-ppt-review-context'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
@@ -24,7 +27,7 @@ import {
 import { readWorkbenchComposerFileContextEntries } from './workbench-composer-file-context'
 import { sendWorkbenchWritePrompt } from './workbench-write-send'
 import { mirrorWorkbenchClawCommand } from './workbench-claw-message-mirror'
-import { restoreChatComposerSnapshot } from './workbench-chat-prompt-state'
+import { captureChatComposer } from './workbench-chat-prompt-state'
 import { submitWorkbenchPlanIntent } from './workbench-plan-submit'
 import { buildWorkbenchClawHelpText } from './workbench-claw-help'
 export type { WorkbenchComposerSubmitController } from './workbench-composer-submit-types'
@@ -111,12 +114,12 @@ export function useWorkbenchComposerSubmitController({
     workspace,
     (key, options) => t(key, options)
   ), [t])
-  const sendWritePrompt = useCallback((value: string): void => sendWorkbenchWritePrompt({
+  const sendWritePrompt = useCallback<WorkbenchComposerSubmitController['sendWritePrompt']>((value, selection) => sendWorkbenchWritePrompt({
     activeThreadId, attachmentUploadEnabled, composerAttachments, composerMode, composerModel, composerProviderId,
     composerModelGroups, composerReasoningEffort, composerFastMode, getAttachmentScope, removeComposerAttachments,
     sendMessage, setAttachmentUploadError, setError, setInput,
     t: (key, options) => t(key, options), workspaceRoot
-  }, value), [
+  }, value, selection), [
     attachmentUploadEnabled,
     activeThreadId,
     removeComposerAttachments,
@@ -144,8 +147,29 @@ export function useWorkbenchComposerSubmitController({
             scheduleMissedPolicy: schedule.scheduleMissedPolicy
           }
         : {}
-      const v = (input ?? readComposerDraft()).trim()
       const attachmentScope = getAttachmentScope()
+      const { text, submissionGuard, consumeComposer, restoreComposer } = captureChatComposer({
+        route, activeThreadId, input, setInput, composerAttachments, composerFileReferences,
+        clearComposerAttachments, clearComposerFileReferences, restoreComposerAttachments, restoreComposerFileReferences
+      }, attachmentScope)
+      const v = text.trim()
+      const codeChat = route === 'chat' && taskSurface === 'code' && !activeSddDraft
+      const swarm = codeChat ? parseSwarmCommand(v) : null
+      const activeThread = threads.find((thread) => thread.id === activeThreadId)
+      const composerProviderKind = composerModelGroups.find((group) => group.providerId === composerProviderId)?.kind
+      const swarmError = () => {
+        const state = useChatStore.getState()
+        if (effectiveHarnessId(state.composerHarnessId ?? '', activeThread?.harnessId, composerProviderKind) !== 'kun') {
+          return t('kunAgentRequiredForWorkflow')
+        }
+        const hint = swarmCommandHint(state.graphEnabled, composerMode)
+        if (hint !== 'swarm.description') return t(hint)
+        return swarm ? null : t('swarm.missingTask')
+      }
+      if (swarm !== null) {
+        const error = swarmError()
+        if (error) return setError(error)
+      }
       const attachments = route === 'chat' || route === 'ade' || route === 'write' ? composerAttachments : []
       const documentAttachments = attachments.filter((attachment) => attachment.kind === 'document')
       const attachmentIds = attachments.map((attachment) => attachment.id)
@@ -180,7 +204,7 @@ export function useWorkbenchComposerSubmitController({
           : contextAttachmentCount > 0
             ? t('composerFileOnlyDisplay', { count: contextAttachmentCount })
             : t('composerImageOnlyDisplay')
-      const messageText = buildComposerDocumentContextPrompt(v || emptyPrompt, documentAttachments)
+      const messageText = buildComposerDocumentContextPrompt(swarm ?? (v || emptyPrompt), documentAttachments)
       const prepareChatMessage = async (): Promise<{ text: string; displayText?: string } | null> => {
         if (fileReferences.length === 0) {
           return {
@@ -218,28 +242,34 @@ export function useWorkbenchComposerSubmitController({
         void handleGuiPlanCommand(planCommand.kind === 'create' ? planCommand.request : undefined)
         return
       }
+      const reference = route === 'chat' || route === 'ade'
+        ? draftReference(threads.find((thread) => thread.id === activeThreadId)?.workspace || workspaceRoot, activeThreadId, v)
+        : {}
       if (route === 'chat' && (composerMode === 'plan' || composerMode === 'auto')) {
         const prepared = await prepareChatMessage()
-        if (!prepared) return
+        if (!prepared || !submissionGuard()) return
         await submitWorkbenchPlanIntent({
           mode: composerMode,
           text: prepared.text,
           overrides: {
             agentSurface: taskSurface,
+            submissionGuard,
+            ...(activeThreadId ? { expectedThreadId: activeThreadId } : {}),
             ...(prepared.displayText ? { displayText: prepared.displayText } : {}), ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(serviceTier ? { serviceTier } : {}), ...(attachmentIds.length ? { attachmentIds } : {}),
             ...(publicAttachments.length ? { attachments: publicAttachments } : {}), ...(userFileReferences.length ? { fileReferences: userFileReferences } : {}),
+            ...reference,
             ...scheduleOverrides
           },
           sendPlanTurn,
           requestAutoPlanBuild,
-          consumeComposer: () => { setInput(''); clearComposerAttachments(attachmentScope); clearComposerFileReferences() },
-          restoreComposer: () => restoreChatComposerSnapshot({ text: v, threadId: activeThreadId, attachments, fileReferences, scope: attachmentScope }, setInput, restoreComposerAttachments, restoreComposerFileReferences),
+          consumeComposer,
+          restoreComposer
         })
         return
       }
       if (route === 'write') {
-        sendWritePrompt(v)
+        sendWritePrompt(text)
         return
       }
       if (route === 'claw') {
@@ -337,21 +367,18 @@ export function useWorkbenchComposerSubmitController({
         return
       }
       const prepared = await prepareChatMessage()
-      if (!prepared) return
-      let outboundText = prepared.text
-      let outboundDisplay = prepared.displayText
-      let outboundGuiDesignCanvas = false, outboundGuiExcalidrawCanvas = false
+      if (!prepared || !submissionGuard()) return
+      // Keep the command outside any file envelope: the durable graph goal identifies this run on replay.
+      let outboundText = swarm ? SWARM_PREFIX + prepared.text : prepared.text
+      let outboundDisplay = swarm ? v : prepared.displayText
+      let canvasEngine: 'kun' | 'excalidraw' | undefined
       const chatState = useChatStore.getState()
-      const activeThread = threads.find((thread) => thread.id === activeThreadId)
-      const composerProviderKind = composerModelGroups.find(
-        (group) => group.providerId === composerProviderId
-      )?.kind
       const activeHarnessId = effectiveHarnessId(
         chatState.composerHarnessId ?? '',
         activeThread?.harnessId,
         composerProviderKind
       )
-      const codeCanvasRoute = resolveCodeCanvasComposerRoute({
+      const codeCanvasRoute = swarm ? null : resolveCodeCanvasComposerRoute({
         route,
         composerMode,
         harnessId: activeHarnessId,
@@ -369,34 +396,60 @@ export function useWorkbenchComposerSubmitController({
         })
         outboundDisplay = codeCanvasRoute.displayText
         const codeWorkspace = activeThread?.workspace || workspaceRoot
-        outboundGuiDesignCanvas = await codeCanvasAdvertisesShapeOps(codeWorkspace, activeThreadId)
-        outboundGuiExcalidrawCanvas = await codeCanvasAdvertisesExcalidraw(codeWorkspace, activeThreadId)
+        canvasEngine = activeThreadId ? await resolveCodeCanvasEngine(codeWorkspace, activeThreadId) : 'kun'
       }
       const pptReviewContexts = route === 'chat'
         ? await activePptReviewComposerContexts(workspaceRoot, activeThreadId)
         : []
+      // Migration and snapshot reads can outlive the chat that started them.
+      // Don't send its contents or clear the newly selected chat's draft.
+      if (!submissionGuard()) return
+      if (swarm !== null) {
+        const error = swarmError()
+        if (error) return setError(error)
+      }
+      // Only route the original, unambiguous request. Never infer permission from
+      // an attachment, quoted example, generated canvas brief or historical goal.
+      const current = useChatStore.getState()
+      const graphAvailable = codeChat && composerMode === 'agent' && current.graphEnabled &&
+        effectiveHarnessId(current.composerHarnessId ?? '', activeThread?.harnessId, composerProviderKind) === 'kun'
+      const ultraGraph = graphAvailable && reasoningEffort === 'kun-ultra' && !swarm && !schedule &&
+        !codeCanvasRoute && !attachments.length && !fileReferences.length && !pptReviewContexts.length &&
+        !activeThread?.parentThreadId && (!activeThread?.relation || activeThread.relation === 'primary') &&
+        outboundText === v && requestsUltraGraph(v)
+      const graph = Boolean(swarm) || ultraGraph
+      if (graph || (graphAvailable && current.composerOrchestration === 'graph')) {
+        const conflict = graphAdmissionConflict({ prompt: outboundText, reasoningEffort, orchestration: 'graph' })
+        if (conflict) return setError(t(conflict === 'sensitive' ? 'swarm.sensitive' : 'swarm.optOut'))
+      }
       const persona = chatState.composerPersonaEnabled
         ? resolveCodeAgentPersona(
             chatState.codeAgentPresets,
             chatState.composerPersonaId
           )
         : ''
-      setInput('')
-      clearComposerAttachments(attachmentScope)
-      if (route === 'chat') clearComposerFileReferences()
-      void sendMessage(outboundText, composerMode === 'plan' ? 'plan' : 'agent', {
+      consumeComposer()
+      const sent = await sendMessage(outboundText, composerMode === 'plan' ? 'plan' : 'agent', {
         agentSurface: taskSurface,
+        ...(graph ? { orchestration: 'graph' as const } : {}),
+        submissionGuard,
         ...(outboundDisplay ? { displayText: outboundDisplay } : {}),
-        ...(outboundGuiDesignCanvas ? { guiDesignCanvas: true } : outboundGuiExcalidrawCanvas ? { guiExcalidrawCanvas: true } : {}),
+        ...(canvasEngine === 'kun' ? { guiDesignCanvas: true } : canvasEngine === 'excalidraw' ? { guiExcalidrawCanvas: true } : {}),
+        ...((route === 'chat' || codeCanvasRoute) && activeThreadId ? { expectedThreadId: activeThreadId } : {}),
         ...(persona ? { persona } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(serviceTier ? { serviceTier } : {}),
         ...(attachmentIds.length ? { attachmentIds } : {}),
         ...(publicAttachments.length ? { attachments: publicAttachments } : {}),
         ...(userFileReferences.length ? { fileReferences: userFileReferences } : {}),
+        ...reference,
         ...(pptReviewContexts.length ? { composerContexts: pptReviewContexts } : {}),
         ...scheduleOverrides
+      }).catch((error: unknown) => {
+        restoreComposer()
+        throw error
       })
+      if (!sent) restoreComposer()
     })().catch((error: unknown) => {
       setError(error instanceof Error ? error.message : String(error))
     })

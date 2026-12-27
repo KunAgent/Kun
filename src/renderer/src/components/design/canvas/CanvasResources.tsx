@@ -12,13 +12,13 @@ const Icons = lazy(() => import('../DesignIconPicker'))
 const LibraryDialog = lazy(() => import('./CanvasResourceLibrary'))
 type Resource = 'icons' | 'patterns' | 'styles'
 
-type Props = { open: boolean; compact: boolean; onToggle: () => void; onClose: () => void }
+type Props = { iconOnly?: boolean; open: boolean; compact: boolean; onToggle: () => void; onClose: () => void }
 
-export function CanvasResources({ open, compact, onToggle, onClose }: Props): ReactElement {
+export function CanvasResources({ iconOnly, open, compact, onToggle, onClose }: Props): ReactElement {
   const { t } = useTranslation('common')
   const trigger = useRef<HTMLButtonElement>(null)
   const revision = useCanvasShapeStore(s => s.documentLoadRevision)
-  const showLabel = useCanvasViewportStore(s => s.containerWidth >= 440)
+  const showLabel = useCanvasViewportStore(s => !iconOnly && s.containerWidth >= 440)
   const [dialog, setDialog] = useState<{ kind: Resource; revision: number } | null>(null)
   const active = dialog?.revision === revision ? dialog.kind : null
   const show = (kind: Resource): void => {

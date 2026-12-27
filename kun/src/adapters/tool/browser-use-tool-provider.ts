@@ -265,6 +265,12 @@ export function buildBrowserUseToolProviders(
         )
       }
       const action = parsed.data
+      const canvas = context.canvasBrowserRequestId
+      if (canvas && (!context.activeToolCallId || context.clientSurface !== 'gui' || context.agentSurface !== 'code' ||
+          context.imContext || context.threadMode !== 'agent' || context.sandboxMode === 'read-only' ||
+          !['snapshot', 'click', 'scroll'].includes(action.action))) {
+        return toolError('unsupported_action', 'This turn only permits snapshot, click and scroll in the selected canvas window.')
+      }
       const approvalBoundary = isBrowserUseApprovalBoundaryAction(action)
       const approvalGrant = context.kunActionApprovalGrant
       if (
@@ -318,6 +324,8 @@ export function buildBrowserUseToolProviders(
         const result = await controller.execute({
           threadId: context.threadId,
           turnId: context.turnId,
+          ...(canvas ? { canvas: { phase: 'action' as const, clientRequestId: canvas, workspace: context.workspace,
+            callId: context.activeToolCallId } } : {}),
           action,
           ...(approvalBoundary && approvalGrant
             ? {
@@ -337,6 +345,9 @@ export function buildBrowserUseToolProviders(
         })
         return projectResult(result)
       } catch (error) {
+        if (canvas && action.action !== 'snapshot') {
+          return toolError('result_unknown', 'The canvas action may have run. Do not retry or switch tools; ask the user to check.')
+        }
         const code = typeof error === 'object' && error !== null && 'code' in error
           ? String(error.code).slice(0, 128)
           : 'browser_host_failed'

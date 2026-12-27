@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import type { FastContextRunScope } from '../../ports/tool-host.js'
 import type { GrepMatch, SourceCommandCapture } from './builtin-tool-types.js'
@@ -29,6 +29,7 @@ import {
   type FastContextScopeHintReason
 } from './fast-context-search-bounds.js'
 import { fastContextIdentifierOf, peekFastContextSymbolIndex } from './fast-context-symbol-index.js'
+import { isPathInsideOrEqual, sameFilesystemPath } from './workspace-path.js'
 
 export type FastContextGrepRequest = {
   pattern: string
@@ -37,6 +38,7 @@ export type FastContextGrepRequest = {
   literal: boolean
   /** JS twin of the pattern, used for columns and the scan fallback. */
   matcher: RegExp
+  textCacheScope: string
   root: string
   absolutePath: string
   /** Workspace-relative target; `.` is the workspace root. */
@@ -265,8 +267,21 @@ export async function runFastContextGrep(request: FastContextGrepRequest): Promi
     ? (peekFastContextSymbolIndex(request.root)?.lookup(identifier, request.ignoreCase) ?? [])
       .filter((entry) => under(entry.path, relativePath) && !isFastContextDiscoveryExcluded(entry.path, relativePath, request.bounds))
     : []
-  const definitionPaths = new Set(definitions.map((entry) => entry.path))
-  const definitionScopes = autoScope ? fastContextDefinitionScopes(definitionPaths) : []
+  const definitionPaths = new Set<string>()
+  if (definitions.length) {
+    // Cached paths may have been replaced by symlinks. Never pass them to rg
+    // as explicit targets (which follow links and bypass the current glob).
+    const physicalTarget = await realpath(request.absolutePath)
+    for (const { path } of definitions) {
+      const absolute = resolve(request.root, path)
+      if (!isPathInsideOrEqual(request.absolutePath, absolute)) continue
+      const physical = await realpath(absolute).catch(() => null)
+      if (physical && sameFilesystemPath(physical, resolve(physicalTarget, relative(request.absolutePath, absolute)))) {
+        definitionPaths.add(path)
+      }
+    }
+  }
+  const definitionScopes = autoScope && !request.glob ? fastContextDefinitionScopes(definitionPaths) : []
   const guardReason = atRoot && !request.glob ? largeWorkspaceReason(request) : null
   const refuse = (reason: FastContextScopeHintReason): FastContextGrepOutcome => ({
     kind: 'scope_required',
@@ -294,13 +309,18 @@ export async function runFastContextGrep(request: FastContextGrepRequest): Promi
     }
   }
   if (!phase && definitionScopes.length > 0) {
-    phase = await countCandidates(request, definitionScopes, relativePath)
-    noteTimeout(request, phase.timedOut)
-    for (const [path, count] of partialHinted?.candidates ?? []) {
-      if (!phase.candidates.has(path)) phase.candidates.set(path, count)
+    const scoped = await countCandidates(request, definitionScopes, relativePath)
+    noteTimeout(request, scoped.timedOut)
+    // A moved/renamed definition must not turn a live workspace search into
+    // an empty (or unrelated) package result. Keep the large-workspace guard.
+    if ([...definitionPaths].some((path) => scoped.candidates.has(path))) {
+      phase = scoped
+      for (const [path, count] of partialHinted?.candidates ?? []) {
+        if (!phase.candidates.has(path)) phase.candidates.set(path, count)
+      }
+      scope = 'definition_scope'
+      scopeHint = fastContextScopeHint('definition_scope', definitionScopes.join(', '))
     }
-    scope = 'definition_scope'
-    scopeHint = fastContextScopeHint('definition_scope', definitionScopes.join(', '))
   }
   if (!phase && guardReason) {
     if (!partialHinted || partialHinted.candidates.size === 0) return refuse(guardReason)
@@ -315,9 +335,6 @@ export async function runFastContextGrep(request: FastContextGrepRequest): Promi
   const candidates = new Map<string, FastContextCandidate>()
   for (const [path, matchCount] of phase.candidates) {
     candidates.set(path, { path, matchCount, definition: definitionPaths.has(path), hinted: isUnderFastContextHint(path, hints) })
-  }
-  for (const path of definitionPaths) {
-    if (!candidates.has(path)) candidates.set(path, { path, matchCount: 0, definition: true, hinted: isUnderFastContextHint(path, hints) })
   }
   const ranked = rankFastContextCandidates([...candidates.values()], terms)
   const chosen = ranked.slice(0, FAST_CONTEXT_RANKED_FILE_LIMIT).map((entry) => entry.path)

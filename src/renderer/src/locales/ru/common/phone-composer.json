@@ -599,6 +599,7 @@
   "conversationExportDocumentSources": "Источники",
   "conversationExportDocumentAttachment": "Вложение",
   "copySuccess": "Скопировано",
+  "copyRetryHint": "Не удалось скопировать. Нажмите ещё раз, чтобы повторить.",
   "copyFailed": "Не удалось скопировать",
   "interrupt": "Прервать",
   "toolCancel": "Остановить инструмент",

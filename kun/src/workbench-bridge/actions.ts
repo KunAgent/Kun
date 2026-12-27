@@ -17,6 +17,17 @@ import { reconcileWorkbenchCancellation } from './task-admission.js'
 import { projectWorkbenchReplacement } from './dispatch-replacement.js'
 import { resumeWaitingLinkPatch } from './usage-limit-wait.js'
 
+/** User acceptance records review of this exact result; it never merges or publishes anything. */
+export async function acceptWorkbenchResult(bridge: WorkbenchBridge, roomId: string, linkId: string, raw: unknown) {
+  const input = ResolveWorkbenchLinkSchema.parse(raw)
+  return decide(bridge, roomId, linkId, 'accept', input, current => {
+    if (current.status !== 'completed' || current.kind === 'watch' || current.acceptedAt || !current.result) {
+      throw new RoomStoreConflictError('Only completed, unaccepted deliverables can be accepted')
+    }
+    return { acceptedAt: new Date().toISOString() }
+  })
+}
+
 const LONG_RUNNING = ['code_task', 'work_task'] as const
 
 async function replayDecision(bridge: WorkbenchBridge, roomId: string, linkId: string, verb: string,

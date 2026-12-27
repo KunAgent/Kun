@@ -33,6 +33,19 @@ describe('application confirmation IPC', () => {
     expect(electron.showMessageBox).not.toHaveBeenCalled()
   })
 
+  it('accepts only a trusted non-empty document list and keeps discard off boolean dialogs', async () => {
+    const { event } = setup()
+    const choose = handlers.get('dialog:unsaved')!
+    await expect(choose(event, [])).rejects.toThrow()
+    await expect(choose({ ...event, senderFrame: null }, ['a.md'])).rejects.toThrow()
+    expect(electron.showProtectedDialog).not.toHaveBeenCalled()
+    electron.showProtectedDialog.mockResolvedValue('discard')
+    await expect(choose(event, ['a.md'])).resolves.toBe('discard')
+    expect(electron.showProtectedDialog.mock.calls[0][1]).toMatchObject({ files: ['a.md'],
+      discardLabel: '放弃修改', cancelLabel: '继续编辑', confirmLabel: '保存并关闭' })
+    await expect(handlers.get('dialog:confirm')!(event, { message: 'Confirm?' })).resolves.toBe(false)
+  })
+
   it('uses a single-action notice for alerts and does not create authorization', async () => {
     const { event } = setup(false)
     electron.showProtectedDialog.mockResolvedValue(false)

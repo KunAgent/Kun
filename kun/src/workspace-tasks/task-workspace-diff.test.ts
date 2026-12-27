@@ -72,6 +72,16 @@ describe('task-workspace diff assembly', () => {
     ])
   })
 
+  it('matches list and detail identities and invalidates only a changed patch at equal line counts', async () => {
+    const current = record(await workspace())
+    const before = await taskWorkspaceDiffList(current, artifacts)
+    const after = await taskWorkspaceDiffList(current, { get: async () => PATCH.replace('+new', '+alt') })
+    const detail = await taskWorkspaceDiffFile(current, artifacts, 'a.ts')
+    expect(detail?.patchDigest).toBe(before.files[0].patchDigest)
+    expect(after.files[0].patchDigest).not.toBe(before.files[0].patchDigest)
+    expect(after.files[1].patchDigest).toBe(before.files[1].patchDigest)
+  })
+
   it('returns patch and worktree text for a small file', async () => {
     const dir = await workspace()
     await writeFile(join(dir, 'a.ts'), 'keep\nnew\nmore\n')

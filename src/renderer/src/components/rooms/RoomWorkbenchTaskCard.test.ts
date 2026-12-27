@@ -50,7 +50,9 @@ describe('Room workbench task card', () => {
     mocks.subscribe.mockReset().mockImplementation((listener: (event: unknown) => void) => { emit = listener; return () => undefined })
   })
   afterEach(() => { if (renderer) act(() => renderer?.unmount()); renderer = undefined })
-  const mount = async () => { await act(async () => { renderer = create(createElement(RoomWorkbenchTaskCard, { room, message })) }) }
+  const showDetails = async () => { await act(async () => {
+    renderer!.root.findByProps({ 'aria-label': 'Show task details' }).props.onClick() }) }
+  const mount = async (answeredRequests?: ReadonlySet<string>) => { await act(async () => { renderer = create(createElement(RoomWorkbenchTaskCard, { room, message, answeredRequests })) }) }
 
   it('shows the proposal and starts the task only when the user accepts', async () => {
     mocks.client.get.mockResolvedValue(link())
@@ -127,9 +129,19 @@ describe('Room workbench task card', () => {
     await act(async () => { emit({ roomId: 'room', kind: 'workbench.link.updated', payload: { linkId: 'link-1' } }); await Promise.resolve() })
     expect(text(renderer!)).toContain('Fixed the reconnect logic.')
     expect(text(renderer!)).toContain('2 files changed')
+    expect(text(renderer!)).not.toContain('npm test')
+    await showDetails()
     expect(text(renderer!)).toContain('npm test')
     await act(async () => { button(renderer!, 'Open in Code')!.props.onClick(); await Promise.resolve() })
     expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({ id: 'link-1', status: 'completed' }))
+  })
+
+  it.each([['checks_failed', 'Checks failed'], ['unverified', 'Finished, not verified'],
+    ['passed', 'Review passed']] as const)('distinguishes completion from %s', async (status, label) => {
+    mocks.client.get.mockResolvedValue(link({ status: 'completed', turnId: 'target', review: { status, turnId: 'target' } }))
+    await mount()
+    expect(text(renderer!)).toContain(label)
+    expect(text(renderer!)).not.toContain('Done')
   })
 
   it('shows the stored final outcome rather than only a progress-like first line', async () => {
@@ -145,12 +157,29 @@ describe('Room workbench task card', () => {
       model: { harnessId: 'codex', credentialMode: 'native-login' as const, model: 'gpt-fixture' } } }
     mocks.client.get.mockResolvedValue(link({ request, status: 'running', threadId: 'thread-1' }))
     await mount()
+    expect(text(renderer!)).not.toContain('gpt-fixture')
+    await showDetails()
     expect(text(renderer!)).toContain('gpt-fixture')
     expect(renderer!.root.findByProps({ 'data-workbench-agent': 'codex' })).toBeTruthy()
     mocks.client.get.mockResolvedValue(link({ request, status: 'completed', threadId: 'thread-1' }))
     await act(async () => { emit({ roomId: 'room', kind: 'workbench.link.updated', payload: { linkId: 'link-1' } }) })
     expect(renderer!.root.findByProps({ 'data-workbench-agent': 'codex' })).toBeTruthy()
     expect(button(renderer!, 'Stop')).toBeUndefined()
+  })
+
+  it('settles into one line and does not repeat an outcome the Agent already reported', async () => {
+    const result = { summary: 'Checked.', finalExcerpt: '**Fixed the filter.** All tests pass.\n\n### Cause', changedFiles: ['src/a.ts'],
+      commands: [{ command: 'export PATH=/opt/bin:$PATH NO_COLOR=1; npx vitest run', exitCode: 0 }], finishedAt: '2026-09-29T00:10:00.000Z' }
+    mocks.client.get.mockResolvedValue(link({ status: 'completed', threadId: 'thread-1', outcomeRequestId: 'report-1', result }))
+    await mount(new Set(['report-1']))
+    expect(text(renderer!)).toContain('1 files changed')
+    expect(text(renderer!)).not.toContain('Fixed the filter.')
+    act(() => renderer!.unmount())
+    await mount(new Set(['another-request']))
+    expect(text(renderer!)).toContain('Fixed the filter. All tests pass.')
+    expect(text(renderer!)).not.toMatch(/\*\*|###/)
+    await showDetails()
+    expect(renderer!.root.findAllByType('code').map(textOf)).toEqual(['npx vitest run'])
   })
 
   it('cancel editing discards unsaved choices before starting', async () => {

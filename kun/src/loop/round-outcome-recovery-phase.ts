@@ -1,4 +1,5 @@
 import { makeErrorItem } from '../domain/item.js'
+import { collectTurnPaths } from '../domain/turn-change-paths.js'
 import type { ToolResultTurnItem } from '../contracts/items.js'
 import type { ToolCallLike } from '../ports/tool-host.js'
 import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
@@ -252,34 +253,18 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
     return this.failToolSuppressionRecovery(input.threadId, input.turnId)
   }
 
-  async failToolSuppressionRecovery(threadId: string, turnId: string): Promise<'failed'> {
-    const message =
-      'Turn stopped because repeated tool calls were suppressed and the model still did not produce a final answer.'
+  async failToolSuppressionRecovery(threadId: string, turnId: string, fastContextSynthesis = false): Promise<'failed'> {
+    const code = fastContextSynthesis ? 'fast_context_synthesis_violation' : 'tool_loop_suppressed'
+    const message = fastContextSynthesis
+      ? 'Fast Context requested tools during final synthesis instead of returning a conclusion.'
+      : 'Turn stopped because repeated tool calls were suppressed and the model still did not produce a final answer.'
     this.toolSuppressionRecoveryStepsByTurn.delete(turnId)
     this.deps.suppressGoalResume(turnId, 'stalled')
-    this.deps.rememberFailure(turnId, {
-      error: message,
-      code: 'tool_loop_suppressed',
-      severity: 'error'
-    })
-    await this.deps.events.record({
-      kind: 'error',
-      threadId,
-      turnId,
-      message,
-      code: 'tool_loop_suppressed',
-      severity: 'error'
-    })
+    this.deps.rememberFailure(turnId, { error: message, code, severity: 'error' })
+    await this.deps.events.record({ kind: 'error', threadId, turnId, message, code, severity: 'error' })
     await this.deps.turns.applyItem(
       threadId,
-      makeErrorItem({
-        id: this.deps.ids.next('item_error'),
-        turnId,
-        threadId,
-        message,
-        code: 'tool_loop_suppressed',
-        severity: 'error'
-      })
+      makeErrorItem({ id: this.deps.ids.next('item_error'), turnId, threadId, message, code, severity: 'error' })
     )
     return 'failed'
   }
@@ -430,6 +415,9 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
     const prepared = input.prepared
     const base: ToolDispatchInput = {
       calls,
+      // The dispatcher also observes writes that finish earlier in this batch.
+      ...(calls.some(call => call.toolName === 'verify_changes')
+        ? { verificationPaths: [...collectTurnPaths(prepared.history, input.turnId)] } : {}),
       ...(prepared.activeGoalRevision ? { activeGoalRevision: prepared.activeGoalRevision } : {}),
       threadId: input.threadId,
       turnId: input.turnId,
@@ -467,6 +455,9 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
       ...(prepared.toolDiscoveryContext.collaborationEverEnabled !== undefined
         ? { collaborationEverEnabled: prepared.toolDiscoveryContext.collaborationEverEnabled }
         : {}),
+      memoryPolicy: prepared.toolDiscoveryContext.memoryPolicy,
+      executionTaskToolsRequested: prepared.toolDiscoveryContext.executionTaskToolsRequested,
+      ultraPlanning: prepared.toolDiscoveryContext.ultraPlanning,
       ...(prepared.toolDiscoveryContext.executionUnitKind
         ? { executionUnitKind: prepared.toolDiscoveryContext.executionUnitKind }
         : {}),
@@ -482,6 +473,7 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
       activeSkillIds: prepared.skillResolution.activeSkillIds,
       allowedToolNames: prepared.allowedToolNames,
       extensionToolCatalogEpoch: prepared.extensionToolCatalogEpoch,
+      codeModeMethods: input.codeModeMethods,
       toolProviderKinds: input.toolProviderKinds,
       approvalPolicy: prepared.approvalPolicy,
       approvalReviewer: prepared.approvalReviewer,

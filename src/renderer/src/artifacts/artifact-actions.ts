@@ -1,5 +1,7 @@
 import type { NormalizedThread } from '../agent/types'
 import { useChatStore } from '../store/chat-store'
+import { threadDocumentId } from '../design/thread-whiteboard'
+import { activeDesignThreadForWorkspace } from '../design/design-thread-registry'
 import { useCodeCanvasDesignSurface } from '../design/code-canvas-design-surface'
 import { requestCodeCanvasPanelOpen } from '../lib/code-canvas-panel-event'
 import { normalizeWorkspaceRoot } from '../lib/workspace-path'
@@ -18,10 +20,11 @@ export function sourceThreadFor(
   }
   if (artifact.designDocumentId) {
     const root = normalizeWorkspaceRoot(artifact.workspaceRoot)
-    return threads.find((thread) =>
-      thread.designProfile?.documentTarget.documentId === artifact.designDocumentId &&
-      normalizeWorkspaceRoot(thread.workspace) === root
-    ) ?? null
+    const documentId = artifact.designDocumentId
+    const projectThreads = threads.filter((thread) => normalizeWorkspaceRoot(thread.workspace) === root)
+    return projectThreads.find((thread) => thread.designProfile?.documentTarget.documentId === documentId) ??
+      activeDesignThreadForWorkspace(root, documentId, projectThreads.filter((thread) => !thread.designProfile)) ??
+      projectThreads.find((thread) => !thread.designProfile && threadDocumentId(thread.id) === documentId) ?? null
   }
   return null
 }
@@ -72,15 +75,17 @@ export async function openDesignCanvas(artifact: LibraryArtifact): Promise<void>
   const store = useChatStore.getState()
   const source = sourceThreadFor(artifact, store.threads)
   const threadId = await ensureConversation(artifact)
-  if (!threadId) return
+  if (!threadId || useChatStore.getState().activeThreadId !== threadId) return
   const boardArtifactId = source?.designProfile?.documentTarget.boardArtifactId
   useCodeCanvasDesignSurface.getState().showDesignDocument(
     threadId,
     artifact.workspaceRoot,
     artifact.designDocumentId,
-    boardArtifactId ? { boardArtifactId } : undefined
+    // An unowned historical drawing is a preview, not a new conversation's
+    // implicit writable target. Explicit continuation uses the normal fork flow.
+    source ? { boardArtifactId } : { readOnly: true }
   )
-  requestCodeCanvasPanelOpen()
+  requestCodeCanvasPanelOpen({ threadId })
 }
 
 export async function openWhiteboard(artifact: LibraryArtifact): Promise<void> {

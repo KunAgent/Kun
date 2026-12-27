@@ -1,3 +1,6 @@
+import { translationConfigured, translationRoute } from '@shared/chat-translation'
+import { keyboardEventToShortcut } from '@shared/keyboard-shortcuts'
+import { draftBinding, serviceName, startTranslation, useChatTranslation } from './translation/chat-translation'
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { useChatStore } from '../../store/chat-store'
@@ -7,6 +10,7 @@ import {
   isPromptEnhanceUndoShortcut,
   promptEnhanceReducer,
   resolvePromptEnhanceTarget,
+  type DraftTranslation,
   type PromptEnhanceState,
   type PromptEnhanceTarget
 } from './composer-prompt-enhance-state'
@@ -17,6 +21,10 @@ const EMPTY_GROUPS: ModelProviderModelGroup[] = []
 
 export type ComposerPromptEnhance = {
   visible: boolean
+  optimizeVisible: boolean
+  translationReady: boolean
+  translation: ReturnType<typeof useChatTranslation>
+  translate: (kind?: DraftTranslation['kind']) => void
   /** False while the composer itself cannot be edited (e.g. a thread is loading). */
   editable: boolean
   running: boolean
@@ -57,7 +65,14 @@ export function useComposerPromptEnhance(options: {
   const inputRef = useRef(options.input)
   inputRef.current = options.input
   const bridgeReady = typeof window !== 'undefined' && typeof window.kunGui?.optimizePrompt === 'function'
-  const visible = options.available && settings?.enabled === true && bridgeReady
+  const translationContext = useChatTranslation()
+  const translation = options.available ? translationContext : null
+  const translationKey = translation && `${translationRoute(translation.settings)}:${translation.settings.draftLanguage}`
+  const translationJob = useRef<ReturnType<typeof startTranslation> | null>(null)
+  const optimizeVisible = options.available && settings?.enabled === true && bridgeReady
+  const visible = optimizeVisible || !!translation
+  const translationReady = !!translation && !state.undo?.translation &&
+    (translation.settings.draftLanguage === 'en' ? /\p{Script=Han}/u : /[a-z]/i).test(options.input)
   const target = resolvePromptEnhanceTarget({
     settings: settings ?? { providerId: '', model: '' },
     providerId: options.providerId,
@@ -69,8 +84,22 @@ export function useComposerPromptEnhance(options: {
 
   const { activeThreadId, editable, input, setInput, textareaRef, setCursor } = options
   const pendingSelection = useRef<{ text: string; threadId: typeof activeThreadId } | null>(null)
-  const replaceDraft = (text: string): void => {
+  const replaceDraft = (text: string, translated = false): void => {
     pendingSelection.current = { text, threadId: activeThreadId }
+    const field = textareaRef.current
+    // Electron clears the native undo history on a programmatic textarea.value write.
+    // Commit the translation as one edit so undo after a later keystroke still works.
+    if (translated && field && document.activeElement === field && field.value === inputRef.current &&
+        typeof document.execCommand === 'function') {
+      const locked = field.readOnly
+      try {
+        field.readOnly = false
+        field.select()
+        document.execCommand('insertText', false, text)
+      } finally {
+        field.readOnly = locked
+      }
+    }
     setInput(text)
   }
 
@@ -87,11 +116,50 @@ export function useComposerPromptEnhance(options: {
   }, [activeThreadId, editable, input, setCursor, state, textareaRef])
 
   const cancel = useCallback((): void => {
+    if (translationJob.current) {
+      translationJob.current.cancel()
+      translationJob.current = null
+      dispatch({ type: 'cancelled' })
+      return
+    }
     const running = stateRef.current.running
     if (!running) return
     dispatch({ type: 'cancelled' })
     void window.kunGui?.cancelPromptOptimization?.({ requestId: running.requestId }).catch(() => undefined)
   }, [])
+
+  useLayoutEffect(() => () => {
+    if (translationJob.current) cancel()
+  }, [translationKey, activeThreadId, cancel])
+
+  const translate = (kind: DraftTranslation['kind'] = 'draft'): void => {
+    if (!translation || !editable || state.running || translationJob.current) return
+    const config = translation.settings
+    if (!translationConfigured(config) || (kind === 'polish' && config.backend !== 'llm')) {
+      translation.openSettings()
+      return
+    }
+    const action = { kind, language: config.draftLanguage }
+    if (!input.trim()) return dispatch({ type: 'blocked', notice: { kind: 'translation', code: 'empty', action } })
+    const job = startTranslation(config, { kind, text: input })
+    translationJob.current = job
+    const { requestId } = job
+    dispatch({ type: 'started', requestId, source: input, label: serviceName(config), translation: action })
+    textareaRef.current?.focus()
+    void job.result.then((result) => {
+      if (translationJob.current !== job) return
+      translationJob.current = null
+      if (result.ok && inputRef.current === input) {
+        replaceDraft(result.text, true)
+        dispatch({ type: 'translated', requestId, text: result.text })
+        return
+      }
+      dispatch({ type: 'cancelled' })
+      if (!result.ok && result.code === 'cancelled') return
+      const code = result.ok || inputRef.current !== input ? 'stale' : result.code
+      dispatch({ type: 'blocked', notice: { kind: 'translation', code, action } })
+    })
+  }
 
   const onClick = (): void => {
     const decision = decidePromptEnhanceClick({ state, text: options.input, target })
@@ -120,7 +188,7 @@ export function useComposerPromptEnhance(options: {
 
   const onUndo = (): void => {
     const undo = stateRef.current.undo
-    if (!undo) return
+    if (!undo || inputRef.current !== undo.enhanced || stateRef.current.running) return
     replaceDraft(undo.original)
     dispatch({ type: 'undone' })
   }
@@ -131,6 +199,20 @@ export function useComposerPromptEnhance(options: {
     if (state.running && event.key === 'Escape') {
       event.preventDefault()
       cancel()
+      return true
+    }
+    if (state.running?.translation && event.key === 'Enter') {
+      event.preventDefault()
+      return true
+    }
+    // Option can produce a dead key on macOS. Never take over a composition or AltGr input.
+    if (translation?.settings.draftShortcut && event.altKey && !event.defaultPrevented &&
+        !event.nativeEvent?.isComposing && !event.getModifierState?.('AltGraph') &&
+        keyboardEventToShortcut({ key: /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key,
+          ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: true
+        }) === draftBinding(translation.settings.draftShortcutKey)) {
+      event.preventDefault()
+      if (!event.repeat) translate()
       return true
     }
     if (isPromptEnhanceUndoShortcut(event, state, options.input)) {
@@ -157,5 +239,5 @@ export function useComposerPromptEnhance(options: {
     dispatch({ type: 'reset' })
   }, [options.activeThreadId, cancel])
 
-  return { visible, editable: options.editable, running: state.running !== null, state, target, onClick, onUndo, onDismiss, handleKeyDown }
+  return { visible, optimizeVisible, translationReady, translation, translate, editable: options.editable, running: state.running !== null, state, target, onClick, onUndo, onDismiss, handleKeyDown }
 }

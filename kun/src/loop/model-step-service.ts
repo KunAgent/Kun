@@ -1,3 +1,4 @@
+import { available as codeModeMethods } from '../codemode/policy.js'
 import { dirname } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -6,14 +7,21 @@ import type { TurnItem } from '../contracts/items.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
 import { kunAgentTransfer, kunUltraMode } from '../ports/model-client.js'
 import { supportsUltraParallelTools } from './kun-ultra.js'
-import { ultraBatch } from './kun-ultra-workflow.js'
+import { ultraRunStatus } from './kun-ultra-workflow.js'
+import { turnExecutionPolicy } from './turn-execution-policy.js'
+import { UltraInvestigation } from './ultra-investigation.js'
+import { classifyToolDispatchLane } from './tool-dispatch-policy.js'
+import type { RoundOutcomeInput } from './round-outcome-coordinator.js'
 import { makeToolCallItem } from '../domain/item.js'
 import { resolveWorkspacePath } from '../adapters/tool/builtin-tool-utils.js'
 import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
 import { filterGoalContextsForActiveGoal } from './continuation-instructions.js'
 import { modelClientDiagnostics } from './model-client-diagnostics.js'
+import { estimateTurnItemsTokens } from './model-request-estimator.js'
+import type { HistoryCompactionOutcome } from './history-compaction-service.js'
 import { recoverModelContextOverflow } from './model-context-overflow-recovery.js'
 import { modelStepRequestBudget } from './model-step-request-budget.js'
+import { withOptionalResponseStyle } from './model-request-composer.js'
 import {
   assumedWindowOutputBudget,
   describeContextCapFailure,
@@ -37,6 +45,14 @@ export type { ModelStepServiceDeps } from './model-step-service-types.js'
 export { buildExtensionProfileInstruction } from './model-step-preparation-helpers.js'
 
 export class ModelStepService extends ModelStepPreparationService {
+  private readonly investigations = new Map<string, UltraInvestigation>()
+
+  async cancelInvestigations(turnId: string): Promise<void> {
+    const group = this.investigations.get(turnId)
+    this.investigations.delete(turnId)
+    await group?.join(true)
+  }
+
   private readonly workspaceCheckpointGates = new Map<string, Promise<void>>()
 
   constructor(deps: ModelStepServiceDeps) {
@@ -51,12 +67,21 @@ export class ModelStepService extends ModelStepPreparationService {
     maxToolCallsPerStep = normalizeTurnLimits(this.deps.turnLimits).maxToolCallsPerStep,
     contextOverflowRetryAttempt = 0
   ): Promise<ModelRoundOutcome> {
+    let group = this.investigations.get(turnId)
+    // Reserve a real synthesis step; never spend the last step on speculation.
+    if (group && (!group.canRead || stepIndex + 1 >= (this.deps.turnLimits?.maxSteps ?? Infinity))) {
+      await group.join()
+      this.investigations.delete(turnId)
+      group = undefined
+    }
+    const prior = group?.beginRead() ?? 0
     const preparation = await this.prepareModelStep(
       threadId,
       turnId,
       signal,
       stepIndex,
-      contextOverflowRetryAttempt > 0 ? { reserveModelRequest: false } : undefined
+      { maxCalls: maxToolCallsPerStep, investigationOnly: !!group,
+        ...(contextOverflowRetryAttempt > 0 ? { reserveModelRequest: false } : {}) }
     )
     if (typeof preparation === 'string') return preparation
     const {
@@ -95,26 +120,43 @@ export class ModelStepService extends ModelStepPreparationService {
       skillContextInstructions,
       modeInstruction, recordMemoryRetrieved
     } = preparation
-    if (turn.reasoningEffort === 'kun-ultra' && !hardRequiredToolName && !softRequiredToolName &&
-        !boundedFinalSynthesis && !forceToolSuppressionFinalAnswerRecovery && !this.deps.readOnlyChild &&
-        !contextOverflowRetryAttempt && stepIndex + 1 < (this.deps.turnLimits?.maxSteps ?? Infinity)) {
-      const calls = ultraBatch({ thread, turn, prepared, tools: requestToolSpecs, step: stepIndex,
-        limit: maxToolCallsPerStep, nextId: prefix => this.deps.ids.next(prefix) })
-      if (calls.length) {
-        // Share permission, approval, cancellation and result handling without a fictional model request.
-        if (signal.aborted) return 'aborted'
-        for (const [index, call] of calls.entries()) {
-          const itemId = `item_tool_${turnId}_${call.callId}`
-          await this.deps.turns.applyItem(threadId, makeToolCallItem({ ...call, id: itemId, threadId, turnId,
-            meta: { origin: 'kun-ultra' } }))
-          await this.deps.events.record({ kind: 'tool_call_ready', threadId, turnId, itemId,
-            callId: call.callId, toolName: call.toolName, readyCount: index + 1 })
-        }
-        return this.deps.roundOutcome.resolve({ threadId, turnId, turn, prepared,
-          streamed: { kind: 'tool_calls', snapshot: { text: '', reasoning: '', stopReason: 'tool_calls', toolCalls: calls } },
-          modelProviderId: providerId, modelReasoningEffort: modelRoute.reasoningEffort ?? 'auto',
-          toolProviderMetadata, toolKinds, toolProviderKinds, svgCompletion })
+    const decision = preparation.ultraDecision
+    if (group && (decision?.phase !== 'investigate' || decision.calls.length || !preparation.callableTools.length)) {
+      // The snapshot may predate the last completion. Rebuild it after the fence.
+      await group.join(decision?.reason === 'opt_out' || decision?.reason === 'sensitive')
+      this.investigations.delete(turnId)
+      return signal.aborted ? 'aborted' : 'continue'
+    }
+    if (decision?.calls.length) {
+      const { calls } = decision
+      if (signal.aborted) return 'aborted'
+      for (const [index, call] of calls.entries()) {
+        const itemId = `item_tool_${turnId}_${call.callId}`
+        await this.deps.turns.applyItem(threadId, makeToolCallItem({ ...call, id: itemId, threadId, turnId,
+          meta: { origin: 'kun-ultra' },
+          ...(decision.phase === 'investigate' && decision.batches ? {
+            ultraResearch: { batch: decision.batches, scope: decision.scopes?.[index] }
+          } : {}) }))
+        await this.deps.events.record({ kind: 'tool_call_ready', threadId, turnId, itemId,
+          callId: call.callId, toolName: call.toolName, readyCount: index + 1 })
       }
+      const round: RoundOutcomeInput = { threadId, turnId, turn, prepared,
+        streamed: { kind: 'tool_calls', snapshot: { text: '', reasoning: '', stopReason: 'tool_calls', toolCalls: calls } },
+        modelProviderId: providerId, modelReasoningEffort: modelRoute.reasoningEffort ?? 'auto',
+        toolProviderMetadata, toolKinds, toolProviderKinds, svgCompletion }
+      const policy = { approvalPolicy: prepared.approvalPolicy, toolProviderKinds }
+      // A separate parent read is speculative. For narrow batches or a scope
+      // already searched, dispatch the same children together and synthesize once.
+      if (decision.phase === 'investigate' && calls.length > 1 && decision.assessment?.complexity === 'large' &&
+          !decision.contextReady && preparation.remainingSteps > 2 && !prepared.activeGoalRevision &&
+          calls.every(call => classifyToolDispatchLane(call, policy) === 'delegation') &&
+          preparation.callableTools.some(t => classifyToolDispatchLane({ toolName: t.name, toolKind: t.toolKind,
+            arguments: {}, callId: '' }, policy) === 'read_only')) {
+        this.investigations.set(turnId, new UltraInvestigation(signal, calls,
+          (call, childSignal) => this.deps.roundOutcome.dispatchInvestigation(round, call, childSignal)))
+        return 'continue'
+      }
+      return this.deps.roundOutcome.resolve(round)
     }
     const clientDiagnostics = modelClientDiagnostics(this.deps.model, providerId)
     const threadProfileInstruction = buildThreadProfileInstruction(thread.systemPrompt)
@@ -159,6 +201,10 @@ export class ModelStepService extends ModelStepPreparationService {
             : this.deps.threadStore.get(threadId))
       return filterGoalContextsForActiveGoal(candidate, latest?.goal)
     }
+    const windowContextTokens = () => {
+      const context = preparation.windowContext()
+      return context ? estimateTurnItemsTokens([context]) : 0
+    }
     const firstCompaction = await this.deps.historyCompaction.compactIfNeeded({
       items,
       model,
@@ -172,6 +218,7 @@ export class ModelStepService extends ModelStepPreparationService {
       toolSpecs: requestToolSpecs,
       requestOverheadTokens,
       requestInputTokens,
+      windowContextTokens,
       outputBudgetTokens,
       requestHardCapTokens, requestMaxInputTokens,
       reserveModelRequest: () => this.deps.budgetGate.reserveAdditionalModelRequest(threadId, turnId)
@@ -180,6 +227,14 @@ export class ModelStepService extends ModelStepPreparationService {
     // Window-mode context that must ride the NEXT model request: the durable
     // per-window initialization (persisted after transitions) plus one
     // transient budget notice. Both stay out of the immutable system prefix.
+    const requestHistory = async (outcome: HistoryCompactionOutcome) => {
+      const projected = await projectCompactedGoalHistory(outcome.history, outcome.compacted)
+      const history = projected.some(item => item.kind === 'runtime_context_source')
+        ? projected.filter(item => item.kind !== 'runtime_context_source') : projected
+      if (!outcome.windowTransition) return history
+      const context = await preparation.rebuildWindowContext()
+      return context ? [...history, context] : history
+    }
     let windowContextInstructions = collectWindowContextInstructions(firstCompaction.history, firstCompaction.notice)
     const postCompactionBudgetGate = await this.deps.budgetGate.recheckReservedMainModelRequest(
       threadId,
@@ -205,7 +260,8 @@ export class ModelStepService extends ModelStepPreparationService {
       }
       return 'stop'
     }
-    let history = await projectCompactedGoalHistory(firstCompaction.history, firstCompaction.compacted)
+    let windowAnchor = firstCompaction.windowAnchor
+    let history = await requestHistory(firstCompaction)
     let fallbackCompactionAttempted = false
     let fallbackCompactionApplied = false
     let replacedTokens = firstCompaction.replacedTokens
@@ -272,16 +328,19 @@ export class ModelStepService extends ModelStepPreparationService {
         toolSpecs: requestToolSpecs,
         requestOverheadTokens,
         requestInputTokens: inputTokens,
+        includesWindowHandoff: true,
+        windowContextTokens,
         outputBudgetTokens: outputReserveTokens,
         requestHardCapTokens, requestMaxInputTokens,
         allowModelSummary: false,
         reserveModelRequest: () => this.deps.budgetGate.reserveAdditionalModelRequest(threadId, turnId)
       })
       if (signal.aborted) return 'aborted'
-      history = await projectCompactedGoalHistory(fallbackCompaction.history, fallbackCompaction.compacted)
+      windowAnchor = fallbackCompaction.windowAnchor
+      history = await requestHistory(fallbackCompaction)
       // The fallback may have transitioned to a NEW window: re-collect from
       // the REBUILT history so the retried request never carries stale init.
-      windowContextInstructions = collectWindowContextInstructions(history, fallbackCompaction.notice ?? firstCompaction.notice)
+      windowContextInstructions = collectWindowContextInstructions(fallbackCompaction.history, fallbackCompaction.notice ?? firstCompaction.notice)
       fallbackCompactionApplied = fallbackCompaction.compacted
       replacedTokens += fallbackCompaction.replacedTokens
       composedRequest = await composeForwardedModelRequest({
@@ -367,11 +426,25 @@ export class ModelStepService extends ModelStepPreparationService {
       fallbackCompactionAttempted,
       fallbackCompactionApplied
     })
+    // All required inputs and output capacity are fixed. A preference may use
+    // spare space only; it never changes the next tool's allowance or recovery.
+    const contextThresholds = this.deps.compactor.thresholds(model, providerId)
+    if (preparation.optionalResponseStyle && !firstCompaction.triggered && !fallbackCompactionAttempted &&
+        !contextOverflowRetryAttempt && !firstCompaction.notice) {
+      const headroom = Math.min(
+        contextThresholds.softThreshold - 1,
+        requestMaxInputTokens ?? Infinity,
+        requestHardCapTokens - Math.max(outputBudgetTokens, outputReserveTokens)
+      ) - Math.max(inputTokens, requestInputTokens)
+      composedRequest = withOptionalResponseStyle(composedRequest, preparation.optionalResponseStyle, headroom)
+    }
     const { request: composedModelRequest, rawInputTokens, sentInputTokens, tokenEconomy } = composedRequest
-    const allowUltraParallelTools = maxToolCallsPerStep > 1 && composedModelRequest.tools.length > 0 &&
+    const serialOnly = turnExecutionPolicy(turn, prepared.history)?.allowParallelExecution === false
+    const allowUltraParallelTools = !serialOnly && maxToolCallsPerStep > 1 && composedModelRequest.tools.length > 0 &&
       !composedModelRequest.requiredToolName && !softRequiredToolName && composedModelRequest.parallelToolCalls !== false
     const request = {
       ...composedModelRequest,
+      ...(serialOnly && supportsUltraParallelTools(modelCapabilities) ? { parallelToolCalls: false } : {}),
       ...(turn.reasoningEffort === 'persistent' ? { persistentTurnStartedAt: turn.startedAt ?? turn.createdAt } : {}),
       ...(turn.reasoningEffort === 'kun-ultra' ? {
         [kunUltraMode]: { allowParallelTools: allowUltraParallelTools },
@@ -394,7 +467,6 @@ export class ModelStepService extends ModelStepPreparationService {
     // cleaner to silently rewrite it.
     const sourceResultBudgetTokens = sourceResultBudgetTokensFor(modelCapabilities,
       { inputTokens, outputReserveTokens, requestHardCapTokens, requestMaxInputTokens })
-    const contextThresholds = this.deps.compactor.thresholds(model, providerId)
     const contextWindowTokens = modelCapabilities.contextWindowTokens ??
       Math.max(contextThresholds.softThreshold, contextThresholds.hardThreshold)
     await this.deps.events.record({
@@ -450,10 +522,19 @@ export class ModelStepService extends ModelStepPreparationService {
       unavailableAttachmentCount,
       activeSkillIds: skillResolution.activeSkillIds
     }
+    // Report only committed item identities that survived the final projection.
+    // A successful control-tool call alone is not evidence of a resumed request.
+    const contextMode = this.deps.historyCompaction.modeFor?.(threadId, turnId)
+    const anchorId = windowAnchor?.userId
+    const contextWindowItemId = windowAnchor && request.history.some(item =>
+      item.kind === 'user_message' && item.turnId === turnId && item.id === anchorId
+    ) ? windowAnchor.itemId : undefined
+    const contextSummaryItemId = request.history.find(item => item.kind === 'compaction' && item.replacedTokens > 0)?.id
     const modelContextCount = request.history.filter((item) => item.kind === 'model_context').length
     let effectiveActingModelRoute: ActingTurnModelRoute = actingModelRoute
     let streamRouteResolved = false
     const streamed = await this.deps.modelRoundEngine.run({
+      investigationOnly: !!group,
       threadId,
       turnId,
       signal,
@@ -473,11 +554,17 @@ export class ModelStepService extends ModelStepPreparationService {
       preSendDetails: {
         model: request.model,
         ...clientDiagnostics,
+        ...(request.providerId ? { providerId: request.providerId } : {}),
+        reasoningEffort: request.reasoningEffort ?? 'auto',
+        ...(request.serviceTier ? { serviceTier: request.serviceTier } : {}),
         historyItems: request.history.length,
         toolCount: request.tools.length,
         promptCachePartition: promptCachePartition.hash,
         promptCachePhase: promptCachePartition.phase,
         modelContextCount,
+        ...(contextMode ? { contextMode } : {}),
+        ...(contextWindowItemId ? { contextWindowItemId } : {}),
+        ...(contextSummaryItemId ? { contextSummaryItemId } : {}),
         replayedAttachmentMessageCount: replayedMessageAttachments.length,
         replayedAttachmentCount,
         unavailableAttachmentCount,
@@ -572,11 +659,26 @@ export class ModelStepService extends ModelStepPreparationService {
       })
       return 'failed'
     }
+    if (group && streamed.kind === 'completed') {
+      // A normal stop without a read means the parent finished its independent
+      // slice. Do not start speculative model calls after each partial report.
+      // The next step rebuilds history with all paired results for synthesis.
+      if (streamed.snapshot.stopReason === 'stop') {
+        await group.join()
+        this.investigations.delete(turnId)
+      } else await group.waitForProgress(prior)
+      return signal.aborted ? 'aborted' : 'continue'
+    }
     const effectivePrepared: PreparedTurnContext =
       effectiveActingModelRoute === actingModelRoute
         ? prepared
         : { ...prepared, actingModelRoute: effectiveActingModelRoute }
-    return this.deps.roundOutcome.resolve({
+    const outcome = await this.deps.roundOutcome.resolve({
+      ...(!request.requiredToolName && !boundedFinalSynthesis && !forceToolSuppressionFinalAnswerRecovery &&
+        request.tools.some(t => t.name === 'code_mode') ? {
+          codeModeMethods: codeModeMethods(preparation.callableTools, request.tools)
+        } : {}),
+      ...(group ? { investigationOnly: true } : {}),
       threadId,
       turnId,
       streamed,
@@ -587,6 +689,7 @@ export class ModelStepService extends ModelStepPreparationService {
       ...(forceToolSuppressionFinalAnswerRecovery || boundedFinalSynthesis
         ? { toolCallsDisabled: true }
         : {}),
+      ...(boundedFinalSynthesis && toolContext.fastContext ? { fastContextSynthesis: true } : {}),
       turn,
       prepared: effectivePrepared,
       ...(effectiveActingModelRoute.providerId
@@ -599,6 +702,13 @@ export class ModelStepService extends ModelStepPreparationService {
       toolProviderKinds,
       svgCompletion
     })
+    if (group && outcome === 'continue') await group.waitForProgress(prior)
+    // Only a terminal parent response crosses this boundary, never a child or a recovery step.
+    if (decision && outcome === 'stop' && !group && !signal.aborted) {
+      const anchor = prepared.history.find(item => item.turnId === turnId && item.kind === 'user_message')
+      if (anchor) await this.deps.turns.updateItem(threadId, anchor.id, { ultra: ultraRunStatus(decision, true) })
+    }
+    return outcome
   }
 
   private async ensureWorkspaceCheckpoint(

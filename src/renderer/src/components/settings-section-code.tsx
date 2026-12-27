@@ -1,6 +1,6 @@
 import { settingsButtonClass } from './settings-button'
 import { FolderOpen, GitBranch, History } from 'lucide-react'
-import { Suspense, useState, type ReactElement } from 'react'
+import { Suspense, useId, useState, type ReactElement } from 'react'
 import { SettingRow, SettingsCard, SettingsTabPanel, SettingsTabs } from './settings-controls'
 import { CheckpointSettingsPanel } from './settings-section-general-checkpoints'
 import { lazySection } from './settings-lazy-section'
@@ -38,28 +38,30 @@ function FolderSettingRow({
   onReset: () => void
   onBrowse: () => void
 }): ReactElement {
+  const errorId = useId()
   return (
     <SettingRow
       title={title}
       description={description}
       wideControl
       control={
-        <div className="grid w-full min-w-0 gap-2">
+        <div className="grid w-full min-w-0 gap-1">
           <div className="flex min-w-0 flex-wrap gap-2">
             <input
               className={`${pathInputClass} flex-1 basis-64`}
+              aria-describedby={error ? errorId : undefined}
               value={value}
               onChange={(e) => onChange(e.target.value)}
               placeholder={placeholder}
             />
-            <button type="button" onClick={onBrowse} className={settingsButtonClass({ className: 'shrink-0' })}>
+            <button type="button" aria-describedby={error ? errorId : undefined} onClick={onBrowse} className={settingsButtonClass({ className: 'shrink-0' })}>
               {browseLabel}
             </button>
             <button type="button" onClick={onReset} className={settingsButtonClass({ variant: 'ghost', className: 'shrink-0' })}>
               {resetLabel}
             </button>
           </div>
-          {error ? <p className="text-[13px] leading-5 text-amber-700 dark:text-amber-300">{error}</p> : null}
+          {error ? <p id={errorId} role="alert" className="ds-type-secondary text-ds-status-warning">{error}</p> : null}
         </div>
       }
     />

@@ -135,10 +135,18 @@ export function buildHeaders(token?: string): Record<string, string> {
   }
 }
 
-export async function readJsonResponse(res: Response): Promise<JsonRecord> {
+// iLink sends 64-bit IDs as JSON numbers. Only the reviver's source still has
+// the exact digits; stringifying the rounded Number would merge adjacent IDs.
+function reviveWeixinMessageId(key: string, value: unknown, context?: { source?: string }): unknown {
+  if (key !== 'message_id' || typeof value !== 'number' || Number.isSafeInteger(value)) return value
+  const raw = context?.source
+  return raw && /^\d+$/.test(raw) ? raw : value
+}
+
+export async function readJsonResponse(res: Response, reviver?: Parameters<typeof JSON.parse>[1]): Promise<JsonRecord> {
   const text = await res.text()
   try {
-    return text ? JSON.parse(text) as JsonRecord : {}
+    return text ? JSON.parse(text, reviver) as JsonRecord : {}
   } catch {
     return { message: text.trim() || res.statusText }
   }
@@ -184,7 +192,7 @@ export async function apiPost(
     body: JSON.stringify(body),
     signal: requestSignal(options.timeoutMs, options.signal)
   })
-  const data = await readJsonResponse(res)
+  const data = await readJsonResponse(res, endpoint === 'ilink/bot/getupdates' ? reviveWeixinMessageId : undefined)
   if (!res.ok) {
     throw new Error(`${options.label} ${res.status}: ${recordString(data, 'message') || JSON.stringify(data)}`)
   }

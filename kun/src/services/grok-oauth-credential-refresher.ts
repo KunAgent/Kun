@@ -225,16 +225,18 @@ export async function refreshStoredGrokOAuthCredentials(
   const refreshToken = typeof tokens.refresh_token === 'string' && tokens.refresh_token
     ? tokens.refresh_token
     : credentials.refreshToken
+  const userId = extractJwtString(tokens.id_token, accessToken, 'sub') ??
+    extractJwtString(tokens.id_token, accessToken, 'user_id') ?? credentials.userId
+  if (credentials.userId && userId !== credentials.userId) {
+    throw new Error('Grok token refresh returned a different account. Sign in again.')
+  }
   return {
     kind: 'grok-oauth',
     accessToken,
     refreshToken,
     expiresAt: expiresAtFromTokens(tokens, accessToken, nowMs()),
     email: extractJwtString(tokens.id_token, accessToken, 'email') ?? credentials.email,
-    userId:
-      extractJwtString(tokens.id_token, accessToken, 'sub') ??
-      extractJwtString(tokens.id_token, accessToken, 'user_id') ??
-      credentials.userId,
+    userId,
     issuer,
     clientId: credentials.clientId || GROK_OAUTH_CLIENT_ID
   }

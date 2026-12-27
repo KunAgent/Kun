@@ -113,6 +113,7 @@ test('shared Ubuntu test matrix covers every original npm test component with fo
   for (const command of ['npm run test:extensions', 'npm run test:packaging', 'npm run test:release-workflows', 'npm --prefix kun run test:scripts']) {
     assert.ok(commands.includes(command), command)
   }
+  assert.ok(commands.includes('npm --prefix kun run test:memory-growth'))
   const steps = shared.jobs.vitest.steps
   assert.equal(steps.find(step => step.name === 'GUI unit tests').run, 'npx vitest run --shard=${{ matrix.shard }}/4')
   const kun = steps.find(step => step.name === 'Kun unit tests with native ABI routing')
@@ -125,6 +126,35 @@ test('shared Ubuntu test matrix covers every original npm test component with fo
   assert.equal(release.jobs.tests.if, release.jobs.quality.if)
 })
 
+test('manual Runtime memory comparisons use the same isolated suite on each platform', () => {
+  const config = workflow('runtime-memory.yml')
+  assert.deepEqual(Object.keys(config.on), ['workflow_dispatch'])
+  const job = config.jobs.memory
+  assert.deepEqual(job.strategy.matrix.os, ['ubuntu-latest', 'macos-latest', 'windows-latest'])
+  assert.equal(job['runs-on'], '${{ matrix.os }}')
+  const suite = job.steps.find(step => step.run === 'npm --prefix kun run test:memory-growth')
+  assert.equal(suite.env.KUN_MEMORY_SOAK_MINUTES, '${{ inputs.minutes }}')
+  assert.ok(config.on.workflow_dispatch.inputs.minutes.options.every(value => Number(value) < job['timeout-minutes']))
+})
+
+test('manual memory runs measure a built desktop without inheriting the build heap override', () => {
+  const { steps } = workflow('runtime-memory.yml').jobs.memory
+  const build = steps.findIndex(step => step.run === 'npm run build:app')
+  assert.ok(build > 0)
+  const samples = steps.filter(step => step.run?.includes('npm run smoke:idle-memory'))
+  assert.deepEqual(samples.map(step => step.if), ["runner.os == 'Linux'", "runner.os != 'Linux'"])
+  for (const sample of samples) {
+    assert.ok(steps.indexOf(sample) > build)
+    assert.equal(sample.env?.NODE_OPTIONS, undefined)
+    assert.match(sample.run, /--report-only --idle-seconds 45/)
+  }
+  assert.match(samples[0].run, /xvfb-run -a/)
+  const upload = steps.find(step => step.uses === 'actions/upload-artifact@v4')
+  assert.equal(upload.with.name, 'desktop-memory-${{ matrix.os }}-${{ github.sha }}')
+  assert.equal(upload.with.path, 'dist/idle-memory-smoke/idle-memory-report.json')
+  assert.equal(upload.with['if-no-files-found'], 'error')
+})
+
 test('parallel packaging preserves required cross-version and prepared-restart candidate gates', () => {
   for (const name of ['windows-cross-version', 'windows-prepared-restart']) {
     const job = pr.jobs[name]
@@ -134,7 +164,8 @@ test('parallel packaging preserves required cross-version and prepared-restart c
     if (name === 'windows-cross-version') {
       assert.deepEqual(job.strategy.matrix.include, [
         { source: 'pull-request', baseline: '0.4.3' },
-        { source: 'pull-request', baseline: '0.4.6' }
+        { source: 'pull-request', baseline: '0.4.6' },
+        { source: 'pull-request', baseline: '0.4.11' }
       ])
       assert.equal(job.strategy['fail-fast'], false)
     } else {
@@ -168,8 +199,8 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
     name => name === './package.json' ? { version } : require(name),
     { env: { GUI_UPGRADE_BASELINE: baseline } }
   )
-  for (const baseline of ['0.4.3', '0.4.6']) {
-    for (const version of ['0.4.8', '0.4.10', '0.5.0', '1.0.0']) checkVersion(version, baseline)
+  for (const { baseline } of job.strategy.matrix.include) {
+    for (const version of ['0.4.12', '0.5.0', '1.0.0']) checkVersion(version, baseline)
     for (const version of ['0.4.0', baseline]) {
       assert.throws(() => checkVersion(version, baseline), /must be newer/)
     }
@@ -183,7 +214,7 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
   const smoke = job.steps.find(step => step.run?.includes('node scripts/smoke-gui-upgrade.cjs'))
   assert.match(smoke.run, /--directory cross-version-candidate --version \$version --baseline-version \$env:GUI_UPGRADE_BASELINE/)
   assert.match(smoke.run, /\$version = node -p "require\('\.\/package\.json'\)\.version"/)
-  assert.match(smoke.run, /GUI_UPGRADE_BASELINE -eq '0\.4\.6'\) \{ 'normal,busy,rollback,manual' \}/)
+  assert.ok(smoke.run.includes("GUI_UPGRADE_BASELINE -in @('0.4.6', '0.4.11')) { 'normal,busy,rollback,manual' }"))
   assert.match(smoke.run, /else \{ 'normal,busy,rollback' \}/)
   const report = 'windows-cross-version-${{ matrix.baseline }}-pull-request.json'
   assert.ok(smoke.run.includes(`--report ${report}`))
@@ -194,6 +225,6 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
   assert.ok(stage.run.includes(`--output ${upload.with.path}`))
   const expand = (template, row) => template.replace('${{ matrix.baseline }}', row.baseline)
   for (const template of [job.name, report, upload.with.name, upload.with.path]) {
-    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, 2)
+    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, job.strategy.matrix.include.length)
   }
 })

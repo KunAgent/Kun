@@ -1,6 +1,6 @@
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3'
 
-export const MEMORY_INDEX_SCHEMA_VERSION = 2
+export const MEMORY_INDEX_SCHEMA_VERSION = 5
 
 export function migrateMemoryIndex(db: BetterSqliteDatabase): void {
   db.exec(`
@@ -65,6 +65,18 @@ export function migrateMemoryIndex(db: BetterSqliteDatabase): void {
     // Existing V1 rows only ever stored 'reference'; the default backfills them.
     db.exec("ALTER TABLE memory_records ADD COLUMN authority TEXT NOT NULL DEFAULT 'reference'")
   }
+  if (!memoryRecordsHasColumn(db, 'fact_group')) {
+    db.exec('ALTER TABLE memory_records ADD COLUMN fact_group TEXT')
+  }
+  if (currentVersion < 4) {
+    // V1–3 may lack concept tokens, fact keys or normalized time bounds.
+    db.exec("UPDATE memory_records SET canonical_hash = ''")
+  } else if (currentVersion === 4) {
+    // V5 recognizes additional bilingual fact groups even on unchanged records.
+    // Only active rows carry fact keys. Backfill rebuilds from canonical JSON.
+    db.exec("UPDATE memory_records SET canonical_hash = '' WHERE lifecycle = 'active'")
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS memory_records_fact_idx ON memory_records(fact_group) WHERE fact_group IS NOT NULL')
   // Must run after the column exists: a V1 table only gains it via ALTER above.
   db.exec(`
     CREATE INDEX IF NOT EXISTS memory_records_authority_idx

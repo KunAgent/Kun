@@ -107,6 +107,8 @@ export type KunActionApprovalGrant = {
 }
 
 export type ToolHostContext = {
+  /** Host-only grant attached to a single foreground dispatch. */
+  codeModeGrant?: import('../codemode/policy.js').Grant
   /** Host-authored shared metadata snapshot. [] keeps the restricted fallback, undefined is an ordinary turn. */
   attachmentAliases?: AttachmentAliases
   /** Host-authored room step scope, never accepted from model arguments. */
@@ -204,6 +206,10 @@ export type ToolHostContext = {
   collaborationEnabled?: boolean
   /** Allows read/stop/answer controls after new delegation is disabled. */
   collaborationEverEnabled?: boolean
+  /** Host-computed task demand, separate from permission to collaborate. */
+  executionTaskToolsRequested?: boolean
+  /** Host-owned eligibility, independent of the model's native effort level. */
+  ultraPlanning?: boolean
   /**
    * Execution-unit classification for the owning thread. P0 has no worker
    * execution unit yet, so ADE workers leave this unset until task
@@ -268,8 +274,16 @@ export type ToolHostContext = {
   approvedExternalWriteTargets?: readonly ApprovedExternalWriteTarget[]
   /** Internal one-call Kun approval proof, visible only while executing the approved tool. */
   kunActionApprovalGrant?: Readonly<KunActionApprovalGrant>
+  /** Host-observed paths for focused verification; only used to narrow the live Git diff. */
+  verificationPaths?: readonly string[]
+  /** A host-owned follow-up must never fall back to an unrelated workspace diff. */
+  watchVerificationPaths?: readonly string[]
+  /** Host-only local implementation ceiling. Never an external write grant. */
+  watchSourceOnly?: boolean
   /** Host-injected active tool-call id. Callers cannot supply or persist it. */
   activeToolCallId?: string
+  /** Host-internal, never derived from an action argument. */
+  canvasBrowserRequestId?: string
   /** Kun runtime data root; used to allow sandbox-safe reads of background shell output files. */
   runtimeDataDir?: string
   /** Store used to offload oversized tool results from model context. */

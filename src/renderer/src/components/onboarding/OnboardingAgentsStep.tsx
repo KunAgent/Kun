@@ -3,7 +3,7 @@ import { Check, RotateCw, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings'
 import type { ManagedHarnessAccountId } from '../../../../../kun/src/contracts/harness-accounts'
-import { getProvider } from '../../agent/registry'
+import { rescanLocalAgents } from '../../store/local-agent-discovery'
 import { loadHarnesses, useHarnessStore } from '../../store/harness-store'
 import { AgentIcon } from '../agent-icon'
 import { OnboardingAgentCard } from './OnboardingAgentCard'
@@ -35,11 +35,11 @@ export function OnboardingAgentsStep({ settings, patch, beforeCheck, onManageAcc
 
   const lists = onboardingAgentLists(rows, settings)
   const scanning = rescanning || (rows.length === 0 && rowsLoading) || (lists.installed.length === 0 && lists.detecting)
-  const failedToList = !scanning && rows.length === 0 && Boolean(rowsError)
+  const failedToList = !scanning && Boolean(rowsError)
   const statuses = lists.installed.map((row) => onboardingAgentStatus(row, settings))
   const connected = statuses.filter((status) => status === 'connected').length
   const needLogin = statuses.filter((status) => status === 'login').length
-  const connectable = lists.installed.filter((row, index) => statuses[index] === 'ready' &&
+  const connectable = lists.installed.filter((row, index) => statuses[index] === 'ready' && !settings.disabledIds.includes(row.definition.id) &&
     slot.active !== row.definition.id && !slot.queue.includes(row.definition.id))
 
   const connect = (id: string): void => setSlot((current) => enqueueOnboardingAgent(current.queue, current.active, id))
@@ -48,13 +48,9 @@ export function OnboardingAgentsStep({ settings, patch, beforeCheck, onManageAcc
   const rescan = async (): Promise<void> => {
     setRescanning(true)
     try {
-      const probe = getProvider().probeHarness
-      if (probe) {
-        await Promise.allSettled(lists.installed
-          .filter((row, index) => statuses[index] !== 'connected')
-          .map((row) => probe(row.definition.id)))
-      }
-      await loadHarnesses(true, { waitMs: 3_000 })
+      await rescanLocalAgents(rows, settings.disabledIds)
+    } catch {
+      // The shared catalog exposes the failure through rowsError.
     } finally {
       setRescanning(false)
     }
@@ -86,7 +82,7 @@ export function OnboardingAgentsStep({ settings, patch, beforeCheck, onManageAcc
         <button type="button" className="kun-onb-btn" disabled={scanning} onClick={() => { void rescan() }} data-onboarding-agents-rescan>
           <RotateCw size={14} strokeWidth={2} aria-hidden="true" />{t('onboarding.agents.rescan')}
         </button>
-        {lists.installed.length ? (
+        {connectable.length || (connected > 0 && connected === lists.installed.length) ? (
           <button
             type="button"
             className="kun-onb-btn is-accent"

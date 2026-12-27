@@ -21,6 +21,7 @@ export type TopicBriefWaitingItem = {
   dispatchIntentId?: string
   workerId?: string
   questionId?: string
+  workspaceId?: string
   createdAt: string
   answeredAt?: string
   answer?: string
@@ -75,8 +76,22 @@ export type OpenProjectBoardPanelDetail = {
   highlightSeq?: number
   /** Optional board card id to highlight/reveal on the board. */
   highlightCardId?: string
-  /** Toggle behavior when clicking the capsule's board segment. */
+  /** If the conversation's Tasks panel is already open, collapse it instead. */
   toggle?: boolean
+}
+
+export const OPEN_TASK_WORKSPACE_REVIEW_EVENT = 'kun:open-task-workspace-review'
+
+export type OpenTaskWorkspaceReviewDetail = {
+  threadId?: string
+  workspaceId?: string
+}
+
+export function requestOpenTaskWorkspaceReview(detail: OpenTaskWorkspaceReviewDetail = {}): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent<OpenTaskWorkspaceReviewDetail>(OPEN_TASK_WORKSPACE_REVIEW_EVENT, {
+    detail
+  }))
 }
 
 export function requestOpenProjectBoardPanel({ filterThreadId, ...detail }: OpenProjectBoardPanelDetail & {

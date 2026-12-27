@@ -5,6 +5,8 @@ import { posix, win32 } from 'node:path'
 import type { ShellConfig } from './builtin-tool-types.js'
 import { resolveWindowsShellCandidates, WINDOWS_POWERSHELL_COMMAND_ARGS, windowsSystemRoot } from './windows-shell-resolver.js'
 import { spawnOwnedProcess } from '../../process/owned-process.js'
+import { isVerificationCommand } from '../../process/verification-command.js'
+import { verificationEnv } from '../../process/verification-queue.js'
 
 type SpawnSyncLike = typeof spawnSync
 type SpawnLike = typeof spawn
@@ -354,7 +356,8 @@ export function createShellCommandRunner(options: ShellCommandRunnerOptions = {}
     candidates,
     async spawn(command, spawnOptions) {
       const attempts: ShellSpawnAttempt[] = []
-      const safeEnv = shellSpawnEnv(spawnOptions.env ?? env, platform)
+      const sanitized = shellSpawnEnv(spawnOptions.env ?? env, platform)
+      const safeEnv = isVerificationCommand(command) ? verificationEnv(sanitized) : sanitized
       const baseChildOptions: SpawnOptions = {
         ...spawnOptions,
         windowsHide: spawnOptions.windowsHide ?? true,

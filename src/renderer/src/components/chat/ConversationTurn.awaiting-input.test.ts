@@ -70,6 +70,48 @@ describe('ConversationTurn awaiting-input progress row', () => {
     expect(html).not.toContain('Thinking')
   })
 
+  it.each([true, false])('keeps the remote receipt outside folded work (processing: %s)', async processing => {
+    const input: Extract<ChatBlock, { kind: 'user_input' }> = {
+      kind: 'user_input', id: 'ui', requestId: 'input', status: 'submitted', answeredBy: 'mobile',
+      answeredAt: '2026-12-26T09:36:04', questions: [
+        { header: 'Input', id: 'q', question: 'Which market?', options: [] },
+        { header: 'Input', id: 's', question: 'Which sizes?', options: [] }
+      ], answers: [
+        { id: 'q', label: 'Overseas', value: 'Overseas' },
+        { id: 's', label: 'Sizes', value: 'Sizes', values: ['10', '50'] }
+      ]
+    }
+    const render = (block: ChatBlock) => renderTurn({ turnId: 'turn_1',
+      user: { kind: 'user', id: 'user', text: 'Research' }, blocks: [
+        { kind: 'assistant', id: 'before', text: 'Clarify the market.' }, block,
+        { kind: 'assistant', id: 'after', text: 'Comparing prices.' }
+      ] }, processing)
+    const html = render(input)
+    expect(html.match(/<details[^>]*data-answer-source="mobile"[^>]*>/g)).toHaveLength(1)
+    expect(html).not.toMatch(/<details[^>]* open/)
+    expect(html).not.toContain('Answer below')
+    expect(html).toContain('Phone answer')
+    expect(html).toContain('09:36:04')
+    expect(html).toContain('Authorized phone')
+    expect(html).toContain('Answer applied')
+    expect(html).toContain('Which sizes?')
+    expect(html).toContain('10, 50')
+    expect(html.indexOf('Overseas')).toBeLessThan(html.indexOf('Comparing prices.'))
+    const remote = render({ ...input, answeredBy: 'remote', answeredAt: undefined })
+    expect(remote).toContain('Authorized remote device')
+    expect(remote).not.toMatch(/Phone answer|KunApp|Invalid Date/)
+    await i18n.changeLanguage('zh')
+    try {
+      const zh = render(input)
+      for (const label of ['手机回答', '回答记录', '原问题', '回答来源', 'KunApp · 已授权的手机', '答案已生效']) {
+        expect(zh).toContain(label)
+      }
+      expect(render({ ...input, answeredBy: 'remote' })).not.toContain('手机')
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+  })
+
   it('keeps the generic progress label for a stale pending request from history', () => {
     const html = renderTurn(
       {

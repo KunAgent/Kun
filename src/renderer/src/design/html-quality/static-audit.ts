@@ -1,5 +1,6 @@
 import type { DesignHtmlQualityAuditInput, DesignHtmlQualityFinding } from './types'
 import { stripHtmlComments, styleContent, textContent } from './helper-index'
+import { auditExperience } from './static-audit-experience'
 import { inspectHtmlSource } from './static-audit-responsive'
 import { auditDocumentAndStateQuality } from './static-audit-document-and-states'
 import { auditProductAndMarketingQuality } from './static-audit-product-and-marketing'
@@ -22,6 +23,7 @@ export function auditDesignHtmlQuality(input: DesignHtmlQualityAuditInput): Desi
   auditLayoutAndInteractionQuality(input, ctx, findings)
   auditAccessibilityAndPrototypeQuality(input, ctx, findings)
   if (responsive) {
+    auditExperience(input, responsive, findings)
     findings.push(...responsive.findings)
   }
   return findings

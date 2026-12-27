@@ -1,5 +1,6 @@
 import { access, readFile } from 'node:fs/promises'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../process/owned-process.js'
+import { verificationEnv, withVerificationSlot } from '../../process/verification-queue.js'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { LocalTool } from './local-tool-host.js'
 import { shellSpawnEnv, workspaceRoot } from './builtin-tool-utils.js'
@@ -8,6 +9,9 @@ export const VERIFY_CHANGES_TOOL_NAME = 'verify_changes'
 
 const TOOL_TIMEOUT_SECONDS = 60 * 60
 const MAX_OUTPUT_CHARS = 24_000
+// Git output is input to the planner, not a display preview. Slicing its tail
+// can drop this turn's files and accidentally schedule other sessions' tests.
+const MAX_PATH_LIST_CHARS = 2 * 1024 * 1024
 const SOURCE_EXTENSION = /\.[cm]?[jt]sx?$/i
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
 
@@ -44,7 +48,8 @@ export function createVerifyChangesLocalTool(
     name: VERIFY_CHANGES_TOOL_NAME,
     description:
       'Run project-aware acceptance checks for files changed in the workspace. ' +
-      'The focused scope selects adjacent Vitest tests and typecheck scripts; full also runs lint and build scripts. ' +
+      'Focused selects adjacent Vitest tests and typechecks for changes in this turn when known, otherwise the workspace diff. ' +
+      'Full uses the workspace diff and adds lint and build. Checks queue across sessions. ' +
       'Use after code changes and fix failures before finishing.',
     inputSchema: {
       type: 'object',
@@ -55,36 +60,35 @@ export function createVerifyChangesLocalTool(
     },
     policy: 'on-request',
     toolKind: 'command_execution',
-    execute: async (args, context, onUpdate) => {
+    execute: async (args, context, onUpdate) => withVerificationSlot(context.abortSignal, async () => {
+      // Read the live diff after admission, not before a potentially long wait.
       const root = workspaceRoot(context.workspace)
-      const scope = args.scope === 'full' ? 'full' : 'focused'
-      const changedFiles = await listChangedFiles(
+      const scope = !context.watchVerificationPaths && args.scope === 'full' ? 'full' : 'focused'
+      const workspaceChanges = await listChangedFiles(
         root,
         context.abortSignal,
         TOOL_TIMEOUT_SECONDS,
         operations
       )
-      if (changedFiles.length === 0) {
+      // A known turn scope may narrow the Git diff, never widen it to another
+      // session's files. Only the explicit full mode requests the entire diff.
+      const paths = context.watchVerificationPaths ?? context.verificationPaths
+      const observed = new Set(paths?.map(path => resolve(root, path)))
+      const matched = scope === 'focused' && paths
+        ? workspaceChanges.filter(path => observed.has(resolve(root, path)))
+        : workspaceChanges
+      const changedFiles = context.watchVerificationPaths && matched.length !== observed.size ? [] : matched
+      const required = new Set((paths ?? changedFiles).filter(path => SOURCE_EXTENSION.test(path))
+        .map(path => relative(root, resolve(root, path)).replaceAll('\\', '/')))
+      const { commands, targets } = await planVerification(root, changedFiles, scope)
+      if (!commands.length) {
         return {
           output: {
-            status: 'skipped',
-            scope,
-            changed_files: [],
-            checks: [],
-            summary: 'No changed files were detected in the workspace.'
-          }
-        }
-      }
-
-      const commands = await planVerificationCommands(root, changedFiles, scope)
-      if (commands.length === 0) {
-        return {
-          output: {
-            status: 'skipped',
-            scope,
-            changed_files: changedFiles,
-            checks: [],
-            summary: 'No supported project verification scripts were found.'
+            status: 'skipped', scope, changed_files: changedFiles, checked_files: [],
+            unchecked_files: [...required], checks: [],
+            summary: changedFiles.length ? 'No supported project verification scripts were found.'
+              : paths?.length ? 'The requested files were not found in the live Git diff. No other files were substituted.'
+                : 'No changed files were detected in the workspace.'
           }
         }
       }
@@ -92,6 +96,7 @@ export function createVerifyChangesLocalTool(
       const checks: VerificationCheck[] = []
       const runCommand = operations.runCommand ?? runVerificationCommand
       for (const command of commands) {
+        context.abortSignal.throwIfAborted()
         const check = await runCommand(command, {
           signal: context.abortSignal,
           timeoutSeconds: TOOL_TIMEOUT_SECONDS
@@ -122,16 +127,25 @@ export function createVerifyChangesLocalTool(
         }
       }
 
+      // A successful package-wide command does not say which source files it
+      // included. Count only explicitly targeted files after the checks finish.
+      const unchecked = [...required].filter(file => !targets.has(file))
       return {
         output: {
-          status: 'passed',
+          status: unchecked.length ? 'partial' : 'passed',
           scope,
           changed_files: changedFiles,
+          checked_files: [...targets],
+          unchecked_files: unchecked,
           checks,
-          summary: `${checks.length} verification check(s) passed.`
+          summary: unchecked.length
+            ? `${checks.length} check(s) passed, but coverage is unconfirmed for ${unchecked.length} source file(s). See unchecked_files.`
+            : `${checks.length} verification check(s) passed.`
         }
       }
-    }
+    }, progress => onUpdate?.({ output: {
+      ...progress, scope: !context.watchVerificationPaths && args.scope === 'full' ? 'full' : 'focused', checks: [], changed_files: []
+    } }))
   }
 }
 
@@ -140,6 +154,12 @@ export async function planVerificationCommands(
   changedFiles: readonly string[],
   scope: 'focused' | 'full'
 ): Promise<VerificationCommand[]> {
+  return (await planVerification(root, changedFiles, scope)).commands
+}
+
+async function planVerification(root: string, changedFiles: readonly string[], scope: 'focused' | 'full') {
+  const targets = new Set<string>()
+  if (!changedFiles.length) return { commands: [], targets }
   const packageRoots = await packageRootsForChangedFiles(root, changedFiles)
   const filesByPackageRoot = new Map(packageRoots.map((packageRoot) => [packageRoot, [] as string[]]))
   for (const file of changedFiles) {
@@ -153,12 +173,24 @@ export async function planVerificationCommands(
     const packageManager = await detectPackageManager(packageRoot)
     const packageChangedFiles = filesByPackageRoot.get(packageRoot) ?? []
     if (packageChangedFiles.length === 0) continue
-    const tests = await adjacentTests(packageRoot, root, packageChangedFiles)
+    const { tests, sources } = await adjacentTests(packageRoot, root, packageChangedFiles)
     if (tests.length > 0 && packageJson.scripts.test && usesVitest(packageJson)) {
-      commands.push(scriptCommand(packageManager, packageRoot, 'test', tests, 'focused tests'))
+      for (const file of sources) targets.add(file)
+      // A compound `test` script can launch several full suites before its
+      // final command receives the file filters. Let packages opt into a
+      // file-aware runner without changing the full verification contract.
+      const script = scope === 'focused' && packageJson.scripts['test:focused'] ? 'test:focused' : 'test'
+      commands.push(scriptCommand(packageManager, packageRoot, script, tests, 'focused tests'))
     }
     if (packageJson.scripts.typecheck && packageChangedFiles.some((file) => SOURCE_EXTENSION.test(file))) {
-      commands.push(scriptCommand(packageManager, packageRoot, 'typecheck', [], 'typecheck'))
+      if (scope === 'focused' && packageJson.scripts['typecheck:focused']) {
+        const files = packageChangedFiles.filter(file => /\.[cm]?tsx?$/i.test(file))
+        for (const file of files) targets.add(file)
+        const paths = files.map(file => relative(packageRoot, resolve(root, file)).replaceAll('\\', '/'))
+        if (paths.length) commands.push(scriptCommand(packageManager, packageRoot, 'typecheck:focused', paths, 'focused typecheck'))
+      } else {
+        commands.push(scriptCommand(packageManager, packageRoot, 'typecheck', [], 'typecheck'))
+      }
     }
     if (scope === 'full' && packageJson.scripts.lint) {
       commands.push(scriptCommand(packageManager, packageRoot, 'lint', [], 'lint'))
@@ -167,7 +199,7 @@ export async function planVerificationCommands(
       commands.push(scriptCommand(packageManager, packageRoot, 'build', [], 'build'))
     }
   }
-  return dedupeCommands(commands)
+  return { commands: dedupeCommands(commands), targets }
 }
 
 async function listChangedFiles(
@@ -178,19 +210,17 @@ async function listChangedFiles(
 ): Promise<string[]> {
   const runCommand = operations.runCommand ?? runVerificationCommand
   const commands: VerificationCommand[] = [
-    { label: 'unstaged changes', command: 'git', args: ['diff', '--name-only', '--diff-filter=ACMRTUXB'], cwd: root },
-    { label: 'staged changes', command: 'git', args: ['diff', '--cached', '--name-only', '--diff-filter=ACMRTUXB'], cwd: root },
-    { label: 'untracked files', command: 'git', args: ['ls-files', '--others', '--exclude-standard'], cwd: root }
+    { label: 'unstaged changes', command: 'git', args: ['diff', '--relative', '-z', '--name-only', '--diff-filter=ACMRTUXB'], cwd: root },
+    { label: 'staged changes', command: 'git', args: ['diff', '--cached', '--relative', '-z', '--name-only', '--diff-filter=ACMRTUXB'], cwd: root },
+    { label: 'untracked files', command: 'git', args: ['ls-files', '-z', '--others', '--exclude-standard'], cwd: root }
   ]
   const files = new Set<string>()
   for (const command of commands) {
     const result = await runCommand(command, { signal, timeoutSeconds })
     if (signal.aborted) throw new Error('verification aborted')
     if (result.exitCode !== 0) continue
-    for (const line of result.output.split(/\r?\n/)) {
-      const file = line.trim().replaceAll('\\', '/')
-      if (file) files.add(file)
-    }
+    const paths = result.output.includes('\0') ? result.output.split('\0') : result.output.split(/\r?\n/)
+    for (const file of paths) if (file) files.add(file)
   }
   return [...files].sort()
 }
@@ -216,24 +246,29 @@ async function adjacentTests(
   packageRoot: string,
   workspaceRoot: string,
   changedFiles: readonly string[]
-): Promise<string[]> {
+) {
   const tests = new Set<string>()
+  const sources = new Set<string>()
   for (const file of changedFiles) {
     const absolute = resolve(workspaceRoot, file)
     if (!isInside(packageRoot, absolute) || !SOURCE_EXTENSION.test(file)) continue
     const packageRelative = relative(packageRoot, absolute).replaceAll('\\', '/')
     if (TEST_FILE.test(packageRelative)) {
       tests.add(packageRelative)
+      sources.add(file)
       continue
     }
     const extension = packageRelative.match(/(\.[cm]?[jt]sx?)$/i)?.[1]
     if (!extension) continue
     const stem = packageRelative.slice(0, -extension.length)
     for (const candidate of [`${stem}.test${extension}`, `${stem}.spec${extension}`]) {
-      if (await exists(join(packageRoot, candidate))) tests.add(candidate)
+      if (await exists(join(packageRoot, candidate))) {
+        tests.add(candidate)
+        sources.add(file)
+      }
     }
   }
-  return [...tests].sort()
+  return { tests: [...tests].sort(), sources }
 }
 
 async function readPackageJson(root: string): Promise<PackageJson | null> {
@@ -279,22 +314,29 @@ async function runVerificationCommand(
   command: VerificationCommand,
   options: { signal: AbortSignal; timeoutSeconds: number }
 ): Promise<VerificationCheck> {
+  options.signal.throwIfAborted()
   const startedAt = Date.now()
+  const pathList = command.command === 'git'
   const child = await spawnOwnedProcess(command.command, command.args, {
     cwd: command.cwd,
-    env: shellSpawnEnv(),
+    env: pathList ? shellSpawnEnv() : verificationEnv(shellSpawnEnv()),
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  return await new Promise((resolvePromise) => {
+  return await new Promise((resolvePromise, reject) => {
     let output = ''
     let timedOut = false
+    let overflow = false
     const append = (chunk: Buffer | string) => {
+      if (overflow) return
       output += chunk.toString()
-      if (output.length > MAX_OUTPUT_CHARS) output = output.slice(-MAX_OUTPUT_CHARS)
+      if (pathList) overflow = output.length > MAX_PATH_LIST_CHARS
+      else if (output.length > MAX_OUTPUT_CHARS) output = output.slice(-MAX_OUTPUT_CHARS)
     }
-    child.stdout?.on('data', append)
-    child.stderr?.on('data', append)
+    child.stdout?.setEncoding('utf8').on('data', append)
+    // Drain Git warnings separately so they cannot become test file paths.
+    if (pathList) child.stderr?.resume()
+    else child.stderr?.on('data', append)
     const stop = () => { void stopOwnedProcess(child).catch((error: Error) => append(error.message)) }
     const timer = setTimeout(() => {
       timedOut = true
@@ -308,10 +350,11 @@ async function runVerificationCommand(
     child.once('close', (code) => {
       clearTimeout(timer)
       options.signal.removeEventListener('abort', stop)
+      if (overflow) return reject(new Error('Too many changed paths to verify safely. Run targeted checks instead.'))
       resolvePromise({
         ...command,
         exitCode: timedOut || options.signal.aborted ? null : code,
-        output: timedOut ? `${output}\nCommand timed out.`.trim() : output.trim(),
+        output: pathList ? output : timedOut ? `${output}\nCommand timed out.`.trim() : output.trim(),
         durationMs: Date.now() - startedAt
       })
     })

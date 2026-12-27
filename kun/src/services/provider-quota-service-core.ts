@@ -1,4 +1,6 @@
+import { isOpenCodeGoQuota, unsupportedGoQuota } from '../contracts/provider-quota-model.js'
 import { validClaudeToken } from './provider-subscription-quota-metrics.js'
+import { parseStoredGrokOAuthCredentials } from './grok-oauth-credential-refresher.js'
 import { scopedQuotaFetch, providerQuotaIdentity } from './provider-quota-security.js'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -16,7 +18,8 @@ import {
 } from './provider-subscription-quota.js'
 import { isSubscriptionQuotaProbe, proxyAwareFetch, runProbe } from './provider-quota-service-probe.js'
 import { exactHostname, quotaErrorMessage } from './provider-quota-service-metrics.js'
-import { queryComposerSubscriptionQuota, type NativeSubscriptionProfileResolver } from './composer-subscription-quota.js'
+import type { QuotaTarget } from '../contracts/quota-coordination.js'
+import { selectSubscriptionProfile, queryComposerSubscriptionQuota, type NativeSubscriptionProfileResolver } from './composer-subscription-quota.js'
 import type { ComposerSubscriptionQuotaQuery, ComposerSubscriptionQuotaResponse } from '../contracts/composer-subscription-quota.js'
 import type { SpawnCaptured } from '../harness/harness-detector.js'
 import { readAntigravityCliQuota, type AntigravityQuotaLaunch } from './antigravity-cli-quota.js'
@@ -45,6 +48,8 @@ export type ProviderQuotaListOptions = {
   providerId?: string
   /** Restrict probing to these provider ids (matched case-insensitively). */
   providerIds?: readonly string[]
+  /** Read only current, identity-matched observations, without probes or cost aggregation. */
+  cachedOnly?: boolean
   /** Aggregate local cost summaries; pass false for routing refreshes. */
   includeLocalCosts?: boolean
   /** Bypass the per-provider cache (manual refresh). */
@@ -154,6 +159,11 @@ export class ProviderQuotaService {
     const selected = target === undefined ? undefined : source.profiles.find((profile) => profile.id === target)
     const profiles = target !== undefined ? (selected ? [selected] : [])
       : wanted ? source.profiles.filter((profile) => wanted.has(profile.id.trim().toLowerCase())) : source.profiles
+    if (listOptions.cachedOnly) {
+      // Don't expose an ambient login to other surfaces before it can be rechecked.
+      const entries = profiles.flatMap((profile) => this.cachedEntry(profile, providerQuotaIdentity(profile), true) ?? [])
+      return ProviderQuotaListResponseSchema.parse({ entries, refreshedAt })
+    }
     const localCostsPromise: Promise<Readonly<Record<
       string,
       ProviderLocalCostSummary | undefined
@@ -176,21 +186,8 @@ export class ProviderQuotaService {
   }
 
   async subscription(query: ComposerSubscriptionQuotaQuery, native: NativeSubscriptionProfileResolver): Promise<ComposerSubscriptionQuotaResponse> {
-    const loadHarnessAccount = (query.harnessId === 'claude-code' || query.harnessId === 'cursor') &&
-      query.credentialMode !== 'kun-gateway'
     return queryComposerSubscriptionQuota(query, {
-      loadSource: async () => {
-        const id = query.providerId?.trim()
-        const resolveLegacy = query.harnessId === 'claude-code' &&
-          (query.credentialMode === undefined || query.credentialMode === 'native-login') && (!id || id === 'default')
-        const legacyId = resolveLegacy ? this.options.legacyClaudeAccountId?.() : undefined
-        const source = legacyId
-          ? await this.options.loadSource(legacyId, true)
-          : await this.options.loadSource(loadHarnessAccount ? id : undefined)
-        return resolveLegacy && this.options.legacyClaudeAccountId
-          ? { ...source, legacyClaudeDefault: legacyId ? { id: legacyId } : null }
-          : source
-      }, native,
+      ...this.selection(query, native),
       refresh: (profile) => this.cachedRefreshProfile(profile, query.forceRefresh === true),
       nowIso: this.nowIso,
       publicScopeKey: (identity) => {
@@ -203,6 +200,51 @@ export class ProviderQuotaService {
         return scope
       }
     })
+  }
+
+  private selection(query: ComposerSubscriptionQuotaQuery, native: NativeSubscriptionProfileResolver) {
+    const loadHarnessAccount = (query.harnessId === 'claude-code' || query.harnessId === 'cursor') &&
+      query.credentialMode !== 'kun-gateway'
+    return {
+      loadSource: async () => {
+        const id = query.providerId?.trim()
+        const resolveLegacy = query.harnessId === 'claude-code' &&
+          (query.credentialMode === undefined || query.credentialMode === 'native-login') && (!id || id === 'default')
+        const legacyId = resolveLegacy ? this.options.legacyClaudeAccountId?.() : undefined
+        const source = legacyId
+          ? await this.options.loadSource(legacyId, true)
+          : await this.options.loadSource(loadHarnessAccount ? id : undefined)
+        return resolveLegacy && this.options.legacyClaudeAccountId
+          ? { ...source, legacyClaudeDefault: legacyId ? { id: legacyId } : null }
+          : source
+      }, native
+    }
+  }
+
+  /** Resolve a credential-bound renewable plan. No quota request for a cache lookup or admission check. */
+  async recoverySource(target: QuotaTarget, native: NativeSubscriptionProfileResolver) {
+    const deps = this.selection(target, native)
+    const kun = target.harnessId === 'kun'
+    if (kun && target.credentialMode !== 'provider') return
+    if (!kun && target.credentialMode !== (target.harnessId === 'cursor' ? 'provider' : 'native-login')) return
+    if (!kun && target.providerId !== 'default' && !target.accountId) return
+    const selected = kun ? undefined : await selectSubscriptionProfile(target, deps)
+    const profile = kun ? (await deps.loadSource()).profiles.find(p => p.id === target.providerId)
+      : selected?.supported ? selected.profile : undefined
+    if (!profile || profile.configured === false || target.preset && target.preset !== (profile.presetId || profile.id) ||
+      ((kun || target.accountId) && profile.accountId !== target.accountId)) return
+    const probe = classifyProviderQuotaProbe(profile)
+    if (!probe || !hasBoundQuotaCredential(profile, probe.kind)) return
+    if (kun && (profile.presetMode === 'api' || !(profile.presetMode === 'token-plan' ||
+      isSubscriptionQuotaProbe(probe.kind) || probe.kind === 'kimi-code'))) return
+    const identity = providerQuotaIdentity(profile)
+    return { identity, read: async (force: boolean) => {
+      const cached = !force && this.cachedEntry(profile, identity, true)
+      const entry = cached || await this.cachedRefreshProfile(profile, true, true)
+      const bound = this.cache.get(identity)?.boundObservation === true
+      if (entry.status === 'available' && !bound) return undefined
+      return { entry, cached: !!cached }
+    } }
   }
 
   /**
@@ -222,20 +264,9 @@ export class ProviderQuotaService {
     this.identities.set(profile.id, key)
     const pending = this.inflight.get(key)
     if (pending) return pending
+    const hit = !forceRefresh && this.cachedEntry(profile, key, requireBoundObservation)
+    if (hit) return Promise.resolve(hit)
     const cached = this.cache.get(key)
-    const now = this.now()
-    const ttl = cached?.entry.status === 'error' ||
-      (profile.kind === 'antigravity-cli' && cached?.entry.status !== 'available')
-      ? QUOTA_FAILURE_CACHE_TTL_MS : QUOTA_CACHE_TTL_MS
-    // A targeted read must recheck native/ambient logins that are not in the key.
-    if (!forceRefresh && cached && now - cached.fetchedAt < ttl &&
-      (!requireBoundObservation || cached.entry.status !== 'available' || cached.boundObservation) &&
-      (cached.entry.status !== 'available' || !cached.entry.metrics.some(({ resetsAt }) => {
-        const reset = Date.parse(resetsAt ?? '')
-        return reset > cached.fetchedAt && reset <= now
-      }))) {
-      return Promise.resolve(this.visibleQuota(cached, now))
-    }
     const request: Promise<ProviderQuotaEntry> = this.withProbeSlot(() => this.refreshProfile(profile, profile.proxyUrl ?? ''))
       .then(({ transientError, boundObservation, ...entry }): ProviderQuotaEntry => {
         if (this.inflight.get(key) !== request) return {
@@ -264,6 +295,24 @@ export class ProviderQuotaService {
       })
     this.inflight.set(key, request)
     return request
+  }
+
+  private cachedEntry(profile: ProviderQuotaProbeProfile, key: string, requireBoundObservation: boolean): ProviderQuotaEntry | undefined {
+    const cached = this.cache.get(key)
+    if (!cached || this.inflight.has(key)) return undefined
+    const now = this.now()
+    const ttl = cached.entry.status === 'error' || (profile.kind === 'antigravity-cli' && cached.entry.status !== 'available')
+      ? QUOTA_FAILURE_CACHE_TTL_MS : QUOTA_CACHE_TTL_MS
+    if (now - cached.fetchedAt >= ttl) return undefined
+    if (cached.entry.status === 'available') {
+      // Targeted reads must recheck ambient logins that are not in the key.
+      if (requireBoundObservation && !cached.boundObservation) return undefined
+      if (cached.entry.metrics.some(({ resetsAt }) => {
+        const reset = Date.parse(resetsAt ?? '')
+        return reset > cached.fetchedAt && reset <= now
+      })) return undefined
+    }
+    return this.visibleQuota(cached, now)
   }
 
   private visibleQuota(snapshot: CachedQuota, now: number): ProviderQuotaEntry {
@@ -298,6 +347,7 @@ export class ProviderQuotaService {
       ...(provider.accountId && provider.kind !== 'antigravity-cli' ? { accountId: provider.accountId } : {}),
       ...(provider.presetId ? { presetId: provider.presetId } : {})
     }
+    if (isOpenCodeGoQuota(baseEntry)) return unsupportedGoQuota(baseEntry)
     if (provider.kind === 'antigravity-cli') {
       const entry = { ...baseEntry, presetId: baseEntry.presetId ?? 'gemini-subscription',
         ...ANTIGRAVITY_QUOTA_GUIDANCE, metrics: [] }
@@ -338,7 +388,10 @@ export class ProviderQuotaService {
       // profile key only identifies a raw bearer used by this very request.
       if (probe.kind === 'codex-subscription' || probe.kind === 'grok-subscription') {
         const headers = new Headers(init?.headers)
-        boundObservation &&= headers.get('authorization') === `Bearer ${apiKey}` &&
+        const boundBearer = probe.kind === 'grok-subscription'
+          ? (parseStoredGrokOAuthCredentials(apiKey)?.accessToken ?? apiKey)
+          : apiKey
+        boundObservation &&= headers.get('authorization') === `Bearer ${boundBearer}` &&
           (probe.kind !== 'codex-subscription' || headers.get('chatgpt-account-id') === new Headers(provider.headers).get('chatgpt-account-id'))
       }
       return this.fetcher(url, init, proxy)
@@ -406,6 +459,7 @@ export function classifyProviderQuotaProbe(
   provider: ProviderQuotaProbeProfile
 ): ProviderQuotaProbe | null {
   if (provider.kind === 'antigravity-cli') return null
+  if (isOpenCodeGoQuota({ providerId: provider.id, presetId: provider.presetId })) return null
   const stableId = provider.presetId || provider.id
   const hostname = exactHostname(provider.baseUrl)
   if (stableId === 'stepthesis') {
@@ -430,7 +484,7 @@ export function classifyProviderQuotaProbe(
   if (stableId === 'grok-subscription' && provider.kind === 'http' && hostname === 'cli-chat-proxy.grok.com') {
     return {
       kind: 'grok-subscription',
-      source: 'Grok web billing API',
+      source: 'Grok Build billing API',
       dashboardUrl: 'https://grok.com/?_s=usage'
     }
   }
@@ -457,17 +511,6 @@ export function classifyProviderQuotaProbe(
       kind: 'gemini-cli-subscription',
       source: 'Google Gemini CLI quota API',
       dashboardUrl: 'https://aistudio.google.com/usage'
-    }
-  }
-  if (
-    stableId === 'opencode-go' &&
-    provider.kind === 'http' &&
-    hostname === 'opencode.ai'
-  ) {
-    return {
-      kind: 'opencode-go-local',
-      source: 'OpenCode Go local usage estimate',
-      dashboardUrl: 'https://opencode.ai'
     }
   }
   if (

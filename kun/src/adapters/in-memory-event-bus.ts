@@ -99,6 +99,16 @@ export class InMemoryEventBus implements EventBus {
     }
   }
 
+  memoryStats() {
+    let subscriptions = 0
+    for (const group of this.subscribers.values()) subscriptions += group.size
+    return {
+      subscribedThreads: this.subscribers.size, subscriptions,
+      allocatedThreads: this.nextSeq.size, publishedThreads: this.highestSeqByThread.size,
+      retainedEvents: this.retainedOrder.length, retainedJsonBytes: this.retainedBytes
+    }
+  }
+
   snapshotSince(threadId: string, sinceSeq: number): RuntimeEvent[] {
     if (!this.retainsTail) return []
     const list = this.events.get(threadId) ?? []

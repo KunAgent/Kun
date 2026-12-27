@@ -9,6 +9,7 @@ import type { GraphRun, GraphRunStatus } from '../../../graph/graph-types'
 import i18n from '../../../i18n'
 import { useActivityStore } from '../../../store/activity-store'
 import { useChatStore } from '../../../store/chat-store'
+import { OPEN_PROJECT_BOARD_PANEL_EVENT } from '../../../topic-brief/topic-brief-types'
 import type { FloatingComposerRenderContext } from '../floating-composer-view-context'
 import { ComposerActivityTray } from './ComposerActivityTray'
 import { useTodoTrayKind } from './todo-tray-kind'
@@ -108,6 +109,24 @@ describe('todo tray kind', () => {
 
     await act(async () => body.querySelector<HTMLButtonElement>('button[aria-label="Collapse"]')!.click())
     expect(sheet()).toBeNull()
+  })
+
+  it('only opens the current conversation’s tasks on request and collapses the progress sheet', async () => {
+    const request = vi.fn()
+    window.addEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, request, { once: true })
+    try {
+      await render(list([item('one', 'in_progress')]))
+      expect(host.querySelector('[data-todo-open-tasks]')).toBeNull()
+      await open()
+      expect(request).not.toHaveBeenCalled()
+      const link = sheet()!.querySelector<HTMLButtonElement>('[data-todo-open-tasks]')!
+      expect(link.textContent).toContain('View all tasks')
+      await act(async () => link.click())
+      expect(request.mock.calls[0][0].detail).toEqual({ threadId: 'thread-1' })
+      expect(sheet()).toBeNull()
+    } finally {
+      window.removeEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, request)
+    }
   })
 
   it('keeps only the ring and the count in a compact tray', async () => {

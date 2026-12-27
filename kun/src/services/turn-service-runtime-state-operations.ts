@@ -300,15 +300,15 @@ async reconcileManagerSettledInterruptions(this: TurnService, input: {
           timestampAtOrAfter(managerSettlement.settledAt, input.settledAfter)
         )
         if (!managerSettlement && latest.terminalCode === undefined) {
+          if (!timestampAtOrAfter(latest.finishedAt, input.settledAfter)) continue
           sessionItems = await this['deps'].sessionStore.loadItems(thread.id)
           const canonicalItemId = `item_${latest.id}_owner_lease_expired`
-          recoverable = timestampAtOrAfter(latest.finishedAt, input.settledAfter) &&
-            sessionItems.some((item) =>
-              item.id === canonicalItemId &&
-              item.turnId === latest.id &&
-              item.kind === 'error' &&
-              item.code === 'owner_lease_expired'
-            )
+          recoverable = sessionItems.some((item) =>
+            item.id === canonicalItemId &&
+            item.turnId === latest.id &&
+            item.kind === 'error' &&
+            item.code === 'owner_lease_expired'
+          )
         }
         if (!recoverable) continue
         if (thread.turns.some((candidate) => candidate.status === 'queued')) {

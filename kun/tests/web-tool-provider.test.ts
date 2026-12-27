@@ -355,6 +355,27 @@ describe('Web tool provider', () => {
     }
   })
 
+  it('validates the full source list before fetching, carries through full mode and keeps duplicate attribution', async () => {
+    const config = KunCapabilitiesConfig.parse({ web: { enabled: true, fetchEnabled: true, allowDomains: ['docs.example.test'] } })
+    const url = 'https://docs.example.test/a'
+    const second = 'https://docs.example.test/b'
+    const page = { body: '<title>Manual</title><table><tr><td>Flag</td></tr></table>', contentType: 'text/html' }
+    const onRequest = vi.fn()
+    const provider = fetchProvider(config.web, { [url]: page, [second]: page }, { onRequest })
+    const host = new LocalToolHost({ registry: new CapabilityRegistry(buildWebToolProviders(config.web, { provider }).providers) })
+    const call = (callId: string, related: string[]) => host.execute({
+      callId, toolName: 'web_fetch', arguments: { url, mode: 'full', related_urls: related }
+    }, buildContext())
+    expect((await call('blocked', [second, 'https://blocked.example.test'])).item).toMatchObject({ isError: true })
+    expect(onRequest).not.toHaveBeenCalled()
+    const result = await call('allowed', [url, second])
+    expect(result.item).toMatchObject({ kind: 'tool_result', isError: false, output: {
+      documents: [{ text: 'Flag', reading: { reason: 'full' } }, { text: '', duplicateOf: expect.any(String) }],
+      citations: [{ url }, { url: second }]
+    } })
+    expect(onRequest).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects disallowed fetch URLs before contacting the provider', async () => {
     let contacted = false
     const config = KunCapabilitiesConfig.parse({

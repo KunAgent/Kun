@@ -67,7 +67,8 @@ final class InterruptMonitor {
                             observer.lost()
                         } else {
                             let esc = type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == kVK_Escape
-                            if !esc || event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { observer.input(esc) }
+                            // A held key takes over but is not a second Esc press.
+                            observer.input(esc && event.getIntegerValueField(.keyboardEventAutorepeat) == 0)
                         }
                     }
                     return Unmanaged.passUnretained(event)

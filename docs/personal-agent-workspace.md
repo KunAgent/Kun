@@ -22,7 +22,10 @@ without copying its code or replacing Kun's runtime, browser, artifact store or 
 
 The browser panel is a view of an existing execution. Opening it never admits a turn,
 resumes history, opens a website, approves an action, or changes the active Code task.
-The inline status observer is read-only and does not mount a browser or grant supervision.
+The inline status observer uses Code's preview criteria to reveal the current private
+browser panel at first use or on a new mount or consent request. Ordinary page updates
+do not reopen a collapsed panel. Only the panel mounts the native view; automatic
+reveal never decides consent or switches away from a selected historical run.
 Browser controls are bound to both thread and expected turn. A delayed control or mount
 request for an earlier turn fails closed instead of operating a newer task in the same thread.
 

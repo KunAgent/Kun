@@ -14,7 +14,6 @@ import kunCheerUrl from '../../../../asset/img/kun_cheer.png'
 import {
   ONBOARDING_STEPS,
   canOpenOnboardingStep,
-  onboardingStepIndex,
   type OnboardingDirection,
   type OnboardingStep
 } from './onboarding-steps'
@@ -50,6 +49,7 @@ const WAVES = [
 
 export type OnboardingShellProps = {
   step: OnboardingStep
+  localStart?: boolean
   direction: OnboardingDirection
   /** Bumps when content inside a step changes enough to replay the entrance. */
   contentKey: string
@@ -77,7 +77,10 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
     if (!props.preview) trackProduct({ name: 'onboarding_step', properties: { step: props.step, action: 'entered' } })
   }, [props.step, props.preview])
   const focus = useDialogFocus<HTMLElement>()
-  const currentIndex = onboardingStepIndex(props.step)
+  // The welcome screen is shared. Only the selected path has a known length.
+  const choosing = props.localStart && props.step === 'welcome'
+  const steps: readonly OnboardingStep[] = props.localStart ? ['welcome', 'permission'] : ONBOARDING_STEPS
+  const currentIndex = steps.indexOf(props.step)
   const mascot = MASCOTS[props.step]
   return (
     <div className="kun-onb ds-no-drag" data-leaving={props.leaving ? 'true' : undefined} data-onboarding-step={props.step}>
@@ -87,6 +90,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
         role="dialog"
         aria-modal="true"
         aria-labelledby="kun-onb-title"
+        aria-describedby={props.subtitle ? 'kun-onb-subtitle' : undefined}
         className="kun-onb-dialog"
         onKeyDown={event => {
           focus.onKeyDown(event)
@@ -113,7 +117,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
             <span className="kun-onb-badge">{t(props.preview ? 'onboarding.previewBadge' : 'onboarding.badge')}</span>
           </div>
           <ol className="kun-onb-steps">
-            {ONBOARDING_STEPS.map((step, index) => {
+            {steps.map((step, index) => {
               const state = index < currentIndex ? 'is-done' : index === currentIndex ? 'is-current' : ''
               const reachable = index !== currentIndex && canOpenOnboardingStep(step, props.step, props.saved)
               const content = (
@@ -122,14 +126,14 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
                     {index < currentIndex ? <Check size={13} strokeWidth={3} aria-hidden="true" /> : index === currentIndex ? <i /> : null}
                   </span>
                   <span className="kun-onb-step-text">
-                    <b>{t(`onboarding.steps.${step}.title`)}</b>
-                    <small>{props.stepDetails[step]}</small>
+                    <b>{props.localStart && step === 'welcome' ? t('onboarding.local.pick') : t(`onboarding.steps.${step}.title`)}</b>
+                    <small>{choosing && step === 'welcome' ? t('onboarding.local.options') : props.stepDetails[step]}</small>
                   </span>
                 </>
               )
               return (
                 <li key={step} className={state} aria-current={index === currentIndex ? 'step' : undefined}>
-                  {reachable && !props.leaving ? (
+                  {reachable && !props.leaving && !props.skipDisabled ? (
                     <button type="button" className="kun-onb-step" onClick={() => props.onStepSelect(step)}>{content}</button>
                   ) : (
                     <span className="kun-onb-step">{content}</span>
@@ -156,7 +160,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
           <header key={`head-${props.step}`} className="kun-onb-head kun-onb-enter" data-direction={props.direction}>
             <div className="kun-onb-eyebrow">
               <span>
-                {t('onboarding.stepCounter', { current: currentIndex + 1, total: ONBOARDING_STEPS.length })}
+                {choosing ? t('onboarding.local.pick') : t('onboarding.stepCounter', { current: currentIndex + 1, total: steps.length })}
                 {props.optional ? ` · ${t('onboarding.optional')}` : ''}
               </span>
               {props.onSkip ? (
@@ -166,7 +170,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
               ) : null}
             </div>
             <h1 aria-live="polite" id="kun-onb-title" className="kun-onb-title">{props.title}</h1>
-            {props.subtitle ? <p className="kun-onb-subtitle">{props.subtitle}</p> : null}
+            {props.subtitle ? <p id="kun-onb-subtitle" className="kun-onb-subtitle">{props.subtitle}</p> : null}
           </header>
           <div key={props.contentKey} className="kun-onb-body kun-onb-enter" data-direction={props.direction}>
             {props.children}

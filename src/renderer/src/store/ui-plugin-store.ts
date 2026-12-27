@@ -1,8 +1,5 @@
 import { create } from 'zustand'
 import {
-  resolveUiPluginFigure,
-  type UiPluginFigureSlot,
-  type UiPluginLabelKey,
   type UiPluginListItem,
   type UiPluginManifestV1,
   type UiPluginRuntimeFigures,
@@ -392,33 +389,3 @@ export const useUiPluginStore = create<UiPluginState>((set, get) => ({
     return operation
   }
 }))
-
-/** 按槽位回退链取激活插件的形象;无插件或槽位缺失时返回 fallback */
-export function useUiPluginFigure(
-  slots: readonly UiPluginFigureSlot[],
-  fallback: string
-): string {
-  const figure = useUiPluginStore((state) =>
-    resolveUiPluginFigure(state.activeRuntime?.figures ?? null, slots)
-  )
-  return figure ?? fallback
-}
-
-/** 激活插件提供的进行中文案(按当前语言);未提供时返回 null */
-export function useUiPluginWorkLabel(labelKey: UiPluginLabelKey, language: string): string | null {
-  return useUiPluginStore((state) => {
-    const labels = state.activeRuntime?.manifest.labels
-    if (!labels) return null
-    const locale = language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
-    return labels[locale]?.[labelKey] ?? null
-  })
-}
-
-/** 是否应启用主会话出没彩蛋(ikun 内置 或 插件声明 features.cameos) */
-export function useUiModeCameosEnabled(): boolean {
-  return useUiPluginStore(
-    (state) =>
-      state.uiMode === UI_MODE_IKUN ||
-      Boolean(state.activeRuntime && state.activeRuntime.manifest.features?.cameos)
-  )
-}

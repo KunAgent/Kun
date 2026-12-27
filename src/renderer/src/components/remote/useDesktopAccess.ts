@@ -76,6 +76,10 @@ export function useDesktopAccess(link: MobileLink) {
   }
   return {
     value, error, busy, refresh, permission, setVirtual, setUnlock,
+    setWindowOnly(windowOnly: boolean) {
+      if (!api?.desktopConfigure || !value?.enabled || value.windowOnly === undefined || !link.enabled || !link.state?.desktopAccess) return
+      void action(() => api.desktopConfigure!({ enabled: true, displayTokens: [], windowOnly }))
+    },
     setPhoneMicrophone(allowPhoneMicrophone: boolean) {
       if (!api?.desktopConfigure || !value?.enabled || !value.microphoneSupported || !link.enabled || !link.state?.desktopAccess) return
       if (allowPhoneMicrophone && !link.mobileAllowed) return

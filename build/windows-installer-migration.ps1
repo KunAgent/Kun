@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('ValidatePendingLease', 'ResolvePath', 'ResolveSource', 'ResolveUpdateScope', 'ResolveRecoveryExecutable', 'RecoverUpdateTransaction', 'RecoverInstallerUpdateTransaction', 'ValidateUpdateRollback', 'PrepareUpdateTransaction', 'StageExtractedUpdatePayload', 'SwitchUpdatePayload', 'ValidateCutover', 'RollbackUpdateTransaction', 'ResolveHealthToken', 'ValidateHealthResult', 'CommitUpdateTransaction', 'FinalizeUpdateTransaction', 'StopProcesses', 'Recover', 'Prepare', 'FallbackCleanup', 'Restore', 'ValidatePayload', 'BackupPayload', 'RestorePayloadBackup', 'CleanupInPlaceLeftovers', 'CleanupJournal', 'UpdatePath', 'WriteUpdateResult')]
+  [ValidateSet('ValidatePendingLease', 'ResolvePath', 'ResolveSource', 'ResolveUpdateScope', 'ResolveRecoveryExecutable', 'RecoverUpdateTransaction', 'RecoverInstallerUpdateTransaction', 'ValidateUpdateRollback', 'PrepareUpdateTransaction', 'StageExtractedUpdatePayload', 'SwitchUpdatePayload', 'ValidateCutover', 'RollbackUpdateTransaction', 'ResolveHealthToken', 'ValidateHealthResult', 'CommitUpdateTransaction', 'FinalizeUpdateTransaction', 'StopProcesses', 'Recover', 'Prepare', 'FallbackCleanup', 'Restore', 'ValidatePayload', 'BackupPayload', 'RestorePayloadBackup', 'CleanupInPlaceLeftovers', 'CleanupJournal', 'UpdatePath', 'RemovePath', 'WriteUpdateResult')]
   [string]$Action,
   [string]$ResultPath = '',
   [switch]$Bounded
@@ -65,10 +65,11 @@ function Invoke-InstallerFaultPoint([string]$Point) {
   throw "KUN_INSTALLER_FAULT_INJECTION:$Point"
 }
 
-function Update-UserPath {
+function Update-UserPath([switch]$RemoveOnly) {
   # Missing secondary sources do not participate in filesystem migration, but
   # their stale bin entries should still be removed from the user PATH.
-  $sources = @(Get-InstallSources $false $true)
+  $sources = @()
+  if (-not $RemoveOnly) { $sources = @(Get-InstallSources $false $true) }
   $target = Normalize-FullPath (Get-EnvironmentValue 'KUN_INSTALLER_TARGET')
   if ([string]::IsNullOrWhiteSpace($target)) {
     throw 'KUN_INSTALLER_TARGET is required for PATH reconciliation.'
@@ -85,17 +86,32 @@ function Update-UserPath {
   }
   $sourceBins = @($pathSources | Select-Object -Unique | ForEach-Object { Join-Path $_ 'bin' })
   $targetBin = Join-Path $target 'bin'
-  $current = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $parts = @($current -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+  # Preserve the original kind, expansion tokens, spacing and unrelated PATH entries.
+  $snapshot = Get-UserPathSnapshot
+  if (-not $snapshot.Exists -and $RemoveOnly) { return }
+  if ($snapshot.Exists -and $snapshot.Kind -notin @('String', 'ExpandString')) {
+    throw 'Cannot safely reconcile a non-string user PATH.'
+  }
+  $current = [string]$snapshot.Value
+  $parts = @()
+  if ($current.Length -gt 0) { $parts = @($current -split ';') }
   $kept = @($parts | Where-Object {
-    $candidatePart = $_.TrimEnd('\')
+    $candidatePart = $_.Trim().Trim('"').TrimEnd('\')
+    if ($snapshot.Kind -eq 'ExpandString') {
+      $candidatePart = [Environment]::ExpandEnvironmentVariables($candidatePart).TrimEnd('\')
+    }
     $isSourceBin = $sourceBins | Where-Object {
       [string]::Equals($candidatePart, $_.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
     }
     -not $isSourceBin -and
       -not [string]::Equals($candidatePart, $targetBin.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
   })
-  [Environment]::SetEnvironmentVariable('Path', (($kept + $targetBin) -join ';'), 'User')
+  if (-not $RemoveOnly) { $kept += $targetBin }
+  $updated = $kept -join ';'
+  if ($updated -cne $current) {
+    $kind = if ($snapshot.Exists) { $snapshot.Kind } else { 'ExpandString' }
+    Restore-UserPathSnapshot @{ Exists = ($kept.Count -gt 0); Kind = $kind; Encoding = 'json'; Value = $updated }
+  }
   Invoke-InstallerFaultPoint 'path.after_write'
 }
 
@@ -266,6 +282,9 @@ try {
     }
     'UpdatePath' {
       Update-UserPath
+    }
+    'RemovePath' {
+      Update-UserPath -RemoveOnly
     }
   }
   Write-InstallerDiagnostic "SUCCESS action=$Action"

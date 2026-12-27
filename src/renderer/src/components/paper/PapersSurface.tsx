@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactElement } from 'react'
-import { LibraryBig, LockKeyhole, PanelLeft, X } from 'lucide-react'
+import { ArrowLeft, LibraryBig, LockKeyhole, PanelLeft, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePaperSpaceStore } from '../../paper/paper-space-store'
 import { refreshPaperSpace } from '../../paper/paper-space'
@@ -48,19 +48,27 @@ export function PapersSurface({ leftSidebarCollapsed, onToggleLeftSidebar, embed
     })
   }
 
+  const libraryLink = (
+    <button type="button" className="papers-text-button papers-library-link" onClick={() => state.setView('library')}
+      aria-label={t('workSidebarLibrary')} title={t('workSidebarLibrary')}>
+      <ArrowLeft size={16} /><span>{t('workSidebarLibrary')}</span>
+    </button>
+  )
+
   return (
     <section className="papers-space ds-no-drag" data-papers-surface>
       {reader && state.error ? <div className="papers-notes-error" role="alert">{state.error}</div> : null}
       {reader ? (
         <Suspense fallback={<div className="papers-space-loading" aria-busy>{t('loading')}</div>}>
           <PapersReader key={reader.key} workspaceRoot={reader.libraryRoot} entry={reader.entry}
+            backLabel={t(state.view === 'library' ? 'workSidebarLibrary' : 'workSidebarDiscover')}
             onBack={() => usePaperSpaceStore.setState({ readerKey: null })} />
         </Suspense>
       ) : state.view === 'library' ? <PapersLibraryView /> : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="papers-discover-back"><button type="button" className="papers-text-button" onClick={() => state.setView('library')}>← {t('workSidebarLibrary')}</button></div>
+          {state.view !== 'discover:search' ? <div className="papers-discover-back">{libraryLink}</div> : null}
           <Suspense fallback={<div className="papers-space-loading" aria-busy>{t('loading')}</div>}>
-            {state.view === 'discover:search' ? <PaperSearchView /> : <PaperDiscoverView source={discoverSource} />}
+            {state.view === 'discover:search' ? <PaperSearchView leading={libraryLink} /> : <PaperDiscoverView source={discoverSource} />}
           </Suspense>
         </div>
       )}
@@ -83,7 +91,7 @@ export function PapersSurface({ leftSidebarCollapsed, onToggleLeftSidebar, embed
             failed: importSession.items.filter((item) => item.status === 'failed').length }))}
         </button>
       </div> : null}
-      {!reader ? <footer className="papers-space-footer"><span>{t('paperSpaceOnDevice')}</span><span>{t('paperSpaceOneSpace')}</span></footer> : null}
+      {!reader && state.view === 'library' ? <footer className="papers-space-footer"><LockKeyhole size={13} />{t('paperSpaceOnDevice')}</footer> : null}
       {embedded ? null : <header className="papers-space-topbar">
         <button type="button" className="papers-icon-button" onClick={onToggleLeftSidebar}
           aria-label={t(leftSidebarCollapsed ? 'paperSpaceShowSidebar' : 'paperSpaceHideSidebar')} aria-expanded={!leftSidebarCollapsed}>

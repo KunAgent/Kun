@@ -9,6 +9,14 @@ There is no Code/Design switch in the composer. The Code agent opens Design
 itself with the `design_open` tool (see §1a); legacy standalone Design threads
 keep their locked Design surface.
 
+For product shots, furniture and interior renders, see
+[3D presentations with Blender](BLENDER_3D.md). The desktop app can use a
+local Blender installation for Cycles stills and editable `.blend` exports.
+
+For dimensioned parts, holes, bevels and 3D printing, see
+[Parametric 3D with Sculta (中文)](SCULTA_3D.md). The optional local CLI is
+not required for ordinary HTML, primitive 3D scenes or imported mesh boards.
+
 > Implementation history lives in [`DESIGN_MODE_PLAN.md`](../DESIGN_MODE_PLAN.md)
 > (the original plan) and the `feat(design): …` commits on `feature/design-mode`.
 
@@ -46,31 +54,30 @@ the coding-agent IDE** with an organic design↔code loop (see §11).
 
 ---
 
-## 1a. Agent-started design (`design_open`)
+## 1a. One whiteboard per conversation (`design_open`)
 
-Kun advertises `design_open(title, brief, target?, medium?)` on Kun-native GUI
-Code turns only (not plan mode, canvas/Design turns, IM, rooms, workers or
-external harnesses; see `kun/src/adapters/tool/design-open-tool.ts`). The tool
-only records a brief and returns a stable `requestId`; canvas mutation tools stay
-gated to Design turns because they need the renderer-built canvas snapshot and
-the locked document target.
+`design_open(title, screens, target?, note?)` writes the supplied screens in
+that turn. The transcript card opens the conversation's whiteboard; it does
+not start another Design pass or select a snapshot from the message.
 
-1. The transcript renders the call as a design card (`DesignOpenCard`):
-   queued → opening → designing (N screens) → ready, with Open / Start / Retry.
-2. `useAgentDesignRequestDispatch` arms a request only when its reply finished
-   in this window. Once the conversation is idle, queued user messages have
-   drained, and the reply `completed`, it runs one Design pass on the same thread
-   through `sendDesignPrompt` (`messageSource: 'design_continuation'`, single
-   pass, no composer attachments). If a reply calls the tool more than once,
-   only the last request runs. A stopped or failed reply never starts a pass.
-3. That pass creates and locks the Design document like any Design turn, and
-   opens the canvas in the right panel. The next message is a Code turn again.
-   Asking for a change to the design makes the agent call `design_open` again,
-   which iterates on the same canvas.
-
-Dispatch records live in `design/agent-design-requests.ts` (localStorage,
-per-window session id). Requests from an earlier window never auto-start;
-their cards offer a manual start.
+- **Identity.** `kun/src/contracts/thread-whiteboard.ts` defines the keys shared
+  by the tool host and renderer. Within a workspace the default document is
+  derived from the thread ID, never the title. Screen names are normalized
+  within the document: the same name revises a screen, a new one adds a screen.
+  An explicit task lock or legacy registry binding takes precedence. An
+  intentional read-only preview does not change the writable target.
+- **Rendering and edits.** `CodeCanvasPanel` always uses
+  `DesignDocumentCanvasSurface`. The document's canvas graph and linked screen
+  artifacts are projected together, both for the viewport and for the Agent's
+  next prompt. Live operations and idle replay share the board and replay
+  receipts. Changing the selected message does not reset the viewport.
+- **Upgrade.** On first use `design/legacy-thread-whiteboard.ts` copies legacy
+  `.kun-canvas/code-<threadId>` data to missing files under `.kun-design/`.
+  Ready tool results from the conversation identify older title-keyed screens.
+  Restoration checks their IDs and paths and fills missing references, without
+  overwriting edits, replaying historical revisions or deleting the sources.
+  Only a new tool result can refresh a linked screen. A failed read is not
+  permission to replace a canvas with an empty one.
 
 ## 2. Architecture
 
@@ -125,7 +132,8 @@ A `DesignArtifact` = `{ id, kind, title, relativePath, createdAt, updatedAt,
 versions[], implementedAt?, implementedThreadId?, implementedDesignSystemHash? }`.
 
 - **On disk**: each artifact is a directory `.kun-design/<id>/`:
-  - HTML artifacts: `v1.html`, `v2.html`, … (the latest is the current document).
+  - HTML artifacts: `v1.html`, `v2.html`, … (`relativePath` identifies the current
+    document, which can be older than the latest file after a restore).
   - Graph artifacts: `graph.json` (+ `<nodeId>.html` / `<nodeId>.png` node outputs).
   - `meta.json` — a sidecar mirroring the artifact's metadata.
   - HTML `meta.json` may include `prototypeLinks[]`, the outgoing planned flow
@@ -140,6 +148,67 @@ versions[], implementedAt?, implementedThreadId?, implementedDesignSystemHash? }
   resurfacing on the next mount.
 
 ---
+
+## 3a. Reviewing boards and continuing a version
+
+1. Open the grid button in the whiteboard header. Search by name or filter by
+   section, device, version and review status. Archived boards are tucked away
+   by default. Click a thumbnail to locate it, or mark two cards for comparison.
+   The first choice stays pinned while you search another group for the second.
+2. In comparison, use **A** or **B** to inspect one side, **1** for actual size,
+   **0** to fit, and **+** / **−** to zoom. Synced scrolling matches relative
+   progress on boards of different heights. In a narrow workspace, switch sides
+   instead of shrinking both boards. Accepting a side selects that exact board
+   and revision on the canvas. It does not archive the other side.
+3. Select a board to reveal the action bar. **AI Modify** prepares the composer;
+   it does not send a message. The selected revision is the editing target.
+   Accepted references appear separately in Design mode and can be removed
+   before sending without changing the target or clearing their review status.
+   **Accepted direction** does not mean **Accepted version**. Only a decision on
+   a specific board or revision adds an accepted reference. Hidden, archived
+   and other-page boards are excluded by default. Collapsing a group keeps
+   explicitly accepted references, not manually hidden members. Explicit picks
+   from another page show their page in the composer.
+4. Open the version timeline to compare two revisions, restore one, or continue
+   from it. Continuing creates a new revision with `baseVersionId` pointing to
+   the source. Restoring changes the current file without deleting newer ones.
+   A missing pinned version is unavailable, never replaced with the latest file.
+   Missing, empty or truncated sources stop a turn before dispatch. A pending
+   preview is not proof of an empty file. Only an exact initial placeholder can
+   be reused; otherwise the app reserves a new file without overwriting a draft.
+   HTML and SVG edits appear in history after runtime admission. A new frame
+   inherits its source page, not the page visible when admission finishes.
+
+### 3.1 Queued design edits and recovery
+
+- A first request claims the exact V1 placeholder once. Until it is accepted,
+  a renderer lease prevents reuse. After acceptance, `initialClaimed` in
+  `meta.json` protects V1 even before the first write. Later turns reserve
+  distinct files using exclusive creation, including when earlier turns cancel.
+- Both foreground and background dispatch recheck the original workspace,
+  source, private copy and references. A follow-up waiting for the first
+  placeholder may refresh its own copy from the finished V1. For ordinary
+  branches, a changed source or copy stops dispatch. Cleanup checks the copy's
+  contents and last observed modification time before deleting it. Partial HTML
+  is not a branchable version.
+- Each request keeps its own brief until admission. Shared `DESIGN.md` writes
+  are serialized per workspace and artifact. Rejection and cancellation do not
+  write it. A late older admission cannot overwrite the newer brief, and edits
+  made to the file outside this batch are preserved.
+- An app-local admission journal records accepted edits before saving metadata.
+  If the original workspace is no longer open, the save still targets that
+  workspace. Reopening retries failed saves using matching artifact identity
+  and file paths. Reallocating a deleted path retires its old receipt, even
+  if the new task is cancelled. Untracked snapshots without a receipt are not
+  automatically published: they could be rejected or manually edited copies.
+- A missing file remains in the timeline. It cannot be restored, accepted or
+  used as a branch or AI reference. Refocusing the window rechecks availability;
+  restoring the file at its original path does not require a new review decision.
+
+`components/design/canvas/board-nav/` owns navigation, comparison and the
+bounded thumbnail queue. `design/canvas/board-review.ts` resolves per-version
+review decisions; `design/design-turn-prompt/board-context.ts` separates the
+selected target from review references before a new file is reserved.
 
 ## 4. The design loop
 

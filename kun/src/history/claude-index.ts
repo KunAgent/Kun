@@ -10,7 +10,7 @@ type Node = {
 }
 
 /** Retain graph/offset metadata only. Bodies are hydrated from the verified prefix on demand. */
-export async function indexClaudeFile(path: string, options: { byteLimit?: number } = {}): Promise<CodexIndex> {
+export async function indexClaudeFile(path: string, options: { signal?: AbortSignal; byteLimit?: number; localSession?: { id: string; workspace: string } } = {}): Promise<CodexIndex> {
   path = resolve(path)
   if (!/\.jsonl(?:\.zst)?$/iu.test(path)) throw new HistorySourceError('partial', 'Select a Claude Code JSONL file.')
   const index: CodexIndex = { path, sessionId: '', title: '', workspace: '', createdAt: '', updatedAt: '', turns: [], files: [], warnings: [] }
@@ -20,7 +20,7 @@ export async function indexClaudeFile(path: string, options: { byteLimit?: numbe
   let lastCompact: Node | undefined
   let lastSource: HistorySourceFile | undefined
   let customTitle = ''
-  for await (const line of readCodexLines(path, options.byteLimit)) {
+  for await (const line of readCodexLines(path, options.byteLimit, { signal: options.signal })) {
     if (line.malformed) { warnings.add('Malformed or incomplete Claude Code records were skipped.'); continue }
     const r = line.value
     const sessionId = string(r.sessionId)
@@ -28,6 +28,10 @@ export async function indexClaudeFile(path: string, options: { byteLimit?: numbe
     index.sessionId ||= sessionId
     lastSource = { path, sessionId: index.sessionId, byteLength: line.end, sha256: line.sha256, recordCount: line.ordinal }
     if (r.isSidechain === true) continue
+    if (options.localSession && (r.type === 'user' || r.type === 'assistant') &&
+        (sessionId !== options.localSession.id || r.cwd !== options.localSession.workspace || !string(r.uuid))) {
+      throw new HistorySourceError('partial', 'CLI message identity or workspace changed.')
+    }
     if (r.type === 'custom-title') customTitle = string(r.customTitle).slice(0, 120)
     if (r.type === 'ai-title') index.title = string(r.aiTitle).slice(0, 120)
     const uuid = string(r.uuid)
@@ -51,6 +55,7 @@ export async function indexClaudeFile(path: string, options: { byteLimit?: numbe
     if (node.compact) warnings.add('Claude Code context was compacted; only recoverable source history is shown.')
   }
   if (!index.sessionId || !latest) throw new HistorySourceError('partial', 'This file has no supported Claude Code main conversation.')
+  if (options.localSession && !latest.finished) throw new HistorySourceError('partial', 'CLI session is not complete.')
   const chain: Node[] = []
   const seen = new Set<string>()
   let node: Node | undefined = latest

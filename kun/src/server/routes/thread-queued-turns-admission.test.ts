@@ -23,6 +23,19 @@ describe('queue admission HTTP contract', () => {
     expect(response.body).not.toContain('private')
   })
 
+  it('exposes committed phone text to the desktop queue without exposing pending text', async () => {
+    const thread = createThreadRecord({ id: 'thread', title: 'test', workspace: '/tmp', model: 'test' })
+    const mobile = createTurnRecord({ id: 'phone', threadId: 'thread', prompt: 'from phone',
+      clientSurface: 'api', clientRequestId: 'mobile-' + 'a'.repeat(64) })
+    thread.turns = [
+      { ...mobile, status: 'queued' },
+      { ...mobile, id: 'pending', status: 'queued', admissionPending: true, prompt: 'private' }
+    ]
+    const response = await getQueuedTurns({ getMetadata: async () => thread } as unknown as ThreadService, 'thread')
+    expect(JSON.parse(response.body).queuedTurns).toMatchObject([{ turnId: 'phone', displayText: 'from phone' }])
+    expect(response.body).not.toContain('private')
+  })
+
   it('returns a retryable exact-request receipt when persistence is uncertain', async () => {
     const turns = { startTurn: async () => { throw new QueueAdmissionUncertainError('req', 'persist', new Error('private manager error')) } }
     const response = await startTurn(turns as unknown as TurnService, 'thread', new Request('http://local/turns', {

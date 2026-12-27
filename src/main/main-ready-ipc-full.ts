@@ -36,6 +36,7 @@ import { createAdeCollaborationSettingsService } from './ade-collaboration-setti
 import { registerAdeProjectDefaultsIpc } from './ipc/register-ade-project-defaults-ipc'
 import { createAdeProjectDefaultsService } from './ade-project-defaults-service'
 import { registerDevPreviewCaptureIpc } from './dev-preview-capture'
+import { registerReaderIpc } from './web-reader-ipc'
 import { registerDevPreviewCookieIpc } from './dev-preview-cookies/register'
 import { registerRuntimeSseIpc } from './runtime-sse-ipc'
 import { registerRemoteAccessIpc } from './remote/remote-ipc-handlers'
@@ -55,6 +56,7 @@ import {
 } from './ipc/register-extension-ipc-handlers'
 import { createExtensionWorkbenchEnvironment } from './extensions/extension-workbench-environment'
 import { registerWidgetAppIpc } from './widget-apps/ipc'
+import { canvasBrowserHost } from './browser-use/browser-use-host'
 import { registerBrowserUseIpc } from './browser-use/register-browser-use-ipc'
 import { registerLocalSimulatorIpc } from './local-simulator/register'
 import { updateComputerUseHostSettings } from './computer-use/computer-use-host'
@@ -337,6 +339,7 @@ export function registerMainIpc(services: MainServices): void {
       load: () => mainState.store.load(),
       acquire: settings => acquireKunRuntimeRequestLease(settings, ensureRuntime),
       project: withRegistryCredentials,
+      liveKey: credentialMigration?.resolveAccountKey.bind(credentialMigration),
       save: (kundive, guard) => saveSettingsPatch({ agents: { kun: { lab: { kundive } } } }, guard)
     })
 
@@ -345,6 +348,9 @@ export function registerMainIpc(services: MainServices): void {
       store: mainState.store,
       withRegistryCredentials,
       getMainWindow: () => mainState.mainWindow,
+      // PTYs can cd outside their initial working directory. Do not infer their current path.
+      workspaceCleanupIdle: () => mainState.terminalPtyController?.hasOpenOrPendingSessions() === false &&
+        remoteAccessService.status().clients.length === 0,
       assertRendererRuntimeReady: () => mainState.startupState.assertReady(),
       applySettingsPatch,
       saveSettingsPatch,
@@ -369,7 +375,10 @@ export function registerMainIpc(services: MainServices): void {
         const cleanup = result.ok
           ? browserUseCleanupForRuntimeRequest({ path, method, body })
           : undefined
-        if (cleanup) await browserUseManager.clear(cleanup.threadId, cleanup.reason)
+        if (cleanup) {
+          canvasBrowserHost.revokeAll(cleanup.reason, cleanup.threadId)
+          await browserUseManager.clear(cleanup.threadId, cleanup.reason)
+        }
         return result
       },
       acquireRuntimeRequestLease: async () => {
@@ -455,8 +464,13 @@ export function registerMainIpc(services: MainServices): void {
     mainState.stopLocalSimulator = registerLocalSimulatorIpc({
       ipcMain, getMainWindow: () => mainState.mainWindow, getTrustedRendererUrl: trustedWorkbenchRendererUrl
     })
+    const disposeWebReader = registerReaderIpc({
+      manager: browserUseManager,
+      getMainWindow: () => mainState.mainWindow,
+      getSettings: () => mainState.store.load()
+    })
     const disposeBrowserUseIpc = registerBrowserUseIpc({
-      ipcMain,
+      ipcMain, canvas: canvasBrowserHost,
       manager: browserUseManager,
       getMainWindow: () => mainState.mainWindow
     })
@@ -527,6 +541,7 @@ export function registerMainIpc(services: MainServices): void {
       mainState.disposeTrayQuotaIpc?.()
       mainState.disposeTrayQuotaIpc = null
       destroyTrayQuotaPopover()
+      disposeWebReader()
       disposeBrowserUseIpc()
       stopSecretRevealConsentPump()
       stopExtensionNotificationPump()

@@ -159,7 +159,7 @@ export function createSidebarProjectThreadActions({
     openActionDialog({
       title: t('sidebarThreadArchiveDialogTitle', { title: thread.title }),
       description: t('sidebarThreadArchiveDialogDescription'),
-      detail: t('sidebarThreadArchiveDialogDetail'),
+      detail: '',
       confirmLabel: t('sidebarThreadArchiveConfirmButton'),
       onConfirm: () => withThreadBusy(threadId, async () => {
         const errorBefore = useChatStore.getState().error

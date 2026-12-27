@@ -139,7 +139,7 @@ export function ProcessSectionRow({
   if (section.blocks.some(isOutcomeCardBlock)) return <AgentDispatchGroup blocks={section.blocks} readOnly={!allowThreadActions} />
 
   if (section.kind === 'subagent') {
-    return <SubagentGroup blocks={section.blocks} onOpenChildThread={onOpenChildThread} />
+    return <SubagentGroup blocks={section.blocks} inTranscript={allowThreadActions} onOpenChildThread={onOpenChildThread} />
   }
 
   if (
@@ -196,40 +196,40 @@ export function ProcessSectionRow({
           type="button"
           onClick={() => setUserExpanded(!(userExpanded ?? defaultExpanded))}
           aria-expanded={expanded}
-          className={`group flex w-fit max-w-full items-center gap-1.5 rounded-md py-0.5 text-left text-[14px] font-medium transition hover:opacity-85 ${
+          className={`group flex w-fit max-w-full items-center gap-1.5 rounded-md py-0.5 text-left ds-type-secondary transition hover:opacity-85 ${
             hasRuntimeError ? processErrorTextClass(errorTone) : 'text-ds-muted'
           }`}
         >
           {showActiveError ? (
-            <span className="ds-work-logo-slot ds-work-logo-slot-sm mr-0.5">
+            <span className="mr-0.5 flex h-[15px] w-[22px] shrink-0 items-center justify-center">
               <span className={`h-2 w-2 rounded-full ${processErrorDotClass(errorTone)}`} />
             </span>
           ) : null}
           {SectionIcon ? (
             <ProcessGlyph Icon={SectionIcon} />
           ) : null}
-          <span className={active && !hasRuntimeError ? 'ds-shiny-text' : ''}>{title}</span>
+          <span>{title}</span>
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.8} />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-0 transition group-hover:opacity-55" strokeWidth={1.8} />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-45 transition group-hover:opacity-80" strokeWidth={1.8} />
           )}
         </button>
       ) : (
         <div
-          className={`flex w-fit max-w-full items-center gap-1.5 py-0.5 text-[14px] font-medium ${
+          className={`flex w-fit max-w-full items-center gap-1.5 py-0.5 ds-type-secondary ${
             hasRuntimeError ? processErrorTextClass(errorTone) : 'text-ds-muted'
           }`}
         >
           {showActiveError ? (
-            <span className="ds-work-logo-slot ds-work-logo-slot-sm mr-0.5">
+            <span className="mr-0.5 flex h-[15px] w-[22px] shrink-0 items-center justify-center">
               <span className={`h-2 w-2 rounded-full ${processErrorDotClass(errorTone)}`} />
             </span>
           ) : null}
           {SectionIcon ? (
             <ProcessGlyph Icon={SectionIcon} />
           ) : null}
-          <span className={active && !hasRuntimeError ? 'ds-shiny-text' : ''}>{title}</span>
+          <span>{title}</span>
         </div>
       )}
 
@@ -242,7 +242,7 @@ export function ProcessSectionRow({
           type="button"
           data-live-reasoning-preview
           onClick={() => canToggleSection && setUserExpanded(true)}
-          className="mt-0.5 line-clamp-2 max-w-full text-left text-[12.5px] leading-5 text-ds-faint/85 transition hover:text-ds-muted"
+          className="mt-0.5 line-clamp-2 max-w-full text-left ds-type-secondary text-ds-faint transition hover:text-ds-muted"
         >
           <StreamedPlainText text={liveReasoningPreview} streaming={liveStreaming && active && processing} unit="grapheme" />
         </button>
@@ -256,7 +256,7 @@ export function ProcessSectionRow({
         >
           {shouldRenderDetail ? (
             section.kind === 'reasoning' ? (
-            <div className="ds-markdown text-[13.5px] leading-6 text-ds-faint">
+            <div className="ds-markdown ds-type-secondary text-ds-muted">
               <AssistantMarkdown
                 decode
                 text={reasoningText}
@@ -384,7 +384,7 @@ function ProcessStackRows({
               aria-expanded={canToggle ? open : undefined}
               onClick={handleToggle}
               onKeyDown={handleKeyDown}
-              className={`group flex w-full min-w-0 items-center text-left text-[13.5px] leading-6 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${
+              className={`group flex min-h-7 w-full min-w-0 items-center text-left ds-type-secondary transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${
                 isBackgroundSubagent
                   ? 'gap-2.5 rounded-[12px] border border-ds-border bg-ds-card/55 px-3 py-2.5 shadow-[0_2px_10px_rgba(42,52,72,0.035)]'
                   : 'gap-1.5 rounded-md px-1 py-0.5'
@@ -525,7 +525,7 @@ function ProcessEntryRow({
         aria-expanded={canToggle ? open : undefined}
         onClick={handleToggle}
         onKeyDown={handleKeyDown}
-        className={`group flex w-full text-left text-[13.5px] leading-[1.55] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${
+        className={`group flex min-h-7 w-full text-left ds-type-secondary transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${
           isBackgroundSubagent
             ? 'items-center gap-2.5 rounded-[12px] border border-ds-border bg-ds-card/55 px-3 py-2.5 shadow-[0_2px_10px_rgba(42,52,72,0.035)]'
             : 'items-start gap-2 rounded-md px-2 py-1'
@@ -559,7 +559,7 @@ function ProcessEntryRow({
               {verb}
             </span>
             {rest ? (
-              <span className="ml-1.5 font-mono text-[13px]">
+              <span className="ml-1.5 font-mono">
                 <ProcessSummaryText block={block} summary={rest} workspaceRoot={workspaceRoot} />
               </span>
             ) : null}

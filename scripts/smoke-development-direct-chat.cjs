@@ -21,6 +21,7 @@ const { exerciseWorkLayout } = require('./smoke-work-layout.cjs')
 const { exerciseWorkTabMenu } = require('./smoke-work-tab-menu.cjs')
 const { exerciseWorkAssistantAgent } = require('./smoke-work-assistant-agent.cjs')
 const { exerciseOnboarding } = require('./smoke-onboarding.cjs')
+const { installLocalAgents, exerciseLocalOnboarding } = require('./smoke-local-onboarding.cjs')
 const { exerciseWhatsNew } = require('./smoke-whats-new.cjs')
 const { exerciseGuidedTours } = require('./smoke-guided-tours.cjs')
 const { prepareXGrokFixture, exerciseXGrok } = require('./smoke-x-grok.cjs')
@@ -65,6 +66,8 @@ async function main() {
     'Layered avatar evidence must stay offline')
   assert(!(process.argv.includes('--wardrobe-only') && process.argv.includes('--real-model')),
     'Desktop wardrobe removal evidence must stay offline')
+  const localOnboarding = process.argv.includes('--local-onboarding-only')
+  assert(!(localOnboarding && process.argv.includes('--real-model')), 'Local Agent onboarding must stay offline')
   const xGrokOnly = process.argv.includes('--x-grok-only')
   assert(!(xGrokOnly && process.argv.includes('--real-model')), 'X connector evidence must stay offline')
   const timeoutMs = positiveIntegerArgument('--timeout-ms', 180_000)
@@ -130,7 +133,7 @@ async function main() {
     modelFixture = await startDirectModel({ real: process.argv.includes('--real-model') })
     const theme = argumentValue('--theme') === 'dark' ? 'dark' : 'light'
     const locale = argumentValue('--locale') === 'zh' ? 'zh' : 'en'
-    const onboarding = process.argv.includes('--onboarding-only')
+    const onboarding = localOnboarding || process.argv.includes('--onboarding-only')
     const settings = { ...desktopSmokeSettings(runtimePort, workspaceRoot, profile), locale, theme, initialSetupCompleted: !onboarding }
     settings.agents.kun.baseUrl = modelFixture.baseUrl
     settings.agents.kun.apiKey = 'rooms-desktop-offline-fixture'
@@ -160,6 +163,7 @@ async function main() {
     }
     settings.claw = { im: { enabled: false, port: await nextPort() } }
     settings.schedule = { internal: { port: await nextPort() } }
+    if (localOnboarding) await installLocalAgents(settings, isolatedEnvironment, home)
     const serializedSettings = `${JSON.stringify(settings, null, 2)}\n`
     await Promise.all(desktopUserDataCandidates({ platform: process.platform, home, appData, explicitUserData: userData })
       .map(async (directory) => {
@@ -197,7 +201,7 @@ async function main() {
     await page.waitForLoadState('domcontentloaded', { timeout: timeoutMs })
     await resize(electronApplication, 1360, 900)
     await page.locator(onboarding ? '[data-onboarding-step]' : '[data-workspace-mode-trigger]').first().waitFor({ timeout: timeoutMs })
-    const exercise = onboarding ? exerciseOnboarding
+    const exercise = localOnboarding ? exerciseLocalOnboarding : onboarding ? exerciseOnboarding
       : xGrokOnly ? exerciseXGrok
       : process.argv.includes('--whats-new-only') ? exerciseWhatsNew
       : process.argv.includes('--guided-tours-only') || process.argv.includes('--code-tour-only') ? exerciseGuidedTours

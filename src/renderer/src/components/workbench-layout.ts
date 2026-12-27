@@ -1,8 +1,10 @@
 import type { Dispatch, PointerEvent as ReactPointerEvent, SetStateAction } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceFileTarget } from '@shared/workspace-file'
 import type { AppRoute } from '../store/chat-store-types'
 import type { DevPreviewAutoOpenSignal } from '../lib/dev-preview-detection'
+import { useLeftSidebarResize } from './use-left-sidebar-resize'
+import { useGraphStore } from '../graph/graph-store'
 import { removeBrowserStorageItem } from '../lib/browser-storage'
 import {
   readThreadRightPanelExpansionRegistry,
@@ -11,8 +13,11 @@ import {
 } from '../lib/thread-right-panel-expansion'
 import { WORKSPACE_FILE_PREVIEW_EVENT, type WorkspaceFilePreviewDetail } from '../lib/workspace-file-preview'
 import { TERMINAL_OPEN_AT_EVENT, hasPendingTerminalRequest } from './terminal/terminal-open'
+import { useWhatsNewStore } from './whats-new/whats-new-store'
 import { DEV_PREVIEW_OPEN_URL_EVENT } from '../lib/dev-preview-request'
-import { isNarrowViewportNow, isRemoteWeb } from '../lib/remote-mobile'
+import { isRemoteWeb } from '../lib/remote-mobile'
+import { resolveWorkbenchLayout } from './workbench/responsive-layout'
+import { useWorkbenchViewport } from './workbench/use-workbench-viewport'
 import {
   CODE_CANVAS_OPEN_REQUEST_EVENT,
   CODE_CANVAS_FOCUS_REQUEST_EVENT,
@@ -77,7 +82,6 @@ import {
   WORKBENCH_RESIZE_CLASS,
   captureResizePointer,
   codeRightTabsWorkspaceScope,
-  fitWorkbenchWidths,
   initialCodeRightTabsForLaunch,
   persistBoolean,
   persistCodeRightTabsRegistry,
@@ -89,8 +93,7 @@ import {
   readStoredCodeRightWidthsRegistry,
   readStoredRightPanelMode,
   readStoredWidth,
-  transientRightPanelModeForWorkspaceChange,
-  workbenchWidthConstraintsForRightPanel
+  transientRightPanelModeForWorkspaceChange
 } from './workbench-layout-storage'
 
 export function useWorkbenchLayout({
@@ -134,14 +137,14 @@ export function useWorkbenchLayout({
   // persisted; a restart returns to the ordinary workbench layout.
   const [canvasFocusMode, setCanvasFocusMode] = useState(false)
   const [filePreviewTarget, setFilePreviewTarget] = useState<WorkspaceFileTarget | null>(null)
-  const [leftSidebarWidth, setLeftSidebarWidth] = useState(() =>
+  const [preferredLeftWidth, setLeftSidebarWidth] = useState(() =>
     readStoredWidth(LEFT_PANEL_WIDTH_KEY, LEFT_PANEL_DEFAULT)
   )
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(() =>
-    // Remote web on a phone starts with the drawer closed; the stored value
-    // only wins once the user has toggled it deliberately.
-    readStoredBoolean(LEFT_PANEL_COLLAPSED_KEY, isRemoteWeb() && isNarrowViewportNow())
+  const [leftPreferenceCollapsed, setLeftSidebarCollapsed] = useState(() =>
+    readStoredBoolean(LEFT_PANEL_COLLAPSED_KEY, false)
   )
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [compactToolOpen, setCompactToolOpen] = useState(false)
   const [codeRightWidth, setCodeRightWidth] = useState(() => {
     const scoped = widthsRegistryRef.current.workspaces[initialScopeRef.current]
     if (scoped) return scoped
@@ -152,10 +155,11 @@ export function useWorkbenchLayout({
   const [writeRightWidth, setWriteRightWidth] = useState(() =>
     readStoredWidth(WRITE_RIGHT_PANEL_WIDTH_KEY, WRITE_RIGHT_PANEL_DEFAULT_WIDTH)
   )
-  const rightSidebarWidth = route === 'write' || route === 'papers' ? writeRightWidth : codeRightWidth
-  const setRightSidebarWidth = route === 'write' || route === 'papers' ? setWriteRightWidth : setCodeRightWidth
+  // An agent inspector doesn't need the graph canvas width. Keep its resize
+  // transient so inspecting a node never overwrites the user's Code pane width.
+  const [swarmWidth, setSwarmWidth] = useState(380)
   const [terminalOpen, setTerminalOpen] = useState(false)
-  const [terminalHeight, setTerminalHeight] = useState(() =>
+  const [preferredTerminalHeight, setTerminalHeight] = useState(() =>
     readStoredWidth(TERMINAL_HEIGHT_KEY, TERMINAL_HEIGHT_DEFAULT)
   )
   const shellRef = useRef<HTMLDivElement | null>(null)
@@ -164,22 +168,39 @@ export function useWorkbenchLayout({
     threadLoadingId,
     signal: latestAutoOpenDevPreviewSignal
   }))
-  const rightPanelMode = route === 'chat' || route === 'ade'
-    ? transientRightPanelMode ?? (codeRightTabs.expanded ? codeRightTabs.activeId : null)
-    : null
-  const rightPanelVisible = route === 'write'
-    ? writeAssistantOpen
-    // IM has no Code contribution host. Keep its tabs intact for the return trip.
-    : route === 'papers' || route === 'claw'
-      ? false
-      : route === 'design'
-      ? designAssistantOpen || designImplementOpen
-      : codeRightTabs.expanded || rightPanelMode !== null
-  const widthConstraints = workbenchWidthConstraintsForRightPanel(route, rightPanelMode)
+  const viewport = useWorkbenchViewport(shellRef)
+  const code = route === 'chat' || route === 'ade'
+  const requestedMode = code ? transientRightPanelMode ?? (codeRightTabs.expanded ? codeRightTabs.activeId : null) : null
+  const inspectingSwarm = useGraphStore(state => requestedMode === BUILTIN_RIGHT_PANEL_IDS.graph &&
+    state.threadId === activeThreadId && Boolean(state.swarmDetail))
+  const preferredRightWidth = inspectingSwarm ? swarmWidth : route === 'write' || route === 'papers' ? writeRightWidth : codeRightWidth
+  const setRightSidebarWidth = inspectingSwarm ? setSwarmWidth : route === 'write' || route === 'papers' ? setWriteRightWidth : setCodeRightWidth
+  const rightOpen = route === 'write' ? writeAssistantOpen
+    : route === 'design' ? designAssistantOpen || designImplementOpen
+    : code && (codeRightTabs.expanded || requestedMode !== null)
+  const request = {
+    width: viewport.width, zoom: viewport.zoom, route, left: preferredLeftWidth, right: preferredRightWidth,
+    leftCollapsed: leftPreferenceCollapsed, rightOpen: rightOpen && !canvasFocusMode,
+    railCollapsed: viewport.railCollapsed, remoteMobile: viewport.remoteMobile
+  }
+  const layout = resolveWorkbenchLayout(request)
+  const { left: leftSidebarWidth, right: rightSidebarWidth } = layout
+  const leftSidebarCollapsed = layout.navigation === 'sidebar' ? leftPreferenceCollapsed : !drawerOpen
+  // A resize or thread restore must not open a sheet over the user's draft.
+  // Keep the stored tabs (including desktop expansion) intact behind the chat.
+  const compact = layout.tool !== 'side'
+  const showTool = !compact || compactToolOpen || transientRightPanelMode !== null
+  const rightPanelMode = showTool ? requestedMode : null
+  const rightPanelVisible = showTool && rightOpen
+  const visibleTabs = useMemo(() => showTool ? codeRightTabs : collapseCodeRightTabs(codeRightTabs), [codeRightTabs, showTool])
+  const terminalMaxHeight = Math.max(TERMINAL_HEIGHT_MIN, Math.min(TERMINAL_HEIGHT_MAX, viewport.height - 320))
+  const terminalHeight = Math.max(TERMINAL_HEIGHT_MIN, Math.min(preferredTerminalHeight, terminalMaxHeight))
+  useLayoutEffect(() => { setDrawerOpen(false) }, [layout.navigation, route, activeThreadId])
+  useLayoutEffect(() => { setCompactToolOpen(false) }, [compact, route, activeThreadId, workspaceRoot])
   useEffect(() => {
-    if (rightPanelMode !== BUILTIN_RIGHT_PANEL_IDS.graph) return
+    if (requestedMode !== BUILTIN_RIGHT_PANEL_IDS.graph || inspectingSwarm) return
     setCodeRightWidth((width) => Math.max(width, GRAPH_PANEL_PREFERRED))
-  }, [rightPanelMode])
+  }, [requestedMode, inspectingSwarm])
   const ensureInitialCodePanelWidth = useCallback((): void => {
     if (codeRightTabsRef.current.tabs.length === 0) {
       setCodeRightWidth((width) => Math.max(width, CODE_PANEL_PREFERRED))
@@ -187,12 +208,12 @@ export function useWorkbenchLayout({
   }, [])
 
   useEffect(() => {
-    persistWidth(LEFT_PANEL_WIDTH_KEY, leftSidebarWidth)
-  }, [leftSidebarWidth])
+    persistWidth(LEFT_PANEL_WIDTH_KEY, preferredLeftWidth)
+  }, [preferredLeftWidth])
 
   useEffect(() => {
-    persistBoolean(LEFT_PANEL_COLLAPSED_KEY, leftSidebarCollapsed)
-  }, [leftSidebarCollapsed])
+    persistBoolean(LEFT_PANEL_COLLAPSED_KEY, leftPreferenceCollapsed)
+  }, [leftPreferenceCollapsed])
 
   useEffect(() => {
     persistWidth(RIGHT_PANEL_WIDTH_KEY, codeRightWidth)
@@ -272,8 +293,8 @@ export function useWorkbenchLayout({
   }, [])
 
   useEffect(() => {
-    persistWidth(TERMINAL_HEIGHT_KEY, terminalHeight)
-  }, [terminalHeight])
+    persistWidth(TERMINAL_HEIGHT_KEY, preferredTerminalHeight)
+  }, [preferredTerminalHeight])
 
   useEffect(() => {
     if (route === 'rooms' || route === 'agent-chat') return
@@ -285,6 +306,7 @@ export function useWorkbenchLayout({
         workspaceRoot: detail.workspaceRoot ?? workspaceRoot
       })
       ensureInitialCodePanelWidth()
+      setCompactToolOpen(true)
       setCodeRightTabs((current) => openCodeRightTab(current, BUILTIN_RIGHT_PANEL_IDS.file))
     }
 
@@ -297,6 +319,7 @@ export function useWorkbenchLayout({
       const detail = canvasOpenRequestDetail(event)
       if (detail?.target === 'write' || (detail?.threadId && detail.threadId !== activeThreadId)) return
       ensureInitialCodePanelWidth()
+      setCompactToolOpen(true)
       setCodeRightTabs((current) => openCodeRightTab(current, BUILTIN_RIGHT_PANEL_IDS.canvas))
     }
 
@@ -311,6 +334,7 @@ export function useWorkbenchLayout({
       // canvas state stay untouched, and the persisted right-rail width is
       // preserved for the moment focus exits.
       ensureInitialCodePanelWidth()
+      setCompactToolOpen(true)
       setCodeRightTabs((current) => openCodeRightTab(current, BUILTIN_RIGHT_PANEL_IDS.canvas))
       setCanvasFocusMode(true)
     }
@@ -336,39 +360,10 @@ export function useWorkbenchLayout({
     threadLoadingId
   ])
 
-  useLayoutEffect(() => {
-    const sync = (): void => {
-      const containerWidth = shellRef.current?.clientWidth ?? window.innerWidth
-      const next = fitWorkbenchWidths(
-        containerWidth,
-        leftSidebarWidth,
-        rightSidebarWidth,
-        {
-          leftPanelVisible: !leftSidebarCollapsed,
-          rightPanelVisible
-        },
-        widthConstraints
-      )
-      if (next.left !== leftSidebarWidth) setLeftSidebarWidth(next.left)
-      if (next.right !== rightSidebarWidth) setRightSidebarWidth(next.right)
-    }
-    sync()
-    window.addEventListener('resize', sync)
-    return () => window.removeEventListener('resize', sync)
-  }, [
-    leftSidebarCollapsed,
-    leftSidebarWidth,
-    rightPanelMode,
-    rightPanelVisible,
-    rightSidebarWidth,
-    route,
-    setRightSidebarWidth,
-    widthConstraints
-  ])
-
   const openRightPanelTab = useCallback((id: Exclude<RightPanelMode, null>): void => {
     setTransientRightPanelMode(null)
-    ensureInitialCodePanelWidth()
+    setCompactToolOpen(true)
+    if (id !== BUILTIN_RIGHT_PANEL_IDS.graph || !useGraphStore.getState().swarmDetail) ensureInitialCodePanelWidth()
     setCodeRightTabs((current) => openCodeRightTab(current, id))
   }, [ensureInitialCodePanelWidth])
 
@@ -382,6 +377,7 @@ export function useWorkbenchLayout({
   }, [])
 
   const collapseRightPanel = useCallback((): void => {
+    setCompactToolOpen(false)
     if (transientRightPanelMode) {
       setTransientRightPanelMode(null)
       return
@@ -391,31 +387,29 @@ export function useWorkbenchLayout({
 
   const expandRightPanel = useCallback((): void => {
     ensureInitialCodePanelWidth()
-    setCodeRightTabs((current) => expandCodeRightTabs(current))
-  }, [ensureInitialCodePanelWidth])
+    setCompactToolOpen(true)
+    setCodeRightTabs((current) => compact && !current.tabs.length
+      ? openCodeRightTab(current, BUILTIN_RIGHT_PANEL_IDS.changes) : expandCodeRightTabs(current))
+  }, [compact, ensureInitialCodePanelWidth])
 
   const setRightPanelMode: Dispatch<SetStateAction<RightPanelMode>> = useCallback((value) => {
-    const currentMode = transientRightPanelMode ?? (codeRightTabs.expanded ? codeRightTabs.activeId : null)
-    const nextMode = typeof value === 'function' ? value(currentMode) : value
+    const nextMode = typeof value === 'function' ? value(rightPanelMode) : value
     if (nextMode === BUILTIN_RIGHT_PANEL_IDS.sddAi) {
       setTransientRightPanelMode(nextMode)
       return
     }
-    if (nextMode === null) {
-      if (transientRightPanelMode) setTransientRightPanelMode(null)
-      else setCodeRightTabs((current) => collapseCodeRightTabs(current))
-      return
-    }
+    if (nextMode === null) return collapseRightPanel()
     openRightPanelTab(nextMode)
-  }, [codeRightTabs.activeId, codeRightTabs.expanded, openRightPanelTab, transientRightPanelMode])
+  }, [rightPanelMode, openRightPanelTab, collapseRightPanel])
 
   const toggleRightPanelMode = (nextMode: Exclude<RightPanelMode, null>): void => {
     openRightPanelTab(nextMode)
   }
 
-  const toggleLeftSidebar = (): void => {
-    setLeftSidebarCollapsed((current) => !current)
-  }
+  const toggleLeftSidebar = useCallback((): void => {
+    if (layout.navigation === 'sidebar') setLeftSidebarCollapsed((current) => !current)
+    else setDrawerOpen((current) => !current)
+  }, [layout.navigation])
 
   const openDevPreview = (): void => {
     openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.browser)
@@ -434,56 +428,18 @@ export function useWorkbenchLayout({
     if (route !== 'chat' || !canvasTabStillOpen) setCanvasFocusMode(false)
   }, [canvasFocusMode, canvasTabStillOpen, route])
 
+  const resizeLeft = useLeftSidebarResize(leftSidebarWidth, (requestedWidth) => {
+    const left = leftSidebarWidth + (requestedWidth - leftSidebarWidth) / viewport.zoom
+    setLeftSidebarWidth(resolveWorkbenchLayout({ ...request, left }).left)
+  })
   const beginLeftResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (leftSidebarCollapsed || event.button !== 0) return
-    event.preventDefault()
-    const startX = event.clientX
-    const startLeft = leftSidebarWidth
-    const startRight = rightSidebarWidth
-    const releasePointer = captureResizePointer(event.currentTarget, event.pointerId)
-    const prevCursor = document.body.style.cursor
-    const prevUserSelect = document.body.style.userSelect
-    document.body.classList.add(WORKBENCH_RESIZE_CLASS)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-
-    const onMove = (moveEvent: PointerEvent): void => {
-      const containerWidth = shellRef.current?.clientWidth ?? window.innerWidth
-      const delta = moveEvent.clientX - startX
-      const next = fitWorkbenchWidths(
-        containerWidth,
-        startLeft + delta,
-        startRight,
-        {
-          leftPanelVisible: true,
-          rightPanelVisible
-        },
-        widthConstraints
-      )
-      setLeftSidebarWidth(next.left)
-      if (next.right !== rightSidebarWidth) setRightSidebarWidth(next.right)
-    }
-
-    const onEnd = (): void => {
-      releasePointer()
-      document.body.classList.remove(WORKBENCH_RESIZE_CLASS)
-      document.body.style.cursor = prevCursor
-      document.body.style.userSelect = prevUserSelect
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onEnd)
-      window.removeEventListener('pointercancel', onEnd)
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onEnd)
-    window.addEventListener('pointercancel', onEnd)
+    if (!leftSidebarCollapsed) resizeLeft(event)
   }
 
   const beginRightResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0 || !rightPanelVisible) return
+    if (event.button !== 0 || !rightPanelVisible || layout.tool !== 'side') return
     event.preventDefault()
     const startX = event.clientX
-    const startLeft = leftSidebarWidth
     const startRight = rightSidebarWidth
     const releasePointer = captureResizePointer(event.currentTarget, event.pointerId)
     const prevCursor = document.body.style.cursor
@@ -493,20 +449,8 @@ export function useWorkbenchLayout({
     document.body.style.userSelect = 'none'
 
     const onMove = (moveEvent: PointerEvent): void => {
-      const containerWidth = shellRef.current?.clientWidth ?? window.innerWidth
-      const delta = moveEvent.clientX - startX
-      const next = fitWorkbenchWidths(
-        containerWidth,
-        startLeft,
-        startRight - delta,
-        {
-          leftPanelVisible: !leftSidebarCollapsed,
-          rightPanelVisible: true
-        },
-        widthConstraints
-      )
-      if (next.left !== leftSidebarWidth) setLeftSidebarWidth(next.left)
-      setRightSidebarWidth(next.right)
+      const delta = (moveEvent.clientX - startX) / viewport.zoom
+      setRightSidebarWidth(resolveWorkbenchLayout({ ...request, right: startRight - delta }).right)
     }
 
     const onEnd = (): void => {
@@ -537,15 +481,10 @@ export function useWorkbenchLayout({
     document.body.style.userSelect = 'none'
 
     const onMove = (moveEvent: PointerEvent): void => {
-      const containerHeight = shellRef.current?.clientHeight ?? window.innerHeight
-      const delta = startY - moveEvent.clientY
-      const maxHeight = Math.max(
-        TERMINAL_HEIGHT_MIN,
-        Math.min(TERMINAL_HEIGHT_MAX, containerHeight - 260)
-      )
+      const delta = (startY - moveEvent.clientY) / viewport.zoom
       setTerminalHeight(Math.min(
         Math.max(startHeight + delta, TERMINAL_HEIGHT_MIN),
-        maxHeight
+        terminalMaxHeight
       ))
     }
 
@@ -567,6 +506,28 @@ export function useWorkbenchLayout({
   const toggleTerminal = (): void => {
     setTerminalOpen((current) => !current)
   }
+
+  // A release-note shortcut can arrive while Settings still replaces this shell.
+  // Wait for the actual conversation layout before consuming it, including on remount.
+  const releaseTarget = useWhatsNewStore(state => state.workbenchTarget)
+  useEffect(() => {
+    if (!releaseTarget || releaseTarget !== useWhatsNewStore.getState().workbenchTarget) return
+    if (route !== 'chat' && route !== 'ade') {
+      useWhatsNewStore.setState({ workbenchTarget: null })
+      return
+    }
+    if (canvasFocusMode) {
+      exitCanvasFocusMode()
+      return
+    }
+    if (threadLoadingId) return
+    useWhatsNewStore.setState({ workbenchTarget: null })
+    if (releaseTarget === 'remote-center') {
+      if (!isRemoteWeb()) openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.remote)
+    } else {
+      shellRef.current?.querySelector<HTMLTextAreaElement>('[data-primary-floating-composer] .ds-composer-textarea')?.focus()
+    }
+  }, [releaseTarget, route, canvasFocusMode, exitCanvasFocusMode, threadLoadingId, openRightPanelTab])
 
   // "Open this worktree in a terminal" requests come from other surfaces
   // (e.g. the review result dialog); they only open the panel — the mounted
@@ -593,7 +554,8 @@ export function useWorkbenchLayout({
     beginRightResize,
     beginTerminalResize,
     canvasFocusMode,
-    codeRightTabs,
+    responsiveLayout: { ...layout, notesOverlay: viewport.notesOverlay },
+    codeRightTabs: visibleTabs,
     activateRightPanelTab,
     closeRightPanelTab,
     collapseRightPanel,

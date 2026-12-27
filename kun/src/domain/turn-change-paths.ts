@@ -7,7 +7,7 @@ function record(value: unknown): Record<string, unknown> {
 
 /** Keep display evidence on the user item pinned by the paginated timeline.
  * Only terminal results count, never arguments, stdout or proposed edits. */
-export function collectTurnPaths(items: TurnItem[], turnId: string) {
+export function collectTurnPaths(items: readonly TurnItem[], turnId: string) {
   const paths = new Set<string>()
   const add = (path: unknown) => {
     if (typeof path === 'string' && path.trim()) paths.add(path)
@@ -28,12 +28,12 @@ export function collectTurnPaths(items: TurnItem[], turnId: string) {
     if (Array.isArray(edits) && edits.length) {
       for (const entry of edits) {
         const edit = record(entry)
-        if (edit.changed !== false && !(typeof edit.newText === 'string' && edit.newText === edit.oldText)) add(edit.path)
+        if (edit.changed !== false && !(typeof edit.newText === 'string' && edit.newText === edit.oldText)) add(edit.path ?? edit.relative_path)
       }
       continue
     }
     if (Array.isArray(output.diffPaths)) output.diffPaths.forEach(add)
-    add(record(item.meta?.fileState).path ?? output.path ?? view.filePath)
+    add(record(item.meta?.fileState).path ?? output.path ?? output.relative_path ?? view.filePath)
   }
   return paths
 }

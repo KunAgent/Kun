@@ -647,5 +647,36 @@ export function registerExtensionManagementIpcHandlers(
     })
   })
 
-  return registration
+  let marketBusy = false
+  ipcMain.handle('extension:dsh-market', async (event, payload: unknown) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    if (marketBusy) throw Error('DSH market busy')
+    marketBusy = true
+    try {
+      const { dshMarket } = await import('../dsh/market')
+      assertTrustedWorkbenchSender(event, options.getMainWindow)
+      const result = await dshMarket(payload)
+      assertTrustedWorkbenchSender(event, options.getMainWindow)
+      return result
+    } finally {
+      marketBusy = false
+    }
+  })
+  let orca: Promise<import('../orca/service').OrcaService> | undefined
+  ipcMain.handle('extension:orca', async (event, payload: unknown) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    orca ??= import('../orca/desktop').then(module => module.createOrcaService(options))
+    const service = await orca
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return service.handle(payload)
+  })
+  return {
+    ...registration,
+    dispose() {
+      ipcMain.removeHandler('extension:dsh-market')
+      ipcMain.removeHandler('extension:orca')
+      void orca?.then(service => service.dispose()).catch(error => options.logError?.('orca', String(error)))
+      registration.dispose()
+    }
+  }
 }

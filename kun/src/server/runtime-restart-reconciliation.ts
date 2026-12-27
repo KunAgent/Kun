@@ -39,7 +39,7 @@ export async function reconcileRuntimeAfterRestart(
     console.warn('[kun] orphaned child-run reconciliation failed:', error)
   }
 
-  // One parallel metadata read per thread, shared by every sweep below.
+  // One candidate scan shared by every sweep below.
   // Taken after child settlement, which can change side-thread turns.
   const scan = runtime.threadStore ? await scanThreadMetadata(runtime.threadStore) : undefined
   const orphanedSources = await runtime.turnService.reconcileOrphanedTurns({ scan })

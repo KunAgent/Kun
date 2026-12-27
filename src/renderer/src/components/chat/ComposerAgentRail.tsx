@@ -3,6 +3,7 @@ import { KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import type { TFunction } from 'i18next'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import { AgentIcon } from '../agent-icon'
+import { ComposerLocalAgents } from './ComposerLocalAgents'
 import { harnessRowAvailable } from '../../store/harness-store'
 import { readyHarnessProfiles } from '@shared/harness-enablement'
 import { ComposerAgentRailQuota, SUBSCRIPTION_QUOTA_AGENTS } from './ComposerAgentRailQuota'
@@ -17,10 +18,11 @@ export type ComposerAgentRailProps = {
 
 /** The highlighted cell is the catalog being viewed, not a route change. */
 export function ComposerAgentRail({
-  controls, surface, disabled, browsedHarnessId, onBrowse, t
+  controls, surface, disabled, browsedHarnessId, onBrowse, onClose, t
 }: ComposerAgentRailProps & {
   browsedHarnessId: string
   onBrowse: (harnessId: string) => void
+  onClose: () => void
   t: TFunction<'common'>
 }): ReactElement {
   const externalRows = controls.rows.filter((row) => row.definition.id !== 'kun' && harnessRowAvailable(row))
@@ -55,7 +57,14 @@ export function ComposerAgentRail({
         disabled={disabled} data-agent-mode-option={optionKey} data-harness-id={id} data-agent-rail-item
         onClick={() => onBrowse(id)} className={`ds-composer-agent-rail-item${selected ? ' is-selected' : ''}`}>
         <AgentIcon harnessId={id} size={18} />
-        {quota ? <ComposerAgentRailQuota harnessId={id} credentialMode={quota.credentialMode} providerId={quota.providerId} t={t} /> : null}
+        {quota ? (
+          <ComposerAgentRailQuota
+            harnessId={id} credentialMode={quota.credentialMode} providerId={quota.providerId}
+            activeSelection={controls.quotaSelection}
+            workspaceRoot={controls.quotaSelection?.workspaceRoot ?? controls.workspaceRoots?.[0]}
+            t={t}
+          />
+        ) : null}
       </button>
     )
   }
@@ -65,6 +74,8 @@ export function ComposerAgentRail({
       {cell('kun', surface === 'write' ? 'kun-write' : 'kun-code', 'Kun')}
       {externalRows.length > 0 || controls.loading ? <span className="ds-composer-agent-rail-divider" aria-hidden /> : null}
       {externalRows.map((row) => cell(row.definition.id, row.definition.id, row.definition.displayName, quotaTarget(row)))}
+      {controls.discoverLocalAgents && !disabled ? <ComposerLocalAgents key={controls.contextKey} rail controls={controls}
+        onReady={(row) => onBrowse(row.definition.id)} onClose={onClose} /> : null}
       <button type="button" data-agent-mode-manage aria-label={t('adeHarnessOpenSettings')} title={t('adeHarnessOpenSettings')}
         onClick={() => controls.onManage()} className="ds-composer-agent-rail-manage">
         <Settings2 className="h-3.5 w-3.5" aria-hidden />

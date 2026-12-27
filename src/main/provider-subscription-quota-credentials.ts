@@ -9,7 +9,7 @@ import type { ProviderQuotaMetric } from '../shared/provider-quota'
 import {
   GeminiCliOAuthSource
 } from '../../kun/src/adapters/model/gemini-cli-oauth.js'
-import { geminiCliRequestHeaders } from '../../kun/src/adapters/model/provider-cli-identity.js'
+import { geminiCliRequestHeaders, grokCliProxyHeaders } from '../../kun/src/adapters/model/provider-cli-identity.js'
 import { readOpenCodeGoLocalQuota } from '../../kun/src/services/opencode-go-local-quota.js'
 import { resolveOpenCodeGoCookie as resolveOpenCodeGoCookieImpl } from '../../kun/src/services/provider-subscription-quota.js'
 import { fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl } from '../../kun/src/services/opencode-go-web-quota.js'
@@ -29,6 +29,7 @@ import {
   numberValue,
   optionalRecord,
   parseGoogleCodeAssistQuota,
+  parseGrokCreditsQuota,
   parseGrokSubscriptionQuota,
   requireRecord,
   stringValue
@@ -92,12 +93,37 @@ export const defaultSubscriptionQuotaRuntime: SubscriptionQuotaRuntime = {
   }
 }
 
-export async function probeGrokSubscriptionQuota(
+const GROK_CLI_BILLING_URL = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits'
+const GROK_WEB_BILLING_URL = 'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig'
+/** Non-empty GetGrokCreditsConfig frame: exclude_legacy_monthly_usage = false. */
+const GROK_WEB_BILLING_REQUEST = new Uint8Array([0, 0, 0, 0, 2, 8, 0])
+
+function grokCliBillingHeaders(credential: GrokQuotaCredential): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    Authorization: `Bearer ${credential.accessToken}`,
+    ...grokCliProxyHeaders(),
+    ...(credential.userId ? { 'x-userid': credential.userId } : {})
+  }
+}
+
+async function probeGrokCliBillingQuota(
+  credential: GrokQuotaCredential,
+  context: SubscriptionProbeContext
+): Promise<ProviderQuotaMetric[]> {
+  return parseGrokCreditsQuota(await requestSubscriptionJson(
+    GROK_CLI_BILLING_URL,
+    { headers: grokCliBillingHeaders(credential) },
+    context
+  ))
+}
+
+async function probeGrokWebBillingQuota(
   credential: GrokQuotaCredential,
   context: SubscriptionProbeContext
 ): Promise<ProviderQuotaMetric[]> {
   const response = await requestSubscriptionResponse(
-    'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig',
+    GROK_WEB_BILLING_URL,
     {
       method: 'POST',
       headers: {
@@ -110,7 +136,7 @@ export async function probeGrokSubscriptionQuota(
         'x-grpc-web': '1',
         'x-user-agent': 'connect-es/2.1.1'
       },
-      body: new Uint8Array([0, 0, 0, 0, 0])
+      body: GROK_WEB_BILLING_REQUEST
     },
     context
   )
@@ -122,6 +148,23 @@ export async function probeGrokSubscriptionQuota(
   const trailers = grpcWebTrailerFields(bytes)
   assertGrokGrpcStatus(trailers['grpc-status'], trailers['grpc-message'])
   return parseGrokSubscriptionQuota(bytes)
+}
+
+export async function probeGrokSubscriptionQuota(
+  credential: GrokQuotaCredential,
+  context: SubscriptionProbeContext
+): Promise<ProviderQuotaMetric[]> {
+  try {
+    return await probeGrokCliBillingQuota(credential, context)
+  } catch (error) {
+    if (error instanceof ProviderQuotaAuthorizationError) throw error
+    try {
+      return await probeGrokWebBillingQuota(credential, context)
+    } catch (fallbackError) {
+      if (fallbackError instanceof ProviderQuotaAuthorizationError) throw fallbackError
+      throw error
+    }
+  }
 }
 
 export async function probeGoogleCodeAssistQuota(
@@ -298,7 +341,8 @@ export async function resolveGrokCredential(
   }
   const configuredToken = provider.apiKey.trim()
   if (configuredToken && !configuredToken.startsWith('{') && configuredToken !== rejectedAccessToken) {
-    return { accessToken: configuredToken }
+    const userId = stringValue(jwtClaims(configuredToken)?.sub) || stringValue(jwtClaims(configuredToken)?.user_id)
+    return { accessToken: configuredToken, ...(userId ? { userId } : {}) }
   }
 
   const ambient = optionalRecord(await readJsonFile(join(
@@ -343,9 +387,11 @@ export async function resolveGrokCredential(
       continue
     }
     if (expiresAt > 0 && expiresAt <= Date.now()) continue
+    const userId = stringValue(entry?.user_id)
     return {
       accessToken,
-      ...(email ? { email } : {})
+      ...(email ? { email } : {}),
+      ...(userId ? { userId } : {})
     }
   }
   return undefined
@@ -379,9 +425,13 @@ export async function refreshableGrokQuotaCredential(
 }
 
 export function grokQuotaCredential(credentials: GrokOAuthCredentials): GrokQuotaCredential {
+  const userId = credentials.userId ||
+    stringValue(jwtClaims(credentials.accessToken)?.sub) ||
+    stringValue(jwtClaims(credentials.accessToken)?.user_id)
   return {
     accessToken: credentials.accessToken,
-    ...(credentials.email ? { email: credentials.email } : {})
+    ...(credentials.email ? { email: credentials.email } : {}),
+    ...(userId ? { userId } : {})
   }
 }
 

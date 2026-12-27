@@ -223,3 +223,20 @@ describe('workspace-write physical boundary with allowHostReads', () => {
     await expect(readFile(join(outside, 'escape.txt'))).rejects.toThrow()
   })
 })
+
+it('confines watch writes to new implementation sources and anchored edits; no config, tests, data or linked targets', async () => {
+  const { root } = await fixture()
+  const ctx = { ...context(root, 'workspace-write'), watchSourceOnly: true, allowedWritePaths: ['src'], allowedReadPaths: ['src'] }
+  const write = (path: string, content = 'blocked') => createWriteLocalTool().execute({ path, content }, ctx)
+  const edit = (path: string) => createEditLocalTool().execute({ path, oldText: 'before', newText: 'after' }, ctx)
+  const source = 'src/layout.ts'
+  expect((await write(source, 'before')).isError).not.toBe(true)
+  expect((await write(source)).isError).toBe(true)
+  expect((await edit(source)).isError).not.toBe(true)
+  await symlink('layout.ts', join(root, 'src/alias.ts'))
+  expect((await edit('src/alias.ts')).isError).toBe(true)
+  for (const file of ['.private.ts', 'layout.test.ts', 'vite.config.ts', 'data.txt', 'scripts/manage.ts', 'foo.spec.js']) {
+    expect((await write('src/' + file)).isError).toBe(true)
+  }
+  expect(await readFile(join(root, source), 'utf8')).toBe('after')
+})

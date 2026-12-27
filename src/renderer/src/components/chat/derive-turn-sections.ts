@@ -1,3 +1,4 @@
+import { isRemoteAnswer } from '../../agent/user-input-receipt'
 import { dedupeAcpMediatedChanges } from '../../agent/acp-mediated-changes'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { dedupeTimelineTextBlocks } from '../../agent/timeline-text-blocks'
@@ -9,6 +10,7 @@ import { isPendingRenderChartTool } from '../../agent/chart-spec-adapter'
 import { isPendingPaperReportTool } from '../../agent/paper-list-adapter'
 import { reconcileBridgedFastContextBlocks } from './fast-context-card-copy'
 import { latestComponentPrototypeBlocks } from './component-prototype-blocks'
+import { isTaskSuggestionBlock } from './task-suggestion-card-model'
 import {
   isAppendedUserBlock,
   isProcessBlock,
@@ -42,6 +44,7 @@ export type TurnProcessSegment = {
 export type TurnTimelineEntry =
   | { kind: 'runtime_error'; block: TurnRuntimeErrorBlock; repeats: TurnRuntimeErrorBlock[] }
   | { kind: 'user'; block: TurnUserBlock }
+  | { kind: 'user_input'; block: Extract<ChatBlock, { kind: 'user_input' }> }
   | { kind: 'process'; segment: TurnProcessSegment }
   | { kind: 'answer'; block: TurnAssistantBlock }
 
@@ -64,6 +67,7 @@ export type TurnSections = {
   conversationVisualizationBlocks: ToolBlock[]
   /** Gen UI widgets and MCP App pages, rendered after the conclusion. */
   appSurfaceBlocks: ToolBlock[]
+  taskSuggestionBlocks: ToolBlock[]
   generatedFileBlocks: ToolBlock[]
   turnFileChanges: ToolBlock[]
   /** Guided inputs appended inside the turn, in timeline order. */
@@ -179,6 +183,7 @@ export function deriveTurnSections({
   const processBlocks: ChatBlock[] = []
   const processTimelineBlocks: ChatBlock[] = []
   const assistantContentBlocks: TurnAssistantBlock[] = []
+  const taskSuggestionBlocks: ToolBlock[] = []
   const runtimeErrorBlocks: TurnRuntimeErrorBlock[] = []
   const runtimeErrorsBeforeFinalContent: TurnRuntimeErrorBlock[] = []
   const runtimeErrorsAfterFinalContent: TurnRuntimeErrorBlock[] = []
@@ -193,7 +198,9 @@ export function deriveTurnSections({
   // deduplicated text block must break an error run.
   const adjacentErrors = new Set<string>()
   let previousError: TurnRuntimeErrorBlock | undefined
-  let orderedTimeline = appendedUserBlocks.length > 0
+  const standaloneInput = (block: ChatBlock) => block.kind === 'user_input' &&
+    ((block.status === 'pending' && block.live === true) || isRemoteAnswer(block))
+  let orderedTimeline = appendedUserBlocks.length > 0 || timelineBlocks.some(standaloneInput)
   for (const block of turn.blocks) {
     if (block.kind !== 'system' || !block.runtimeError) {
       previousError = undefined
@@ -223,6 +230,11 @@ export function deriveTurnSections({
   }
 
   for (const [index, block] of timelineBlocks.entries()) {
+    if (block.kind === 'user_input' && standaloneInput(block)) {
+      flushProcessSegment()
+      timelineEntries.push({ kind: 'user_input', block })
+      continue
+    }
     if (orderedTimeline && isAppendedUserBlock(block)) {
       flushProcessSegment()
       timelineEntries.push({ kind: 'user', block })
@@ -277,12 +289,21 @@ export function deriveTurnSections({
       }
       continue
     }
+    // The live status row already says the model is being waited on.
+    if (block.kind === 'system' && block.id.endsWith('_tool_upload_wait')) continue
+    // A proposal is not a launch. Its events belong in the expanded Ultra diagnostics.
+    if (turn.user?.meta?.ultra && block.kind === 'tool' && block.meta?.toolName === 'ultra_plan' && block.status !== 'error') continue
     if (isPendingRenderChartTool(block)) continue
     if (isPendingPaperReportTool(block)) continue
     // The design card is the only view of a design_open call; its arguments carry whole screens of HTML.
     if (isDesignOpenBlock(block)) continue
     // The report card renders the whole report; its arguments carry the data.
     if (isReportOpenBlock(block)) continue
+    // Follow-ups belong below the answer, never inside a live or folded process segment.
+    if (isTaskSuggestionBlock(block)) {
+      taskSuggestionBlocks.push(block)
+      continue
+    }
     if (isProcessBlock(block)) {
       processBlocks.push(block)
       processTimelineBlocks.push(block)
@@ -365,6 +386,7 @@ export function deriveTurnSections({
     diagramPrototypeBlocks,
     conversationVisualizationBlocks,
     appSurfaceBlocks,
+    taskSuggestionBlocks,
     generatedFileBlocks,
     turnFileChanges,
     chartBlocks,

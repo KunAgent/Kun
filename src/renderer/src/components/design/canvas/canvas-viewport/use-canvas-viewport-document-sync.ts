@@ -350,14 +350,18 @@ export function useCanvasViewportDocumentSync({
     // authoritative canvas read must land first or the sync would write the
     // reconstructed (empty) document back over the real canvas.json.
     if (!authoritativeLoadRef.current) return
-    const current = useCanvasShapeStore.getState().document
-    const synced = syncDesignArtifactsToBoardDocument(current, useDesignWorkspaceStore.getState().artifacts)
+    const shapeState = useCanvasShapeStore.getState()
+    if (shapeState.documentKey !== documentKey) return
+    const synced = syncDesignArtifactsToBoardDocument(shapeState.document, useDesignWorkspaceStore.getState().artifacts)
     if (
       synced.addedFrameIds.length === 0 &&
       synced.updatedFrameIds.length === 0 &&
       synced.removedFrameIds.length === 0
     ) return
-    useCanvasShapeStore.getState().loadDocument(synced.document, documentKey)
+    // A removal invalidates undo patches that could resurrect stale linked frames.
+    useCanvasShapeStore.getState().loadDocument(synced.document, documentKey, {
+      preserveUndo: synced.removedFrameIds.length === 0 && synced.addedFrameIds.length === 0
+    })
     if (synced.removedFrameIds.length > 0) {
       const selection = useCanvasSelectionStore.getState()
       if (shouldResetCanvasTransientInteractionAfterDocumentSync(synced.removedFrameIds)) {

@@ -106,6 +106,7 @@ export type MemoryImportParseResult =
   | { kind: 'invalid-portable'; message: string }
 
 export type MemoryExportRecord = {
+  timelineUnresolved?: true
   schemaVersion?: 2
   id: string
   content: string
@@ -235,7 +236,8 @@ export function defaultMemoryExportFileName(now = new Date()): string {
 }
 
 export function buildMemoryMarkdownExport({ records, exportedAt = new Date().toISOString() }: MemoryMarkdownExportPayload): string {
-  const activeRecords = records.filter((record) => !record.deletedAt)
+  // A timeline placeholder is not a portable fact. Exclude it from both the text and the archive.
+  const activeRecords = records.filter((record) => !record.deletedAt && !record.timelineUnresolved)
   const grouped = groupRecordsByCategory(activeRecords)
   const lines = [
     '# Kun 记忆导出',

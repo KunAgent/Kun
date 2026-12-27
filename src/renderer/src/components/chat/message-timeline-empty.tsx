@@ -13,7 +13,6 @@ import {
 } from '../icons/kubai-main-icons'
 import { resolveChatWelcomeTitle, type ClawImChannelV1 } from '@shared/app-settings'
 import { useChatWelcomeMessageSetting } from '../../lib/chat-welcome-message-settings'
-import { KunStateFigure } from './AnimatedWorkLogo'
 import { AdeReadinessCard } from '../ade/AdeReadinessCard'
 import { ExternalSubagentReturnBar } from './ExternalSubagentReturnBar'
 /**
@@ -56,11 +55,7 @@ function ClawEmptyHero({
     <div className="ds-no-drag flex justify-center px-4 pb-6 pt-12 md:px-8 md:pt-16">
       <div className="w-full ds-chat-content-max-width rounded-[32px] border border-ds-border-muted bg-ds-card/78 px-8 py-10 text-center shadow-[0_16px_40px_rgba(20,47,95,0.06)] backdrop-blur md:px-12 md:py-14">
         <div className="mx-auto max-w-[720px]">
-          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-[24px] border border-ds-border-muted bg-ds-main/55 text-accent">
-            <KunStateFigure kind="greet" className="h-14 w-14" />
-          </div>
-
-          <h1 className="mt-6 text-[34px] font-semibold tracking-[-0.055em] text-ds-ink md:text-[48px]">
+          <h1 className="text-[34px] font-semibold tracking-[-0.055em] text-ds-ink md:text-[48px]">
             {t('clawEmptyHeroTitle', { name: agentName })}
           </h1>
           <p className="mt-3 text-[15px] leading-7 text-ds-muted md:text-[16px]">
@@ -314,7 +309,6 @@ export function MessageTimelineEmptyHero({
   onRetry: () => void
   onOpenSettings: () => void
   onSelectSuggestion?: (prompt: string) => void
-  focusModeEnabled?: boolean
 }): ReactElement {
   const { t } = useTranslation('common')
 
@@ -325,7 +319,6 @@ export function MessageTimelineEmptyHero({
   if (!hasWorkspace) {
     return (
       <div className="ds-no-drag flex flex-col items-center justify-center px-6 py-24 text-center">
-        <KunStateFigure kind="sit" className="mb-4 h-16 w-16" />
         <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-ds-ink">
           {t('selectWorkspace')}
         </h1>

@@ -4,10 +4,16 @@ import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import type { RoomRunRecord } from '../../contracts/room-runs.js'
 import type { WorkboardHostSnapshot, WorkboardSession } from '@kun/remote-protocol'
 import { isRemoteCodeAllowed } from '../code/access.js'
+import { hasCodeContinuation, snapshotWorkerCards } from '../code/continuation.js'
 import { contextGeneration } from '../../agents/agent-lifecycle-state.js'
 import { currentAgentConversation } from '../../agents/agent-conversations.js'
 
 const LIMIT = 200
+const SUMMARY_LIMIT = 1000
+const IDLE_SCAN_BUDGET = 64
+// Remember only version stamps for idle rows with nothing to publish. Never
+// hold thread documents, message text, or authorization results across polls.
+const inactiveByService = new WeakMap<ServerRuntime['threadService'], Map<string, string>>()
 const valid = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id)
 const timestamp = (value: string | undefined, fallback: number) => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : fallback
 
@@ -18,23 +24,61 @@ export async function workboardSnapshot(
   attention: Readonly<Record<string, 'completed' | 'failed'>> = {}
 ): Promise<WorkboardHostSnapshot> {
   const sessions: WorkboardSession[] = []
+  const cards = snapshotWorkerCards(runtime.agentDispatchService)
   let complete = true
-  const summaries = await runtime.threadService.list({ includeArchived: false, includeSide: false, limit: 1001 })
-  if (summaries.length >= 1000) complete = false
-  for (const summary of summaries.slice(0, 1000)) {
+  const summaries = await runtime.threadService.list({ includeArchived: false, includeSide: false, limit: SUMMARY_LIMIT + 1 })
+  if (summaries.length >= SUMMARY_LIMIT) complete = false
+  const inactive = inactiveByService.get(runtime.threadService) ?? new Map<string, string>()
+  inactiveByService.set(runtime.threadService, inactive)
+  const candidates = summaries.slice(0, SUMMARY_LIMIT)
+  const priority = (row: typeof summaries[number]) =>
+    row.status === 'running' || row.goal?.status === 'active' || row.scheduledTurnCount ? 0 : attention[row.id] ? 1 : 2
+  candidates.sort((a, b) => priority(a) - priority(b))
+  let scanned = 0
+  for (const summary of candidates) {
+    const background = priority(summary) === 2
+    const version = `${summary.updatedAt}:${summary.latestSeq}:${summary.turnCount}`
+    if (background && inactive.get(summary.id) === version) continue
+    // Don't let a large history monopolize the service manager. A subsequent
+    // poll skips unchanged negatives and resumes coverage; visible rows keep
+    // their own budget so old failures can't starve the rest of the scan.
+    if (sessions.length >= LIMIT || (background && scanned >= IDLE_SCAN_BUDGET)) { complete = false; break }
     if (!await isRemoteCodeAllowed(runtime, summary)) continue
+    if (background) scanned++
     const thread = await runtime.threadService.getMetadata(summary.id)
     if (!thread || !valid(thread.id) || !await isRemoteCodeAllowed(runtime, thread)) continue
-    const turn = [...thread.turns].reverse().find(turn => ['running', 'queued'].includes(turn.status)) ?? thread.turns.at(-1)
-    if (!turn || !valid(turn.id)) continue
-    const active = ['running', 'queued'].includes(turn.status) || thread.goal?.status === 'active'
+    const rememberInactive = () => {
+      if (!background || thread.status !== 'idle' || thread.updatedAt !== summary.updatedAt) return
+      if (inactive.size >= SUMMARY_LIMIT) inactive.delete(inactive.keys().next().value!)
+      inactive.set(summary.id, version)
+    }
+    let turn = thread.turns.at(-1)
+    for (let i = thread.turns.length - 1; i >= 0; i--) {
+      const candidate = thread.turns[i]
+      if (candidate.status === 'running' || candidate.status === 'queued') {
+        turn = candidate
+        break
+      }
+    }
+    if (!turn) { rememberInactive(); continue }
+    if (!valid(turn.id)) continue
+    let active = ['running', 'queued'].includes(turn.status) || thread.goal?.status === 'active'
     const updatedAt = timestamp(turn.finishedAt ?? turn.startedAt ?? thread.updatedAt, now)
+    if (!active && turn.status === 'completed') {
+      // Check before the age cutoff: a worker may outlive the ten-minute display window.
+      try { active = await hasCodeContinuation(runtime, thread, turn.id, cards) }
+      catch { complete = false; continue }
+    }
     const approval = runtime.approvalGate.pending(thread.id).some(gate => gate.turnId === turn.id) && turn.approvalReviewer !== 'agent'
     const input = runtime.userInputGate.pending(thread.id).some(gate => gate.turnId === turn.id)
     const phase = turn.status === 'failed' ? 'failed' : active ? approval ? 'approval' : input ? 'input' : 'running' :
       turn.status === 'completed' ? 'completed' : 'stopped'
     const unread = ['completed', 'failed'].includes(phase) && attention[thread.id] === phase
-    if (!active && turn.status !== 'failed' && !unread && updatedAt < now - 600000) continue
+    if (!active && turn.status !== 'failed' && !unread && updatedAt < now - 600000) {
+      rememberInactive()
+      continue
+    }
+    if (background) scanned--
     sessions.push({
       id: thread.id,
       kind: 'code',

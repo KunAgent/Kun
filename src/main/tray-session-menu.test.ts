@@ -23,7 +23,7 @@ describe('tray session menu', () => {
     })
 
     expect(menu.map((item) => item.label).filter(Boolean)).toEqual([
-      'Running', 'Fix tests', 'Recent', 'Review PR', 'New Chat', 'Daily notes & to-dos', 'Open Kun', 'Exit'
+      'Running', 'Fix tests', 'Recent', 'Review PR', 'New Chat', 'To-dos', 'Open Kun', 'Exit'
     ])
     expect(menu.find((item) => item.label === 'Fix tests')?.sublabel).toBe('Kun')
     expect(menu.find((item) => item.label === 'Review PR')?.sublabel).toBe('Docs')
@@ -49,11 +49,11 @@ describe('tray session menu', () => {
       'thread-4',
       '更多',
       '新建会话',
-      '每日待办与笔记',
+      '待办',
       '打开 Kun',
       '退出'
     ])
-    menu.find(item => item.label === '每日待办与笔记')?.click?.({} as never, undefined, {} as never)
+    menu.find(item => item.label === '待办')?.click?.({} as never, undefined, {} as never)
     expect(actions.openDailyNotes).toHaveBeenCalledOnce()
   })
 })

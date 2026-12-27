@@ -8,12 +8,11 @@ import type { CanvasSnapshot } from './canvas-snapshot'
 import type { CanvasDocument, ViewBox } from './canvas-types'
 import {
   codeCanvasErrorKey,
-  CODE_CANVAS_DIR,
-  codeCanvasArtifactId,
   loadCodeCanvasDesignSystemForPrompt,
   resolveCodeCanvasEngine,
   snapshotCodeCanvasForPrompt
 } from './code-canvas'
+import { prepareThreadWhiteboardForPrompt } from '../thread-whiteboard-runtime'
 import type { DesignSystem } from './design-system-types'
 import type { OpError } from './shape-ops'
 import { excalidrawScenePath, resolveExcalidrawSceneForPrompt } from '../../whiteboard/excalidraw-persistence'
@@ -69,29 +68,28 @@ async function readCodeCanvasDesignSystem(
 export async function buildCodeCanvasOutboundText(
   options: BuildCodeCanvasOutboundTextOptions
 ): Promise<string> {
+  const board = options.threadId
+    ? await prepareThreadWhiteboardForPrompt(options.workspaceRoot, options.threadId)
+    : null
   const engine = options.threadId
     ? await resolveCodeCanvasEngine(options.workspaceRoot, options.threadId)
     : 'kun'
   if (engine === 'excalidraw') {
-    const scene = options.threadId
-      ? await resolveExcalidrawSceneForPrompt(
-          options.workspaceRoot,
-          codeCanvasArtifactId(options.threadId),
-          CODE_CANVAS_DIR
-        )
+    const scene = board
+      ? await resolveExcalidrawSceneForPrompt(board.workspaceRoot, board.documentId, '.kun-design')
       : null
     return `${options.baseText}\n\n${buildCodeCanvasTurnPrompt({
       workspaceRoot: options.workspaceRoot,
       text: options.canvasBrief,
       canvasEngine: 'excalidraw',
-      ...(options.threadId
-        ? { excalidrawScenePath: excalidrawScenePath(codeCanvasArtifactId(options.threadId), CODE_CANVAS_DIR) }
+      ...(board
+        ? { excalidrawScenePath: excalidrawScenePath(board.documentId, '.kun-design') }
         : {}),
       ...(scene ? { excalidrawScene: scene } : {})
     })}`
   }
   const snapshot = await readCodeCanvasSnapshot(options)
-  const canvasFeedbackKey = options.threadId ? codeCanvasErrorKey(options.threadId) : undefined
+  const canvasFeedbackKey = options.threadId ? codeCanvasErrorKey(options.workspaceRoot, options.threadId) : undefined
   const canvasDesignSystem = await readCodeCanvasDesignSystem(options)
   const previousOpErrors = canvasFeedbackKey
     ? (options.peekLastErrors ?? options.takeLastErrors ?? peekLastCanvasOpErrors)(canvasFeedbackKey)

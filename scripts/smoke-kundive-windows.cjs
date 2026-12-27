@@ -23,13 +23,14 @@ async function confirmExit(pid) {
 
 async function smoke() {
   assert.equal(process.platform, 'win32', 'Run on a real Windows desktop or Windows CI worker')
-  assert(process.argv.slice(2).every(flag => flag === '--require-interactive'))
+  assert(process.argv.slice(2).every(flag => ['--require-interactive', '--accepted-fixture'].includes(flag)))
+  const accepted = process.argv.includes('--accepted-fixture')
   const root = resolve(__dirname, '..')
   const cache = join(root, '.cache', 'kundive-qa')
   fs.mkdirSync(cache, { recursive: true })
   const run = fs.mkdtempSync(join(cache, 'Windows smoke-'))
   try {
-    const helper = buildKundiveHelper({ root, platform: 'win32', arch: process.arch, dir: join(run, 'build') })
+    const helper = buildKundiveHelper({ root, platform: 'win32', arch: process.arch, accepted, dir: join(run, 'build') })
     const distribution = join(run, 'KunDiveQA')
     const executable = join(distribution, 'KunDiveQA.exe')
     const resources = join(distribution, 'resources')
@@ -54,6 +55,8 @@ async function smoke() {
       if (process.env[key]) env[key] = process.env[key]
     }
     env.PATH = join(env.SystemRoot, 'System32')
+    // This tells the QA harness what to assert, never the helper what to allow.
+    env.KUNDIVE_QA_EXPECT_WRITE = accepted ? '1' : '0'
     for (const key of ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP']) {
       env[key] = join(run, key)
       fs.mkdirSync(env[key])
@@ -69,7 +72,10 @@ async function smoke() {
     console.log('Windows speech languages:', report.languages.join(', ') || 'none')
     console.log('In-memory speech fixture:', report.speech)
     console.log('Owned-window UI Automation fixture:', report.windowTest)
-    if (process.argv.includes('--require-interactive')) assert.equal(report.windowTest, 'passed', 'An unlocked interactive Windows desktop is required')
+    if (accepted || process.argv.includes('--require-interactive')) {
+      assert.equal(report.windowTest, 'passed', 'An unlocked interactive Windows desktop is required')
+    }
+    if (accepted) console.log('PASS: verified Chinese UIA write to the second owned window only')
   } finally {
     fs.rmSync(run, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 })
   }

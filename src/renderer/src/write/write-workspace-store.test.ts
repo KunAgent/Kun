@@ -77,6 +77,23 @@ describe('write workspace store', () => {
     })
   })
 
+  it('uses the disk snapshot encoding on standalone saves and keeps an unencodable edit for recovery', async () => {
+    const writeWorkspaceFile = vi.fn().mockResolvedValue({ ok: false, code: 'encoding_error', message: 'Cannot encode' })
+    installDsGui({ writeWorkspaceFile })
+    activateTextFile()
+    const state = useWriteWorkspaceStore.getState
+    await state().syncActiveFileFromDisk('/tmp/write', { content: 'café', encoding: 'windows-1252', animate: false })
+    state().setFileContent('café 草稿')
+    expect(await state().flushSave('/tmp/write')).toBe(false)
+    expect(writeWorkspaceFile).toHaveBeenCalledWith({
+      path: '/tmp/write/draft.md', workspaceRoot: '/tmp/write', expectedContent: 'café',
+      expectedEncoding: 'windows-1252', content: 'café 草稿'
+    })
+    expect(state()).toMatchObject({
+      saveStatus: 'error', fileContent: 'café 草稿', persistedContent: 'café', pendingAgentReview: null, fileError: 'Cannot encode'
+    })
+  })
+
   it('keeps newer edits dirty and writes them after an older save completes', async () => {
     const firstWrite = deferred<{ ok: true; path: string; savedAt: string }>()
     const writeWorkspaceFile = vi.fn()
@@ -147,6 +164,20 @@ describe('write workspace store', () => {
       saveStatus: 'error',
       fileError: 'disk full'
     })
+  })
+
+  it('keeps an ungrouped draft and blocks another save after a missed watcher event', async () => {
+    const writeWorkspaceFile = vi.fn().mockResolvedValue({ ok: false, code: 'modified_on_disk', message: 'changed' })
+    const readWorkspaceFile = vi.fn().mockResolvedValue({ ok: true, path: '/tmp/write/draft.md', content: 'outside', truncated: false })
+    installDsGui({ writeWorkspaceFile, readWorkspaceFile })
+    activateTextFile()
+    const store = useWriteWorkspaceStore.getState
+    store().setFileContent('draft')
+    expect(await store().flushSave('/tmp/write')).toBe(false)
+    expect(store()).toMatchObject({ fileContent: 'draft', persistedContent: 'outside', saveStatus: 'error',
+      pendingAgentReview: { nextContent: 'outside' }, reviewActive: true, documentsByPath: {} })
+    expect(await store().flushSave('/tmp/write')).toBe(false)
+    expect(writeWorkspaceFile).toHaveBeenCalledTimes(1)
   })
 
   it('preserves a dirty draft and queues an external watcher write for review', async () => {
@@ -238,7 +269,8 @@ describe('write workspace store', () => {
     expect(writeWorkspaceFile).toHaveBeenCalledWith({
       path: '/tmp/write/draft.md',
       workspaceRoot: '/tmp/write',
-      content: 'local unsaved draft'
+      content: 'local unsaved draft',
+      expectedContent: 'external disk revision'
     })
     expect(useWriteWorkspaceStore.getState()).toMatchObject({
       persistedContent: 'local unsaved draft',

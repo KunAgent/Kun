@@ -1,7 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { WorkspaceFileCreateResult } from '@shared/workspace-file'
 import { useShallow } from 'zustand/react/shallow'
-import { FilePlus2, FolderPlus, RefreshCw } from 'lucide-react'
+import { useWorkspaceGitStatus } from '../chat/use-workspace-git-status'
+import { openProject, useProjectRequest } from './project/project-request'
+import { FilePlus2, FolderPlus, RefreshCw, Search, GitBranch } from 'lucide-react'
 import { isWriteCodeFilePath, isWriteTextFilePath } from '@shared/write-text-file'
 import { ChatFileTreeCreateRow, fileTreeCreateNameError, type FileTreeCreateKind } from '../chat/ChatFileTreeCreateRow'
 import { useTranslation } from 'react-i18next'
@@ -23,13 +25,13 @@ import { useFilesPaneResize } from './work-sidebar-layout'
 import { latexSessionKey, useLatexProjectStore } from '../../write/latex/latex-project-store'
 
 /**
- * 文件: the current space's file tree, last in 资料 so it can take the rest of
+ * 文件: the current space's file tree, last in the sidebar so it can take the rest of
  * the sidebar's height and scroll on its own; its top edge resizes it. Opening anything here adds it as context
  * to the current session; it never switches the session. Whiteboards moved to
  * the 产物 row so a long board list no longer pushes the tree down.
  */
 export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions }): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const activityContext = useChatStore(useShallow((s): WriteResourceActivityContext => ({
     threads: s.threads,
     activeThreadId: s.activeThreadId,
@@ -142,19 +144,31 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
   const writeRegistry = readWriteThreadRegistry()
   const rootLoading = Boolean(loadingDirs.__root__ || loadingDirs[root] || (workspaceRoot.trim() && !entriesByDir[root]))
   const papersFolder = (papersDir || 'papers').replace(/^\/+|\/+$/g, '')
-  // Papers live in the 论文 section; their unit folders would only add noise here.
-  const visibleEntries = useMemo(() => {
-    const rootEntries = entriesByDir[root]
-    if (!rootEntries) return entriesByDir
-    return {
-      ...entriesByDir,
-      [root]: rootEntries.filter((entry) => !(entry.type === 'directory' && entry.name === papersFolder))
-    }
-  }, [entriesByDir, papersFolder, root])
+  const [treeFilter, setTreeFilter] = useState<'writing' | 'markdown' | 'all'>('writing')
 
+  const zh = i18n.language?.startsWith('zh')
+  const projectOpen = useProjectRequest((s) => !!s)
+  const saved = useWriteWorkspaceStore((s) => s.saveStatus === 'saved')
+  const git = useWorkspaceGitStatus([workspaceRoot], Number(saved) + 2 * Number(projectOpen) + 4 * Number(rootLoading))
+  const visibleEntries = useMemo(() => Object.fromEntries(Object.entries(entriesByDir).map(([dir, items]) => {
+    const visible = items.filter((entry) => {
+      if (entry.type === 'directory' && dir === root && entry.name === papersFolder) return false
+      if (treeFilter === 'all') return true
+      if (entry.name === '.git' || entry.name === 'node_modules' || git.statusFor(entry.path) === 'ignored') return false
+      return treeFilter !== 'markdown' || entry.type === 'directory' || /\.(md|markdown|mdx)$/i.test(entry.name)
+    })
+    const rank = (name: string): number => /^readme\.md$/i.test(name) ? 0 : /^summary\.md$/i.test(name) ? 1 : 2
+    if (dir === root && treeFilter !== 'all') visible.sort((a, b) => rank(a.name) - rank(b.name))
+    return [dir, visible]
+  })), [entriesByDir, git, papersFolder, root, treeFilter])
   const sectionActions = (
     <>
-      {(['file', 'directory'] as const).map((kind) => {
+      <SidebarIconButton disabled={Boolean(activeDraft)} onClick={() => void refreshWorkspace(workspaceRoot)} title={t('writeRefreshWorkspace')}
+        ariaLabel={t('writeRefreshWorkspace')} className="h-6 w-6">
+        <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </SidebarIconButton>
+      {/* The last action rests visible, so creating a file comes last. */}
+      {(['directory', 'file'] as const).map((kind) => {
         const Icon = kind === 'file' ? FilePlus2 : FolderPlus
         const label = t(kind === 'file' ? 'fileTreeNewFile' : 'fileTreeNewDirectory')
         return <button key={kind} type="button" className="ds-file-tree-create-tool" title={label} aria-label={label}
@@ -164,29 +178,42 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
             startCreate(kind, toolbarParent)
           }}><Icon size={14} strokeWidth={1.8} aria-hidden="true" /></button>
       })}
-      <SidebarIconButton disabled={Boolean(activeDraft)} onClick={() => void refreshWorkspace(workspaceRoot)} title={t('writeRefreshWorkspace')}
-        ariaLabel={t('writeRefreshWorkspace')} className="h-6 w-6">
-        <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-      </SidebarIconButton>
     </>
   )
 
   return (
     <div ref={pane} className="work-files-pane" data-work-files-pane style={{ '--work-files-basis': `${height}px` } as CSSProperties}>
+    <div className="work-files-grip" role="separator" aria-orientation="horizontal" tabIndex={0}
+      aria-label={t('workFilesResize')} title={t('workFilesResize')} aria-valuenow={height} {...handleProps}>
+      <span aria-hidden />
+    </div>
     <WorkSidebarSection id="files" label={t('workSidebarViewFiles')} actions={sectionActions}>
-      <div className="work-files-grip" role="separator" aria-orientation="horizontal" tabIndex={0}
-        aria-label={t('workFilesResize')} title={t('workFilesResize')} aria-valuenow={height} {...handleProps}>
-        <span aria-hidden />
-      </div>
       <div className="work-directory flex flex-col" data-work-directory>
+        {workspaceRoot && <div className="mx-2 mb-1 flex min-w-0 items-center gap-1 text-[12px] text-ds-muted">
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-ds-hover" title="Ctrl/⌘ + Shift + F"
+            onClick={() => openProject(workspaceRoot)}><Search size={13} /><span className="truncate">{zh ? '写作项目' : 'Writing project'}</span></button>
+          <select className="min-w-0 max-w-[32%] truncate bg-transparent" disabled={!!activeDraft}
+            aria-label={zh ? '筛选文件树' : 'Filter files'} value={treeFilter}
+            onChange={(e) => { setTreeFilter(e.target.value as typeof treeFilter); setSelection(null) }}>
+            <option value="writing">{zh ? '常用' : 'Default'}</option>
+            <option value="markdown">Markdown</option>
+            <option value="all">{zh ? '含忽略项' : 'Include ignored'}</option>
+          </select>
+          {git.available && <button type="button" className="flex min-w-0 max-w-[48%] items-center gap-1 rounded px-1.5 py-1 hover:bg-ds-hover"
+            title={zh ? '查看 Git 版本' : 'View Git versions'} onClick={() => openProject(workspaceRoot, 'versions')}>
+            <GitBranch size={12} className="shrink-0" /><span className="truncate">{git.branch || 'HEAD'}</span>{git.changed.length > 0 && <span>{git.changed.length}</span>}
+          </button>}
+        </div>}
         {actions.revealError ? (
           <div className="mx-1 mb-1 rounded-lg border border-red-200/70 bg-red-50/80 px-2.5 py-2 text-[12px] leading-5 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
             {actions.revealError}
           </div>
         ) : null}
         <WriteFileTree
+          git={git}
           rootDirectory={root}
           dragReferenceRoot={workspaceRoot}
+          readingRoot={workspaceRoot}
           entriesByDir={visibleEntries}
           expandedDirs={expandedDirs}
           loadingDirs={loadingDirs}

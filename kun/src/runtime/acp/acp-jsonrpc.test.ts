@@ -250,6 +250,19 @@ describe('AcpJsonRpc', () => {
     }
   })
 
+  test('limits fragmented frames in UTF-8 bytes, excluding CRLF even when split', () => {
+    const raw = JSON.stringify({ jsonrpc: '2.0', method: 'note', params: { text: '你😀好' } })
+    const { rpc, fromAgent } = makeLoopback({ maxLineBytes: Buffer.byteLength(raw) })
+    const received: unknown[] = []
+    rpc.onNotification('note', params => { received.push(params) })
+    for (const byte of Buffer.from(raw + '\r\n')) fromAgent.write(Buffer.from([byte]))
+    expect(received).toEqual([{ text: '你😀好' }])
+    fromAgent.write(raw + ' \n' + raw + '\n')
+    expect(rpc.closeReason?.code).toBe('harness_protocol_error')
+    expect(received).toHaveLength(1)
+    rpc.close()
+  })
+
   test('an oversized line closes the connection with harness_protocol_error', async () => {
     const { rpc, pushRaw } = makeLoopback({ maxLineBytes: 1_024 })
     const hanging = rpc.request('never')

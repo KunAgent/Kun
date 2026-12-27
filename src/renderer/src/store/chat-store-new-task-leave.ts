@@ -6,7 +6,9 @@
  * row's New session also points the blank page at that project.
  */
 import type { ChatState } from './chat-store-types'
-import { clearedThreadSelection, threadHasPendingRuntimeWork } from './chat-store-runtime-helpers'
+import { threadHasComposerDraft } from './composer-drafts'
+import { composerSpeedState } from './thread-composer-speed'
+import { activeThreadIsUntouched, clearedThreadSelection } from './chat-store-runtime-helpers'
 import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
 import {
   syncTurnCompletionPoll,
@@ -15,7 +17,7 @@ import {
 } from './chat-store-runtime'
 import { invalidateThreadSnapshot, snapshotThreadProjection } from './thread-snapshot-cache'
 import { beginThreadSelection } from './thread-selection-hydration'
-import { normalizeWorkspaceRoot } from '../lib/workspace-path'
+import { normalizeWorkspaceRoot, workspaceRootScopeKey } from '../lib/workspace-path'
 import { workspaceLabelFromPath } from '../lib/workspace-label'
 import {
   activeChatWorkspaceRoot,
@@ -27,19 +29,12 @@ import {
 /**
  * An empty conversation is what New task would reuse anyway, so it stays put
  * (no flash). Anything with content, a running turn, an unconfirmed send, a
- * queue, recorded events or an unfinished hydration is replaced by the blank
- * page at once. The check mirrors `activeThreadIsUntouched`, which decides the
- * reuse itself, so leaving and reusing can never disagree.
+ * queue or an unfinished hydration is replaced by the blank page at once.
  */
-export function threadNeedsBlankPageForNewTask(state: Pick<ChatState,
-  'activeThreadId' | 'busy' | 'busyUnconfirmed' | 'blocks' | 'queuedMessages' |
-  'threadLoadingId' | 'lastSeq'>): boolean {
+export function threadNeedsBlankPageForNewTask(state: ChatState): boolean {
   if (!state.activeThreadId) return false
-  if ((state.lastSeq ?? 0) > 0) return true
-  return state.busy || state.busyUnconfirmed === true || state.queuedMessages.length > 0 ||
-    state.threadLoadingId === state.activeThreadId ||
-    state.blocks.some((block) => block.kind === 'user') ||
-    threadHasPendingRuntimeWork(state.blocks)
+  if (state.composerSpeedTier && state.composerSpeedTier !== 'standard') return true
+  return threadHasComposerDraft(state.activeThreadId) || !activeThreadIsUntouched(state)
 }
 
 /**
@@ -50,7 +45,7 @@ export function threadNeedsBlankPageForNewTask(state: Pick<ChatState,
 export function newTaskWorkspaceSwitch(state: ChatState, workspaceRoot: string | undefined): string | null {
   const target = normalizeWorkspaceRoot(workspaceRoot ?? '')
   if (!target) return null
-  return target === normalizeWorkspaceRoot(activeChatWorkspaceRoot(state)) ? null : target
+  return workspaceRootScopeKey(target) === workspaceRootScopeKey(activeChatWorkspaceRoot(state)) ? null : target
 }
 
 export function createNewTaskLeaveActions(
@@ -66,15 +61,18 @@ export function createNewTaskLeaveActions(
       const switchTo = newTaskWorkspaceSwitch(state, options?.workspaceRoot)
       const prevId = state.activeThreadId
       const leaves = Boolean(prevId) && (threadNeedsBlankPageForNewTask(state) || switchTo !== null)
-      if (!leaves && switchTo === null) return false
+      if (!leaves && switchTo === null) {
+        if (!prevId && state.composerSpeedTier !== 'standard') set(composerSpeedState())
+        return false
+      }
       const workspacePatch = switchTo === null ? {} : {
         workspaceRoot: switchTo,
         workspaceRootLocal: true,
         workspaceLabel: workspaceLabelFromPath(switchTo)
       }
       if (!leaves || !prevId) {
-        // Already on a blank page: only the project it shows changes.
-        set({ ...workspacePatch, error: null })
+        // The blank page now belongs to a different project.
+        set({ ...workspacePatch, ...composerSpeedState(), error: null })
         return false
       }
       // Fence in-flight hydration/recovery of the outgoing thread like a switch does.

@@ -98,7 +98,7 @@ export function WriteFindBar({ editor, open, withReplace, onClose }: Props): Rea
   }
 
   const replaceCurrent = (): void => {
-    if (!editor || editor.isDestroyed) return
+    if (!withReplace || !editor || editor.isDestroyed || !editor.isEditable) return
     const searchState = getSearchState(editor.state)
     if (!searchState) return
     const query = new SearchQuery({
@@ -113,7 +113,7 @@ export function WriteFindBar({ editor, open, withReplace, onClose }: Props): Rea
   }
 
   const replaceEvery = (): void => {
-    if (!editor || editor.isDestroyed) return
+    if (!withReplace || !editor || editor.isDestroyed || !editor.isEditable) return
     const searchState = getSearchState(editor.state)
     if (!searchState) return
     const query = new SearchQuery({

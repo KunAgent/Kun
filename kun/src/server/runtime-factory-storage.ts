@@ -28,6 +28,7 @@ import {
   type MemoryFeedbackRuntime
 } from './runtime-factory-dependencies.js'
 import type { KunServeRuntimeOptions } from './runtime-factory-types.js'
+import { assertLegacyStoreRoot } from '../shared/native-store-boundary.js'
 import { findLatestUsageEvent } from '../adapters/session-event-query.js'
 
 export async function createPersistentStores(input: {
@@ -104,6 +105,7 @@ export function createPersistentMemoryStore(
 ): MemoryStore | undefined {
   const config = options.capabilities?.memory
   if (!config?.enabled) return undefined
+  if (!options.serviceManager) assertLegacyStoreRoot(options.dataDir)
   return options.serviceManager
     ? new ManagerRemoteMemoryStore(options.serviceManager, config)
     : process.env.KUN_MEMORY_STORE_BACKEND === 'file'
@@ -129,6 +131,7 @@ export function createPersistentMemoryFeedback(
   if (options.serviceManager) {
     return new ManagerRemoteMemoryFeedback(options.serviceManager, config, feedbackConfig)
   }
+  assertLegacyStoreRoot(options.dataDir)
   const store = new FileMemoryFeedbackStore({
     dataDir: options.dataDir,
     config: feedbackConfig
@@ -158,6 +161,7 @@ export function createPersistentAttachmentStore(
 ): AttachmentStore | undefined {
   const config = options.capabilities?.attachments
   if (!config?.enabled) return undefined
+  if (!options.serviceManager) assertLegacyStoreRoot(options.dataDir)
   return options.serviceManager
     ? new ManagerRemoteAttachmentStore(options.serviceManager, config)
     : new FileAttachmentStore({

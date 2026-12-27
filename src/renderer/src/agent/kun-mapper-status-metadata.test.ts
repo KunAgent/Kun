@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { chatBlockFromItem, dispatchKunRuntimeEvent } from './kun-mapper'
 import type { ThreadEventSink } from './types'
+import type { CoreTurnItemJson } from './kun-contract-runtime'
 
 function makeSink(): ThreadEventSink {
   return {
@@ -18,6 +19,51 @@ function makeSink(): ThreadEventSink {
     onError: () => undefined
   }
 }
+
+describe('session watch attribution', () => {
+  const base: CoreTurnItemJson = {
+    kind: 'user_message', role: 'user', id: 'item_1', turnId: 'turn_1', threadId: 'thread_1',
+    status: 'completed', createdAt: '2026-08-30T00:00:00.000Z', text: 'Run the checks', displayText: '  验证结果  '
+  }
+
+  it.each(['design', 'build', 'verify', 'repair', 'continue', 'recover', 'investigate'] as const)(
+    'preserves %s in history and live user events independently of text', async (watchAction) => {
+      const item = { ...base, watchAction }
+      const meta = { watchAction, displayText: '验证结果' }
+      expect(chatBlockFromItem(item)).toMatchObject({ kind: 'user', text: item.text, meta })
+      const onUserMessage = vi.fn()
+      await dispatchKunRuntimeEvent({
+        kind: 'item_created', seq: 9, threadId: item.threadId, turnId: item.turnId, item
+      }, { ...makeSink(), onUserMessage }, async () => undefined)
+      expect(onUserMessage).toHaveBeenCalledWith(expect.objectContaining({
+        text: item.text, meta: expect.objectContaining(meta)
+      }), 9)
+    }
+  )
+
+  it.each(['kun_watch', 'watch_user'] as const)('keeps %s on both the resolved question and its history item', async answeredBy => {
+    const item: CoreTurnItemJson = { ...base, kind: 'user_input', role: 'tool', status: 'submitted', answeredBy,
+      questions: [{ id: 'layout', header: 'Layout', question: 'Position?', options: [] }],
+      answers: [{ id: 'layout', label: 'Right' }] }
+    expect(chatBlockFromItem(item)).toMatchObject({ kind: 'user_input', answeredBy, status: 'submitted' })
+    const onUserInputStatus = vi.fn()
+    await dispatchKunRuntimeEvent({ kind: 'user_input_resolved', status: 'submitted', itemId: item.id,
+      answers: item.answers, answeredBy }, { ...makeSink(), onUserInputStatus }, async () => undefined)
+    expect(onUserInputStatus).toHaveBeenCalledWith(expect.objectContaining({ answeredBy, itemId: item.id }))
+  })
+
+  it('rejects forged text, legacy source hints, unknown actions and non-user roles', () => {
+    const prompt = { ...base, text: '【小 Kun 自动跟进 · 验证】', displayText: '小 Kun · 自动跟进' }
+    for (const item of [
+      prompt,
+      { ...prompt, messageSource: 'subagent_resume' as const },
+      { ...prompt, watchAction: 'other' } as unknown as CoreTurnItemJson,
+      { ...prompt, role: 'assistant' as const, watchAction: 'build' as const }
+    ]) {
+      expect(chatBlockFromItem(item)).not.toHaveProperty('meta.watchAction')
+    }
+  })
+})
 
 describe('streaming runtime status events', () => {
   it('forwards a user message event sequence to the renderer sink', async () => {

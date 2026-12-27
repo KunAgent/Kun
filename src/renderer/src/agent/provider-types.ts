@@ -355,6 +355,7 @@ export interface AgentProvider {
    * detections settle or the budget elapses.
    */
   listHarnesses?(options?: {
+    cachedOnly?: boolean
     includeDisabled?: boolean
     waitMs?: number
   }): Promise<import('@shared/ade-harnesses').AdeHarnessRow[]>
@@ -450,6 +451,11 @@ export interface AgentProvider {
     text: string,
     options?: {
       clientRequestId?: string
+      guiCodeLearning?: boolean
+      expectedLatestTurnId?: string | null
+      quotaLease?: string
+      /** Renderer-only: recheck after asynchronous preparation, before the POST. */
+      submissionGuard?: () => boolean
       /** Queue this turn durably when the thread already has an active turn. */
       enqueueIfBusy?: boolean
       /** Optional ISO-8601 UTC timestamp to delay execution until a scheduled time. */

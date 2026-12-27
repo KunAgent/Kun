@@ -1,3 +1,6 @@
+import { dailyStep } from './kun-daily.js'
+import { publishProjectBriefs } from './room-project-briefs.js'
+import { projectOrder } from './room-projects.js'
 import { AssistantCodeContinuations } from './assistant-code-continuations.js'
 import { bindPrivateTurnLifecycle } from './private-turn-lifecycle.js'
 import { privateRequestCanRun } from '../agents/agent-lifecycle-state.js'
@@ -20,6 +23,7 @@ import { discussionAgentLane } from '../agents/agent-discussion-scope.js'
 import { AgentMemoryCoordinator } from '../agents/agent-memory-coordinator.js'
 import { MemoryMaintenance } from '../agents/memory-maintenance.js'
 import { AgentMemoryService } from '../agents/agent-memory-service.js'
+import { KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
 import { bindCodeMemoryRuntime, unbindCodeMemoryRuntime } from '../agents/code-memory-access.js'
 import { AgentIdentityService } from '../agents/agent-identity-service.js'
 import { isHiddenAgentSetupMessage } from '../agents/agent-setup.js'
@@ -45,11 +49,13 @@ import { peerCoordinationNeeded, pendingPeerRoomAmendment } from './room-peer-di
 import { isRoomRouteReason, roomRouteMessage } from './room-router.js'
 import { bindRoomContinuationDispatcher } from './room-continuation-dispatch.js'
 import { enqueuePrivateContinuation, roomContinuationIsCurrent } from './room-continuation-service.js'
+import { runGitReview, type ReviewJob } from './local-git-review.js'
 import { fireDueRoomReminders } from './room-reminders.js'
 import { bindRoomReminderWake } from './room-reminder-tools.js'
 import { GitHubPatrols } from './github-patrol.js'
 import { WorkbenchBridge, bindWorkbenchBridge } from '../workbench-bridge/bridge.js'
 import { reconcileWorkbench } from '../workbench-bridge/reconcile.js'
+import { SessionWatch } from '../workbench-bridge/session-watch.js'
 import { reconcileDirectMailHolds } from '../agents/agent-direct-mail-hold.js'
 import { withRoomTickReads } from './room-tick-reads.js'
 import { recoverAbandonedRoomRuns, settleTerminalRoomRuns } from './room-run-recording.js'
@@ -81,8 +87,16 @@ export class RoomRuntime {
   readonly assistantContinuations: AssistantCodeContinuations
   /** Code/Work hand-offs for private Agents: tools, durable links and outcome delivery. */
   readonly workbench: WorkbenchBridge
+  readonly sessionWatch: SessionWatch
   readonly githubPatrols: GitHubPatrols
   private patrolPass?: Promise<void>
+  private readonly reviewStop = new AbortController()
+  private reviewPass = Promise.resolve()
+  private enqueueReview(job: ReviewJob) {
+    this.reviewPass = this.reviewPass.then(async () => {
+      if (!this.stopped && this.held()) await runGitReview(this.deps, job, this.reviewStop.signal)
+    }).catch(() => { console.warn('[kun] Git review interrupted; recheck on next patrol') })
+  }
   private readonly direct: AgentDirectRunner
   private readonly requests: RoomRequestRunner
   private readonly taskDue: RoomTaskDueQueue
@@ -97,6 +111,13 @@ export class RoomRuntime {
   private memoryCaptureWarning?: { message: string; at: number }
   private actionQueue: Promise<unknown> = Promise.resolve()
   private requestCursor?: number
+  private nextProjectBriefCheck = 0
+  private dailyPass?: Promise<void>
+  private nextDailyCheck = 0
+  wakeDaily() {
+    this.nextDailyCheck = 0
+    this.wake()
+  }
   private runRecoveryPending = false
   private readonly executionService: RoomService
   private readonly unbindPrivateLifecycle: () => void
@@ -110,11 +131,15 @@ export class RoomRuntime {
       if (!deps.validateAgentAvatars) throw new Error('avatar storage unavailable')
       await deps.validateAgentAvatars(members)
     })
-    this.agentMemory = new AgentMemoryService(this.agents, () => deps.memoryStore, deps.memoryEnabled)
+    // The desktop switch covers both memory paths of the default assistant.
+    // Other agents and management of existing records retain their own policy.
+    const memoryEnabled = (agentId?: string) => deps.memoryEnabled?.() !== false &&
+      (agentId !== KUN_DEFAULT_AGENT_ID || deps.routineMemoryPolicy?.()?.enabled !== false)
+    this.agentMemory = new AgentMemoryService(this.agents, () => deps.memoryStore, memoryEnabled)
     deps.agentMemory = this.agentMemory
     this.memoryCapture = new AgentMemoryCoordinator(deps)
     this.assistantContinuations = new AssistantCodeContinuations(deps)
-    this.service = new RoomService(deps.store, () => this.wake())
+    this.service = new RoomService(deps.store, () => this.wake(), memoryEnabled)
     this.service.setAgentDirectory(this.agents)
     this.commitments = new AgentCommitmentService(deps, this.agents)
     this.followUp = new FollowUpService(deps, { wake: () => this.wake(),
@@ -123,7 +148,7 @@ export class RoomRuntime {
     bindAgentCommitmentService(deps.threadStore, this.commitments)
     bindAgentArtifactLibrary(deps.threadStore, this.artifactLibrary)
     deps.agentDirectory = this.agents
-    this.executionService = new RoomService(deps.store, () => this.wake())
+    this.executionService = new RoomService(deps.store, () => this.wake(), memoryEnabled)
     this.executionService.setAgentDirectory(this.agents)
     this.handoffs = new AgentHandoffService(deps, this.agents, this.service, () => this.wake())
     deps.agentHandoffs = this.handoffs
@@ -146,6 +171,7 @@ export class RoomRuntime {
     bindRoomReminderWake(deps.threadStore, () => this.wake())
     bindImMessageService(deps.threadStore, this.executionService)
     this.workbench = new WorkbenchBridge(deps, this.executionService, () => this.wake())
+    this.sessionWatch = new SessionWatch(this.workbench, () => !this.stopped && this.held())
     this.githubPatrols = new GitHubPatrols(deps.store, deps.githubPatrolRead, this.workbench)
     bindWorkbenchBridge(deps.threadStore, this.workbench)
     bindCodeMemoryRuntime(this)
@@ -165,6 +191,7 @@ export class RoomRuntime {
    */
   wake() {
     if (this.stopped) return
+    this.memoryMaintenance.interruptIdleReview()
     if (this.inFlight) { this.wakeQueued = true; return }
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
     this.timer = setTimeout(() => { this.timer = undefined; this.runTick() }, 0)
@@ -177,6 +204,7 @@ export class RoomRuntime {
       return outcome
     }).then((outcome) => {
       if (this.stopped) return
+      if (outcome.active || outcome.catchUp) this.memoryMaintenance.interruptIdleReview()
       this.timer = setTimeout(() => { this.timer = undefined; if (!this.stopped) this.runTick() }, this.nextDelay(outcome))
       this.timer.unref?.()
     }).finally(() => {
@@ -206,6 +234,7 @@ export class RoomRuntime {
   }
   async close() {
     this.stopped = true
+    this.reviewStop.abort()
     this.lifecycle.close()
     this.unbindPrivateLifecycle()
     this.unbindContinuations()
@@ -213,7 +242,11 @@ export class RoomRuntime {
     this.timer = undefined
     await this.inFlight
     await this.memoryMaintenance.close()
+    await this.sessionWatch.close()
+    await Promise.allSettled(this.workbench.reviews.values())
     await this.patrolPass
+    await this.dailyPass
+    await this.reviewPass
     for (const unsubscribe of this.taskSubscriptions.values()) unsubscribe()
     this.taskSubscriptions.clear()
     await this.peers.close()
@@ -389,7 +422,7 @@ export class RoomRuntime {
       outcome.active = true
     }
     try {
-      const reminders = await this.exclusive(() => fireDueRoomReminders(this.deps, this.service, new Date().toISOString()))
+      const reminders = await this.exclusive(() => fireDueRoomReminders(this.deps, this.service, new Date().toISOString(), job => this.enqueueReview(job)))
       if (reminders.fired) outcome.active = true
       if (reminders.nextFireAt) outcome.nextWakeAt = Date.parse(reminders.nextFireAt)
     } catch (error) {
@@ -412,16 +445,40 @@ export class RoomRuntime {
       console.warn('[kun] workbench bridge:', error instanceof Error ? error.message : String(error))
       outcome.active = true
     }
+    // Model work stays outside the room mutation lane. Only live watches require polling.
+    if (!this.stopped && this.held() && await this.sessionWatch.tick()) {
+      outcome.nextWakeAt = Math.min(outcome.nextWakeAt ?? Infinity, Date.now() + 4000)
+    }
     // GitHub I/O must not hold the room mutation lane or delay conversation turns.
     if (this.deps.githubPatrolRead && !this.patrolPass && !this.stopped) {
       this.patrolPass = this.githubPatrols.tick().catch(() => {
         console.warn('[kun] GitHub patrol reconciliation failed')
       }).finally(() => { this.patrolPass = undefined })
     }
-    const requests = await this.deps.store.list<RoomRequestState>('request', {
+    // The assistant's local queue is driven by the owner, not by a mounted
+    // sidebar. Git reads and parsing run outside the room mutation lane.
+    if (!this.stopped && this.held() && !this.dailyPass && Date.now() >= this.nextDailyCheck) {
+      this.nextDailyCheck = Date.now() + 60_000
+      this.dailyPass = dailyStep(this.deps, op => this.exclusive(op), this.reviewStop.signal).then(more => {
+        if (more && this.held() && !this.stopped) {
+          this.nextDailyCheck = 0
+          this.wake()
+        }
+      }).catch(() => {
+        if (!this.stopped) console.warn('[kun] daily work deferred until next check')
+      }).finally(() => { this.dailyPass = undefined })
+    }
+    if (Date.now() >= this.nextProjectBriefCheck && !this.stopped && this.held()) {
+      this.nextProjectBriefCheck = Date.now() + 60_000
+      try { await this.exclusive(() => publishProjectBriefs(this.deps)) }
+      catch { console.warn('[kun] project brief deferred until next check') }
+    }
+    const requestPage = await this.deps.store.list<RoomRequestState>('request', {
       status: ['pending', 'running', 'stopping', 'recovery_required'], limit: 100, order: 'asc', afterSeq: this.requestCursor })
-    if (requests.length) outcome.active = true
-    this.requestCursor = requests.length === 100 ? requests.at(-1)!.seq : undefined
+    this.requestCursor = requestPage.length === 100 ? requestPage.at(-1)!.seq : undefined
+    const requests = await projectOrder(this.deps.store, requestPage, ({ value }) => Boolean(
+      value.privateProtocol && value.roomSnapshot.project && !value.admissionAttempted && !value.turnId && !value.cancellationRequested))
+    if (requests.length || this.requestCursor !== undefined) outcome.active = true
     this.deps.discussionFairness!.resetWaiting()
     await this.handoffRunner.registerWaiting()
     await this.peers.registerWaiting()

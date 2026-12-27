@@ -212,6 +212,15 @@ describe('ContextWindowTransitionCoordinator', () => {
     if (third.status === 'committed') expect(third.windowSeq).toBe(2)
   })
 
+  it('does not unlock another cut for the same turn when only a queued request arrived', async () => {
+    const current = { threadId: 'threadA', turnId: 'turn-1', reason: 'pressure' as const }
+    await sessionStore.appendItem('threadA', message('task', 'active request'))
+    expect((await coordinator.transition({ ...current, operationId: 'first' })).status).toBe('committed')
+    await sessionStore.appendItem('threadA', { ...message('future', 'queued request'), turnId: 'turn-2' })
+    expect((await coordinator.transition({ ...current, operationId: 'retry' })).status).toBe('blocked')
+    expect((await coordinator.transition({ ...current, turnId: 'turn-2', operationId: 'next' })).status).toBe('committed')
+  })
+
   it('leaves the old window untouched when cancelled before commit', async () => {
     await sessionStore.appendItem('threadA', message('u1', 'task'))
     const controller = new AbortController()
@@ -330,6 +339,40 @@ describe('ContextWindowTransitionCoordinator', () => {
     expect(again.status).toBe('replayed')
     expect((await sessionStore.loadItems('threadA')).filter((item) => item.id.startsWith('cw_init_')))
       .toHaveLength(1)
+  })
+
+  it('anchors on the original request through three cuts, steering, queue admission and replay', async () => {
+    await sessionStore.appendItem('threadA', message('original', '修改导出，不改 API'))
+    for (let step = 1; step <= 3; step++) {
+      await sessionStore.appendItem('threadA', message(`steer-${step}`, `additional ${step}`))
+      await sessionStore.appendItem('threadA', {
+        ...message(`q-${step}`, 'UNEXECUTED'), turnId: `queued-${step}`
+      })
+      const result = await coordinator.transition({
+        threadId: 'threadA', turnId: 'turn-1', reason: 'pressure', operationId: `step-${step}`
+      })
+      expect(result.status).toBe('committed')
+    }
+    const items = await sessionStore.loadItems('threadA')
+    await sessionStore.rewriteItems('threadA', items.filter(item => item.id !== 'cw_init_step-3'))
+    await sessionStore.appendItem('threadA', { ...message('late', 'LATE'), turnId: 'next' })
+    await coordinator.transition({ threadId: 'threadA', turnId: 'turn-1', reason: 'pressure', operationId: 'step-3' })
+    const init = (await sessionStore.loadItems('threadA')).find(item => item.id === 'cw_init_step-3')
+    if (init?.kind !== 'runtime_context_source') throw new Error('missing initialization')
+    expect(init.content).toContain('Current task message: original.')
+    expect(init.content).toContain('{"windowId":"win-0","itemId":"original"}')
+    expect(init.content).not.toMatch(/UNEXECUTED|LATE|修改导出|additional/)
+    const read = await contextWindows.readItem('threadA', { windowId: 'win-0', itemId: 'original' })
+    expect(read.segments[0]?.text).toBe('修改导出，不改 API')
+  })
+
+  it('does not borrow an unrelated task or invent an item id when the anchor is missing', async () => {
+    await sessionStore.appendItem('threadA', { ...message('queued-id', 'other task'), turnId: 'queued' })
+    await coordinator.transition({ threadId: 'threadA', turnId: 'turn-1', reason: 'model', operationId: 'orphan' })
+    const init = (await sessionStore.loadItems('threadA')).find(item => item.id === 'cw_init_orphan')
+    if (init?.kind !== 'runtime_context_source') throw new Error('missing initialization')
+    expect(init.content).not.toMatch(/queued-id|item_turn-1_user/)
+    expect(init.content).toContain('Current task message: unavailable')
   })
 
   it('exposes the transition to the tool provider seam', async () => {

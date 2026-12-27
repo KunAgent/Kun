@@ -211,6 +211,42 @@ describe('useDesignPromptController', () => {
     expect(sent).toBe(true)
   })
 
+  it('carries a chat glossary reference only on the submitted design request', async () => {
+    const doc: DesignDocument = {
+      id: 'doc', title: 'Form', createdAt: '2026-08-12T00:00:00.000Z', updatedAt: '2026-08-12T00:00:00.000Z',
+      order: 0, artifacts: [], activeArtifactId: null
+    }
+    useDesignWorkspaceStore.setState({
+      workspaceRoot: '/workspace', documents: [doc], activeDocumentId: doc.id,
+      artifacts: [], activeArtifactId: null, drawingHistoryMutation: null,
+      drawingCreationOpen: false, multiPageMode: false, pagesRun: null, designIntentMode: 'modify'
+    })
+    const setError = vi.fn()
+    const sendMessage = vi.fn(async () => true)
+    const termReference = { session: 'initial', revision: 'radius', automatic: false }
+    vi.mocked(submitDesignTurn).mockImplementation(async options => {
+      await options.sendMessage('design prompt', 'agent', { displayText: options.displayText })
+      await options.sendMessage('internal pass', 'agent', { messageSource: 'design_continuation' })
+      return { status: 'sent', target: 'canvas', clearAttachments: false }
+    })
+    const controller = useDesignPromptController({
+      route: 'chat', runtimeConnection: 'ready', busy: false, workspaceRoot: '/workspace',
+      composerAttachments: [], attachmentUploadEnabled: true, composerReasoningEffort: 'auto',
+      composerFastMode: false, composerModelGroups: [], designContextSuppressedIds: new Set(),
+      designHtmlElementContext: null, setInput: vi.fn(), setAttachmentUploadError: vi.fn(),
+      setError, setDesignAssistantOpen: vi.fn(), ensureDesignThreadForWorkspace: async () => 'thread',
+      clearDesignHistory: vi.fn(),
+      lockedDesignProfile: null, sendMessage, getAttachmentScope: () => 'chat',
+      clearComposerAttachments: vi.fn(), clearHtmlElementContext: vi.fn()
+    })
+    const text = '把按钮再圆一点'
+    const sent = await controller.sendDesignPrompt(text, { termReference })
+    expect(setError).not.toHaveBeenCalled()
+    expect(sent).toBe(true)
+    expect(sendMessage).toHaveBeenNthCalledWith(1, 'design prompt', 'agent', { displayText: text, termReference })
+    expect(sendMessage).toHaveBeenNthCalledWith(2, 'internal pass', 'agent', { messageSource: 'design_continuation' })
+  })
+
   it('rolls back a provisional document when queued runtime admission is cancelled', async () => {
     const existing: DesignDocument = {
       id: 'doc-existing', title: 'Existing', createdAt: '2026-08-12T00:00:00.000Z',

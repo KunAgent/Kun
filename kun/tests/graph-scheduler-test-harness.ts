@@ -29,6 +29,7 @@ export async function schedulerHarness(
   configPatch: Parameters<typeof testGraphConfig>[0] = {},
   options: {
     autoLeadReview?: boolean
+    canDelegate?: GraphSchedulerOptions['canDelegate']
     supervision?: GraphSchedulerOptions['supervision']
     verifyChecks?: GraphSchedulerOptions['verifyChecks']
   } = {}
@@ -103,6 +104,7 @@ export async function schedulerHarness(
     mailbox,
     writes,
     workerSessions: new GraphWorkerSessionRegistry(),
+    canDelegate: options.canDelegate,
     authorityForRun: () => ({
       workspaceRoot: workspace,
       model: 'test-model',

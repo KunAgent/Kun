@@ -5,7 +5,7 @@
 <h1 align="center">Kun</h1>
 
 <p align="center">
-  本地优先的 AI 工作台：写代码、做文档、跑 Notebook，和多个 Agent 一起推进事情。
+  本地优先的 AI 工作台：和多个 Agent 一起写代码、做设计、处理文档、运行 Notebook。
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   &nbsp;·&nbsp;
   <a href="https://www.kun-agent.com/docs">文档</a>
   &nbsp;·&nbsp;
-  <a href="./release/release-v0.4.10.md">更新日志 (0.4.10)</a>
+  <a href="./release/release-v0.4.12.md">更新日志 (0.4.12)</a>
   &nbsp;·&nbsp;
   <a href="./SECURITY.zh-CN.md">安全策略</a>
   &nbsp;·&nbsp;
@@ -33,9 +33,19 @@
   </picture>
 </p>
 
+## 0.4.12 新功能上手
+
+| 桌面端新功能 | 试一试 |
+| --- | --- |
+| [<img src="./release/previews/v0.4.12/1.webp" width="168" alt="无限画布：把终端选区连到会话">](docs/architecture/infinite-canvas-agent-links.zh-CN.md) | **[无限画布](docs/architecture/infinite-canvas-agent-links.zh-CN.md) · 只分享报错的几行**<br>在同一张画布上打开终端和 Code 会话。选中报错，点击终端标题栏的链条图标，选择接收会话和「引用一次」。核对预览后确认连接，再发送问题。连线不会授予终端控制权。 |
+| [<img src="./release/previews/v0.4.12/2.webp" width="168" alt="参数化 3D 建模：调整五孔安装板的尺寸">](docs/SCULTA_3D.md) | **[参数化 3D 建模](docs/SCULTA_3D.md) · 改一块五孔安装板**<br>在「产物」里选好项目，打开「3D 打印 → 从五孔安装板开始」。首次使用按提示启用 Sculta。把 `width` 从 80 改为 96 毫米，点「重建预览」观察四角孔位的变化。保存新版本后可导出 3MF 或 STL。 |
+| [<img src="./release/previews/v0.4.12/3.webp" width="168" alt="Swarm：多项任务并行执行后汇总成一份报告">](docs/graph-mode.md) | **[Swarm 并行任务](docs/graph-mode.md) · 分头检查测试覆盖**<br>在「设置 → 实验功能 → 自动化」开启「Graph 编排」。在 Code 主会话选择 Kun Agent 和 Agent 模式，发送：`/swarm 分别检查前端和后端的测试覆盖，汇总遗漏的场景。` 在侧栏展开任务树查看进度和结果。 |
+
+[查看 0.4.12 完整更新日志与兼容性提示 →](release/release-v0.4.12.md)
+
 ## 为什么是 Kun
 
-Kun 是由单个本地 HTTP/SSE 运行时（`kun serve`）驱动的跨平台桌面工作台。写代码、做设计、处理文档与论文、跑云端 Notebook、远程访问以及多 Agent 对话不再散落在不同工具里——所有界面都在本机共享同一套线程、审批、长期记忆、模型配置与缓存优先的运行时。
+你可以在 Work 整理资料，把它作为只读知识库挂到 Code 会话，再在 Design 画布上确认原型，交给 Agent 实现。桌面端和终端共用本机的 HTTP/SSE 运行时（`kun serve`），切换界面时可以接着同一个会话工作，复用模型配置并查看待审批事项。
 
 <table>
   <tr>
@@ -50,12 +60,12 @@ Kun 是由单个本地 HTTP/SSE 运行时（`kun serve`）驱动的跨平台桌�
 
 ## 核心工作区
 
-- **Code 与 Design**：支持单目录或多目录项目，集成终端、Git Worktree、Diff、改动检查与可切换编码的文本预览。可在实时 **Design 画布**上比较多屏布局与状态（带资源上限的预览与缩略图），确认后再交给 Agent 实现。支持把 Work 工作区以只读结构化知识库挂载到单个 Code 会话，也提供可拖动、缩放和吸附回侧栏的浏览器浮窗预览——你一接手手动操作，AI 就会自动暂停。
-  - 在桌面端的侧边浏览器打开 HTTPS 网站，点击地址栏旁的**钥匙图标**。macOS 可选择本机 Chrome、Arc 等浏览器的配置，系统可能提示授权访问钥匙串。各桌面平台也能导入自己导出的 Cookie JSON 或 Netscape `cookies.txt`（最多 2 MB）。Kun 只导入适用于当前主机的 Cookie，成功后自动刷新。侧边浏览器在工作区之间共享登录态，与 Agent 临时浏览器隔离。可以从同一菜单清除该网站在 Kun 中的 Cookie。
-- **Work、论文与 LaTeX**：用标签页和分屏组织会话、Markdown、代码与 Office 文件（`.docx`、`.xlsx`、`.pptx`），选中文字即可改写、扩写或引用到会话，支持表格编辑及选中单元格分析。内置**论文库**为每篇 PDF 提供独立标签页与专属论文助手，引文可点回原页，摘录先进入草稿再发送。支持新建或导入 **LaTeX 论文项目**（源码 / 分屏 / PDF 对照视图），可使用本地 `latexmk` 或按需下载校验的独立 TinyTeX 工具链，支持 SyncTeX 双向定位、论文库 `\cite` 补全以及“先审阅再编译”的报错修复与改写。
-- **Notebook 与 Colab 训练**：侧栏提供独立 **Notebook** 空间，可新建、导入或恢复 `.ipynb`，连接 Google Colab GPU/TPU 运行时（按账号权益支持高内存等机型）或本地 / 远端 Jupyter 服务器，支持运行单元格、查看内核变量、端口转发、按文件夹上传、挂载 Google Drive 到 `/content/drive` 持久化文件，并配合 Notebook 助手排查代码报错。Code 中还集成多账号 Google Colab 训练面板（`google-colab-cli` 运行在独立虚拟环境），实时查看日志、指标曲线与 GPU / 显存 / 系统资源趋势，提供启动前审批、空闲自动停机和低 CU 提醒。
-- **Agent 对话与协作编排**：在 Code 中与持久化个人 Agent 及外部编程 Agent 私聊或拉群。可在输入框模型选择器里快速切换已就绪的 Agent（兼容会话会显示交接提示），用独立滑块调节推理档位，从输入区上方的进展胶囊展开或引用单个任务与协作者，并在私聊查看单轮运行过程或在房间统一处理审批。开启**托管模式**后，Kun 会把任务分派到隔离工作区中的协作者，并在**话题简报**汇总目标、进展与待确认事项——代码改动仅在检查和验收通过后合入本地，不会自动推送。原生运行时还支持按回合开启 **Graph Mode**，将复杂任务编译为经过校验的执行图并行调度。
-- **模型、订阅与本地网关**：支持自带 API Key、登录已有订阅或连接本地模型——覆盖 DeepSeek（含原生联网搜索 / 网页抓取与 ASR / TTS）、OpenAI、Anthropic、Gemini、Kimi、GLM、Qwen、MiniMax、xAI、OpenRouter、Amazon Bedrock、Azure OpenAI、Ollama、LM Studio 等几十个预设，并在输入框与用量面板提供多订阅配额及“按 Agent”统计。通过内置本地模型网关，其他客户端可以直接复用同一份 Provider 配置。
+- **Code**：在单目录或多目录项目中使用终端、Git Worktree 和变更检查器。按路径筛选未审阅文件，在 Diff 中批注并逐个标记。用可停靠的浏览器预览页面，也可在右侧面板连接本机 iOS / Android 模拟器或 USB 设备（iOS 模拟器需要 macOS）。HTTPS 侧边浏览器与开发预览可在你手动触发时导入本机登录态。
+- **Design 与 3D**：在 [Design 画布](docs/DESIGN_MODE.md)上预览多屏原型，导出 PDF、HTML 压缩包或 GIF。可直接搭建 3D 场景或导入 GLB、内嵌资源的 glTF、OBJ 和 STL。交互预览不需要 Blender；安装 [Blender 4.2+](docs/BLENDER_3D.md) 后，还能在本机渲染 3D 演示画板，导出 PNG 或可编辑的 `.blend` 工程。
+- **Work、论文与 LaTeX**：用标签页和分屏组织会话、Markdown、代码与 Office 文件（`.docx`、`.xlsx`、`.pptx`）。选中文字即可改写、扩写或引用，也可编辑或分析表格。Markdown 文稿可恢复本地历史，遇到外部修改时先对比再保存。在**论文库**按标题、DOI 或 arXiv 链接查找和对比论文。每篇 PDF 都有专属助手，支持引文回跳，摘录先进入草稿再发送。支持新建或导入 **LaTeX 论文项目**，可使用本地 `latexmk` 或按需下载的 TinyTeX，并提供 SyncTeX 双向定位、`\cite` 补全，以及先审阅再编译的改写。
+- **Notebook 与 Colab 训练**：在独立 **Notebook** 空间新建、导入或恢复 `.ipynb`，连接 Google Colab GPU/TPU 运行时或本地 / 远端 Jupyter 服务器。可运行单元格、查看内核变量、转发端口、按文件夹上传，并把 Google Drive 挂到 `/content/drive` 做持久化，同时配合 Notebook 助手排查报错。Code 中还可监控多账号 Colab 训练任务的日志、指标、GPU / 显存趋势，并提供启动前审批、空闲自动停机和低 CU 提醒。
+- **Agent 对话与协作编排**：在 Code 中与个人 Agent 及外部编程 Agent 私聊或拉群。可从模型选择器切换已就绪的 Agent，把推理档位调到 **Ultra**，并查看房间审批或单轮运行过程。输入区支持定时发送，内置快捷预设和低谷 00:35；队列可在托盘后台按时发出，错过超过 15 分钟默认暂停。开启**托管模式**后，任务会分派到隔离工作区，并在**话题简报**汇总进展——改动仅在检查和验收通过后合入本地，不会自动推送。**Graph Mode** 支持用 `/swarm` 只为当前请求安排并行任务。也可以让小 Kun 在指定时间内跟进选中的会话，提醒你或核对结果；需要授权时仍由你审批。
+- **模型、订阅与本地网关**：支持自带 API Key、登录已有订阅或连接本地模型——覆盖 DeepSeek（含原生联网搜索 / 网页抓取与 ASR / TTS）、OpenAI、Anthropic、Gemini、Kimi、GLM、Qwen、MiniMax、xAI、OpenRouter、Amazon Bedrock、Azure OpenAI、Ollama、LM Studio 等几十个预设。输入框可查看实时订阅配额和按 Agent 统计。其他客户端可通过内置本地模型网关复用同一份 Provider 配置。
 
 <details>
 <summary>支持的外部 Agent 与共享运行时能力</summary>
@@ -63,7 +73,7 @@ Kun 是由单个本地 HTTP/SSE 运行时（`kun serve`）驱动的跨平台桌�
 Kun 通过统一的 `DelegatedTurnRuntime` 把原生循环与外部引擎接入同一工作台：
 
 - **内置一等引擎**：Kun、Claude Code、Codex、Cursor、Antigravity（ACP）、OpenCode、Devin、Pi。
-- **更多 ACP 与终端 CLI**：内置探测 GitHub Copilot CLI、Cline CLI、Kimi Code、MiniMax Code、Goose、Factory Droid、Grok Build、Qoder CLI、MiMo Code、Hermes Agent 及多款终端 CLI，也支持添加自定义 ACP 或终端 Agent。
+- **更多 ACP 与终端 CLI**：内置探测 GitHub Copilot CLI、Cline CLI、Kimi Code、MiniMax Code、Goose、Factory Droid、Grok Build、Qoder CLI、MiMo Code、Hermes Agent、DevEco Code 及多款终端 CLI，也支持添加自定义 ACP 或终端 Agent。
 - **共享 `kun-tools` MCP 桥接**：兼容的外部 Agent 可按单回合授权调用 Kun 托管能力——包括带预算的快速仓库检索（`fast_context`）、可编辑 Excalidraw 白板、UI 设计画板、内联交互组件、MCP 服务、Skills、记忆与任务分派，始终受当前回合的审批与沙箱策略约束。
 
 </details>
@@ -72,11 +82,12 @@ Kun 通过统一的 `DelegatedTurnRuntime` 把原生循环与外部引擎接入�
 
 | 模块 | 主要功能 |
 | --- | --- |
-| **白板、交互组件与产物** | 生成由结构化契约约束的**报告、图表与图示**，并存入带缩略图的产物库便于复查与更新；在**可编辑 Excalidraw 白板**中与 Agent 协作绘图（支持导出 `.excalidraw`）；内联预览组件原型；或将对话中的**交互式 HTML 组件安装为独立桌面小应用**，保留本地状态并在确认后带着当前状态回到原会话追问。 |
-| **每日待办与笔记** | 支持独立小窗（macOS `Cmd+Shift+D`，其他平台 `Ctrl+Shift+D`）或停靠在主窗口分栏。按天保存为本地纯 Markdown，支持清单、分组、标签、附件，提供今天 / 未来 7 天 / 收集箱筛选与列表 / 四象限 / 日历视图、未完成待办顺延、可选的带冲突选择云同步，以及直接交给 Agent 或关联会话同步进度。 |
-| **手机与远程桌面** | 一个远程访问主开关统一管理手机、浏览器入口与**内置电脑间远控**（macOS、Windows x64、Linux 分别提供主控与被控检查）。手机支持**免登录**通过局域网、Tailscale 或自建隧道建立加密直连，使用 5 分钟有效的一次性配对码，会话与附件不经过官方中继。权限可按设备控制（仅查看 / 查看与控制），Mac 主机支持可选的一次性加密挑战手动锁屏解锁，还可将项目 HTML 文件发送到已配对手机离线阅读。 |
+| **[Kun Reader](docs/KUN_READER.md)** | 在内置浏览器提取当前页正文，或从「知识库 → 导入网页」一次读取最多 5 个公开链接。可对比来源、保存为 Markdown 或加入聊天草稿。每天或按间隔运行的定时任务可勾选「仅在网页变化时执行」，首次成功运行后，正文不变就跳过模型调用。 |
+| **白板、交互组件与产物** | 在产物库复查和更新报告、图表与图示。和 Agent 在 Excalidraw 白板上绘图，分步演示数据流，导出 `.excalidraw`、动态 SVG、GIF 或 MP4（需设备支持编码）。在对话中预览交互式 HTML 组件，或安装为保留本地状态的桌面小应用，确认后可带着当前状态回到原会话追问。 |
+| **待办** | 支持独立小窗（macOS `Cmd+Shift+D`，其他平台 `Ctrl+Shift+D`）或停靠在主窗口分栏。按天保存为本地纯 Markdown，支持清单、分组、标签、附件，提供今天 / 未来 7 天 / 收集箱筛选与列表 / 四象限 / 日历视图、未完成待办顺延、可选的带冲突选择云同步，以及直接交给 Agent 或关联会话同步进度。可选接入**滴答清单 / TickTick** 双向同步；凭证留在本机，断开关联或云端删除时默认保留本地笔记。 |
+| **手机与远程桌面** | **远控作业中心**统一管理手机、浏览器入口与电脑间远控（覆盖 macOS、Windows x64、Linux）。手机支持**免登录**通过局域网、Tailscale 或自建隧道建立加密直连，使用 5 分钟有效的一次性配对码。会话默认仅查看；可按设备授予控制，Mac 主机支持可选的一次性加密挑战手动锁屏解锁，也可用手机或平板扩展 Mac 无线副屏。文件互传需本机确认，传入麦克风需手动开启，远控期间可保持 Mac 唤醒，还可将项目 HTML 文件发送到已配对手机离线阅读。 |
 | **连接、IM 与自动化** | 可选接入 **GitHub App** 与 **Gmail**，也支持通过官方二维码流程将私人个人 Agent 绑定到**飞书 / Lark** 或**微信**（无需公网回调服务器）。通过项目级或用户级 **MCP 与 Skills**（附带内置技能包）、可视化 **Workflow 与 Loops**、可搜索且支持批量管理的**定时任务**、运行时 **Hooks** 与 **Extension 扩展平台**（支持声明轻量只读原生手机视图）按需扩展。 |
-| **语音与桌面伙伴** | 支持本地 Whisper 或供应商语音转文字，以及按需下载的本地 `sanoTTS` 朗读与供应商 TTS。可在**设置 → 宠物**中按需唤醒**桌面伙伴**（小坤、iKun、鲸鱼娘及实时程序化黑猫 Kuro），支持快捷对话、语音输入、任务气泡、伙伴串门，以及导入 KuroCat 与 Codex 宠物包。桌面伙伴默认隐藏，仅感知粗粒度活动状态，不读取输入文字或音频。 |
+| **语音与桌面伙伴** | 支持本地 Whisper 或供应商语音转文字，以及按需下载的本地 `sanoTTS` 朗读与供应商 TTS。在 macOS 与 [Windows](docs/kundive-windows.md) 上，用 [KunDive Live](docs/kundive-live.md) 围绕所选窗口连续提问、打断回答或添加标注。可用系统听写搭配普通模型，或授权 Live 服务商接收麦克风音频和窗口画面。常规构建仅提供对话、指引与演练，不会修改窗口内容。可在**设置 → 宠物**中按需唤醒**桌面伙伴**（小坤、iKun、鲸鱼娘及实时程序化黑猫 Kuro）。桌面伙伴默认隐藏，仅感知粗粒度活动状态，不读取输入文字或音频。 |
 
 ## 看一眼
 
@@ -89,9 +100,10 @@ Kun 通过统一的 `DelegatedTurnRuntime` 把原生循环与外部引擎接入�
 
 ## 本地优先，权限在你
 
-- **数据留在本机。** 线程、回合、审批、用量与每日待办均存在本地（只追加 JSONL 日志与本地 Markdown），每个数据目录由单个 Service Manager 持有写所有权。使用云端模型时，只有当前请求所需上下文会发往你选择的 Provider。
-- **动手前先确认。** 工具调用、目录范围、远控授权与小应用启动器创建默认都需要明确批准；长期记忆、群聊以及 IM 中的文本回复都不会扩大权限。
-- **长期记忆可查可管。** 会话线程与长期记忆分离并保留来源元数据。可在个人 Agent 私聊信息面板中查看、编辑或删除记忆；“整理记忆”只生成待审核的合并建议，不会静默覆写。
+- **数据留在本机。** 线程、回合、审批、用量与待办均存在本地（只追加 JSONL 日志与本地 Markdown），每个数据目录由单个 Service Manager 持有写所有权。使用云端模型时，只有当前请求所需上下文会发往你选择的 Provider。
+- **动手前先确认。** 工具调用、目录范围、远控授权与小应用启动器创建默认都需要明确批准。远控会话默认仅查看。KunDive 不会自动开始录音。长期记忆、群聊以及 IM 中的文本回复都不会扩大权限。
+- **翻译由你选择。** 发送前可翻译草稿，阅读时可选词翻译或双语查看回复。待译文字会发给你选择的 MyMemory 公共服务或模型，请勿提交敏感信息。
+- **长期记忆可查可管。** 新桌面配置默认启用[自动记忆](docs/routine-memory.zh-CN.md)，此前已关闭的保持关闭。小 Kun 和 Code 可在同一授权项目中共享「这个项目用 pnpm」等约定。在「设置 → 记忆」查看[生效时间线](docs/memory-timeline.zh-CN.md)、设定临时例外或更正旧值。也可以在个人 Agent 私聊信息面板编辑或删除记忆；「整理记忆」只生成待审核的合并建议。
 - **GUI 与 TUI 共用缓存优先运行时。** 不可变提示词前缀、有界缓存与摘要 / 窗口化压缩把 Token 花在真正的工作上；桌面端与内联终端 TUI 连接同一个 `kun serve` 运行时，线程、计划与审批两边无缝衔接。
 
 ## 三步开始
@@ -108,13 +120,11 @@ Kun 通过统一的 `DelegatedTurnRuntime` 把原生循环与外部引擎接入�
 
 在 Debian / Ubuntu 上请使用 `sudo apt install ./Kun-*.deb` 安装 `.deb`，让 apt 自动补齐 `libnotify4` 等依赖（`dpkg -i` 不会处理依赖，在精简系统上会失败）。
 
-本次更新详情见 [0.4.10 更新日志](release/release-v0.4.10.md)。
-
 ## 从源码运行
 
 需要 **Node.js 22.19+**。`npm run dev` 不需要 Rust 或 Cargo。
 
-**生产构建和安装包：** 在 macOS 和 Linux 上，`npm run build`（`npm run dist:mac`、`npm run dist:linux` 和 `npm run dist:linux:arm64` 也会调用它）需要带 Cargo 的稳定版 Rust 工具链。[`scripts/build-service-manager-helper.cjs`](scripts/build-service-manager-helper.cjs) 会构建随包发布的 `kun-service-manager`，它是一个需显式启用的网关，负责管理 Node Service Manager 后端。可用 rustup 安装 Rust，或将 `CARGO` 指向 Cargo 可执行文件。用 `rustup target add` 安装对应的 Rust target：macOS 通用 helper 需要 `aarch64-apple-darwin` 和 `x86_64-apple-darwin`（`xcrun lipo` 还需要 Xcode 命令行工具）；Linux x64 和 arm64 分别使用 `x86_64-unknown-linux-gnu` 和 `aarch64-unknown-linux-gnu`。Windows 不构建此 helper。安装后的应用运行时不需要 Rust 或 Cargo。
+**生产构建和安装包：** 在 macOS 和 Linux 上，`npm run build`（`npm run dist:mac`、`npm run dist:linux` 和 `npm run dist:linux:arm64` 也会调用它）需要带 Cargo 的稳定版 Rust 工具链。[`scripts/build-service-manager-helper.cjs`](scripts/build-service-manager-helper.cjs) 会构建随包发布的 `kun-service-manager`。可用 rustup 安装 Rust，或将 `CARGO` 指向 Cargo 可执行文件。用 `rustup target add` 安装对应 target：macOS 通用 helper 需要 `aarch64-apple-darwin` 和 `x86_64-apple-darwin`（`xcrun lipo` 还需要 Xcode 命令行工具）；Linux x64 和 arm64 分别使用 `x86_64-unknown-linux-gnu` 和 `aarch64-unknown-linux-gnu`。Windows 不构建此 helper。安装后的应用运行时不需要 Rust 或 Cargo。
 
 ```bash
 git clone --branch develop https://github.com/KunAgent/Kun.git

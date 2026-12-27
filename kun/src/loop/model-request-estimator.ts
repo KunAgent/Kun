@@ -1,3 +1,4 @@
+import { isToolSnapshot } from '../cache/tool-catalog-fingerprint.js'
 import type { TurnItem } from '../contracts/items.js'
 import type {
   ModelDocumentAttachment,
@@ -31,7 +32,10 @@ export function estimateModelRequestInputTokens(request: ModelRequest): number {
  */
 export function estimateModelRequestInputTokenBreakdown(
   request: ModelRequest,
-  options?: { skillContextInstructions?: readonly string[] }
+  options?: {
+    skillContextInstructions?: readonly string[]
+    resultTokenCounts?: ReadonlyMap<TurnItem, number>
+  }
 ): ModelRequestInputTokenBreakdown {
   const { skill } = partitionContextInstructions(
     request.contextInstructions,
@@ -47,7 +51,11 @@ export function estimateModelRequestInputTokenBreakdown(
     estimateText(request.threadProfileInstruction) +
     estimateText(request.modeInstruction) +
     nonSkillContext
-  const messages = Math.max(0, estimateItems(request.prefix) + estimateItems(request.history) - skillContextItemTokens)
+  const counts = options?.resultTokenCounts
+  const history = counts?.size
+    ? request.history.reduce((total, item) => total + (counts.get(item) ?? estimator.estimateItem(item)), 0)
+    : estimateItems(request.history)
+  const messages = Math.max(0, estimateItems(request.prefix) + history - skillContextItemTokens)
   const tools = estimateTools(request.tools)
   const other =
     estimateTextFallbacks(request.attachmentTextFallbacks) +
@@ -166,14 +174,18 @@ function partitionContextInstructions(
   return { skill, nonSkill }
 }
 
+// The owned turn snapshots have recursively immutable schemas. Provider
+// objects (even shallow-frozen ones) can change in place between steps.
+const snapshotTokens = new WeakMap<ModelToolSpec, number>()
+
 function estimateTools(tools?: readonly ModelToolSpec[]): number {
   if (!tools?.length) return 0
   return tools.reduce((sum, tool) => {
-    return sum + estimateText([
-      tool.name,
-      tool.description,
-      JSON.stringify(tool.inputSchema)
-    ].join('\n'))
+    const previous = snapshotTokens.get(tool)
+    if (previous !== undefined) return sum + previous
+    const count = estimateText([tool.name, tool.description, JSON.stringify(tool.inputSchema)].join('\n'))
+    if (isToolSnapshot(tool)) snapshotTokens.set(tool, count)
+    return sum + count
   }, 0)
 }
 

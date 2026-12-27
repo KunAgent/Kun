@@ -23,11 +23,12 @@ import { readRuntimeError, readRuntimeJson } from './kun-runtime-services'
  */
 export function createKunHarnessesClient() {
   return {
-    async listHarnesses(options?: { waitMs?: number; includeDisabled?: boolean }): Promise<AdeHarnessRow[]> {
+    async listHarnesses(options?: { waitMs?: number; includeDisabled?: boolean; cachedOnly?: boolean }): Promise<AdeHarnessRow[]> {
       const waitMs = options?.waitMs
       const query = new URLSearchParams()
       if (typeof waitMs === 'number' && waitMs > 0) query.set('wait_ms', String(Math.floor(waitMs)))
       if (options?.includeDisabled) query.set('include_disabled', 'true')
+      if (options?.cachedOnly) query.set('cached_only', 'true')
       const path = `${KUN_HARNESSES_PATH}${query.size ? `?${query}` : ''}`
       const response = await rendererRuntimeClient.runtimeRequest(path, 'GET')
       if (!response.ok) {

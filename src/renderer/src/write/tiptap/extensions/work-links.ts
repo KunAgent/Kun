@@ -1,3 +1,4 @@
+import { collectHeadings } from '../../../components/write/WriteOutlineRail'
 /**
  * Link interactions for the Work editor:
  *
@@ -9,25 +10,50 @@
  *   hovering a `footnoteReference` looks the `[^id]:` definition up in the
  *   document's raw blocks and shows it as a tooltip.
  */
-import { Extension, markInputRule } from '@tiptap/core'
+import { Extension, getMarkRange, InputRule } from '@tiptap/core'
+import { isAllowedUri } from '@tiptap/extension-link'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
-import type { Editor } from '@tiptap/core'
+import type { Editor, JSONContent } from '@tiptap/core'
+import { parseMarkdownToMdast } from '../../markdown/remark-pipeline'
+import { workInlineContent } from '../../markdown/mdast-to-pm'
+import { markdownClipboardText } from '../blocks/write-paste'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import {
   resolveWorkLinkTarget,
-  resolveWikiLinkFilePath,
-  workHeadingSlug
+  resolveWikiLinkFilePath
 } from '../../work-link'
 import { bodyZoom, toLayoutPx } from '../../../lib/body-zoom'
 
 export type WorkLinkNavigation = {
   getFilePath: () => string
   getWorkspaceRoot: () => string
-  openFile: (path: string, heading?: string, page?: number) => void
+  getDocumentEpoch?: () => number
+  openFile: (path: string, heading?: string, page?: number, line?: number, lineEnd?: number) => void
   openExternal?: (url: string) => void
 }
 
-const LINK_INPUT_RE = /\[([^\]\n]+)\]\(([^)\s]+)\)$/
+// Tiptap supplies a bounded window of text before the cursor. Only parse
+// after a closing parenthesis; CommonMark handles balance, escapes and titles.
+function trailingLink(text: string) {
+  if (!text.endsWith(')') || !text.includes('](')) return null
+  const body = `x ${text}` // Force inline parsing even for a list/heading prefix.
+  const paragraph = parseMarkdownToMdast(body).children.at(-1)
+  if (paragraph?.type !== 'paragraph') return null
+  const link = paragraph.children.at(-1)
+  if (link?.type !== 'link' || !link.url || !isAllowedUri(link.url) || link.position?.end.offset !== body.length) return null
+  const offset = link.position.start.offset
+  if (offset === undefined || body[offset] !== '[') return null
+  const nodes = workInlineContent([link], body)
+  if (!nodes.length || nodes.some((node) => node.type !== 'text')) return null
+  return { index: offset - 2, text: body.slice(offset), data: { nodes } }
+}
+
+function insertLink(editor: Editor, text: string, href: string): boolean {
+  const { $from } = editor.state.selection
+  if (!editor.isEditable || !isAllowedUri(href) || $from.parent.type.spec.code || editor.isActive('code') ||
+      !$from.parent.type.allowsMarkType(editor.schema.marks.link)) return false
+  return editor.chain().focus().insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }).run()
+}
 
 function openTarget(editor: Editor, nav: WorkLinkNavigation, href: string): void {
   const target = resolveWorkLinkTarget(href, nav.getFilePath(), nav.getWorkspaceRoot())
@@ -38,49 +64,45 @@ function openTarget(editor: Editor, nav: WorkLinkNavigation, href: string): void
       }))(target.url)
       return
     case 'anchor': {
-      const slug = target.slug
-      let pos = -1
-      editor.state.doc.descendants((node, position) => {
-        if (pos >= 0) return false
-        if (node.type.name === 'heading') {
-          if (workHeadingSlug(node.textContent) === slug) pos = position
-          return false
-        }
-        return true
-      })
+      const pos = collectHeadings(editor).find((h) => h.slug === target.slug)?.pos ?? -1
       if (pos >= 0) {
         editor.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()
       }
       return
     }
     case 'workspace-file':
-      nav.openFile(target.path, target.slug, target.page)
+      nav.openFile(target.path, target.slug, target.page, target.line, target.lineEnd)
       return
     default:
       return
   }
 }
 
-function linkAt(editor: Editor, pos: number): { href: string; from: number; to: number } | null {
-  const $pos = editor.state.doc.resolve(pos)
-  const linkMark = editor.schema.marks.link
-  if (!linkMark) return null
-  const mark = $pos.marks().find((m) => m.type === linkMark)
-    ?? $pos.parent.childAfter($pos.parentOffset)?.node?.marks.find((m) => m.type === linkMark)
-  if (!mark) return null
-  // Extend to the mark's full range.
-  let from = pos
-  let to = pos
-  editor.state.doc.nodesBetween(Math.max(0, pos - 1), Math.min(editor.state.doc.content.size, pos + 1), (node, p) => {
-    if (node.isText && node.marks.some((m) => m.eq(mark))) {
-      from = p
-      to = p + node.nodeSize
-    }
-  })
-  return { href: String(mark.attrs.href ?? ''), from, to }
+type LinkAnchor = { href: string; from: number; to: number }
+
+function linkAt(editor: Editor, pos: number): LinkAnchor | null {
+  const { doc } = editor.state
+  const link = editor.schema.marks.link
+  if (!link || pos < 0 || pos > doc.content.size) return null
+  // A single link may span several text nodes with different inline styles.
+  const range = getMarkRange(doc.resolve(pos), link)
+  if (!range) return null
+  const mark = doc.nodeAt(range.from)?.marks.find((m) => m.type === link)
+  return mark ? { ...range, href: String(mark.attrs.href ?? '') } : null
 }
 
-function openLinkBubble(editor: Editor, nav: WorkLinkNavigation, anchor: { href: string; from: number; to: number } | null): void {
+const openBubbles = new WeakMap<Editor, () => void>()
+
+export function closeWorkLinkBubble(editor: Editor): void {
+  openBubbles.get(editor)?.()
+}
+
+function openLinkBubble(editor: Editor, nav: WorkLinkNavigation, anchor: LinkAnchor | null): void {
+  closeWorkLinkBubble(editor)
+  const { doc, selection } = editor.state
+  const path = nav.getFilePath()
+  const root = nav.getWorkspaceRoot()
+  const epoch = nav.getDocumentEpoch?.()
   const host = editor.view.dom.parentElement
   if (!host) return
   const overlay = document.createElement('div')
@@ -123,11 +145,28 @@ function openLinkBubble(editor: Editor, nav: WorkLinkNavigation, anchor: { href:
   const close = (): void => {
     if (closed) return
     closed = true
+    editor.off('transaction', invalidate)
+    editor.off('destroy', close)
+    openBubbles.delete(editor)
     overlay.remove()
   }
+  const isCurrent = (): boolean => {
+    if (closed || editor.isDestroyed || !editor.isEditable || editor.state.doc !== doc ||
+        nav.getFilePath() !== path || nav.getWorkspaceRoot() !== root || nav.getDocumentEpoch?.() !== epoch) return false
+    if (!anchor) return editor.state.selection.eq(selection)
+    const current = linkAt(editor, anchor.from)
+    return current?.from === anchor.from && current.to === anchor.to && current.href === anchor.href
+  }
+  const invalidate = (): void => {
+    if (!isCurrent()) close()
+  }
+  openBubbles.set(editor, close)
+  editor.on('transaction', invalidate)
+  editor.on('destroy', close)
   const applyHref = (): void => {
     const href = input.value.trim()
-    if (!href) return
+    if (!isCurrent()) return close()
+    if (!href || !isAllowedUri(href)) return
     // Editing a reference-style link (`[text][id]`) through the bubble must
     // produce a plain inline link — otherwise the kept identifier would
     // serialize back to `[text][id]` while the definition no longer matches
@@ -138,21 +177,26 @@ function openLinkBubble(editor: Editor, nav: WorkLinkNavigation, anchor: { href:
       chain.setTextSelection({ from: anchor.from, to: anchor.to }).extendMarkRange('link').setLink(attrs).run()
     } else if (!editor.state.selection.empty) {
       chain.extendMarkRange('link').setLink(attrs).run()
+    } else {
+      insertLink(editor, href, href)
     }
     close()
   }
 
   openButton.addEventListener('click', () => {
+    if (!isCurrent()) return close()
     const href = input.value.trim()
     close()
     if (href) openTarget(editor, nav, href)
   })
   copyButton.addEventListener('click', () => {
+    if (!isCurrent()) return close()
     void navigator.clipboard?.writeText(input.value).catch(() => undefined)
     copyButton.textContent = 'copied'
     setTimeout(() => { copyButton.textContent = 'copy' }, 1200)
   })
   unlinkButton.addEventListener('click', () => {
+    if (!isCurrent()) return close()
     if (anchor) {
       editor.chain().focus().setTextSelection({ from: anchor.from, to: anchor.to }).extendMarkRange('link').unsetLink().run()
     } else {
@@ -161,6 +205,7 @@ function openLinkBubble(editor: Editor, nav: WorkLinkNavigation, anchor: { href:
     close()
   })
   input.addEventListener('keydown', (event) => {
+    if (closed) return
     if (event.key === 'Enter') {
       event.preventDefault()
       applyHref()
@@ -206,14 +251,28 @@ export const WriteWorkLinks = Extension.create<{ navigation?: WorkLinkNavigation
   },
 
   addInputRules() {
-    const linkMark = this.editor.schema.marks.link
-    return [
-      markInputRule({
-        find: LINK_INPUT_RE,
-        type: linkMark,
-        getAttributes: (match) => ({ href: match[2] })
-      })
-    ]
+    const editor = this.editor
+    return [new InputRule({
+      find: (text) => editor.isEditable ? trailingLink(text) : null,
+      handler: ({ state, range, match }) => {
+        const { link } = state.schema.marks
+        const nodes = match.data?.nodes as JSONContent[] | undefined
+        if (!nodes || !state.selection.$from.parent.type.allowsMarkType(link)) return null
+        const { tr } = state
+        const label = nodes[0].text
+        if (nodes.length === 1 && label && match[0].startsWith(`[${label}](`)) {
+          // Earlier input rules may already have styled part of the label.
+          // Retain those marks rather than replacing the text with a plain copy.
+          const end = range.from + 1 + label.length
+          const attrs = nodes[0].marks?.find((m) => m.type === 'link')?.attrs
+          tr.delete(end, range.to).delete(range.from, range.from + 1)
+            .addMark(range.from, end - 1, link.create(attrs))
+        } else {
+          tr.replaceWith(range.from, range.to, nodes.map((node) => state.schema.nodeFromJSON(node)))
+        }
+        tr.removeStoredMark(link)
+      }
+    })]
   },
 
   addCommands() {
@@ -236,6 +295,12 @@ export const WriteWorkLinks = Extension.create<{ navigation?: WorkLinkNavigation
       new Plugin({
         key: new PluginKey('writeWorkLinks'),
         props: {
+          handlePaste(_view, event) {
+            const text = markdownClipboardText(editor, event)
+            if (!text?.startsWith('[') || !editor.state.selection.$from.parent.type.allowsMarkType(editor.schema.marks.link)) return false
+            const match = trailingLink(text)
+            return match?.index === 0 && editor.chain().focus().insertContent(match.data.nodes).run()
+          },
           handleDOMEvents: {
             mousedown(view, event) {
               if (!(event instanceof MouseEvent)) return false
@@ -274,7 +339,8 @@ export const WriteWorkLinks = Extension.create<{ navigation?: WorkLinkNavigation
               const link = linkAt(editor, pos)
               if (!link || !navigation) return false
               event.preventDefault()
-              openLinkBubble(editor, navigation, link)
+              if (editor.isEditable) openLinkBubble(editor, navigation, link)
+              else openTarget(editor, navigation, link.href)
               return true
             },
             mouseover(view, event) {

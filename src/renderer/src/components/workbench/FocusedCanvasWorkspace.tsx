@@ -4,6 +4,11 @@ import { useChatStore } from '../../store/chat-store'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 import { displayDrawingTitle } from '../../design/design-drawing-title'
+import { BoardAssistantContext, type BoardAssistantHost } from '../design/BoardAssistant'
+import { useCanvasInspectorStore } from '../../design/canvas/canvas-inspector-store'
+import { usePrintLaunch } from '../../design/print-launch'
+import { readComposerDraft } from '../../store/composer-draft-store'
+import { threadDocumentId } from '../../design/thread-whiteboard'
 import { CodeCanvasPanel } from '../design/canvas/CodeCanvasPanel'
 import { DesignCanvasConversationOverlay } from '../design/DesignCanvasConversationOverlay'
 import type { DesignCanvasConversationOverlayConversationProps } from '../design/DesignCanvasConversationOverlay'
@@ -12,6 +17,7 @@ import type { CodeCanvasPanelProps } from './useWorkbenchRightPanelElement'
 type Props = {
   canvas: CodeCanvasPanelProps
   conversation: DesignCanvasConversationOverlayConversationProps
+  sendPrompt: BoardAssistantHost['send']
   onClearHistory: () => void | Promise<void>
   onNewConversation: () => void | Promise<void>
   onExitFocus: () => void
@@ -28,6 +34,7 @@ type Props = {
 export function FocusedCanvasWorkspace({
   canvas,
   conversation,
+  sendPrompt,
   onClearHistory,
   onNewConversation,
   onExitFocus,
@@ -37,7 +44,10 @@ export function FocusedCanvasWorkspace({
   const { t } = useTranslation('common')
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [hostBounds, setHostBounds] = useState({ width: 1280, height: 800 })
-  const designDocumentId = canvas.designDocumentId ?? null
+  const boardFocused = useCanvasInspectorStore(s => Boolean(s.focusedShapeId))
+  const brief = usePrintLaunch(s => s.briefThreadId === canvas.activeThreadId && !!canvas.activeThreadId)
+  const designDocumentId = canvas.designDocumentId ?? (canvas.activeThreadId ? threadDocumentId(canvas.activeThreadId) : null)
+  const waitingForBrief = usePrintLaunch(s => brief && s.pending?.threadId === canvas.activeThreadId)
   const designWorkspaceRoot = normalizeDesignWorkspaceRootRoot(canvas.workspaceRoot)
   const activeThreadId = useChatStore((s) => s.activeThreadId)
   const designRunning = useChatStore((s) => s.busy)
@@ -64,13 +74,13 @@ export function FocusedCanvasWorkspace({
 
   const exitOnEscape = useCallback(
     (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing || boardFocused) return
       // Menu/panel-level Escape handling happens in their own components
       // first; this listener only runs when nothing else consumed the key.
       if (event.defaultPrevented) return
       onExitFocus()
     },
-    [onExitFocus]
+    [onExitFocus, boardFocused]
   )
 
   useEffect(() => {
@@ -86,6 +96,7 @@ export function FocusedCanvasWorkspace({
       className="ds-no-drag absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col overflow-hidden bg-ds-main"
       data-focused-canvas-workspace
     >
+      <BoardAssistantContext.Provider value={{ conversation, send: sendPrompt, width: hostBounds.width }}>
       <CodeCanvasPanel
         {...canvas}
         presentation="focused"
@@ -94,16 +105,25 @@ export function FocusedCanvasWorkspace({
         onToggleLeftSidebar={onToggleLeftSidebar}
         className="h-full max-h-full w-full flex-1 border-l-0"
       />
-      <DesignCanvasConversationOverlay
+      </BoardAssistantContext.Provider>
+      {!boardFocused && <DesignCanvasConversationOverlay
         hostBounds={hostBounds}
         workspaceRoot={designWorkspaceRoot}
         documentId={designDocumentId}
         drawingTitle={drawingTitle}
         running={running}
-        conversation={conversation}
+        conversation={brief ? {
+          ...conversation, assistantSubject: 'brief',
+          assistantBlock: waitingForBrief ? t('designCanvasLoading') : undefined,
+          onSend: async () => {
+            if (!waitingForBrief && await sendPrompt(readComposerDraft(), { printBrief: true })) {
+              usePrintLaunch.setState(s => s.briefThreadId === activeThreadId ? { briefThreadId: null } : s)
+            }
+          }
+        } : conversation}
         onClearHistory={onClearHistory}
         onNewConversation={onNewConversation}
-      />
+      />}
     </div>
   )
 }

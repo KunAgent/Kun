@@ -13,6 +13,9 @@ import type { AcpConnection, AcpConnectionExit } from './acp-connection.js'
 export type AcpConnectionLease = {
   readonly key: string
   readonly connection: AcpConnection
+  readonly poolState: 'new' | 'reused'
+  /** Quarantine this exact connection generation without stopping healthy siblings. */
+  markUnhealthy(): void
   /** Idempotent; hands the reference back to the pool. */
   release(): void
 }
@@ -33,6 +36,8 @@ export class AcpConnectionPool {
     return {
       key: lease.key,
       connection: lease.agent,
+      poolState: lease.poolState,
+      markUnhealthy: () => this.pool.markUnhealthy(key, lease),
       release: () => lease.release()
     }
   }
@@ -45,7 +50,7 @@ export class AcpConnectionPool {
     return this.pool.onExit(key, (exit) => listener(exit as AcpConnectionExit))
   }
 
-  /** Drop the connection immediately (crash, protocol failure, cancel). */
+  /** Key-level failures only. Turn-specific failures use the owning lease. */
   markUnhealthy(key: string): void {
     this.pool.markUnhealthy(key)
   }

@@ -34,13 +34,28 @@ export function showProtectedRoomDialog(
   content: ProtectedRoomDialogContent,
   current?: () => Promise<boolean>
 ): Promise<boolean> {
+  // Boolean consent must never treat a third choice as authorization.
+  return runDialog(parent, content, current).then(result => result === true)
+}
+
+export async function chooseUnsavedDialog(
+  parent: BrowserWindow, content: ProtectedRoomDialogContent, current: () => Promise<boolean>
+): Promise<'save' | 'discard' | 'cancel'> {
+  const result = await runDialog(parent, content, current, true)
+  return result === true ? 'save' : result === 'discard' ? 'discard' : 'cancel'
+}
+
+function runDialog(
+  parent: BrowserWindow, content: ProtectedRoomDialogContent,
+  current?: () => Promise<boolean>, unsaved = false
+): Promise<boolean | 'discard'> {
   if (parent.isDestroyed() || parent.webContents.isDestroyed()) return Promise.resolve(false)
   const parentFrame = frameIdentity(parent.webContents.mainFrame)
   const nonce = randomBytes(24).toString('hex')
   const documentUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(protectedRoomDialogHtml(content, nonce))
   const bounds = parent.getBounds()
   const area = screen.getDisplayMatching(bounds).workArea
-  const width = Math.max(1, Math.min(560, area.width - 32))
+  const width = Math.max(1, Math.min(content.width ?? 560, area.width - 32))
   const preferredHeight = content.variant === 'notice' ? 320 : content.variant === 'confirmation' ? 360 : 500
   const height = Math.max(1, Math.min(preferredHeight, area.height - 32))
   const x = Math.round(Math.max(area.x, Math.min(bounds.x + (bounds.width - width) / 2, area.x + area.width - width)))
@@ -49,7 +64,7 @@ export function showProtectedRoomDialog(
     parent, modal: true, frame: false, show: false, width, height, x, y,
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, autoHideMenuBar: true,
-    backgroundColor: content.dark ? '#1a1a1a' : '#fafafa',
+    transparent: true, hasShadow: true, backgroundColor: '#00000000',
     webPreferences: {
       preload: resolveNamedPreloadPath(app.getAppPath(), 'protected-room-dialog'),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
@@ -83,7 +98,7 @@ export function showProtectedRoomDialog(
     const documentIsCurrent = (): boolean => !view.isDestroyed() && !view.webContents.isDestroyed() &&
       Boolean(loadedFrame && frameMatches(view.webContents.mainFrame, loadedFrame)) &&
       view.webContents.getURL() === documentUrl
-    const finish = (confirmed: boolean): void => {
+    const finish = (confirmed: boolean | 'discard'): void => {
       if (settled) return
       settled = true
       clearInterval(pollTimer)
@@ -94,14 +109,22 @@ export function showProtectedRoomDialog(
       resolve(confirmed)
       if (!view.isDestroyed()) view.destroy()
     }
+    let targetHeight = height
     const showWhenReady = (): void => {
-      if (!settled && loadedFrame && readyToShow && fitted && parentIsCurrent()) view.show()
+      if (settled || !loadedFrame || !readyToShow || !fitted || !parentIsCurrent()) return
+      view.show()
+      // AppKit may deduct a title-bar inset when attaching a frameless sheet.
+      // Correct only an observed mismatch; the measured size is display-bounded.
+      if (process.platform === 'darwin' && !view.isDestroyed() && view.getContentSize()[1] < targetHeight) {
+        view.setContentSize(width, targetHeight)
+      }
     }
     const fitToContent = async (): Promise<void> => {
       if (typeof view.webContents.executeJavaScript !== 'function') return
       const natural = Number(await view.webContents.executeJavaScript(NATURAL_HEIGHT_SCRIPT))
       if (settled || view.isDestroyed() || !Number.isFinite(natural) || natural <= 0) return
       const fittedHeight = Math.round(Math.max(1, Math.min(Math.max(natural, FITTED_MIN_HEIGHT), FITTED_MAX_HEIGHT, area.height - 32)))
+      targetHeight = fittedHeight
       if (fittedHeight === height) return
       const fittedY = Math.round(Math.max(area.y, Math.min(bounds.y + (bounds.height - fittedHeight) / 2, area.y + area.height - fittedHeight)))
       view.setBounds({ x, y: fittedY, width, height: fittedHeight })
@@ -153,7 +176,8 @@ export function showProtectedRoomDialog(
     view.webContents.on('ipc-message', (event, channel, payload: unknown) => {
       if (settled || channel !== 'protected-room:confirm' || !payload || typeof payload !== 'object') return
       const decision = payload as { confirmed?: unknown; nonce?: unknown }
-      if (typeof decision.confirmed !== 'boolean' || decision.nonce !== nonce ||
+      const discard = unsaved && !!content.discardLabel && decision.confirmed === 'discard'
+      if ((!discard && typeof decision.confirmed !== 'boolean') || decision.nonce !== nonce ||
         event.sender.id !== view.webContents.id || !loadedFrame ||
         !frameMatches(event.senderFrame, loadedFrame) || !documentIsCurrent() || !parentIsCurrent()) return
       if (!decision.confirmed) { finish(false); return }
@@ -161,7 +185,8 @@ export function showProtectedRoomDialog(
       confirming = true
       const submittedGeneration = generation
       void Promise.resolve().then(() => current?.() ?? true).then((active) => {
-        finish(active === true && generation === submittedGeneration && parentIsCurrent() && documentIsCurrent())
+        const valid = active === true && generation === submittedGeneration && parentIsCurrent() && documentIsCurrent()
+        finish(valid && discard ? 'discard' : valid)
       }, () => finish(false))
     })
     view.once('ready-to-show', () => {

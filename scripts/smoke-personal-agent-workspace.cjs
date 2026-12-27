@@ -198,7 +198,6 @@ async function exercisePersonalAgentWorkspace({ page, request, poll, capture, re
     await capture('workspace-07-artifact-source-conversation')
     assertions.push('Files searches the saved Agent library; immutable preview and source jump preserve recipient, project scope and draft')
 
-    await openBrowser()
     await send('WORKSPACE_BROWSER_OPEN ' + website.url + ' Inspect this isolated development page and wait for the smoke controller.')
     let active
     await poll(async () => {
@@ -208,13 +207,15 @@ async function exercisePersonalAgentWorkspace({ page, request, poll, capture, re
       return false
     }, 30000, 'authoritative admitted private execution')
     diagnosticExecution = active
-    await openBrowser()
-    await assertLiveBinding(entry.roomId, active)
+    assert.equal(await wrapper().isVisible(), false, 'No preview before the first tool approval')
     await capture('workspace-08-active-before-browser')
     await page.getByRole('button', { name: 'Review and allow', exact: true }).first().waitFor()
     approvals.push(await allowWorkspaceTool({ page, request, poll, capture, recordDiagnostic, roomId: entry.roomId,
       expected: { toolName: 'browser_use', arguments: { action: 'open', url: website.url } },
       label: 'workspace-09-inline-browser-tool-consent' }))
+    await wrapper().waitFor({ state: 'visible', timeout: 15000 })
+    await assertLiveBinding(entry.roomId, active)
+    assertions.push('The current private browser opens automatically from a collapsed panel before origin consent')
     const originButton = page.getByRole('button', { name: 'Allow origin once', exact: true })
     await originButton.waitFor()
     assert.equal(website.snapshot().pageRequests, 0, 'No page request occurs before exact-origin consent')

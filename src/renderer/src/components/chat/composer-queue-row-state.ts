@@ -167,7 +167,9 @@ export function queuedMessageRowState(
               : guidanceTarget === 'deferred'
                 ? t('guideQueuedMessageDeferredHint')
                 : t('guideQueuedMessageHint')
-  const guideHidden = scheduled || (paused && pausedCaptionShown) ||
+  // Retry would send the message, not retry its withdrawal. Only Edit or
+  // Remove should be offered while handing the draft back to the composer.
+  const guideHidden = scheduled || Boolean(message.editIntent) || (paused && pausedCaptionShown) ||
     (!failed && !paused && !running && !message.steeringRequest)
   const restoreLabel = canRestore
     ? t('queuedMessageEditInComposer')

@@ -8,7 +8,7 @@ import { ComposerSourcePicker } from './ComposerSourcePicker'
 import { sourceQuotaTarget } from './composer-source-quota-target'
 import { sourceForGroup } from './use-composer-sources'
 
-const member = { providerId: 'work', label: 'Work', modelIds: ['shared', 'solo'], failoverQuotaModelIds: ['shared'] }
+const member = { providerId: 'work', presetSource: 'codex', label: 'Work', modelIds: ['shared', 'solo'], failoverQuotaModelIds: ['shared'] }
 const providers = [member]
 const kun = sourceForGroup(member, 'kun', 'Kun', providers, '', false)
 
@@ -45,13 +45,18 @@ describe('provider-failover quota presentation', () => {
     })))
     try {
       await render()
-      expect(button('[data-source-quota-trigger]').textContent).toContain('Shared routing pool')
+      expect(host.querySelector('[data-source-quota-trigger]')).toBeNull()
+      await click('[data-quota-settings]')
+      await click('[data-source-trigger]')
+      expect(button('[data-source-details]').textContent).toContain('Shared routing pool')
       expect(listProviderQuotas).not.toHaveBeenCalled()
-      await click('[data-source-quota-trigger]')
-      expect(document.querySelector('[data-source-view=direct] meter')).toBeNull()
+      await click('[data-source-details]')
+      expect(button('[data-source-view=details]').textContent).toContain('Shared routing pool')
+      expect(document.querySelector('[data-source-view=details] meter')).toBeNull()
       const { failoverQuotaModelIds: _, ...unpinned } = kun
       await render([unpinned])
-      expect(button('[data-source-quota-trigger]').textContent).toContain('80%')
+      expect(button('[data-source-quota-trigger]').textContent).toBe('20%')
+      await click('[data-source-quota-trigger]')
       expect(document.querySelector('[data-source-view=direct] meter')).not.toBeNull()
       expect(onSelect).not.toHaveBeenCalled()
     } finally {
@@ -79,6 +84,7 @@ describe('provider-failover quota presentation', () => {
         sources: [current, kun], currentId: current.id, model: 'old', compact: false, disabled: false, onSelect,
         onOpenChange: vi.fn(), onConfirmingChange: vi.fn()
       })))
+      await click('[data-quota-settings]')
       await click('[data-source-trigger]')
       const [row] = Array.from(document.querySelectorAll<HTMLElement>('[data-source-row]'))
         .filter((item) => item.dataset.sourceRow === kun.id)

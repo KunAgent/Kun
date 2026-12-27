@@ -416,6 +416,19 @@ describe('KunRuntimeSupervisor', () => {
     expect(h.statuses).toEqual([])
   })
 
+  it('honors a stop while reloading settings after crash backoff', async () => {
+    const h = harness({ childRunning: false })
+    h.supervisor.setManagedRuntimeExpected(true)
+    h.loadSettings.mockResolvedValueOnce({ autoStart: true }).mockImplementationOnce(async () => {
+      h.supervisor.setManagedRuntimeExpected(false)
+      return { autoStart: true }
+    })
+    h.supervisor.handleUnexpectedExit({ code: 1, signal: null, stderrTail: '' })
+    await vi.waitFor(() => expect(h.loadSettings).toHaveBeenCalledTimes(2))
+    expect(h.ensureRuntime).not.toHaveBeenCalled()
+    expect(h.statuses.map((status) => status.state)).toEqual(['crashed'])
+  })
+
   it('does not announce recovery when an explicit stop wins an in-flight ensure', async () => {
     let releaseEnsure!: () => void
     const ensureGate = new Promise<void>((resolve) => { releaseEnsure = resolve })
@@ -466,6 +479,77 @@ describe('KunRuntimeSupervisor', () => {
     await h.supervisor.watchdogTick()
     expect(h.ensureRuntime).toHaveBeenCalledTimes(2)
     expect(h.statuses.at(-1)?.state).toBe('running')
+  })
+
+  it('bounds unavailable activity even when probes outlast the restart window, but keeps checking health', async () => {
+    vi.useFakeTimers()
+    const h = harness({ maxRestarts: 2, watchdogFailureThreshold: 1 })
+    h.ensureRuntime.mockRejectedValue(Object.assign(new Error('Cannot verify active tasks'), {
+      code: 'runtime_activity_unavailable'
+    }))
+    h.supervisor.setManagedRuntimeExpected(true)
+    try {
+      for (let i = 0; i < 5; i++) {
+        vi.setSystemTime(Date.now() + 90_000)
+        await h.supervisor.watchdogTick()
+      }
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(2)
+      expect(h.statuses).toHaveLength(2)
+      expect(h.supervisor.lastStatus).toMatchObject({
+        state: 'failed', source: 'watchdog', attempt: 2, maxAttempts: 2,
+        message: expect.stringMatching(/paused.*Cannot verify active tasks/i)
+      })
+      h.checkHealth.mockResolvedValueOnce(true)
+      await h.supervisor.watchdogTick()
+      expect(h.supervisor.lastStatus?.state).toBe('running')
+      await h.supervisor.watchdogTick()
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(3)
+    } finally {
+      h.supervisor.setManagedRuntimeExpected(false)
+      vi.useRealTimers()
+    }
+  })
+
+  it('charges unavailable activity to the shared budget but recovers a subsequently missing child', async () => {
+    vi.useFakeTimers()
+    const options = { childRunning: true, maxRestarts: 1, watchdogFailureThreshold: 1 }
+    const h = harness(options)
+    h.supervisor.setManagedRuntimeExpected(true)
+    try {
+      h.ensureRuntime.mockRejectedValueOnce(Object.assign(new Error('unverified'), { code: 'runtime_activity_unavailable' }))
+      await h.supervisor.watchdogTick()
+      options.childRunning = false
+      await h.supervisor.watchdogTick()
+      expect(h.ensureRuntime).toHaveBeenCalledOnce()
+      vi.setSystemTime(Date.now() + 61_000)
+      await h.supervisor.watchdogTick()
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(2)
+      expect(h.supervisor.lastStatus?.state).toBe('running')
+    } finally {
+      h.supervisor.setManagedRuntimeExpected(false)
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds slow crash recovery even when each unavailable probe ages out of the window', async () => {
+    vi.useFakeTimers()
+    const h = harness({ maxRestarts: 2, watchdogFailureThreshold: 1 })
+    const unavailable = async () => {
+      vi.setSystemTime(Date.now() + 90_000)
+      throw Object.assign(new Error('activity unknown'), { code: 'runtime_activity_unavailable' })
+    }
+    h.ensureRuntime.mockImplementationOnce(unavailable).mockImplementationOnce(unavailable)
+    h.supervisor.setManagedRuntimeExpected(true)
+    try {
+      h.supervisor.handleUnexpectedExit({ code: 1, signal: null, stderrTail: '' })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.supervisor.lastStatus).toMatchObject({ state: 'failed', source: 'supervisor', attempt: 2 })
+      await h.supervisor.watchdogTick()
+      expect(h.ensureRuntime).toHaveBeenCalledTimes(2)
+    } finally {
+      h.supervisor.setManagedRuntimeExpected(false)
+      vi.useRealTimers()
+    }
   })
 
   it('shares one restart budget between watchdog recovery and unexpected exits', async () => {
@@ -551,6 +635,26 @@ describe('KunRuntimeSupervisor', () => {
 
     expect(h.loadSettings).toHaveBeenCalledTimes(2)
     expect(h.ensureRuntime).toHaveBeenCalledWith(latest)
+  })
+
+  it('keeps probing through Manager settings timeouts without restarting on stale settings', async () => {
+    const h = harness({ watchdogFailureThreshold: 1, maxRestarts: 1 })
+    const cached = { autoStart: true, revision: 1 }
+    h.supervisor.noteLatest(cached)
+    h.supervisor.setManagedRuntimeExpected(true)
+    h.loadSettings.mockRejectedValue(new Error('Manager GET timeout'))
+    await h.supervisor.watchdogTick()
+    expect(h.checkHealth).toHaveBeenCalledWith(cached, 5000)
+    expect(h.ensureRuntime).not.toHaveBeenCalled()
+    expect(h.supervisor.lastStatus?.state).toBe('failed')
+    h.checkHealth.mockResolvedValueOnce(true)
+    await h.supervisor.watchdogTick()
+    expect(h.supervisor.lastStatus?.state).toBe('running')
+    const fresh = { autoStart: true, revision: 2 }
+    h.loadSettings.mockResolvedValue(fresh)
+    await h.supervisor.watchdogTick()
+    expect(h.ensureRuntime).toHaveBeenCalledWith(fresh)
+    h.supervisor.stopWatchdog()
   })
 
   it('does not consume restart budget when a lifecycle operation supersedes watchdog backoff', async () => {

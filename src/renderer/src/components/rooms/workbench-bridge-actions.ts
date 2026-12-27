@@ -5,9 +5,12 @@ import { readBrowserStorageItem, subscribeBrowserStorageMutations, writeBrowserS
 import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { roomRequestId, roomsClient, roomsRequest } from './rooms-client'
+import { appendRoomDraft } from './room-draft-bridge'
 import { workbenchClient } from './workbench-client'
 import { showWorkbenchFlash } from './workbench-flash'
 import { AGENT_CHAT_SELECTED_KEY, openAgentConversationRoom } from './agent-chat-navigation'
+
+export { appendRoomDraft }
 
 const tr = (key: string, options?: Record<string, unknown>): string => i18n.t(key, { ns: 'common', ...options })
 
@@ -22,26 +25,6 @@ export async function resolveBotRoomId(route = useChatStore.getState().route): P
   if (page.rooms[0]) return page.rooms[0].id
   const entry = await roomsRequest<{ roomId?: string }>('/v1/agents/chat-entry', 'POST', { action: 'initialize', clientRequestId: roomRequestId() })
   return entry.roomId ?? null
-}
-
-type StoredDraft = { body?: string; references?: RoomContentReference[]; [key: string]: unknown }
-const referenceKey = (reference: RoomContentReference): string => JSON.stringify({ ...reference, titleSnapshot: undefined })
-
-/**
- * Merge text and references into a private chat's stored draft and tell an
- * open composer to reload it. Nothing is sent; repeating the same text is a no-op.
- */
-export function appendRoomDraft(roomId: string, input: { references?: RoomContentReference[]; body?: string }): void {
-  const key = `kun.rooms.draft.${roomId}`
-  let draft: StoredDraft = {}
-  try { draft = JSON.parse(readBrowserStorageItem(key) ?? '{}') as StoredDraft } catch { draft = {} }
-  const existing = Array.isArray(draft.references) ? draft.references : []
-  const merged = [...existing, ...(input.references ?? []).filter((reference) => !existing.some((item) => referenceKey(item) === referenceKey(reference)))].slice(0, 20)
-  const previous = draft.body?.trim() ?? '', added = input.body?.trim() ?? ''
-  const body = added && previous.includes(added) ? previous : [previous, added].filter(Boolean).join('\n\n')
-  writeBrowserStorageItem(key, JSON.stringify({ mentions: [], taskId: '', repositoryId: '', intent: 'auto', attachments: [], requestId: '', fingerprint: '',
-    ...draft, body, references: merged }))
-  window.dispatchEvent(new CustomEvent('kun-room-draft-updated', { detail: { roomId } }))
 }
 
 /**
@@ -63,7 +46,7 @@ export async function sendReferencesToBot(input: { references: RoomContentRefere
   try {
     const roomId = await resolveBotRoomId(route)
     if (!roomId) return showWorkbenchFlash(tr('roomsWorkbenchNoBot'), 'error')
-    appendRoomDraft(roomId, input)
+    if (!appendRoomDraft(roomId, input)) return showWorkbenchFlash(tr('roomsDraftWriteFailed', { defaultValue: 'Could not save the draft.' }), 'error')
     if (navigated || useChatStore.getState().route !== route ||
       selectionKeys.some((key, index) => readBrowserStorageItem(key) !== selections[index])) return
     if (route === 'rooms') {

@@ -52,6 +52,7 @@ export async function writeThreadExport(thread: ThreadDetail, requested?: string
 export type ClipboardMethod = 'pbcopy' | 'wl-copy' | 'xclip' | 'xsel' | 'clip.exe'
 
 export async function copyWithSystemClipboard(text: string): Promise<ClipboardMethod | null> {
+  if (process.env.KUN_TUI_SYSTEM_CLIPBOARD === '0') return null
   const candidates: Array<{ method: ClipboardMethod; command: string; args: string[] }> = process.platform === 'darwin'
     ? [{ method: 'pbcopy', command: 'pbcopy', args: [] }]
     : process.platform === 'win32'

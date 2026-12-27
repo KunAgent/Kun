@@ -6,9 +6,14 @@
 
 export type ReleaseNotesLanguage = 'zh' | 'en'
 
-export type ReleaseNoteItem = {
+export type ReleaseNoteStep = {
   title: string
   body: string
+}
+
+export type ReleaseNoteItem = ReleaseNoteStep & {
+  /** Optional indented numbered list. Always plain text, never an app action. */
+  steps?: ReleaseNoteStep[]
 }
 
 export type ReleaseNotesSummary = {
@@ -23,7 +28,7 @@ type Category = 'features' | 'fixes' | 'skip'
 const ENGLISH_HEADING = /^##\s+english\b/i
 const FIX_HEADING = /修复|改进|\bfix(es)?\b|improvement|bug/i
 const FEATURE_HEADING = /新功能|亮点|功能|highlight|feature|what'?s new/i
-const SKIP_HEADING = /更新方式|升级方式|安装|how to update|upgrad|install|download|compatib|兼容/i
+const SKIP_HEADING = /更新方式|升级方式|安装|how to update|upgrad|install|download|compatib|兼容|^build information$/i
 const CATCH_ALL_TITLE = /^(其他|其它|更多|more|misc|others?)$/i
 
 export function compareVersions(a: string, b: string): number {
@@ -106,11 +111,13 @@ function parseSection(section: string, version: string): ReleaseNotesSummary | n
   let sectionCategory: Category = 'features'
   let category: Category = 'features'
   let group = ''
-  let current: string[] | null = null
+  let current: { text: string[]; steps: string[][] } | null = null
 
   const flush = (): void => {
     if (!current) return
-    const item = parseItem(current.join(' '))
+    const item = parseItem(current.text.join(' '))
+    const steps = current.steps.map(lines => parseItem(lines.join(' '))).filter(step => step.title || step.body)
+    if (steps.length) item.steps = steps
     current = null
     if (!item.title && !item.body) return
     const list = category === 'fixes' ? fixes : features
@@ -133,8 +140,11 @@ function parseSection(section: string, version: string): ReleaseNotesSummary | n
         sectionCategory = headingCategory(heading[2], 'features')
         category = sectionCategory
       } else {
-        category = headingCategory(heading[2], sectionCategory === 'skip' ? 'skip' : sectionCategory)
-        if (category === sectionCategory && category !== 'skip') group = cleanInlineMarkdown(heading[2])
+        category = headingCategory(heading[2], sectionCategory)
+        // A category such as '### Features' is not a shared title for its untitled bullets.
+        if (category !== 'skip' && !FIX_HEADING.test(heading[2]) && !FEATURE_HEADING.test(heading[2])) {
+          group = cleanInlineMarkdown(heading[2])
+        }
       }
       continue
     }
@@ -142,12 +152,13 @@ function parseSection(section: string, version: string): ReleaseNotesSummary | n
     if (bullet) {
       flush()
       introDone = true
-      if (category !== 'skip') current = [bullet[1]]
+      if (category !== 'skip') current = { text: [bullet[1]], steps: [] }
       continue
     }
     if (/^\s+\S/.test(line) && current) {
-      // Nested bullets and wrapped lines belong to the item above.
-      if (!/^\s+[-*+]\s/.test(line)) current.push(line.trim())
+      const step = /^\s+\d+[.)]\s+(.+)$/.exec(line)
+      if (step) current.steps.push([step[1]])
+      else if (!/^\s+[-*+]\s/.test(line)) (current.steps.at(-1) ?? current.text).push(line.trim())
       continue
     }
     flush()

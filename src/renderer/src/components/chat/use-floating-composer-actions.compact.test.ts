@@ -65,6 +65,28 @@ function mountActions(overrides: Record<string, unknown> = {}) {
   return { actions, sendMessage, compactActiveThread, setInput, push, focusComposer }
 }
 
+describe('composer /swarm routing', () => {
+  it('inserts the argument prefix without dispatching or switching modes', () => {
+    const command = { id: 'swarm', disabled: false }
+    const onSend = vi.fn(), setMode = vi.fn()
+    const h = mountActions({ input: '/swarm', highlightedSlashCommand: command, slashCommands: [command], onSend, setMode })
+    act(() => h.actions.handlePrimaryAction())
+    expect(h.setInput).toHaveBeenCalledWith('/swarm ')
+    expect(h.focusComposer).toHaveBeenCalledOnce()
+    expect(setMode).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(h.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('leaves a complete objective to the normal attachment-aware submit controller', () => {
+    const onSend = vi.fn()
+    const h = mountActions({ input: '/swarm check both modules', onSend })
+    act(() => h.actions.handlePrimaryAction())
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(h.sendMessage).not.toHaveBeenCalled()
+  })
+})
+
 describe('composer /compact routing for external agents', () => {
   it.each(['/compact', '/压缩', '/summarize'])('forwards %s verbatim when nativeCompactCommand is present', (input) => {
     const h = mountActions({

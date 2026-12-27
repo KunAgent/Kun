@@ -3,7 +3,7 @@ import i18n from '../../i18n'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { appSandboxApi, subscribeAppSandbox } from '../app-sandbox-client'
 import { openAppLink, sendAppFollowUp } from '../app-surface-actions'
-import { attachAppSurfaceContext, threadWorkspaceRoot } from '../app-surface-composer-context'
+import { attachAppSurfaceContext, canAttachWidgetState, threadWorkspaceRoot } from '../app-surface-composer-context'
 import { appRuntimeRequest } from '../app-runtime-request'
 
 type JsonRpcRequest = { jsonrpc: '2.0'; id?: string | number; method?: string; params?: Record<string, unknown> }
@@ -23,6 +23,7 @@ function isRequest(value: unknown): value is JsonRpcRequest {
  */
 export function attachGenUiPageHost(input: {
   instanceId: string
+  canvas?: boolean
   appId?: string
   threadId: string
   widgetId: string
@@ -47,7 +48,8 @@ export function attachGenUiPageHost(input: {
       { state }
     )
     if (!response.ok) throw new Error(response.message)
-    if (state.modelContent !== null) {
+    // Saving a slider position is not consent to modify a Code message.
+    if (!input.canvas && state.modelContent !== null && canAttachWidgetState(input.threadId)) {
       await attachAppSurfaceContext({
         threadId: input.threadId,
         workspaceRoot: threadWorkspaceRoot(input.threadId),
@@ -85,6 +87,10 @@ export function attachGenUiPageHost(input: {
         }
         return
       case 'kun/gen-ui/follow-up': {
+        if (input.canvas) {
+          respond(message.id, { result: { sent: false } })
+          return
+        }
         if (input.appId) {
           const prompt = String(params.prompt ?? '').trim().slice(0, 8000)
           const confirmed = prompt && await confirmDialog(i18n.t('common:appSurfaceFollowUpConfirm', { app: input.title }), prompt)

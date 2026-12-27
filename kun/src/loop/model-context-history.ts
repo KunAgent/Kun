@@ -61,6 +61,8 @@ export function resolveModelContextUpdate(input: {
   )
 
   const current = activeBlocks(input.modeInstruction, input.contextBlocks)
+  // A window drops the prior capsules, so even unchanged blocks must be
+  // restated once. Keep the global step numbering and crash-replay check above.
   const prior = latestBlockStates(input.history)
   const delta: Array<ActiveContextBlock | InactiveContextBlock> = []
   for (const block of current) {
@@ -136,8 +138,15 @@ function latestBlockStates(
   history: readonly TurnItem[]
 ): Map<string, ModelContextBlockState> {
   const states = new Map<string, ModelContextBlockState>()
-  const contexts = history.filter((item): item is ModelContextTurnItem =>
-    item.kind === 'model_context')
+  let start = 0
+  for (let index = history.length - 1; index >= 0; index--) {
+    const item = history[index]!
+    if (item.kind !== 'context_window') continue
+    if (item.reason !== 'manual-summary') start = index + 1
+    break
+  }
+  const contexts = history.filter((item, index): item is ModelContextTurnItem =>
+    index >= start && item.kind === 'model_context')
   const markerLower = THREAD_WIDE_CONTEXT_STATE_MARKER.toLowerCase()
   const threadWideStart = contexts.findIndex((item) =>
     item.text.toLowerCase().includes(markerLower))

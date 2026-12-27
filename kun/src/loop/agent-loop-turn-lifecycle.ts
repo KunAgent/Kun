@@ -1,3 +1,4 @@
+import { bindCanvasBrowser, canvasBrowserTurn } from './canvas-browser-turn.js'
 import { isManagerUnavailable } from '../manager/usage-errors.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 import type { DelegatedTurnRuntime } from '../runtime/delegated-turn-runtime.js'
@@ -249,7 +250,10 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       finalError = errorFromSettlement(settlement)
       return finalStatus
     }
+    let releaseBrowser: (() => Promise<void>) | undefined
+    const canvas = canvasBrowserTurn(turnRecord?.clientRequestId)
     try {
+      if (canvas && delegatedSdkRuntime) throw new Error('Canvas browser access cannot be delegated to another engine.')
       if (delegatedSdkRuntime) await this.opts.model.assertGoogleWorkspaceDelegatedHistory?.(
         threadId, owningThread?.turns.flatMap((turn) => turn.items))
       goalTimer = turnRecord?.paperContext ? null : await this.goalTurns.begin(threadId)
@@ -353,7 +357,12 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         finalError = errorFromSettlement(settlement)
         return finalStatus
       }
-      const status = await this.loop(threadId, turnId, signal)
+      if (canvas && turnRecord && owningThread) {
+        releaseBrowser = await bindCanvasBrowser(this.opts.canvasBrowserController?.(), owningThread, turnRecord, turnHarnessId, signal)
+        this.canvasBrowserRequests.set(turnId, turnRecord.clientRequestId!)
+      }
+      // Settle turn-owned investigators before finalization closes the mutation fence.
+      const status = await this.loop(threadId, turnId, signal).finally(() => this.modelSteps.cancelInvestigations(turnId))
       if (
         status === 'suspended' ||
         status === 'suspended_pending_supervision'
@@ -437,6 +446,11 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       return finalStatus
     } finally {
       if (deadline !== undefined) clearTimeout(deadline)
+      if (releaseBrowser) {
+        this.canvasBrowserRequests.delete(turnId)
+        await releaseBrowser()
+        this.goalTurns.suppressResume(turnId)
+      }
       try {
         // Accounting/resume are post-settlement conveniences. A late store or
         // event failure must not hide an already durable terminal outcome, nor
@@ -456,6 +470,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       } finally {
         this.turnContextResolver.releaseTurn(threadId, turnId)
         this.modelRouting.clear(threadId, turnId)
+        this.codeModeRuns.delete(turnId)
         this.toolStormBreakers.delete(turnId)
         this.modelRoundEngine.clearTurn(turnId)
         this.roundOutcome.clearTurn(turnId)

@@ -12,6 +12,7 @@ import { atomicWriteFile } from '../../atomic-json-file'
 const WRITE_THROTTLE_MS = 2_000
 
 export type PaperUnitLocalStatePatch = {
+  favoriteFor?: string | null
   lastOpenedAt?: string
   lastPage?: number | null
   pageCount?: number | null
@@ -33,8 +34,9 @@ function normalizeState(raw: unknown): PaperLocalLibraryState {
   if (record.units && typeof record.units === 'object') {
     for (const [key, value] of Object.entries(record.units as Record<string, unknown>)) {
       if (!value || typeof value !== 'object') continue
-      const unit = value as { lastOpenedAt?: unknown; lastPage?: unknown; pageCount?: unknown }
+      const unit = value as Record<string, unknown>
       units[key] = {
+        ...(typeof unit.favoriteFor === 'string' ? { favoriteFor: unit.favoriteFor } : {}),
         ...(typeof unit.lastOpenedAt === 'string' ? { lastOpenedAt: unit.lastOpenedAt } : {}),
         ...(typeof unit.lastPage === 'number' && Number.isFinite(unit.lastPage)
           ? { lastPage: Math.max(1, Math.floor(unit.lastPage)) }
@@ -64,11 +66,17 @@ function mergeUnitMaps(
   return merged
 }
 
-async function readOnDiskState(filePath: string): Promise<PaperLocalLibraryState> {
+async function readOnDiskState(filePath: string, forWrite = false): Promise<PaperLocalLibraryState> {
   try {
-    const raw = await readFile(filePath, 'utf8')
-    return normalizeState(JSON.parse(raw))
-  } catch {
+    const raw = JSON.parse(await readFile(filePath, 'utf8')) as Partial<PaperLocalLibraryState> | null
+    if (forWrite && (raw?.version !== 1 || !raw.units || typeof raw.units !== 'object' || Array.isArray(raw.units))) {
+      throw new Error('Unrecognized paper library state. The original file was kept.')
+    }
+    return normalizeState(raw)
+  } catch (error) {
+    // An unavailable progress file must not hide the library, but it is not
+    // safe to write an empty replacement over existing favorites and notes state.
+    if (forWrite && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return emptyState()
   }
 }
@@ -89,15 +97,17 @@ export async function readPaperLocalLibraryState(
 function flushNow(userDataDir: string, libraryRoot: string): Promise<void> {
   const filePath = stateFilePath(userDataDir, libraryRoot)
   const previous = flushChains.get(filePath) ?? Promise.resolve()
+  // Reserve these changes before yielding. A second star must await the write
+  // containing its own change, not a no-op after a failed shared flush.
+  const pending = pendingWrites.get(filePath)
+  if (!pending) return previous
+  clearTimeout(pending.timer)
+  pendingWrites.delete(filePath)
+  const snapshot = pending.units
   const next = previous.catch(() => undefined).then(async () => {
-    const pending = pendingWrites.get(filePath)
-    if (!pending) return
-    clearTimeout(pending.timer)
-    pendingWrites.delete(filePath)
-    const snapshot = mergeUnitMaps(flushingUnits.get(filePath) ?? {}, pending.units)
     flushingUnits.set(filePath, snapshot)
     try {
-      const onDisk = await readOnDiskState(filePath)
+      const onDisk = await readOnDiskState(filePath, true)
       const merged: PaperLocalLibraryState = { version: 1, units: mergeUnitMaps(onDisk.units, snapshot) }
       await atomicWriteFile(filePath, `${JSON.stringify(merged, null, 2)}\n`)
     } finally {
@@ -105,9 +115,10 @@ function flushNow(userDataDir: string, libraryRoot: string): Promise<void> {
     }
   })
   flushChains.set(filePath, next)
-  void next.finally(() => {
+  const cleanup = (): void => {
     if (flushChains.get(filePath) === next) flushChains.delete(filePath)
-  })
+  }
+  void next.then(cleanup, cleanup)
   return next
 }
 
@@ -122,6 +133,7 @@ export async function writePaperLocalUnitState(
   // Record only the normalized delta synchronously before awaiting disk reads so
   // concurrent writes and timer flushes cannot overwrite each other with stale fields.
   const delta: PaperLocalLibraryState['units'][string] = {
+    ...(patch.favoriteFor !== undefined ? { favoriteFor: patch.favoriteFor } : {}),
     ...(patch.lastOpenedAt !== undefined ? { lastOpenedAt: patch.lastOpenedAt } : {}),
     ...(patch.lastPage !== undefined && patch.lastPage !== null
       ? { lastPage: Math.max(1, Math.floor(patch.lastPage)) }
@@ -134,10 +146,12 @@ export async function writePaperLocalUnitState(
   const units = mergeUnitMaps(pending?.units ?? {}, { [unitDir]: delta })
   if (pending) clearTimeout(pending.timer)
   const timer = setTimeout(() => {
-    void flushNow(userDataDir, libraryRoot)
+    void flushNow(userDataDir, libraryRoot).catch(() => undefined)
   }, WRITE_THROTTLE_MS)
   if (typeof timer.unref === 'function') timer.unref()
   pendingWrites.set(filePath, { units, timer })
+  // Page updates have already been debounced and can be the final flush on exit.
+  if (patch.favoriteFor !== undefined || patch.lastPage != null) await flushNow(userDataDir, libraryRoot)
   return readPaperLocalLibraryState(userDataDir, libraryRoot)
 }
 

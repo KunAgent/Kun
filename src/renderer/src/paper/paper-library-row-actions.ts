@@ -6,6 +6,8 @@ import { usePaperStore } from '../write/paper/paper-store'
 import { revealWorkspacePathInFileManager } from '../lib/open-workspace-path'
 import { usePaperModeStore } from './paper-mode-store'
 import { invalidatePaperLibraryIndex } from './paper-library-index'
+import { paperSpaceItemKey } from './paper-space-store'
+import { hasPdfSource, runPaperAction } from './paper-quick-actions'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
@@ -98,16 +100,16 @@ export async function downloadMissingPaperPdfs(
 ): Promise<void> {
   const root = rowRoot(libraryRoot)
   if (!root || typeof window.kunGui?.paperDownloadPdf !== 'function') return
-  const targets = entries.filter((entry) => !entry.hasPdf)
+  const targets = entries.filter((entry) => !entry.hasPdf).map((entry) => ({
+    key: paperSpaceItemKey(root, entry.unitDir), libraryRoot: root, entry
+  })).filter(hasPdfSource)
   if (targets.length === 0) return
   notice('info', t('writePaperDownloadingPdfs', { count: targets.length }))
   let done = 0
   const failures: string[] = []
-  for (const entry of targets) {
-    const result = await window.kunGui.paperDownloadPdf({ workspaceRoot: root, unitDir: entry.unitDir })
-      .catch((error: unknown) => ({ ok: false as const, message: String(error) }))
-    if (result.ok) done += 1
-    else failures.push(`${entry.meta.title}: ${result.message}`)
+  for (const item of targets) {
+    if (await runPaperAction(item, 'download')) done += 1
+    else failures.push(item.entry.meta.title)
   }
   if (root === activeLibraryRoot()) {
     usePaperModeStore.getState().refreshEntries()

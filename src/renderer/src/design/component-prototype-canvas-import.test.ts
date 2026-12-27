@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentPrototypeMetadata } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
+import { useChatStore } from '../store/chat-store'
+import { threadDocumentId } from './thread-whiteboard'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 import { importComponentPrototypeToDesignCanvas } from './component-prototype-canvas-import'
 import { importConversationHtmlToDesignCanvas } from './conversation-html-canvas-import'
@@ -44,14 +46,16 @@ function resetDesignStore(): void {
 }
 
 describe('importComponentPrototypeToDesignCanvas', () => {
+  const originalChat = useChatStore.getState()
   const readWorkspaceFile = vi.fn()
   const listWorkspaceDirectory = vi.fn()
   const writeWorkspaceFile = vi.fn()
 
   beforeEach(() => {
+    useChatStore.setState({ activeThreadId: 'prototype-thread', blocks: [] })
     readWorkspaceFile.mockReset().mockImplementation(async ({ path }: ReadRequest) => {
       if (path === prototype.relativePath) return { ok: true as const, content: PROTOTYPE_HTML }
-      return { ok: false as const, message: 'missing' }
+      return { ok: false as const, code: 'not_found', message: 'missing' }
     })
     listWorkspaceDirectory.mockReset().mockResolvedValue({ ok: true as const, entries: [] })
     writeWorkspaceFile.mockReset().mockResolvedValue({ ok: true as const })
@@ -63,6 +67,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
         readWorkspaceFile,
         listWorkspaceDirectory,
         writeWorkspaceFile,
+        createWorkspaceFile: vi.fn(async () => ({ ok: true as const })),
         createWorkspaceDirectory: vi.fn(async () => ({ ok: true as const })),
         deleteWorkspaceEntry: vi.fn(async () => ({
           ok: true as const,
@@ -80,6 +85,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
   })
 
   afterEach(() => {
+    useChatStore.setState(originalChat, true)
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -111,7 +117,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
     expect(result).not.toBeNull()
     expect(result!.reused).toBe(false)
     expect(result!.relativePath).toMatch(/^\.kun-design\/[^/]+\/[^/]+\/v1\.html$/)
-    expect(result!.documentId).toBeTruthy()
+    expect(result!.documentId).toBe(threadDocumentId('prototype-thread'))
     expect(result!.artifactId).toBeTruthy()
     expect(readWorkspaceFile).toHaveBeenCalledWith({
       path: prototype.relativePath,
@@ -140,7 +146,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
     const first = await importComponentPrototypeToDesignCanvas({ workspaceRoot: '/workspace', prototype })
     expect(first).not.toBeNull()
     const firstState = useDesignWorkspaceStore.getState()
-    expect(firstState.artifacts).toHaveLength(1)
+    expect(firstState.artifacts.filter((item) => item.kind === 'html')).toHaveLength(1)
 
     writeWorkspaceFile.mockClear()
     const second = await importComponentPrototypeToDesignCanvas({ workspaceRoot: '/workspace', prototype })
@@ -149,10 +155,23 @@ describe('importComponentPrototypeToDesignCanvas', () => {
     expect(second?.documentId).toBe(first!.documentId)
     expect(second?.reused).toBe(true)
     const state = useDesignWorkspaceStore.getState()
-    expect(state.artifacts).toHaveLength(1)
+    expect(state.artifacts.filter((item) => item.kind === 'html')).toHaveLength(1)
     expect(state.activeArtifactId).toBe(first!.artifactId)
     expect(writeWorkspaceFile.mock.calls.filter(([request]) => request.path.endsWith('/v1.html')))
       .toHaveLength(0)
+  })
+
+  it('does not reuse a different conversation for the same source or follow a thread switch during a read', async () => {
+    const options = { workspaceRoot: '/workspace', prototype }
+    const first = await importComponentPrototypeToDesignCanvas(options)
+    useChatStore.setState({ activeThreadId: 'other' })
+    const second = await importComponentPrototypeToDesignCanvas(options)
+    expect(second?.documentId).toBe(threadDocumentId('other'))
+    expect(second?.artifactId).not.toBe(first?.artifactId)
+    const opening = importComponentPrototypeToDesignCanvas(options)
+    useChatStore.setState({ activeThreadId: 'prototype-thread' })
+    expect(await opening).toBeNull()
+    expect(useDesignWorkspaceStore.getState().documents).toHaveLength(2)
   })
 
   it('leaves the workspace untouched when the prototype file cannot be read', async () => {
@@ -177,7 +196,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
     readWorkspaceFile.mockImplementation(async ({ path }: ReadRequest) => (
       path === source.relativePath
         ? { ok: true as const, content: PROTOTYPE_HTML }
-        : { ok: false as const, message: 'missing' }
+        : { ok: false as const, code: 'not_found', message: 'missing' }
     ))
     const options = {
       workspaceRoot: '/workspace',
@@ -190,7 +209,7 @@ describe('importComponentPrototypeToDesignCanvas', () => {
 
     expect(first).toMatchObject({ reused: false })
     expect(second).toMatchObject({ artifactId: first!.artifactId, reused: true })
-    expect(useDesignWorkspaceStore.getState().artifacts).toHaveLength(1)
+    expect(useDesignWorkspaceStore.getState().artifacts.filter((item) => item.kind === 'html')).toHaveLength(1)
     expect(useDesignWorkspaceStore.getState().artifacts[0]).toMatchObject({
       title: 'System diagram',
       importedFromPath: source.relativePath,
@@ -216,13 +235,13 @@ describe('importComponentPrototypeToDesignCanvas', () => {
     expect(useDesignWorkspaceStore.getState().documents).toEqual(before.documents)
   })
 
-  it('leaves the workspace untouched when writing the imported HTML fails', async () => {
+  it('does not register a broken HTML artifact when writing the import fails', async () => {
     writeWorkspaceFile.mockResolvedValue({ ok: false as const, message: 'denied' })
     const result = await importComponentPrototypeToDesignCanvas({ workspaceRoot: '/workspace', prototype })
 
     expect(result).toBeNull()
     const state = useDesignWorkspaceStore.getState()
-    expect(state.artifacts).toHaveLength(0)
-    expect(state.activeArtifactId).toBeNull()
+    expect(state.artifacts.map((item) => item.kind)).toEqual(['canvas'])
+    expect(state.activeArtifactId).toBe(state.artifacts[0].id)
   })
 })

@@ -1,5 +1,11 @@
 import type { KunGuiLatexApi } from './latex-project'
-import type { DesignModelPickResult, DesignModelReadResult } from './design-model-file'
+import type { BlenderExportRequest, BlenderPreview, BlenderStatus } from './design-blender'
+import type { ScultaExportRequest, ScultaExportResult, ScultaPrintRequest, ScultaPrintStatus, ScultaInstallResult, ScultaPreview } from './design-sculta'
+import type { ModelEditRequest, ModelEditResponse } from './design-model-assistant'
+import type {
+  DesignModelExportPayload, DesignModelExportResult, DesignModelImportFinish, DesignModelPickResult, DesignModelReadResult,
+  DesignModelStagePayload, DesignModelStageResult
+} from './design-model-file'
 import type { ScheduleTasksBulkInput, ScheduleTasksBulkResult } from './schedule-task-bulk'
 import type { UserAttentionRequest } from './user-attention'
 import type {
@@ -75,6 +81,7 @@ import type {
   WorkspaceFileSaveAsPayload,
   WorkspaceFileSaveAsResult,
   WorkspaceImageReadResult,
+  WorkspacePdfReadTarget,
   WorkspacePdfReadResult,
   WorkspaceDirectoryCreatePayload,
   WorkspaceDirectoryCreateResult,
@@ -270,6 +277,9 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   storageRelocation: StorageRelocationApi
   /** Settings storage page: usage scan, consented auto cleanup, trash. */
   storageCleanup: StorageCleanupApi
+  /** Memory and disk of this computer, unavailable in the remote browser client. */
+  getSystemResources?: (drives?: string[]) => Promise<import('./system-resources').SystemResources>
+  listSystemDrives?: () => Promise<string[]>
   /** In-app uninstall: optional full local-data removal and app self-removal. */
   uninstall: UninstallApi
   /** One-time, path-opaque Runtime migration recovery surface. */
@@ -376,14 +386,17 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   convertWorkspaceSpreadsheet: (
     payload: WorkspaceSpreadsheetConvertPayload
   ) => Promise<WorkspaceSpreadsheetConvertResult>
+  setKunDailyPolicy?: (request: import('./rooms-api').DailyPolicy) => Promise<{ confirmed: boolean }>
   setRoomPermissions: (request: import('./kun-gui-api-protected-approval').RoomPermissionChange) => Promise<import('./kun-gui-api-protected-approval').RoomPermissionChangeResult>
   resolveKunApproval: (request: KunProtectedApprovalRequest) => Promise<KunProtectedApprovalResult>
   restartRuntime: () => Promise<void>
   restartKunServe: () => Promise<{ accepted: boolean; error?: string }>
   fetchUpstreamModels: () => Promise<UpstreamModelsResult>
   probeModelProvider: (payload: ModelProviderProbeRequest) => Promise<ModelProviderProbeResult>
-  listProviderQuotas: (payload?: { forceRefresh?: boolean; providerId?: string }) => Promise<ProviderQuotaListResult>
+  listProviderQuotas: (payload?: { forceRefresh?: boolean; providerId?: string } | { cachedOnly: true }) => Promise<ProviderQuotaListResult>
   fetchModelsDevCatalog: (payload: ModelsDevCatalogRequest) => Promise<ModelsDevCatalogResult>
+  learningObserver?: import('./learning-observer').LearningObserverApi
+  chatTranslation?: import('./chat-translation').ChatTranslationApi
   composerPrediction: {
     predict: (payload: ComposerPredictionRequest) => Promise<{ suggestion: string | null }>
     cancel: (payload: { requestId: string }) => Promise<void>
@@ -438,6 +451,7 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   /** 在对话工作目录根下创建一个时间戳子目录作为新对话的工作目录。 */
   createConversationWorkspace: (root?: string) => Promise<ConversationWorkspaceCreateResult>
   alertDialog: (options: AlertDialogOptions) => Promise<void>
+  chooseUnsaved?: (paths: string[]) => Promise<'save' | 'discard' | 'cancel'>
   confirmDialog: (options: ConfirmDialogOptions) => Promise<boolean>
   /** Detect importable conversations from a previous DeepSeek GUI install. */
   detectLegacySessions: () => Promise<LegacySessionDetectResult>
@@ -451,7 +465,8 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
     rootPath: string,
     skillName: string,
     content: string,
-    manifestContent?: string
+    manifestContent?: string,
+    createOnly?: boolean
   ) => Promise<SkillSaveResult>
   installCuratedSkill: (rootPath: string, skillId: string) => Promise<SkillSaveResult>
   importSkillsFromGitHub: (rootPath: string, url: string) => Promise<SkillGithubImportResult>
@@ -540,7 +555,7 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   listEditors: () => Promise<EditorListResult>
   openEditorPath: (options: OpenEditorPathOptions) => Promise<EditorOpenResult>
   listWorkspaceDirectory: (options: WorkspaceDirectoryTarget) => Promise<WorkspaceDirectoryListResult>
-  listWorkspaceFiles: (options: { workspaceRoot: string }) => Promise<WorkspaceFileListResult>
+  listWorkspaceFiles: (options: { workspaceRoot: string; writing?: boolean }) => Promise<WorkspaceFileListResult>
   resolveWorkspaceFile: (options: WorkspaceFileTarget) => Promise<WorkspaceFileResolveResult>
   openWorkspaceFileInSystem: (options: WorkspaceFileTarget) => Promise<WorkspaceFileOpenResult>
   revealWorkspaceFileInFolder: (options: WorkspaceFileRevealTarget) => Promise<WorkspaceFileOpenResult>
@@ -549,7 +564,7 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   readWorkspaceImage: (options: WorkspaceFileTarget) => Promise<WorkspaceImageReadResult>
   /** Desktop-only; the main process asks before reading a local image outside the workspace. */
   confirmLocalImagePreview?: (options: { path: string }) => Promise<LocalImagePreviewResult>
-  readWorkspacePdf: (options: WorkspaceFileTarget) => Promise<WorkspacePdfReadResult>
+  readWorkspacePdf: (options: WorkspacePdfReadTarget) => Promise<WorkspacePdfReadResult>
   openWorkspacePreviewResource: (
     options: WorkspacePreviewLeaseTarget
   ) => Promise<WorkspacePreviewLeaseResult>
@@ -570,8 +585,21 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
     payload: WorkspaceClipboardImageSavePayload
   ) => Promise<WorkspaceClipboardImageSaveResult>
   pickWorkspaceImage: (payload: WorkspaceImagePickPayload) => Promise<WorkspaceImagePickResult>
-  pickDesignModel: (payload: { workspaceRoot: string }) => Promise<DesignModelPickResult>
-  readDesignModel: (payload: { workspaceRoot: string; path: string }) => Promise<DesignModelReadResult>
+  /** Local presentations accept a bounded scene, never scripts or executable paths. */
+  blenderStatus?: (options?: { refresh?: boolean }) => Promise<BlenderStatus>
+  previewBlender?: (payload: Pick<BlenderExportRequest, 'scene'>) => Promise<BlenderPreview>
+  exportBlender?: (payload: BlenderExportRequest) => Promise<DesignModelExportResult>
+  /** Desktop only. Sculta source is inline; imported meshes are separate assets. */
+  enableSculta?: () => Promise<ScultaInstallResult>
+  previewSculta?: (payload: { source: string }) => Promise<ScultaPreview>
+  exportSculta?: (payload: ScultaExportRequest) => Promise<ScultaExportResult>
+  handoffSculta?: (payload: ScultaPrintRequest) => Promise<ScultaPrintStatus>
+  pickDesignModel?: (payload: { workspaceRoot: string; scultaOnly?: boolean }) => Promise<DesignModelPickResult>
+  planDesignModelEdits?: (payload: ModelEditRequest) => Promise<ModelEditResponse>
+  exportDesignModel?: (payload: DesignModelExportPayload) => Promise<DesignModelExportResult>
+  stageDesignModelVersion?: (payload: DesignModelStagePayload) => Promise<DesignModelStageResult>
+  finishDesignModelImport?: (payload: DesignModelImportFinish) => Promise<boolean>
+  readDesignModel?: (payload: { workspaceRoot: string; path: string }) => Promise<DesignModelReadResult>
   saveWorkspaceImageBytes: (
     payload: WorkspaceImageBytesSavePayload
   ) => Promise<WorkspaceImageBytesSaveResult>

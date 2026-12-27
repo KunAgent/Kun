@@ -1,4 +1,6 @@
 import { BrowserWindow } from 'electron'
+import type { BrowserReadRequest } from '../../shared/web-reader'
+import { sanitizeBrowserUseUrl } from './network-policy'
 import { BrowserUseZoomInputSchema } from '../../shared/browser-use'
 import type {
   BrowserUseAuditEntry,
@@ -419,6 +421,22 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     // contents; mutating operations still reject an expected-turn mismatch.
     if (entry && expectedTurnId !== undefined && entry.activeTurnId !== expectedTurnId) return this.defaultState()
     return entry ? this.state(entry) : this.defaultState()
+  }
+
+  // Workbench user only. No new browser_use action and no observations while
+  // the agent owns the browser or a consent decision is pending.
+  readerTarget(input: BrowserReadRequest, window: BrowserWindow) {
+    const entry = this.requireSession(input.threadId)
+    const tab = this.requireActiveTab(entry)
+    const guest = tab.view.webContents
+    if (!this.options.settings().enabled || !this.isBoundToWindow(input.threadId, window) ||
+        entry.id !== input.sessionId || entry.activeTurnId !== input.turnId || tab.id !== input.tabId ||
+        entry.mode !== 'public' || entry.stopping || tab.loading || entry.controlOwner !== 'manual' ||
+        entry.pendingAction || entry.pendingOrigin || guest.isDestroyed() || guest.isLoadingMainFrame() ||
+        sanitizeBrowserUseUrl(guest.getURL()) !== input.url || !entry.grants.has(new URL(guest.getURL()).origin)) {
+      throw new Error('Take manual control of the requested public tab before reading')
+    }
+    return { guest, generation: entry.documentGeneration }
   }
 
   isBoundToWindow(threadId: string, window: BrowserWindow): boolean {

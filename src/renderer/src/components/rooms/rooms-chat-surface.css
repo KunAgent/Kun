@@ -16,8 +16,9 @@
   background: color-mix(in srgb, var(--ds-accent) 14%, var(--ds-surface-card));
 }
 /* Plain messages shrink to their bubble so the hover toolbar sits beside it;
- * code, tables and wide cards keep the full column. */
-.rooms-workspace .rooms-message-row:not(.rooms-message-system):not(:has(.rooms-message-wide, pre, table, .ds-code-block)) > .rooms-message-content { flex: 0 1 auto; }
+ * code, tables and wide cards keep the full column. Keep the qualifiers zero-
+ * specificity so private-chat turn rules always win regardless of chunk order. */
+.rooms-workspace .rooms-message-row:where(:not(.rooms-message-system):not(:has(.rooms-message-wide, .rooms-workbench-card, .rooms-app-connection-card, pre, table, .ds-code-block))) > .rooms-message-content { flex: 0 1 auto; }
 .rooms-workspace .rooms-message-row:not(.rooms-message-system) > .rooms-message-content { position: relative; }
 .rooms-workspace .rooms-message-footer { min-height: 0; }
 .rooms-workspace .rooms-message-actions {

@@ -67,7 +67,7 @@ describe('ManagerResourceLeaseClient', () => {
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(onAcquired).toHaveBeenCalledOnce()
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(5_000)
     expect(calls).toBe(1)
 
     resolveCallback()
@@ -83,10 +83,10 @@ describe('ManagerResourceLeaseClient', () => {
       acquireResponse(true, 1),
       renewResponse(1),
       new Response(JSON.stringify({ code: 'resource_lease_lost' }), { status: 409 }),
-      acquireResponse(false, 2),
-      acquireResponse(true, 2)
+      acquireResponse(false, 2)
     ]
-    vi.stubGlobal('fetch', vi.fn(async () => responses.shift()!))
+    // The fifth reply is issued 12s later; it must not already be expired.
+    vi.stubGlobal('fetch', vi.fn(async () => responses.shift() ?? acquireResponse(true, 2)))
     const onAcquired = vi.fn()
     const onLost = vi.fn()
     const client = new ManagerResourceLeaseClient(manager, 'production', 'runtime-1')
@@ -102,6 +102,73 @@ describe('ManagerResourceLeaseClient', () => {
 
     await vi.advanceTimersByTimeAsync(3_000)
     expect(onAcquired).toHaveBeenCalledTimes(2)
+    expect(onLost).toHaveBeenCalledOnce()
+    await client.shutdown()
+  })
+
+  it('retries a transient 503 within the last confirmed lease without lifecycle churn', async () => {
+    vi.useFakeTimers()
+    const resource = 'desktop-background-services'
+    const fetchMock = vi.fn(async () => renewResponse(1))
+      .mockResolvedValueOnce(acquireResponse(true, 1))
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new ManagerResourceLeaseClient(manager, 'production', 'runtime-1')
+    const onAcquired = vi.fn(), onLost = vi.fn()
+    await client.maintain({ resource, onAcquired, onLost })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(client.getFence(resource)?.fencingToken).toBe(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(onAcquired).toHaveBeenCalledOnce()
+    expect(onLost).not.toHaveBeenCalled()
+    await client.shutdown()
+  })
+
+  it('does not extend local authority while the Manager remains unavailable', async () => {
+    vi.useFakeTimers()
+    const resource = 'desktop-background-services'
+    const fetchMock = vi.fn(async () => new Response('', { status: 503 }))
+      .mockResolvedValueOnce(acquireResponse(true, 1))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new ManagerResourceLeaseClient(manager, 'production', 'runtime-1')
+    const onLost = vi.fn()
+    await client.maintain({ resource, onAcquired: vi.fn(), onLost })
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(onLost).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(client.getFence(resource)).toBeUndefined()
+    expect(onLost).toHaveBeenCalledOnce()
+    await client.shutdown()
+  })
+
+  it('does not advertise an expired lease after a slow startup callback', async () => {
+    vi.useFakeTimers()
+    const resource = 'desktop-background-services'
+    vi.stubGlobal('fetch', vi.fn(async () => acquireResponse(true, 1)))
+    const client = new ManagerResourceLeaseClient(manager, 'production', 'runtime-1')
+    const onLost = vi.fn()
+    const maintained = client.maintain({ resource, onLost,
+      onAcquired: () => new Promise<void>((resolve) => setTimeout(resolve, 12_000)) })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(client.getFence(resource)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await maintained).toBe(false)
+    expect(onLost).toHaveBeenCalledOnce()
+    await client.shutdown()
+  })
+
+  it('rejects a mismatched owner even with a successful status', async () => {
+    vi.useFakeTimers()
+    const resource = 'desktop-background-services'
+    vi.stubGlobal('fetch', vi.fn(async () => resourceResponse({
+      lease: { ...lease(1), ownerInstanceId: 'foreign' }
+    })).mockResolvedValueOnce(acquireResponse(true, 1)))
+    const client = new ManagerResourceLeaseClient(manager, 'production', 'runtime-1')
+    const onLost = vi.fn()
+    await client.maintain({ resource, onAcquired: vi.fn(), onLost })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(client.getFence(resource)).toBeUndefined()
     expect(onLost).toHaveBeenCalledOnce()
     await client.shutdown()
   })

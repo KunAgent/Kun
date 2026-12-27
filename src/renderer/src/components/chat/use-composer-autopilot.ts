@@ -4,6 +4,7 @@ import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import { getProvider } from '../../agent/registry'
 import type { NormalizedThread } from '../../agent/types'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { useConversationBoard } from '../../project-board/conversation-board-store'
 import { useProjectBoardStore } from '../../project-board/project-board-store'
 import { useChatStore } from '../../store/chat-store'
 import type { AppRoute } from '../../store/chat-store-types'
@@ -94,6 +95,15 @@ export function useComposerAutopilot({
       (card) => !card.archived && card.source.threadId === activeThreadId && card.status !== 'completed'
     )
   })
+  // Inline task links and dispatch cards need the conversation snapshot even
+  // when the user has never opened the Tasks panel.
+  const loadTasks = useConversationBoard((state) => state.load)
+  useEffect(() => {
+    if (!activeThreadId || !runtimeReady || side || (route !== 'chat' && route !== 'ade')) return
+    const workspace = normalizeWorkspaceRoot(effectiveWorkspaceRoot)
+    if (workspace) void loadTasks({ threadId: activeThreadId, workspace })
+  }, [activeThreadId, effectiveWorkspaceRoot, runtimeReady, side, route, loadTasks])
+
   const prevBusyRef = useRef(busy)
   const onAutopilotEnabledRef = useRef(onAutopilotEnabled)
   onAutopilotEnabledRef.current = onAutopilotEnabled
@@ -120,8 +130,7 @@ export function useComposerAutopilot({
     }
   }, [busy, activeThreadId, effectiveWorkspaceRoot, runtimeReady, side, loadBrief, loadBoard])
 
-  // Keep TopicBriefCapsule (`Answer 0/N` & `Board · M`) fresh while background workers run,
-  // even when Chief is idle and the right-side Kanban panel is closed.
+  // Refresh inline decisions while background workers run, even if the main turn is idle.
   useEffect(() => {
     if (!activeThreadId || !runtimeReady || side || (!autopilotEnabled && !hasActiveBoardWork && !busy)) return
     const root = normalizeWorkspaceRoot(effectiveWorkspaceRoot)

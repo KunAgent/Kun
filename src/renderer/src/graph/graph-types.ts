@@ -276,6 +276,7 @@ export type GraphNodeProjection = {
   loopIteration: number
   lastTransitionReason?: string
   lastProgress?: {
+    attemptId?: string
     percent?: number
     summary: string
     phase?: string

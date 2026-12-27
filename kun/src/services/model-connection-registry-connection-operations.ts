@@ -1,3 +1,4 @@
+import { sameLogin } from './model-connection-account-identity.js'
 import { migrateRegistryModelMetadata } from './registry-model-metadata.js'
 import { randomUUID } from 'node:crypto'
 import {
@@ -272,8 +273,7 @@ async connect(this: ModelConnectionRegistry, raw: unknown): Promise<ModelConnect
 
 /**
    * Runtime-only authenticated upsert used after OAuth, SDK, or official CLI
-   * verification. Unlike public connect(), a stable preset id is updated in
-   * place so reconnecting never allocates a duplicate `-2` profile.
+   * verification. A preset identifies a vendor, not an authenticated user.
    */
 async connectAuthenticated(this: ModelConnectionRegistry,
     raw: AuthenticatedModelConnectionInput
@@ -290,13 +290,33 @@ async connectAuthenticated(this: ModelConnectionRegistry,
     const requestedId = input.id?.trim()
     if (harnessOwnsAccountKind(input.kind) !== this['accountScope']) throw new Error('Manage SDK accounts in the Agent Center')
     if (!requestedId) throw new Error('authenticated model connection id is required')
-    const connectedId = normalizeProviderId(requestedId)
+    const baseId = normalizeProviderId(requestedId)
+    let connectedId = baseId
     if (input.kind === 'http' && !input.baseUrl) {
       throw new Error('baseUrl is required for HTTP providers')
     }
     const credential = input.credential?.trim() ?? ''
     if (!credential && !externalAuthVerified) {
       throw new Error('authenticated model connection credential is required')
+    }
+    const preset = input.presetSource ?? baseId
+    const scopedLogin = credential && (preset === 'claude-subscription' ||
+      ((preset === 'codex' || preset === 'grok-subscription') && credential.startsWith('{')))
+    if (scopedLogin) {
+      // The reservation below rechecks this revision after every vault read.
+      const snapshot = await this['file'].read(emptyDocument)
+      assertRevision(snapshot, input.expectedRevision, this['options'].modelCapabilities, this['credentialHealth'])
+      connectedId = allocateId(snapshot, baseId)
+      for (const profile of Object.values(snapshot.profiles)) {
+        if ((profile.presetSource ?? profile.id) !== preset || profile.kind !== input.kind ||
+          profile.authType !== input.authType || !profile.credentialRef) continue
+        if (snapshot.credentialTransactions[profile.id]) throw new ModelConnectionConflictError(this['project'](snapshot))
+        const saved = await this['options'].credentials.get(profile.credentialRef)
+        if (saved?.apiKey && sameLogin(preset, saved.apiKey, credential)) {
+          connectedId = profile.id
+          break
+        }
+      }
     }
     const preparedHeaders = await prepareProviderHeaders(this, input.customHeaders)
     try {
@@ -319,8 +339,9 @@ async connectAuthenticated(this: ModelConnectionRegistry,
         : undefined
       return StoredProfileSchema.parse({
         id: connectedId,
-        accountId: existing?.accountId ?? `account:${connectedId}`,
-        name: input.name,
+        accountId: existing?.accountId ?? (deleted ? `account:${incarnationId}` : `account:${connectedId}`),
+        name: scopedLogin ? existing?.name ?? (connectedId === baseId ? input.name :
+          `${input.name.slice(0, 110)} · ${connectedId.slice(baseId.length + 1)}`) : input.name,
         presetSource: input.presetSource,
         ...(input.presetMode ? { presetMode: input.presetMode } : {}),
         kind: input.kind,
@@ -551,7 +572,7 @@ async connectInternal(this: ModelConnectionRegistry,
             throw new ModelConnectionConflictError(this['project'](current))
           }
           const deleted = current.tombstones[connectedId]
-          const accountId = `account:${connectedId}`
+          const accountId = deleted ? `account:${incarnationId}` : `account:${connectedId}`
           const profile = StoredProfileSchema.parse({
             id: connectedId,
             accountId,
@@ -614,7 +635,7 @@ async connectInternal(this: ModelConnectionRegistry,
       const id = allocateId(current, input.id ?? input.name)
       connectedId = id
       const deleted = current.tombstones[id]
-      const accountId = `account:${id}`
+      const accountId = deleted ? `account:${randomUUID()}` : `account:${id}`
       const configured = Boolean(credentialSourceId) ||
         input.kind === 'agent-sdk' ||
         trustedExternalAuth ||

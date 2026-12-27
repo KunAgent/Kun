@@ -48,6 +48,7 @@ describe('composer subscription evidence', () => {
     expect(composerSubscriptionSelection(input)).toEqual({ harnessId: 'codex', credentialMode: 'native-login', providerId: 'default' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'antigravity' })).toEqual({ harnessId: 'antigravity', credentialMode: 'native-login', providerId: 'default' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'devin' })).toEqual({ harnessId: 'devin', credentialMode: 'native-login', providerId: 'default' })
+    expect(composerSubscriptionSelection({ ...input, harnessId: 'grok' })).toEqual({ harnessId: 'grok', credentialMode: 'native-login', providerId: 'default' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'antigravity', credentialMode: 'provider', providerId: 'gemini-subscription' })).toEqual({ harnessId: 'antigravity', credentialMode: 'provider', providerId: 'gemini-subscription' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' })).toEqual({ harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'cursor', credentialMode: 'provider', providerId: '' })).toBeUndefined()

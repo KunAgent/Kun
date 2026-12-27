@@ -311,7 +311,7 @@
 .kq-ring-fill {
   stroke: var(--kq-fill);
   stroke-linecap: round;
-  transition: stroke-dasharray 240ms ease;
+  transition: stroke-dasharray var(--kq-meter-motion);
 }
 
 .kq-ring-value {
@@ -440,6 +440,7 @@ button.kq-balance:focus-visible .kq-balance-arrow {
 }
 
 .kq-balance-extra {
+  font-variant-numeric: tabular-nums;
   color: var(--kq-faint);
   font-size: 11px;
   line-height: 15px;

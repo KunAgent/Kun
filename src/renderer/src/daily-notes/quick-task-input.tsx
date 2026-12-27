@@ -7,12 +7,13 @@ import './quick-task-input.css'
 
 export type QuickAdd = (title: string, day: string, quadrant: Quadrant | null, notes: string) => Promise<boolean>
 
-export function QuickTaskInput({ day, copy, disabled, add }: {
-  day: string; copy: DailyNotesCopy; disabled: boolean; add: QuickAdd
+export function QuickTaskInput({ today, day, copy, disabled, add }: {
+  today?: string; day: string; copy: DailyNotesCopy; disabled: boolean; add: QuickAdd
 }) {
   const initialUndated = isUndatedNoteDay(day)
   const [title, setTitle] = useState('')
-  const [date, setDate] = useState(initialUndated ? '' : day)
+  const [chosenDate, setDate] = useState<string>()
+  const date = chosenDate ?? (initialUndated ? '' : day)
   const [quadrant, setQuadrant] = useState<Quadrant | null>(null)
   const [notes, setNotes] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -49,6 +50,7 @@ export function QuickTaskInput({ day, copy, disabled, add }: {
     try {
       if (!await add(name, targetDay, quadrant, notes)) { setFailed(true); return }
       setTitle('')
+      setDate(undefined)
       setNotes('')
       setShowNotes(false)
       input.current?.focus({ preventScroll: true })
@@ -78,7 +80,8 @@ export function QuickTaskInput({ day, copy, disabled, add }: {
         disabled={disabled} readOnly={saving} onFocus={() => setExpanded(true)}
         onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault() }}
         onChange={e => setTitle(e.target.value)} />
-      {!expanded && <kbd aria-hidden>{mac ? '⌘ N' : 'Ctrl N'}</kbd>}
+      {!expanded && (today ? <span className="agenda-add-date"><CalendarDays size={14} />
+        {date === today ? copy.today : date || (zh ? '无日期' : 'No date')}</span> : <kbd aria-hidden>{mac ? '⌘ N' : 'Ctrl N'}</kbd>)}
     </label>
     {expanded && <>
       {showNotes ? <textarea ref={notesInput} value={notes} readOnly={saving || disabled}

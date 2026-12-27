@@ -2,6 +2,7 @@ import { createElement, createRef, type ComponentProps } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { WorkReadingModes } from './WorkReadingModes'
 import { WriteWorkspaceToolbar } from './WriteWorkspaceToolbar'
 
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -52,6 +53,21 @@ function textToolbarProps(inlineCompletionEnabled: boolean): ToolbarProps {
 }
 
 describe('WriteWorkspaceToolbar code preview', () => {
+  it('shows a read-only mode strip without writing actions and allows returning to edit', async () => {
+    const setMode = vi.fn()
+    let renderer: ReactTestRenderer
+    await act(async () => { renderer = create(createElement(WriteWorkspaceToolbar, {
+      ...textToolbarProps(true), reading: true, readOnly: true,
+      readingModes: createElement(WorkReadingModes, { mode: 'read', disabled: false, canRender: true, onChange: setMode })
+    })) })
+    expect(renderer!.root.findByProps({ 'aria-label': 'workReadMode' }).props['aria-pressed']).toBe(true)
+    expect(renderer!.root.findAllByProps({ 'data-inline-completion-state': 'on' })).toHaveLength(0)
+    renderer!.root.findByProps({ 'aria-label': 'workEditMode' }).props.onClick()
+    renderer!.root.findByProps({ 'aria-label': 'workSourceMode' }).props.onClick()
+    expect(setMode.mock.calls).toEqual([['rich'], ['plain']])
+    await act(async () => renderer!.unmount())
+  })
+
   it('shows read-only source status without writing or export controls', () => {
     const html = renderToStaticMarkup(createElement(WriteWorkspaceToolbar, {
       embedded: true,

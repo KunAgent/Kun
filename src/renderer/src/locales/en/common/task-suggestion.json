@@ -2,11 +2,11 @@
   "taskSuggestion": {
     "loading": "Loading suggested tasks…",
     "kicker": "Suggested tasks · can run in parallel",
-    "title": "{{count}} follow-up tasks, independent of each other",
+    "title": "Suggested tasks",
     "status": {
       "pending": "{{count}} to start",
-      "progress": "Started {{started}} / {{total}}",
-      "countdown": "Starts all in {{time}} without a reply",
+      "progress": "{{done}} / {{total}} done",
+      "countdown": "Starting {{count}} in {{time}}",
       "paused": "Paused · won't start on its own",
       "settled": "{{count}} suggested tasks finished"
     },
@@ -43,14 +43,21 @@
       "startNow": "Start now",
       "pause": "Pause",
       "resume": "Resume countdown",
-      "dismiss": "Dismiss",
-      "open": "Open",
+      "dismiss": "Dismiss all",
+      "open": "Open session",
       "viewResult": "View result",
       "retry": "Retry",
-      "noWorktree": "Without worktree",
-      "more": "More start options",
+      "noWorktree": "Retry without a worktree",
+      "more": "More actions",
       "details": "Show brief",
-      "hideDetails": "Hide brief"
+      "hideDetails": "Hide brief",
+      "changeRoute": "Change the agent and model for selected tasks",
+      "apply": "Apply",
+      "collapse": "Collapse suggested tasks",
+      "pauseToEdit": "Pause countdown to edit",
+      "select": "Select tasks",
+      "startOne": "Start 1 task",
+      "startSelected": "Start {{count}} in parallel"
     },
     "menu": {
       "session": "Start as a new session",
@@ -67,7 +74,8 @@
       "save": "Save brief",
       "cancel": "Cancel",
       "copied": "Brief copied",
-      "listHint": "One item per line"
+      "listHint": "One item per line",
+      "title": "Task brief"
     },
     "options": {
       "worktree": "Isolated worktree",
@@ -75,10 +83,12 @@
     },
     "meta": {
       "worktreeOn": "Each task gets its own worktree",
-      "worktreeOff": "Tasks share the current checkout",
-      "hint": "Each started task becomes a session under this chat, with the brief as its first message.",
+      "worktreeOff": "Current checkout",
+      "hint": "Each runs in its own session",
       "routeHint": "Change the Agent or model per task; every change restarts the countdown.",
-      "autoStarted": "No reply, started as suggested"
+      "autoStarted": "No reply, started as suggested",
+      "mixedWorktrees": "Mixed worktrees",
+      "mixedRoutes": "Multiple configurations"
     },
     "report": {
       "done": "Task {{index}} finished · {{title}}",

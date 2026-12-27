@@ -150,6 +150,8 @@
   color: var(--ds-text);
   font-weight: 500;
 }
+.sidebar-kun-needs { color: #96500a; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+[data-theme='dark'] .sidebar-kun-needs { color: #f2a63f; }
 .sidebar-kun-unread {
   display: block;
   width: 7px;

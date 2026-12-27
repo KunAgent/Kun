@@ -83,6 +83,7 @@ export type TaskWorkspaceDiffFile = {
   path: string
   oldPath?: string
   status: TaskWorkspaceDiffFileStatus
+  patchDigest?: string
   insertions: number
   deletions: number
   binary: boolean

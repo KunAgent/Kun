@@ -5,14 +5,35 @@ export type WebSource = {
   retrievedAt: string
 }
 
+export type WebReadMode = 'auto' | 'reader' | 'full'
+
+export type WebReading = {
+  extractor: 'webxtract' | 'fallback'
+  format: 'markdown' | 'text'
+  contentHash: string
+  isArticle?: boolean
+  confidence?: number
+  bodyConfidence?: number
+  publishedAt?: string
+  publishedAtRaw?: string
+  authors?: string[]
+  codeBlocks?: number
+  images?: number
+  links?: string[]
+  reason?: 'full' | 'truncated' | 'not-article' | 'low-quality' | 'unsupported' | 'extract-failed'
+}
+
 export type WebFetchRequest = {
   url: string
+  mode?: WebReadMode
+  discoverLinks?: boolean
   maxBytes: number
   timeoutMs: number
   signal: AbortSignal
 }
 
 export type WebFetchResult = WebSource & {
+  reading?: WebReading
   finalUrl: string
   contentType?: string
   text: string

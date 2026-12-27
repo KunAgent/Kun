@@ -1,7 +1,9 @@
-import { createOpenCodeReference, inspectOpenCode } from './opencode-history.js'
+import { HistoryPreviewReader, type PreviewInput } from './history-preview.js'
+import { createOpenCodeReference } from './opencode-history.js'
 import { discoverOpenCodeSessions, type OpenCodeDiscoveryOptions } from './opencode-discovery.js'
-import { historySourceAdapter } from './history-source-adapter.js'
-import { HistorySourceProviderSchema, OpenCodeSourceKindSchema, type OpenCodeSource, type HistorySourceProvider } from '../contracts/history-reference.js'
+import { ClaudeProjectWatch, discoverClaudeSessions } from './claude-discovery.js'
+import { discoverCodexSessions } from './codex-discovery.js'
+import { HistorySourceProviderSchema, OpenCodeSourceKindSchema, type HistorySourceProvider } from '../contracts/history-reference.js'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
@@ -10,7 +12,7 @@ import type { HistoryReference } from '../contracts/history-reference.js'
 import type { ThreadService } from '../services/thread-service.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import {
-  createHistoryReference, createHistoryPreviewReference, createHistorySubreference, inspectCodexSession,
+  createHistoryReference, createHistorySubreference,
   HistorySourceError,
   readHistoryPage, readSourceHistory, relinkHistoryReference
 } from './codex-history.js'
@@ -26,6 +28,7 @@ export const CreateReferenceBranchSchema = z.object({
   path: z.string().min(1).optional(),
   referenceId: z.string().min(1).optional(),
   cutoffTurnId: z.string().min(1).optional(),
+  cutoffVersion: z.string().min(1).max(128).optional(),
   workspace: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   providerId: z.string().min(1).optional(),
@@ -33,6 +36,8 @@ export const CreateReferenceBranchSchema = z.object({
   idempotencyKey: z.string().min(1).max(256)
 }).strict().refine((value) => Boolean(value.path) !== Boolean(value.referenceId), {
   message: 'Specify exactly one source path or reference ID'
+}).refine(value => !value.cutoffVersion || Boolean(value.path && value.cutoffTurnId), {
+  message: 'Preview versions require a source path and a completed turn'
 })
 export type CreateReferenceBranchInput = z.infer<typeof CreateReferenceBranchSchema>
 export type HistoryReferenceServiceOptions = {
@@ -55,6 +60,13 @@ export class HistoryReferenceError extends Error {
 
 export class HistoryReferenceService {
   readonly store: HistoryReferenceStore
+  private readonly previewReader = new HistoryPreviewReader()
+  private projectWatch?: ClaudeProjectWatch
+
+  stopProjectWatch(): void {
+    this.projectWatch?.stop()
+    this.projectWatch = undefined
+  }
 
   constructor(private readonly options: HistoryReferenceServiceOptions) {
     this.store = new HistoryReferenceStore(options.dataDir)
@@ -85,47 +97,51 @@ export class HistoryReferenceService {
   async discover(options: OpenCodeDiscoveryOptions = {}, provider: HistorySourceProvider = 'codex') {
     this.assertEnabled()
     this.assertEnabled(provider)
-    const sessions = provider === 'opencode' ? await discoverOpenCodeSessions({ ...options, opencodeHome: this.options.opencodeHome }) : await historySourceAdapter(provider).discover({ ...options, codexHome: this.options.codexHome, claudeHome: this.options.claudeHome })
+    // Background discovery must never fall back to browsing all projects or a manual import.
+    if (options.recent) {
+      if (!options.cwd || !isAbsolute(options.cwd) || options.path || options.includeArchived) {
+        throw new HistoryReferenceError('history_workspace_required', 'Recent history requires a local project.')
+      }
+      options = { recent: true, cwd: resolve(options.cwd), limit: Math.min(options.limit ?? 20, 20) }
+    }
+    if (provider === 'claude-code' && options.recent) this.projectWatch ??= new ClaudeProjectWatch()
+    const sessions = provider === 'opencode'
+      ? await discoverOpenCodeSessions({ ...options, opencodeHome: this.options.opencodeHome })
+      : provider === 'claude-code'
+        ? await discoverClaudeSessions({ ...options, claudeHome: this.options.claudeHome }, this.projectWatch)
+        : await discoverCodexSessions({ ...options, codexHome: this.options.codexHome })
     this.assertEnabled(provider)
     this.assertEnabled()
     return sessions
   }
 
-  async preview(input: { path: string; sourceKind?: OpenCodeSource['kind']; sessionId?: string; cursor?: string; limit?: number }, provider: HistorySourceProvider = 'codex') {
+  async preview(input: PreviewInput, provider: HistorySourceProvider = 'codex', signal?: AbortSignal) {
     this.assertEnabled()
     this.assertEnabled(provider)
     const path = sourcePath(input.path, provider)
-    if (provider === 'opencode') {
-      const { reference, ...inspected } = await inspectOpenCode(path, input.sessionId, input.sourceKind)
-      const page = reference ? await readHistoryPage(reference, { threadId: `preview:${reference.sessionId}`, cursor: input.cursor, limit: input.limit })
-        : { turns: [], hasMore: false, itemCount: 0, itemBytes: 0, status: 'partial' as const, warnings: inspected.warnings }
-      this.assertEnabled(provider)
-      return { ...inspected, page }
-    }
-    const inspected = await inspectCodexSession(path, provider)
-    this.assertEnabled(provider)
-    const previewReference = provider === 'claude-code' ? await createHistoryPreviewReference(path, provider) : undefined
-    if (!inspected.cutoffs.length && !previewReference) return { ...inspected, page: {
-      turns: [], hasMore: false, itemCount: 0, itemBytes: 0,
-      status: 'partial' as const, warnings: ['No completed turn is available for branching.']
-    } }
-    const reference = previewReference ?? await createHistoryReference(path, undefined, provider)
-    const page = await readHistoryPage(reference, {
-      threadId: `preview:${reference.sessionId}`, cursor: input.cursor, limit: input.limit
-    })
+    const result = await this.previewReader.read({ ...input, path }, provider, signal)
     this.assertEnabled()
     this.assertEnabled(provider)
-    return { ...inspected, page }
+    return result
   }
 
   async createBranch(raw: CreateReferenceBranchInput): Promise<{
     thread: ThreadRecord; reference: HistoryReference
   }> {
     this.assertEnabled()
-    const input = CreateReferenceBranchSchema.parse(raw)
-    const sourceProvider = input.referenceId ? (await this.requireReference(input.referenceId)).provider : input.sourceProvider ?? 'codex'
+    return this.commitBranch(CreateReferenceBranchSchema.parse(raw))
+  }
+
+  /** Host-only path: never accept a prepared descriptor or a native route from the branch API. */
+  async createNativeBranch(reference: HistoryReference, idempotencyKey: string) {
+    if (reference.provider !== 'codex' && reference.provider !== 'claude-code') throw new Error('Unsupported CLI')
+    return this.commitBranch({ sourceProvider: reference.provider, referenceId: reference.id, idempotencyKey }, reference)
+  }
+
+  private async commitBranch(input: CreateReferenceBranchInput, native?: HistoryReference) {
+    const sourceProvider = native?.provider ?? (input.referenceId ? (await this.requireReference(input.referenceId)).provider : input.sourceProvider ?? 'codex')
     this.assertEnabled(sourceProvider)
-    const requestHash = historyKey(JSON.stringify(input))
+    const requestHash = historyKey(JSON.stringify(native ? { native: input } : input))
     return this.store.withLifecycleMutation(async () => {
       this.assertEnabled(sourceProvider)
       let reservation = await this.store.getReservation(input.idempotencyKey)
@@ -136,10 +152,11 @@ export class HistoryReferenceService {
       if (reservation?.deleted) throw new HistoryReferenceError('history_branch_deleted',
         'The branch created by this request was deleted. Start a new branch request.', 409)
       if (!reservation) {
-        const reference = await this.resolveBranchReference(input)
+        const reference = native ?? await this.resolveBranchReference(input)
         this.assertEnabled(sourceProvider)
         const existing = await this.store.get(reference.id)
-        const defaults = this.options.defaultModel()
+        const route = native ? { model: 'default', harnessId: sourceProvider, credentialMode: 'native-login' as const }
+          : this.branchModel(input)
         const workspace = input.workspace?.trim() || reference.workspace
         if (!workspace || !isAbsolute(workspace)) {
           throw new HistoryReferenceError('history_workspace_required',
@@ -151,9 +168,7 @@ export class HistoryReferenceService {
           requestHash, referenceId: reference.id, threadId: `thr_${randomUUID()}`,
           request: {
             title: reference.title || 'History branch', workspace: resolve(workspace),
-            model: input.model ?? defaults.model,
-            providerId: input.providerId ?? defaults.providerId,
-            accountId: input.accountId ?? defaults.accountId,
+            ...route,
             agentSurface: 'code', mode: 'agent'
           }, completed: false
         }
@@ -176,6 +191,12 @@ export class HistoryReferenceService {
       })
       return { thread, reference }
     })
+  }
+
+  private branchModel(input: CreateReferenceBranchInput) {
+    const defaults = this.options.defaultModel()
+    return { model: input.model ?? defaults.model, providerId: input.providerId ?? defaults.providerId,
+      accountId: input.accountId ?? defaults.accountId }
   }
 
   /** Deletion is independent from the Labs switch and never touches source files. */
@@ -254,8 +275,18 @@ export class HistoryReferenceService {
   }
 
   private async resolveBranchReference(input: CreateReferenceBranchInput): Promise<HistoryReference> {
-    if (input.path && input.sourceProvider === 'opencode') return createOpenCodeReference(sourcePath(input.path, 'opencode'), input.sessionId, input.sourceKind, input.cutoffTurnId)
-    if (input.path) return createHistoryReference(sourcePath(input.path), input.cutoffTurnId, input.sourceProvider ?? 'codex')
+    if (input.path) {
+      try {
+        if (input.sourceProvider === 'opencode') return await createOpenCodeReference(sourcePath(input.path, 'opencode'),
+          input.sessionId, input.sourceKind, input.cutoffTurnId, input.cutoffVersion)
+        const reference = await createHistoryReference(sourcePath(input.path), input.cutoffTurnId, input.sourceProvider ?? 'codex')
+        // Compare the frozen prefix, not the file mtime. A later append is harmless.
+        if (!input.cutoffVersion || input.cutoffVersion === reference.id) return reference
+      } catch (error) {
+        if (!input.cutoffVersion || !(error instanceof HistorySourceError)) throw error
+      }
+      throw new HistoryReferenceError('history_source_changed', 'The selected history changed. Refresh the preview.', 409)
+    }
     const reference = await this.requireReference(input.referenceId!)
     if (input.sourceProvider && input.sourceProvider !== reference.provider) throw new HistoryReferenceError('history_source_mismatch', 'The source provider does not match the reference.')
     if (!input.cutoffTurnId || input.cutoffTurnId === reference.cutoffTurnId) {

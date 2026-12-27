@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +58,79 @@ function context(workspace: string): ToolHostContext {
 }
 
 describe('repo_map tool', () => {
+  it('puts an exact declaration ahead of paths and promotes its line before symbol truncation', async () => {
+    const root = await createFixture()
+    await writeFile(join(root, 'src/findUserByEmail.ts'), "import './findUserByEmail'")
+    const tool = createRepoMapLocalTool()
+    const args = { query: 'findUserByEmail', maxFiles: 1, maxSymbolsPerFile: 1 }
+    const first = await tool.execute(args, context(root))
+    expect(first.output).toMatchObject({ files: [{
+      relative_path: 'src/user-service.ts', reasons: expect.arrayContaining(['exact_symbol']),
+      symbols: [{ name: 'findUserByEmail', line: 3 }]
+    }] })
+    const result = first.output as { files: Array<{ symbols: Array<{ name: string }> }> }
+    result.files[0]!.symbols[0]!.name = 'corrupted'
+    expect((await tool.execute(args, context(root))).output).toMatchObject({
+      cache: { hit: true, reusedFiles: 4 }, files: [{ symbols: [{ name: 'findUserByEmail' }] }]
+    })
+    const broad = await tool.execute({ query: 'find user email' }, context(root))
+    expect(JSON.stringify(broad.output)).not.toContain('exact_symbol')
+  })
+
+  it('invalidates individual files, including same-size dirty edits, additions and removals without HEAD changes', async () => {
+    const root = await createFixture()
+    const file = join(root, 'src/payment.ts')
+    const time = new Date('2025-01-01T00:00:00Z')
+    await writeFile(file, 'export class Old {}')
+    await utimes(file, time, time)
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    execFileSync('git', ['add', 'src', 'package.json'], { cwd: root })
+    const tool = createRepoMapLocalTool()
+    const map = async (refresh = false) => (await tool.execute({ query: 'New', refresh }, context(root))).output
+    expect(await map()).toMatchObject({ totals: { scanBackend: 'git', indexedFiles: 3 } })
+    await writeFile(file, 'export class New {}')
+    await utimes(file, time, time)
+    const changed = await map()
+    expect(changed).toMatchObject({ cache: { hit: false, reusedFiles: 2 } })
+    expect(JSON.stringify(changed)).toContain('exact_symbol')
+    expect(JSON.stringify(changed)).not.toContain('Old')
+    await rm(file)
+    await writeFile(join(root, 'added.ts'), 'export class Added {}')
+    const replaced = await map()
+    expect(replaced).toMatchObject({ cache: { hit: false, reusedFiles: 2 }, totals: { indexedFiles: 3 } })
+    expect(JSON.stringify(replaced)).not.toContain('payment.ts')
+    expect(JSON.stringify(replaced)).toContain('Added')
+    expect(await map(true)).toMatchObject({ cache: { hit: false, reusedFiles: 0 } })
+  })
+
+  it.skipIf(process.platform === 'win32')('does not follow tracked paths through a replaced directory', async () => {
+    const root = await createFixture()
+    const outside = await createFixture()
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    execFileSync('git', ['add', 'src'], { cwd: root })
+    const tool = createRepoMapLocalTool()
+    await tool.execute({}, context(root))
+    await rm(join(root, 'src'), { recursive: true })
+    await symlink(join(outside, 'src'), join(root, 'src'))
+    const result = await tool.execute({}, context(root))
+    expect(result.output).toMatchObject({ totals: { indexedFiles: 1 }, files: [{ relative_path: 'package.json' }] })
+  })
+
+  it('isolates account and sandbox and honors a smaller scan budget after a warm lookup', async () => {
+    const root = await createEmptyFixture()
+    await Promise.all(Array.from({ length: 101 }, (_, i) => writeFile(join(root, `${i}.ts`), 'export class Item {}')))
+    const tool = createRepoMapLocalTool()
+    const base = { ...context(root), actingModelRoute: { model: 'local', accountId: 'a' } }
+    await tool.execute({}, base)
+    expect((await tool.execute({ maxScanFiles: 100 }, base)).output).toMatchObject({
+      cache: { reusedFiles: 100 }, totals: { indexedFiles: 100, truncated: true }
+    })
+    for (const other of [{ ...base, actingModelRoute: { model: 'local', accountId: 'b' } },
+      { ...base, sandboxMode: 'workspace-write' as const }]) {
+      expect((await tool.execute({}, other)).output).toMatchObject({ cache: { hit: false, reusedFiles: 0 } })
+    }
+  })
+
   it('ranks relevant symbols and skips dependency directories', async () => {
     const root = await createFixture()
     const tool = createRepoMapLocalTool()

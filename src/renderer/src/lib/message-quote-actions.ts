@@ -1,3 +1,4 @@
+import { MAX_COMPOSER_CONTEXT_ATTACHMENTS } from '@kun/extension-api'
 import { useChatStore } from '../store/chat-store'
 import type { ChatState } from '../store/chat-store-types'
 import { useMessageQuoteStore } from '../store/message-quote-store'
@@ -47,7 +48,7 @@ function focusComposer(selector: string, attemptsLeft = 20): void {
  * Attach a quote to the main composer as a pending composer context. The
  * regular send path then carries it into the turn and consumes it.
  */
-export async function replyWithQuoteInMainComposer(quote: MessageQuote): Promise<boolean> {
+export async function replyWithQuoteInMainComposer(quote: MessageQuote, preserveExisting = false): Promise<boolean> {
   const initial = useChatStore.getState()
   if (!canReplyInMainComposer(initial)) return false
   const workspaceRoot = mainComposerWorkspaceRoot(initial)
@@ -66,6 +67,12 @@ export async function replyWithQuoteInMainComposer(quote: MessageQuote): Promise
     workspaceRootScopeKey(event.workspaceRoot) === workspaceRootScopeKey(workspaceRoot) &&
     (!event.threadId || event.threadId === threadId)
   )
+  if (preserveExisting) {
+    // The composer also evicts the oldest non-quote chip at its global limit.
+    const wouldEvict = state.extensionComposerContexts.length >= MAX_COMPOSER_CONTEXT_ATTACHMENTS &&
+      !state.extensionComposerContexts.some(event => event.attachment.attachmentId === attachment.attachmentId)
+    if (wouldEvict || pendingQuotes.length >= MAX_MESSAGE_QUOTES_PER_TURN) return false
+  }
   for (const stale of pendingQuotes.slice(0, Math.max(0, pendingQuotes.length - MAX_MESSAGE_QUOTES_PER_TURN + 1))) {
     state.removeComposerContext(stale.attachment.attachmentId)
   }
@@ -96,4 +103,12 @@ export function replyWithQuoteInSideConversation(sideId: string, quote: MessageQ
   useMessageQuoteStore.getState().addSideQuote(sideId, quote)
   focusComposer('.ds-side-chat .ds-composer-textarea')
   return true
+}
+
+export async function replyWithQuoteInParentComposer(parent: string, sideId: string, quote: MessageQuote): Promise<boolean> {
+  const state = useChatStore.getState()
+  if (!parent || state.activeThreadId !== parent || state.sideConversations[sideId]?.parentThreadId !== parent ||
+      state.sidePanel.activeSideId !== sideId) return false
+  // Block identifiers are local to the branch; a parent jump could point at unrelated text.
+  return replyWithQuoteInMainComposer({ ...quote, sourceBlockId: undefined }, true)
 }

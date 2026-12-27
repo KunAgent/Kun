@@ -9,7 +9,8 @@ import { NATIVE_CLI_DESTINATIONS } from '../../../kun/src/contracts/native-agent
 const destinations = {
   installer: ['https://registry.npmjs.org/', 'https://github.com/', 'https://cli.devin.ai/install.sh',
     'https://static.devin.ai/', 'https://opencode.ai/install', 'https://claude.ai/install.sh',
-    'https://formulae.brew.sh/', 'https://ghcr.io/', 'https://antigravity.google/cli/install.sh', 'https://storage.googleapis.com/'],
+    'https://formulae.brew.sh/', 'https://ghcr.io/', 'https://antigravity.google/cli/install.sh', 'https://storage.googleapis.com/',
+    'https://x.ai/cli/'],
   codex: ['https://chatgpt.com/backend-api/codex/responses', 'https://api.openai.com/v1/responses'],
   antigravity: ['https://daily-cloudcode-pa.googleapis.com/', 'https://cloudcode-pa.googleapis.com/', 'https://oauth2.googleapis.com/'],
   'claude-code': ['https://api.anthropic.com/v1/messages']
@@ -20,11 +21,21 @@ export async function resolveNativeAgentNetworkSnapshot(
   resolveRules: (url: string) => Promise<string> = electronSystemProxyRules
 ): Promise<NativeAgentNetworkSnapshot> {
   const result: NativeAgentNetworkSnapshot = {}
+  // Multiple CLIs target the same APIs. Resolve each exact URL once in
+  // this snapshot, then consult the system again on the next refresh.
+  const lookups = new Map<string, Promise<string>>()
+  const rulesFor = (url: string) => {
+    const pending = lookups.get(url)
+    if (pending) return pending
+    const rules = resolveRules(url)
+    lookups.set(url, rules)
+    return rules
+  }
   const policies = await Promise.all(Object.entries({ ...destinations, ...NATIVE_CLI_DESTINATIONS }).map(async ([id, urls]) => {
     let policy: NativeAgentNetworkPolicy
     try {
       const choices = await Promise.all(urls.map(async (url) => {
-        const entries = (await resolveRules(url)).split(';').map((entry) => entry.trim()).filter(Boolean)
+        const entries = (await rulesFor(url)).split(';').map((entry) => entry.trim()).filter(Boolean)
         if (!entries.length) throw new Error('Unsupported native Agent proxy policy')
         let sawUnsupportedSocks = false
         for (const entry of entries) {
@@ -75,6 +86,7 @@ export function resetQuotaNetworkRefreshThrottle(): void {
 }
 
 function classifyQuotaRoute(path: string, method: string): 'none' | 'passive' | 'explicit' {
+  if (method === 'POST' && path === '/v1/quota-coordination') return 'passive'
   if (method !== 'GET') return 'none'
   const queryIndex = path.indexOf('?')
   const pathname = queryIndex >= 0 ? path.slice(0, queryIndex) : path

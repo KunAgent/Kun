@@ -1,6 +1,5 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { readToolPresentation } from '../../agent/tool-presentation'
 import type { ChatBlock } from '../../agent/types'
 import { bodyZoom, toLayoutPx } from '../../lib/body-zoom'
 import { TimelineRowsLayoutContext } from './TimelineVirtualList'
@@ -9,7 +8,7 @@ import { builtInToolLabel, toolNameForBlock } from './message-timeline-process-d
 import { processBlockIcon } from './message-timeline-process-summary'
 import { summarizeToolLiveAction, xGrokActionKey } from './message-timeline-tool-action'
 import {
-  LIVE_RAIL_WIDTH, layoutTrajectory, recentTrajectoryTools, trajectoryGroups, trajectoryWidth, type TrajectoryNode
+  LIVE_RAIL_WIDTH, layoutTrajectory, recentTrajectoryTools, trajectoryGroups, trajectoryState, trajectoryWidth, type TrajectoryNode
 } from './tool-trajectory'
 import './tool-trajectory.css'
 
@@ -34,7 +33,7 @@ export function ToolTrajectoryPreview({ blocks, onExpand, animateEntry }: {
       <span className="sr-only">{t('processExpandDetail')}</span>
       <ToolTrajectory blocks={tools} processing compact animateEntry={animateEntry}>
         {tools.map((tool) => {
-          const state = readToolPresentation(tool).state
+          const state = trajectoryState(tool)
           const Icon = processBlockIcon(tool)
           // A collapsed tool may have a sensitive query or path in its summary.
           const xAction = xGrokActionKey(tool)
@@ -43,7 +42,7 @@ export function ToolTrajectoryPreview({ blocks, onExpand, animateEntry }: {
             <span key={tool.id} className="ds-trace-preview-row" data-state={state} style={{ height: PREVIEW_HEIGHT }}>
               {Icon && <Icon size={13} strokeWidth={1.65} />}
               <span className="truncate">{label}</span>
-              <span className="ds-trace-status">{t(tool.meta?.toolCallSuppressed ? 'toolStateNotRun' : stateKeys[state])}</span>
+              <span className={(state === 'completed' || state === 'running') && !tool.meta?.toolCallSuppressed ? 'sr-only' : 'ds-trace-status'}>{t(tool.meta?.toolCallSuppressed ? 'toolStateNotRun' : stateKeys[state])}</span>
             </span>
           )
         })}
@@ -64,7 +63,9 @@ function Wire({ d, merge = false }: { d: string; merge?: boolean }): ReactElemen
 function Mark({ node }: { node: TrajectoryNode }): ReactElement {
   const { x, y, state, lane, wire, merge, delay, mergeDelay } = node
   return (
-    <g data-lane={lane} data-state={state} style={{ '--fork-delay': `${delay}ms`, '--join-delay': `${mergeDelay}ms` } as CSSProperties}>
+    <g data-lane={lane} data-state={state} data-branch={node.side ? 'tool' : undefined}
+      style={{ '--fork-delay': `${delay}ms`, '--join-delay': `${mergeDelay}ms` } as CSSProperties}>
+      {node.trunk && <path className="ds-trace-trunk" d={node.trunk} />}
       <Wire d={wire} />
       {merge && <Wire d={merge} merge />}
       <g transform={`translate(${x} ${y})`}>
@@ -95,6 +96,7 @@ export function ToolTrajectory({ blocks, processing, compact = false, animateEnt
   const rail = useRef<SVGSVGElement>(null)
   const rowState = useContext(TimelineRowStateContext)
   const previous = useRef<Map<string, { node: TrajectoryNode; arrival: number }> | null>(null)
+  const lastEntry = useRef<string | undefined>(undefined)
   const groups = useMemo(() => trajectoryGroups(blocks), [blocks])
   // A queued call only gets its batch ID at dispatch. Keep the text column
   // stationary while lanes appear, merge and leave the live preview.
@@ -141,17 +143,23 @@ export function ToolTrajectory({ blocks, processing, compact = false, animateEnt
     const animate = processing && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const now = performance.now()
     const forkReady = new Map<string, number>()
-    // Two fast reads can arrive already settled in the first live frame. Only
-    // enter the latest dispatch, not older work or a recycled preview row.
-    const latest = compact ? nodes.filter(node => node.state !== 'pending').at(-1)?.fork : undefined
-    const freshFork = latest && rowState?.get('trajectoryFork') !== latest ? latest : undefined
-    if (latest) rowState?.set('trajectoryFork', latest)
+    // A fast call can arrive already settled. Only enter the newest dispatch,
+    // never older results uncovered by a disclosure or a virtual scroll.
+    const latest = nodes.filter(node => node.state !== 'pending' && node.state !== 'context').at(-1)
+    const entry = latest?.fork ? `batch:${latest.fork}` : latest?.side ? `call:${latest.id}` : undefined
+    const fresh = entry && entry !== (rowState?.get('trajectoryEntry') ?? lastEntry.current)
+    if (entry && (compact || latest?.id === blocks.at(-1)?.id)) {
+      lastEntry.current = entry
+      rowState?.set('trajectoryEntry', entry)
+    }
     nodes.forEach((node, index) => {
       const prior = before?.get(node.id)
       const old = prior?.node
       const running = node.state === 'running'
-      const enter = animate && node.state !== 'pending' && (!old
-        ? (before ? compact || running : animateEntry && (running || (freshFork && node.fork === freshFork)))
+      const newSide = node.side && fresh && node === latest && (compact || node.id === blocks.at(-1)?.id)
+      const newFork = compact && fresh && node.fork && node.fork === latest?.fork
+      const enter = animate && node.state !== 'pending' && node.state !== 'context' && (!old
+        ? (before ? running || newSide || (compact && !node.side) : animateEntry && (running || newSide || newFork))
         : (!old.fork && node.fork) || old.state === 'pending')
       if (enter) svg.children[index].classList.add('ds-trace-draw')
       const arrival = enter ? now + DRAW_MS + node.delay : prior?.arrival ?? 0
@@ -162,15 +170,16 @@ export function ToolTrajectory({ blocks, processing, compact = false, animateEnt
     // A fast batch can settle in the same frame as its fork. Let the last
     // incoming highlight reach its node before drawing any return stroke.
     nodes.forEach((node, index) => {
-      if (!node.merge || !node.fork) return
+      if (!node.merge) return
       const old = before?.get(node.id)?.node
       if (old?.merge || (!old && !current.get(node.id)?.arrival)) return
       const group = svg.children[index] as SVGGElement
-      const wait = Math.max(0, (forkReady.get(node.fork) ?? 0) - now)
+      const ready = node.fork ? forkReady.get(node.fork) : current.get(node.id)?.arrival
+      const wait = Math.max(0, (ready ?? 0) - now)
       group.style.setProperty('--trace-wait', `${wait}ms`)
       group.classList.add('ds-trace-merge')
     })
-  }, [nodes, processing, compact, animateEntry, rowState])
+  }, [nodes, processing, compact, animateEntry, rowState, blocks])
 
   const Wrapper = compact ? 'span' : 'div'
   return (

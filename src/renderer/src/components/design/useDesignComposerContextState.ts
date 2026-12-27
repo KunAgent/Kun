@@ -11,6 +11,8 @@ import {
   resolveDesignComposerContextViewTargets,
   type DesignHtmlElementContext
 } from '../../design/design-composer-context'
+import { useUnavailableBoardFiles } from '../../design/canvas/board-files'
+import { acceptedReferenceChips } from '../../design/design-turn-prompt/board-context'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 import { useChatStore } from '../../store/chat-store'
 import { useCanvasShapeStore } from '../../design/canvas/canvas-shape-store'
@@ -127,13 +129,24 @@ export function useDesignComposerContextState({
       )
     })
   }, [designTarget, t])
+  const referenceCandidates = useMemo(() => route === 'design'
+    ? acceptedReferenceChips(canvasDocument, artifacts, visibleTargets, selectedIds, suppressedIds)
+    : [], [route, canvasDocument, artifacts, visibleTargets, selectedIds, suppressedIds])
+  const root = useDesignWorkspaceStore(s => s.workspaceRoot)
+  const missing = useUnavailableBoardFiles(root, referenceCandidates.flatMap(chip => chip.detail ? [chip.detail] : []))
+  const references = useMemo(() => referenceCandidates.filter(chip => !chip.detail || !missing.has(chip.detail)),
+    [referenceCandidates, missing])
   const designContextChips = useMemo(
     () => designContextChipsForRoute({
       route,
       targetChip,
       targets: visibleTargets
+    }).concat(references).map(chip => {
+      if (!chip.versionLabel && !chip.reviewKey) return chip
+      const label = [chip.versionLabel, chip.reviewKey && t(chip.reviewKey), chip.label].filter(Boolean).join(' · ')
+      return { ...chip, label }
     }),
-    [route, targetChip, visibleTargets]
+    [route, targetChip, visibleTargets, references, t]
   )
   const removeDesignContextChip = useCallback((id: string): void => {
     if (isHtmlElementContextChipId(id)) {
@@ -145,6 +158,9 @@ export function useDesignComposerContextState({
     (context: DesignHtmlElementContext | null, promptSeed?: string): void => {
       setHtmlElementContext(context)
       if (promptSeed) {
+        // Re-attaching the same board from AI Modify must undo a previous
+        // removal even if the selected shape id did not change.
+        if (!context) setSuppressedIds(current => new Set([...current].filter(id => id.startsWith('board-reference:'))))
         setInput((current) => {
           if (!current.trim()) return promptSeed
           if (context && promptSeed.includes('<svg ') && promptSeed.includes('data-kun-icon-instance=')) {

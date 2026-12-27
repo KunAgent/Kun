@@ -1,4 +1,6 @@
 import { getProvider } from '../agent/registry'
+import { composerSpeedState } from './thread-composer-speed'
+import { adoptBlankComposerDraft } from './composer-drafts'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import {
@@ -117,7 +119,7 @@ export function createNavigationModeActions(
   const clearSelection = (patch: Partial<ChatState>): void => {
     const state = get()
     if (!state.activeThreadId && state.blocks.length === 0 && !state.busy) {
-      set(patch)
+      set({ ...composerSpeedState(), ...patch })
       return
     }
     const nextWatch = { ...state.watchTurnCompletion }
@@ -144,6 +146,12 @@ export function createNavigationModeActions(
     const activationAllowed = (): boolean => options?.activationGuard?.() !== false
     if (!activationAllowed()) return
     const state = get()
+    // A canvas card can create the first Code thread in the background. Do not
+    // attach the blank Code composer's draft to it via the latest-thread fallback.
+    if (state.route === 'canvas' && !state.activeThreadId && !state.lastCodeThreadId) {
+      set({ route: 'chat' })
+      return
+    }
     const designRegistry = readDesignThreadRegistry()
     const writeRegistry = readWriteThreadRegistry()
     const sddRegistry = readSddThreadRegistry()
@@ -393,12 +401,15 @@ export function createNavigationModeActions(
       set({ error: i18n.t('common:runtimeActionNeedsConnection') })
       return null
     }
-    if (!(await workspaceDirectoryExists(targetWorkspace))) {
+    const exists = await workspaceDirectoryExists(targetWorkspace)
+    if (options.activationGuard?.() === false) return null
+    if (!exists) {
       set({ error: workspaceMissingError() })
       await showWorkspaceMissingDialog(targetWorkspace)
       return null
     }
     const endPinTransition = beginWorkSessionTransition()
+    let activated = false
     try {
       const p = getProvider()
       const external = options.route?.harnessId && options.route.harnessId !== 'kun' ? options.route : undefined
@@ -410,6 +421,7 @@ export function createNavigationModeActions(
             primaryAgentAvailableOnSurface(profile, 'write')
         )
         : undefined
+      if (options.activationGuard?.() === false) return null
       const thread = await p.createThread({
         workspace: targetWorkspace,
         title: options.title?.trim() || WRITE_ASSISTANT_THREAD_TITLE,
@@ -436,6 +448,9 @@ export function createNavigationModeActions(
           ...(personaProfile.systemPrompt ? { systemPrompt: personaProfile.systemPrompt } : {})
         } : {})
       })
+      // A late result must not select itself or take a different draft with it.
+      if (options.activationGuard?.() === false) return null
+      activated = true
       saveWriteThreadRegistry(markWriteThread(
         targetWorkspace,
         thread.id,
@@ -457,12 +472,15 @@ export function createNavigationModeActions(
         threads: s.threads.some((item) => item.id === thread.id) ? s.threads : [thread, ...s.threads],
         error: null
       }))
-      // Select first, as Code does: a new thread is unlisted until its first
-      // message, and the refresh only keeps it once it is the active one.
+      // Only a composer-created session inherits the space's blank draft.
+      // The first send reads it after selection, so move it before selecting.
+      if (route) adoptBlankComposerDraft(get(), thread.id, targetWorkspace)
       await get().selectThread(thread.id)
       await get().refreshThreads()
       return thread.id
     } catch (e) {
+      // A failed creation must not redirect a newer context to Settings either.
+      if (!activated && options.activationGuard?.() === false) return null
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)

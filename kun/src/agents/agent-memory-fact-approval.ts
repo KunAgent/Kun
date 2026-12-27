@@ -8,6 +8,8 @@ import { agentStableId } from './agent-identity-service.js'
 import type { AgentMemoryCandidate } from './agent-memory-capture-types.js'
 import { factScope, newFactSources, planAgentFact } from './agent-memory-facts.js'
 import type { AgentMemoryService } from './agent-memory-service.js'
+import { assertAgentReviewApproval } from './agent-memory-review-evidence.js'
+import { codeMemoryRuntime } from './code-memory-access.js'
 
 export async function approveAgentFact(service: AgentMemoryService, proposal: AgentMemoryCandidate,
   key: string, expectedTargetFingerprint?: string): Promise<string> {
@@ -19,6 +21,8 @@ export async function approveAgentFact(service: AgentMemoryService, proposal: Ag
   if (targetId && (!expectedTargetFingerprint || proposal.targetFingerprint !== expectedTargetFingerprint)) throw conflict()
   const scope = factScope(proposal)
   const store = service.store()
+  const validateReview = () => proposal.tidyUpInputs || proposal.reason?.startsWith('tidy_up:')
+    ? assertAgentReviewApproval(codeMemoryRuntime(service).deps, proposal) : undefined
   const target = targetId ? await service.find(agentId, targetId) : undefined
   if (target && (target.factKey !== factKey || !sameAgentFactScope(target, scope))) throw conflict()
   const inPlace = changeKind === 'reinforce' || changeKind === 'correct'
@@ -32,6 +36,7 @@ export async function approveAgentFact(service: AgentMemoryService, proposal: Ag
       (!inPlace && (existing.agentContext?.originFingerprint !== originFingerprint || existing.supersedes !== targetId ||
         existing.content !== candidate.content))) throw conflict()
     if (!inPlace && target && !target.supersededAt) {
+      await validateReview()
       if (!store.createWithId || canonicalMemoryHash(target) !== expectedTargetFingerprint) throw conflict()
       await store.createWithId(memoryId, { ...candidate, factKey, normalizedValue, scope: existing.scope,
         supersedes: target.id, supersedesExpectedRevision: target.revision, agentContext: existing.agentContext,
@@ -62,6 +67,7 @@ export async function approveAgentFact(service: AgentMemoryService, proposal: Ag
     }, { agent: { agentId, manage: true, expectedFingerprint: expectedTargetFingerprint } })
     return memoryId
   }
+  await validateReview()
   if (!store.createWithId) throw new Error('idempotent memory storage unavailable')
   // A legacy approval implies a lock. A keyed approval confirms only this change, never future changes.
   await store.createWithId(memoryId, {

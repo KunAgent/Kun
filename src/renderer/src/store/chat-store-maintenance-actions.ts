@@ -1,5 +1,6 @@
 import type { ThreadGoal, ThreadGoalStatus, ThreadTodoStatus } from '../agent/types'
 import { getProvider } from '../agent/registry'
+import { isRemoteAnswer } from '../agent/user-input-receipt'
 import type { DesignDocumentTarget } from '../agent/design-task-profile'
 import i18n from '../i18n'
 import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
@@ -50,12 +51,13 @@ import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-sched
 import { applyTodosSnapshot } from './execution-task-actions'
 import { pauseQueuedMessagesForInterrupt, saveQueuedMessagesForThread } from './queued-message-persistence'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
-import { invalidatePendingTurnStarts } from './turn-start-fence'
+import { createTurnStopController, mainRun, type SubscribeToTurns } from './turn-stop'
 import { createMaintenanceRecoveryActions, createMaintenanceSessionActions } from './chat-store-maintenance-recovery-actions'
 
 export type SseAbortRef = { current: AbortController | null }
 
 export type StoreActionContext = {
+  subscribe?: SubscribeToTurns
   set: ChatStoreSet
   get: ChatStoreGet
   sseAbortRef: SseAbortRef
@@ -129,9 +131,13 @@ function settleInterruptedTurn(set: ChatStoreSet, get: ChatStoreGet): void {
   resetBusyRecoveryAttempts()
   clearBusyWatchdog()
   const threadId = get().activeThreadId
+  const queuedMessages = pauseQueuedMessagesForInterrupt(get().queuedMessages)
   set((s) => {
     const out = flushLiveBlocks(s, {
       ...finalizeTurnTiming(s),
+      turnStop: null,
+      lastSettledTurnId: `${threadId}:${s.currentTurnId}`,
+      currentTurnStartedAtMs: null,
       busy: false,
       busyUnconfirmed: false,
       currentTurnId: null,
@@ -145,9 +151,11 @@ function settleInterruptedTurn(set: ChatStoreSet, get: ChatStoreGet): void {
       delete watchTurnCompletion[threadId]
       delete unreadThreadIds[threadId]
     }
-    // Interrupted turns never auto-drain the runtime queue; undelivered
-    // entries pause until the user resumes the queue explicitly.
-    const queuedMessages = pauseQueuedMessagesForInterrupt(s.queuedMessages)
+    const awaitingUserInputThreadIds = { ...s.awaitingUserInputThreadIds }
+    if (threadId) delete awaitingUserInputThreadIds[threadId]
+    const settle = (thread: ChatState['threads'][number]) => thread.id === threadId
+      ? { ...thread, status: 'idle' as const, latestTurnStatus: 'aborted' as const }
+      : thread
     const blocks = settlePendingRuntimeWorkAfterInterrupt(out.blocks ?? s.blocks)
     return {
       ...out,
@@ -155,17 +163,15 @@ function settleInterruptedTurn(set: ChatStoreSet, get: ChatStoreGet): void {
       queuedMessages,
       watchTurnCompletion,
       unreadThreadIds,
-      threads: threadId
-        ? s.threads.map((thread) => thread.id === threadId
-            ? { ...thread, status: 'idle' as const, latestTurnStatus: 'aborted' as const }
-            : thread)
-        : s.threads
+      awaitingUserInputThreadIds,
+      threads: s.threads.map(settle),
+      adeThreads: (s.adeThreads ?? []).map(settle)
     }
   })
   if (threadId) {
     clearWatchedCompletionNotification(threadId)
     invalidateThreadSnapshot(threadId)
-    saveQueuedMessagesForThread(threadId, get().queuedMessages)
+    saveQueuedMessagesForThread(threadId, queuedMessages)
     releaseThreadWorktreeIfNeeded(threadId)
   }
 }
@@ -707,9 +713,29 @@ export function createMaintenanceMetadataActions(
 }
 
 export function createMaintenanceInteractionActions(
-  { set, get, sseAbortRef }: StoreActionContext,
+  { set, get, sseAbortRef, subscribe }: StoreActionContext,
   dependencies: MaintenanceActionDependencies = {}
 ): Pick<ChatState, 'resolveApproval' | 'resolveUserInput' | 'interrupt' | 'cancelToolCall'> {
+  const stop = createTurnStopController({
+    subscribe,
+    read: () => mainRun(get()),
+    publish: (turnStop, error) => set({
+      turnStop,
+      busy: true,
+      ...(turnStop.phase === 'unconfirmed' ? { error: formatRuntimeError(error) } : {})
+    }),
+    request: (threadId, turnId, discard) => getProvider().interruptTurn(threadId, turnId, { discard }),
+    confirmed: (threadId) => {
+      // Only a matching receipt can short-circuit the still-live SSE stream.
+      sseAbortRef.current?.abort()
+      sseAbortRef.current = null
+      settleInterruptedTurn(set, get)
+      void get().refreshThreads()
+      if (get().activeThreadId === threadId && !get().busy && !get().currentTurnId) {
+        void get().recoverActiveTurn({ forceTimeline: true })
+      }
+    }
+  })
   return {
   resolveApproval: async (blockId, decision, choice) => {
     const { blocks } = get()
@@ -783,6 +809,7 @@ export function createMaintenanceInteractionActions(
     const { blocks } = get()
     const block = blocks.find((b) => b.id === blockId)
     if (!block || block.kind !== 'user_input' || block.status !== 'pending') return
+    const answeredElsewhere = () => get().blocks.some((b) => b.id === blockId && isRemoteAnswer(b))
     const p = getProvider()
     try {
       if (action.kind === 'submit') {
@@ -792,14 +819,16 @@ export function createMaintenanceInteractionActions(
         }
         try {
           await p.submitUserInputResponse(block.requestId, action.answers)
+          if (answeredElsewhere()) return
         } catch (fallbackErr) {
+          if (answeredElsewhere()) return
           const activeThreadId = state.activeThreadId
           const currentTurnId = state.currentTurnId
           if (
             getRuntimeErrorCode(fallbackErr) === 'runtime_request_user_input_unsupported' &&
             typeof p.interruptTurn === 'function' &&
-            activeThreadId &&
-            currentTurnId
+            activeThreadId && currentTurnId &&
+            get().activeThreadId === activeThreadId && get().currentTurnId === currentTurnId
           ) {
             const followupText = buildFollowupMessageFromUserInput(block.questions, action.answers)
             set((s) => ({
@@ -818,10 +847,7 @@ export function createMaintenanceInteractionActions(
               )
             }))
             saveQueuedMessagesForThread(activeThreadId, get().queuedMessages)
-            await p.interruptTurn(activeThreadId, currentTurnId)
-            settleInterruptedTurn(set, get)
-            void get().refreshThreads()
-            void get().drainQueuedMessages()
+            await stop()
             return
           }
           throw fallbackErr
@@ -841,6 +867,7 @@ export function createMaintenanceInteractionActions(
         throw new Error(i18n.t('common:runtimeUserInputUnsupported'))
       }
       await p.cancelUserInput(block.requestId)
+      if (answeredElsewhere()) return
       set((s) => ({
         blocks: s.blocks.map((b) =>
           b.id === blockId && b.kind === 'user_input'
@@ -849,6 +876,7 @@ export function createMaintenanceInteractionActions(
         )
       }))
     } catch (e) {
+      if (answeredElsewhere()) return
       const msg = formatRuntimeError(e)
       void window.kunGui.logError('user-input', 'Failed to resolve user input', {
         message: msg,
@@ -878,41 +906,7 @@ export function createMaintenanceInteractionActions(
     }
   },
 
-  interrupt: async (options) => {
-    const { activeThreadId, currentTurnId, busy } = get()
-    if (!activeThreadId || (!currentTurnId && !busy)) return
-    invalidatePendingTurnStarts()
-    const p = getProvider()
-    // Settle the UI before notifying the runtime: a slow or hung
-    // interruptTurn must not keep the stop button unresponsive. The event
-    // stream is aborted first because onDeltas/onTool flip `busy` back on
-    // while the backend turn is still streaming.
-    sseAbortRef.current?.abort()
-    sseAbortRef.current = null
-    settleInterruptedTurn(set, get)
-    try {
-      if (currentTurnId) {
-        await p.interruptTurn(activeThreadId, currentTurnId, { discard: options?.discard === true })
-      }
-    } catch (e) {
-      const msg = formatRuntimeError(e)
-      void window.kunGui.logError('interrupt', 'Failed to interrupt turn', { message: msg }).catch(() => undefined)
-      set({
-        error: msg,
-        ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
-          : {})
-      })
-    }
-    void get().refreshThreads()
-    // Re-sync from the runtime snapshot and re-subscribe the event stream
-    // aborted above; recoverActiveTurn also drains queued messages once the
-    // thread is idle. Skip when the user already moved on to another thread
-    // or a newer stream owns the subscription.
-    if (get().activeThreadId === activeThreadId && sseAbortRef.current === null) {
-      await get().recoverActiveTurn()
-    }
-  },
+  interrupt: (options) => stop(options?.discard),
 
   cancelToolCall: async (threadId, turnId, callId) => {
     const normalizedThreadId = threadId.trim()

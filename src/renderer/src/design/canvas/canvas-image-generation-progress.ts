@@ -287,6 +287,7 @@ export function imageGenerationPlaceholderShapeId(toolCallId: string): string | 
 export function useCanvasImageGenerationProgress(
   enabled: boolean,
   callbacks?: {
+    threadId?: string
     expectedCanvasDocumentKey?: string
     onRetry?: (prompt: string) => void
     onFirstSuccess?: () => void
@@ -294,18 +295,20 @@ export function useCanvasImageGenerationProgress(
 ): void {
   const callbacksRef = useRef(callbacks)
   callbacksRef.current = callbacks
+  const threadId = callbacks?.threadId
   const expectedCanvasDocumentKey = callbacks?.expectedCanvasDocumentKey
   useEffect(() => {
     if (!enabled) return
-    const canvasDocumentReady = (): boolean => (
-      !expectedCanvasDocumentKey ||
-      useCanvasShapeStore.getState().documentKey === expectedCanvasDocumentKey
-    )
+    const canvasDocumentReady = (): boolean => {
+      const chat = useChatStore.getState()
+      if (threadId && (chat.activeThreadId !== threadId || chat.threadLoadingId === threadId)) return false
+      return !expectedCanvasDocumentKey || useCanvasShapeStore.getState().documentKey === expectedCanvasDocumentKey
+    }
     const apply = (): void => {
       if (!canvasDocumentReady()) return
       const result = reconcileImageGenerationProgress(useChatStore.getState().blocks)
       useImageGenerationProgressStore.getState().replaceEntries(result.entries)
-      if (result.opened) requestCodeCanvasPanelOpen()
+      if (result.opened) requestCodeCanvasPanelOpen({ threadId })
       if (result.succeeded) callbacksRef.current?.onFirstSuccess?.()
     }
     const seedAndApply = (): void => {
@@ -332,7 +335,7 @@ export function useCanvasImageGenerationProgress(
       unsubscribeBoardLayout()
       useImageGenerationProgressStore.setState({ entries: {} })
     }
-  }, [enabled, expectedCanvasDocumentKey])
+  }, [enabled, expectedCanvasDocumentKey, threadId])
 }
 
 /** Failed placeholder entries for a host-rendered retry chip. */

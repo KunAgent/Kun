@@ -1,4 +1,10 @@
 {
+  "kunObserver": "학습 도우미",
+  "kunObserverDesc": "Code 대화에서는 이 도우미를 사용하지 않습니다. 로컬 규칙과 일치하지 않으면 외부 에이전트를 포함한 방금 완료된 작업을 분석합니다. 요청의 표시 문구, 최종 답변 및 변경 키워드만 선택한 모델로 보냅니다. 매 턴 최대 한 번이며 비용이 발생할 수 있습니다. 모델 변경 또는 학습 재활성화 시 다시 승인해야 합니다.",
+  "kunObserverAllow": "이 모델의 향후 대화 분석 허용",
+  "kunObserverMissing": "모델 제공업체에서 텍스트 모델을 설정하세요.",
+  "kunTermLearning": "한마디 배우기",
+  "kunTermLearningDesc": "Code에서는 에이전트가 답변에서 직접 설명합니다. 다른 대화에서는 작업 후 짧은 팁이 표시될 수 있습니다. 입력 중 기기에서 프로젝트 용어집을 검색하고 자동 인용을 허용한 일치 항목만 첨부합니다. 꺼도 저장된 용어는 유지됩니다.",
   "settingsIaGroupGeneral": "일반",
   "settingsIaGroupModels": "모델",
   "settingsIaGroupAssistant": "Kun 에이전트",

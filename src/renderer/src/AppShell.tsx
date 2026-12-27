@@ -9,8 +9,12 @@ import {
 } from '@shared/desktop-title-bar'
 import { installSidebarActivityLifecycle } from './sidebar-activity-lifecycle'
 import { useChatStore } from './store/chat-store'
+import { installMobileQueueSync } from './store/mobile-queue-sync'
+import { getProvider } from './agent/registry'
 import { startBackgroundThreadSync } from './store/chat-background-sync'
+import { watchLocalAgentCatalog } from './store/local-agent-discovery'
 import { RuntimeStatusToast } from './components/RuntimeStatusToast'
+import { ChatTranslationHost } from './components/chat/translation/chat-translation'
 import { ToastDock } from './toast/ToastDock'
 import i18n from './i18n'
 import { ProtectedRendererSurface } from './extensions/ProtectedRendererSurface'
@@ -28,7 +32,7 @@ import { useDailyNotesWorkbenchSync } from './components/rooms/daily-notes-workb
 import { WorkbenchFlash } from './components/rooms/workbench-flash'
 import { useRemoteSurface } from './mobile/use-remote-surface'
 import { useRemoteReconnectRecovery } from './use-remote-reconnect-recovery'
-import { clearCurrentlyVisibleUnreadCompletions } from './store/unread-completions'
+import { clearCurrentlyVisibleUnreadCompletions, clearUnreadCompletion } from './store/unread-completions'
 import { startActivityFeed, stopActivityFeed, useActivityStore } from './store/activity-store'
 import { startPetActivityPublisher, stopPetActivityPublisher } from './pets/pet-publisher'
 import {
@@ -36,8 +40,9 @@ import {
   stopActivityNotifications
 } from './store/activity-notifications'
 import { appBadgeInputFromChatState, syncAppBadgeCount } from './store/app-badge'
+import { useRuntimeAttention, watchRuntimeAttention } from './store/runtime-attention'
 import { useAdeEnabled } from './components/ade/use-ade-enabled'
-import { KunLoader } from './components/KunLoader'
+import { ConversationLoading } from './components/chat/ConversationLoading'
 import { trimRendererMemoryCaches } from './lib/renderer-memory-caches'
 
 const extensionSettingsService = new RuntimeExtensionSettingsService()
@@ -108,7 +113,7 @@ export async function prepareInitialMobileApp(): Promise<void> {
 }
 
 function RouteFallback(): React.ReactElement {
-  return <KunLoader fill label={i18n.t('loading')} />
+  return <ConversationLoading label={i18n.t('loading')} />
 }
 
 export default function AppShell(): React.ReactElement {
@@ -123,6 +128,13 @@ export default function AppShell(): React.ReactElement {
   useDailyNotesWorkbenchSync(surface === 'desktop')
   const { enabled: adeEnabled } = useAdeEnabled()
   const initialSetupOpen = useChatStore((s) => s.initialSetupOpen)
+  const runtimeReady = useChatStore((s) => s.runtimeConnection === 'ready')
+  useEffect(() => {
+    if (surface === 'desktop' && runtimeReady && !window.kunGui?.isRemoteWeb) return watchRuntimeAttention()
+  }, [surface, runtimeReady])
+  useEffect(() => {
+    if (surface === 'desktop' && runtimeReady && !initialSetupOpen) return watchLocalAgentCatalog()
+  }, [surface, runtimeReady, initialSetupOpen])
   const platform = typeof window !== 'undefined' ? window.kunGui?.platform ?? 'unknown' : 'unknown'
   const appEnvironment = typeof window !== 'undefined' ? window.kunGui?.appEnvironment : undefined
   const desktopTitleBarMode = typeof window !== 'undefined'
@@ -138,6 +150,11 @@ export default function AppShell(): React.ReactElement {
 
   useEffect(() => installSidebarActivityLifecycle(useChatStore), [])
   useEffect(() => startBackgroundThreadSync(), [])
+  useEffect(() => {
+    const link = window.kunGui?.mobileLink
+    if (!link?.onQueueChanged || !runtimeReady) return
+    return installMobileQueueSync(link.onQueueChanged, useChatStore, getProvider())
+  }, [runtimeReady])
 
   // The ADE activity feed is app-level: while the lab flag is on it
   // stays live across routes so worker completions and waits still notify —
@@ -194,11 +211,11 @@ export default function AppShell(): React.ReactElement {
       const state = useChatStore.getState()
       const rows = useActivityStore.getState().rows
       const inputs = [state.threads, state.unreadThreadIds, state.awaitingUserInputThreadIds,
-        state.watchTurnCompletion, state.scheduledThreadActivities, state.activeThreadId, state.busy, rows]
+        state.watchTurnCompletion, state.scheduledThreadActivities, state.activeThreadId, state.busy, rows, useRuntimeAttention.getState().snapshot]
       if (inputs.length === lastInputs.length && inputs.every((value, index) => value === lastInputs[index])) return
       lastInputs = inputs
       // Dock badge = the same "needs you" list the sidebar panel renders.
-      syncAppBadgeCount(appBadgeInputFromChatState(state, rows))
+      syncAppBadgeCount({ ...appBadgeInputFromChatState(state, rows), snapshot: useRuntimeAttention.getState().snapshot })
     }
     const clearVisible = (): void => {
       const state = useChatStore.getState()
@@ -217,6 +234,7 @@ export default function AppShell(): React.ReactElement {
       }
       syncBadge()
     })
+    const unsubscribeAttention = useRuntimeAttention.subscribe(syncBadge)
     const unsubscribeActivity = useActivityStore.subscribe(
       (state, prevState) => {
         if (state.rows === prevState.rows) return
@@ -229,9 +247,18 @@ export default function AppShell(): React.ReactElement {
     window.addEventListener('focus', onAttentionChanged)
     window.addEventListener('blur', onAttentionChanged)
     document.addEventListener('visibilitychange', onAttentionChanged)
+    const offRead = window.kunGui?.mobileLink?.onCompletionRead?.((threadId, turnId) => {
+      const state = useChatStore.getState()
+      const thread = state.threads.find(item => item.id === threadId)
+      if (thread?.latestTurnId !== turnId) return
+      const unreadThreadIds = clearUnreadCompletion(state.unreadThreadIds, threadId)
+      if (unreadThreadIds !== state.unreadThreadIds) useChatStore.setState({ unreadThreadIds })
+    })
     return () => {
+      offRead?.()
       unsubscribe()
       unsubscribeActivity()
+      unsubscribeAttention()
       window.removeEventListener('focus', onAttentionChanged)
       window.removeEventListener('blur', onAttentionChanged)
       document.removeEventListener('visibilitychange', onAttentionChanged)
@@ -271,7 +298,7 @@ export default function AppShell(): React.ReactElement {
               >
                 <SettingsRouteView />
               </ProtectedRendererSurface>
-            ) : surface === 'mobile' ? <MobileApp /> : <WorkbenchView />}
+            ) : surface === 'mobile' ? <MobileApp /> : <ChatTranslationHost><WorkbenchView /></ChatTranslationHost>}
           </Suspense>
         </div>
         <ToastDock />

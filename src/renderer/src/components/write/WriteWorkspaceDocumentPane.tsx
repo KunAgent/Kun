@@ -14,6 +14,8 @@ import { WorkbenchSurfaceErrorBoundary } from '../WorkbenchSurfaceErrorBoundary'
 import type { WriteEditorSelectionState, WriteMarkdownEditorHandle } from './WriteMarkdownEditor'
 import { WriteMarkdownEditor } from './WriteMarkdownEditor'
 import { WriteWorkspaceStart } from './WriteWorkspaceStart'
+import { WorkImmersiveReader, canExitWorkFocus } from './WorkImmersiveReader'
+import { useWorkReadPreferences } from './work-read-preferences'
 import { WriteImageLightboxHost } from './WriteImageLightboxHost'
 import { WriteImagePreview } from './WriteImagePreview'
 import { useWritePdfRenderer } from './write-pdf-renderer-context'
@@ -183,6 +185,8 @@ export function WriteWorkspaceDocumentPane({
 }: Props): ReactElement {
   const { t } = useTranslation('common')
   const PdfRenderer = useWritePdfRenderer()
+  const reading = activeFileIsText && readOnly && !renderSafety.readOnly && editorSurface === 'document'
+  const preferences = useWorkReadPreferences((state) => reading ? state.preferences : null)
   const selectionCallbackRef = useRef(onSelectionChange)
   selectionCallbackRef.current = onSelectionChange
   const handleOfficeSelection = useCallback((next: import('@shared/office-document').WorkspaceOfficeSelection) => {
@@ -190,9 +194,10 @@ export function WriteWorkspaceDocumentPane({
   }, [])
 
   useEffect(() => {
+    if (!focused) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (
-        activeFileIsText &&
+        (activeFileIsText || (activeFileIsPdf && !pdfView)) &&
         !isWriteFocusModeFormControl(event.target) &&
         isWriteFocusModeShortcut(event)
       ) {
@@ -200,17 +205,17 @@ export function WriteWorkspaceDocumentPane({
         onFocusModeChange(!focusMode)
         return
       }
-      if (focusMode && event.key === 'Escape' && !event.defaultPrevented) {
+      if (focusMode && canExitWorkFocus(event)) {
         onFocusModeChange(false)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [activeFileIsText, focusMode, onFocusModeChange])
+  }, [activeFileIsText, activeFileIsPdf, pdfView, focused, focusMode, onFocusModeChange])
 
   useEffect(() => {
-    if (!activeFileIsText && focusMode) onFocusModeChange(false)
-  }, [activeFileIsText, focusMode, onFocusModeChange])
+    if (!activeFileIsText && !activeFileIsPdf && focusMode) onFocusModeChange(false)
+  }, [activeFileIsText, activeFileIsPdf, focusMode, onFocusModeChange])
 
   if (!activeFilePath) {
     if (workspaceLoading) {
@@ -256,13 +261,33 @@ export function WriteWorkspaceDocumentPane({
     )
   }
 
+  const focusButton = (
+      <button
+        type="button"
+        onClick={() => onFocusModeChange(!focusMode)}
+        className={`${focusMode ? 'absolute right-2 top-2 z-30 sm:right-0 sm:top-0' : 'absolute right-3 top-3 z-30 opacity-45 hover:opacity-100'} inline-flex h-9 w-9 items-center justify-center rounded-xl border border-ds-border bg-ds-card/95 text-ds-muted shadow-[0_12px_28px_rgba(20,47,95,0.12)] backdrop-blur-xl transition hover:bg-ds-hover hover:text-ds-ink`}
+        title={`${t(!focusMode && readOnly ? 'workImmersiveReading' : focusMode ? 'writeFocusModeExit' : 'writeFocusModeEnter')} · ${focusMode ? 'Esc' : t('writeFocusModeShortcut')}`}
+        aria-label={t(focusMode ? 'writeFocusModeExit' : 'writeFocusModeEnter')}
+        aria-pressed={focusMode}
+        aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
+      >
+        {focusMode
+          ? <Minimize2 className="h-4 w-4" strokeWidth={1.85} />
+          : <Maximize2 className="h-4 w-4" strokeWidth={1.85} />}
+      </button>
+  )
+
   if (activeFileIsPdf) {
     return (
       <WorkbenchSurfaceErrorBoundary
         surface="write-document-preview"
         resetKey={`${activeFilePath ?? ''}:${documentEpoch}`}
       >
+        {focusMode && (pdfView ? focusButton : (
+          <WorkImmersiveReader pane={editorPaneRef} pdf>{focusButton}</WorkImmersiveReader>
+        ))}
         <PdfRenderer
+          rememberReading
           filePath={activeFilePath}
           dataBase64={pdfDataBase64}
           size={fileSize}
@@ -415,20 +440,12 @@ export function WriteWorkspaceDocumentPane({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <button
-        type="button"
-        onClick={() => onFocusModeChange(!focusMode)}
-        className={`${focusMode ? 'absolute right-2 top-2 z-30 sm:right-0 sm:top-0' : 'absolute right-3 top-3 z-30 opacity-45 hover:opacity-100'} inline-flex h-9 w-9 items-center justify-center rounded-xl border border-ds-border bg-ds-card/95 text-ds-muted shadow-[0_12px_28px_rgba(20,47,95,0.12)] backdrop-blur-xl transition hover:bg-ds-hover hover:text-ds-ink`}
-        title={`${t(focusMode ? 'writeFocusModeExit' : 'writeFocusModeEnter')} · ${focusMode ? 'Esc' : t('writeFocusModeShortcut')}`}
-        aria-label={t(focusMode ? 'writeFocusModeExit' : 'writeFocusModeEnter')}
-        aria-pressed={focusMode}
-        aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
-      >
-        {focusMode
-          ? <Minimize2 className="h-4 w-4" strokeWidth={1.85} />
-          : <Maximize2 className="h-4 w-4" strokeWidth={1.85} />}
-      </button>
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      data-work-read-font={preferences?.font} data-work-read-soft={preferences?.soft || undefined}
+      style={preferences ? { '--work-read-size': `${preferences.size}px` } as React.CSSProperties : undefined}>
+      {reading ? focusMode && (
+        <WorkImmersiveReader pane={editorPaneRef}>{focusButton}</WorkImmersiveReader>
+      ) : focusButton}
       {renderSafety.notice !== 'none' ? (
         <div className="shrink-0 border-b border-amber-200/80 bg-amber-50/90 px-5 py-3 text-[12.5px] leading-5 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/35 dark:text-amber-100 sm:px-6">
           <div className="font-semibold">{fileGuardMessage}</div>
@@ -449,7 +466,7 @@ export function WriteWorkspaceDocumentPane({
               documentEpoch={documentEpoch}
               readOnly={readOnly}
               completionModel={inlineCompletion.model}
-              completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
+              completionEnabled={!readOnly && inlineCompletion.enabled && inlineCompletionApiReady}
               completionDebounceMs={inlineCompletion.debounceMs}
               completionMinAcceptScore={inlineCompletion.minAcceptScore}
               completionLongEnabled={inlineCompletion.longCompletionEnabled}
@@ -475,7 +492,7 @@ export function WriteWorkspaceDocumentPane({
               documentEpoch={documentEpoch}
               readOnly={readOnly}
               completionModel={inlineCompletion.model}
-              completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
+              completionEnabled={!readOnly && inlineCompletion.enabled && inlineCompletionApiReady}
               completionDebounceMs={inlineCompletion.debounceMs}
               completionMinAcceptScore={inlineCompletion.minAcceptScore}
               completionLongEnabled={inlineCompletion.longCompletionEnabled}
@@ -489,6 +506,7 @@ export function WriteWorkspaceDocumentPane({
               onImagePasteSaved={onImagePasteSaved}
               onImagePasteError={onImagePasteError}
               onReviewStateChange={onMarkdownReviewStateChange}
+              publishToPanels={focused}
               handleRef={markdownHandleRef}
             />
           )}

@@ -1,3 +1,4 @@
+import { SessionWatchButton } from '../rooms/SessionWatchButton'
 import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Loader2 } from 'lucide-react'
@@ -22,6 +23,7 @@ import { readThreadWorktreeRegistry } from '../../lib/thread-worktree-registry'
 import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { resolveProjectWorkspacePath } from '../../lib/worktree-project-path'
 import { useChatStore } from '../../store/chat-store'
+import { canTargetWorkbenchThread, useProjectPreview } from '../../history-reference/project-preview-state'
 import { hasLivePendingUserInput } from '../../store/chat-store-runtime-helpers'
 import { trajectoryUiState, useTrajectoryUiStore } from '../../store/trajectory-ui-store'
 import { WorkspaceModeTabs } from '../chat/WorkspaceModeTabs'
@@ -111,7 +113,8 @@ export function WindowsFusedTopBar({
   )
 
   const threads = useChatStore((s) => s.threads)
-  const activeThreadId = useChatStore((s) => s.activeThreadId)
+  const preview = useProjectPreview()
+  const activeThreadId = useChatStore((s) => preview ? null : s.activeThreadId)
   const blocks = useChatStore((s) => s.blocks)
   const currentTurnId = useChatStore((s) => s.currentTurnId)
   const currentTurnUserId = useChatStore((s) => s.currentTurnUserId)
@@ -196,7 +199,7 @@ export function WindowsFusedTopBar({
     : terminalTooltip
 
   const toggleTrajectory = (): void => {
-    if (!activeThreadId) return
+    if (!activeThreadId || !canTargetWorkbenchThread(activeThreadId)) return
     updateTrajectoryUi(
       activeThreadId,
       trajectoryOpen
@@ -211,7 +214,8 @@ export function WindowsFusedTopBar({
   }
 
   const jumpToPendingQuestion = (): void => {
-    if (activeThreadId && trajectoryOpen) {
+    if (!activeThreadId || !canTargetWorkbenchThread(activeThreadId)) return
+    if (trajectoryOpen) {
       updateTrajectoryUi(activeThreadId, { view: 'chat' })
     }
     focusPendingUserInputPrompt()
@@ -278,7 +282,16 @@ export function WindowsFusedTopBar({
         {isChatSurface ? (
           <>
             <div className="ds-win-session-identity" data-active-thread-id={activeThreadId ?? undefined}>
-              {activeThread ? (
+              {preview ? (
+                <>
+                  <div className="ds-win-session-title-row">
+                    <span className="ds-win-session-title ds-no-drag" title={preview.row.session.title}>
+                      {preview.row.session.title || preview.row.session.sessionId}
+                    </span>
+                  </div>
+                  <div className="ds-win-session-meta">{preview.row.label} · {t('codexHistoryReadOnly')}</div>
+                </>
+              ) : activeThread ? (
                 <>
                   <div className="ds-win-session-title-row">
                     <span
@@ -339,6 +352,7 @@ export function WindowsFusedTopBar({
             <div className="ds-win-drag-spacer" data-win-drag-spacer aria-hidden="true" />
 
             <div className="ds-win-task-controls ds-no-drag">
+              {activeThreadId && <SessionWatchButton key={activeThreadId} threadId={activeThreadId} compact={isCompact} />}
               {isActiveThreadRefreshing(threadRefreshingId, activeThreadId) ? (
                 <span
                   className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-ds-muted"
@@ -508,7 +522,7 @@ export function WindowsFusedTopBar({
                 onToggleRightWorkspace={onToggleRightWorkspace}
                 onOpenCommandPalette={onOpenCommandPalette}
                 commandPaletteShortcut={commandPaletteShortcut}
-                extensionTopBarActions={extensionTopBarActions}
+                extensionTopBarActions={preview ? [] : extensionTopBarActions}
                 onExtensionCommand={onExtensionCommand}
               />
 

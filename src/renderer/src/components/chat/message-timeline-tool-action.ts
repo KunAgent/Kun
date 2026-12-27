@@ -1,6 +1,6 @@
-import type { ToolBlock } from '../../agent/types'
+import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { displayedAcpToolKind } from '../../agent/tool-presentation'
-import { isFastContextToolBlock } from './fast-context-card-copy'
+import { isBridgedFastContextToolName } from './fast-context-card-copy'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
@@ -45,61 +45,72 @@ export function xGrokActionKey(block: ToolBlock): string | undefined {
   }
 }
 
-/**
- * Short, action-only label for the live status row.
- *
- * Deliberately ignores tool arguments: paths, search patterns, shell commands
- * and raw summaries stay in the expandable process detail instead of stretching
- * the one-line progress label. Classification trusts the structured tool name
- * and tool kind, never the rendered summary text.
- */
-export function summarizeToolLiveAction(block: ToolBlock, t: Translate): string {
+const acpNames: Record<string, string> = {
+  read: 'read', search: 'search', execute: 'shell', edit: 'edit', delete: 'edit', move: 'edit', 'fs.write': 'write'
+}
+
+export type LiveToolAction = 'read' | 'search' | 'edit' | 'run' | 'list' | 'delegate' | 'working'
+
+/** Shared by the glyph and translated verb. Never match a title, path or command. */
+export function toolLiveAction(block: ToolBlock): LiveToolAction {
+  const acp = displayedAcpToolKind(block) ?? ''
+  const toolName = acpNames[acp] ?? (typeof block.meta?.toolName === 'string'
+    ? block.meta.toolName.trim().toLowerCase() : '')
+  if (block.toolKind === 'command_execution') return 'run'
+  if (READ_TOOLS.has(toolName)) return 'read'
+  if (SEARCH_TOOLS.has(toolName)) return 'search'
+  if (EDIT_TOOLS.has(toolName)) return 'edit'
+  if (RUN_TOOLS.has(toolName)) return 'run'
+  if (LIST_TOOLS.has(toolName)) return 'list'
+  if (DELEGATE_TOOLS.has(toolName)) return 'delegate'
+  // Use the named call, not the title or the legacy result payload of a historical card.
+  if (xGrokActionKey(block) || isBridgedFastContextToolName(toolName)) return 'search'
+  if (acp) {
+    const presentation = block.meta?.toolPresentation as { name?: unknown; server?: unknown } | undefined
+    if (isBridgedFastContextToolName(presentation?.name, presentation?.server)) return 'search'
+  }
+  return block.toolKind === 'file_change' ? 'edit' : 'working'
+}
+
+/** Short, action-only label. Raw arguments stay in the expandable process details. */
+export function summarizeToolLiveAction(block: ToolBlock, t: Translate, action = toolLiveAction(block)): string {
   const ultra = block.status === 'running' && ultraActionKey(block)
   if (ultra) return `${t(ultra)} · Ultra`
   const xAction = xGrokActionKey(block)
   if (xAction) return t(xAction, { context: 'live' })
-  const acp = displayedAcpToolKind(block) ?? ''
-  const acpNames: Record<string, string> = { read: 'read', search: 'search', execute: 'shell',
-    edit: 'edit', delete: 'edit', move: 'edit', 'fs.write': 'write' }
-  const toolName = acpNames[acp] ?? (typeof block.meta?.toolName === 'string'
-    ? block.meta.toolName.trim().toLowerCase() : '')
   // Localized fallbacks keep non-en/zh locales readable if the live keys are
   // not translated there yet.
-  const read = (): string => t('toolLiveActionRead', { defaultValue: t('toolBuiltinRead') })
-  const search = (): string => t('toolLiveActionSearch', { defaultValue: t('toolBuiltinGrep') })
-  const edit = (): string => t('toolLiveActionEdit', { defaultValue: t('toolBuiltinEdit') })
-  const run = (): string => t('toolLiveActionRun', { defaultValue: t('toolActionCommand') })
-  const list = (): string => t('toolLiveActionList', { defaultValue: t('toolBuiltinLs') })
-  const delegate = (): string => t('toolLiveActionDelegate', { defaultValue: t('toolActionTool') })
-  const generic = (): string => t('toolLiveActionGeneric', { defaultValue: t('toolActionTool') })
-
-  if (isFastContextToolBlock(block)) return search()
-  if (block.toolKind === 'command_execution') return run()
-  if (READ_TOOLS.has(toolName)) return read()
-  if (SEARCH_TOOLS.has(toolName)) return search()
-  if (EDIT_TOOLS.has(toolName) || block.toolKind === 'file_change') return edit()
-  if (RUN_TOOLS.has(toolName)) return run()
-  if (LIST_TOOLS.has(toolName)) return list()
-  if (DELEGATE_TOOLS.has(toolName)) return delegate()
-  return generic()
+  switch (action) {
+    case 'read': return t('toolLiveActionRead', { defaultValue: t('toolBuiltinRead') })
+    case 'search': return t('toolLiveActionSearch', { defaultValue: t('toolBuiltinGrep') })
+    case 'edit': return t('toolLiveActionEdit', { defaultValue: t('toolBuiltinEdit') })
+    case 'run': return t('toolLiveActionRun', { defaultValue: t('toolActionCommand') })
+    case 'list': return t('toolLiveActionList', { defaultValue: t('toolBuiltinLs') })
+    case 'delegate': return t('toolLiveActionDelegate', { defaultValue: t('toolActionTool') })
+    case 'working': return t('toolLiveActionGeneric', { defaultValue: t('toolActionTool') })
+  }
 }
 
-/**
- * Child-agent activity projected into the parent turn's live status. A nested
- * tool contributes only its action word; phases without a tool return
- * undefined so the parent row keeps its own wording.
- */
-export function childActivityLiveAction(
-  activity: { phase?: string; toolName?: string },
-  t: Translate
-): string | undefined {
-  const toolName = typeof activity.toolName === 'string' ? activity.toolName.trim().toLowerCase() : ''
-  if (!toolName) return undefined
-  return summarizeToolLiveAction({
+/** Never look beyond the current turn, including when a previous tool was interrupted. */
+export function latestRunningTool(blocks: readonly ChatBlock[], turnId?: string): ToolBlock | undefined {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]
+    if (block.kind === 'user' || (turnId && block.turnId && block.turnId !== turnId)) break
+    if (block.kind === 'tool' && block.status === 'running' && (!turnId || block.turnId === turnId)) return block
+  }
+}
+
+/** Project only a child's structured tool name, never its free-form label. */
+export function liveProgressTool(parent: ToolBlock): ToolBlock {
+  const child = parent.meta?.child as { activity?: { toolName?: unknown } } | undefined
+  const name = child?.activity?.toolName
+  const toolName = typeof name === 'string' ? name.trim().toLowerCase() : ''
+  if (!toolName) return parent
+  return {
     kind: 'tool',
     id: 'child-activity',
     summary: toolName,
     status: 'running',
     meta: { toolName }
-  }, t)
+  }
 }

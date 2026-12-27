@@ -236,7 +236,7 @@ async function main() {
     const selectedDay = page => page.locator('.daily-notes').getAttribute('data-selected-day')
     const openOriginal = async page => {
       await page.getByRole('button', { name: '查看日记原文', exact: true }).click()
-      await page.getByRole('textbox', { name: '每日待办与笔记' }).waitFor()
+      await page.getByRole('textbox', { name: '待办', exact: true }).waitFor()
     }
     const taskTitle = (page, title) => page.getByRole('button', { name: `${title}: 查看待办详情`, exact: true })
     const resizeNotes = (width, height) => application.evaluate(({ BrowserWindow }, [w, h]) => {

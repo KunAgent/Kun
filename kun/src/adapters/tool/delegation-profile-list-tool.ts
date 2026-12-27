@@ -61,8 +61,8 @@ export function buildListSubagentProfilesTool(
           nextOffset,
           profiles: page,
           guidance: useExistingAgents
-            ? 'Pass an exact id as delegate_task.profile, worker_create.profile, or a Graph task profile; omit it for automatic routing. ' +
-              'engine names who runs the role; lanes say where it can run now (ok, unchecked, or the reason it cannot).'
+            ? 'Use an exact id in the profile field of an available tool, or omit it for automatic routing. ' +
+              'engine identifies the runtime. lanes describe role compatibility, not permission to dispatch.'
             : 'Reusable profiles are disabled. Define a one-run role with delegate_task.custom_agent.'
         }
       }

@@ -1,6 +1,6 @@
 import { usePaperSpaceStore } from '../../../paper/paper-space-store'
 import { useRef, useState, type ReactElement } from 'react'
-import { ChevronDown, ChevronUp, Loader2, Plus } from 'lucide-react'
+import { Loader2, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import { titleKey as normalizedTitleKey } from '@shared/paper/paper-search'
@@ -110,25 +110,4 @@ export function ImportButton({
   )
 }
 
-/** Abstract with an expand/collapse affordance (site-like card body). */
-export function ExpandableAbstract({ text }: { text: string }): ReactElement {
-  const { t } = useTranslation('common')
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="mt-1.5">
-      <p
-        className={`text-[11.5px] leading-[1.45] text-ds-muted ${open ? '' : 'line-clamp-3'}`}
-      >
-        {text}
-      </p>
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="mt-0.5 inline-flex items-center gap-0.5 text-[10.5px] font-medium text-accent transition hover:brightness-110"
-      >
-        {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-        {open ? t('writePaperDiscoverShowLess') : t('writePaperDiscoverShowMore')}
-      </button>
-    </div>
-  )
-}
+export { PaperAbstract as ExpandableAbstract } from '../reader/PaperAbstract'

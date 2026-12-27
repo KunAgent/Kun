@@ -35,8 +35,6 @@ const DEFAULT_MAX_BYTES = 16 * 1024 * 1024
 
 export class ItemIndexView {
   readonly latest = new Map<string, ItemIndexRow>()
-  readonly order: string[] = []
-  readonly positions = new Map<string, number>()
   /** Count latest items per turn, including private model context. */
   readonly turnItemCounts = new Map<string, number>()
   readonly publicRows: ItemIndexRow[] = []
@@ -57,8 +55,6 @@ export class ItemIndexView {
       this.turnItemCounts.set(row.turnId, (this.turnItemCounts.get(row.turnId) ?? 0) + 1)
     }
     if (!previous) {
-      this.positions.set(row.itemId, this.order.length)
-      this.order.push(row.itemId)
       this.latest.set(row.itemId, row)
       this.estimatedBytes += estimateRowBytes(row)
       if (row.isPublic) this.appendPublicRow(row)
@@ -94,9 +90,9 @@ export class ItemIndexView {
     this.publicRows.length = 0
     this.publicPositions.clear()
     this.anchorPositions.clear()
-    for (const itemId of this.order) {
-      const row = this.latest.get(itemId)
-      if (row?.isPublic) this.appendPublicRow(row)
+    // Updating an existing key preserves its first insertion position.
+    for (const row of this.latest.values()) {
+      if (row.isPublic) this.appendPublicRow(row)
     }
   }
 }
@@ -108,8 +104,8 @@ export class ItemIndexViewCache {
     lastAccessedAt: number
   }>()
   private readonly inflight = new Map<string, Promise<ItemIndexView | null>>()
-  private resetGeneration = 0
-  private readonly sourceGenerations = new Map<string, number>()
+  private nextGeneration = 0
+  private readonly activeSources = new Map<string, { id: number; users: number }>()
   private hits = 0
   private hydrations = 0
   private incrementalUpdates = 0
@@ -139,34 +135,46 @@ export class ItemIndexViewCache {
   ): Promise<ItemIndexView | null> {
     const cached = this.get(sourcePath, identity, rowCount)
     if (cached) return cached
-    const key = `${sourcePath}\0${identityKey(identity)}\0${rowCount}`
-    const existing = this.inflight.get(key)
-    if (existing) return existing
-    const startedGeneration = this.currentGeneration(sourcePath)
-    this.hydrations += 1
-    const run = load().then((view) => {
-      if (view && view.rowCount === rowCount && this.currentGeneration(sourcePath) === startedGeneration) {
-        this.publish(sourcePath, identity, view)
-      }
-      return view
-    }).finally(() => {
-      if (this.inflight.get(key) === run) this.inflight.delete(key)
+    return this.withGeneration(sourcePath, async (generation) => {
+      const key = `${generation}:${identityKey(identity)}:${rowCount}`
+      const existing = this.inflight.get(key)
+      if (existing) return existing
+      this.hydrations += 1
+      const run = load().then((view) => {
+        if (view && view.rowCount === rowCount) this.publish(sourcePath, identity, view, generation)
+        return view
+      }).finally(() => this.inflight.delete(key))
+      this.inflight.set(key, run)
+      return run
     })
-    this.inflight.set(key, run)
-    return run
   }
 
-  currentGeneration(sourcePath: string): string {
-    return `${this.resetGeneration}:${this.sourceGenerations.get(sourcePath) ?? 0}`
+  // Only outstanding readers/writers need a fence. Never retain a tombstone
+  // per deleted thread. Reopening the path gets a distinct id, even if its
+  // file identity is unchanged and a previous read has not settled yet.
+  async withGeneration<T>(sourcePath: string, work: (id: number) => Promise<T>): Promise<T> {
+    let active = this.activeSources.get(sourcePath)
+    if (!active) {
+      active = { id: ++this.nextGeneration, users: 0 }
+      this.activeSources.set(sourcePath, active)
+    }
+    active.users++
+    try {
+      return await work(active.id)
+    } finally {
+      if (--active.users === 0 && this.activeSources.get(sourcePath) === active) {
+        this.activeSources.delete(sourcePath)
+      }
+    }
   }
 
   publish(
     sourcePath: string,
     identity: ItemIndexSourceIdentity,
     view: ItemIndexView,
-    expectedGeneration = this.currentGeneration(sourcePath)
+    expectedGeneration?: number
   ): void {
-    if (expectedGeneration !== this.currentGeneration(sourcePath)) return
+    if (expectedGeneration !== undefined && expectedGeneration !== this.activeSources.get(sourcePath)?.id) return
     this.entries.delete(sourcePath)
     if (view.estimatedBytes > this.maxBytes) return
     this.entries.set(sourcePath, { identity, view, lastAccessedAt: this.now() })
@@ -178,12 +186,12 @@ export class ItemIndexViewCache {
     before: ItemIndexSourceIdentity
     after: ItemIndexSourceIdentity
     expectedRows: number
-    expectedGeneration?: string
+    expectedGeneration?: number
     row: ItemIndexRow
   }): void {
     if (
       input.expectedGeneration !== undefined &&
-      input.expectedGeneration !== this.currentGeneration(input.sourcePath)
+      input.expectedGeneration !== this.activeSources.get(input.sourcePath)?.id
     ) return
     const entry = this.entries.get(input.sourcePath)
     if (!entry || !sameIdentity(entry.identity, input.before) || entry.view.rowCount !== input.expectedRows) {
@@ -200,7 +208,7 @@ export class ItemIndexViewCache {
   }
 
   clearSource(sourcePath: string): void {
-    this.sourceGenerations.set(sourcePath, (this.sourceGenerations.get(sourcePath) ?? 0) + 1)
+    this.activeSources.delete(sourcePath)
     this.entries.delete(sourcePath)
   }
 
@@ -214,8 +222,7 @@ export class ItemIndexViewCache {
   }
 
   clear(): void {
-    this.resetGeneration += 1
-    this.sourceGenerations.clear()
+    this.activeSources.clear()
     this.entries.clear()
     this.inflight.clear()
   }

@@ -1,10 +1,9 @@
 import {
   mergeComposerPickList,
-  readStoredComposerFastMode,
-  readStoredComposerSpeedTier,
   readStoredComposerPersonaId,
   readStoredComposerMode
 } from './chat-store-helpers'
+import { composerSpeedState } from './thread-composer-speed'
 import { defaultConversationWorkspaceRoot } from '../lib/workspace-path'
 import { readCodeWorkspaceFolderSets } from '../lib/code-workspace-folder-sets'
 import { readRemovedCodeWorkspaces } from '../lib/removed-code-workspaces'
@@ -112,8 +111,7 @@ export function createInitialChatStoreState(workingDirectoryLabel: string) {
     composerIsolationExplicitWorkspaceRoot: '',
     composerWorktreeStartFrom: undefined,
     composerReasoningEffort: 'max' as const,
-    composerFastMode: readStoredComposerFastMode(),
-    composerSpeedTier: readStoredComposerSpeedTier(),
+    ...composerSpeedState(),
     composerAgentId: '',
     composerPersonaId: readStoredComposerPersonaId(),
     composerPersonaEnabled: true,

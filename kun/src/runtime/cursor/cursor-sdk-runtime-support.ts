@@ -53,7 +53,7 @@ export interface CursorSdkRuntimeDeps {
   defaultApiKey?: string
   defaultCredentialSourceId?: string
   /** Re-read managed credentials for every turn; never fall back to cached keys. */
-  resolveCredentialSource?: (sourceId: string) => Promise<{ apiKey: string } | null>
+  resolveCredentialSource?: (sourceId: string, expectedAccountId?: string) => Promise<{ apiKey: string } | null>
   defaultModel?: string
   systemPrompt?: string
   threadStore: ThreadStore
@@ -309,13 +309,13 @@ export async function resolveCursorTurnCredentials(input: {
     (resolvedProviderId === 'cursor-subscription' && !requestedProviderId && !turn.actingModelRoute?.providerId && !thread.providerId))
   const credentialSourceId = provider?.credentialSourceId ?? (legacyDefault ? deps.defaultCredentialSourceId : undefined)
   const resolvedCredential = credentialSourceId
-    ? await deps.resolveCredentialSource?.(credentialSourceId).catch(() => null)
+    ? await deps.resolveCredentialSource?.(credentialSourceId, provider?.accountId).catch(() => null)
     : undefined
   const apiKey = credentialSourceId
     ? resolvedCredential?.apiKey?.trim() ?? ''
     : provider?.apiKey?.trim() ||
       (legacyDefault ? deps.defaultApiKey?.trim() || '' : '')
-  if (!apiKey) {
+  if (!apiKey || (resolvedAccountId && provider?.accountId && resolvedAccountId !== provider.accountId)) {
     await deps.turns.finishTurn({
       threadId,
       turnId,

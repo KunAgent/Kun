@@ -24,6 +24,8 @@ type GraphThreadRefreshOptions = {
   silent?: boolean
 }
 
+export type SwarmDetail = 'activity' | 'outputs' | 'final'
+
 export type GraphViewState = {
   threadId: string | null
   workspace: string
@@ -33,6 +35,7 @@ export type GraphViewState = {
   childReturnTarget: GraphChildReturnTarget | null
   selectedRunId: string | null
   selectedNodeId: string | null
+  swarmDetail: SwarmDetail | null
   identity: ProjectIdentity | null
   profiles: GraphAgentProfile[]
   evidence: GraphAgentEvidence[]
@@ -61,7 +64,7 @@ export type GraphViewState = {
   refreshProject: (workspace: string) => Promise<void>
   refreshSelectedRun: () => Promise<void>
   selectRun: (runId: string | null) => void
-  selectNode: (nodeId: string | null) => void
+  selectNode: (nodeId: string | null, detail?: SwarmDetail) => void
   setChildReturnTarget: (target: GraphChildReturnTarget) => void
   updateChildObserver: (status: GraphChildReturnTarget['observerStatus'], cursor?: number) => void
   updateChildSessionStatus: (status: GraphChildReturnTarget['childSessionStatus']) => void

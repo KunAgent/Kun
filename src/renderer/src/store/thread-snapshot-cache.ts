@@ -62,6 +62,8 @@ export type ThreadSnapshot = {
   queuedMessages: QueuedUserMessage[]
   payloadBytes: number
   capturedAt?: number
+  /** Created locally, before the first subscription or turn. Not set on parked projections. */
+  newlyCreated?: true
   /** Read-only background snapshots have not yet crossed an SSE replay barrier. */
   backgroundSyncedAt?: number
 } & LiveProjectionState

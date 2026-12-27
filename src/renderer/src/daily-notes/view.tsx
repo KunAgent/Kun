@@ -22,6 +22,7 @@ import { DatePicker } from './date-picker'
 import { EarlierDayStream } from './day-stream'
 import { FocusTaskView } from './focus-view'
 import { StartSessionDialog } from './mention-menu'
+import { Agenda, type AgendaStatus } from './agenda'
 import { NoteOverview } from './note-overview'
 import { OriginalNote } from './original-view'
 import {
@@ -600,7 +601,9 @@ function ScopedDailyNotes({ cloud,
     if (!target) return false
     // Once accepted into the current draft, retrying a failed save must not append it again.
     if (target.day === day) return edit(day, append(target.markdown))
-    return Boolean(await applyToDay(day, append))
+    const saved = await applyToDay(day, append)
+    if (!saved) setActionError(copy.saveFailed)
+    return Boolean(saved)
   }
   const listToolbar = compactList && !originalOpen && !detailTask
   const syncUnavailable = [cloud.error, cloud.status?.pause].some(reason => classifyCloudError(reason) === 'service-unavailable')
@@ -611,13 +614,13 @@ function ScopedDailyNotes({ cloud,
     if (day !== selected && !await openDay(day)) return
     openOriginal()
   }
-  const renderCalendar = (selectTask?: (id: string) => void) => (
-        <CalendarView key={calendarAnchorDay} locale={locale} copy={copy} month={calendarMonth}
-          selected={calendarAnchorDay} today={today} dayTitle={calendarTitle} noteDays={noteDays} summaries={summaries}
+  const renderCalendar = (selectTask?: (id: string) => void, filter?: AgendaStatus, counts = summaries, only?: (day: string) => void) => (
+        <CalendarView filter={filter} key={calendarAnchorDay} locale={locale} copy={copy} month={calendarMonth}
+          selected={calendarAnchorDay} today={today} dayTitle={calendarTitle} noteDays={noteDays} summaries={counts}
           tasks={selectedIsUndated ? [] : rootTasks} disabled={disabled || !page || selectedIsUndated} hidden={!selectTask && Boolean(detailTask)} onChangeMonth={setCalendarMonth}
           onPickDay={day => { if (day !== selected) void openDay(day) }}
           onWriteNote={writeCalendarNote}
-          onOpenPage={day => { switchView('page'); if (selectTask) setOriginalOpen(true); if (day !== selected) void openDay(day) }}
+          onOpenPage={day => { only?.(day); switchView('page'); if (selectTask) setOriginalOpen(true); if (day !== selected) void openDay(day) }}
           onOpenTask={selectTask ? task => selectTask(toBatchTask(calendarAnchorDay, task).id) : openTask} onToggleTask={toggleTask}
           onAddTask={title => addTask(title, null)} />
   )
@@ -709,7 +712,30 @@ function ScopedDailyNotes({ cloud,
             const actual = task.day === selected && (detailTask ?? findTaskTarget(parsedTasks, targetFor(task)))
             return actual ? renderDetail(actual, close) : null
           },
-          renderCompact: chrome => <>
+          renderCompact: (chrome, batch) => <>
+            {surface === 'window' ? <Agenda {...{ chrome, batch, overview, today, selected, locale, copy, disabled, text }}
+              initialDay={targetDay} mode={viewMode} month={calendarMonth} setMonth={setCalendarMonth}
+              hidden={Boolean(detailTask) || originalOpen} pick={openDay} original={writeCalendarNote}
+              calendar={(filter, counts, only) => renderCalendar(undefined, filter, counts, only)} add={quickAdd} open={openTask}
+              rollover={api.rollover ? handleRollover : undefined}
+              plan={canSend && unlinkedOpen.length ? draft => void sendTasksToKun(unlinkedOpen, draft) : undefined}
+              notices={syncUnavailable && capabilities.retry && !disabled && status !== 'error' && status !== 'conflict' &&
+                <aside className="note-compact-sync"><span role="status">{copy.localEditingAvailable}</span>
+                  <button type="button" onClick={() => void cloud.refresh()}>{copy.retry}</button></aside>}
+              change={async (day, before, task, update) => {
+                setActionError(null)
+                if (day === selected) {
+                  if ('done' in update) toggleTask(task, update.done)
+                  else editTask(task, fresh => quadrantChange(fresh, update.quadrant))
+                  return
+                }
+                const saved = await applyToDay(day, markdown => {
+                  if (markdown !== before) return null
+                  return applyNoteChange(markdown, 'done' in update ? toggleChange(task, update.done) : quadrantChange(task, update.quadrant))
+                })
+                if (!saved) setActionError(copy.streamConflict)
+                batch.reload(day)
+              }} /> : <>
             {chrome}
             {viewMode === 'calendar' ? renderCalendar() : (
         <main className={compactList ? 'note-overview is-compact-list' : 'note-overview'} ref={overview} tabIndex={-1}
@@ -731,7 +757,7 @@ function ScopedDailyNotes({ cloud,
               onOpenTask={(day, task, trigger) => openTask(task, trigger, day)} />
           </NoteOverview>
         </main>
-      )}
+      )}</>}
       {page && originalOpen && viewMode === 'page' && (
         <OriginalNote key={selected} day={selected} dayTitle={title} markdown={text} copy={copy}
           locale={locale} saveStatus={status} syncEnabled={Boolean(cloud.status?.enabled && cloud.status?.bound)} initialLine={noteLine}

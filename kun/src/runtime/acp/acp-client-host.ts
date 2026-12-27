@@ -87,21 +87,42 @@ export type AcpClientHostDeps = {
   stopTerminal?: AcpTerminalStop
 }
 
+// The same ACP session ID may exist in several processes (even two
+// generations of one pool entry). Never fall back to a session-only lookup.
+const connectionHosts = new WeakMap<AcpConnection, AcpConnectionHost>()
+
 export class AcpClientHost {
+  constructor(private readonly deps: AcpClientHostDeps = {}) {}
+
+  attach(conn: AcpConnection): void {
+    if (connectionHosts.has(conn)) return
+    connectionHosts.set(conn, new AcpConnectionHost(conn, this.deps))
+  }
+
+  forConnection(conn: AcpConnection): AcpConnectionHost {
+    const host = connectionHosts.get(conn)
+    if (!host) throw new AcpError('harness_protocol_error', 'ACP client handlers not attached')
+    return host
+  }
+
+  registerContext(ctx: AcpClientContext, conn: AcpConnection): void {
+    this.forConnection(conn).registerContext(ctx)
+  }
+}
+
+/** Approvals, memoized decisions, terminal IDs and roots share the RPC peer's lifetime. */
+class AcpConnectionHost {
   private readonly contexts = new Map<string, AcpClientContext>()
   private readonly memo = new AcpApprovalMemo()
   private readonly pending = new AcpPendingPermissions()
   readonly terminals: AcpTerminalRegistry
   private counter = 0
 
-  constructor(private readonly deps: AcpClientHostDeps = {}) {
+  constructor(conn: AcpConnection, deps: AcpClientHostDeps) {
     this.terminals = new AcpTerminalRegistry({
       spawn: deps.spawnTerminal,
       stop: deps.stopTerminal
     })
-  }
-
-  attach(conn: AcpConnection): void {
     const rpc = conn.rpc
     rpc.onRequest(ACP_CLIENT_METHODS.fsReadTextFile, (params) =>
       this.handleReadFile(params)
@@ -133,6 +154,9 @@ export class AcpClientHost {
   }
 
   registerContext(ctx: AcpClientContext): void {
+    if (this.contexts.has(ctx.sessionId)) {
+      throw new AcpError('harness_protocol_error', 'ACP session already has a live owner')
+    }
     this.contexts.set(ctx.sessionId, { ...ctx,
       approve: bindTurnMutationContext(ctx.approve),
       ...(ctx.ensureCheckpoint ? { ensureCheckpoint: bindTurnMutationContext(ctx.ensureCheckpoint) } : {}),
@@ -387,6 +411,7 @@ export class AcpClientHost {
     return this.terminals.create({
       sessionId: parsed.sessionId,
       turnId: ctx.turnId,
+      signal: ctx.signal,
       command: parsed.command,
       args,
       env,

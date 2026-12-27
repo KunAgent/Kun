@@ -1,3 +1,4 @@
+import { contextMemoryPolicy } from '../ports/memory-tool-policy.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { ToolTurnContextInput } from './turn-execution-types.js'
 import type { InteractiveToolBridge } from './interactive-tool-bridge.js'
@@ -5,6 +6,7 @@ import { KUN_GMAIL_LOCAL_PROVIDER_ID } from '../gmail/tool-policy.js'
 
 export type ToolDiscoveryContextFactoryDeps = {
   memoryEnabled: boolean
+  memoryScopes?: readonly string[]
   allowedProviderIds?: readonly string[]
   allowedSkillIds?: readonly string[]
   allowedReadPaths?: readonly string[]
@@ -64,10 +66,12 @@ export function createToolDiscoveryContext(
       ? { collaborationEnabled: input.collaborationEnabled } : {}),
     ...(input.collaborationEverEnabled !== undefined
       ? { collaborationEverEnabled: input.collaborationEverEnabled } : {}),
+    ...(input.executionTaskToolsRequested ? { executionTaskToolsRequested: true } : {}),
+    ...(input.ultraPlanning ? { ultraPlanning: true } : {}),
     ...(input.executionUnitKind ? { executionUnitKind: input.executionUnitKind } : {}),
     actingModelRoute: input.actingModelRoute,
     activeSkillIds: input.activeSkillIds,
-    memoryPolicy: { enabled: deps.memoryEnabled },
+    memoryPolicy: contextMemoryPolicy(deps, input.memoryPolicy),
     delegationPolicy: { enabled: false },
     ...(input.allowedToolNames ? { allowedToolNames: input.allowedToolNames } : {}),
     ...(input.extensionToolCatalogEpoch

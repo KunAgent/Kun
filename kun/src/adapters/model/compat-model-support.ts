@@ -1,3 +1,4 @@
+import type { ReadableStreamReadResult } from 'node:stream/web'
 import type { ModelStreamChunk } from '../../ports/model-client.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import { resolveModelEndpointUrl, type ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
@@ -209,6 +210,10 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     next.completionTokens,
     completionTokens
   )
+  // Cumulative usage frames can refine a previously cold cache reading.
+  // Taking independent maxima for hits and misses invents extra tokens.
+  const cache = next.cacheHitTokens !== undefined && next.cacheMissTokens !== undefined &&
+    next.cacheHitTokens + next.cacheMissTokens > 0 ? next : current
   const merged: UsageSnapshot = {
     ...current,
     ...next,
@@ -216,13 +221,13 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     completionTokens,
     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
-    cachedTokens: Math.max(current.cachedTokens ?? 0, next.cachedTokens ?? 0),
-    cacheHitTokens: Math.max(current.cacheHitTokens ?? 0, next.cacheHitTokens ?? 0),
-    cacheMissTokens: Math.max(current.cacheMissTokens ?? 0, next.cacheMissTokens ?? 0),
+    cachedTokens: cache.cachedTokens,
+    cacheHitTokens: cache.cacheHitTokens,
+    cacheMissTokens: cache.cacheMissTokens,
     ...(hasCacheWrite
       ? { cacheWriteTokens: Math.max(current.cacheWriteTokens ?? 0, next.cacheWriteTokens ?? 0) }
       : {}),
-    cacheHitRate: next.cacheHitRate ?? current.cacheHitRate,
+    cacheHitRate: cache.cacheHitRate,
     costUsd: mergeUsageCost(
       current.costUsd,
       next.costUsd,

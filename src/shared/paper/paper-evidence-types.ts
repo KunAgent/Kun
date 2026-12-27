@@ -50,7 +50,7 @@ export const paperEvidenceSchema = paperEvidenceEditableSchema.extend({
 }).strict()
 export type PaperEvidence = z.infer<typeof paperEvidenceSchema>
 
-export const PAPER_MATRIX_AXES = ['task', 'method', 'dataset', 'metric', 'result', 'conditions', 'limitations', 'dataset-version', 'split', 'model-size', 'training-resources', 'code'] as const
+export const PAPER_MATRIX_AXES = ['task', 'method', 'dataset', 'metric', 'result', 'conditions', 'limitations', 'dataset-version', 'split', 'model-size', 'training-resources', 'code', 'baseline', 'relevance'] as const
 export const paperMatrixAxisSchema = z.enum(PAPER_MATRIX_AXES)
 export type PaperMatrixAxis = z.infer<typeof paperMatrixAxisSchema>
 export const paperMatrixCellSchema = z.object({
@@ -72,7 +72,7 @@ export const paperComparisonMatrixSchema = z.object({
   id, title: z.string().trim().min(1).max(200),
   rows: z.array(paperMatrixRowSchema).max(100),
   axes: z.array(paperMatrixAxisSchema).min(1).max(PAPER_MATRIX_AXES.length),
-  cells: z.array(paperMatrixCellSchema).max(1200),
+  cells: z.array(paperMatrixCellSchema).max(100 * PAPER_MATRIX_AXES.length),
   createdAt: z.string(), updatedAt: z.string()
 }).strict()
 export type PaperComparisonMatrix = z.infer<typeof paperComparisonMatrixSchema>
@@ -80,7 +80,7 @@ export const paperMatrixPatchSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   addUnitDirs: z.array(z.string().trim().min(1).max(4096)).max(100).optional(),
   addAxes: z.array(paperMatrixAxisSchema).max(PAPER_MATRIX_AXES.length).optional(),
-  cells: z.array(paperMatrixCellSchema.omit({ updatedAt: true })).max(1200).optional()
+  cells: z.array(paperMatrixCellSchema.omit({ updatedAt: true })).max(100 * PAPER_MATRIX_AXES.length).optional()
 }).strict()
 export type PaperMatrixPatch = z.infer<typeof paperMatrixPatchSchema>
 

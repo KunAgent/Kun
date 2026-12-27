@@ -20,10 +20,34 @@ export class OwnedStdioClientTransport implements Transport {
   private notified = false
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
   private readonly stderrStream = new PassThrough()
+  private tail?: Buffer
+  private tailOffset = 0
+  private tailBytes = 0
 
   // The SDK's disposable stdio negotiation probe reconstructs this concrete
   // transport from these parameters and invokes its own _dispose method.
-  constructor(readonly _serverParams: OwnedStdioServerParameters) {}
+  constructor(readonly _serverParams: OwnedStdioServerParameters) {
+    // Keep the SDK stream flowing even when nobody subscribes to diagnostics.
+    // A server can block on stderr before it writes its JSON-RPC response.
+    this.stderrStream.on('error', (error) => this.onerror?.(error))
+    this.stderrStream.on('data', (chunk: Buffer | string) => {
+      const tail = this.tail ??= Buffer.alloc(16 * 1024)
+      const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      const end = bytes.subarray(-tail.length)
+      const copied = end.copy(tail, this.tailOffset)
+      if (copied < end.length) end.copy(tail, 0, copied)
+      this.tailOffset = (this.tailOffset + end.length) % tail.length
+      this.tailBytes = Math.min(tail.length, this.tailBytes + end.length)
+    })
+  }
+
+  /** Local diagnostics only. Never forward raw server stderr to logs or the model. */
+  get stderrTail(): string {
+    if (!this.tail) return ''
+    return Buffer.concat([
+      this.tail.subarray(this.tailOffset, this.tailBytes), this.tail.subarray(0, this.tailOffset)
+    ]).toString('utf8')
+  }
 
   get pid(): number | null { return this.child?.pid ?? null }
   get stderr(): PassThrough { return this.stderrStream }
@@ -47,6 +71,7 @@ export class OwnedStdioClientTransport implements Transport {
     child.stdin?.on('error', (error) => this.onerror?.(error))
     child.stdout?.on('error', (error) => this.onerror?.(error))
     child.stdout?.on('data', (chunk: Buffer) => this.receive(chunk))
+    child.stderr?.on('error', (error) => this.onerror?.(error))
     child.stderr?.pipe(this.stderrStream)
     child.once('exit', () => {
       // A wrapper may exit with helpers still holding stdout. Reap the group

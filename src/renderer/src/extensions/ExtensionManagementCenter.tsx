@@ -17,6 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { useTranslation } from 'react-i18next'
 import { SidebarTitlebarToggleButton } from '../components/sidebar/SidebarPrimitives'
 import { ExtensionAccountManagement } from './ExtensionAccountManagement'
+import { DshMarket } from './DshMarket'
+import { OrcaPlugins } from './OrcaPlugins'
 import { extensionHostIconUrl } from './contribution-registry'
 import {
   extensionWorkbenchClient,
@@ -26,7 +28,7 @@ import {
 } from './extension-workbench-client'
 import { boundedPlainText } from './safe-text'
 
-type Tab = 'installed' | 'install' | 'diagnostics'
+type Tab = 'installed' | 'install' | 'orca' | 'dsh' | 'diagnostics'
 
 function boundedText(value: unknown, max = 4_096): string {
   return boundedPlainText(value, max)
@@ -176,6 +178,8 @@ export function ExtensionManagementCenter({
           {([
             ['installed', copy('已安装', 'Installed')],
             ['install', copy('安装', 'Install')],
+            ['orca', 'Orca'],
+            ['dsh', 'DSH'],
             ['diagnostics', copy('诊断与日志', 'Diagnostics & logs')]
           ] as const).map(([id, label]) => (
             <button
@@ -191,7 +195,9 @@ export function ExtensionManagementCenter({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-5 py-5">
+      {tab === 'dsh' && <DshMarket workspaceRoot={workspaceRoot} zh={zh} />}
+      <OrcaPlugins active={tab === 'orca'} copy={copy} />
+      {tab !== 'orca' && tab !== 'dsh' && <div className="min-h-0 flex-1 overflow-auto px-5 py-5">
         <div className="mx-auto max-w-5xl">
           <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-300/60 bg-amber-50/70 p-3 text-[11.5px] leading-5 text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/20 dark:text-amber-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -409,7 +415,7 @@ export function ExtensionManagementCenter({
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       <header className="ds-drag -order-1 flex h-14 shrink-0 items-center gap-3 border-b border-ds-border-muted px-4">
         <SidebarTitlebarToggleButton
@@ -422,7 +428,7 @@ export function ExtensionManagementCenter({
           <h1 className="truncate text-[15px] font-semibold text-ds-ink">{copy('扩展', 'Extensions')}</h1>
           <div className="truncate text-[10.5px] text-ds-faint">{copy('完整应用、Agent、工具和 Provider 扩展', 'Full apps, Agent, tool, and Provider extensions')}</div>
         </div>
-        <button
+        {tab !== 'orca' && tab !== 'dsh' && <button
           type="button"
           onClick={() => void refresh()}
           disabled={loading}
@@ -431,7 +437,7 @@ export function ExtensionManagementCenter({
         >
           <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
           {copy('刷新', 'Refresh')}
-        </button>
+        </button>}
       </header>
     </section>
   )

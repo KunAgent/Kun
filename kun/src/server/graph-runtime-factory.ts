@@ -37,6 +37,7 @@ import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
 import { createGraphCheckVerifier } from '../graph/graph-check-verifier.js'
+import { GraphExecutionPolicy } from '../graph/graph-execution-policy.js'
 import {
   isGraphRunCompletionFinalizing,
   isGraphRunSemanticComplete
@@ -88,6 +89,7 @@ export class GraphRuntimeComposition {
   private readonly backgroundTasks = new Set<Promise<unknown>>()
   private delegation?: GraphRuntimeStartOptions['delegation']
   private steerChildTurn?: GraphRuntimeStartOptions['steerTurn']
+  private readonly executionPolicy: GraphExecutionPolicy
   private retentionTimer?: NodeJS.Timeout
   private readonly backgroundReconfigureRetry = new GraphRuntimeReconfigureRetry(() => {
     if (!this.backgroundServicesStopped) void this.queueBackgroundServiceReconfigure()
@@ -102,6 +104,7 @@ export class GraphRuntimeComposition {
     runtimeEvents: Pick<RuntimeEventRecorder, 'record'>
     threadStore: Pick<ThreadStore, 'get'>
     sessionStore?: Pick<SessionStore, 'loadItems'>
+    steering?: Pick<import('../loop/steering-queue.js').SteeringQueue, 'peek'>
     ids: IdGenerator
     nowIso: () => string
     serviceManager?: ServiceManagerConnection
@@ -128,8 +131,10 @@ export class GraphRuntimeComposition {
       nowIso: options.nowIso,
       nextId
     })
+    this.executionPolicy = new GraphExecutionPolicy(options)
     this.control = new GraphControlService({
       store: this.store,
+      authorizeDispatch: (run, action) => this.executionPolicy.assertDispatch(run, action),
       config: options.config,
       authorizeCreate: async (input) => {
         const thread = await options.threadStore.get(input.threadId)
@@ -159,6 +164,9 @@ export class GraphRuntimeComposition {
             `GraphRun source turn is not active: ${input.sourceTurnId}`
           )
         }
+        // An inert run may be materialized for recovery/cancellation. Starting
+        // it (including a later resume) is always gated separately.
+        if (input.start ?? input.plan.autoStart) await this.executionPolicy.assertDispatch(input)
         const [threadIdentity, planIdentity] = await Promise.all([
           this.registry.identify(thread.workspace),
           this.registry.identify(input.plan.workspaceRoot)
@@ -537,6 +545,8 @@ export class GraphRuntimeComposition {
       nowIso: this.options.nowIso,
       nextId
     })
+    const verifyChecks = this.executionPolicy.guardChecks(createGraphCheckVerifier())
+    const canDelegate = this.executionPolicy.canDelegate.bind(this.executionPolicy)
     this.scheduler = new GraphScheduler({
       store: this.store,
       config: this.options.config,
@@ -547,9 +557,14 @@ export class GraphRuntimeComposition {
       writes: this.writes,
       workerSessions: this.workerSessions,
       activity: options.activity,
-      authorityForRun: options.authorityForRun,
+      canDelegate,
+      pauseRestricted: async run => {
+        await this.control.pause(run.id, { commandId: nextId('graph_restricted'),
+          expectedSeq: run.lastEventSeq, idempotencyKey: `restricted:${run.id}:${run.lastEventSeq}` })
+      },
+      authorityForRun: async run => this.executionPolicy.workerAuthority(run, await options.authorityForRun(run)),
       artifactStore: this.options.artifactStore,
-      verifyChecks: createGraphCheckVerifier(),
+      verifyChecks,
       supervision: () => this.supervisor,
       nowIso: this.options.nowIso,
       nextId,
@@ -562,6 +577,8 @@ export class GraphRuntimeComposition {
     })
     this.recovery = new GraphRecoveryService({
       store: this.store,
+      canDelegate,
+      verifyChecks,
       config: this.options.config,
       writes: this.writes,
       delegation: options.delegation,
@@ -579,7 +596,7 @@ export class GraphRuntimeComposition {
     })
     for (const runId of recoveredReadyRunIds) {
       const run = await this.store.get(runId)
-      if (run?.status !== 'ready') continue
+      if (run?.status !== 'ready' || !await this.executionPolicy.canDelegate(run)) continue
       await this.control.start(run.id, {
         commandId: this.options.ids.next('graph_plan_recovery_start'),
         idempotencyKey: `graph-plan-recovery-start:${run.id}`

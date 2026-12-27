@@ -87,7 +87,7 @@ async function observeChangedFiles(input: {
   }
 }
 
-function notRunChecks(
+export function notRunChecks(
   names: readonly string[],
   summary: string
 ): GraphVerifiedCheckResultV1[] {

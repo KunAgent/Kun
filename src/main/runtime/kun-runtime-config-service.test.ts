@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import {
   defaultKunRuntimeSettings,
   defaultModelProviderSettings,
+  getModelProviderPreset,
+  modelProviderPresetProfile,
   normalizeAppSettings,
   resolveKunRuntimeSettings
 } from '../../shared/app-settings'
@@ -33,13 +35,34 @@ describe('Kun runtime config service', () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-codex-transport-'))
     try {
       const settings = normalizeAppSettings({} as AppSettingsV1)
-      for (const mode of ['observe', 'websocket', 'http'] as const) {
+      for (const mode of ['observe', 'websocket', 'http', 'auto'] as const) {
         settings.agents.kun.runtimeTuning.codexTransport = mode
         await syncGuiManagedKunConfig(dataDir, resolveKunRuntimeSettings(settings), {
           appSettings: settings, mcpConfigPath: join(dataDir, 'fixture-mcp.json')
         })
         const config = KunConfigSchema.parse(JSON.parse(await readFile(join(dataDir, 'config.json'), 'utf8')))
         expect(buildManagedRuntimeHotApplyBody(settings, config).runtime?.codexTransport).toBe(mode)
+      }
+    } finally { await rm(dataDir, { recursive: true, force: true }) }
+  })
+
+  it('writes the migrated retry budget for both the default client and Codex on startup and hot apply', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-codex-retry-'))
+    try {
+      const stored = normalizeAppSettings({} as AppSettingsV1)
+      const codex = modelProviderPresetProfile(getModelProviderPreset('codex')!, '')
+      codex.retry = { maxAttempts: 5, initialDelayMs: 3_000, httpStatusCodes: [429, 500, 502, 503, 504], defaultsVersion: 2 }
+      stored.provider.providers.push(codex)
+      stored.agents.kun.providerId = codex.id
+      const settings = normalizeAppSettings(stored)
+      await syncGuiManagedKunConfig(dataDir, resolveKunRuntimeSettings(settings), {
+        appSettings: settings, mcpConfigPath: join(dataDir, 'fixture-mcp.json')
+      })
+      const config = KunConfigSchema.parse(JSON.parse(await readFile(join(dataDir, 'config.json'), 'utf8')))
+      const expected = { ...codex.retry, maxAttempts: 10, defaultsVersion: 3 }
+      for (const serve of [config.serve, buildManagedRuntimeHotApplyBody(settings, config).serve]) {
+        expect(serve?.retry).toEqual(expected)
+        expect(serve?.providers?.[codex.id]?.retry).toEqual(expected)
       }
     } finally { await rm(dataDir, { recursive: true, force: true }) }
   })
@@ -392,6 +415,24 @@ describe('Kun runtime config service', () => {
     try {
       expect((await project(true)).lab?.conversationVisualization).toEqual({ enabled: true })
       expect((await project()).lab?.conversationVisualization).toEqual({ enabled: false })
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('projects read-only Code Mode defaults and explicit disable to disk and hot apply', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-runtime-config-code-mode-'))
+    try {
+      for (const setting of [undefined, false, true, false]) {
+        const runtime = defaultKunRuntimeSettings()
+        const enabled = setting ?? true
+        if (setting === undefined) delete runtime.lab.codeMode
+        else runtime.lab.codeMode = { enabled }
+        const settings = normalizeAppSettings({ ...normalizeAppSettings({} as AppSettingsV1), agents: { kun: runtime } })
+        const config = await syncGuiManagedKunConfig(dataDir, runtime)
+        expect(config.lab?.codeMode).toEqual({ enabled })
+        expect(buildManagedRuntimeHotApplyBody(settings, config).lab?.codeMode).toEqual({ enabled })
+      }
     } finally {
       await rm(dataDir, { recursive: true, force: true })
     }

@@ -131,11 +131,13 @@ export type ModelRequestTraceFailureOrigin = z.infer<typeof ModelRequestTraceFai
 // sentBytes includes any reduction from HTTP request compression. This
 // metadata never contains prompt bytes, response IDs or credential hashes.
 const CodexTransferSchema = z.object({
-  strategy: z.enum(['observe', 'http-fallback', 'ws-full', 'ws-delta']),
+  strategy: z.enum(['observe', 'http', 'http-fallback', 'ws-full', 'ws-delta']),
   reason: z.string().max(64),
   fullBytes: z.number().int().nonnegative(),
   sentBytes: z.number().int().nonnegative(),
   incrementalBytes: z.number().int().nonnegative().optional(),
+  prepareMs: z.number().nonnegative().optional(),
+  compressMs: z.number().nonnegative().optional(),
   connectMs: z.number().nonnegative().optional(),
   firstEventMs: z.number().nonnegative().optional()
 }).strict()

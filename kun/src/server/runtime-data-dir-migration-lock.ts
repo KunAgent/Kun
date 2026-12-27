@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../shared/native-store-boundary.js'
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, open, readFile, readdir, rename, rm, unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -202,6 +203,7 @@ export async function acquireRuntimeDataDirWriterClaim(
   }
   try {
     await options.afterClaimCreated?.(path)
+    assertLegacyStoreRoot(canonicalDataDir)
     for (const entry of await readdir(claimsPath, { withFileTypes: true })) {
       if (entry.name === basename(path) || !entry.name.startsWith('claim-')) continue
       const contenderPid = claimFilenamePid(entry.name)
@@ -340,6 +342,7 @@ export async function assertRuntimeDataDirMigrationInactive(
 ): Promise<void> {
   const pid = options.pid ?? process.pid
   const processIsAlive = options.processIsAlive ?? runtimeProcessIsAlive
+  assertLegacyStoreRoot(dataDir)
   const path = runtimeDataDirMigrationLockPath(dataDir)
   for (;;) {
     let raw: string

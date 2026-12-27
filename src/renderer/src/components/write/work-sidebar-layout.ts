@@ -13,8 +13,8 @@ export const FILES_PANE_DEFAULT = 260
 export const FILES_PANE_MIN = 140
 export const FILES_PANE_MAX = 1200
 const KEY_STEP = 24
-/** Folded 会话 height (five 35px rows) the unfolded list never gives below. */
-const SESSIONS_FOLDED_HEIGHT = 5 * 35
+/** Folded 会话 height (five 33px rows) the unfolded list never gives below. */
+const SESSIONS_FOLDED_HEIGHT = 5 * 33
 
 /**
  * Tallest the pane may get right now: its current height plus whatever the

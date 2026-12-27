@@ -20,6 +20,8 @@ type Props = {
   busy: boolean
   currentTurnId?: string | null
   currentTurnUserId?: string | null
+  /** Driven by another menu: each increment opens the format list; the button only shows progress. */
+  openRequest?: number
 }
 
 const SUCCESS_RESET_MS = 1_800
@@ -29,7 +31,8 @@ export function SessionExportMenu({
   blocks,
   busy,
   currentTurnId,
-  currentTurnUserId
+  currentTurnUserId,
+  openRequest
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -61,6 +64,10 @@ export function SessionExportMenu({
     setError('')
     setSuccess(false)
   }, [title])
+
+  useEffect(() => {
+    if (openRequest) setOpen(true)
+  }, [openRequest])
 
   useEffect(() => {
     if (!open) return
@@ -163,7 +170,7 @@ export function SessionExportMenu({
           setOpen((value) => !value)
           setError('')
         }}
-        className={HEADER_ICON_BUTTON_CLASS}
+        className={`${HEADER_ICON_BUTTON_CLASS}${openRequest !== undefined && !open && !exportingFormat && !success ? ' hidden' : ''}`}
         data-tooltip={tooltip}
         aria-label={tooltip}
         aria-haspopup="menu"

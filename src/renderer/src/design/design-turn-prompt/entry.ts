@@ -5,7 +5,7 @@ import {
   DESIGN_RESIZE_RESPONSIVE_LINES,
   formatDesignContextLines
 } from "../design-context"
-import { formatDesignHtmlQualityFindings } from "../design-html-quality"
+import { htmlIterationQualityLines } from '../html-quality/polish'
 import type { DesignTurnOptions, ParallelDesignPagesPromptOptions, ScreenTurnOptions } from './shared'
 import {
   RUNTIME_PAGE_POLICY_LINE,
@@ -24,6 +24,7 @@ import {
 } from './html-and-canvas'
 import { buildSvgTurnPrompt } from './svg'
 import { htmlPatternLines } from './pattern'
+import { boardContextLines } from './board-context'
 import { formatExcalidrawScenePrompt } from '../../whiteboard/excalidraw-outbound'
 
 export function buildParallelDesignPagesPrompt(options: ParallelDesignPagesPromptOptions): string {
@@ -160,7 +161,7 @@ export function buildDesignTurnPrompt(options: DesignTurnOptions): string {
   if (designContextLines.length > 0) {
     lines.push('', ...designContextLines)
   }
-  lines.push(...htmlPatternLines(options))
+  lines.push(...htmlPatternLines(options), ...boardContextLines(options.canvasSnapshot))
   const contextLocationLines = formatContextLocationLines(options.contextLocations)
   if (contextLocationLines.length > 0) {
     lines.push('', ...contextLocationLines)
@@ -169,12 +170,10 @@ export function buildDesignTurnPrompt(options: DesignTurnOptions): string {
   if (htmlElementLines.length > 0) {
     lines.push('', ...htmlElementLines)
   }
-  const qualityLines = formatDesignHtmlQualityFindings(options.qualityFindings)
-  if (qualityLines.length > 0) {
-    lines.push('', ...qualityLines)
-  }
   lines.push(...formatDerivedTokenLines(options.derivedTokens))
   if (!runtimePolicy) lines.push('', ...DESIGN_DELIVERY_LINES, '', ...DESIGN_CRAFT_LINES)
+  const qualityLines = htmlIterationQualityLines(options)
+  if (qualityLines.length) lines.push('', ...qualityLines)
   if (options.mode === 'image') {
     lines.push(
       '',

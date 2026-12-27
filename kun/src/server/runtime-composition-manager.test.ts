@@ -12,7 +12,7 @@ describe('createManagerRuntime', () => {
         workerCallbacks: {},
         attribution: {}
       },
-      core: { events: { addObserver: vi.fn() }, taskWorkspaces: {}, activeOptions: {}, modelCapabilities: vi.fn() },
+      core: { events: { addObserver: vi.fn() }, taskWorkspaces: { setIntegrationGate: vi.fn() }, activeOptions: {}, modelCapabilities: vi.fn() },
       harnessRuntimeMap: {},
       agentRoster: {},
       listQuota: vi.fn(),

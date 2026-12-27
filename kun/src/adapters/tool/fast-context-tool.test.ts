@@ -17,6 +17,11 @@ import {
   type ChildRunExecutor
 } from '../../delegation/delegation-runtime.js'
 import type { FastContextTask } from '../../delegation/fast-context-evidence.js'
+import { createChildAgentExecutor } from '../../delegation/child-agent-executor.js'
+import { createImmutablePrefix } from '../../cache/immutable-prefix.js'
+import type { ModelClient, ModelStreamChunk } from '../../ports/model-client.js'
+import { LocalToolHost } from './local-tool-host.js'
+import { createReadLocalTool } from './builtin-read-tool.js'
 import { SubagentsCapabilityConfig } from '../../contracts/capabilities.js'
 import {
   FAST_CONTEXT_ALLOWED_TOOLS,
@@ -156,12 +161,50 @@ describe('fast_context Fast Context provider', () => {
     })
     expect(received?.prompt).toContain('Task 1: Scope 1')
     expect(received?.prompt).toContain('Task 2: Scope 2')
-    expect(received?.prompt).toContain('Round 4 is final synthesis only')
+    expect(received?.prompt).toContain('Do not repeat equivalent calls')
     expect(received?.prompt).toContain('no more than four')
-    expect(received?.prompt).toContain('Do not call a tool in round 4')
+    expect(received?.prompt).toContain('When tools are disabled')
+    expect(received?.prompt).not.toMatch(/rounds 1-3|round 4/i)
     expect(received?.prompt).toContain('task_indexes array')
     expect(received?.systemPrompt).toContain('only use grep, glob, and read')
     expect(received?.systemPrompt).not.toContain('列目录')
+  })
+
+  it('returns and persists partial evidence when a model keeps calling tools during synthesis', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'fast-context-partial-'))
+    const workspace = join(dir, 'workspace')
+    await mkdir(workspace)
+    await writeFile(join(workspace, 'target.ts'), 'export const target = 42')
+    let round = 0
+    const model: ModelClient = {
+      model: 'main-model', provider: 'test',
+      async *stream(): AsyncIterable<ModelStreamChunk> {
+        yield { kind: 'tool_call_complete', callId: `call_${++round}`, toolName: 'read',
+          arguments: { path: 'target.ts', task_indexes: '[2, "2"]' } }
+        yield { kind: 'completed', stopReason: 'tool_calls' }
+      }
+    }
+    const runtime = makeRuntime(dir, createChildAgentExecutor({
+      model, defaultModel: model.model, prefix: createImmutablePrefix({ systemPrompt: 'test' }),
+      toolHost: new LocalToolHost({ tools: [createReadLocalTool()] })
+    }))
+    const tool = buildFastContextToolProvider(runtime, () => ({ enabled: true }))[0]!.tools[0]!
+    const result = await tool.execute({ tasks: tasks() }, { ...baseContext, workspace })
+    const expected = {
+      status: 'completed', toolInvocations: 1,
+      evidencePack: {
+        partialReason: 'fast_context_synthesis_violation',
+        callStats: { requestedCalls: 4, executedCalls: 1, reusedCalls: 2, suppressedCalls: 1, failedCalls: 0, synthesisViolation: true },
+        tasks: [
+          { evidence: [] }, { evidence: [{ path: 'target.ts', ranges: [[1, 1]], excerpt: 'export const target = 42' }] }
+        ]
+      }
+    }
+    expect(result.output).toMatchObject(expected)
+    expect(result.isError).toBeFalsy()
+    expect(result.output).not.toHaveProperty('failure')
+    const persisted = await new FileDelegationStore(dir).get((result.output as { childId: string }).childId)
+    expect(persisted).toMatchObject(expected)
   })
 
   it('passes validated hint paths and a workspace overview to the retrieval child', async () => {

@@ -1,3 +1,4 @@
+import { DraftTranslationControls, DraftTranslationStatus } from './translation/DraftTranslation'
 import type { ReactElement } from 'react'
 import type { TFunction } from 'i18next'
 import { Check, Info, Loader2, Undo2, X } from 'lucide-react'
@@ -19,31 +20,34 @@ function errorText(t: TFunction, notice: Extract<PromptEnhanceNotice, { kind: 'e
 }
 
 export function ComposerPromptEnhanceButton({ enhance, t }: { enhance: ComposerPromptEnhance; t: TFunction }): ReactElement {
-  const unavailable = !enhance.running && enhance.target.kind === 'unsupported'
-  const label = enhance.running
+  const optimizing = enhance.running && !enhance.state.running?.translation
+  const unavailable = !optimizing && enhance.target.kind === 'unsupported'
+  const label = optimizing
     ? t('composerPromptEnhanceCancel')
     : t('composerPromptEnhance')
-  const title = enhance.running
+  const title = optimizing
     ? t('composerPromptEnhanceCancelHint')
     : enhance.target.kind === 'unsupported'
       ? unsupportedText(t, enhance.target.agentLabel)
       : enhance.target.label
         ? t('composerPromptEnhanceHint', { model: enhance.target.label })
         : t('composerPromptEnhanceHintDefault')
-  return (
-    <button
+  return <div className="ds-no-drag inline-flex shrink-0 items-center gap-[4px]" data-draft-actions>
+    {enhance.optimizeVisible && <button
       type="button"
-      disabled={!enhance.editable && !enhance.running}
+      disabled={!!enhance.state.running?.translation || (!enhance.editable && !enhance.running)}
       onClick={enhance.onClick}
       aria-label={label}
       aria-disabled={unavailable || undefined}
       title={title}
-      data-prompt-enhance-state={enhance.running ? 'running' : unavailable ? 'unavailable' : 'idle'}
-      className={`ds-composer-optional-action ds-composer-prompt-optimize-action ds-no-drag flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-60 ${
-        enhance.running ? 'bg-ds-hover text-ds-ink' : unavailable ? 'text-ds-faint opacity-60' : 'text-ds-muted hover:text-ds-ink'
+      data-prompt-enhance-state={optimizing ? 'running' : unavailable ? 'unavailable' : 'idle'}
+      className={`ds-composer-optional-action ds-composer-prompt-optimize-action ds-no-drag flex shrink-0 items-center justify-center transition-colors hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-60 ${
+        enhance.translation ? 'size-[32px] rounded-[9px]' : 'size-10 rounded-full'
+      } ${
+        optimizing ? 'bg-ds-hover text-ds-ink' : unavailable ? 'text-ds-faint opacity-60' : 'text-ds-muted hover:text-ds-ink'
       }`}
     >
-      {enhance.running ? (
+      {optimizing ? (
         <span className="relative flex h-6 w-6 items-center justify-center" aria-hidden>
           <svg className="absolute inset-0 h-6 w-6 animate-spin" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
@@ -54,8 +58,9 @@ export function ComposerPromptEnhanceButton({ enhance, t }: { enhance: ComposerP
       ) : (
         <Sparkles className="h-4 w-4" strokeWidth={2} />
       )}
-    </button>
-  )
+    </button>}
+    {enhance.translation && <DraftTranslationControls enhance={enhance} translation={enhance.translation} />}
+  </div>
 }
 
 const ROW_CLASS = 'mx-1 flex items-start gap-2 rounded-[10px] bg-ds-subtle px-2.5 py-1.5 text-[12px] leading-[1.45] text-ds-muted'
@@ -77,6 +82,9 @@ export function ComposerPromptEnhanceStatus({ enhance, t, onOpenSettings }: {
   onOpenSettings?: () => void
 }): ReactElement | null {
   const { state } = enhance
+  if (state.running?.translation || (!state.running && (state.notice?.kind === 'translation' || (!state.notice && state.undo?.translation)))) {
+    return <DraftTranslationStatus enhance={enhance} />
+  }
   if (state.running) {
     return (
       <div className={ROW_CLASS} role="status" aria-live="polite" data-prompt-enhance-status="running">

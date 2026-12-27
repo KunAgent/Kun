@@ -35,8 +35,12 @@ export function createAgentSdkLifecycleRuntimeDeps(
   const itemTimes = new DelegatedItemTimes()
   return {
     readiness: deps.readiness,
+    ...(typeof deps.turns.openDelegatedSteering === 'function' ? {
+      openDelegatedSteering: (threadId: string, turnId: string) => deps.turns.openDelegatedSteering(threadId, turnId),
+      resolveSteeringImages: resolveImages
+    } : {}),
     async recordEvent(draft): Promise<void> {
-      if (draft.kind === 'context_snapshot' && !draft.child && draft.occupancySource === 'agent' && draft.contextWindowTokens > 0) {
+      if (draft.kind === 'context_snapshot' && !draft.child && draft.occupancySource === 'agent' && draft.contextWindowKnown && draft.contextWindowTokens > 0) {
         observedModelWindows.observe('claude-code', draft.model, draft.contextWindowTokens)
       } else if (draft.kind === 'harness_session_state' && draft.commands !== undefined) {
         rememberThreadCommands(draft.threadId, draft.commands)

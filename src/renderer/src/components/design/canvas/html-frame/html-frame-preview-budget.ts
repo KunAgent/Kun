@@ -47,6 +47,18 @@ export class HtmlFrameThumbnailCache {
     }
   }
 
+  latestMatching(prefix: string): string | undefined {
+    let result: string | undefined
+    for (const [key, image] of this.images) if (key.startsWith(prefix)) result = image
+    return result
+  }
+
+  deleteMatching(prefix: string): boolean {
+    const size = this.images.size
+    for (const key of this.images.keys()) if (key.startsWith(prefix)) this.delete(key)
+    return size !== this.images.size
+  }
+
   retain(keys: ReadonlySet<string>): void {
     for (const key of this.images.keys()) if (!keys.has(key)) this.delete(key)
   }

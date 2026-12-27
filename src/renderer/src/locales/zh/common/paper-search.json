@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "多轮检索、追踪引用，最后给推荐清单",
   "paperSearchModeHint_direct": "一次查多个来源，直接出结果列表",
   "paperSearchModeLabel": "检索方式",
-  "paperSearchSeedAgent": "交给 Agent，以这些为种子",
-  "paperSearchSeedAgentHint": "新建 Agent 检索，把已选论文当作起点",
+  "paperSearchSeedAgent": "从所选论文开始调研",
+  "paperSearchSeedAgentHint": "用当前结果中勾选的论文创建调研草稿",
   "paperSearchSeedPrompt": "种子论文（从这些出发，找相关工作）：",
   "paperToolInPool": "{{count}} 篇 · 新入池 {{fresh}} 篇"
 }

@@ -164,6 +164,22 @@ describe('SVG design workspace versions', () => {
     })
   })
 
+  it('branches from the requested source without overwriting later SVG versions', async () => {
+    const prepare = useDesignWorkspaceStore.getState().prepareSvgTurn
+    const opts = { artifactId: 'motion', activate: false }
+    const second = await prepare('Second', opts)
+    const changed = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h12"/></svg>'
+    files.set(second.relativePath, changed)
+    const branch = await prepare('New direction', { ...opts, baseVersionId: 'motion-v1' })
+    expect(branch.basePath).toBe('.kun-design/doc/motion/v1.svg')
+    expect(files.get(branch.relativePath)).toContain('id="dot"')
+    expect(files.get(second.relativePath)).toBe(changed)
+    const latest = useDesignWorkspaceStore.getState().artifacts.find(a => a.id === opts.artifactId)!
+    expect(latest.versions[0].baseVersionId).toBe('motion-v1')
+    await expect(prepare('Missing', { ...opts, baseVersionId: 'gone' })).rejects.toThrow('no longer available')
+    expect(createWorkspaceFile).toHaveBeenCalledTimes(2)
+  })
+
   it('uses the highest disk SVG version instead of overwriting a version missing from metadata', async () => {
     const sparse: DesignArtifact = {
       ...pendingSvgArtifact(),

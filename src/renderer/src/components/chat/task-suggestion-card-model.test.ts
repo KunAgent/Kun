@@ -21,7 +21,7 @@ describe('task suggestion card model', () => {
     const countdown = taskCardCountdown(card([row('1', 'suggested')], { state: 'countdown',
       updatedAt: '2026-10-22T00:00:00.000Z', deadline: '2026-10-22T00:01:00.000Z' }), Date.parse('2026-10-22T00:00:18.000Z'))
     expect(countdown).toEqual({ remainingMs: 42_000, fraction: 0.7 })
-    expect(formatClock(42_000)).toBe('0:42')
+    expect(formatClock(42_000)).toBe('00:42')
     expect(taskCardCountdown(card([row('1', 'suggested')]), Date.now())).toBeNull()
   })
 

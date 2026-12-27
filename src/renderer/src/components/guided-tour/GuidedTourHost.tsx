@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import kunClipUrl from '../../../../asset/img/kun_clip.png'
 import { useRemoteMobileLayout } from '../../lib/remote-mobile'
 import { useChatStore } from '../../store/chat-store'
-import { useFocusModeStore } from '../../store/focus-mode-store'
 import { GuidedTour, visibleTarget } from './GuidedTour'
 import { GuidedTourHub } from './GuidedTourHub'
 import { readModeTourDue, readOverviewTourDue, readTourSeen, useGuidedTourStore } from './guided-tour-store'
@@ -69,8 +68,6 @@ function ReplayHint(): ReactElement | null {
  */
 export function GuidedTourHost(): ReactElement | null {
   const remoteMobile = useRemoteMobileLayout()
-  // Focus mode hides most of what the tours point at; they wait until it is off.
-  const focusMode = useFocusModeStore((s) => s.enabled)
   const { active, hint, hubOpen } = useGuidedTourStore(useShallow((s) => ({ active: s.active, hint: s.hint, hubOpen: s.hubOpen })))
   const { runtimeReady, initialSetupOpen, busy } = useChatStore(useShallow((s) => ({
     runtimeReady: s.runtimeConnection === 'ready',
@@ -79,7 +76,7 @@ export function GuidedTourHost(): ReactElement | null {
   })))
 
   useEffect(() => {
-    if (remoteMobile || active || focusMode || !runtimeReady || initialSetupOpen || busy) return
+    if (remoteMobile || active || !runtimeReady || initialSetupOpen || busy) return
     const timer = window.setInterval(() => {
       const store = useGuidedTourStore.getState()
       if (!store.requested && ALL_TOURS.every((id) => readTourSeen(id))) return
@@ -90,7 +87,7 @@ export function GuidedTourHost(): ReactElement | null {
       if (due) store.start(due)
     }, CHECK_MS)
     return () => window.clearInterval(timer)
-  }, [active, busy, focusMode, initialSetupOpen, remoteMobile, runtimeReady])
+  }, [active, busy, initialSetupOpen, remoteMobile, runtimeReady])
 
   if (remoteMobile) return null
   return (

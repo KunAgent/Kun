@@ -98,6 +98,8 @@ export type PreparedTurnContext = Readonly<{
   /** User-approved standing rules injected this turn (empty when none/on rooms). */
   memoryDirectives: readonly MemoryRecord[]
   memoryReferenceBlocks?: readonly string[]
+  routineMemoryReferenceBlock?: string
+  projectMemoryIndexBlock?: string
   memoryRelationContext?: MemoryRelationContextResult
   activeGoalInstruction: string | null
   activeGoalRevision?: string
@@ -118,6 +120,8 @@ export type PreparedTurnContext = Readonly<{
  * real approval or persist interactive state.
  */
 export type ToolTurnContextInput = {
+  /** Discovery snapshot is a ceiling, never a grant over live settings. */
+  memoryPolicy?: ToolHostContext['memoryPolicy']
   attachmentAliases?: AttachmentAliases
   threadId: string
   turnId: string
@@ -145,6 +149,10 @@ export type ToolTurnContextInput = {
   /** Explicit persistent-team authorization captured from the owning thread. */
   collaborationEnabled?: boolean
   collaborationEverEnabled?: boolean
+  /** Host-computed task demand, separate from permission to collaborate. */
+  executionTaskToolsRequested?: boolean
+  /** Host-owned eligibility, independent of the model's native effort level. */
+  ultraPlanning?: boolean
   /** Worker execution-unit marker for future ADE task threads. */
   executionUnitKind?: 'worker'
   actingModelRoute?: ActingTurnModelRoute
@@ -165,6 +173,9 @@ export type ToolTurnContextInput = {
 
 /** Internal boundary between the model round and ordered tool execution. */
 export type ToolDispatchInput = ToolTurnContextInput & {
+  serialOnly?: boolean
+  codeModeMethods?: readonly import('../codemode/runtime.js').Method[]
+  verificationPaths?: ToolHostContext['verificationPaths']
   activeGoalRevision?: string
   calls: ToolCallLike[]
   toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>

@@ -12,7 +12,7 @@ import {
 import { adeReviewFile } from './ade-paths.js'
 import { pruneBoundedAdeRecords, writeAdeJson } from './ade-file.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
-import type { ReviewRevision } from '../contracts/review-revision.js'
+import { reviewRevisionValidity, type ReviewRevision } from '../contracts/review-revision.js'
 import { renderRevisionRequest } from './revision-request.js'
 import { locateReviewComments, reviewLineReader } from './review-reanchor.js'
 import { matchesReviewRange } from './review-anchor.js'
@@ -308,6 +308,31 @@ export class FileReviewStore {
         // Resolving keeps the recorded send id; reopening to draft clears it.
         ...(patch.state === 'draft' ? { sentInRequestId: undefined } : {}),
         updatedAt: this.nowIso()
+      }
+      if (patch.restoreSent) {
+        if (!comment.sentInRequestId || comment.state === 'draft') throw new ReviewRangeMismatch('no prior send to restore')
+        next.state = 'sent'
+      }
+      if (patch.move) {
+        const { line, lineText, expectedRevision } = patch.move
+        if (!workspace || workspace.workspaceId !== workspaceId || comment.state !== 'draft' ||
+          comment.anchor.rangeLines || !['ready', 'captured', 'conflict'].includes(workspace.state)) {
+          throw new ReviewRangeMismatch('only a live single-line draft can be moved')
+        }
+        // Never accept a new path or caller-supplied context. Verify the displayed
+        // revision and the selected postimage under the same comment-store lock.
+        const lines = await this.reviewLines(workspace)({ path: comment.path, side: 'new' })
+        const revision = await this.revisionForWorkspace?.(workspaceId)
+        if (!lines || lines[line - 1] !== lineText || reviewRevisionValidity(expectedRevision, revision) !== 'current') {
+          throw new ReviewRangeMismatch('review line changed; refresh the diff')
+        }
+        const before = lines.slice(Math.max(0, line - 4), line - 1)
+        const after = lines.slice(line, line + 3)
+        next.anchor = { lineText, before: before.every(s => s.length <= 2000) ? before : [], after: after.every(s => s.length <= 2000) ? after : [] }
+        next.line = line
+        next.side = 'new'
+        next.revision = revision
+        next.outdated = false
       }
       if (workspace && patch.state === 'draft') await this.refreshRanges(workspace, [next])
       file.comments[index] = ReviewCommentSchema.parse(next)

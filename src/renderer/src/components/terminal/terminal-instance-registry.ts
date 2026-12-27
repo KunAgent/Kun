@@ -1,4 +1,7 @@
 import '@xterm/xterm/css/xterm.css'
+import { confirmDialog } from '../../lib/confirm-dialog'
+import i18n from 'i18next'
+import { getOrcaTheme, subscribeOrcaTheme } from '../../lib/orca-theme'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { FitAddon } from '@xterm/addon-fit'
@@ -184,7 +187,8 @@ function syncGrid(instance: TerminalInstance): void {
 // excluded from xterm's contrast correction. Desaturate *after* rendering
 // the alternate buffer instead. Leave the normal shell palette untouched.
 function applyBufferTheme({ term, host, contrast }: TerminalInstance): void {
-  const { theme, settings } = config
+  const { settings } = config
+  const theme = effectiveTerminalTheme()
   if (contrast) {
     host.style.filter = ''
     term.options.minimumContrastRatio = 4.5
@@ -200,6 +204,15 @@ function applyBufferTheme({ term, host, contrast }: TerminalInstance): void {
     cursorAccent: theme.cursorAccent, selectionBackground: theme.selectionBackground
   } : theme
 }
+
+function effectiveTerminalTheme(): ITheme {
+  const override = getOrcaTheme().terminal
+  return override && config.settings.colors.colorMode !== 'none' ? { ...config.theme, ...override } : config.theme
+}
+
+subscribeOrcaTheme(() => {
+  for (const instance of instances.values()) applyBufferTheme(instance)
+})
 
 /** Apply settings and theme to every live instance. */
 export function configureTerminals(next: TerminalRuntimeConfig): void {
@@ -271,7 +284,7 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
     ...terminalOptions(settings),
     lineHeight: settings.appearance.lineHeight,
     allowProposedApi: true,
-    theme: config.theme,
+    theme: effectiveTerminalTheme(),
     cols: TERMINAL_DEFAULT_COLS,
     rows: TERMINAL_DEFAULT_ROWS,
     disableStdin: spec.pane.target.kind === 'kun-process'
@@ -419,8 +432,13 @@ async function startPty(instance: TerminalInstance): Promise<void> {
   try {
     let result = await backend.create(payload)
     if (!result.ok && 'reason' in result && result.reason === 'hostKeyConfirmationRequired') {
-      if (window.confirm(`Trust SSH host key?\n\n${result.fingerprint}`)) {
+      if (!current()) return
+      const accepted = await confirmDialog(i18n.t('settings:sshTrustHostKey', { defaultValue: 'Trust this SSH host key?' }),
+        `${result.hostId}\n${result.fingerprint}`, i18n.t('settings:sshTrust', { defaultValue: 'Trust' }))
+      if (!current()) return
+      if (accepted) {
         await window.kunGui.confirmRemoteSshHostKey(result)
+        if (!current()) return
         result = await backend.create(payload)
       }
     }

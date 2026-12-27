@@ -1,11 +1,61 @@
 # Longitudinal memory behavior replay
 
-## Method and limits
+## Current replay (P3)
 
-This is a deterministic storage-and-tool replay, not a live-model quality benchmark.
-The checked-in anonymous scripts exercise sequential user intents against real runtime
-classes. Expected outcomes are hand-authored invariants, not model judgments. The same
-scripts ran against source extracted from baseline commit
+Run from the repository root with installed Kun dependencies and a Node-compatible
+SQLite FTS5 binding. Vitest is the runner. No Git history, model, network, user profile,
+or labeled retrieval corpus is required. The fixtures use temporary directories.
+
+```sh
+cd kun
+export KUN_VITEST_ISOLATE=1
+# Six behavior and compatibility tests (File and Hybrid)
+./node_modules/.bin/vitest run --maxWorkers=1 src/memory/memory-longitudinal-evaluation.test.ts
+# The same tests plus the opt-in 10k regression and its memory-10k JSON lines
+KUN_MEMORY_SCALE=1 ./node_modules/.bin/vitest run --maxWorkers=1 src/memory/memory-longitudinal-
+# Full recall gate: nonzero if either backend misses any probe
+KUN_MEMORY_SCALE=strict ./node_modules/.bin/vitest run --maxWorkers=1 src/memory/memory-longitudinal-scale.test.ts
+```
+
+- **Time and access:** A fixed UTC clock drives 12 monthly cycles of future defaults and
+  temporary overrides, including expiry, clock reversal, retroactive correction and its
+  cancellation. The tests check rendered turn context against expected values, foreign
+  workspace isolation, historical queries at different knowledge cutoffs, scope revocation,
+  disable/restore and forgetting. Old, temporary, canceled and current bodies cannot be
+  recreated under another ID after forgetting, even with the clock set back.
+- **Persistence:** A restart opens a new store on the same files. A rebuild uses a new
+  SQLite path and waits for backfill; File reopens canonical data without an index.
+  Hybrid must actually retrieve via FTS5. These are store restarts, not power failures.
+- **Upgrade:** Handwritten unversioned and v2 JSON exercise read-only normalization,
+  upgrade on edit, stale revisions, history, tombstones, erasure and recapture prevention.
+  Future schema versions, unrecognized fields and truncated JSON must stay unreadable
+  and byte-identical through same-ID create retries and rebuild. This tests today's reader
+  and writer, not old binaries, downgrade safety or concurrent mixed-version writers.
+
+### 10k results and interpretation
+
+Local run, 2026-12-26, Node 25.2.1. Both stores counted 10,000 active records and
+could directly read all four targets. Exact-token top-5 queries used the same four
+one-based positions in filename order, with one expected ID and body per query.
+
+| Backend | Hits@5 | Missed positions | Full recall on probes |
+| --- | --- | --- | --- |
+| File | 4/4 | None | Pass |
+| Hybrid (FTS5) | 4/4 | None | Pass |
+
+The earlier File scan stopped at 5,000 files and missed positions 5,001 and 10,000.
+The fixed fallback reads all files in batches of up to 64, so it no longer omits the
+last two targets. File time and memory still grow with the corpus. Both opt-in flags
+require hits at 1, 5,000, 5,001 and 10,000 on **each** backend, verify index consistency,
+and check a File edit at position 10,000 after reopening Hybrid. These probes do not estimate corpus-wide recall. `openMs`
+includes Hybrid backfill; query `ms` excludes direct ID reads and diagnostics. Timings
+are advisory, not thresholds. Source: `kun/src/memory/memory-longitudinal*.ts`.
+
+## Historical comparison (October 2026)
+
+The following numbers describe a separate storage-and-tool replay, not the current
+P3 suite or a live-model quality benchmark. The historical scripts ran against
+source extracted from baseline commit
 `a6382c8b539ab1b0e66190f3a63d484e95f626d4` and the upgraded working tree, using the same
 installed dependencies and machine. No historical behavior is emulated in an adapter.
 
@@ -17,13 +67,7 @@ and complete serialized JSON budgets. Both variants use the existing lexical ran
 The replay fixes memory timestamps; Git fixtures are temporary local repositories.
 No production data, credentials, or external model requests are used.
 
-Files:
-
-- `kun/src/memory/memory-longitudinal-evaluation-fixtures.ts`: scripts and acceptance gates
-- `kun/src/memory/memory-longitudinal-evaluation.ts`: identical real-runtime scenario runner
-- `kun/src/memory/memory-longitudinal-evaluation.test.ts`: upgraded gate and optional baseline comparison
-
-## Recorded local result
+### Recorded local result
 
 Run date: 2026-10-06 UTC. This one local pass is a regression result, not a statistical
 estimate of user task success. All previously passing baseline gates remained passing.
@@ -64,30 +108,8 @@ and 50; mixed lifecycle states, filters, and timestamp ties; binary mixed-case I
 empty first-500 windows; lossless escaped-content chunks; topic-to-ID-to-read discovery;
 and project identity with File, FTS5, and deliberately degraded SQLite stores.
 
-## Reproduce
-
-The ordinary test command always asserts every upgraded gate. The baseline comparison
-is optional because shallow CI checkouts may not retain the historical commit. To compare
-against the exact baseline rather than a manually reconstructed approximation:
-
-```bash
-set -eu
-repo="$PWD"
-baseline="$(mktemp -d)"
-trap 'rm -rf "$baseline"' EXIT
-commit=a6382c8b539ab1b0e66190f3a63d484e95f626d4
-git cat-file -e "$commit^{commit}"
-git archive "$commit" kun/src kun/package.json | tar -x -C "$baseline"
-ln -s "$repo/kun/node_modules" "$baseline/kun/node_modules"
-cd kun
-KUN_MEMORY_BASELINE_ROOT="$baseline/kun" \
-KUN_MEMORY_REPLAY_REPORT=/tmp/kun-memory-longitudinal-results.json \
-../node_modules/.bin/vitest run src/memory/memory-longitudinal-evaluation.test.ts
-```
-
-The JSON report contains case-level decisions, counts, local latency, and budget sizes;
-it intentionally omits fixture paths and memory contents. The source snapshot is temporary
-and is not a second branch or committed vendor copy.
+The historical runner and fixtures are no longer in this checkout. The current test
+with the same filename does not use `KUN_MEMORY_BASELINE_ROOT` or `KUN_MEMORY_REPLAY_REPORT`.
 
 ## Live-model outcome evaluation remains open
 

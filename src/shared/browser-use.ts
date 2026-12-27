@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { CanvasBrowserApi } from './canvas-browser'
 
 export const BROWSER_USE_CONTRACT_VERSION = 1 as const
 
@@ -173,7 +174,8 @@ export type BrowserUsePreviewPointer = {
   y: number
 }
 
-export interface KunGuiBrowserUseApi {
+export interface KunGuiBrowserUseApi extends CanvasBrowserApi {
+  readWebPage: (input: import('./web-reader').ReaderRequest) => Promise<import('./web-reader').ReaderResponse>
   getBrowserUseState: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   mountBrowserUse: (input: BrowserUseMountInput) => Promise<BrowserUseViewState>
   decideBrowserUseOrigin: (input: BrowserUseDecisionInput) => Promise<BrowserUseViewState>

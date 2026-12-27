@@ -22,10 +22,10 @@ describe('approval kind and decision rows', () => {
   it('offers allow once / deny once for other requests without runtime options', () => {
     const rows = approvalOptionRows('command', undefined, t)
     expect(rows.rows).toEqual([{
-      label: 'composerApproval.option.allow', description: { text: 'composerApproval.option.once' }, decision: 'allow'
+      label: 'composerApproval.option.once', decision: 'allow'
     }])
     expect(rows.deny).toEqual({
-      label: 'composerApproval.option.deny', description: { text: 'composerApproval.option.denyOnce' }, decision: 'deny'
+      label: 'composerApproval.option.deny', decision: 'deny'
     })
   })
 
@@ -36,12 +36,12 @@ describe('approval kind and decision rows', () => {
       { optionId: 'no', name: '', kind: 'reject_once' }
     ], t)
     expect(rows.rows).toEqual([
-      { label: 'composerApproval.option.allow', description: { text: 'composerApproval.option.once' },
+      { label: 'composerApproval.option.once',
         decision: 'allow', choice: { optionId: 'once' } },
       { label: 'composerApproval.option.allowAlways', description: { text: 'Always allow rm' },
         decision: 'allow', choice: { optionId: 'always' } }
     ])
-    expect(rows.deny).toEqual({ label: 'composerApproval.option.deny', description: { text: 'composerApproval.option.denyOnce' },
+    expect(rows.deny).toEqual({ label: 'composerApproval.option.deny',
       decision: 'deny', choice: { optionId: 'no' } })
   })
 
@@ -51,10 +51,10 @@ describe('approval kind and decision rows', () => {
       { optionId: 'never', name: 'Reject always', kind: 'reject_always' }
     ], t)
     expect(rows.rows.map((row) => [row.label, row.decision])).toEqual([
-      ['composerApproval.option.allow', 'allow'],
+      ['composerApproval.option.once', 'allow'],
       ['composerApproval.option.denyAlways', 'deny']
     ])
-    expect(rows.rows[1].description).toEqual({ text: 'composerApproval.option.denyAlwaysSession' })
+    expect(rows.rows[1].description).toBeUndefined()
     expect(rows.deny.choice).toEqual({ cancelled: true })
   })
 })

@@ -1,20 +1,36 @@
+import { checkScultaSource } from './design-sculta.js'
+
 /** XYZ in metres, Y up. Positions are centres; rotations are XYZ Euler degrees. */
 type Triple = [number, number, number]
 
 export type Design3dPart = {
-  shape: 'box' | 'cylinder' | 'sphere'
+  shape: 'box' | 'cylinder' | 'sphere' | 'cone' | 'torus'
   size: Triple
   position: Triple
   color: string
   rotation?: Triple
   name?: string
+  metalness?: number
+  roughness?: number
+  /** Fraction of the shortest dimension. */
+  bevel?: number
+}
+
+export type BlenderPresentation = {
+  view?: 'hero' | 'front' | 'top' | 'left'
+  lighting?: 'studio' | 'warm' | 'cool'
+  floor?: boolean
 }
 
 export type Design3dScene = {
   version: 1
   background?: string
   objects?: Design3dPart[]
+  /** Only validated primitive scenes can request the native presentation renderer. */
+  blender?: BlenderPresentation
   model?: string
+  /** Self-contained parametric source. Never a path or executable web content. */
+  sculta?: string
 }
 
 const ROOT = '<html data-kun-design-3d="1">'
@@ -46,15 +62,46 @@ function triple(value: unknown, field: 'size' | 'position' | 'rotation', label: 
   return result
 }
 
-function part(value: unknown, index: number): Design3dPart {
+function presentation(value: unknown): BlenderPresentation {
+  const { view, lighting, floor } = record(value, ['view', 'lighting', 'floor'], 'blender')
+  const result: BlenderPresentation = {}
+  if (view !== undefined) {
+    check(view === 'hero' || view === 'front' || view === 'top' || view === 'left', 'invalid blender.view')
+    result.view = view
+  }
+  if (lighting !== undefined) {
+    check(lighting === 'studio' || lighting === 'warm' || lighting === 'cool', 'invalid blender.lighting')
+    result.lighting = lighting
+  }
+  if (floor !== undefined) {
+    check(typeof floor === 'boolean', 'invalid blender.floor')
+    result.floor = floor
+  }
+  return result
+}
+
+function part(value: unknown, index: number, render: boolean): Design3dPart {
   const label = `objects[${index}]`
-  const { shape, size, position, color: fill, rotation, name } = record(value, ['shape', 'size', 'position', 'color', 'rotation', 'name'], label)
-  check(shape === 'box' || shape === 'cylinder' || shape === 'sphere', `${label}.shape must be box, cylinder or sphere`)
+  const keys = ['shape', 'size', 'position', 'color', 'rotation', 'name']
+  if (render) keys.push('metalness', 'roughness', 'bevel')
+  const data = record(value, keys, label)
+  const { shape, size, position, color: fill, rotation, name } = data
+  check(shape === 'box' || shape === 'cylinder' || shape === 'sphere' ||
+    (render && (shape === 'cone' || shape === 'torus')), `${label}.shape is unsupported`)
   const result: Design3dPart = {
     shape,
     size: triple(size, 'size', label),
     position: triple(position, 'position', label),
     color: color(fill, `${label}.color`)
+  }
+  if (render) {
+    for (const key of ['metalness', 'roughness', 'bevel'] as const) {
+      const n = data[key]
+      if (n === undefined) continue
+      check(typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= (key === 'bevel' ? 0.45 : 1), `invalid ${label}.${key}`)
+      check(key !== 'bevel' || shape === 'box' || shape === 'cylinder', `${label}.bevel requires box or cylinder`)
+      result[key] = n
+    }
   }
   if (rotation !== undefined) result.rotation = triple(rotation, 'rotation', label)
   if (name !== undefined) {
@@ -65,18 +112,29 @@ function part(value: unknown, index: number): Design3dPart {
 }
 
 /** Copy only validated data, never serialize caller-owned objects or their toJSON hooks. */
-function sceneData(value: unknown): Design3dScene {
-  const { version, background, model, objects } = record(value, ['version', 'background', 'objects', 'model'], 'scene')
+export function validateDesign3dScene(value: unknown): Design3dScene {
+  const { version, background, model, objects, sculta, blender } = record(value, ['version', 'background', 'objects', 'model', 'sculta', 'blender'], 'scene')
   check(version === 1, 'version must be 1')
   const scene: Design3dScene = { version }
   if (background !== undefined) scene.background = color(background, 'background')
-  check((objects === undefined) !== (model === undefined), 'provide exactly one of objects or model')
-  if (model !== undefined) {
-    check(typeof model === 'string' && MODEL.test(model), 'model must be a local Kun import')
+  check([objects, model, sculta].filter(item => item !== undefined).length === 1, 'provide exactly one of objects, model or sculta')
+  if (blender !== undefined) {
+    check(Array.isArray(objects) && objects.length <= 128, 'Blender presentations require 1–128 objects')
+    scene.blender = presentation(blender)
+  }
+  if (sculta !== undefined) {
+    try {
+      checkScultaSource(sculta)
+    } catch (error) {
+      throw new Error(`Invalid Kun 3D board: ${(error as Error).message}`)
+    }
+    scene.sculta = sculta
+  } else if (model !== undefined) {
+    check(typeof model === 'string' && MODEL.test(model), 'model must reference a file imported into Kun')
     scene.model = model
   } else {
     check(Array.isArray(objects) && objects.length >= 1 && objects.length <= 500, 'expected 1–500 objects')
-    scene.objects = Array.from({ length: objects.length }, (_, i) => part(objects[i], i))
+    scene.objects = Array.from({ length: objects.length }, (_, i) => part(objects[i], i, !!scene.blender))
   }
   return scene
 }
@@ -100,7 +158,7 @@ function topView(objects: Design3dPart[], background: string): string {
 }
 
 export function buildDesign3dBoardHtml(scene: Design3dScene, title: string): string {
-  const data = sceneData(scene)
+  const data = validateDesign3dScene(scene)
   check(typeof title === 'string' && title.length <= 512, 'title must be at most 512 characters')
   const text = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const json = JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026')
@@ -142,5 +200,5 @@ export function readDesign3dBoard(html: string): Design3dScene | null {
   } catch {
     throw new Error('Invalid Kun 3D board: malformed JSON')
   }
-  return sceneData(value)
+  return validateDesign3dScene(value)
 }

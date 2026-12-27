@@ -1,5 +1,5 @@
 import { AlertCircle } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PROVIDER_QUOTA_LIST_KEY, providerQuotaListCache, readProviderQuotaList } from '../../hooks/provider-quota-list-cache'
 import { useQuotaCacheEntry } from '../../hooks/use-quota-cache-entry'
@@ -35,11 +35,14 @@ export function ProviderQuotaPanel({
   // The answer lives in the cache every quota surface shares: it is shown at
   // once when held, and only read again when it is no longer fresh.
   const entry = useQuotaCacheEntry(providerQuotaListCache, PROVIDER_QUOTA_LIST_KEY)
-  const result = entry?.value ?? null
+  const revision = useSyncExternalStore(providerQuotaListCache.subscribe, providerQuotaListCache.invalidationRevision)
+  const preview = useSyncExternalStore(providerQuotaListCache.subscribe,
+    () => providerQuotaListCache.preview(PROVIDER_QUOTA_LIST_KEY))
+  const result = entry?.value ?? preview?.value ?? null
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
-  const inFlight = useRef<{ manual: boolean } | null>(null)
+  const inFlight = useRef<{ manual: boolean; revision: number } | null>(null)
   const firstRefreshKey = useRef(refreshKey)
   // Read through a ref so a language change does not count as a refresh.
   const tRef = useRef(t)
@@ -47,11 +50,11 @@ export function ProviderQuotaPanel({
 
   const refresh = useCallback(async (manual = false): Promise<void> => {
     // Manual refresh can replace a quiet read, but the superseded read must not clear its status.
-    if (inFlight.current && (!manual || inFlight.current.manual)) return
-    const request = { manual }
+    if (inFlight.current?.revision === revision && (!manual || inFlight.current.manual)) return
+    const request = { manual, revision }
     inFlight.current = request
-    if (manual) setRefreshing(true)
-    else if (!providerQuotaListCache.peek(PROVIDER_QUOTA_LIST_KEY)) setLoading(true)
+    setRefreshing(manual)
+    setLoading(!manual && !providerQuotaListCache.peek(PROVIDER_QUOTA_LIST_KEY))
     setError('')
     try {
       if (typeof window.kunGui?.listProviderQuotas !== 'function') {
@@ -69,7 +72,7 @@ export function ProviderQuotaPanel({
         setRefreshing(false)
       }
     }
-  }, [])
+  }, [revision])
 
   // Visited workbench tabs stay mounted, so reopening must revalidate the cache.
   useEffect(() => {
@@ -102,7 +105,7 @@ export function ProviderQuotaPanel({
   const pending = loading || refreshing || (!result && !error)
   const refreshingHeld = refreshing && result !== null
   const staleError = Boolean(error && result !== null)
-  const refreshedAt = result?.refreshedAt
+  const refreshedAt = entry?.value.refreshedAt
   useEffect(() => {
     onStatusChange?.({
       loading: pending,
@@ -158,6 +161,7 @@ export function ProviderQuotaPanel({
             ) : (
               <QuotaSummaryList result={result} now={now} {...actions} />
             )}
+            {!entry && preview ? <ProviderQuotaLoading partial /> : null}
           </>
         ) : pending ? (
           <ProviderQuotaLoading waitingForData={loading || refreshing} />

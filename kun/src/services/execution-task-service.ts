@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { CreateExecutionTaskSchema, UpdateExecutionTaskSchema, ListExecutionTasksSchema,
-  ExecutionTaskSchema, MAX_EXECUTION_TASKS, type ExecutionTask, type ExecutionTaskState } from '../contracts/execution-tasks.js'
+  ExecutionTaskSchema, MAX_EXECUTION_TASKS, isTerminalExecutionTaskStatus, type ExecutionTask, type ExecutionTaskState } from '../contracts/execution-tasks.js'
 import type { ThreadRecord, ThreadTodoItem, ThreadTodoList, ThreadTodoStatus } from '../contracts/threads.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
@@ -18,7 +18,7 @@ type Options = {
 }
 function fail(code: string, message: string): never { throw new ExecutionTaskError(code, message) }
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const terminal = (task: ExecutionTask): boolean => ['succeeded', 'failed', 'cancelled'].includes(task.status)
+const terminal = (task: ExecutionTask): boolean => isTerminalExecutionTaskStatus(task.status)
 
 /** One canonical task aggregate. All writes use the manager-owned ThreadStore CAS. */
 export class ExecutionTaskService {

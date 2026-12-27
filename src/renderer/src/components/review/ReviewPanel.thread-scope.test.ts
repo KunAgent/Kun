@@ -5,7 +5,6 @@ import type { TaskWorkspaceRecord } from '@shared/task-workspace'
 
 const provider = { listTaskWorkspaces: vi.fn(), listReviewComments: vi.fn(), getTaskWorkspaceDiff: vi.fn() }
 vi.mock('../../agent/registry', () => ({ getProvider: () => provider }))
-vi.mock('./ReviewFileTree', () => ({ ReviewFileTree: () => null }))
 vi.mock('./ReviewDiffBlock', () => ({ ReviewDiffBlock: () => null }))
 vi.mock('./ReviewPrimaryAction', () => ({ ReviewPrimaryAction: () => null }))
 vi.mock('./ChangeRequestPanel', () => ({ ChangeRequestPanel: () => null }))

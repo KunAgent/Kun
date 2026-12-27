@@ -210,7 +210,8 @@ function Move-SmokeInstallationToActiveStageName {
   }
   $originalBin = Join-Path $original 'bin'
   $activeBin = Join-Path $active 'bin'
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $pathSnapshot = Read-SmokeUserPath
+  $userPath = $pathSnapshot.Value
   $pathParts = @($userPath -split ';')
   $ownedPathParts = @($pathParts | Where-Object {
     [string]::Equals($_.Trim().TrimEnd('\'), $originalBin, [StringComparison]::OrdinalIgnoreCase)
@@ -229,7 +230,7 @@ function Move-SmokeInstallationToActiveStageName {
     $updated = $value.Substring(0, $offset) + $active + $value.Substring($offset + $original.Length)
     Set-ItemProperty -LiteralPath $script:uninstallRegistryPath -Name $name -Value $updated
   }
-  Assert-True ([string]::Equals([Environment]::GetEnvironmentVariable('Path', 'User'), $userPath, [StringComparison]::Ordinal)) `
+  Assert-True ([string]::Equals((Read-SmokeUserPath).Value, $userPath, [StringComparison]::Ordinal)) `
     'User PATH changed while preparing the fixture.'
   $updatedPathParts = @($pathParts | ForEach-Object {
     if ([string]::Equals($_.Trim().TrimEnd('\'), $originalBin, [StringComparison]::OrdinalIgnoreCase)) {
@@ -238,7 +239,7 @@ function Move-SmokeInstallationToActiveStageName {
       $_
     }
   })
-  [Environment]::SetEnvironmentVariable('Path', ($updatedPathParts -join ';'), 'User')
+  Set-SmokeUserPath @{ Kind = $pathSnapshot.Kind; Value = ($updatedPathParts -join ';') }
   $shell = New-Object -ComObject WScript.Shell
   foreach ($folder in @('DesktopDirectory', 'Programs')) {
     $shortcutRoot = [Environment]::GetFolderPath($folder)

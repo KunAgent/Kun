@@ -8,18 +8,24 @@ on:
       - 'src/preload/kundive*.ts'
       - 'src/renderer/src/kundive/**'
       - 'scripts/build-kundive-helper*.cjs'
+      - 'scripts/*kundive-windows-acceptance*.cjs'
       - 'scripts/before-pack.cjs'
       - 'scripts/smoke-kundive-windows.cjs'
       - 'scripts/fixtures/kundive-windows.cjs'
       - 'electron-builder.config.cjs'
       - '.github/workflows/kundive-windows.yml'
   workflow_dispatch:
+    inputs:
+      acceptance:
+        description: Build and verify an unsigned x64 acceptance installer (no installation, upload or release)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.acceptance && 240 || 25 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +38,10 @@ jobs:
           dotnet-version: '10.0.x'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run ensure:electron
-      - run: node --test scripts/build-kundive-helper.test.cjs
+      - run: node --test scripts/build-kundive-helper.test.cjs scripts/build-kundive-windows-acceptance.test.cjs
       - name: Test isolated Windows application, speech and helper ownership
+        if: github.event_name != 'workflow_dispatch' || !inputs.acceptance
         run: node scripts/smoke-kundive-windows.cjs
+      - name: Build and inspect KunDive acceptance NSIS without launching it
+        if: github.event_name == 'workflow_dispatch' && inputs.acceptance == true
+        run: node scripts/build-kundive-windows-acceptance.cjs

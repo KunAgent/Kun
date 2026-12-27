@@ -1,25 +1,53 @@
 import type { TurnItem } from '../contracts/items.js'
 
-/** Loop bookkeeping errors a completed Fast Context result can outrank. */
-export const FAST_CONTEXT_RECOVERABLE_LOOP_ERROR_CODES = new Set([
-  'model_empty_response',
-  'empty_post_tool_continuation',
-  'tool_loop_suppressed'
-])
+import { findSessionEvent, type SessionEventSource } from '../adapters/session-event-query.js'
+import { isPostToolFailureProgressText } from '../loop/continuation-instructions.js'
+import { RecoverableFastContextFailure, type FastContextEvidencePack } from './fast-context-evidence.js'
 
-/** Whether result materialization had to fall back to tool/error text. */
-export function childResultUsedNoTextSummary(
-  items: readonly TurnItem[],
-  turnId: string
-): boolean {
-  const turnItems = items.filter((item) => item.turnId === turnId)
-  const hasAssistantText = turnItems.some(
-    (item) => item.kind === 'assistant_text' && item.text.trim().length > 0
-  )
-  if (hasAssistantText) return false
-  return turnItems.some(
-    (item) => item.kind === 'tool_result' || item.kind === 'error'
-  )
+/** Keep scanning past a recoverable synthesis error: a later provider or
+ * runtime failure must still win, even if the child already has citations. */
+export async function findChildFailure(
+  store: SessionEventSource, threadId: string, turnId: string, allowPartial: boolean, includePriorTurns = false
+) {
+  let partialReason: FastContextEvidencePack['partialReason']
+  let truncatedCalls = 0
+  const fatal = await findSessionEvent(store, threadId, event => {
+    // Overflow is discarded before a tool_call item exists. Count it once
+    // from the response telemetry, never as an execution or source error.
+    if (event.kind === 'pipeline_stage' && (includePriorTurns || event.turnId === turnId) && event.stage === 'response_received') {
+      const count = event.details?.truncatedToolCallCount
+      if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) truncatedCalls += count
+    }
+    if ((event.kind !== 'error' && event.kind !== 'turn_failed') || event.turnId !== turnId ||
+      event.severity === 'warning' || event.severity === 'info' || !event.message?.trim()) return false
+    if (!allowPartial || event.modelRequestFailure) return true
+    const reason = RecoverableFastContextFailure.safeParse(event.code)
+    if (!reason.success) return true
+    partialReason ??= reason.data
+    return false
+  })
+  return { fatal, partialReason, truncatedCalls }
+}
+
+/** Retrieval has a stricter terminal boundary than ordinary delegation:
+ * never promote an earlier progress message or a tool payload into an answer. */
+export function fastContextFinalAnswer(items: readonly TurnItem[], turnId: string): string | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.turnId !== turnId) continue
+    if (item.kind === 'tool_call' || item.kind === 'tool_result') break
+    if (item.kind !== 'assistant_text') continue
+    const text = item.text.trim()
+    if (item.status !== 'completed' || !text) break
+    // Some providers serialize a proposed source call as assistant text when
+    // tools are disabled. It is neither a conclusion nor an executed request.
+    if (/<(?:[｜|]{1,2}DSML[｜|]{1,2}\s*(?:invoke|function_calls|tool_calls?)|tool_calls?)\b/i.test(text) &&
+      /\btask_indexes\b|\bname=["'](?:grep|read|glob)["']/i.test(text)) break
+    const sentences = text.split(/[。！？\n]|[.!?]\s+/).filter(sentence => sentence.trim())
+    if (!sentences.length || sentences.every(isPostToolFailureProgressText)) break
+    return text
+  }
+  return undefined
 }
 
 export function childToolEvidence(items: readonly TurnItem[], turnId: string): string[] {

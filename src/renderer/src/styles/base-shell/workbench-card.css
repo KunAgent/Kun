@@ -39,9 +39,11 @@
     );
   }
 
+  /* A kept-alive mode uses a display:contents host. Give its navigation the
+     same ground as a direct sidebar, without restyling overlays or settings. */
   html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-ui-plugin-presentation='on']):not([data-kun-mini='on'])
     .ds-workbench-shell
-    > [data-workbench-left-sidebar]
+    > :is([data-workbench-left-sidebar], [data-workbench-mode-host])
     .ds-sidebar-shell {
     /* The shell already paints the ground; a second coat would stack to near-opaque. */
     --ds-sidebar-field-bg: color-mix(in srgb, var(--ds-text) 5%, transparent);
@@ -54,7 +56,7 @@
   /* Dark rows tint the glass instead of covering it with an opaque panel. */
   html[data-theme='dark']:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-ui-plugin-presentation='on']):not([data-kun-mini='on'])
     .ds-workbench-shell
-    > [data-workbench-left-sidebar]
+    > :is([data-workbench-left-sidebar], [data-workbench-mode-host])
     .ds-sidebar-shell {
     --ds-sidebar-row-hover: rgba(255, 255, 255, 0.055);
     --ds-sidebar-row-active: rgba(255, 255, 255, 0.09);

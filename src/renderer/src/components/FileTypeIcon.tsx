@@ -18,8 +18,19 @@ import {
   Folder,
   FolderOpen
 } from 'lucide-react'
-import type { ReactElement } from 'react'
+import { useSyncExternalStore, type ReactElement } from 'react'
+import { getOrcaTheme, subscribeOrcaTheme } from '../lib/orca-theme'
 import { workspaceFileIconKind, type FileIconKind } from '../lib/workspace-file-icons'
+
+function useOrcaGlyph(keys: string[], size: number, className?: string) {
+  const icons = useSyncExternalStore(subscribeOrcaTheme, getOrcaTheme, getOrcaTheme).icons
+  const glyph = icons && keys.map(key => icons[key]).find(Boolean)
+  if (!glyph) return null
+  return <svg aria-hidden="true" width={size} height={size} className={`shrink-0 ${className ?? ''}`} viewBox="0 0 16 16" fill="none">
+    {glyph.tile && <rect x="1" y="1" width="14" height="14" rx="2" fill={glyph.tile} />}
+    <path d={glyph.d} stroke={glyph.stroke} />
+  </svg>
+}
 
 const GLYPH_BY_KIND: Record<FileIconKind, LucideIcon> = {
   ts: FileCode2,
@@ -64,6 +75,9 @@ type Props = {
 
 /** Tinted file-type glyph used by the file tree, tabs and preview cards. */
 export function FileTypeIcon({ path, kind, size = 16, className }: Props): ReactElement {
+  const name = path.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+  const override = useOrcaGlyph([`name:${name}`, `ext:${name.split('.').pop()}`, 'file'], size, className)
+  if (override) return override
   const resolved = kind ?? workspaceFileIconKind(path)
   const Glyph = GLYPH_BY_KIND[resolved]
   return (
@@ -85,6 +99,8 @@ type FolderIconProps = {
 }
 
 export function FolderTypeIcon({ open, size = 16, className }: FolderIconProps): ReactElement {
+  const override = useOrcaGlyph(open ? ['folder-open', 'folder'] : ['folder'], size, className)
+  if (override) return override
   const Glyph = open ? FolderOpen : Folder
   return (
     <Glyph

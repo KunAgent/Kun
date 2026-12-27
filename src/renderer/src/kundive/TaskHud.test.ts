@@ -19,7 +19,7 @@ function review() {
     phase: 'approval', step: 2, approvalId: 'review-2', expiresAt: Date.now() + 1200,
     action: { kind: 'setText', label: '备注', text: '第一行\n第二行' }
   }
-  return { t, target, task, state, pending: false, approve: vi.fn(), resume: vi.fn(), stop: vi.fn(), edit: vi.fn() }
+  return { t, target, task, state, windows: false, pending: false, approve: vi.fn(), resume: vi.fn(), stop: vi.fn(), edit: vi.fn() }
 }
 let root: Root
 let host: HTMLElement
@@ -114,6 +114,70 @@ it.each([
   act(() => button('.hud-actions .primary').click())
   act(() => button('.drive-hud header .danger').click())
   expect(props.stop).toHaveBeenCalledTimes(1)
+  expect(props.approve).not.toHaveBeenCalled()
+})
+
+it('binds Drive launch approval to the final direct request even without a window and never to an unfinished phrase', () => {
+  const props = review()
+  const drive = { ready: true, speaking: false, instruction: '打开浏览器', partial: '', revision: 1, tentative: false }
+  const render = (patch: Partial<typeof drive>) => act(() => root.render(h(DriveHud, {
+    ...props, task: { ...task, desktop: true, windowId: 0, instruction: '' }, target: undefined,
+    state: { ...props.state, action: { kind: 'openBrowser', label: 'Safari' }, drive: { ...drive, ...patch } },
+    words: t.driveWords, failed: false, stopping: false, pause: vi.fn()
+  })))
+  for (const patch of [{ speaking: true }, { tentative: true }, { instruction: '打开浏览器并搜索' }]) {
+    render(patch)
+    expect(button('.hud-actions .primary').disabled).toBe(true)
+  }
+  render({})
+  expect(host.textContent).toContain(t.localBrowser)
+  expect(host.textContent).not.toContain(t.share + ' · ')
+  act(() => button('.hud-actions .primary').click())
+  expect(props.approve.mock.calls).toEqual([['review-2']])
+})
+
+it('requires and shows the direction of a switch before approving', () => {
+  const props = review()
+  for (const desired of [undefined, true, false]) {
+    act(() => root.render(h(PanelStep, { ...props, state: { ...props.state, action: { kind: 'press', label: '预览', desired } } })))
+    expect(button('.hud-actions .primary').disabled).toBe(desired === undefined)
+    if (desired !== undefined) expect(host.textContent).toContain(desired ? t.turnOn : t.turnOff)
+  }
+})
+
+it('distinguishes a clarification from a zero-write receipt while listening', () => {
+  const props = review()
+  const render = (patch: Partial<KundiveState>) => act(() => root.render(h(PanelStep, {
+    ...props, state: { phase: 'listening', step: 1, ...patch }
+  })))
+  render({ awaitingAnswer: true, message: '新标题是什么？' })
+  expect(host.textContent).toContain(t.driveQuestion)
+  render({ verifiedCount: 0, message: '本轮未执行任何操作。' })
+  expect(host.textContent).toContain(t.actionReceipt)
+  expect(host.textContent).not.toContain(t.driveQuestion)
+})
+
+it('reports verified writes without hiding an interrupted script or offering another approval', () => {
+  const props = review()
+  const state: KundiveState = { phase: 'error', step: 2, code: 'stale', verifiedCount: 1, message: '已核验 1 个操作，请检查最终结果。' }
+  act(() => root.render(h(PanelStep, { ...props, state })))
+  expect(host.querySelector('.hud-phase')?.textContent).toContain(t.error)
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(t.stale)
+  expect(host.textContent).toContain(state.message)
+  expect(host.querySelector('.hud-actions .primary')).toBeNull()
+})
+
+it('shows an explicit mic-off state and allows manual resume while suspended', () => {
+  const props = review()
+  const drive = { ready: false, suspended: true as const, speaking: false, instruction: '', partial: '', revision: 1, tentative: false }
+  act(() => root.render(h(DriveHud, {
+    ...props, state: { phase: 'paused', step: 1, code: 'takeover', drive }, words: t.driveWords,
+    failed: false, stopping: false, pause: vi.fn()
+  })))
+  expect(host.textContent).toContain(t.driveSuspended)
+  expect(host.querySelector('.drive-mic')?.textContent).toBe(t.paused)
+  act(() => button('.hud-actions .primary').click())
+  expect(props.resume).toHaveBeenCalledOnce()
   expect(props.approve).not.toHaveBeenCalled()
 })
 

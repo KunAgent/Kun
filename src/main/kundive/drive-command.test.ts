@@ -4,6 +4,7 @@ import { driveCommand, stableClause, updatedInstruction } from './drive-command'
 describe('Drive spoken controls', () => {
   it.each([
     ['停！', 'stop'], ['停止。', 'stop'], ['请，停一下。', 'pause'], ['诶，等一下！', 'pause'],
+    ['请你立即停止。', 'stop'], ['稍等一下', 'pause'], ['继续执行', 'resume'],
     ['继续', 'resume'], ['停，停，停', 'stop'], ['STOP, please.', 'stop'], ['Hold on', 'pause'],
     ['先别操作', 'pause'], ['修改标题，等一下！', 'pause'], ['open the sidebar. Stop!', 'stop'],
     ['一時停止', 'pause'], ['계속', 'resume'], ['СТОП', 'stop'], ['ठहरो', 'pause'], ['ทำต่อ', 'resume']
@@ -30,6 +31,8 @@ describe('Drive spoken controls', () => {
     expect(updatedInstruction('选中标题', '然后打开预览')).toBe('选中标题\n然后打开预览')
     expect(updatedInstruction('选择标题', '打开侧边栏')).toBe('打开侧边栏')
     expect(updatedInstruction('选择标题', '不对')).toBe('')
+    expect(updatedInstruction('', '不对称图形')).toBe('不对称图形')
+    expect(updatedInstruction('把标题改成周报', '我的意思是，改成月报')).toBe('把标题改成月报')
     expect(updatedInstruction('', '检查不对的地方')).toBe('检查不对的地方')
     expect(updatedInstruction('', 'Type actually in the field')).toBe('Type actually in the field')
   })

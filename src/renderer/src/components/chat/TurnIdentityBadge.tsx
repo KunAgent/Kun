@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
+import { bodyZoom, toLayoutPx } from '../../lib/body-zoom'
 import { harnessDisplayName } from '../../lib/harness-display-name'
 import { PROVIDER_ICON_ASSETS, type ProviderBrandIconKey } from '../provider-icon'
 import { AgentIcon } from '../agent-icon'
@@ -126,13 +127,15 @@ export function TurnIdentityBadge({
     const rect = button.getBoundingClientRect()
     const tipWidth = tip.offsetWidth
     const tipHeight = tip.offsetHeight
-    const viewportWidth = window.innerWidth || 800
-    const mid = rect.left + rect.width / 2
+    // Match viewport measurements to the body portal's unscaled offset dimensions.
+    const zoom = bodyZoom()
+    const viewportWidth = toLayoutPx(window.innerWidth || 800, zoom)
+    const mid = toLayoutPx(rect.left + rect.width / 2, zoom)
     const maxLeft = Math.max(VIEWPORT_MARGIN_PX, viewportWidth - tipWidth - VIEWPORT_MARGIN_PX)
     const left = Math.max(VIEWPORT_MARGIN_PX, Math.min(maxLeft, mid - tipWidth / 2))
-    const aboveTop = rect.top - tipHeight - TOOLTIP_GAP_PX
+    const aboveTop = toLayoutPx(rect.top, zoom) - tipHeight - TOOLTIP_GAP_PX
     const below = aboveTop < VIEWPORT_MARGIN_PX
-    const top = below ? rect.bottom + TOOLTIP_GAP_PX : aboveTop
+    const top = below ? toLayoutPx(rect.bottom, zoom) + TOOLTIP_GAP_PX : aboveTop
     const maxPointer = Math.max(POINTER_INSET_PX, tipWidth - POINTER_INSET_PX)
     const pointer = Math.max(POINTER_INSET_PX, Math.min(maxPointer, mid - left))
     tip.style.left = `${left}px`

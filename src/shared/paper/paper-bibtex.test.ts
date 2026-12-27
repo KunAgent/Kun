@@ -62,6 +62,23 @@ describe('paperBibtexEntry', () => {
 })
 
 describe('generatePaperBibtex / parseBibtexEntries', () => {
+  it('reserves later imported and authored keys before allocating provisional keys', () => {
+    const base = { authors: ['A Lee'], title: 'Retrieval Test', year: '2025' }
+    const records = Array.from({ length: 30 }, (_, i) => meta({ ...base, doi: `10.1/${i}` }))
+    const stored = '@article{Lee2025Retrieval, title={T}}'
+    const bib = generatePaperBibtex([...records, meta({ bibtex: stored }), meta({ citeKey: 'lee2025retrieval-b' })])
+    const keys = parseBibtexEntries(bib).map((x) => x.citeKey.toLowerCase())
+    expect(new Set(keys)).toHaveLength(32)
+    expect(keys[0]).toBe('lee2025retrieval-c')
+    expect(keys.every((key) => /^[a-z0-9-]+$/.test(key))).toBe(true)
+    expect(bib).toContain(stored)
+  })
+  it('rejects fixed key collisions and inconsistent or multi-record imports', () => {
+    const bibtex = '@article{Key, title={A}}'
+    expect(() => generatePaperBibtex([meta({ citeKey: 'key' }), meta({ bibtex })])).toThrow(/Key/)
+    expect(() => generatePaperBibtex([meta({ citeKey: 'B', bibtex })])).toThrow(/B \/ Key/)
+    expect(() => generatePaperBibtex([meta({ bibtex: bibtex + bibtex })])).toThrow(/Invalid BibTeX/)
+  })
   it('round-trips generated entries', () => {
     const bib = generatePaperBibtex([
       meta({ year: '2017', doi: '10.1/a' }),

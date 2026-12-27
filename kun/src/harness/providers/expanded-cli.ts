@@ -15,6 +15,11 @@ function expandedModule(definition: HarnessDefinition): AgentProviderModule {
   return {
     definition,
     ...(update ? { update } : {}),
+    // The former terminal definition exposed `default`. A saved preference
+    // must not become a custom ACP mode requiring Full access on upgrade.
+    ...(definition.id === 'muse' ? {
+      permissionMode: ({ requested }: { requested?: string }) => requested === 'default' ? 'promptUnmatched' : undefined
+    } : {}),
     ...(definition.id === 'qoder' ? { acp: {
       // 1.1.79 advertises yolo but both ACP setters reject it. The native
       // startup flag works; normal session negotiation still verifies it.

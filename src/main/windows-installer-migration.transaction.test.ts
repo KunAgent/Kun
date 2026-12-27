@@ -241,7 +241,7 @@ windowsOnly('Windows automatic update transaction', () => {
     assertSucceeded(run(input, 'Prepare'), 'Prepare')
     payload(input.stage, 'Kun.exe')
     assertSucceeded(run(input, 'SwitchUpdatePayload'), 'SwitchUpdatePayload')
-    writeFileSync(join(input.desktop, 'DeepSeek GUI.lnk'), 'changed shortcut bytes')
+    rmSync(join(input.desktop, 'DeepSeek GUI.lnk'))
     const restoreFailed = run(input, 'Restore', 'restore.after_first_entry')
     assertExpectedFailure(restoreFailed, 'Restore')
     assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'RollbackUpdateTransaction')
@@ -308,8 +308,24 @@ windowsOnly('Windows automatic update transaction', () => {
     expect(readFileSync(oldFile)).toEqual(bytes)
   }, 120_000)
 
-  it('rolls back cleanup_pending after the candidate later fails its first full startup', () => {
-    const input = fixture()
+  it('commits UTF-8 health on a Chinese path and recovers only owned hidden legacy links on rollback', () => {
+    const input = fixture(false, true)
+    const legacy = join(input.desktop, 'DeepSeek GUI.lnk')
+    const unrelated = join(input.programs, 'DeepSeek GUI.lnk')
+    const quote = (path: string) => path.replace(/'/g, "''")
+    assertSucceeded(powershell(`
+      $ErrorActionPreference='Stop'
+      $shell=New-Object -ComObject WScript.Shell
+      $link=$shell.CreateShortcut('${quote(legacy)}')
+      $link.TargetPath='${quote(join(input.source, 'DeepSeek GUI.exe'))}'
+      $link.Save()
+      [IO.File]::SetAttributes('${quote(legacy)}', [IO.FileAttributes]::Hidden)
+      $link=$shell.CreateShortcut('${quote(unrelated)}')
+      $link.TargetPath=$PSHOME+'\\powershell.exe'
+      $link.Save()
+    `), 'create legacy and unrelated links')
+    const original = readFileSync(legacy)
+    const userLink = readFileSync(unrelated)
     assertSucceeded(run(input, 'Prepare'), 'Prepare')
     payload(input.stage, 'Kun.exe')
     assertSucceeded(run(input, 'SwitchUpdatePayload'), 'SwitchUpdatePayload')
@@ -327,8 +343,12 @@ windowsOnly('Windows automatic update transaction', () => {
     expect(existsSync(input.transaction)).toBe(true)
     expect(existsSync(state.BackupRoot)).toBe(false)
     expect(existsSync(join(input.source, 'DeepSeek GUI.exe'))).toBe(true)
+    expect(existsSync(legacy)).toBe(false)
+    expect(readFileSync(unrelated)).toEqual(userLink)
 
     assertSucceeded(run(input, 'RecoverUpdateTransaction'), 'RecoverUpdateTransaction')
+    expect(readFileSync(legacy)).toEqual(original)
+    expect(readFileSync(unrelated)).toEqual(userLink)
     expect(readFileSync(join(input.source, 'DeepSeek GUI.exe'), 'utf8')).toBe('executable')
     expect(existsSync(input.target)).toBe(false)
     expect(transaction(input.transaction)).toMatchObject({ Phase: 'rolled_back', RollbackOutcome: 'succeeded' })

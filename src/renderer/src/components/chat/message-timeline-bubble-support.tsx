@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { captureOptionalCompletion } from '../../product-analytics/optional-completion'
-import { Check, Copy, Loader2, Presentation } from 'lucide-react'
+import { Check, CircleAlert, Copy, Loader2, Presentation } from 'lucide-react'
 import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import type { WriteExportFormat } from '@shared/write-export'
 import { ExportMenu, ExportMenuItem, formatHints } from '../export-menu'
+import { ActionLabel } from './ActionLabel'
+import { AudioExportItem, saveSpeakTrack, storedTrackFor } from './AssistantSpeakTrackButton'
 import { ComposerContextAttachmentSchema } from '@kun/extension-api'
 import { messageQuoteFromComposerContext } from '../../lib/message-quote'
 import { useChatStore } from '../../store/chat-store'
@@ -189,35 +191,30 @@ export function RuntimeMetaChips({
 
 export function CopyFeedbackButton({
   text,
+  copyLabel,
   iconOnly = false,
   onCopied,
   onCopyStarted
 }: {
   text: string
+  copyLabel?: string
   iconOnly?: boolean
   onCopied?: () => void
   onCopyStarted?: () => (() => void)
 }): ReactElement {
   const { t } = useTranslation('common')
-  const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle')
-  const resetRef = useRef<number | null>(null)
-
-  useEffect(
-    () => () => {
-      if (resetRef.current !== null) window.clearTimeout(resetRef.current)
-    },
-    []
-  )
-
-  const scheduleReset = (): void => {
-    if (resetRef.current !== null) window.clearTimeout(resetRef.current)
-    resetRef.current = window.setTimeout(() => {
-      setStatus('idle')
-      resetRef.current = null
-    }, COPY_FEEDBACK_RESET_MS)
-  }
+  const [status, setStatus] = useState<'idle' | 'pending' | 'success' | 'error'>('idle')
+  const copying = useRef(false)
+  useEffect(() => {
+    if (status !== 'success' && status !== 'error') return
+    const timer = window.setTimeout(() => setStatus('idle'), COPY_FEEDBACK_RESET_MS)
+    return () => window.clearTimeout(timer)
+  }, [status])
 
   const handleCopy = async (): Promise<void> => {
+    if (copying.current) return
+    copying.current = true
+    setStatus('pending')
     const copied = captureOptionalCompletion(onCopyStarted)
     try {
       if (!navigator?.clipboard?.writeText) throw new Error('Clipboard unavailable')
@@ -227,22 +224,32 @@ export function CopyFeedbackButton({
       copied?.()
     } catch {
       setStatus('error')
+    } finally {
+      copying.current = false
     }
-    scheduleReset()
   }
 
+  const pending = status === 'pending'
   const success = status === 'success'
   const error = status === 'error'
-  const label = success ? t('copySuccess') : error ? t('copyFailed') : t('copyMessage')
+  const labels = [copyLabel ?? t('copyMessage'), t('copySuccess'), t('copyFailed')]
+  const active = success ? 1 : error ? 2 : 0
+  const label = labels[active]
+  const Icon = pending ? Loader2 : success ? Check : error ? CircleAlert : Copy
   const iconClassName = iconOnly ? 'h-4 w-4' : 'h-3.5 w-3.5'
 
   return (
     <button
       type="button"
       onClick={() => void handleCopy()}
-      title={label}
+      title={error ? t('copyRetryHint') : label}
       aria-label={label}
-      className={`flex shrink-0 items-center transition ${
+      aria-description={error ? t('copyRetryHint') : undefined}
+      aria-busy={pending}
+      aria-disabled={pending}
+      aria-live="polite"
+      data-copy-state={status}
+      className={`flex shrink-0 items-center transition-colors ${
         iconOnly
           ? 'gap-0 rounded-full p-1.5 hover:bg-ds-hover'
           : 'gap-1 rounded-md px-1.5 py-0.5 hover:bg-ds-hover'
@@ -253,14 +260,10 @@ export function CopyFeedbackButton({
             ? 'text-rose-400'
             : 'text-ds-faint hover:text-ds-muted'
       }`}
-      data-assistant-action="copy"
+      data-assistant-action={copyLabel ? 'copy-with-source' : 'copy'}
     >
-      {success ? (
-        <Check className={iconClassName} strokeWidth={2} />
-      ) : (
-        <Copy className={iconClassName} strokeWidth={1.8} />
-      )}
-      {!iconOnly ? <span>{label}</span> : null}
+      <Icon aria-hidden className={`${iconClassName} ${pending ? 'motion-safe:animate-spin' : ''}`} strokeWidth={1.8} />
+      {!iconOnly && <ActionLabel labels={labels} active={active} />}
     </button>
   )
 }
@@ -269,40 +272,64 @@ export function AssistantExportButton({
   text,
   createdAt,
   renderMode,
+  includeAudio = false,
   onExportStarted
 }: {
   text: string
   createdAt?: string
   renderMode?: 'plain-text' | 'safe-markdown'
+  includeAudio?: boolean
   onExportStarted?: () => (() => void)
 }): ReactElement {
   const { t } = useTranslation('common')
   const workspaceRoot = useChatStore((state) => state.workspaceRoot)
   const detailsRef = useRef<HTMLDetailsElement | null>(null)
   const [open, setOpen] = useState(false)
+  // Native toggle events can coalesce on a rapid Escape → Enter. Reset the
+  // menu immediately so the next opening takes a new snapshot and focus.
+  const closeMenu = useCallback(() => {
+    detailsRef.current?.removeAttribute('open')
+    setOpen(false)
+  }, [])
   useEffect(() => {
     const root = detailsRef.current
     if (!open || !root) return
     const dismissOutside = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !root.contains(event.target)) root.open = false
+      if (event.target instanceof Node && !root.contains(event.target)) closeMenu()
     }
     document.addEventListener('pointerdown', dismissOutside, true)
     return () => document.removeEventListener('pointerdown', dismissOutside, true)
-  }, [open])
-  const [exportingFormat, setExportingFormat] = useState<WriteExportFormat | null>(null)
+  }, [closeMenu, open])
+  const [exportingFormat, setExportingFormat] = useState<WriteExportFormat | 'audio' | null>(null)
+  const exporting = useRef(false)
+  const [savedKey, setSavedKey] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const busy = exportingFormat !== null
+  useEffect(() => {
+    if (!savedKey) return
+    const timer = window.setTimeout(() => setSavedKey(null), 2_000)
+    return () => window.clearTimeout(timer)
+  }, [savedKey])
 
-  const handleExport = async (format: WriteExportFormat): Promise<void> => {
-    if (exportingFormat) return
-    const exported = captureOptionalCompletion(onExportStarted)
-    if (typeof window.kunGui?.exportWriteDocument !== 'function') {
-      setError(t('writeExportUnavailable'))
-      return
-    }
-
+  const handleExport = async (format: WriteExportFormat | 'audio', key?: string): Promise<void> => {
+    if (exporting.current) return
+    exporting.current = true
     setError('')
+    setSavedKey(null)
     setExportingFormat(format)
     try {
+      if (format === 'audio') {
+        if (!key || key !== storedTrackFor(text)) return
+        const result = await saveSpeakTrack(key, createdAt)
+        if (result.ok) setSavedKey(key)
+        else if (!result.canceled) setError(t('speakTrackSaveFailed', { message: result.message || t('writeExportUnavailable') }))
+        return
+      }
+      const exported = captureOptionalCompletion(onExportStarted)
+      if (typeof window.kunGui?.exportWriteDocument !== 'function') {
+        setError(t('writeExportUnavailable'))
+        return
+      }
       const parsedDate = createdAt ? new Date(createdAt) : new Date()
       const date = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate
       const title = `Kun-answer-${date.toISOString().replace(/[:.]/g, '-')}`
@@ -313,14 +340,18 @@ export function AssistantExportButton({
         content: assistantExportMarkdown(text, renderMode)
       })
       if (!result.ok && !result.canceled) {
-        setError(result.message)
+        setError(t('exportAnswerFailed', { message: result.message }))
       } else if (result.ok) {
-        detailsRef.current?.removeAttribute('open')
+        const details = detailsRef.current
+        if (details?.open && details.contains(document.activeElement)) details.querySelector('summary')?.focus({ preventScroll: true })
+        closeMenu()
         exported?.()
       }
     } catch (exportError) {
-      setError(exportError instanceof Error ? exportError.message : String(exportError))
+      const message = exportError instanceof Error ? exportError.message : String(exportError)
+      setError(t(format === 'audio' ? 'speakTrackSaveFailed' : 'exportAnswerFailed', { message }))
     } finally {
+      exporting.current = false
       setExportingFormat(null)
     }
   }
@@ -330,18 +361,17 @@ export function AssistantExportButton({
       onToggle={event => setOpen(event.currentTarget.open)}>
       <summary aria-haspopup="menu" aria-expanded={open}
         className="flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 text-ds-faint transition hover:bg-ds-hover hover:text-ds-muted"
-        title={error ? t('exportAnswerFailed', { message: error }) : t('exportAnswer')}
+        title={error || t(busy ? 'writeExporting' : 'exportAnswer')}
+        aria-busy={busy}
+        aria-description={error || (busy ? t('writeExporting') : undefined)}
         aria-label={t('exportAnswer')}
       >
-        {exportingFormat ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-        ) : (
-          <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
-        )}
-        <span>{exportingFormat ? t('writeExporting') : t('exportAnswer')}</span>
+        {busy ? <Loader2 aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" strokeWidth={1.8} />
+          : <Download aria-hidden className="size-3.5 shrink-0" strokeWidth={1.8} />}
+        <span className="whitespace-normal [overflow-wrap:anywhere]">{t('exportAnswer')}</span>
       </summary>
       <ExportMenu label={t('exportAnswer')} hidden={!open} placement="top-start" width={222}
-        onDismiss={() => detailsRef.current?.removeAttribute('open')}>
+        onDismiss={closeMenu}>
         {ASSISTANT_EXPORT_FORMATS.map((format) => {
           const label =
             format === 'pdf'
@@ -353,15 +383,17 @@ export function AssistantExportButton({
                   : t('writeExportDocx')
           return (
             <ExportMenuItem key={format} format={format} aria-label={label}
-              hint={t(formatHints[format])} disabled={exportingFormat !== null}
+              hint={t(formatHints[format])} aria-disabled={busy}
               onClick={() => void handleExport(format)}>
               {format.toUpperCase()}
             </ExportMenuItem>
           )
         })}
+        {includeAudio && open && <AudioExportItem text={text} busy={busy} saving={exportingFormat === 'audio'}
+          savedKey={savedKey} onSave={(key) => void handleExport('audio', key)} />}
         {error ? (
-          <p role="alert" className="max-w-64 px-2.5 py-1 text-[11px] leading-4 text-rose-500">
-            {t('exportAnswerFailed', { message: error })}
+          <p role="alert" className="max-w-64 px-2.5 py-1 text-[11px] leading-4 text-ds-status-danger">
+            {error}
           </p>
         ) : null}
       </ExportMenu>

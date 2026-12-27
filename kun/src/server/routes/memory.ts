@@ -1,8 +1,11 @@
+import { MemoryErasureIncompleteError } from '../../memory/memory-erasure-error.js'
 import { MemoryRevisionConflictError } from '../../memory/memory-revisions.js'
 import { MemoryForgottenError } from '../../memory/memory-forgetting.js'
 import { MemoryNotFoundError } from '../../memory/memory-not-found-error.js'
 import { MemoryAuthority, MemoryCreateRequest, MemoryType, MemoryUpdateRequest } from '../../contracts/memory.js'
-import { MemoryFeedbackDiagnostics } from '../../contracts/memory-feedback.js'
+import { createHash } from 'node:crypto'
+import { memoryLifecycleState } from '../../memory/memory-ranking.js'
+import { MemoryAssessment, MemoryFeedbackDiagnostics, MEMORY_FEEDBACK_SCHEMA_VERSION } from '../../contracts/memory-feedback.js'
 import type { MemoryStore } from '../../memory/memory-store.js'
 import {
   MemoryConfirmRequest,
@@ -87,6 +90,7 @@ export async function deleteMemory(store: MemoryStore | undefined, id: string, r
     const result = await store.lifecycle(id, { action: 'forget', expectedRevision }, { workspace, project })
     return jsonResponse({ memory: result.memory })
   } catch (error) {
+    if (error instanceof MemoryErasureIncompleteError) return ERRORS.unavailable(error.message)
     if (error instanceof MemoryRevisionConflictError || error instanceof MemoryForgottenError) return ERRORS.conflict(error.message)
     if (error instanceof MemoryNotFoundError) return ERRORS.notFound(error.message)
     throw error
@@ -107,7 +111,50 @@ export async function memoryDiagnostics(
     console.warn('[kun] memory feedback diagnostics failed:', error)
     feedbackDiagnostics = degradedFeedbackDiagnostics(feedback)
   }
-  return jsonResponse({ ...diagnostics, feedback: feedbackDiagnostics })
+  // Only enrich IDs already exposed by this diagnostic, never enumerate the feedback ledger.
+  const recentFeedback = diagnostics.enabled && feedbackDiagnostics.enabled && feedbackDiagnostics.state === 'ready'
+    ? await Promise.all(diagnostics.lastInjectedIds.slice(0, 8).map(async memoryId => {
+      const row = await feedback.aggregate(memoryId).catch(() => undefined)
+      if (!row || row.memoryId !== memoryId) return
+      const revision = diagnostics.lastRetrieval?.rankings.find(r => r.memoryId === memoryId)?.revision
+      return { memoryId, retrieved: row.retrievalCount, confirmed: row.confirmationCount, corrected: row.correctionCount,
+        ...(revision && revision === row.signalRevision && { signals: row.signals }) }
+    })) : []
+  return jsonResponse({ ...diagnostics, feedback: feedbackDiagnostics,
+    ...(recentFeedback.some(Boolean) && { recentFeedback: recentFeedback.filter(Boolean) }) })
+}
+
+/** Assess just one injected revision. Never infer credit from the turn's outcome. */
+export async function assessMemory(store: MemoryStore | undefined, feedback: MemoryFeedbackRuntime | undefined,
+  id: string, request: Request): Promise<JsonResponse | Response> {
+  if (!store || !feedback?.enabled()) return ERRORS.unavailable('memory feedback is unavailable')
+  const body = await readJsonBody(request)
+  if (!body.ok) return body.response
+  const parsed = parseFeedbackBody(body.value, id, MemoryAssessment)
+  if (!parsed.success) return ERRORS.validation('invalid memory assessment', parsed.error.issues)
+  const { access, signal, expectedRevision, timestamp } = parsed.data
+  const diagnostics = await store.diagnostics()
+  const trace = diagnostics.lastRetrieval
+  if (!diagnostics.enabled || trace?.timestamp !== timestamp || !diagnostics.lastInjectedIds.includes(id) ||
+      !trace.rankings.some(r => r.memoryId === id && r.selected && r.revision === expectedRevision)) {
+    return ERRORS.conflict('injection changed; refresh before rating')
+  }
+  const record = (await store.list(access)).find(r => r.id === id)
+  if (!record || record.agentContext || record.authority !== 'reference' || memoryLifecycleState(record, Date.now()) !== 'active') {
+    return ERRORS.notFound('active memory not found')
+  }
+  if (record.revision !== expectedRevision) return ERRORS.conflict('memory revision changed')
+  // Stable ID per injection/dimension; identical retries replay, incompatible votes conflict.
+  const dimension = signal.startsWith('task') ? 'task' : signal === 'ignored' || signal === 'used' ? 'use' : 'quality'
+  const eventId = 'assessment:' + createHash('sha256').update(JSON.stringify([id, timestamp, expectedRevision, dimension])).digest('hex')
+  try {
+    const prior = await feedback.event(eventId)
+    if (prior) return prior.kind === 'assessed' && prior.signal === signal
+      ? jsonResponse({ result: 'replayed' }) : ERRORS.conflict('already rated for this injection')
+    const result = await feedback.append({ schemaVersion: MEMORY_FEEDBACK_SCHEMA_VERSION, kind: 'assessed',
+      id: eventId, memoryId: id, revision: expectedRevision, signal, occurredAt: timestamp })
+    return jsonResponse({ result })
+  } catch (error) { return memoryFeedbackError(error) }
 }
 
 export async function confirmMemory(
@@ -193,8 +240,8 @@ function degradedFeedbackDiagnostics(feedback: MemoryFeedbackRuntime) {
 
 
 function hasHostEvidence(input: { consolidation?: unknown; sources?: ReadonlyArray<{ receiptId?: string;
-  repositorySha?: string; artifactIds?: string[]; outcome?: string }> }): boolean {
+  repositorySha?: string; artifactIds?: string[]; outcome?: string; recovery?: unknown }> }): boolean {
   return input.consolidation !== undefined || Boolean(input.sources?.some((source) =>
     source.receiptId !== undefined || source.repositorySha !== undefined ||
-    source.artifactIds !== undefined || source.outcome !== undefined))
+    source.artifactIds !== undefined || source.outcome !== undefined || source.recovery !== undefined))
 }

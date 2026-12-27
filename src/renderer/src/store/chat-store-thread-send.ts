@@ -1,6 +1,7 @@
 import { createPaperTurnContext } from '@shared/paper/paper-turn-context'
 import { codeDefaultRouteError } from './chat-store-code-default-route'
 import { designSubmissionMatchesCodeThread, kunWorkflowSendBlocked } from './chat-store-kun-capability-guard'
+import { learningSession } from '../term-learning/learning-preference'
 import { getProvider } from '../agent/registry'
 import { adeWorkerNoticeSendExtras } from '../agent/ade-notices'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -32,7 +33,7 @@ import {
   upsertQueuedSubmission,
   waitForRuntimeTurnAdmission,
   settleRuntimeTurnAdmission,
-  withoutConsumedComposerContexts,
+  consumedComposerContextPatch,
   type StoreActionContext,
   type ThreadActionRuntime
 } from './chat-store-thread-actions-support'
@@ -79,11 +80,13 @@ export async function sendThreadMessage(
     // commits a turn so the fallback plain-text frame is as short as possible.
     void prepareAssistantMarkdownRenderer().catch(() => undefined)
     let queued = overrides?.queued
+    const termReference = queued?.termReference ?? overrides?.termReference
     // Keep the execution policy selected at submission for busy and idle sends.
     const snapshotApprovalPolicy = queued?.approvalPolicy ?? overrides?.approvalPolicy ?? composerExecutionSettings.approvalPolicy
     const snapshotSandboxMode = queued?.sandboxMode ?? overrides?.sandboxMode ?? composerExecutionSettings.sandboxMode
     const snapshotApprovalReviewer = queued?.approvalReviewer ?? overrides?.approvalReviewer ?? composerExecutionSettings.approvalReviewer
     const executionSnapshot = {
+      guiCodeLearning: queued?.guiCodeLearning ?? overrides?.guiCodeLearning ?? Boolean(learningSession()),
       approvalPolicy: snapshotApprovalPolicy, sandboxMode: snapshotSandboxMode, approvalReviewer: snapshotApprovalReviewer
     }
     let paperContext = queued?.paperContext ?? overrides?.paperContext
@@ -214,10 +217,12 @@ export async function sendThreadMessage(
       return false
     }
     const admissionPromise = !queued && shouldWaitForRuntimeAdmission
-      ? waitForRuntimeTurnAdmission(clientRequestId)
+      ? waitForRuntimeTurnAdmission(clientRequestId, overrides?.beforeRuntimeAdmission)
       : null
     // ADE manager sends fold pending worker notices into the turn.
-    const adeExtras = await adeWorkerNoticeSendExtras(get(), queued?.ackNoticeIds, i18n.language)
+    const isolated = overrides?.isolatedComposerContexts || overrides?.quotaContinuation
+    const adeExtras = isolated ? { contexts: [], ackNoticeIds: undefined }
+      : await adeWorkerNoticeSendExtras(get(), queued?.ackNoticeIds, i18n.language)
     // Preparation may yield while the user selects another conversation.
     // Leave the owner's durable queue intact for target-thread recovery.
     if (!expectedThreadStillActive()) {
@@ -235,6 +240,12 @@ export async function sendThreadMessage(
     // Task-worktree prep queues locally: the runtime cannot admit
     // a turn until the thread is bound to the ready workspace path.
     const workspacePreparing = threadWorkspaceBlocksSend(get().activeThreadId, get())
+    // A continuation must not overtake a new turn or enqueue itself after navigation.
+    if (overrides?.quotaContinuation && (queued || !expectedThreadId || scheduledFor || get().busy ||
+      get().currentTurnId || get().queuedMessages.length || hasPendingActiveTurn || workspacePreparing)) {
+      settleRuntimeTurnAdmission(clientRequestId, false)
+      return false
+    }
     if (Boolean(scheduledFor) || get().busy || hasPendingActiveTurn || hasPausedRuntimeQueue || workspacePreparing || (queued && !shouldWaitForRuntimeAdmission)) {
       let state = get()
       let activeThreadId = state.activeThreadId
@@ -285,13 +296,13 @@ export async function sendThreadMessage(
         routeComposerContexts(
           state.route,
           queued?.composerContexts ?? overrides?.composerContexts ?? [],
-          queued ? [] : pendingComposerContexts(state)
+          queued || isolated ? [] : pendingComposerContexts(state)
         ),
         adeExtras.contexts
       )
       const taggedPrompt = applyPromptTagSkillPrefix(trimmedText, rawDisplayText, composerContexts)
       const effectivePromptText = taggedPrompt.prompt
-      const displayText = taggedPrompt.displayText
+      const displayText = taggedPrompt.displayText ?? (termReference ? trimmedText : undefined)
       // Runtime-owned queue: submit the follow-up directly with
       // enqueueIfBusy so it executes even when this conversation is never
       // opened again. Write sends now carry a durable `writeContext` reference
@@ -342,7 +353,10 @@ export async function sendThreadMessage(
           return submitted
         }
       }
-      if (!expectedThreadStillActive()) return false
+      if (!expectedThreadStillActive()) {
+        settleRuntimeTurnAdmission(clientRequestId, false)
+        return false
+      }
       const prep = activeThreadId ? useTaskWorkspaceStore.getState().prepByThread[activeThreadId] : undefined
       const waiting = activeThreadId ? queuedTaskWorkspaceRequirement(activeThreadId) : undefined
       const taskWorkspace = queued?.taskWorkspace ?? waiting?.taskWorkspace ?? (workspacePreparing ? {
@@ -356,6 +370,7 @@ export async function sendThreadMessage(
           ...(taskWorkspace && activeThreadId ? { taskWorkspace, expectedThreadId: activeThreadId } : {}),
           id: queued?.id ?? `q-${clientRequestId}`,
           text: effectivePromptText,
+          ...(termReference ? { termReference } : {}),
           clientRequestId,
           ...(shouldWaitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
           deliveryState: 'pending' as const,
@@ -397,7 +412,7 @@ export async function sendThreadMessage(
           ...(scheduledFor && scheduleTimeZone ? { scheduleTimeZone } : {}),
           ...(scheduledFor && scheduleMissedPolicy ? { scheduleMissedPolicy } : {})
         }),
-        extensionComposerContexts: withoutConsumedComposerContexts(s, composerContexts),
+        ...consumedComposerContextPatch(s, composerContexts, overrides),
         error: null
       }))
       runtime.persistActiveQueuedMessages()
@@ -430,7 +445,7 @@ export async function sendThreadMessage(
       routeComposerContexts(
         get().route,
         queued?.composerContexts ?? overrides?.composerContexts ?? [],
-        queued ? [] : pendingComposerContexts(get())
+        queued || isolated ? [] : pendingComposerContexts(get())
       ),
       adeExtras.contexts
     )
@@ -439,6 +454,7 @@ export async function sendThreadMessage(
       set({
         error: i18n.t('common:designThreadChangedBeforeSend')
       })
+      settleRuntimeTurnAdmission(clientRequestId, false)
       return false
     }
     const taggedDirectPrompt = applyPromptTagSkillPrefix(
@@ -476,6 +492,7 @@ export async function sendThreadMessage(
       ...queued,
       id: queued?.id ?? `q-${clientRequestId}`,
       text: effectiveDirectText,
+      ...(termReference ? { termReference } : {}),
       clientRequestId,
       ...(shouldWaitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
       ...(displayText ? { displayText } : {}),
@@ -507,9 +524,7 @@ export async function sendThreadMessage(
         : {}),
       ...(writeContext ? { writeContext } : {}),
           ...(paperContext ? { paperContext: createPaperTurnContext(paperContext) } : {}),
-      ...(snapshotApprovalPolicy ? { approvalPolicy: snapshotApprovalPolicy } : {}),
-      ...(snapshotSandboxMode ? { sandboxMode: snapshotSandboxMode } : {}),
-      ...(snapshotApprovalReviewer ? { approvalReviewer: snapshotApprovalReviewer } : {}),
+      ...executionSnapshot,
       ...(attachmentIds.length ? { attachmentIds } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(fileReferences.length ? { fileReferences } : {}),

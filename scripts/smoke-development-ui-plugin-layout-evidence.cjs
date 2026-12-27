@@ -62,7 +62,7 @@ async function readLayoutSnapshot(workbench) {
     const cdpStyle = document.querySelector('#kun-ui-plugin-theme-cdp')
     const attributes = Object.fromEntries(
       root.getAttributeNames()
-        .filter((name) => name.startsWith('data-ui-plugin') || name === 'data-focus-mode')
+        .filter((name) => name.startsWith('data-ui-plugin'))
         .sort()
         .map((name) => [name, root.getAttribute(name)])
     )
@@ -372,9 +372,6 @@ function assertThemeIdentity(id, snapshot) {
   }
   if (snapshot.attributes['data-ui-plugin-cdp'] !== id) {
     throw new Error(`${id}: CDP plugin marker is ${snapshot.attributes['data-ui-plugin-cdp'] ?? 'missing'}`)
-  }
-  if (snapshot.attributes['data-focus-mode'] !== 'off') {
-    throw new Error(`${id}: focus mode must be off during visual layout smoke`)
   }
 }
 

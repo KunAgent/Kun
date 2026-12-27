@@ -57,6 +57,35 @@ function makeSinkHarness(overrides: Partial<ChatState> = {}): {
 }
 
 describe('thread event batch integration', () => {
+  it('commits the first delta immediately and retains text and approval across cancellation', async () => {
+    vi.stubGlobal('window', { kunGui: {} })
+    const { get, set } = makeSinkHarness({ drainQueuedMessages: vi.fn(async () => undefined) })
+    const commit = vi.fn(set)
+    const sink = buildThreadEventSink(commit, get, {
+      threadId: 'thread-current',
+      getThreadDetail: async () => ({ blocks: [], latestSeq: 0 })
+    })
+    const delta = { kind: 'agent_message' as const, turnId: 'turn-current', itemId: 'answer' }
+    await sink.runEventBatch!(async () => {
+      sink.onDeltas([{ ...delta, seq: 1, deltaOffset: 0, text: '首' }])
+    })
+    expect(commit).toHaveBeenCalledOnce()
+    expect(get().liveAssistant).toBe('首')
+
+    await sink.runEventBatch!(async () => {
+      sink.onDeltas([{ ...delta, seq: 2, deltaOffset: 1, text: '字' }])
+      sink.onApproval({ approvalId: 'a', summary: 'Confirm', turnId: 'turn-current' })
+      sink.onApprovalStatus?.({ approvalId: 'a', status: 'expired' })
+      sink.onTurnComplete({ status: 'aborted', turnId: 'turn-current' })
+    })
+    expect(get().busy).toBe(false)
+    expect(get().lastSettledTurnId).toBe('thread-current:turn-current')
+    expect(get().blocks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'assistant', text: '首字' }),
+      expect.objectContaining({ kind: 'approval', approvalId: 'a', status: 'expired' })
+    ]))
+  })
+
   it('queues lifecycle-before-wrapper updates by parent turn without rewriting history', async () => {
     const historical: ChatBlock = {
       kind: 'tool',

@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../../../kun/src/shared/native-store-boundary.js'
 import { lstat } from 'node:fs/promises'
 import type {
   StorageCleanupResult,
@@ -82,6 +83,9 @@ export async function executeCleanupPlan(input: {
 }): Promise<StorageCleanupResult> {
   const shouldContinue = input.shouldContinue ?? (() => true)
   const { plan, targets } = await buildCleanupPlan(input)
+  // Preview performs asynchronous RPCs. Its initial admission does not cover
+  // a new store generation, including one appearing between slim batches.
+  assertLegacyStoreRoot(input.paths.dataDir)
   const wanted = (id: string): boolean => input.itemIds === 'all' || input.itemIds.has(id)
   const tally = new CleanupTally()
   const run = await input.trash.begin(input.trashDays, shouldContinue)
@@ -90,6 +94,7 @@ export async function executeCleanupPlan(input: {
   const threadIds = [...targets.threads.keys()].filter((threadId) => wanted(`threadSlim:${threadId}`))
   for (let index = 0; index < threadIds.length; index += SLIM_BATCH_SIZE) {
     if (!shouldContinue()) break
+    assertLegacyStoreRoot(input.paths.dataDir)
     const batch = threadIds.slice(index, index + SLIM_BATCH_SIZE)
     let response: Awaited<ReturnType<SlimRuntimeClient['apply']>>
     try {

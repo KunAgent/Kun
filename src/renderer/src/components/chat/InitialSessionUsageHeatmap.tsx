@@ -17,7 +17,6 @@ import {
   type ModelUsageState,
   useModelUsageState
 } from '../../hooks/use-model-usage'
-import { KunHeroStage } from './KunHeroStage'
 
 export {
   USAGE_HEATMAP_CONTRAST_COLORS,
@@ -62,34 +61,6 @@ function UsageHeroToggle({
     >
       <Icon className="h-3.5 w-3.5" strokeWidth={1.8} />
     </button>
-  )
-}
-
-function UsageHeroSection({
-  title,
-  sub,
-  showText = true
-}: {
-  title: string
-  sub: string
-  showText?: boolean
-}): ReactElement {
-  return (
-    <div className="flex w-full min-w-0 flex-col items-center text-center">
-      <div>
-        <KunHeroStage />
-      </div>
-      {showText ? (
-        <>
-          <h1 className="max-w-[620px] text-[28px] font-semibold leading-tight tracking-[0] text-ds-ink sm:text-[32px]">
-            {title}
-          </h1>
-          <p className="mt-3 max-w-[680px] text-[14.5px] leading-7 text-ds-muted">
-            {sub}
-          </p>
-        </>
-      ) : null}
-    </div>
   )
 }
 
@@ -194,15 +165,6 @@ export function InitialSessionUsageHeatmapView({
     },
     { label: t('usageHeatmapCache'), value: formatPercent(totals.cacheHitRate) }
   ]
-  const heroTitle =
-    mode === 'populated'
-      ? t('usageHeatmapTitle')
-      : t(`usageHeatmapHeroTitle.${mode}`)
-  const heroSub =
-    mode === 'populated'
-      ? t('usageHeatmapSub')
-      : t(`usageHeatmapHeroSub.${mode}`)
-
   useEffect(() => {
     let cancelled = false
     if (typeof window === 'undefined' || typeof window.kunGui?.getSettings !== 'function') return
@@ -223,12 +185,15 @@ export function InitialSessionUsageHeatmapView({
       embedded ? 'min-h-0 p-0' : 'min-h-[min(620px,calc(100dvh-220px))] px-3 py-6 sm:px-5 sm:py-8'
     }`}>
       <div className={`${embedded ? 'max-w-none' : 'ds-chat-content-max-width'} flex w-full min-w-0 flex-col gap-5`}>
-        {!hideHero ? (
-          <UsageHeroSection
-            title={heroTitle}
-            sub={heroSub}
-            showText={mode !== 'populated'}
-          />
+        {!hideHero && mode !== 'populated' ? (
+          <div className="flex w-full min-w-0 flex-col items-center text-center">
+            <h1 className="max-w-[620px] text-[28px] font-semibold leading-tight tracking-[0] text-ds-ink sm:text-[32px]">
+              {t(`usageHeatmapHeroTitle.${mode}`)}
+            </h1>
+            <p className="mt-3 max-w-[680px] text-[14.5px] leading-7 text-ds-muted">
+              {t(`usageHeatmapHeroSub.${mode}`)}
+            </p>
+          </div>
         ) : null}
         {collapsed ? (
           <CollapsedCalendarCard onExpand={() => setCollapsed(false)} />

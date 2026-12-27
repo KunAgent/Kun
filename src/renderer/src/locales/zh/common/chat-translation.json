@@ -1,0 +1,79 @@
+{
+  "settings": "翻译设置",
+  "service": "翻译服务",
+  "mymemory": "免费翻译 · MyMemory",
+  "llm": "模型翻译 · LLM API",
+  "privacy": {
+    "unset": "请选择一种翻译方式。保存前不会发送任何文字，失败时也不会切换到其他服务。",
+    "mymemory": "原文会发给 MyMemory 公共服务。免密钥，有每日限额，请勿提交敏感信息。查词只发送选中文字，不附带上下文。",
+    "llm": "使用已配置的供应商，可能产生费用。查词时可附带所在句子。不发送其他消息或附件，不改变当前会话模型。"
+  },
+  "provider": "选择供应商",
+  "model": "选择模型",
+  "noProvider": "未找到可用的所选模型，请选择其他模型或管理供应商。",
+  "manage": "管理供应商",
+  "write": "写给 Agent",
+  "draftLanguage": "草稿目标语言",
+  "shortcut": "输入框翻译快捷键",
+  "shortcutConflict": "快捷键已被占用，请更换或关闭。",
+  "read": "阅读会话",
+  "readingLanguage": "译文语言",
+  "autoSelection": "选中后自动翻译",
+  "hover": "按住 {{key}} 悬停翻译段落",
+  "readHint": "开启后会将选区或悬停段落发送给所选服务。按 Esc 收起译文。",
+  "save": "保存",
+  "saveFailed": "保存失败，设置未更改。请重试。",
+  "cancel": "取消",
+  "close": "关闭",
+  "en": "英语",
+  "zh": "简体中文",
+  "draft": {
+    "en": "译成英文",
+    "zh": "译成中文"
+  },
+  "literal": "保留原意、语气和格式",
+  "more": "更多写法与翻译设置",
+  "polish": {
+    "en": "优化并译成英文",
+    "zh": "优化并译成中文"
+  },
+  "polishHint": "先理清指令，再翻译",
+  "polishLlm": "需在翻译设置中选择 LLM",
+  "optimizeOnly": "只优化表达，不改变语言",
+  "running": {
+    "en": "正在译成英文…",
+    "zh": "正在译成中文…"
+  },
+  "done": {
+    "en": "已译成英文，尚未发送",
+    "zh": "已译成中文，尚未发送"
+  },
+  "source": "原文",
+  "original": "查看原文",
+  "hideOriginal": "收起原文",
+  "newDraft": "翻译新草稿",
+  "retry": "重试",
+  "error": {
+    "empty": "请先输入要翻译的文字。",
+    "config": "请选择可用的翻译服务或模型。",
+    "changed": "翻译服务已变更，请检查设置。",
+    "limit": "内容太长，请分段翻译。",
+    "quota": "免费服务已达限额，请稍后再试。",
+    "timeout": "翻译超时，原文未改动。",
+    "cancelled": "翻译已取消。",
+    "failed": "翻译失败，原文未改动。请检查连接或服务设置。",
+    "unchanged": "没有需要翻译的文字。",
+    "stale": "草稿已更新，保留了最新内容。"
+  },
+  "translate": "翻译",
+  "sentence": "翻译整句",
+  "whole": "双语显示整条回复",
+  "copy": "复制译文",
+  "copied": "已复制",
+  "copyFailed": "复制失败",
+  "bilingual": "双语",
+  "collapse": "收起译文",
+  "readOptions": "双语阅读选项",
+  "auto": "本会话后续{{language}}回复自动双语",
+  "autoHint": "回复完成后将正文发送给 {{service}}。跳过代码块和历史回复。模型可能收费，免费服务有额度限制。"
+}

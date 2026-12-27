@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { canImportDesignModel, importDesignModel } from './design-model-import'
+import { ModelError } from './model-3d/model-guards'
+import { canImportDesignModel, importDesignModel, type ModelImportTarget } from './design-model-import'
 
 export function useDesignModelImport(scope: string) {
   const { t } = useTranslation('common')
@@ -14,15 +15,21 @@ export function useDesignModelImport(scope: string) {
     return () => { generation.current = token + 1 }
   }, [scope])
 
+  // Brief-only prints skip import, but must expire on the same scope changes.
+  const captureScope = () => {
+    const token = generation.current
+    return () => token === generation.current
+  }
+
   const run = async (
-    target: { workspaceRoot: string; documentId: string | null; isCurrent?: () => boolean },
+    target: Omit<ModelImportTarget, 'isCurrent'> & { isCurrent?: () => boolean },
     onReady: (documentId: string, isCurrent: () => boolean) => Promise<void> | void,
     onError?: (message: string | null) => void
   ): Promise<void> => {
     if (pending.current) return
     pending.current = true
-    const token = generation.current
-    const isCurrent = (): boolean => token === generation.current && (target.isCurrent?.() ?? true)
+    const inScope = captureScope()
+    const isCurrent = (): boolean => inScope() && (target.isCurrent?.() ?? true)
     setBusy(true)
     setError('')
     onError?.(null)
@@ -31,8 +38,13 @@ export function useDesignModelImport(scope: string) {
       if (imported && isCurrent()) await onReady(imported, isCurrent)
     } catch (reason) {
       if (!isCurrent()) return
-      const message = t('designModelImportFailed', { defaultValue: 'Could not import the 3D model.' })
-      const detail = reason instanceof Error ? reason.message : ''
+      const message = target.presentation ? t('blenderCreateError') : target.starterTitle
+        ? t('scultaCreateError') : t('designModelImportFailed', { defaultValue: 'Could not import the 3D model.' })
+      const detail = reason instanceof ModelError ? {
+        invalid: t('designModelViewerInvalid'),
+        external: t('designModelViewerExternal'),
+        complex: t('designModelViewerComplex')
+      }[reason.code] : reason instanceof Error ? reason.message : ''
       const text = detail ? `${message} ${detail}` : message
       setError(text)
       onError?.(text)
@@ -45,5 +57,7 @@ export function useDesignModelImport(scope: string) {
   const label = busy
     ? t('designModelImportBusy', { defaultValue: 'Importing 3D model…' })
     : t('designModelImport', { defaultValue: 'Import 3D model…' })
-  return { available, label, busy, error, run }
+  const starterTitle = available && window.kunGui.previewSculta ? t('scultaStarter') : undefined
+  const presentationTitle = available && window.kunGui.previewBlender ? t('blenderStarter') : undefined
+  return { available, label, busy, error, run, captureScope, starterTitle, presentationTitle }
 }

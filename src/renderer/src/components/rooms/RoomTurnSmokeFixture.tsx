@@ -6,7 +6,6 @@ import { RoomComposer } from './RoomComposer'
 import { RoomAgentActivity } from './RoomAgentActivity'
 import { RoomDirectHeader } from './RoomDirectChat'
 import { applyTheme } from '../../lib/apply-theme'
-import { useFocusModeStore } from '../../store/focus-mode-store'
 import i18n from '../../i18n'
 import '../../index.css'
 import '../../styles/base-shell.css'
@@ -102,11 +101,7 @@ const members: string[] = []
 function Fixture() {
   const [responding, setResponding] = useState(true)
   Object.assign(window, { roomTurnFixture: { opened, members, language: (language: string) => i18n.changeLanguage(language),
-    theme: (mode: 'light' | 'dark') => applyTheme(mode), responding: setResponding,
-    focus: (enabled: boolean) => {
-      useFocusModeStore.getState().setEnabled(enabled)
-      document.documentElement.setAttribute('data-focus-mode', enabled ? 'on' : 'off')
-    } } })
+    theme: (mode: 'light' | 'dark') => applyTheme(mode), responding: setResponding } })
   return <div data-rooms-workspace data-room-surface="agent-chat" data-private-chat
     className="rooms-workspace relative flex h-screen min-h-0 min-w-0 flex-1 overflow-hidden bg-ds-main">
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -126,6 +121,5 @@ function Fixture() {
   </div>
 }
 
-document.documentElement.setAttribute('data-focus-mode', 'off')
 await i18n.changeLanguage('zh')
 createRoot(document.getElementById('root')!).render(<Fixture />)

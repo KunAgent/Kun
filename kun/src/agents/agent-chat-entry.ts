@@ -2,7 +2,7 @@ import { newAgentExecutionPolicy } from './agent-permission-snapshot.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { AgentIdentitySchema, AgentModelRef, KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
-import { RoomSchema } from '../contracts/rooms.js'
+import { RoomProjectSchema, RoomSchema } from '../contracts/rooms.js'
 import { agentStableId, type AgentIdentityService } from './agent-identity-service.js'
 import { DEFAULT_AGENT_TEMPLATES, DIAGNOSTICIAN_AGENT_TEMPLATE } from './agent-defaults.js'
 import { roomFingerprint } from '../rooms/room-service.js'
@@ -10,6 +10,8 @@ import { RoomStoreConflictError } from '../rooms/room-store.js'
 
 export const CHAT_ENTRY_ID = 'private-chat-entry-v3'
 export const QuickAgentRequest = z.object({ clientRequestId: z.string().min(1).max(128), name: z.string().trim().min(1).max(80).optional(),
+  project: RoomProjectSchema.optional(), workspace: z.string().min(1).max(4096).optional(),
+  maxActiveTasks: z.number().int().min(1).max(5).optional(),
   templateId: z.string().min(1).max(80).optional(), setupMode: z.enum(['chat', 'form']).optional(), modelRef: AgentModelRef.optional() }).strict()
 const kun = { templateId: 'kun', templateVersion: 1, name: '小 Kun', title: '你的日常 AI 助手', defaultRole: 'developer' as const,
   presetId: 'general', avatar: { kind: 'builtin' as const, id: 'navigator' as const },
@@ -18,7 +20,15 @@ export async function chatEntryState(directory: AgentIdentityService) {
   const state = await directory.store.get<{ agentId: string; roomId: string; seen: boolean }>('agent_bootstrap', CHAT_ENTRY_ID)
   return { version: 3, initialized: Boolean(state), revision: state?.revision ?? null, ...state?.value }
 }
-export async function quickCreateAgent(directory: AgentIdentityService, raw: unknown, defaultEntry = false, validateModel?: (model: z.infer<typeof AgentModelRef>) => Promise<void>) {
+export function projectLeadTemplate(goal: string) {
+  if (/代码|开发|修复|编程|bug|implement|debug|refactor/i.test(goal)) return 'developer'
+  if (/研究|调研|竞品|分析|research|compare/i.test(goal)) return 'researcher'
+  if (/设计|原型|design|prototype/i.test(goal)) return 'designer'
+  return 'coordinator'
+}
+
+export async function quickCreateAgent(directory: AgentIdentityService, raw: unknown, defaultEntry = false, validateModel?: (model: z.infer<typeof AgentModelRef>) => Promise<void>,
+  validateWorkspace?: (path: string) => Promise<string>) {
   const input = QuickAgentRequest.parse(raw), store = directory.store
   const key = defaultEntry ? CHAT_ENTRY_ID : 'agent-quick:' + input.clientRequestId
   const fingerprint = roomFingerprint(defaultEntry ? { defaultEntry: true } : input)
@@ -27,6 +37,14 @@ export async function quickCreateAgent(directory: AgentIdentityService, raw: unk
     if (previous.fingerprint !== fingerprint) throw new RoomStoreConflictError('creation request changed')
     return previous.result as { agentId: string; roomId: string }
   }
+  if ((input.workspace || input.maxActiveTasks) && !input.project) throw new Error('Project required')
+  if (input.project) {
+    if (defaultEntry || !input.name || input.setupMode || input.project.paused) throw new Error('Invalid project creation')
+    input.templateId ??= projectLeadTemplate(input.project.goal)
+    if (!['coordinator', 'developer', 'designer', 'researcher'].includes(input.templateId)) throw new Error('Invalid project Lead')
+  }
+  if (input.workspace && !validateWorkspace) throw new Error('Workspace validation unavailable')
+  const privateWorkspace = input.workspace ? await validateWorkspace!(input.workspace) : undefined
   const interview = !defaultEntry && !input.templateId && input.setupMode !== 'form'
   if (interview && !input.modelRef) throw new RoomStoreConflictError('Choose a provider, account and model before creating this Agent')
   if (!(await directory.features()).identities) throw new RoomStoreConflictError('Agent conversations are disabled')
@@ -36,9 +54,11 @@ export async function quickCreateAgent(directory: AgentIdentityService, raw: unk
   const { examples: _examples, ...template } = { examples: [] as string[], ...selected }
   const agent = AgentIdentitySchema.parse({ ...template, ...(input.modelRef ? { modelRef: input.modelRef } : {}), id, schemaVersion: 1, name: input.name ?? selected?.name ?? '新 Agent',
     instructions: selected?.instructions ?? kun.instructions.replace('你是小 Kun，', '你是'), createdAt: now, updatedAt: now, revision: 0,
+    ...(input.project ? { workbench: { code: 'confirm', work: 'confirm', maxActiveTasks: input.maxActiveTasks ?? 2 } } : {}),
     ...(interview ? { setup: { status: 'pending' as const, startedAt: now } } : {}) })
   const roomId = agentStableId('agent-direct', id)
   const room = RoomSchema.parse({ schemaVersion: 1, id: roomId, name: agent.name, description: agent.title,
+    ...(input.project ? { project: input.project, privateWorkspace } : {}),
     privateExecutionPolicy: newAgentExecutionPolicy(agent, directory.profiles()[agent.presetId]),
     conversationKind: 'user_agent', collaborationMode: 'peer', members: [directory.asMember(agent)], defaultMemberId: id,
     participantAgentIds: [id], repositories: [], revision: 0, createdAt: now, updatedAt: now })

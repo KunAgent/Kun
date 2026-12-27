@@ -348,6 +348,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       expect(renderer.root.findAllByType('input').some((input) => input.props.value === '429, 503')).toBe(false)
       expect(panelText).toContain('Separate multiple status codes with commas. Current defaults: 429,500,502,503,504.')
       expect(panelText).toContain('Applies to eligible transport failures and the HTTP statuses listed below.')
+      expect(panelText).toContain('Excludes the initial request; default 10, maximum 10.')
       expect(panelText.indexOf('Separate multiple status codes with commas. Current defaults: 429,500,502,503,504.'))
         .toBeLessThan(panelText.indexOf('Retry attempts'))
 
@@ -363,7 +364,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         .toBe(7)
     })
 
-    it('restores the five-retry default when provider retries are re-enabled', async () => {
+    it('restores the ten-retry default when provider retries are re-enabled', async () => {
       const provider = defaultModelProviderSettings()
       const update = vi.fn()
       const disabledProvider = {
@@ -371,10 +372,8 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         id: 'retry-disabled',
         name: 'Retry Disabled',
         retry: {
-          maxAttempts: 0,
-          initialDelayMs: 3000,
-          httpStatusCodes: [429, 500, 502, 503, 504],
-          defaultsVersion: 1
+          ...provider.providers[0]!.retry!,
+          maxAttempts: 0
         }
       } satisfies ModelProviderProfileV1
       const renderer = await mountProviders({
@@ -402,7 +401,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         | ModelProviderProfileV1[]
         | undefined
       expect(updatedProviders?.find((item) => item.id === disabledProvider.id)?.retry?.maxAttempts)
-        .toBe(5)
+        .toBe(10)
       expect(updatedProviders?.find((item) => item.id === disabledProvider.id)?.retry?.httpStatusCodes)
         .toEqual([429, 500, 502, 503, 504])
     })

@@ -53,8 +53,10 @@ it.each(['darwin', 'win32'])('pins the %s panel preload to its own document with
   await import('./kundive')
   const [key, api] = bridge.expose.mock.calls[0] as [string, KundivePanelApi]
   expect(key).toBe('kundivePanel')
-  expect(Object.keys(api).sort()).toEqual(['approve', 'close', 'config', 'dictate', 'onConfigChange', 'onDictation', 'onState', 'openSettings',
-    'pauseDrive', 'permissions', 'resume', 'select', 'setLayout', 'start', 'startDrive', 'stop', 'transcribe', 'windows'])
+  await api.annotate!({ shape: 'circle' })
+  expect(bridge.invoke).toHaveBeenCalledWith('kundive:annotate', { shape: 'circle' })
+  expect(Object.keys(api).sort()).toEqual(['annotate', 'approve', 'close', 'config', 'dictate', 'interruptLive', 'onConfigChange', 'onDictation', 'onLive', 'onState', 'openSettings',
+    'pauseDrive', 'permissions', 'resume', 'select', 'setLayout', 'start', 'startDrive', 'startLive', 'stop', 'transcribe', 'windows'])
   const destination = { windowId: 2, mode: 'guide' as const, controls: true, image: false,
     revision: 1, selection: { providerId: 'one', accountId: 'a', model: 'test' } }
   await api.startDrive(destination)

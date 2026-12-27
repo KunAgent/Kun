@@ -88,6 +88,21 @@ describe('memory V2 contracts and pure helpers', () => {
     expect(query.split(' OR ').every((token) => /^"[\p{L}\p{N}_]+"$/u.test(token))).toBe(true)
   })
 
+  it('counts escaped rows exactly at the boundary and after truncation', () => {
+    const ranked = ['alpha', 'beta', 'gamma'].map(id => rankMemory({
+      record: memory({ id: `mem_${id}`, content: id + '中"\n'.repeat(120) }),
+      query: 'alpha', queryTokens: ['walpha'], nowMs: NOW, lexicalOverride: 0.5
+    }))
+    const full = formatMemoryReferenceBlock(ranked.map(r => r.record), NOW).length
+    for (const budget of [0, full - 100, full]) {
+      const result = applyMemoryContextBudget(ranked, 3, budget, NOW)
+      expect(result.selectedCharacters).toBe(formatMemoryReferenceBlock(result.records, NOW).length)
+      expect(result.selectedCharacters).toBeLessThanOrEqual(budget)
+      expect(result.truncatedIds).toEqual(budget === full - 100 ? ['mem_gamma'] : [])
+      expect(result.records).toHaveLength(budget ? 3 : 0)
+    }
+  })
+
   it('keeps ranking and prompt budgeting deterministic', () => {
     const left = rankMemory({ record: memory({ id: 'mem_a' }), query: 'alpha', queryTokens: ['walpha'], nowMs: NOW, lexicalOverride: 0.5 })
     const right = rankMemory({ record: memory({ id: 'mem_b' }), query: 'alpha', queryTokens: ['walpha'], nowMs: NOW, lexicalOverride: 0.5 })

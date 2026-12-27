@@ -297,3 +297,23 @@ describe('enqueue race at turn-end boundaries', () => {
     expect(thread?.turns.every((turn) => turn.status !== 'queued')).toBe(true)
   })
 })
+
+it('admits a watch continuation only for the current parent and pins its host policy', async () => {
+  const h = createHarness()
+  await createThread(h, 'watched')
+  const thread = (await h.threadStore.get('watched'))!
+  thread.collaboration = { enabled: true, everEnabled: true }
+  thread.turns.push(createTurnRecord({ id: 'design', threadId: 'watched', prompt: '设计', status: 'completed' }))
+  await h.threadStore.upsert(thread)
+  const sessionWatch = { origin: { id: 'duty', parent: 'design', phase: 'design' as const }, check: vi.fn(async () => {}) }
+  const input = { threadId: 'watched', request: startRequest('改稿', { agentSurface: 'code', mode: 'agent', clientSurface: 'gui',
+    harnessId: 'kun', orchestration: 'direct', messageSource: 'design_continuation', guiDesignCanvas: true }) }
+  await expect(h.turns.startTurn(input, { sessionWatch: { ...sessionWatch, origin: { ...sessionWatch.origin, parent: 'old' } } })).rejects.toThrow()
+  await h.turns.startTurn(input, { sessionWatch })
+  expect(sessionWatch.check).toHaveBeenCalledTimes(1)
+  const admitted = (await h.threadStore.get('watched'))!
+  expect(admitted.collaboration?.enabled).toBe(true)
+  expect(admitted.turns.at(-1)).toMatchObject({ sessionWatch: sessionWatch.origin, collaborationEnabled: false,
+    items: [expect.objectContaining({ kind: 'user_message', watchAction: 'design' })],
+    sandboxMode: 'workspace-write', approvalPolicy: 'on-request', approvalReviewer: 'user', guiDesignCanvas: true })
+})

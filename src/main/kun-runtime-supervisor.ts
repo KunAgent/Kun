@@ -94,6 +94,40 @@ export class RestartBudget {
   }
 }
 
+/** Only a continuously bound Manager earns another recovery cycle. A slow
+ * launch, a queued operation or a retry timer is not evidence of stability. */
+export class ManagerRecoveryBudget {
+  readonly limit = 3
+  private attempts = 0
+  private boundAt: number | undefined
+  private retryAt = 0
+
+  get exhausted(): boolean { return this.attempts >= this.limit }
+  get backoffMs(): number { return Math.max(0, this.retryAt - Date.now()) }
+  get settingsRetryMs(): number { return this.attempts <= 1 ? 30_000 : 60_000 }
+
+  noteExit(): void {
+    if (this.boundAt === undefined) return
+    const now = Date.now()
+    if (now - this.boundAt >= 60_000) this.attempts = 0
+    this.boundAt = undefined
+    // The first exit is repaired immediately. A replacement that dies
+    // shortly after rebinding must not start another tight spawn loop.
+    if (this.attempts && !this.exhausted) this.retryAt = now + 1_000 * 3 ** (this.attempts - 1)
+  }
+
+  reserve(): boolean {
+    if (this.exhausted) return false
+    this.attempts += 1
+    return true
+  }
+
+  noteBound(): void {
+    this.retryAt = 0
+    this.boundAt = Date.now()
+  }
+}
+
 export type KunRuntimeSupervisorDeps<Settings> = {
   loadSettings: () => Promise<Settings>
   canAutoRestart: (settings: Settings) => boolean
@@ -112,12 +146,15 @@ export type KunRuntimeSupervisorDeps<Settings> = {
 /** Single owner for crash recovery, liveness monitoring, and runtime status. */
 export class KunRuntimeSupervisor<Settings> {
   private readonly operations = new ManagedRuntimeOperationCoordinator<Settings>()
+  readonly managerRecoveryBudget = new ManagerRecoveryBudget()
   private readonly restartBudget: RestartBudget
   private readonly watchdogIntervalMs: number
   private readonly watchdogFailureThreshold: number
   private readonly deps: KunRuntimeSupervisorDeps<Settings>
   private watchdogTimer: ReturnType<typeof setInterval> | null = null
   private watchdogFailures = 0
+  // Slow probes can individually outlast the shared sliding restart window.
+  private unavailableActivityAttempts = 0
   private watchdogTickInFlight = false
   private recoveryInFlight = false
   private managedRuntimeExpected = false
@@ -218,6 +255,7 @@ export class KunRuntimeSupervisor<Settings> {
     // restart attempts in the sliding window so a start-crash-start loop can
     // still trip the circuit breaker. Attempts age out naturally.
     this.watchdogFailures = 0
+    this.unavailableActivityAttempts = 0
     if (!this.managedRuntimeExpected) return
     this.startWatchdog()
     if (
@@ -279,8 +317,16 @@ export class KunRuntimeSupervisor<Settings> {
     this.watchdogTickInFlight = true
     const hostEpoch = this.hostLivenessEpoch
     try {
-      const settings = await this.deps.loadSettings()
-      if (!this.isHostEpochActive(hostEpoch)) return
+      // The Manager serving settings may be the very process being probed.
+      // Its last known settings can locate a health endpoint but must never
+      // authorize a restart: recoverFromWatchdogOnce reloads before acting.
+      const settings = await this.deps.loadSettings().catch(error => {
+        const cached = this.operations.latestOr(null as Settings)
+        if (cached == null) throw error
+        this.deps.warn('kun-watchdog', 'Settings unavailable; probing with the last known configuration.')
+        return cached
+      })
+      if (!this.isHostEpochActive(hostEpoch) || this.deps.isStopped() || this.operations.hasPendingOperation()) return
       if (!this.managedRuntimeExpected || !this.deps.canAutoRestart(settings)) return
 
       let childRunning = this.deps.isChildRunning()
@@ -296,9 +342,13 @@ export class KunRuntimeSupervisor<Settings> {
       childRunning = this.deps.isChildRunning()
       if (!this.isHostEpochActive(hostEpoch)) return
       if (!childRunning) {
+        this.unavailableActivityAttempts = 0
         await this.recoverFromWatchdog(hostEpoch)
         return
       }
+      // Keep non-destructive health probes armed, but leave the preserved
+      // child alone until it recovers, exits, or a manual retry succeeds.
+      if (this.unavailableActivityAttempts >= this.restartBudget.limit) return
 
       this.watchdogFailures += 1
       this.deps.warn(
@@ -356,6 +406,7 @@ export class KunRuntimeSupervisor<Settings> {
     if (!this.managedRuntimeExpected || this.deps.isStopped()) return
     if (this.operations.hasPendingOperation()) return
     let recoveryAttempt = preview.attempt
+    let budgetNoted = false
     try {
       const currentSettings = await this.deps.loadSettings()
       if (!this.isHostEpochActive(hostEpoch)) return
@@ -383,6 +434,7 @@ export class KunRuntimeSupervisor<Settings> {
         return
       }
       recoveryAttempt = verdict.attempt
+      budgetNoted = true
       // A live child's activity is still unknown. Publishing a restart here
       // clears renderer diagnostics even if the next probe preserves the child.
       if (childRunning) {
@@ -407,19 +459,26 @@ export class KunRuntimeSupervisor<Settings> {
       this.noteHealthy('watchdog')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if ((error as { code?: string } | null)?.code === 'runtime_busy') {
-        this.restartBudget.refundLatest()
+      const code = (error as { code?: string } | null)?.code
+      if (code === 'runtime_busy') {
+        if (budgetNoted) this.restartBudget.refundLatest()
         this.deps.warn('kun-watchdog', message)
         return
       }
       if (!this.isHostEpochActive(hostEpoch) ||
           !this.managedRuntimeExpected || this.deps.isStopped()) return
+      if (code === 'runtime_activity_unavailable') {
+        recoveryAttempt = ++this.unavailableActivityAttempts
+      }
+      const paused = this.unavailableActivityAttempts >= this.restartBudget.limit
       this.publish({
         state: 'failed',
         source: 'watchdog',
         attempt: recoveryAttempt,
         maxAttempts: this.restartBudget.limit,
-        message: `Kun automatic recovery failed: ${message}`
+        message: paused
+          ? `Kun automatic recovery is paused. Check the Runtime and retry. Last error: ${message}`
+          : `Kun automatic recovery failed: ${message}`
       })
     }
   }
@@ -453,15 +512,18 @@ export class KunRuntimeSupervisor<Settings> {
         return
       }
       let lastError = ''
+      // One exit gets a finite recovery sequence even if each operation
+      // takes longer than the sliding window. The watchdog remains armed.
+      let failures = 0
       for (;;) {
         if (this.deps.isStopped() || !this.managedRuntimeExpected ||
             !this.isHostEpochActive(hostEpoch)) return
         const preview = this.restartBudget.preview()
-        if (!preview.allowed) {
+        if (!preview.allowed || failures >= this.restartBudget.limit) {
           this.publish({
             state: 'failed',
             source: 'supervisor',
-            attempt: preview.attempt,
+            attempt: Math.max(preview.attempt, failures),
             maxAttempts: this.restartBudget.limit,
             message: lastError
               ? `Kun keeps crashing; automatic restarts are paused. Last error: ${lastError}`
@@ -477,7 +539,8 @@ export class KunRuntimeSupervisor<Settings> {
         let budgetNoted = false
         try {
           const currentSettings = await this.deps.loadSettings()
-          if (!this.isHostEpochActive(hostEpoch)) return
+          if (this.deps.isStopped() || !this.managedRuntimeExpected ||
+              !this.isHostEpochActive(hostEpoch) || !this.deps.canAutoRestart(currentSettings)) return
           const verdict = this.restartBudget.note()
           if (!verdict.allowed) continue
           recoveryAttempt = verdict.attempt
@@ -501,6 +564,10 @@ export class KunRuntimeSupervisor<Settings> {
             const verdict = this.restartBudget.note()
             if (!verdict.allowed) continue
             recoveryAttempt = verdict.attempt
+          }
+          failures += 1
+          if ((error as { code?: string } | null)?.code === 'runtime_activity_unavailable') {
+            this.unavailableActivityAttempts += 1
           }
           lastError = error instanceof Error ? error.message : String(error)
           this.deps.warn(

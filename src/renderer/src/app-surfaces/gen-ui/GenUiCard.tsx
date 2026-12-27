@@ -66,7 +66,7 @@ export function GenUiCard({
           </button>
         </div>
       </header>
-      <GenUiSurface threadId={threadId} widgetId={widget.widgetId} title={widget.title} onInstance={setInstance} />
+      <GenUiSurface key={`${threadId}:${widget.widgetId}`} threadId={threadId} widgetId={widget.widgetId} title={widget.title} onInstance={setInstance} />
     </section>
   )
 }

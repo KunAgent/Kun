@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { Editor } from '@tiptap/core'
-import { workHeadingSlug } from '../../write/work-link'
+import { headingSlugs, projectParser, workHeadingSlug } from '../../write/work-headings'
+import { serializeWorkDocument, type WorkDocContext } from '../../write/markdown/document-codec'
+import type { Nodes } from 'mdast'
 import type { WriteOutlineEntry } from '../../write/write-editor-bridge'
 
 type Props = {
@@ -11,18 +13,41 @@ type Props = {
 
 type OutlineEntry = WriteOutlineEntry
 
-export function collectHeadings(editor: Editor): OutlineEntry[] {
+/** Only the copy menu needs source lines. Reparse the current draft on demand:
+ * PM offsets omit YAML, fences and blank lines, and change with inline marks. */
+function sourceHeadingLines(editor: Editor, ctx: WorkDocContext): number[] {
+  const lines: number[] = []
+  function visit(node: Nodes): void {
+    if (node.type === 'heading' && node.position) lines.push(node.position.start.line)
+    else if ('children' in node) node.children.forEach(visit)
+  }
+  visit(projectParser.parse(serializeWorkDocument(editor.getJSON(), ctx)))
+  return lines
+}
+
+export function collectHeadings(editor: Editor, ctx?: WorkDocContext): OutlineEntry[] {
   const entries: OutlineEntry[] = []
-  editor.state.doc.forEach((node, pos) => {
-    if (node.type.name !== 'heading') return
+  const next = headingSlugs()
+  let sourceLines: number[] | undefined
+  let headingIndex = 0
+  // Slugs are document-wide, including headings in lists, quotes and callouts.
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'heading') return !node.isTextblock
     const text = node.textContent.trim()
-    if (!text) return
+    const index = headingIndex++
+    if (!text) return false
+    // The on-screen outline uses positions for unnamed entries; never copy
+    // those internal keys. The block menu supplies the codec context.
+    if (ctx && !workHeadingSlug(text)) sourceLines ??= sourceHeadingLines(editor, ctx)
+    const line = sourceLines?.[index]
+    const slug = line || workHeadingSlug(text) ? next(text, line ?? 1) : `@${pos}`
     entries.push({
       pos,
       level: Number(node.attrs.level) || 1,
       text,
-      slug: workHeadingSlug(text)
+      slug
     })
+    return false
   })
   return entries
 }

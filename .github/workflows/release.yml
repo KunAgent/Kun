@@ -474,6 +474,10 @@ jobs:
           npm run smoke:packaged-cli -- --resources dist/linux-arm64-unpacked/resources
           --deb "dist/Kun-${KUN_APP_VERSION}-linux-arm64.deb" --expected-version "$KUN_APP_VERSION"
 
+      - name: Smoke final Linux ARM64 AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
+
       - name: Upload Linux ARM64 artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -666,11 +670,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # Preserve rollback downloads during the 0.4.5 release stabilization.
-      - name: Preview superseded R2 cleanup for 0.4.5
-        if: env.TAG_NAME == 'v0.4.5'
+      # Keep previous installers available during cross-version migration validation.
+      - name: Preview superseded R2 cleanup for migration releases
+        if: env.TAG_NAME == 'v0.4.5' || env.TAG_NAME == 'v0.4.12'
         run: node ./scripts/publish-r2.mjs prune --tag "${TAG_NAME}" --channel stable --dry-run
 
       - name: Delete superseded R2 release archives and installers
-        if: env.TAG_NAME != 'v0.4.5'
+        if: env.TAG_NAME != 'v0.4.5' && env.TAG_NAME != 'v0.4.12'
         run: node ./scripts/publish-r2.mjs prune --tag "${TAG_NAME}" --channel stable

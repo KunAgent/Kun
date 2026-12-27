@@ -1,10 +1,22 @@
 import { app, BrowserWindow, screen, session, type IpcMainInvokeEvent } from 'electron'
+import { z } from 'zod'
+import { createAnnotationOverlay } from './annotation'
+import { validCaption } from '../../shared/kundive-annotation'
 import { randomUUID } from 'node:crypto'
 import type { KundiveLayout, KundivePhase } from '../../shared/kundive'
 import { resolveNamedPreloadPath } from '../main-paths'
 import { markProtectedWindowContents } from '../protected-window-contents'
 import { createController } from './controller'
 import { currentFrame, type KundiveHost } from './host'
+
+const placement = {
+  position: z.enum(['center', 'left', 'right', 'top', 'bottom']).optional(),
+  color: z.enum(['red', 'blue', 'green', 'yellow']).optional()
+}
+const markSchema = z.discriminatedUnion('shape', [
+  z.strictObject({ ...placement, shape: z.enum(['circle', 'rectangle', 'arrow', 'clear']) }),
+  z.strictObject({ ...placement, shape: z.literal('text'), text: z.string().refine(validCaption) })
+])
 
 const layoutSizes: Record<KundiveLayout, { width: number; height: number }> = {
   compact: { width: 320, height: 88 },
@@ -43,6 +55,7 @@ export function createPanel(host: KundiveHost, owner: BrowserWindow, entry: stri
   })
   const contents = window.webContents
   const launcher = owner.webContents
+  const overlay = createAnnotationOverlay()
   let closed = false
   let loaded = false
   let opening: Promise<void> | undefined
@@ -70,12 +83,13 @@ export function createPanel(host: KundiveHost, owner: BrowserWindow, entry: stri
     if (ownerCurrent()) launcher.send('kundive:selection', selection)
   }, () => window.isFocused(), event => {
     if (current()) contents.send('kundive:dictation', event)
-  })
+  }, overlay)
 
   function close() {
     if (closed) return
     closed = true
     cancelOpening?.()
+    overlay.clear()
     try { controller.stop() } finally {
       owner.removeListener('moved', reposition)
       screen.removeListener('display-metrics-changed', reposition)
@@ -114,6 +128,8 @@ export function createPanel(host: KundiveHost, owner: BrowserWindow, entry: stri
     window.on('focus', controller.focus)
     window.on('blur', controller.blur)
     window.on('hide', controller.cancelAudio)
+    window.on('minimize', controller.cancelAudio)
+    contents.on('unresponsive', close)
     owner.on('moved', reposition)
     screen.on('display-metrics-changed', reposition)
     screen.on('display-removed', reposition)
@@ -155,7 +171,19 @@ export function createPanel(host: KundiveHost, owner: BrowserWindow, entry: stri
     bind('config', 0, controller.config)
     bind('select', 1, controller.select)
     bind('permissions', 1, controller.permissions)
-    bind('windows', 0, controller.windows)
+    bind('windows', 0, () => controller.windows())
+    bind('live-windows', 0, () => controller.windows(true))
+    bind('live-start', 1, controller.startLive)
+    bind('live-exchange', 1, controller.liveExchange)
+    bind('live-frame', 1, controller.liveFrame)
+    bind('live-end', 1, controller.liveEnd)
+    bind('live-mention', 1, controller.liveMention)
+    bind('annotate', 1, input => {
+      const mark = markSchema.parse(input)
+      if (mark.shape !== 'clear' && !['idle', 'done', 'error', 'stopped'].includes(phase) &&
+          !(phase === 'listening' && controller.canMarkLive())) throw new Error()
+      return overlay.show(mark)
+    })
     bind('start', 1, controller.start)
     bind('drive-start', 1, controller.startDrive)
     bind('drive-pause', 0, controller.pauseDrive)

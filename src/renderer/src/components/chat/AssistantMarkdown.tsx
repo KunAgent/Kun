@@ -47,6 +47,7 @@ class AssistantMarkdownErrorBoundary extends Component<ErrorBoundaryProps, Error
       return (
         <div
           className={this.props.className}
+          data-assistant-plain="true"
           style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
         >
           {this.props.fallbackText}
@@ -78,20 +79,20 @@ function PassiveOutput({ text, streaming, className, plainText, decode }: {
 }): ReactElement {
   // Pace before Suspense so neither loading nor error fallback exposes the backlog.
   const { text: paced, fade } = useAssistantTextReveal(text, streaming, { unit: 'grapheme' })
-  const decoding = decode && (streaming || paced !== text || fade !== null)
+  const revealing = streaming || paced !== text || fade !== null
   const literal = (
-    <div className={className} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    <div className={className} data-assistant-plain="true" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
       {renderPacedPlainNodes(paced, fade)}
     </div>
   )
   const output = plainText ? literal : (
     <AssistantMarkdownErrorBoundary resetKey={`safe:${streaming}:${paced}`} className={className} fallbackText={paced}>
       <Suspense fallback={literal}>
-        <LazyPassiveAssistantMarkdown text={paced} fade={fade} className={className} />
+        <LazyPassiveAssistantMarkdown text={paced} fade={fade} revealing={revealing} className={className} />
       </Suspense>
     </AssistantMarkdownErrorBoundary>
   )
-  return decoding ? <StreamDecodeScope>{output}</StreamDecodeScope> : output
+  return decode && revealing ? <StreamDecodeScope>{output}</StreamDecodeScope> : output
 }
 
 export function AssistantMarkdown({
@@ -135,7 +136,7 @@ export function AssistantMarkdown({
     <AssistantMarkdownErrorBoundary resetKey={resetKey} className={className} fallbackText={fallbackText}>
       <Suspense
         fallback={fresh && effectiveStreaming ? null :
-          <div className={className}>
+          <div className={className} data-assistant-plain="true">
             {fallbackText}
           </div>
         }

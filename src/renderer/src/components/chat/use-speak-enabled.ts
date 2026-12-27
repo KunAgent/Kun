@@ -7,12 +7,13 @@
 import { useEffect } from 'react'
 import { stopSpeaking } from './speak-controller'
 import type { AppSettingsV1 } from '@shared/app-settings'
-import { defaultKunSpeakSettings, getKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
+import { speakSettingsFromApp } from './speak-assets'
+import { ensureSpeakTrackKeys } from '../../stores/speak-track-store'
 import { SETTINGS_CHANGED_EVENT } from '../../lib/keyboard-shortcut-settings'
 import { useSpeakStore } from '../../stores/speak-store'
 
 export function speakEnabledFromApp(settings: AppSettingsV1): boolean {
-  return getKunRuntimeSettings(settings).speak?.enabled ?? defaultKunSpeakSettings().enabled
+  return speakSettingsFromApp(settings).enabled
 }
 
 let watching = false
@@ -26,9 +27,10 @@ export function ensureSpeakEnabledWatcher(): void {
   watching = true
   const apply = (settings: AppSettingsV1 | undefined): void => {
     if (!settings) return
-    const enabled = speakEnabledFromApp(settings)
-    if (!enabled) stopSpeaking()
-    useSpeakStore.getState().setEnabled(enabled)
+    const next = speakSettingsFromApp(settings)
+    if (!next.enabled) stopSpeaking()
+    else if (typeof window.kunGui?.exportLocalSanottsTrack === 'function') ensureSpeakTrackKeys()
+    useSpeakStore.getState().setSettings(next)
   }
   let settingsRevision = 0
   if (typeof window.kunGui?.getSettings === 'function') {
@@ -44,7 +46,7 @@ export function ensureSpeakEnabledWatcher(): void {
 
 /** `null` while the first settings read is still in flight. */
 export function useSpeakEnabled(): boolean | null {
-  const enabled = useSpeakStore((state) => state.enabled)
+  const enabled = useSpeakStore((state) => state.settings?.enabled ?? null)
   useEffect(() => {
     ensureSpeakEnabledWatcher()
   }, [])

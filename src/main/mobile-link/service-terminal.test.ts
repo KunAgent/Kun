@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Socket } from '@kun/remote-protocol'
 import { MobileLinkService, type LinkDependencies } from './service'
-import type { RemoteTerminalService, TerminalAuthority } from '../remote-terminal/session-service'
+import { RemoteTerminalService, type TerminalAuthority, type TerminalReceiver } from '../remote-terminal/session-service'
 
 const phone = '22222222-2222-4222-8222-222222222222'
 const host = '11111111-1111-4111-8111-111111111111'
@@ -21,6 +21,7 @@ type Ending = (session: { userId: string | null; accessToken: string | null }) =
 function fixture() {
   let grants = [{ id: grant, controllerId: phone }], socket!: Socket
   const sockets: Socket[] = [], frames: any[] = [], calls: any[] = [], recorded: Recorded[] = []
+  const pushes: RequestInit[] = []
   let ending: Ending | undefined
   const request = vi.fn(async (_path: string, _method?: string, body?: string) => {
     if (body) calls.push(JSON.parse(body))
@@ -50,8 +51,9 @@ function fixture() {
     },
     identity: async () => ({ id: host, credential: 'a'.repeat(64) }),
     lease: async () => ({ runtimeToken: 'runtime', request }),
-    fetch: async (input) => {
+    fetch: async (input, init) => {
       const path = new URL(String(input)).pathname
+      if (path === '/api/remote/v1/notifications/events') pushes.push(init!)
       return Response.json(path.endsWith('/grants') ? { grants } : path.endsWith('/pairings') ?
         { pairings: [{ id: pairing, controllerId: phone, name: 'Phone' }] } : path.endsWith('/relay-tickets') ?
           { url: 'wss://relay.test/ws', ticket: 'ticket' } : { ok: true })
@@ -78,9 +80,118 @@ function fixture() {
     await vi.waitFor(() => expect(recorded.length).toBeGreaterThan(before))
     return recorded.at(-1)!
   }
-  return { service, deps, terminal, sockets, frames, calls, recorded, hello, invoke, start, grantControl, open,
+  return { service, deps, terminal, sockets, frames, calls, pushes, recorded, hello, invoke, start, grantControl, open,
     grants: (value: typeof grants) => { grants = value }, ending: () => ending }
 }
+
+describe('watched terminal task notifications', () => {
+  it('only reports a watched job from the actual detached session service, not a shell or unwatched job', async () => {
+    const f = fixture()
+    const receivers: TerminalReceiver[] = []
+    f.deps.terminal = new RemoteTerminalService({
+      resolveOrigin: async () => ({ cwd: '/private/work' }),
+      id: () => 'session-' + (receivers.length + 1),
+      spawn: async (_spec, receiver) => {
+        receivers.push(receiver)
+        return { write() {}, resize() {}, async kill() {} }
+      }
+    })
+    try {
+      await f.start(); await f.grantControl()
+      for (const startId of ['shell', 'unwatched', 'watched']) {
+        f.invoke('terminal.open', { startId, origin: { kind: 'standalone' }, details: true,
+          ...(startId !== 'shell' && { job: { command: 'private command', watch: startId === 'watched' } }) }, startId)
+        await vi.waitFor(() => expect(f.frames.some(frame => frame.kind === 'result' && frame.id === startId)).toBe(true))
+      }
+      expect(receivers).toHaveLength(3)
+      f.sockets.at(-1)!.onclose?.()
+      for (const receiver of receivers) {
+        receiver.data('private output')
+        receiver.exit(23)
+      }
+      await vi.waitFor(() => expect(f.pushes).toHaveLength(1))
+      const body = String(f.pushes[0]!.body)
+      expect(JSON.parse(body)).toMatchObject({ controllerId: phone, grantId: grant, resourceKind: 'terminal',
+        resourceId: 'session-3', kind: 'failed' })
+      expect(body).not.toContain('private')
+    } finally { f.service.dispose(); await tick() }
+  })
+
+  it('uses protected host credentials and only exit metadata, even after socket loss', async () => {
+    const f = fixture()
+    try {
+      await f.start(); await f.grantControl()
+      const first = (await f.open()).authority
+      const next = (await f.open('again')).authority
+      first.emit({ event: 'terminal.output', data: 'private output' } as never)
+      first.emit({ event: 'terminal.exited', exitCode: 0 } as never)
+      await tick()
+      expect(f.pushes).toEqual([])
+      f.sockets.at(-1)!.onclose?.()
+      expect(first.current()).toBe(false)
+      first.notifyTask!('session-1', 0)
+      next.notifyTask!('session-1', 1)
+      next.notifyTask!('session-2', 17)
+      await vi.waitFor(() => expect(f.pushes).toHaveLength(2))
+      for (const push of f.pushes) {
+        expect(push.method).toBe('POST')
+        const headers = new Headers(push.headers)
+        expect(headers.get('Authorization')).toBe('Bearer token')
+        expect(headers.get('X-Kun-Device')).toBe(host)
+        expect(headers.get('X-Kun-Device-Credential')).toBe('a'.repeat(64))
+      }
+      expect(f.pushes.map(push => JSON.parse(String(push.body)))).toEqual([
+        { controllerId: phone, grantId: grant, resourceKind: 'terminal', resourceId: 'session-1', kind: 'completed',
+          eventId: 'terminal_84097828fc31a8c8d29210df48901a85de7fd013f686b17be77d1be29cb7a98b' },
+        { controllerId: phone, grantId: grant, resourceKind: 'terminal', resourceId: 'session-2', kind: 'failed',
+          eventId: 'terminal_5d9061408048c12d053925aed45333a142997f26a2cd1e0c4a87678c53a1e3ae' }
+      ])
+      expect(f.calls).toEqual([])
+    } finally { f.service.dispose(); await tick() }
+  })
+
+  it('rejects malformed exits, a changed owner and an expired retained lease', async () => {
+    const f = fixture()
+    try {
+      await f.start(); await f.grantControl()
+      const first = (await f.open()).authority
+      first.notifyTask!('command with spaces', 0)
+      first.notifyTask!('invalid', NaN)
+      await tick()
+      const state = await f.deps.account.getState()
+      vi.spyOn(f.deps.account, 'getState').mockResolvedValueOnce({ ...state, user: { ...state.user!, id: 'other' } })
+      first.notifyTask!('changed-owner', 0)
+      await tick()
+      f.sockets.at(-1)!.onclose?.()
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120000)
+      expect(first.validForMs()).toBe(0)
+      first.notifyTask!('expired', 0)
+      await tick()
+      expect(f.pushes).toEqual([])
+    } finally { vi.restoreAllMocks(); f.service.dispose(); await tick() }
+  })
+
+  it('cancels a pending token lookup on permission change and never revives an old callback', async () => {
+    const f = fixture()
+    try {
+      await f.start(); await f.grantControl()
+      const first = (await f.open()).authority
+      let release!: (token: string) => void
+      vi.spyOn(f.deps.account, 'accessToken').mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      first.notifyTask!('pending', 0)
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      await f.service.setScopes(grant, ['desktop.view'])
+      release('token')
+      await f.service.setScopes(grant, control)
+      first.notifyTask!('old', 0)
+      const second = (await f.open('new')).authority
+      await f.service.revoke(grant)
+      second.notifyTask!('revoked', 1)
+      await tick()
+      expect(f.pushes).toEqual([])
+    } finally { f.service.dispose(); await tick() }
+  })
+})
 
 describe('terminal authority across socket transports', () => {
   it('hands the engine the grant authority of an authorized controller', async () => {

@@ -5,6 +5,8 @@ import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import { confirmedImpact, type ImpactSnapshot, type ImpactQuery } from '../memory/memory-impact.js'
 import { MemoryNotFoundError } from '../memory/memory-not-found-error.js'
 import { MemoryRevisionConflictError } from '../memory/memory-revisions.js'
+import { MemoryForgottenError } from '../memory/memory-forgetting.js'
+import { isRoutineRecord, routineFact, routineValidity } from '../memory/routine-facts.js'
 import type { Room } from '../contracts/rooms.js'
 import { RoomStoreConflictError, type RoomStoredDocument } from '../rooms/room-store.js'
 import { agentStableId } from './agent-identity-service.js'
@@ -45,6 +47,15 @@ async function finishErasure(service: AgentMemoryService, row: RoomStoredDocumen
     events: [{ roomId: row.roomId!, kind: 'agent.memory.erased', payload: { agentId: job.participantAgentId, id: job.memoryId } }] })
   return receipt.result
 }
+function routineCorrection(current: MemoryRecord, content?: string) {
+  if (!content || !isRoutineRecord(current) || (content === current.content && current.normalizedValue)) return
+  const fact = routineFact(content)
+  if (!fact || fact.key !== current.factKey || fact.scope !== (current.agentContext?.codeProject ? 'project' : 'user')) {
+    throw new RoomStoreConflictError('Correct one supported preference or fact without changing its key or scope')
+  }
+  return fact
+}
+
 async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJob>) {
   const job = row.value, input = job.input
   let current: MemoryRecord
@@ -85,9 +96,18 @@ async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJo
     if (input.erase) return finishErasure(service, row, result.affectedIds)
     return finish(service, row, result.memory!)
   }
+  // Keep prior evidence in the revision, never as proof of the new value.
+  const fact = routineCorrection(current, input.content)
+  const observedAt = new Date().toISOString()
   const memory = input.forget ? await service.store().delete(current.id, access) :
     await service.store().update(current.id, MemoryUpdateRequest.parse({
       expectedRevision: current.revision, content: input.content, disabled: input.disabled,
+      ...(fact && input.content && {
+        normalizedValue: fact.value, observedAt,
+        ...routineValidity({ ...fact, change: 'correct' }, input.content, observedAt),
+        sources: [{ id: job.id, kind: 'user', trust: 'explicit-user', locator: `routine-edit:${job.id}`,
+          excerpt: input.content, contentHash: createHash('sha256').update(input.content).digest('hex') }]
+      }),
       agentContext: { ...owner, lastOperationId: job.id,
         locked: input.locked ?? (input.content ? true : owner.locked),
         shared: input.shared ?? owner.shared, sharedConversationIds: input.sharedConversationIds ?? owner.sharedConversationIds,
@@ -107,7 +127,7 @@ export async function recoverAgentMemoryEdits(service: AgentMemoryService, memor
       }
       await apply(service, row)
     } catch (error) {
-      if (!(error instanceof RoomStoreConflictError) && !(error instanceof MemoryRevisionConflictError) &&
+      if (!(error instanceof RoomStoreConflictError) && !(error instanceof MemoryRevisionConflictError) && !(error instanceof MemoryForgottenError) &&
         !(row.value.impact && error instanceof MemoryNotFoundError)) throw error
       await service.agents.store.commit({ requestId: 'conflict:' + row.id,
         checks: [{ kind: 'agent_memory_job', id: row.id, expectedRevision: row.revision }],
@@ -154,6 +174,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
   }
   if (conversationId !== undefined && current.deletedAt && !(impact && input.erase)) throw new RoomStoreConflictError('memory was already forgotten')
   if (canonicalMemoryHash(current) !== input.expectedFingerprint) throw new RoomStoreConflictError('memory changed; reload before editing')
+  routineCorrection(current, input.content) // Reject unsupported edits before preparing a durable job.
   if (input.shared && current.type !== 'preference') throw new RoomStoreConflictError('only a preference can be universal')
   if (input.content && containsCredentialLikeData({ content: input.content, type: current.type,
     confidence: 1, importance: current.importance, tags: [], observedAt: new Date().toISOString(), sources: current.sources })) {

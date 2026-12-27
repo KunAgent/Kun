@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActivityRow } from '@shared/activity-row'
 import type { AdeActivityNotificationCategory } from '@shared/kun-gui-notification-contracts'
 import { useActivityStore } from './activity-store'
+import { appBadgeInputFromChatState, clearAppBadgeSyncForTests, syncAppBadgeCount } from './app-badge'
+import { useChatStore } from './chat-store'
 import {
   activityNotificationCategory,
   activityNotificationDedupeKey,
@@ -71,6 +73,43 @@ describe('startActivityNotifications', () => {
     resetActivityNotificationDedupe()
     stopActivityNotifications()
     useActivityStore.setState({ rows: {}, cursor: 'c0', status: 'live' })
+  })
+
+  it('does not clear and restore the Dock badge for pending merges on each activity update', () => {
+    const initialChat = useChatStore.getState()
+    const threads = Array.from({ length: 5 }, (_, i) => ({
+      id: `merge-${i}`, title: `Review ${i}`, updatedAt: '2026-01-01T00:00:00.000Z', model: 'kun', mode: 'agent'
+    }))
+    const snapshot = {
+      approvals: [], questions: [], jobs: [], exhausted: [],
+      merges: threads.map(({ id }) => ({ threadId: id, workspaceId: `ws-${id}` }))
+    }
+    const setAppBadgeCount = vi.fn(async () => ({ applied: true }))
+    vi.stubGlobal('window', { kunGui: { setAppBadgeCount } })
+    clearAppBadgeSyncForTests()
+    useChatStore.setState({ threads, unreadThreadIds: {} })
+    startActivityNotifications(makeDeps().deps)
+    // AppShell observes the same feed, with the runtime snapshot used by the sidebar.
+    const syncBadge = () => syncAppBadgeCount({
+      ...appBadgeInputFromChatState(useChatStore.getState(), useActivityStore.getState().rows), snapshot
+    })
+    const unsubscribe = useActivityStore.subscribe(syncBadge)
+    try {
+      syncBadge()
+      useActivityStore.setState({ rows: { 'unit-1': makeRow({}) } })
+      useActivityStore.setState({ rows: {} })
+      expect(setAppBadgeCount.mock.calls).toEqual([[5]])
+
+      snapshot.merges = []
+      syncBadge()
+      expect(setAppBadgeCount.mock.calls).toEqual([[5], [0]])
+    } finally {
+      unsubscribe()
+      stopActivityNotifications()
+      useChatStore.setState(initialChat, true)
+      clearAppBadgeSyncForTests()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('notifies on a waiting transition and dedupes the same transition', async () => {

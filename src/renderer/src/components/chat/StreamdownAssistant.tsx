@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { Streamdown, type StreamdownProps } from 'streamdown'
 import remarkGfm from 'remark-gfm'
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import { harden } from 'rehype-harden'
 import type { Root } from 'hast'
 import { visit } from 'unist-util-visit'
@@ -120,9 +121,12 @@ export function remarkHideHtmlComments(): (tree: MarkdownAstNode) => void {
 // tick defeats both that cache check and `memo` around each rendered block.
 // Both variants reach every closed block and the tail, so the reasoning filter
 // still covers the whole reply now that the source is rendered in pieces.
-const remarkPlugins: StreamdownProps['remarkPlugins'] = [remarkGfm]
+// CommonMark leaves `**结论：**正文` literal because the closing marker follows
+// punctuation and touches a letter; the CJK rule accepts it, code spans excepted.
+const remarkPlugins: StreamdownProps['remarkPlugins'] = [remarkGfm, remarkCjkFriendly]
 const hiddenCommentRemarkPlugins: StreamdownProps['remarkPlugins'] = [
   remarkGfm,
+  remarkCjkFriendly,
   remarkHideHtmlComments
 ]
 

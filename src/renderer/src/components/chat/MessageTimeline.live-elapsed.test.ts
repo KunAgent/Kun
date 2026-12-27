@@ -19,14 +19,6 @@ vi.mock('./message-timeline-conversation-turn', async () => {
         : createElement('span', { 'data-settled-duration': true }, props.durationMs)
   }
 })
-vi.mock('./AgentRose', () => ({ AgentRose: () => null }))
-vi.mock('./AnimatedWorkLogo', () => ({
-  useWorkLogoSwimMode: () => 'cruise',
-  useIkunWorkLogoVariant: () => 'default',
-  WORK_LOGO_SWIM_MODE_LABEL_KEYS: { cruise: 'thinkingNow' },
-  IKUN_WORK_LOGO_VARIANT_LABEL_KEYS: { default: 'thinkingNow' }
-}))
-
 const now = Date.parse('2026-10-25T08:00:00.000Z')
 const startedAt = now - 233_000
 const user: ChatBlock = { kind: 'user', id: 'original-user', turnId: 'original-turn', text: 'Run checks' }
@@ -82,9 +74,9 @@ describe('MessageTimeline live elapsed time', () => {
         meta: { messageSource: source }
       }, { kind: 'assistant', id: 'followup', turnId: 'continuation', text: 'Continuing work' }])
 
-      expect(elapsed()).toBe('3m 53s')
+      expect(elapsed()).toBe('03:53')
       await act(async () => { vi.advanceTimersByTime(2000) })
-      expect(elapsed()).toBe('3m 55s')
+      expect(elapsed()).toBe('03:55')
     }
   )
 
@@ -101,7 +93,7 @@ describe('MessageTimeline live elapsed time', () => {
         meta: { messageSource: source }
       }]
       await render(blocks)
-      expect(elapsed()).toBe('3m 53s')
+      expect(elapsed()).toBe('03:53')
       await act(async () => { vi.advanceTimersByTime(60_000) })
       await act(async () => useChatStore.setState({
         currentTurnId: 'second-continuation', currentTurnUserId: 'second-notice',
@@ -111,7 +103,7 @@ describe('MessageTimeline live elapsed time', () => {
         kind: 'user', id: 'second-notice', turnId: 'second-continuation', text: 'More results',
         meta: { messageSource: source }
       }])
-      expect(elapsed()).toBe('4m 53s')
+      expect(elapsed()).toBe('04:53')
     }
   )
 
@@ -124,7 +116,7 @@ describe('MessageTimeline live elapsed time', () => {
       kind: 'user', id: 'notice', turnId: 'continuation', text: 'Finished',
       meta: { messageSource: 'worker_update' }
     }])
-    expect(elapsed()).toBe('3m 53s')
+    expect(elapsed()).toBe('03:53')
   })
 
   it('starts a new user task independently and excludes time queued before execution', async () => {
@@ -137,7 +129,7 @@ describe('MessageTimeline live elapsed time', () => {
       kind: 'user', id: 'new-user', turnId: 'new-turn', text: 'New task',
       createdAt: new Date(startedAt).toISOString()
     }])
-    expect(elapsed()).toBe('10s')
+    expect(elapsed()).toBe('00:10')
   })
 
   it('keeps ticking during pending work even when the foreground turn is idle', async () => {
@@ -149,24 +141,24 @@ describe('MessageTimeline live elapsed time', () => {
     await render([user, {
       kind: 'compaction', id: 'compaction', turnId: 'original-turn', summary: 'Compacting context', status: 'running'
     }])
-    expect(elapsed()).toBe('3m 53s')
+    expect(elapsed()).toBe('03:53')
     await act(async () => { vi.advanceTimersByTime(1000) })
-    expect(elapsed()).toBe('3m 54s')
+    expect(elapsed()).toBe('03:54')
   })
 
   it('uses the restored runtime start when the per-user timing map is empty', async () => {
     await render([user])
-    expect(elapsed()).toBe('3m 53s')
+    expect(elapsed()).toBe('03:53')
     await act(async () => { vi.advanceTimersByTime(1000) })
-    expect(elapsed()).toBe('3m 54s')
+    expect(elapsed()).toBe('03:54')
   })
 
   it('uses the restored start while a running turn has only streaming content', async () => {
     useChatStore.setState({ currentTurnUserId: null })
     await render([], 'Working')
-    expect(elapsed()).toBe('3m 53s')
+    expect(elapsed()).toBe('03:53')
     await act(async () => { vi.advanceTimersByTime(1000) })
-    expect(elapsed()).toBe('3m 54s')
+    expect(elapsed()).toBe('03:54')
   })
 
   it('keeps the live per-user fallback and removes the clock after completion', async () => {
@@ -174,9 +166,9 @@ describe('MessageTimeline live elapsed time', () => {
       currentTurnStartedAtMs: null, turnStartedAtByUserId: { 'original-user': startedAt }
     })
     await render([user])
-    expect(elapsed()).toBe('3m 53s')
+    expect(elapsed()).toBe('03:53')
     await act(async () => { vi.advanceTimersByTime(1000) })
-    expect(elapsed()).toBe('3m 54s')
+    expect(elapsed()).toBe('03:54')
     await act(async () => useChatStore.setState({
       busy: false, currentTurnId: null, currentTurnUserId: null,
       turnDurationByUserId: { 'original-user': 234_000 }

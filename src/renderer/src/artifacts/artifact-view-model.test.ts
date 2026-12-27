@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
 import type { LibraryArtifact } from './artifact-types'
+import { threadDocumentId } from '../design/thread-whiteboard'
 import { revisionPrompt, sourceThreadFor } from './artifact-actions'
 import { countByKind, filterArtifacts, formatArtifactSize, formatArtifactTime, projectOptions } from './artifact-view-model'
 
@@ -57,6 +58,10 @@ describe('artifact view model', () => {
       { id: 't2', workspace: '/work/a', title: 'Board thread' }
     ] as unknown as NormalizedThread[]
     expect(sourceThreadFor(items[2], threads)?.id).toBe('t1')
+    const board = { ...items[2], title: 'Renamed', designDocumentId: threadDocumentId('t2') }
+    expect(sourceThreadFor(board, threads)?.id).toBe('t2')
+    expect(sourceThreadFor({ ...board, workspaceRoot: '/other' }, threads)).toBeNull()
+    expect(sourceThreadFor({ ...board, designDocumentId: threadDocumentId('t1') }, threads)).toBeNull()
     expect(sourceThreadFor(artifact({ sourceThreadId: 't2' }), threads)?.id).toBe('t2')
     expect(sourceThreadFor(artifact({ sourceThreadId: 'missing' }), threads)).toBeNull()
     expect(sourceThreadFor({ ...items[2], workspaceRoot: '/elsewhere' }, threads)).toBeNull()

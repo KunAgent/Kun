@@ -12,7 +12,7 @@
     "next": "Continue",
     "steps": {
       "welcome": { "title": "Welcome", "detail": "Language and appearance" },
-      "model": { "title": "Connect a model", "detail": "Pick a service, add a key" },
+      "model": { "title": "Connect a model", "detail": "Choose a service or a local model" },
       "permission": { "title": "How Kun works", "detail": "How much Kun does on its own" },
       "agents": { "title": "Bring your Agents", "detail": "Connect coding Agents on this computer" },
       "account": { "title": "Sign in", "detail": "Optional · sync your wardrobe" },
@@ -35,6 +35,24 @@
       "accountWaiting": "Waiting for good news from your browser...",
       "accountSignedIn": "Welcome, {{name}}! Your wardrobe goes wherever you do now.",
       "ready": "All set! Call me whenever you need me."
+    },
+    "local": {
+      "pick": "Choose how to start",
+      "options": "Local Agent or model service",
+      "subtitle": "Use Kun to write code, draft documents, or analyze data. Choose an installed Agent or select “Set up a model”.",
+      "later": "You can skip setup and choose “Connect Agent or model” in the message box later.",
+      "hint": "Use your existing sign-in without entering an API key in Kun. Confirm permissions on the next screen before Kun checks the connection.",
+      "empty": "No local Agent found. Set up a model now, or install a tool like Codex or Claude Code and scan again.",
+      "failed": "Kun couldn’t finish the scan. Select “Detect again” or set up a model instead.",
+      "needsAction": "These Agents need attention before you can use them. Follow the steps below or set up a model instead.",
+      "upgrade": "Update this Agent, then select “Detect again”.",
+      "title": "Use a local Agent",
+      "login": "Sign in from a terminal, then rescan.",
+      "loginInSession": "Run the command in a terminal, enter /login in the session, then rescan after signing in.",
+      "choose": "Use {{name}}",
+      "model": "Set up a model",
+      "confirm": "Once connected, {{name}} will be the default Agent for new chats. Choose when it can run commands and edit files.",
+      "start": "Connect and start"
     },
     "welcome": {
       "title": "Welcome to Kun",
@@ -140,6 +158,7 @@
       }
     },
     "permission": {
+      "tip": "Not sure which to pick? Start with “{{mode}}”. You can change it later.",
       "title": "How much should Kun do on its own?",
       "subtitle": "Decide whether Kun asks you before it runs commands or changes files.",
       "default": "Default",
@@ -165,9 +184,9 @@
       "connectAll": "Connect all",
       "allConnected": "All added",
       "emptyTitle": "No connectable Agents detected",
-      "emptyBody": "Install Claude Code, Codex or Gemini CLI, then choose Detect again. You can also skip this and add them later in Settings › Agent center.",
+      "emptyBody": "Install Claude Code, Codex or Antigravity (agy), then choose Detect again. You can also skip this and connect later from the model menu in chat.",
       "suggestions": "You can also install",
-      "suggestionsHint": "Connect them later in Settings › Agent center",
+      "suggestionsHint": "After installation, connect from the model menu in chat",
       "handshakeHint": "Connecting runs one handshake check",
       "skipNext": "Skip for now",
       "connect": "Connect",

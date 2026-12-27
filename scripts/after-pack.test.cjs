@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { execFileSync } = require('node:child_process')
+const { execFileSync, spawnSync } = require('node:child_process')
 const {
   chmodSync,
   cpSync,
@@ -58,6 +58,14 @@ test('requires the shared provider catalog in the packaged Kun runtime', () => {
     KUN_RUNTIME_REQUIRED_PATHS.includes('packages/provider-catalog/dist/index.js'),
     true
   )
+})
+
+test('requires the desktop web reader, link discovery and local model in packaged runtimes', () => {
+  for (const path of [
+    'kun/dist/codemode/quickjs-worker.js',
+  'kun/dist/adapters/tool/web-reader-worker.js', 'kun/dist/adapters/tool/web-reader-links.js',
+    'kun/dist/adapters/tool/web-reader.js', 'kun/node_modules/webxtract/dist/index.js'
+  ]) assert.ok(KUN_RUNTIME_REQUIRED_PATHS.includes(path), path)
 })
 
 test('requires the Graph execution plane in every packaged Kun runtime', () => {
@@ -461,6 +469,23 @@ test('Linux launcher resolves a bare AppImage product name through APPDIR', () =
   assert.match(content, /AppImage may invoke AppRun through PATH/)
   assert.match(content, /\[ -n "\$\{APPDIR:-\}" \] && \[ -x "\$\{APPDIR\}\/kun-gui" \]/)
   assert.match(content, /launcher_path="\$\{APPDIR\}\/kun-gui"/)
+})
+
+test('AppImage explains a restricted sandbox without suppressing the deb profile or CLI', {
+  skip: process.platform === 'win32' && 'requires a POSIX launcher'
+}, (t) => {
+  const { appOutDir, executable } = executableLauncherFixture(t)
+  for (const [name, command] of [['cat', 'echo 1'], ['unshare', 'exit 1']]) {
+    writeFileSync(join(appOutDir, name), `#!/bin/sh\n${command}\n`, { mode: 0o755 })
+  }
+  const env = { PATH: `${appOutDir}:${process.env.PATH}`, APPDIR: realpathSync(appOutDir), APPIMAGE: 'Kun.AppImage' }
+  const denied = spawnSync(executable, [], { env, encoding: 'utf8' })
+  assert.equal(denied.status, 78)
+  assert.match(denied.stderr, /\.deb.*AppArmor/)
+  assert.equal(runLauncher(executable, [], '1', env).runAsNode, '1')
+  assert.deepEqual(runLauncher(executable, [], '', { ...env, APPIMAGE: '' }).args, [LINUX_SANDBOX_LAUNCHER_FLAG])
+  writeFileSync(join(appOutDir, 'unshare'), '#!/bin/sh\nexit 0\n')
+  assert.deepEqual(runLauncher(executable, [], '', env).args, [LINUX_SANDBOX_LAUNCHER_FLAG])
 })
 
 test('Linux launcher follows the deb /usr/bin symlink chain to its payload', {

@@ -72,3 +72,41 @@
     0 0 0 1px color-mix(in srgb, var(--ds-text) 7%, transparent),
     0 2px 10px color-mix(in srgb, var(--ds-text) 9%, transparent);
 }
+
+/* Size to the Work pane rather than the app window (split editor / sidebars). */
+.paper-reading-region {
+  container: paper-region / inline-size;
+}
+.paper-parallel-pane {
+  max-width: 460px;
+  border-left-width: 1px;
+  padding-top: 58px;
+}
+.paper-reading-controls {
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.paper-reading-controls > :first-child {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@container paper-region (width < 680px) {
+  .paper-parallel-layout { flex-direction: column; }
+  .paper-parallel-pane {
+    max-width: none;
+    padding-top: 0;
+    border-left-width: 0;
+    border-top-width: 1px;
+  }
+}
+
+.paper-reader-drawer { width: min(360px, 38%); min-height: 0; overflow: auto; }
+@container paper-region (width < 780px) {
+  .paper-reading-region > div:has(> .paper-reader-drawer) { flex-direction: column; }
+  .paper-reader-drawer {
+    order: 1; width: 100%; height: 48%; border-right: 0;
+    border-top: 1px solid var(--ds-border-muted); padding-bottom: 40px;
+  }
+  .paper-reader-stage { padding-inline: 8px; }
+}

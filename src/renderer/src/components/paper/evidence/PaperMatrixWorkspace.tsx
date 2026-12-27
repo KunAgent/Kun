@@ -12,7 +12,9 @@ const IDENTITY_COLUMN_WIDTH = 160
 const AXIS_COLUMN_WIDTH = 208
 const stickyCellLayer = { transform: 'translateZ(0)' } as const
 
-export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
+export function PaperMatrixWorkspace({ workspaceRoot, selected, startNew = false, onSource, onClose }: {
+  startNew?: boolean
+  onSource?: (item: PaperEvidence) => Promise<void>
   workspaceRoot: string
   selected: PaperLibraryEntry[]
   onClose: () => void
@@ -23,7 +25,9 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
   const [revision, setRevision] = useState(0)
   const [matrixId, setMatrixId] = useState('')
   const [title, setTitle] = useState('')
-  const [axes, setAxes] = useState<PaperMatrixAxis[]>(['task', 'method', 'dataset', 'metric', 'result', 'conditions', 'limitations'])
+  const [axes, setAxes] = useState<PaperMatrixAxis[]>(startNew
+    ? ['task', 'method', 'dataset', 'baseline', 'metric', 'result', 'conditions', 'limitations', 'relevance']
+    : ['task', 'method', 'dataset', 'metric', 'result', 'conditions', 'limitations'])
   const [showAxes, setShowAxes] = useState(false)
   const [editing, setEditing] = useState<PaperMatrixCell | null>(null)
   const [undo, setUndo] = useState<{ matrixId: string; patch: PaperMatrixPatch } | null>(null)
@@ -48,7 +52,7 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
     setMatrices(result.matrices)
     setEvidence(cards.items)
     setRevision(result.revision)
-    setMatrixId((id) => result.matrices.some((matrix) => matrix.id === id) ? id : result.matrices[0]?.id ?? '')
+    setMatrixId((id) => result.matrices.some((matrix) => matrix.id === id) ? id : startNew ? '' : result.matrices[0]?.id ?? '')
   }
   const act = async (action: () => Promise<void>): Promise<void> => {
     if (lock.current) return
@@ -105,7 +109,7 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
       </div>
     </header>
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
-      {tab === 'evidence' ? <div className="mx-auto w-full max-w-3xl"><PaperEvidencePane workspaceRoot={workspaceRoot} /></div> : <>
+      {tab === 'evidence' ? <div className="mx-auto w-full max-w-3xl"><PaperEvidencePane workspaceRoot={workspaceRoot} onSource={onSource} /></div> : <>
         {error ? <p role="alert" className="rounded-lg bg-ds-danger-soft px-3 py-2 text-xs text-ds-danger">{error}</p> : null}
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div className="min-w-40 flex-1">
@@ -122,6 +126,9 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
           </div>
         </div>
         {(showAxes || !current) ? <div id="paper-matrix-axes" className="shrink-0 space-y-4 rounded-xl border border-ds-border-muted bg-ds-card p-4">
+          {!current && selected.length > 0 && <ol className="max-h-36 list-decimal overflow-auto pl-5 text-xs text-ds-muted">
+            {selected.map((entry) => <li key={entry.unitDir}>{entry.meta.title}</li>)}
+          </ol>}
           {!current ? <label className="block space-y-1.5 text-xs text-ds-muted"><span>{t('paperMatrixName')}</span><input maxLength={200} className={evidenceInput} value={title} onChange={(event) => setTitle(event.target.value)} /></label> : null}
           <fieldset disabled={busy}>
             <legend className="mb-2.5 text-[11px] font-medium text-ds-muted">{t('paperMatrixAxes')}</legend>
@@ -171,6 +178,6 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
       </>}
       <p className="shrink-0 text-[10px] leading-relaxed text-ds-faint">{t('paperReadingLocalControls')}</p>
     </div>
-    {editing ? <PaperMatrixCellEditor workspaceRoot={workspaceRoot} cell={editing} evidence={evidence} onSave={update} onClose={() => setEditing(null)} /> : null}
+    {editing ? <PaperMatrixCellEditor workspaceRoot={workspaceRoot} onSource={onSource} cell={editing} evidence={evidence} onSave={update} onClose={() => setEditing(null)} /> : null}
   </section>
 }

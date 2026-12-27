@@ -95,7 +95,7 @@ export type TaskBatchInput = {
   draftDay: string
   draftMarkdown: string
   read: (day: string) => Promise<string>
-  parse: (markdown: string) => readonly ParsedNoteTaskLike[]
+  parse: (markdown: string, day: string) => readonly ParsedNoteTaskLike[]
   isCurrent?: () => boolean
   concurrency?: number
 }
@@ -121,7 +121,7 @@ export async function collectTaskBatch(input: TaskBatchInput): Promise<TaskBatch
       }
     }
     if (stale()) return
-    for (const task of input.parse(markdown)) tasks.push(toBatchTask(day, task))
+    for (const task of input.parse(markdown, day)) tasks.push(toBatchTask(day, task))
   }
 
   const worker = async (): Promise<void> => {

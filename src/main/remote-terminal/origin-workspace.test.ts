@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { authorizeOrigin, parseWorkspace, resolveOriginWorkspace } from './origin-workspace'
@@ -12,6 +14,16 @@ const code = { kind: 'code', id: 'thread' } as const
 const agent = { kind: 'agent', id: 'agent' } as const
 
 describe('terminal origin workspace', () => {
+  it('uses the host home only for an explicit standalone shell, without a conversation lookup', async () => {
+    const invoke = vi.fn(), read = vi.fn()
+    const origin = { kind: 'standalone' } as const
+    expect(await resolveOriginWorkspace(invoke, read, authority(), origin)).toEqual({ cwd: await realpath(homedir()) })
+    await expect(resolveOriginWorkspace(invoke, read, authority({ current: () => false }), origin))
+      .rejects.toThrow('TERMINAL_AUTHORITY_CHANGED')
+    expect(invoke).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('accepts only absolute, bounded paths', () => {
     const project = resolve('fixture-project')
     expect(parseWorkspace(project)).toBe(project)

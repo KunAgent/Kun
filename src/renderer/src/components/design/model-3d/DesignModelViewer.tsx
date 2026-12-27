@@ -1,10 +1,21 @@
 import type { Design3dScene } from '@shared/design-3d'
-import { Minus, Plus, RotateCcw } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import type { ScultaReport } from '@shared/design-sculta'
+import { ScultaDimensions } from './ScultaDimensions'
+import { Minus, Plus, RotateCcw, Pencil, Ruler } from 'lucide-react'
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { captureThumbnail, mountViewer, type ViewerStatus } from './model-viewer'
+import { captureThumbnail, mountViewer, type ModelRuntime, type ViewerStatus } from './model-viewer'
 
-type Props = {
+import type { ModelEditorTarget } from '../DesignBoard3dPreview'
+import { ModelTimeline } from './ModelTimeline'
+import './model-editor.css'
+
+const ModelInspector = lazy(() => import('./ModelInspector'))
+
+export type ModelViewerProps = {
+  dimensions?: ScultaReport
+  previewBytes?: ArrayBuffer
+  editor?: ModelEditorTarget
   scene: Design3dScene
   workspaceRoot: string
   interactive?: boolean
@@ -22,18 +33,26 @@ const buttonStyle = 'grid h-7 min-w-7 shrink-0 place-items-center rounded-md px-
 
 export default function DesignModelViewer({
   scene,
+  previewBytes,
+  dimensions,
+  editor,
   workspaceRoot,
   interactive = true,
   className,
   style,
   title,
   onThumbnail
-}: Props): ReactElement {
+}: ModelViewerProps): ReactElement {
   const { t } = useTranslation('common')
   const host = useRef<HTMLDivElement>(null)
   const viewer = useRef<ReturnType<typeof mountViewer> | null>(null)
   const thumbnail = useRef(onThumbnail)
   const [status, setStatus] = useState<ViewerStatus>('loading')
+  const [runtime, setRuntime] = useState<ModelRuntime>()
+  const [measure, setMeasure] = useState(true)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [reload, setReload] = useState(0)
   const hintId = useId()
   const label = title || t('designModelViewerLabel', { defaultValue: '3D model' })
   // Parent canvas updates can recreate equivalent scene literals on every pan.
@@ -46,19 +65,22 @@ export default function DesignModelViewer({
   useLayoutEffect(() => {
     if (!host.current) return
     setStatus('loading')
+    setEditing(false)
+    setBusy(false)
     const instance = mountViewer(host.current, JSON.parse(sceneKey), workspaceRoot, setStatus, (canvas) => {
       thumbnail.current?.(canvas ? captureThumbnail(canvas) : null)
-    })
+    }, previewBytes)
     viewer.current = instance
     return () => {
       viewer.current = null
       instance.dispose()
     }
-  }, [sceneKey, workspaceRoot])
+  }, [sceneKey, previewBytes, workspaceRoot, reload])
 
   useLayoutEffect(() => {
     viewer.current?.setInteractive(interactive)
-  }, [interactive, sceneKey, workspaceRoot])
+    setRuntime(status === 'ready' && interactive ? viewer.current?.runtime() : undefined)
+  }, [interactive, sceneKey, previewBytes, workspaceRoot, reload, status])
 
   useLayoutEffect(() => {
     const canvas = host.current?.querySelector('canvas')
@@ -80,10 +102,17 @@ export default function DesignModelViewer({
   const zoomIn = t('designModelViewerZoomIn', { defaultValue: 'Zoom in' })
   const zoomOut = t('designModelViewerZoomOut', { defaultValue: 'Zoom out' })
   const isolate = interactive ? stop : undefined
+  const activeEditor = editing && runtime && editor
+  const hasTimeline = !!runtime?.playback.clips.length
+  const closeEditor = async () => {
+    if (await editor?.canLeave.current?.() !== false) setReload(i => i + 1)
+  }
 
   return (
     <div
       className={className}
+      data-model-viewer=""
+      data-editing={!!activeEditor}
       style={{
         position: 'relative', width: '100%', height: '100%', overflow: 'hidden',
         pointerEvents: interactive ? 'auto' : 'none', ...style
@@ -91,19 +120,19 @@ export default function DesignModelViewer({
       role={interactive ? 'group' : 'img'}
       aria-label={label}
       aria-busy={status === 'loading'}
+      // OrbitControls tracks pointermove and pointerup on the owner document.
+      // Stop gesture starts here, but let captured moves and releases reach it.
       onPointerDown={isolate}
-      onPointerMove={isolate}
-      onPointerUp={isolate}
-      onPointerCancel={isolate}
       onMouseDown={isolate}
       onMouseMove={isolate}
       onMouseUp={isolate}
       onClick={isolate}
       onDoubleClick={isolate}
       onContextMenu={isolate}
-      onKeyDown={isolate}
+      onKeyDown={interactive ? e => { if (e.key !== 'Escape') stop(e) } : undefined}
       onWheel={isolate}
     >
+      <div className="model-stage">
       <div ref={host} className="absolute inset-0" />
       {status !== 'ready' ? (
         <div role="status" className="absolute inset-0 grid place-items-center bg-ds-card p-3 text-center text-xs text-ds-muted">
@@ -111,7 +140,13 @@ export default function DesignModelViewer({
         </div>
       ) : interactive ? (
         <>
+          {dimensions && measure && runtime && <ScultaDimensions runtime={runtime} report={dimensions} />}
           <div className="absolute right-2 top-2 flex max-w-[calc(100%-1rem)] items-center overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card/95 p-0.5 text-ds-ink shadow-sm">
+            {dimensions && <button type="button" aria-label={t('scultaMeasure')} title={t('scultaMeasure')} aria-pressed={measure}
+              className={`${buttonStyle} ${measure ? 'bg-accent-soft text-accent' : ''}`} onClick={() => setMeasure(value => !value)}><Ruler size={15} /></button>}
+            {editor && runtime && !editing && <button type="button" className="flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent-soft px-2 text-xs font-medium text-accent" onClick={() => setEditing(true)}>
+              <Pencil size={13} />{t('designModelEditOpen')}
+            </button>}
             <button type="button" className={buttonStyle} aria-label={reset} title={reset} onClick={() => viewer.current?.view('reset')}>
               <RotateCcw size={14} aria-hidden />
             </button>
@@ -129,12 +164,18 @@ export default function DesignModelViewer({
               <Plus size={14} aria-hidden />
             </button>
           </div>
-          <div id={hintId} className="pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 truncate rounded-md bg-ds-card/90 px-2 py-1 text-[11px] text-ds-muted">
-            {t('designModelViewerHint', { defaultValue: 'Drag to rotate · Right-drag to pan · Scroll to zoom' })}
+          {hasTimeline && runtime && <ModelTimeline player={runtime.playback} disabled={busy} />}
+          <div id={hintId} className={hasTimeline || scene.blender ? 'sr-only' : "pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 truncate rounded-md bg-ds-card/90 px-2 py-1 text-[11px] text-ds-muted"}>
+            {activeEditor ? t('designModelEditPick') : t('designModelViewerHint', { defaultValue: 'Drag to rotate · Right-drag to pan · Scroll to zoom' })}
             <span className="sr-only">{t('designModelViewerKeys', { defaultValue: 'Use arrow keys to pan, Shift + arrows to rotate.' })}</span>
           </div>
         </>
       ) : null}
+      </div>
+      {activeEditor && runtime && <Suspense fallback={<span role="status">{t('designCanvasLoading')}</span>}>
+        <ModelInspector runtime={runtime} target={activeEditor} workspaceRoot={workspaceRoot} title={label}
+          busy={busy} setBusy={setBusy} close={closeEditor} />
+      </Suspense>}
     </div>
   )
 }

@@ -20,6 +20,7 @@ export type ToolCatalogFingerprintInput = {
   model: string
   activeSkillIds: readonly string[]
   allowedToolNames?: readonly string[]
+  executionTaskToolsRequested?: boolean
   userInputDisabled?: boolean
   guiDesignCanvas?: boolean
   guiExcalidrawCanvas?: boolean
@@ -72,6 +73,7 @@ export class LoopTelemetry {
       model: input.model,
       activeSkillIds: [...input.activeSkillIds].sort(),
       allowedToolNames: input.allowedToolNames ? [...input.allowedToolNames].sort() : [],
+      executionTaskToolsRequested: input.executionTaskToolsRequested === true,
       userInputDisabled: input.userInputDisabled === true,
       guiDesignCanvas: input.guiDesignCanvas === true,
       guiExcalidrawCanvas: input.guiExcalidrawCanvas === true,

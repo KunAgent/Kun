@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import { settingsButtonClass } from './settings-button'
 import {
   CUSTOM_SPEECH_TO_TEXT_PROVIDER_ID,
@@ -229,7 +230,7 @@ export function SpeechToTextSettingsSection({ ctx }: { ctx: Record<string, any> 
 
   const deleteLocalWhisper = async (): Promise<void> => {
     if (typeof window.kunGui?.deleteLocalWhisperModel !== 'function') return
-    if (!window.confirm(t('speechToTextLocalDeleteConfirm', { model: selectedLocalWhisperModel.shortName }))) return
+    if (!await confirmDialog(t('speechToTextLocalDeleteConfirm', { model: selectedLocalWhisperModel.shortName }), undefined, t('speechToTextLocalModelDelete'), { presentation: 'delete' })) return
     setLocalWhisperNotice(null)
     setLocalWhisperBusy('delete')
     try {

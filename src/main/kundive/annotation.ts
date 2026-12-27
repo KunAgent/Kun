@@ -1,11 +1,8 @@
 import { BrowserWindow, screen, session } from 'electron'
 import { markProtectedWindowContents } from '../protected-window-contents'
 
-export type Annotation = {
-  shape: 'circle' | 'rectangle' | 'arrow' | 'clear'
-  position?: 'center' | 'left' | 'right' | 'top' | 'bottom'
-  color?: 'red' | 'blue' | 'green' | 'yellow'
-}
+import { validCaption, type KundiveAnnotation as Annotation } from '../../shared/kundive-annotation'
+export type { Annotation }
 
 const positions = { center: [50, 50], left: [22, 50], right: [78, 50], top: [50, 22], bottom: [50, 78] }
 const colors = { red: '#ff354f', blue: '#2196ff', green: '#21ea85', yellow: '#ffdf24' }
@@ -15,10 +12,23 @@ const shapes = {
   arrow: '<path d="M20 180 L100 100 M47 100 H100 V153"/>'
 }
 
-function page({ shape, position = 'center', color = 'red' }: Annotation) {
-  if (shape === 'clear' || !Object.hasOwn(shapes, shape) || !Object.hasOwn(positions, position) ||
+function caption(text: string) {
+  if (!validCaption(text)) throw new Error('Invalid caption')
+  const letters = Array.from(new Intl.Segmenter().segment(text), item => item.segment)
+  const delay = Math.min(52, 2200 / letters.length)
+  return letters.map((letter, i) => {
+    const safe = letter.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    return `<span style="animation-delay:${Math.round(i * delay)}ms">${safe}</span>`
+  }).join('')
+}
+
+function page(input: Annotation) {
+  const { shape, position = 'center', color = 'red' } = input
+  if (shape === 'clear' || (shape !== 'text' && !Object.hasOwn(shapes, shape)) || !Object.hasOwn(positions, position) ||
     !Object.hasOwn(colors, color)) throw new Error('Invalid annotation')
   const [x, y] = positions[position]
+  const content = shape === 'text' ? `<aside dir="auto">${caption(input.text)}</aside>`
+    : `<svg viewBox="0 0 200 200">${shapes[shape]}</svg>`
   const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
     <style>
       body { margin:0; overflow:hidden; background:rgba(7,14,30,.13); pointer-events:none }
@@ -27,7 +37,15 @@ function page({ shape, position = 'center', color = 'red' }: Annotation) {
         stroke-linecap:round; stroke-linejoin:round; filter:drop-shadow(0 0 2px white) drop-shadow(0 2px 4px #000b);
         animation:pulse .85s ease-in-out infinite alternate }
       @keyframes pulse { to { stroke-width:9; transform:translate(-50%,-50%) scale(1.09) } }
-    </style><svg viewBox="0 0 200 200">${shapes[shape]}</svg>`
+      aside { position:absolute; left:${x}%; top:${y}%; transform:translate(-50%,-50%);
+        width:max-content; max-width:${Math.min(x, 100 - x) * 2 - 5}vw; padding:.5em .8em;
+        border-radius:.55em; background:#141822ed; box-shadow:0 4px 16px #0004; color:white;
+        border-inline-start:.18em solid ${colors[color]}; font:600 clamp(16px,3vmin,38px)/1.4 system-ui;
+        white-space:pre-wrap; overflow-wrap:anywhere; }
+      span { animation:ink .115s ease-out backwards }
+      @keyframes ink { from { opacity:0 } }
+      @media (prefers-reduced-motion:reduce) { span,svg { animation:none } }
+    </style>${content}`
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
 }
 

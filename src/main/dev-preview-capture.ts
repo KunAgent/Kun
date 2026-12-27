@@ -43,9 +43,19 @@ export type DevPreviewCaptureDependencies = {
   isDedicatedPartition: (guest: PreviewCaptureGuest) => boolean
 }
 
+export function authorizedReaderGuest(event: IpcMainInvokeEvent, request: Pick<DevPreviewCaptureRequest, 'guestWebContentsId' | 'url'>, getMainWindow: () => BrowserWindow | null): WebContents {
+  const guest = webContents.fromId(request.guestWebContentsId)
+  assertAuthorizedGuest(event, request, {
+    getMainWindow, fromId: () => guest,
+    isDedicatedPartition: target => target.session === session.fromPartition(DEV_PREVIEW_PARTITION)
+  })
+  if (!guest || guest.isLoadingMainFrame()) throw new Error('Preview is loading')
+  return guest
+}
+
 function assertAuthorizedGuest(
   event: Pick<IpcMainInvokeEvent, 'sender'>,
-  request: DevPreviewCaptureRequest,
+  request: Pick<DevPreviewCaptureRequest, 'guestWebContentsId' | 'url'>,
   dependencies: DevPreviewCaptureDependencies
 ): PreviewCaptureGuest {
   const mainWindow = dependencies.getMainWindow()

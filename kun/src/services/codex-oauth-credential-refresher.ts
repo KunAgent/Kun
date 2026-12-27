@@ -12,6 +12,7 @@ export type StoredCodexOAuthCredentials = {
   refreshToken: string
   expiresAt: number
   accountId: string
+  userId?: string
   email?: string
 }
 
@@ -148,6 +149,7 @@ export function parseStoredCodexOAuthCredentials(
       refreshToken: parsed.refreshToken,
       expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0,
       accountId: parsed.accountId,
+      ...(typeof parsed.userId === 'string' ? { userId: parsed.userId } : {}),
       ...(typeof parsed.email === 'string' ? { email: parsed.email } : {})
     }
   } catch {
@@ -211,12 +213,18 @@ export async function refreshStoredCodexOAuthCredentials(
   const refreshToken = typeof tokens.refresh_token === 'string' && tokens.refresh_token
     ? tokens.refresh_token
     : credentials.refreshToken
+  const accountId = extractAccountIdFromTokens(tokens.id_token, accessToken) ?? credentials.accountId
+  const userId = extractJwtString(tokens.id_token, accessToken, 'sub') ?? credentials.userId
+  if (accountId !== credentials.accountId || (credentials.userId && userId !== credentials.userId)) {
+    throw new Error('Codex token refresh returned a different account. Sign in again.')
+  }
   return {
     kind: 'codex-oauth',
     accessToken,
     refreshToken,
     expiresAt: expiresAtFromTokens(tokens, accessToken, nowMs()),
-    accountId: extractAccountIdFromTokens(tokens.id_token, accessToken) ?? credentials.accountId,
+    accountId,
+    ...(userId ? { userId } : {}),
     email: extractJwtString(tokens.id_token, accessToken, 'email') ?? credentials.email
   }
 }

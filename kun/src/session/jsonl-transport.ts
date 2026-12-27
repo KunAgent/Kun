@@ -4,8 +4,8 @@
  * boundaries), rejects oversized/malformed frames into the diagnostic hook
  * instead of crashing, and fails every consumer when the stream closes.
  */
-import { StringDecoder } from 'node:string_decoder'
-import type { HarnessProcess } from './harness-process.js'
+import { AgentLineFramer } from './agent-line-framer.js'
+import type { HarnessProcess, HarnessProcessExitInfo } from './harness-process.js'
 import { HarnessTransportError } from './harness-session.js'
 
 // Covers echoed user messages carrying up to MAX_TURN_ATTACHMENT_BYTES (20 MiB raw / ~27 MiB base64).
@@ -14,13 +14,49 @@ export const JSONL_MAX_FRAME_BYTES = 32 * 1024 * 1024
 export type JsonlFrameHandler = (value: unknown, raw: string) => void
 export type JsonlDiagnostic = (summary: string) => void
 
-export class JsonlTransport {
-  private readonly decoder = new StringDecoder('utf8')
-  private pendingText = ''
-  private pendingBytes = 0
-  private frameHandlers = new Set<JsonlFrameHandler>()
-  private closeListeners = new Set<() => void>()
+export type JsonlCloseHandler = (exit?: HarnessProcessExitInfo) => void
+
+/** One exit subscription per connection, not one retained promise callback per turn. */
+export class JsonlCloseSignal {
+  private readonly listeners = new Set<JsonlCloseHandler>()
+  private exit?: HarnessProcessExitInfo
   private closedValue = false
+
+  constructor(proc: HarnessProcess) {
+    void proc.exit.then(info => this.close(info))
+  }
+
+  get closed(): boolean { return this.closedValue }
+
+  onClose(listener: JsonlCloseHandler): () => void {
+    if (this.closedValue) {
+      let cancelled = false
+      queueMicrotask(() => { if (!cancelled) listener(this.exit) })
+      return () => { cancelled = true }
+    }
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  close(exit?: HarnessProcessExitInfo): void {
+    if (this.closedValue) return
+    this.closedValue = true
+    this.exit = exit
+    for (const listener of this.listeners) {
+      try {
+        listener(exit)
+      } catch {
+        // Close listeners never break the transport.
+      }
+    }
+    this.listeners.clear()
+  }
+}
+
+export class JsonlTransport {
+  private readonly lines: AgentLineFramer
+  private frameHandlers = new Set<JsonlFrameHandler>()
+  readonly closure: JsonlCloseSignal
   private writeChain: Promise<void> = Promise.resolve()
 
   constructor(
@@ -30,41 +66,49 @@ export class JsonlTransport {
       diagnostic?: JsonlDiagnostic
     } = {}
   ) {
-    proc.stdout?.on('data', (chunk: Buffer | string) => {
-      this.pendingText +=
-        typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
-      this.drainFrames()
+    this.lines = new AgentLineFramer(
+      options.maxFrameBytes ?? JSONL_MAX_FRAME_BYTES,
+      raw => this.handleFrame(raw),
+      () => this.options.diagnostic?.('oversized frame dropped')
+    )
+    const stdout = proc.stdout
+    this.closure = new JsonlCloseSignal(proc)
+    const data = (chunk: Buffer | string) => this.lines.push(chunk)
+    const { closure } = this
+    const close = () => closure.close()
+    this.onClose(() => {
+      this.lines.close()
+      this.frameHandlers.clear()
+      stdout?.off('data', data)
+      stdout?.off('end', close)
+      stdout?.off('close', close)
     })
-    proc.stdout?.once('end', () => {
-      this.pendingText += this.decoder.end()
-      this.drainFrames()
-      this.markClosed()
-    })
-    void proc.exit.then(() => this.markClosed())
+    stdout?.on('data', data)
+    stdout?.once('end', close)
+    stdout?.once('close', close)
+    // Keep error guards for late stream errors (e.g. EPIPE after EOF).
+    stdout?.on('error', close)
+    proc.stdin?.on('error', close)
+    if (stdout?.readableEnded || stdout?.destroyed) close()
   }
 
   get closed(): boolean {
-    return this.closedValue
+    return this.closure.closed
   }
 
   onFrame(handler: JsonlFrameHandler): () => void {
-    this.frameHandlers.add(handler)
+    if (!this.closed) this.frameHandlers.add(handler)
     return () => this.frameHandlers.delete(handler)
   }
 
   /** Fires when stdout ends or the process exits — never twice. */
-  onClose(listener: () => void): () => void {
-    if (this.closedValue) {
-      queueMicrotask(listener)
-      return () => undefined
-    }
-    this.closeListeners.add(listener)
-    return () => this.closeListeners.delete(listener)
+  onClose(listener: JsonlCloseHandler): () => void {
+    return this.closure.onClose(listener)
   }
 
   /** Serialize a value as one LF-terminated frame; writes are ordered. */
   write(value: unknown): Promise<void> {
-    if (this.closedValue) {
+    if (this.closed) {
       return Promise.reject(
         new HarnessTransportError('connection_closed', 'transport is closed')
       )
@@ -74,7 +118,7 @@ export class JsonlTransport {
       () =>
         new Promise<void>((resolve, reject) => {
           const stdin = this.proc.stdin
-          if (!stdin || stdin.destroyed) {
+          if (this.closed || !stdin || stdin.destroyed) {
             reject(
               new HarnessTransportError(
                 'connection_closed',
@@ -101,53 +145,24 @@ export class JsonlTransport {
     return task
   }
 
-  private drainFrames(): void {
-    for (;;) {
-      const newline = this.pendingText.indexOf('\n')
-      if (newline < 0) {
-        const max = this.options.maxFrameBytes ?? JSONL_MAX_FRAME_BYTES
-        if (Buffer.byteLength(this.pendingText, 'utf8') > max) {
-          this.options.diagnostic?.('oversized frame dropped (no newline)')
-          this.pendingText = ''
-        }
-        return
-      }
-      const raw = this.pendingText.slice(0, newline)
-      this.pendingText = this.pendingText.slice(newline + 1)
-      if (!raw.trim()) continue
-      let value: unknown
+  private handleFrame(raw: string): void {
+    if (!raw.trim()) return
+    let value: unknown
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      // Even a malformed response can carry private user or tool text.
+      this.options.diagnostic?.('malformed frame dropped')
+      return
+    }
+    for (const handler of [...this.frameHandlers]) {
       try {
-        value = JSON.parse(raw)
-      } catch {
+        handler(value, raw)
+      } catch (error) {
         this.options.diagnostic?.(
-          `malformed frame dropped: ${raw.slice(0, 120)}`
+          `frame handler threw: ${error instanceof Error ? error.message : String(error)}`
         )
-        continue
-      }
-      for (const handler of [...this.frameHandlers]) {
-        try {
-          handler(value, raw)
-        } catch (error) {
-          this.options.diagnostic?.(
-            `frame handler threw: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          )
-        }
       }
     }
-  }
-
-  private markClosed(): void {
-    if (this.closedValue) return
-    this.closedValue = true
-    for (const listener of [...this.closeListeners]) {
-      try {
-        listener()
-      } catch {
-        // Close listeners never break the transport.
-      }
-    }
-    this.closeListeners.clear()
   }
 }

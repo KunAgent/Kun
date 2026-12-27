@@ -1,45 +1,36 @@
-import type { AgentRosterEntry } from '../contracts/agent-roster.js'
 import type { AgentRoster } from './agent-roster.js'
 
 const MAX_OWNED_ROLES = 12
 
-export const DISPATCH_LADDER_GUIDANCE = [
-  'Dispatch ladder: do the work yourself when no listed role owns it and nothing can run in parallel;',
-  'delegate_task for one role on one task whose result this turn needs;',
-  'worker_create for independent work in its own workspace;',
-  'a Graph run for multi-step work with dependencies.',
-  'Every rung picks roles by id from list_subagent_profiles.'
-].join(' ')
+export type DelegationContextRequest = {
+  threadId: string
+  workspace?: string
+  surface?: 'code' | 'write' | 'design'
+  toolNames?: ReadonlySet<string>
+}
 
-/**
- * The per-turn "delegation" block: the dispatch ladder plus each role that
- * declares `owns`, so the main agent hands that work over instead of doing it.
- * Renders nothing when no dispatchable role owns anything, which keeps such
- * installs byte-identical. Dynamic context only, never the stable prefix.
- */
+/** Responsibility hints only. The step's tool guidance owns dispatch decisions. */
 export function createDelegationContext(input: {
   roster: Pick<AgentRoster, 'list'>
   enabled: () => boolean
-}): (request: { threadId: string; workspace?: string; surface?: 'code' | 'write' | 'design' }) => Promise<string | undefined> {
-  return async (request) => {
-    if (!input.enabled()) return undefined
+}): (request: DelegationContextRequest) => Promise<string | undefined> {
+  return async ({ workspace, surface, toolNames }) => {
+    const delegate = !toolNames || toolNames.has('delegate_task')
+    const worker = !toolNames || toolNames.has('worker_create') || toolNames.has('worker_create_batch')
+    if (!input.enabled() || (!delegate && !worker)) return undefined
     const owned = (await input.roster.list({
-      ...(request.workspace ? { workspace: request.workspace } : {}),
-      surface: request.surface ?? 'code'
-    })).filter(dispatchableOwner)
+      ...(workspace ? { workspace } : {}),
+      surface: surface ?? 'code'
+    })).filter(entry => entry.owns && entry.mode !== 'primary' && (
+      (delegate && entry.lanes.delegate.state !== 'blocked') ||
+      (worker && entry.lanes.worker.state !== 'blocked')
+    ))
     if (!owned.length) return undefined
     const listed = owned.slice(0, MAX_OWNED_ROLES)
     return [
-      DISPATCH_LADDER_GUIDANCE,
-      'Hand the work these roles own to them (by id) instead of doing it yourself:',
-      ...listed.map((entry) => `- ${entry.id}: ${entry.owns}`),
-      ...(owned.length > listed.length ? [`- …and ${owned.length - listed.length} more in list_subagent_profiles.`] : [])
+      'Role responsibilities (by id; hints only, not dispatch instructions):',
+      ...listed.map(entry => `- ${entry.id}: ${entry.owns}`),
+      ...(owned.length > listed.length ? [`- …and ${owned.length - listed.length} more.`] : [])
     ].join('\n')
   }
-}
-
-/** A role with ownership that at least one dispatch lane can run right now. */
-function dispatchableOwner(entry: AgentRosterEntry): boolean {
-  if (!entry.owns || entry.mode === 'primary') return false
-  return entry.lanes.delegate.state !== 'blocked' || entry.lanes.worker.state !== 'blocked'
 }

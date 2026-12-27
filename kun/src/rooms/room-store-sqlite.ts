@@ -15,6 +15,7 @@ import { queryRoomSearch, queryRoomRepositories, queryRoomRunSummary } from './r
 import { createHash } from 'node:crypto'
 import { chmod, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { assertLegacyIndex } from '../shared/native-store-boundary.js'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { RoomLatestMessageSchema } from '../contracts/room-list.js'
@@ -454,7 +455,10 @@ export class SqliteRoomStore implements RoomStore {
   }
 
   private async open(): Promise<DatabaseSync> {
-    await mkdir(dirname(this.input.path), { recursive: true, mode: 0o700 })
+    const dir = dirname(this.input.path)
+    assertLegacyIndex(dir, this.input.path)
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    assertLegacyIndex(dir, this.input.path)
     // Node >=22.19 and Electron's Node both provide this API. Unlike a native
     // addon, its ABI always matches the process that owns canonical room data.
     const db = new DatabaseSync(this.input.path)

@@ -68,6 +68,8 @@ const api = {
   startup: createDesktopStartupPreloadApi(),
   storageRelocation: createStorageRelocationWorkbenchApi(),
   storageCleanup: createStorageCleanupApi(),
+  getSystemResources: (drives) => ipcRenderer.invoke('system-resources:get', drives),
+  listSystemDrives: () => ipcRenderer.invoke('system-resources:list-drives'),
   sharedClientState: {
     read: () => ipcRenderer.invoke('shared-client-state:get'),
     write: (expectedRevision, entries) =>
@@ -101,6 +103,7 @@ const api = {
     ipcRenderer.invoke('settings:save-silent', partial),
   ...runtimeRequestPreloadApi,
   ...quotaReminderPreloadApi,
+  setKunDailyPolicy: (request) => ipcRenderer.invoke('room:daily:policy', request),
   setRoomPermissions: (request) => ipcRenderer.invoke('room:permissions:set', request),
   gatewayLaunchProfile: (request) => ipcRenderer.invoke('gateway:launch-profile', request),
   gatewayClients: (request) => ipcRenderer.invoke('gateway:clients', request),
@@ -131,6 +134,14 @@ const api = {
   restartKunServe: () => ipcRenderer.invoke('runtime:restart-serve'),
   fetchUpstreamModels: () => ipcRenderer.invoke('upstream:models'),
   ...providerBridge,
+  learningObserver: {
+    observe: (input) => ipcRenderer.invoke('learning:observe', input),
+    cancel: (requestId) => ipcRenderer.invoke('learning:cancel', requestId)
+  },
+  chatTranslation: {
+    translate: (payload) => ipcRenderer.invoke('chat:translate', payload),
+    cancel: (payload) => ipcRenderer.invoke('chat:translate-cancel', payload)
+  },
   composerPrediction: {
     predict: (payload) => ipcRenderer.invoke('composer:predict', payload),
     cancel: (payload) => ipcRenderer.invoke('composer:predict-cancel', payload)
@@ -192,6 +203,7 @@ const api = {
     ipcRenderer.invoke('conversation:create-workspace', { root }),
   alertDialog: (options) =>
     ipcRenderer.invoke('dialog:alert', options),
+  chooseUnsaved: (paths) => ipcRenderer.invoke('dialog:unsaved', paths),
   confirmDialog: (options) =>
     ipcRenderer.invoke('dialog:confirm', options),
   detectLegacySessions: () =>
@@ -204,8 +216,8 @@ const api = {
     ipcRenderer.invoke('skill:list', { workspaceRoot }),
   listSkillRoots: (workspaceRoot) =>
     ipcRenderer.invoke('skill:list-roots', { workspaceRoot }),
-  saveSkillFile: (rootPath, skillName, content, manifestContent) =>
-    ipcRenderer.invoke('skill:save-file', { rootPath, skillName, content, manifestContent }),
+  saveSkillFile: (rootPath, skillName, content, manifestContent, createOnly) =>
+    ipcRenderer.invoke('skill:save-file', { rootPath, skillName, content, manifestContent, createOnly }),
   installCuratedSkill: (rootPath, skillId) =>
     ipcRenderer.invoke('skill:install-curated', { rootPath, skillId }),
   importSkillsFromGitHub: (rootPath, url) =>
@@ -307,7 +319,18 @@ const api = {
     ipcRenderer.invoke('file:save-workspace-clipboard-image', payload),
   pickWorkspaceImage: (payload) =>
     ipcRenderer.invoke('file:pick-workspace-image', payload),
+  blenderStatus: (options = {}) => ipcRenderer.invoke('design:blender-status', options),
+  previewBlender: (payload) => ipcRenderer.invoke('design:preview-blender', payload),
+  exportBlender: (payload) => ipcRenderer.invoke('design:export-blender', payload),
+  enableSculta: () => ipcRenderer.invoke('design:enable-sculta'),
+  previewSculta: (payload) => ipcRenderer.invoke('design:preview-sculta', payload),
+  exportSculta: (payload) => ipcRenderer.invoke('design:export-sculta', payload),
+  handoffSculta: (payload) => ipcRenderer.invoke('design:handoff-sculta', payload),
   pickDesignModel: (payload) => ipcRenderer.invoke('file:pick-design-model', payload),
+  planDesignModelEdits: (payload) => ipcRenderer.invoke('design:plan-model-edits', payload),
+  exportDesignModel: (payload) => ipcRenderer.invoke('file:export-design-model', payload),
+  stageDesignModelVersion: (payload) => ipcRenderer.invoke('file:stage-design-model-version', payload),
+  finishDesignModelImport: (payload) => ipcRenderer.invoke('file:finish-design-model-import', payload),
   readDesignModel: (payload) => ipcRenderer.invoke('file:read-design-model', payload),
   saveWorkspaceImageBytes: (payload) =>
     ipcRenderer.invoke('file:save-workspace-image-bytes', payload),
@@ -525,6 +548,13 @@ const api = {
     ipcRenderer.invoke('log:error', { category, message, detail }),
   getLogPath: () => ipcRenderer.invoke('log:get-path'),
   openLogDir: () => ipcRenderer.invoke('log:open-dir'),
+  dshMarket: (request) => ipcRenderer.invoke('extension:dsh-market', request),
+  orcaPlugins: (request) => ipcRenderer.invoke('extension:orca', request),
+  onOrcaUpdate: (handler) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, value: import('../shared/orca').OrcaUpdate) => handler(value)
+    ipcRenderer.on('extension:orca-update', wrapped)
+    return () => ipcRenderer.removeListener('extension:orca-update', wrapped)
+  },
   extensionPickPackage: () => ipcRenderer.invoke('extension:pick-package'),
   extensionPickDevelopmentDirectory: () =>
     ipcRenderer.invoke('extension:pick-development-directory'),

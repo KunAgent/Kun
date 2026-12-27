@@ -33,9 +33,9 @@ function backgroundSvg(targetWidth, targetHeight) {
 
       <rect x="32.5" y="160.5" width="343" height="215" rx="19.5" fill="#f5f6f8" stroke="#e7e9ee"/>
       <text x="204" y="195" text-anchor="middle" font-family="${font}" font-size="14"
-        font-weight="600" fill="#20242d">拖动 Kun 到 Applications 文件夹</text>
+        font-weight="600" fill="#20242d">双击 Kun 安装，或拖到 Applications</text>
       <text x="204" y="218" text-anchor="middle" font-family="${font}" font-size="12"
-        fill="#8a92a3">Drag Kun onto the Applications folder</text>
+        fill="#8a92a3">Double-click Kun or drag it to Applications</text>
 
       <rect x="240.75" y="228.75" width="110.5" height="110.5" rx="25.5" fill="#edf2ff"
         stroke="#b8c9fb" stroke-width="1.5" stroke-dasharray="5 4"/>

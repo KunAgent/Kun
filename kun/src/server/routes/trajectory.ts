@@ -4,6 +4,8 @@ import {
   TrajectoryFilterSchema
 } from '../../contracts/trajectory.js'
 import { TrajectoryQueryService } from '../../services/trajectory-query-service.js'
+import { loadAgentPerformance } from '../../services/trajectory-agent-performance.js'
+import { HarnessIdSchema } from '../../contracts/harness.js'
 import { TrajectorySummaryCache } from '../../services/trajectory-summary-cache.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 import { ERRORS } from './runtime-error.js'
@@ -26,9 +28,16 @@ export async function trajectoryPageResponse(
   threadId: string,
   request: Request
 ): Promise<JsonResponse> {
+  const url = new URL(request.url)
+  if (url.searchParams.get('view') === 'agent-performance') {
+    const harness = HarnessIdSchema.optional().safeParse(url.searchParams.get('harnessId') ?? undefined)
+    if (!harness.success) return ERRORS.validation('invalid harness id', harness.error.issues)
+    const thread = await runtime.threadService.getMetadata(threadId)
+    if (!thread) return ERRORS.notFound(`thread not found: ${threadId}`)
+    return jsonResponse(await loadAgentPerformance(runtime.sessionStore, threadId, thread.turns, harness.data))
+  }
   const service = await serviceFor(runtime, threadId)
   if ('error' in service) return service.error
-  const url = new URL(request.url)
   const parsed = TrajectoryQuerySchema.safeParse({
     limit: url.searchParams.get('limit'),
     cursor: url.searchParams.get('cursor') ?? undefined,

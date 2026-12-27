@@ -1,3 +1,4 @@
+import { isAgentTreeGoal } from '../../../../../kun/src/shared/ultra-routing'
 import type {
   GraphChildRuntime,
   GraphNodeProjection,
@@ -107,6 +108,10 @@ export type ComposerGraphLayout = {
  * the Lead).
  */
 export type ComposerGraphNodeState = 'done' | 'running' | 'attention' | 'failed' | 'pending' | 'idle'
+
+export function isSwarmRun(run: GraphRun): boolean {
+  return isAgentTreeGoal(currentPlan(run)?.goal ?? '')
+}
 
 function currentPlan(run: GraphRun): GraphRun['plans'][number] | undefined {
   return run.plans.find((plan) => plan.revision === run.currentRevision) ?? run.plans.at(-1)

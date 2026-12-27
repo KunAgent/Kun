@@ -7,6 +7,9 @@ import type { RoomRuntimeDeps, RoomRequestState } from './room-runtime-types.js'
 import type { RoomService } from './room-service.js'
 import { reminderBudget, reminderRows } from './room-reminder-budget.js'
 import { nextReminderOccurrence, quietHoursEnd } from './room-reminder-schedule.js'
+import { runGitReview, type SubmitReview } from './local-git-review.js'
+import { checkLocalGit } from './local-git-patrol.js'
+import { checkWorkbench, recordCheck } from './room-patrol-check.js'
 import { checkReminderTrigger } from './room-reminder-triggers.js'
 
 function occurrenceId(reminder: Pick<RoomReminder, 'reminderId' | 'occurrence'>) {
@@ -44,22 +47,23 @@ async function deferReminder(store: RoomStore, row: RoomStoredDocument<RoomRemin
   await store.commit({ requestId: interactionId('reminder-defer', row.id, row.revision),
     checks: [{ kind: 'room_reminder', id: row.id, expectedRevision: row.revision }],
     puts: [{ kind: 'room_reminder', id: row.id, roomId: row.value.roomId,
-      value: RoomReminderSchema.parse({ ...row.value, fireAt, deferredReason, updatedAt: now }) }],
+      value: RoomReminderSchema.parse({ ...row.value, fireAt, deferredReason, updatedAt: now,
+        history: recordCheck(row.value, { at: now, status: deferredReason ?? 'missed' }) }) }],
     events: [{ roomId: row.value.roomId, kind: 'room.reminder.updated', payload: { reminderId: row.id } }] })
 }
 
 /** Durable current-state checks run before every occurrence, including after restart. */
 async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
-  row: RoomStoredDocument<RoomReminder>, now: string): Promise<boolean> {
+  row: RoomStoredDocument<RoomReminder>, now: string, submit?: SubmitReview): Promise<boolean> {
   const reminder = row.value, roomId = reminder.roomId
   const lateSeconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(reminder.fireAt)) / 1000))
   const room = await deps.store.get<Room>('room', roomId)
-  if (!room || room.value.archivedAt) {
+  if (!room || room.value.archivedAt || room.value.deletedAt) {
     await expireRoomReminder(deps.store, row, 'room_archived', false, now); return false
   }
   const member = room.value.members.find((entry) => entry.id === reminder.memberId)
   const agent = await deps.store.get<AgentIdentity>('agent_identity', reminder.participantAgentId)
-  if (room.value.conversationKind !== 'user_agent' || !agent || agent.value.archivedAt ||
+  if (room.value.conversationKind !== 'user_agent' || !agent || agent.value.archivedAt || (reminder.lookAround && agent.value.executor) ||
     !member || member.removedAt || !member.enabled || member.id !== room.value.defaultMemberId ||
     member.participantAgentId !== reminder.participantAgentId) {
     await expireRoomReminder(deps.store, row, 'agent_unavailable', false, now); return false
@@ -91,11 +95,53 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
   if (!condition.ready) {
     await deferReminder(deps.store, row, now, pollAt, 'condition_pending'); return false
   }
+  const occurrence = (reminder.occurrence ?? 0) + 1
+  const next = nextReminderOccurrence(reminder, now)
+  const continueSchedule = next && (!reminder.maxOccurrences || occurrence < reminder.maxOccurrences) &&
+    (!reminder.expiresAt || Date.parse(next) < Date.parse(reminder.expiresAt))
+  const requestId = reminderFireRequestId(reminder)
+  const checks = [
+    { kind: 'room_reminder' as const, id: row.id, expectedRevision: row.revision },
+    { kind: 'room' as const, id: roomId, expectedRevision: room.revision },
+    { kind: 'agent_identity' as const, id: agent.id, expectedRevision: agent.revision },
+    { kind: 'agent_features' as const, id: 'features', expectedRevision: features?.revision ?? null }
+  ]
+  const advanced = { ...reminder, status: continueSchedule ? 'scheduled' : 'fired',
+    fireAt: continueSchedule ? next : reminder.fireAt, occurrence,
+    triggerCursor: condition.cursor ?? reminder.triggerCursor, deferredReason: undefined,
+    endedReason: !continueSchedule && reminder.recurrence ? 'schedule_complete' : undefined,
+    updatedAt: now }
+  if (reminder.preflight === 'workbench' || reminder.preflight === 'git') {
+    const result = reminder.preflight === 'git' ? await checkLocalGit(room.value, agent.value, reminder)
+      : await checkWorkbench(deps.store, reminder, agent.value, now)
+    const review = reminder.gitReview
+    const pending = review && result.status !== 'unavailable' ? requestId : undefined
+    const history = recordCheck(reminder, { at: now, status: pending ? 'queued' : result.status,
+      ...(pending ? { requestId } : {}) }).map(item => item.status === 'queued' && item.requestId !== requestId
+      ? { ...item, status: 'missed' as const } : item)
+    const value = RoomReminderSchema.parse({ ...advanced, lastFinding: review ? reminder.lastFinding : result.lastFinding,
+      ...(review ? { gitReview: { ...review, pending } } : {}),
+      ...('repository' in result ? { repository: result.repository } : {}),
+      history })
+    const notify = !review || result.status === 'unavailable' || reminder.repository?.unavailable
+    const notice = notify && result.body ? reminderPresentation(roomId, { ...reminder, note: result.body }, now) : null
+    const saved = await deps.store.commit({ requestId,
+      checks: [...checks, ...(notice ? [{ kind: 'message' as const, id: notice.id, expectedRevision: null }] : [])],
+      puts: [{ kind: 'room_reminder', id: row.id, roomId, value },
+        ...(notice ? [{ kind: 'message' as const, id: notice.id, roomId, value: notice }] : [])],
+      events: [{ roomId, kind: 'room.reminder.updated', payload: { reminderId: row.id } },
+        ...(notice ? [{ roomId, kind: 'message.presentation.created', payload: { id: notice.id, presentationKind: 'reminder' } }] : [])] })
+    if (pending && !saved.duplicate) {
+      const job = { id: row.id, run: pending, at: now }
+      if (submit) submit(job)
+      else await runGitReview(deps, job)
+    }
+    return false
+  }
   const budget = await reminderBudget(deps.store, reminder.participantAgentId, now)
   if (budget.nextAvailable) {
     await deferReminder(deps.store, row, now, budget.nextAvailable, 'fire_budget'); return false
   }
-  const requestId = reminderFireRequestId(reminder)
   const message = reminderPresentation(roomId, reminder, now)
   let request: RoomRequestState
   try {
@@ -119,29 +165,20 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
   request.imConnectionId = reminder.imConnectionId
   request.remoteDeviceId = reminder.remoteDeviceId
   if (reminder.lookAround) {
-    request.privateLookAround = { focus: reminder.note, triggeredBy: 'reminder', triggeredAt: now }
+    request.privateLookAround = { focus: reminder.note, triggeredBy: 'reminder', triggeredAt: now,
+      ...(reminder.onlyChanges ? { onlyChanges: true } : {}) }
   }
-  const occurrence = (reminder.occurrence ?? 0) + 1
-  const next = nextReminderOccurrence(reminder, now)
-  const continueSchedule = next && (!reminder.maxOccurrences || occurrence < reminder.maxOccurrences) &&
-    (!reminder.expiresAt || Date.parse(next) < Date.parse(reminder.expiresAt))
-  const value = RoomReminderSchema.parse({ ...reminder, status: continueSchedule ? 'scheduled' : 'fired',
-    fireAt: continueSchedule ? next : reminder.fireAt, occurrence,
-    triggerCursor: condition.cursor ?? reminder.triggerCursor, deferredReason: undefined,
-    endedReason: !continueSchedule && reminder.recurrence ? 'schedule_complete' : undefined,
-    firedAt: now, firedRequestId: requestId, updatedAt: now })
+  const value = RoomReminderSchema.parse({ ...advanced, firedAt: now, firedRequestId: requestId,
+    history: recordCheck(reminder, { at: now, status: 'queued', requestId }) })
   budget.value.fires.push({ id: requestId, at: now })
   await deps.store.commit({ requestId,
-    checks: [budget.check, { kind: 'room_reminder', id: row.id, expectedRevision: row.revision },
-      { kind: 'room', id: roomId, expectedRevision: room.revision },
-      { kind: 'agent_identity', id: agent.id, expectedRevision: agent.revision },
-      { kind: 'agent_features', id: 'features', expectedRevision: features?.revision ?? null },
-      { kind: 'message', id: message.id, expectedRevision: null },
+    checks: [budget.check, ...checks,
+      ...(reminder.onlyChanges ? [] : [{ kind: 'message' as const, id: message.id, expectedRevision: null }]),
       { kind: 'request', id: requestId, expectedRevision: null }],
     puts: [budget.put, { kind: 'room_reminder', id: row.id, roomId, value },
-      { kind: 'message', id: message.id, roomId, value: message },
+      ...(reminder.onlyChanges ? [] : [{ kind: 'message' as const, id: message.id, roomId, value: message }]),
       { kind: 'request', id: requestId, roomId, value: request }],
-    events: [{ roomId, kind: 'message.presentation.created', payload: { id: message.id, presentationKind: 'reminder' } },
+    events: [...(reminder.onlyChanges ? [] : [{ roomId, kind: 'message.presentation.created', payload: { id: message.id, presentationKind: 'reminder' } }]),
       { roomId, kind: 'request.updated', payload: { id: requestId } },
       { roomId, kind: 'room.reminder.updated', payload: { reminderId: row.id } }] })
   return true
@@ -149,7 +186,7 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
 
 /** Keeps the existing runtime tick contract; next wake includes deferred/recurring rows. */
 export async function fireDueRoomReminders(deps: RoomRuntimeDeps, service: RoomService,
-  now: string): Promise<{ fired: number; nextFireAt?: string }> {
+  now: string, submit?: SubmitReview): Promise<{ fired: number; nextFireAt?: string }> {
   const scheduled = await reminderRows(deps.store, { status: 'scheduled' })
   const nextCheck = (reminder: RoomReminder) => reminder.expiresAt && Date.parse(reminder.expiresAt) < Date.parse(reminder.fireAt)
     ? reminder.expiresAt : reminder.fireAt
@@ -158,7 +195,7 @@ export async function fireDueRoomReminders(deps: RoomRuntimeDeps, service: RoomS
     .slice(0, ROOM_REMINDER_LIMITS.maxFireBatch)
   let fired = 0
   for (const row of due) {
-    try { if (await fireRoomReminder(deps, service, row, now)) fired++ }
+    try { if (await fireRoomReminder(deps, service, row, now, submit)) fired++ }
     catch (error) {
       // A concurrent cancel, pause, edit or feature change always wins.
       if (!(error instanceof RoomStoreConflictError)) {

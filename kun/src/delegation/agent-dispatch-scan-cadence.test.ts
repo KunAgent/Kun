@@ -27,13 +27,20 @@ it('polls 30 unchanged review cards with one shared read, no Manager transaction
   const service = new AgentDispatchService({ store, applicationSessionId: 'app-1' })
   services.push(service)
   let reviewed = ''
+  let active = 0
+  let peak = 0
   service.registerHandler('worker', {
     validate: async () => undefined,
     start: async () => { throw new Error('reviewing a result must not start another worker') },
-    reconcile: async (intent) => ({
-      state: intent.intentId === reviewed ? 'completed' : 'awaiting_parent',
-      target: { workerIds: [intent.intentId] }, resultSummary: 'done'
-    })
+    reconcile: async (intent) => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return {
+        state: intent.intentId === reviewed ? 'completed' : 'awaiting_parent',
+        target: { workerIds: [intent.intentId] }, resultSummary: 'done'
+      }
+    }
   })
   await service.start()
   const template = await service.propose({
@@ -51,6 +58,7 @@ it('polls 30 unchanged review cards with one shared read, no Manager transaction
   const transaction = vi.spyOn(store, 'transaction')
   store.list.mockClear()
   await vi.advanceTimersByTimeAsync(AGENT_DISPATCH_IDLE_SCAN_MS)
+  expect(peak).toBe(4)
   expect(store.list).toHaveBeenCalledOnce()
   expect(get).not.toHaveBeenCalled()
   expect(transaction).not.toHaveBeenCalled()

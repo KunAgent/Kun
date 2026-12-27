@@ -7,6 +7,7 @@ import './rooms-replies.css'
 export type AgentDetailTab = 'profile' | 'models' | 'conversations' | 'memory' | 'runs'
 export type RoomDrawerTarget =
   | { kind: 'agent'; agentId?: string; tab?: AgentDetailTab }
+  | { kind: 'projects' }
   | { kind: 'handoffs'; selectedId?: string }
   | { kind: 'section'; section: RoomDetailsSection; memberId?: string; rootRequestId?: string }
   | { kind: 'task'; taskId: string }
@@ -76,7 +77,7 @@ export function RoomDrawerNavigation({ frames, onBack, onClose, onSection, rende
   }, [current?.key, active])
   if (!current) return null
   const section = [...frames].reverse().find((frame) => frame.target.kind === 'section')?.target
-  const title = current.target.kind === 'handoffs' ? t('agentsHandoffs') : current.target.kind === 'agent' ? t(current.target.agentId ? 'agentsProfileAndMemory' : 'agentsCreate') : current.target.kind === 'reply' ? t('roomsReplyThreadTitle') : current.target.kind === 'content' ? t('roomsReplyContentTitle') : current.target.kind === 'run' || current.target.kind === 'session' ? t('roomsAgentSession') : current.target.kind === 'files' ? t('directFiles') : current.target.kind === 'models' ? t('directModels') : current.target.kind === 'reminders' ? t('roomsReminders') : current.target.kind === 'settings' ? t('roomsSettings') : current.target.kind === 'directory' ? t('agentsDirectory') : current.target.kind === 'profile' ? t('roomsMyAvatar') : undefined
+  const title = current.target.kind === 'projects' ? t('roomsHandoffsTitle') : current.target.kind === 'handoffs' ? t('agentsHandoffs') : current.target.kind === 'agent' ? t(current.target.agentId ? 'agentsProfileAndMemory' : 'agentsCreate') : current.target.kind === 'reply' ? t('roomsReplyThreadTitle') : current.target.kind === 'content' ? t('roomsReplyContentTitle') : current.target.kind === 'run' || current.target.kind === 'session' ? t('roomsAgentSession') : current.target.kind === 'files' ? t('directFiles') : current.target.kind === 'models' ? t('directModels') : current.target.kind === 'reminders' ? t('roomsReminders') : current.target.kind === 'settings' ? t('roomsSettings') : current.target.kind === 'directory' ? t('agentsDirectory') : current.target.kind === 'profile' ? t('roomsMyAvatar') : undefined
   return <RoomDetailsDrawer embedded={embedded} active={active} section={section?.kind === 'section' ? section.section : 'discussion'}
     onSection={onSection} onClose={onClose} onBack={onBack} frameKey={current.key}
     taskOpen={current.target.kind === 'task'} runOpen={current.target.kind === 'run' || current.target.kind === 'session'}

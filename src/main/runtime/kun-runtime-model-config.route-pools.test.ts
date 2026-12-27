@@ -6,7 +6,7 @@ import {
   type AppSettingsV1,
   type ModelRoutePoolV1
 } from '../../shared/app-settings'
-import { routePoolsConfigForRuntime } from './kun-runtime-model-config'
+import { modelRoutesForRuntime } from './kun-runtime-model-config'
 
 function pool(
   id: string,
@@ -43,7 +43,7 @@ it('drops unresolved aliases at the Runtime boundary and leaves them repairable 
   const settings = { provider } as AppSettingsV1
   const saved = structuredClone(provider)
 
-  expect(routePoolsConfigForRuntime(settings).map((route) => route.id)).toEqual(['available'])
+  expect(modelRoutesForRuntime(settings.provider).routePools.map((route) => route.id)).toEqual(['available'])
   expect(settings.provider).toEqual(saved)
   expect(projectExecutableModelRoutePools(settings.provider).map((route) => [route.id, route.targets.length]))
     .toEqual([['outer', 1], ['inner', 1], ['unresolved', 0], ['available', 1]])

@@ -47,22 +47,22 @@ const conversationBase = {
 
 function render(props: Partial<Parameters<typeof DesignCanvasConversationOverlay>[0]> = {}) {
   const onNewConversation = vi.fn()
+  const initial = {
+    hostBounds: { width: 1400, height: 900 },
+    workspaceRoot: '/ws',
+    documentId: 'doc-1',
+    drawingTitle: 'Drawing',
+    running: false,
+    conversation: conversationBase,
+    onClearHistory: () => {},
+    onNewConversation,
+    ...props
+  }
   let renderer: ReactTestRendererType | undefined
   act(() => {
-    renderer = create(createElement(DesignCanvasConversationOverlay, {
-      hostBounds: { width: 1400, height: 900 },
-      workspaceRoot: '/ws',
-      documentId: 'doc-1',
-      drawingTitle: 'Drawing',
-      running: false,
-      conversation: conversationBase,
-      onClearHistory: () => {},
-      onNewConversation,
-      ...props
-    }))
+    renderer = create(createElement(DesignCanvasConversationOverlay, initial))
   })
-  const root = renderer!.root
-  return { root, onNewConversation }
+  return { root: renderer!.root, onNewConversation, renderer: renderer!, initial }
 }
 
 describe('DesignCanvasConversationOverlay', () => {
@@ -86,6 +86,23 @@ describe('DesignCanvasConversationOverlay', () => {
     })
     expect(root.findAllByProps({ 'data-design-canvas-conversation-panel': true }).length)
       .toBe(0)
+  })
+
+  it('opens the print brief once, keeps the reply visible, and respects collapse across resizes', () => {
+    const { root, renderer, initial: props } = render({ conversation: { ...conversationBase, assistantSubject: 'brief' } })
+    const panel = () => root.findAllByProps({ 'data-design-canvas-conversation-panel': true })
+    expect(panel()).toHaveLength(1)
+    act(() => renderer.update(createElement(DesignCanvasConversationOverlay, {
+      ...props, conversation: conversationBase, running: true
+    })))
+    expect(panel()).toHaveLength(1)
+    act(() => renderer.update(createElement(DesignCanvasConversationOverlay, props)))
+    act(() => root.findByProps({ 'aria-label': i18n.t('designCanvasConversationCollapse') }).props.onClick())
+    act(() => renderer.update(createElement(DesignCanvasConversationOverlay, {
+      ...props, hostBounds: { width: 480, height: 700 }
+    })))
+    expect(panel()).toHaveLength(0)
+    act(() => renderer.unmount())
   })
 
   it('minimizes to the launcher and restores without losing the conversation', () => {

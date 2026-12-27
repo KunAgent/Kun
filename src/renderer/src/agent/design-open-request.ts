@@ -221,24 +221,23 @@ export function isDesignOpenBlock(block: ChatBlock): block is ToolBlock {
   return block.kind === 'tool' && Boolean(readDesignOpenRequest(block))
 }
 
-function titleKey(title: string): string {
-  return title.trim().toLowerCase().replace(/\s+/gu, ' ')
-}
-
-/**
- * An agent builds a multi-board design over several `design_open` calls with
- * the same title (Kun maps that title to one document). The transcript shows
- * one card per design, in the order each design first appeared.
- */
+/** A turn can rename the design as it goes. Only group results from the
+ * same document: old title-scoped documents have separate source paths.
+ * Calls still streaming have no document id, so keep the in-progress card
+ * with its turn's unambiguous result until the file writer responds. */
 export function groupDesignOpenBlocks(blocks: readonly ToolBlock[]): ToolBlock[][] {
   const groups = new Map<string, ToolBlock[]>()
-  for (const block of blocks) {
-    const request = readDesignOpenRequest(block)
-    const key = request ? titleKey(request.title) : block.id
+  const requests = blocks.map(readDesignOpenRequest)
+  const documents = new Set(requests.flatMap((request) => request?.documentId ? [request.documentId] : []))
+  const onlyDocument = documents.size === 1 ? [...documents][0] : undefined
+  blocks.forEach((block, index) => {
+    const request = requests[index]
+    const documentId = request?.documentId ?? (request?.status === 'pending' ? onlyDocument : undefined)
+    const key = documentId ? `document:${documentId}` : `call:${block.id}`
     const group = groups.get(key)
     if (group) group.push(block)
     else groups.set(key, [block])
-  }
+  })
   return [...groups.values()]
 }
 

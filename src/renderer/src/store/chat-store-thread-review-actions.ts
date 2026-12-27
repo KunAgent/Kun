@@ -5,6 +5,7 @@ import i18n from '../i18n'
 import { formatRuntimeError } from '../lib/format-runtime-error'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
 import type { ChatState } from './chat-store-types'
+import { bindDraftComposerSpeed } from './thread-composer-speed'
 import {
   accountIdForComposerSelection,
   composerReasoningEffortForSelection,
@@ -95,8 +96,10 @@ export function createThreadReviewActions(
             : null
         activeThreadId = reusableThreadId ?? createdThread?.id ?? null
         if (!activeThreadId) throw new Error('Failed to resolve target thread id.')
+        const speed = bindDraftComposerSpeed(activeThreadId, get())
         set((s) => ({
           activeThreadId,
+          ...speed,
           codeWorkspaceRoots: rememberCodeWorkspaceRoots(s.codeWorkspaceRoots, [workspaceRoot, createdThread?.workspace]),
           lastSeq: 0,
           inspectorSelectedId: null,

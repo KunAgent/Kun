@@ -3,6 +3,7 @@ import {
   ApprovalReviewModelSelectionSchema
 } from '../../kun/src/contracts/approval-review-config.js'
 import { defaultKunColabSettings } from './app-settings-colab'
+import { chatTranslationSettings } from './chat-translation'
 import {
   DEFAULT_APPROVAL_REVIEWER,
   DEFAULT_APPROVAL_POLICY,
@@ -194,12 +195,14 @@ export function defaultKunRuntimeSettings(
     speechToText: defaultKunSpeechToTextSettings(),
     speak: defaultKunSpeakSettings(),
     textToSpeech: defaultKunTextToSpeechSettings(),
+    learningObserver: { providerId: '', model: '', session: '' },
     composerPrediction: { enabled: false, providerId: '', model: '' },
+    chatTranslation: chatTranslationSettings(),
     promptOptimization: defaultKunPromptOptimizationSettings(),
     musicGeneration: defaultKunMusicGenerationSettings(),
     videoGeneration: defaultKunVideoGenerationSettings(),
     modelProfiles: {},
-    memoryEnabled: false,
+    memoryEnabled: true,
     memoryDistillationEnabled: false,
     memoryDirectivesEnabled: true,
     memoryRelationContextEnabled: false,

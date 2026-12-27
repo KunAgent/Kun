@@ -1,5 +1,6 @@
 import type { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { AgentLineFramer } from '../../session/agent-line-framer.js'
 import { sdkProcessBaseEnv } from '../agent-sdk/sdk-process-environment.js'
 import { spawnOwnedProcess, stopOwnedProcess, type SpawnOwnedProcessOptions } from '../../process/owned-process.js'
 import { mergeProcessEnvironments } from '../../process/process-environment.js'
@@ -61,17 +62,11 @@ async function runAntigravityProcessOnce(input: AntigravityProcessInput): Promis
     let stdout = ''
     let stderr = ''
     let stdoutBytes = 0
-    let lineBuffer = ''
-    const emitLines = (text: string, final = false): void => {
-      if (!input.onStdoutLine) return
-      const lines = `${lineBuffer}${text}`.split('\n')
-      lineBuffer = final ? '' : lines.pop() ?? ''
-      for (const line of lines) {
-        const complete = line.endsWith('\r') ? line.slice(0, -1) : line
-        // An observer failing must never end the CLI turn.
-        if (complete) try { input.onStdoutLine(complete) } catch { /* ignored */ }
-      }
-    }
+    // stdoutBytes below bounds the entire response, including the last
+    // unterminated CLI event. Do not split the growing partial line on each read.
+    const lines = input.onStdoutLine && new AgentLineFramer(MAX_STDOUT_BYTES, line => {
+      if (line) try { input.onStdoutLine?.(line) } catch { /* observer only */ }
+    }, () => {})
     const stdoutDecoder = new StringDecoder('utf8')
     const stderrDecoder = new StringDecoder('utf8')
     let settled = false
@@ -108,7 +103,7 @@ async function runAntigravityProcessOnce(input: AntigravityProcessInput): Promis
       }
       const text = stdoutDecoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
       stdout += text
-      emitLines(text)
+      lines?.push(text)
     })
     child.stderr?.on('data', (chunk: Buffer | string) => {
       if (settled) return
@@ -122,7 +117,8 @@ async function runAntigravityProcessOnce(input: AntigravityProcessInput): Promis
         if (settled) return
         const tail = stdoutDecoder.end()
         stdout += tail
-        emitLines(tail, true)
+        // Unlike ACP, the CLI may end its final JSON object without LF.
+        lines?.push(tail + '\n')
         stderr = `${stderr}${stderrDecoder.end()}`.slice(-MAX_STDERR_BYTES)
         if (input.signal.aborted) {
           done(new Error('Antigravity CLI turn was aborted'))

@@ -12,6 +12,7 @@ import {
 } from './register-extension-ipc-handlers'
 
 const electronMock = vi.hoisted(() => ({
+  getPath: vi.fn<() => string>(),
   handlers: new Map<string, (event: unknown, payload?: unknown) => Promise<unknown>>(),
   listeners: new Map<string, (event: unknown, payload?: unknown) => void>(),
   showOpenDialog: vi.fn(),
@@ -23,6 +24,7 @@ const electronMock = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
+  app: { getPath: electronMock.getPath },
   protocol: {
     registerSchemesAsPrivileged: vi.fn()
   },
@@ -36,6 +38,7 @@ vi.mock('electron', () => ({
     showItemInFolder: electronMock.showItemInFolder
   },
   ipcMain: {
+    removeHandler: vi.fn((channel: string) => electronMock.handlers.delete(channel)),
     handle: vi.fn((channel: string, handler: (event: unknown, payload?: unknown) => Promise<unknown>) => {
       electronMock.handlers.set(channel, handler)
     }),
@@ -212,6 +215,7 @@ export function fixture() {
 }
 
 export function resetExtensionIpcHandlerTestState(): void {
+  electronMock.getPath.mockReset()
   electronMock.handlers.clear()
   electronMock.listeners.clear()
   electronMock.showOpenDialog.mockReset()

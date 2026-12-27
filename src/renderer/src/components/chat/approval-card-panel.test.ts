@@ -82,8 +82,8 @@ describe('approval card markup', () => {
     expect(html).toContain('npm test')
     for (const choice of ['1', '2', '3']) expect(html).toContain(`data-approval-choice="${choice}"`)
     expect(html).not.toContain('data-approval-choice="4"')
-    expect(html).toContain('Only this time')
-    expect(html).toContain('<code class="rounded-[5px] bg-ds-hover px-[5px] py-px font-mono text-[12px] text-ds-ink">npm test …</code>')
+    expect(html).toContain('Allow just this once')
+    expect(html).toContain('<code dir="ltr" class="ds-approval-scope">npm test:*</code>')
     expect(html).toContain('Tell Kun what to do instead — sent with the denial…')
     expect(html).toContain('Press 1–3 to choose, or ↑↓ then Enter')
     expect(html).toContain('Stop this turn')
@@ -243,9 +243,51 @@ describe('approval card decisions', () => {
     await render([{ ...command, action: { ...command.action!, permissionOptions: [always, reject, once] } }])
     arm()
     expect(el('[data-approval-choice="1"]').getAttribute('aria-selected')).toBe('true')
-    expect(el('[data-approval-choice="1"]').textContent).toContain('Only this time')
+    expect(el('[data-approval-choice="1"]').textContent).toContain('Allow just this once')
     await press(el('[role="listbox"]'), { key: 'Enter' })
     expect(resolveApproval).toHaveBeenCalledWith('appr-cmd', 'allow', { optionId: 'once' })
+  })
+
+  it('makes different scopes readable and scrolls to the active row before keyboard confirmation', async () => {
+    const parent = 'src/renderer/src/components/chat/'
+    const children = ['translation/index.ts', 'transcript/index.ts']
+    const permissionOptions = children.map((child, i) => ({
+      kind: 'allow_always' as const, optionId: `scope-${i}`, name: `Allow edits in "${parent}${child}" for this session`
+    }))
+    await render([{ ...edit, action: { ...edit.action!, permissionOptions: [command.action!.permissionOptions![0], ...permissionOptions] } }])
+    arm()
+    children.forEach((child, i) => {
+      const row = el(`[data-approval-choice="${i + 2}"]`)
+      expect(row.querySelector('code')?.textContent).toBe(parent + child)
+      expect(row.querySelector('strong')?.textContent).toBe(child)
+    })
+    const target = el('[data-approval-choice="3"]')
+    target.scrollIntoView = vi.fn()
+    const list = el('[role="listbox"]')
+    await press(list, { key: 'ArrowDown' })
+    await press(list, { key: 'Tab' })
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', container: 'nearest' })
+    expect(list.getAttribute('aria-activedescendant')).toBe(target.id)
+    expect(resolveApproval).not.toHaveBeenCalled()
+    await press(list, { key: 'Enter' })
+    expect(resolveApproval).toHaveBeenCalledWith(edit.id, 'allow', { optionId: 'scope-1' })
+  })
+
+  it('can reveal a clipped reason without activating the selected option', async () => {
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(120)
+    try {
+      await render([command])
+      arm()
+      const toggle = el<HTMLButtonElement>('[data-approval-reason-toggle]')
+      toggle.focus()
+      await press(toggle, { key: 'Enter' })
+      await act(async () => toggle.click())
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.className).not.toContain('clamp')
+      expect(resolveApproval).not.toHaveBeenCalled()
+    } finally {
+      height.mockRestore()
+    }
   })
 
   it('expands a command to the arguments its preview hides and the full input', async () => {

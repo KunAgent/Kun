@@ -81,7 +81,7 @@ describe('buildContextCompactToolProviders', () => {
       threadId: 'threadA',
       turnId: 'turn-1',
       model: 'test-model',
-      force: { reason: 'model compact_context' }
+      force: { reason: 'model compact_context', initiatedByTool: true }
     }))
   })
 })

@@ -1,3 +1,4 @@
+import { detachedText } from '../shared/detached-text.js'
 import type { TurnItem } from '../contracts/items.js'
 import { makeToolResultItem } from '../domain/item.js'
 import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
@@ -602,7 +603,7 @@ export class ToolExecutionService {
         output: {
           artifactUnavailable: true,
           byteSize,
-          preview: content.slice(0, TOOL_RESULT_PREVIEW_CHARS),
+          preview: detachedText(content.slice(0, TOOL_RESULT_PREVIEW_CHARS)),
           reason: error instanceof Error ? error.message : String(error),
           ...imageFields
         }

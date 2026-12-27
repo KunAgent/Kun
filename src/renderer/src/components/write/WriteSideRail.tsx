@@ -4,6 +4,7 @@ import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useWriteEditorBridge } from '../../write/write-editor-bridge'
 import { sideRailButtonClass, WorkbenchSideRailDivider, WorkbenchSideRailSurface, WorkbenchSideRailTop } from '../workbench/WorkbenchSideRail'
+import { SystemResourcesButton } from '../workbench/SystemResourcesButton'
 import { RailPortal } from '../workbench/rail-slot'
 import { RailCollapseButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { buildResearchPool } from '../../paper/paper-research-pool'
@@ -90,9 +91,12 @@ export function WriteSideRail(): ReactElement | null {
         </WorkbenchSideRailTop>
         <WorkbenchSideRailDivider />
         {items.filter((item) => item.group === 'primary').map(renderItem)}
+        {documentTools ? <WorkbenchSideRailDivider /> : null}
+        {items.filter((item) => item.group === 'document').map(renderItem)}
         <span className="flex-1" aria-hidden="true" />
         <WorkbenchSideRailDivider />
         {items.filter((item) => item.group === 'secondary').map(renderItem)}
+        <SystemResourcesButton />
       </WorkbenchSideRailSurface>
     </RailPortal>
   )

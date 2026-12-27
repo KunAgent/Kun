@@ -5,6 +5,7 @@
  */
 
 .kq-board {
+  --kq-meter-motion: 240ms ease;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -343,6 +344,8 @@
 
 .kq-alert-value {
   flex: none;
+  min-width: 4.5ch;
+  text-align: end;
   font-size: 13px;
   font-weight: var(--kq-weight-strong, 500);
   font-variant-numeric: tabular-nums;
@@ -619,7 +622,75 @@
   min-width: 0;
   border-radius: inherit;
   background: var(--kq-fill, var(--kq-accent));
-  transition: width 240ms ease;
+  transition: width var(--kq-meter-motion);
+}
+
+/* The accessible final text sizes the box; the rolling layer never affects layout. */
+.kq-number {
+  position: relative;
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  --kq-step: 100%;
+}
+
+.kq-number[data-motion='down'] {
+  --kq-step: -100%;
+}
+
+.kq-number-roll {
+  display: none;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: max-content;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kq-balance-amount .kq-number-roll,
+.kq-balance-extra .kq-number-roll {
+  inset-inline: 0 auto;
+}
+
+.kq-digit {
+  display: inline-block;
+  clip-path: inset(0);
+}
+
+.kq-digit > span {
+  position: relative;
+  display: block;
+}
+
+.kq-digit > span::before {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(-1 * var(--kq-step));
+  content: attr(data-from);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kq-number-label { opacity: 0; }
+  .kq-number-roll { display: block; }
+
+  .kq-digit > span {
+    animation: kq-roll var(--kq-meter-motion);
+  }
+
+  .kq-number[data-motion='fade'] {
+    animation: kq-fade 150ms ease-out;
+  }
+}
+
+@keyframes kq-roll {
+  from { transform: translateY(var(--kq-step)); }
+  to { transform: translateY(0); }
+}
+
+@keyframes kq-fade {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }
 
 .kq-pace {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { KUN_PATROL_AGENT, PatrolConfig, PatrolSchedule, type Patrol, type PatrolEntry, type PatrolEvent } from '../contracts/github-patrol.js'
+import { KUN_PATROL_AGENT, patrolMinutes, PatrolConfig, PatrolSchedule, type Patrol, type PatrolEntry, type PatrolEvent } from '../contracts/github-patrol.js'
 import { RoomMessageSchema, type Room } from '../contracts/rooms.js'
 import type { AgentIdentity } from '../contracts/agent-identities.js'
 import { GITHUB_BLOCKED_IDS } from '../adapters/tool/github-app-scope.js'
@@ -15,8 +15,20 @@ import { RoomStoreConflictError, type RoomStore, type RoomStoreCommit } from './
 
 const MAX_PATROLS = 30
 const OVERLAP_MS = 5 * 60_000
-const next = (schedule: PatrolSchedule, after: number) => nextRecurringAt({ kind: 'recurring', ...schedule,
-  weekdays: schedule.weekday === undefined ? undefined : [schedule.weekday] }, after)!
+function next(schedule: PatrolSchedule, after: number, due = after) {
+  const { every, time, timeZone, weekday } = schedule
+  if (every === 'quarterHour' || every === 'halfHour' || every === 'hour') {
+    // Keep the original cadence even if a tick is late; one window catches up missed periods.
+    const interval = patrolMinutes(every)! * 60_000
+    return new Date(due + (Math.floor((after - due) / interval) + 1) * interval).toISOString()
+  }
+  return nextRecurringAt({ kind: 'recurring', every, time, timeZone, weekdays: weekday === undefined ? undefined : [weekday] }, after)!
+}
+function diagnosis(status: string, check: Patrol['check']) {
+  if (status === 'permission') return '请检查仓库权限与此私聊的共享授权' + (check === 'ci' ? '；私有仓库需 GitHub App 具备 Actions: read 权限' : '')
+  if (status === 'connection') return '请在此私聊重新连接 GitHub'
+  return status === 'network' ? '网络连接失败，请检查网络连接' : '查询失败，请检查 GitHub 服务或 API 限额'
+}
 
 export class GitHubPatrols {
   constructor(private readonly store: RoomStore, private readonly read: PatrolRead | undefined,
@@ -36,7 +48,7 @@ export class GitHubPatrols {
   }
 
   private timeline(commit: RoomStoreCommit, scope: Awaited<ReturnType<GitHubPatrols['scope']>>, id: string,
-    kind: 'github_patrol' | 'github_patrol_event', body: string) {
+    kind: 'github_patrol' | 'github_patrol_event' | undefined, body: string) {
     const roomId = scope.room.id
     commit.checks!.push({ kind: 'message', id, expectedRevision: null })
     commit.puts!.push({ kind: 'message', id, roomId, value: RoomMessageSchema.parse({ id, roomId, messageSeq: 1,
@@ -95,7 +107,7 @@ export class GitHubPatrols {
       try { patrol.repositoryId = (await this.read(roomId, patrol)).repositoryId }
       catch (error) {
         const status = failure(error)
-        throw new RoomStoreConflictError(`无法启用 GitHub 巡检：${status === 'permission' ? '仓库权限不足' : status === 'connection' ? '请先在此私聊连接 GitHub' : status === 'network' ? '网络连接失败' : 'GitHub 查询失败'}`)
+        throw new RoomStoreConflictError(`无法启用 GitHub 巡检：${diagnosis(status, patrol.check)}`)
       }
       patrol.startedAt = patrol.watermark = this.now()
       patrol.status = 'active'
@@ -123,8 +135,9 @@ export class GitHubPatrols {
         })
         if (!target || target.row.revision !== row.revision) continue
         const { scope } = target
-        const updated: Patrol = { ...patrol, nextAt: next(patrol.schedule, now) }
+        const updated: Patrol = { ...patrol, nextAt: next(patrol.schedule, now, Date.parse(patrol.nextAt)) }
         const at = new Date(now).toISOString()
+        const label = `${patrol.repository} · ${patrol.check === 'ci' ? 'CI' : 'Issue'} 巡检`
         let result: Awaited<ReturnType<PatrolRead>>
         try {
           if (scope.blocked) throw new GitHubAppError('repository_permission', 'GitHub blocked')
@@ -134,24 +147,34 @@ export class GitHubPatrols {
           if (result.repositoryId !== patrol.repositoryId) throw new GitHubAppError('repository_permission', 'Repository changed')
         } catch (error) {
           updated.last = { at, status: failure(error) }
-          await this.store.commit(this.change(scope, updated, row.revision)).catch(ignoreConflict)
+          updated.history = [updated.last, ...(patrol.history ?? [])].slice(0, 12)
+          updated.incidentAt = patrol.incidentAt ?? at
+          const failed = this.change(scope, updated, row.revision)
+          if (!patrol.incidentAt) this.timeline(failed, scope, interactionId('patrol-down', patrol.id, row.revision),
+            undefined, `${label}未完成。${diagnosis(updated.last.status, patrol.check)}。恢复后会补查。`)
+          await this.store.commit(failed).catch(ignoreConflict)
           continue
         }
         const commit = this.change(scope, updated, row.revision)
-        let count = 0
+        const published = new Set<string>()
         for (const item of result.events) {
           const id = interactionId('github-patrol-event', patrol.roomId, patrol.agentId, patrol.repositoryId, item.key)
-          if (await this.store.get('github_patrol_event', id)) continue
+          if (published.has(id) || await this.store.get('github_patrol_event', id)) continue
           const event: PatrolEvent = { ...item, id, roomId: patrol.roomId, agentId: patrol.agentId, patrolId: patrol.id,
             repository: patrol.repository, repositoryId: patrol.repositoryId, check: patrol.check, status: 'new' }
           commit.checks!.push({ kind: 'github_patrol_event', id, expectedRevision: null })
           commit.puts!.push({ kind: 'github_patrol_event', id, roomId: patrol.roomId, value: event })
           this.timeline(commit, scope, id, 'github_patrol_event',
             `${patrol.repository} · ${patrol.check === 'ci' ? 'GitHub CI 失败' : 'GitHub 新 Issue'} #${item.number}`)
-          count++
+          published.add(id)
         }
+        const count = published.size
+        if (patrol.incidentAt) this.timeline(commit, scope, interactionId('patrol-up', patrol.id, row.revision),
+          undefined, `${label}已恢复，补查发现 ${count} 条新事件。`)
+        delete updated.incidentAt
         updated.watermark = now
         updated.last = { at, status: count ? 'new' : 'quiet', count }
+        updated.history = [updated.last, ...(patrol.history ?? [])].slice(0, 12)
         await this.store.commit(commit).catch(ignoreConflict)
       }
       if (rows.length < MAX_PATROLS) return

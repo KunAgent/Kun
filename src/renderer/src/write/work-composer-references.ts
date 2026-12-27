@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ComposerDraft } from '../store/composer-drafts'
 import {
   composerFileReferenceFromPath,
   composerFileReferenceKey,
@@ -26,7 +27,7 @@ function relativeKey(relativePath: string): string {
   return relativePath.trim().replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase()
 }
 
-export const useWorkComposerReferences = create<WorkComposerReferencesState>((set) => ({
+const createReferences = () => create<WorkComposerReferencesState>((set) => ({
   spaceRoot: '',
   references: [],
   bindSpace: (root) => set((state) => {
@@ -48,13 +49,26 @@ export const useWorkComposerReferences = create<WorkComposerReferencesState>((se
   })
 }))
 
+// Standalone notebook panes do not belong to the Work assistant's session.
+export const useWorkComposerReferences = createReferences()
+const referencesByDraft = new WeakMap<ComposerDraft, typeof useWorkComposerReferences>()
+
+export function workComposerReferencesFor(draft: ComposerDraft): typeof useWorkComposerReferences {
+  let store = referencesByDraft.get(draft)
+  if (!store) {
+    store = createReferences()
+    referencesByDraft.set(draft, store)
+  }
+  return store
+}
+
 /** "Add local files…": the native picker opens in the space; outside files keep their absolute path. */
-export async function pickWorkComposerReferences(spaceRoot: string): Promise<void> {
+export async function pickWorkComposerReferences(spaceRoot: string, owner = useWorkComposerReferences): Promise<void> {
   const root = normalizePath(spaceRoot)
   if (typeof window.kunGui?.pickLocalFiles !== 'function') return
   const result = await window.kunGui.pickLocalFiles(root || undefined)
   if (result.canceled) return
-  const store = useWorkComposerReferences.getState()
+  const store = owner.getState()
   if (root && store.spaceRoot !== root) return
   for (const path of result.paths) store.add(composerFileReferenceFromPath(path, root ? [root] : []))
 }

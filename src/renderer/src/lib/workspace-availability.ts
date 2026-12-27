@@ -23,8 +23,8 @@ export async function showWorkspaceMissingDialog(workspaceRoot: string): Promise
   try {
     await window.kunGui.alertDialog({
       message: i18n.t('common:workspaceDirectoryMissingTitle'),
-      detail: i18n.t('common:workspaceDirectoryMissingDetail', { path: workspaceRoot }),
-      buttonLabel: i18n.t('common:confirm')
+      detail: workspaceRoot,
+      workspaceMissing: true
     })
   } catch {
     // 主进程弹窗失败时仍由页面错误状态阻止创建会话。

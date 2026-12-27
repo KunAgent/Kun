@@ -11,14 +11,16 @@ import type { RoomMessage } from '../contracts/rooms.js'
 import { RoomRunRecordSchema } from '../contracts/room-runs.js'
 import type { RoomStoredDocument } from '../rooms/room-store.js'
 import type { RoomPeerTopic } from '../rooms/room-peer-types.js'
-import { AgentIdentitySchema } from '../contracts/agent-identities.js'
+import { AgentIdentitySchema, KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
+import { captureRoutinePrivate } from './routine-memory-runtime.js'
+import { collectAgentMemoryEvidence } from './agent-memory-evidence.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import { agentStableId } from './agent-identity-service.js'
 import { prepareAgentMemoryCapture, extractAgentMemories, memoryExtractionTimeoutMs } from './agent-memory-extraction.js'
 import type { AgentMemoryCapture, AgentMemoryCaptureResult, AgentMemoryCandidate } from './agent-memory-capture-types.js'
 import { evaluateDecisionSalvage, isProtectedDecisionMemory } from './agent-memory-salvage.js'
 
-type Active = { jobId: string; controller: AbortController; done: boolean; promise: Promise<void>; result?: AgentMemoryCaptureResult }
+type Active = { jobId: string; controller: AbortController; permission?: AbortSignal; done: boolean; cancelled?: boolean; promise: Promise<void>; result?: AgentMemoryCaptureResult }
 
 /** One bounded background extraction at a time. Applying results runs inside the room runtime's ownership queue. */
 export class AgentMemoryCoordinator {
@@ -45,10 +47,13 @@ export class AgentMemoryCoordinator {
     await this.discover()
     if (this.active) {
       const row = await this.deps.store.get<AgentMemoryCapture>('agent_memory_job', this.active.jobId)
-      if (row && (row.value.phase !== 'capture' || !await this.allowed(row.value))) this.active.controller.abort(new Error('memory source cancelled or disabled'))
+      if (row && (row.value.phase !== 'capture' || !await this.allowed(row.value))) {
+        this.active.cancelled = true
+        this.active.controller.abort(new Error('memory source cancelled or disabled'))
+      }
       if (!this.active.done) return true
       const active = this.active; this.active = undefined
-      if (row?.value.phase === 'capture') await this.apply(row, active.result!)
+      if (row?.value.phase === 'capture') await this.apply(row, active.result!, active.cancelled, active.permission)
     }
     if (!await this.deps.agentMemory.available()) return false
     const jobs = await this.deps.store.list<AgentMemoryCapture>('agent_memory_job', {
@@ -59,7 +64,12 @@ export class AgentMemoryCoordinator {
     // desktop polling the Manager every second forever.
     let progressed = false
     for (const row of jobs) {
-      if (!await this.allowed(row.value)) { await this.save(row, { status: 'cancelled' }); continue }
+      if (!await this.allowed(row.value)) {
+        if (row.value.status === 'running' && row.value.runId && row.value.snapshot && await this.deps.store.get('room_run', row.value.runId)) {
+          await this.apply(row, { candidates: [], elapsedMs: 0 }, true)
+        } else await this.save(row, { status: 'cancelled', snapshot: undefined })
+        continue
+      }
       if (row.value.status === 'pending' && (row.value.retryAt ?? 0) > Date.now()) continue
       const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', row.value.rootRequestId)
       const request = await this.deps.store.get<RoomRequestState>('request', row.value.rootRequestId)
@@ -92,20 +102,21 @@ export class AgentMemoryCoordinator {
     }
     return progressed || Boolean(this.active)
   }
-  private async save(row: RoomStoredDocument<AgentMemoryCapture>, patch: Partial<AgentMemoryCapture>) {
+  private async save(row: RoomStoredDocument<AgentMemoryCapture>, patch: Partial<AgentMemoryCapture>, memoryUpdated = false) {
     await this.deps.store.commit({ requestId: agentStableId('memory-state', row.id, String(row.revision), JSON.stringify(patch)),
       checks: [{ kind: 'agent_memory_job', id: row.id, expectedRevision: row.revision }],
-      puts: [{ kind: 'agent_memory_job', id: row.id, roomId: row.roomId, value: { ...row.value, ...patch } }] })
+      puts: [{ kind: 'agent_memory_job', id: row.id, roomId: row.roomId, value: { ...row.value, ...patch } }],
+      ...(memoryUpdated ? { events: [{ roomId: row.value.roomId, kind: 'agent.memory.updated', payload: { agentId: row.value.participantAgentId } }] } : {}) })
   }
   private async allowed(job: AgentMemoryCapture) {
-    if (!await this.deps.agentMemory!.available()) return false
+    if (!await this.deps.agentMemory!.available(job.participantAgentId)) return false
     if (job.handoffId && (!this.deps.agentHandoffs || !await this.deps.agentHandoffs.current(job.handoffId))) return false
     const row = await this.deps.store.get('agent_identity', job.participantAgentId)
     const agent = row ? AgentIdentitySchema.safeParse(row.value) : null
     if (!agent?.success || agent.data.executor || agent.data.archivedAt || !agent.data.memory.captureEnabled) return false
     const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', job.rootRequestId)
     const request = await this.deps.store.get<RoomRequestState>('request', job.rootRequestId)
-    return Boolean(topic || request) && !request?.value.cancellationRequested && !['cancelled', 'stopping'].includes(request?.value.status ?? '') &&
+    return Boolean(topic || request) && !request?.value.privateMemoryDisabled && !request?.value.cancellationRequested && !['cancelled', 'stopping'].includes(request?.value.status ?? '') &&
       (!topic || topic.value.generation === job.generation && !['stopped', 'stopping'].includes(topic.value.status))
   }
   private async discover() {
@@ -153,7 +164,12 @@ export class AgentMemoryCoordinator {
         rootId = request?.value.rootRequestId ?? task.value.task.requestId; taskId = id
         taskScopeId = task.value.task.memberSnapshot.taskScopedMemory ? task.value.task.id : undefined
       } else continue
-      if (!agentId || !rootId || !memberId) continue
+      if (!agentId || !rootId || !memberId || !this.deps.agentMemory!.enabled(agentId)) continue
+      // The event cursor can lag behind re-enabling memory, including across restarts.
+      if (agentId === KUN_DEFAULT_AGENT_ID && messageId) {
+        const source = await this.deps.store.get<RoomRequestState>('request', rootId)
+        if (source?.value.privateMemoryDisabled) continue
+      }
       const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', rootId)
       const jobId = agentStableId('agent-capture', agentId, rootId, String(topic?.value.generation ?? 0), taskScopeId ?? '')
       const origin = handoff ? await this.deps.store.get<Room>('room', handoff.sourceRoomId) : null
@@ -184,13 +200,41 @@ export class AgentMemoryCoordinator {
   }
   private async start(row: RoomStoredDocument<AgentMemoryCapture>) {
     const job = row.value
+    const permission = job.participantAgentId === KUN_DEFAULT_AGENT_ID ? this.deps.routineMemorySignal?.() : undefined
+    const enabled = () => !permission?.aborted && this.deps.agentMemory!.enabled(job.participantAgentId)
     try {
       const generation = job.retryGeneration ? [job.id, String(job.retryGeneration)] : []
       const budgetId = agentStableId('agent-memory-budget', job.participantAgentId, job.budgetRootRequestId ?? job.rootRequestId,
         String(job.budgetGeneration ?? job.generation ?? 0), ...generation)
       const budget = await this.deps.store.get<{ attempts: number }>('agent_memory_job', budgetId)
       if ((budget?.value.attempts ?? 0) >= 2) { await this.save(row, { status: 'deferred', error: 'memory_extraction_failed' }); return }
-      const snapshot = await prepareAgentMemoryCapture(this.deps, job)
+      const evidence = job.participantAgentId === KUN_DEFAULT_AGENT_ID && !job.handoffId && !job.taskIds.length && !job.reviewIds?.length &&
+        this.deps.routineMemoryPolicy?.()?.enabled ? await collectAgentMemoryEvidence(this.deps, job) : undefined
+      if (evidence?.directUserSources.length) {
+        const handled = new Set<string>()
+        for (const { sourceId, workspace, message } of [...evidence.directUserSources].sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt))) {
+          const source = evidence.sources.find(value => value.id === sourceId)!
+          if (await captureRoutinePrivate(this.deps, job.roomId, workspace, {
+            body: message.body, observedAt: message.createdAt,
+            source: { locator: source.locator, threadId: source.threadId, turnId: source.turnId, itemId: message.id }
+          }, permission)) handled.add(sourceId)
+        }
+        if (handled.size && evidence.sources.every(source => source.kind !== 'user' || handled.has(source.id))) {
+          // Pure routine observations don't allocate an extraction run, spend
+          // tokens or create a pending record. A repeated event is harmless.
+          await this.save(row, { status: 'completed', messageIds: [], capturedSeq: job.sourceSeq,
+            error: undefined, retryAt: undefined, snapshot: undefined }, true)
+          return
+        }
+        if (handled.size) {
+          evidence.sources = evidence.sources.filter(source => !handled.has(source.id))
+          evidence.texts = evidence.texts.filter(source => !handled.has(source.id))
+          for (const id of handled) delete evidence.privatePreferenceSources?.[id]
+        }
+      }
+      // A disabled routine path must not fall through to legacy extraction.
+      if (!enabled()) return this.save(row, { status: 'cancelled', snapshot: undefined })
+      const snapshot = await prepareAgentMemoryCapture(this.deps, job, evidence)
       if ((job.retryGeneration || job.attempts) && await captureForgotten(this.deps.agentMemory!, { ...job, snapshot })) {
         await this.save(row, { status: 'cancelled' }); return
       }
@@ -202,6 +246,7 @@ export class AgentMemoryCoordinator {
         phase: 'memory', attempt: job.attempts + 1, clientRequestId: runId, contextId: job.id,
         input: '', status: 'running', createdAt: now, updatedAt: now, startedAt: now,
         model: snapshot.model, providerId: snapshot.providerId, accountId: snapshot.accountId, usageStatus: 'unavailable' })
+      if (!await this.allowed(job) || !enabled()) return this.save(row, { status: 'cancelled', snapshot: undefined })
       await this.deps.store.commit({ requestId: runId,
         checks: [{ kind: 'agent_memory_job', id: job.id, expectedRevision: row.revision },
           { kind: 'room_run', id: runId, expectedRevision: null },
@@ -212,9 +257,16 @@ export class AgentMemoryCoordinator {
         { kind: 'agent_memory_job', id: budgetId, value: { phase: 'budget', attempts: (budget?.value.attempts ?? 0) + 1, participantAgentId: job.participantAgentId } }],
         events: [{ roomId: job.roomId, kind: 'room_run.updated', payload: { id: runId } }] })
       const controller = new AbortController()
-      const active: Active = { jobId: job.id, controller, done: false, promise: Promise.resolve() }
+      const signal = permission ? AbortSignal.any([permission, controller.signal]) : controller.signal
+      const active: Active = { jobId: job.id, controller, permission, done: false, promise: Promise.resolve() }
       const timer = setTimeout(() => controller.abort(new Error('memory extraction timeout')), memoryExtractionTimeoutMs(snapshot))
-      active.promise = extractAgentMemories(this.deps, snapshot, runId, controller.signal)
+      active.promise = extractAgentMemories(this.deps, snapshot, runId, signal, () => {
+        if (!enabled()) {
+          active.cancelled = true
+          controller.abort(new Error('memory source disabled'))
+        }
+        signal.throwIfAborted()
+      })
         .then((result) => { active.result = result }).finally(() => { clearTimeout(timer); active.done = true })
       this.active = active
     } catch (error) {
@@ -222,9 +274,11 @@ export class AgentMemoryCoordinator {
         error: memoryErrorCode(error) })
     }
   }
-  private async apply(row: RoomStoredDocument<AgentMemoryCapture>, result: AgentMemoryCaptureResult) {
+  private async apply(row: RoomStoredDocument<AgentMemoryCapture>, result: AgentMemoryCaptureResult, cancelled = false,
+    permission?: AbortSignal) {
     const job = row.value, snapshot = job.snapshot!
-    const allowed = await this.allowed(job)
+    const enabled = () => !permission?.aborted && this.deps.agentMemory!.enabled(job.participantAgentId)
+    let allowed = !cancelled && await this.allowed(job) && enabled()
     let saved = 0, pending = 0
     if (allowed && !result.error) {
       for (const value of result.candidates) {
@@ -241,6 +295,7 @@ export class AgentMemoryCoordinator {
           if (record.changeKind === 'noop') continue
           if (reviewReason) { record.changeKind = 'review'; record.reason = reviewReason }
         }
+        if (!enabled()) { allowed = false; break }
         if (record.action === 'create' && !reviewReason && (!record.factKey || record.changeKind === 'create')) {
           const id = agentStableId('mem-agent-auto', job.participantAgentId, job.memoryConversationId ?? job.roomId, job.taskScopeId ?? '', job.handoffId ?? '',
             decided.candidate.sources.map((source) => source.id + ':' + source.contentHash).sort().join('|'), decided.candidate.content)
@@ -272,6 +327,7 @@ export class AgentMemoryCoordinator {
                 target && canonicalMemoryHash(target) !== decided.targetFingerprint ? 'source_changed' : 'conflicting_memory'
           pending++
         }
+        if (!enabled()) { allowed = false; break }
         await this.deps.store.commit({ requestId: candidateId,
           checks: [{ kind: 'agent_memory_job', id: candidateId, expectedRevision: null }],
           puts: [{ kind: 'agent_memory_job', id: candidateId, roomId: job.roomId, value: record }] })
@@ -301,7 +357,7 @@ export class AgentMemoryCoordinator {
           messageIds: result.error ? job.messageIds : job.messageIds.filter((id) => !snapshot.messageIds.includes(id)),
           taskIds: result.error ? job.taskIds : job.taskIds.filter((id) => !snapshot.taskIds.includes(id)),
           reviewIds: result.error ? job.reviewIds : job.reviewIds?.filter((id) => !snapshot.reviewIds?.includes(id)),
-          status, retryAt, error: result.error } },
+          status, retryAt, error: result.error, ...(!allowed && { snapshot: undefined }) } },
         { kind: 'room_run', id: job.runId!, roomId: job.roomId, value: finished }],
       events: [{ roomId: job.roomId, kind: 'agent.memory.updated', payload: { agentId: job.participantAgentId } },
         { roomId: job.roomId, kind: 'room_run.updated', payload: { id: job.runId } }] })

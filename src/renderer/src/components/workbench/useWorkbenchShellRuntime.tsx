@@ -388,6 +388,7 @@ export function useWorkbenchShellRuntime(context: Context): {
   // design conversation that the docked rail would show.
   const focusedCanvasWorkspace = canvasFocusMode ? (
     <FocusedCanvasWorkspace
+      sendPrompt={sendDesignPrompt}
       canvas={{
         workspaceRoot: activeCodeCanvasWorkspace,
         activeThreadId,

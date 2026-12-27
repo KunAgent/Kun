@@ -13,6 +13,37 @@ it('rejects a Grok alias named agent instead of routing it as Cursor', async () 
   expect(await detector.status(definition.id)).toMatchObject({ installed: 'no', reasonCode: 'not_installed' })
   expect(probeLogin).not.toHaveBeenCalled()
 })
+it('accepts the unified Grok Build CLI as Cursor CLI', async () => {
+  const definition = BUILTIN_HARNESSES.find((value) => value.id === 'cursor-cli')!
+  const probeLogin = vi.fn(async () => 'unknown' as const)
+  const detector = new HarnessDetector({ definitions: () => [definition], overrides: () => ({}),
+    resolveExecutable: async (name) => name === 'cursor-agent' ? '/fixture/cursor-agent' : '/fixture/agent',
+    spawnCaptured: vi.fn(async () => ({ stdout: 'grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n', stderr: '', exitCode: 0, timedOut: false })),
+    probeLogin, nowMs: Date.now, nowIso: () => new Date().toISOString() })
+  expect(await detector.status(definition.id)).toMatchObject({ installed: 'yes', resolvedCommand: '/fixture/agent' })
+})
+it('keeps a date-stamped Cursor CLI when PATH agent belongs to Grok 1.x', async () => {
+  const definition = BUILTIN_HARNESSES.find((value) => value.id === 'cursor-cli')!
+  const detector = new HarnessDetector({ definitions: () => [definition], overrides: () => ({}),
+    resolveExecutable: async (name) => name === 'agent' ? '/home/.grok/bin/agent' : '/home/.local/bin/cursor-agent',
+    spawnCaptured: vi.fn(async (command) => ({
+      stdout: String(command).includes('grok') ? 'grok 1.0.116 (d45bc0d81417)\n' : '2026.10.01-e373342\n',
+      stderr: '', exitCode: 0, timedOut: false
+    })),
+    probeLogin: vi.fn(async () => 'unknown' as const), nowMs: Date.now, nowIso: () => new Date().toISOString() })
+  expect(await detector.status(definition.id)).toMatchObject({ installed: 'yes', resolvedCommand: '/home/.local/bin/cursor-agent' })
+})
+it.each(['grok 1.0.116 (d45bc0d81417)\n', 'grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n'])(
+  'detects Grok Build from %s', async (stdout) => {
+    const definition = BUILTIN_HARNESSES.find((value) => value.id === 'grok')!
+    const detector = new HarnessDetector({ definitions: () => [definition], overrides: () => ({}),
+      resolveExecutable: async () => '/fixture/grok',
+      spawnCaptured: vi.fn(async () => ({ stdout, stderr: '', exitCode: 0, timedOut: false })),
+      probeLogin: vi.fn(async () => 'unknown' as const), probeReady: async () => ({ ready: 'yes' as const }),
+      nowMs: Date.now, nowIso: () => new Date().toISOString() })
+    expect(await detector.status(definition.id)).toMatchObject({ installed: 'yes', resolvedCommand: '/fixture/grok' })
+  }
+)
 it('prefers qodercli over the desktop IDE launcher and never falls back to the bare qoder name', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kun-qoder-detection-'))
   try {

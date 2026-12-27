@@ -146,7 +146,7 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
 }
 
 function ComposerSpeedSection({
-  t, locked, options, speedTier = 'standard', onSpeedTierChange
+  t, options, speedTier = 'standard', onSpeedTierChange
 }: ComposerModelPanelProps & { options: ComposerSpeedOption[] }): ReactElement {
   const selected = options.some((option) => option.id === speedTier) ? speedTier : 'standard'
   const labelFor = (option: ComposerSpeedOption): string => option.name?.trim() || t(
@@ -167,9 +167,9 @@ function ComposerSpeedSection({
               role="radio"
               aria-checked={checked}
               data-composer-speed={option.id}
-              disabled={locked}
+              disabled={!onSpeedTierChange}
               onClick={() => { if (!checked) onSpeedTierChange?.(option.id) }}
-              className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-ds-hover disabled:cursor-default ${checked ? 'bg-ds-hover' : ''}`}
+              className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-left enabled:hover:bg-ds-hover disabled:cursor-default ${checked ? 'bg-ds-hover' : ''}`}
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium text-ds-ink">{labelFor(option)}</span>
@@ -294,7 +294,7 @@ function ComposerReasoningSection({
 function ComposerModelList({
   t, groups, selectedProviderId, currentModel, emptyModelMessage, needsProviderSetup,
   onConfigureProviders, onPickModel, onClose, currentReasoning, reasoningOptions,
-  engines, inlineEffort, reasoningEnabled, onReasoningChange, locked, modelsLocked, beforeModels
+  engines, inlineEffort, reasoningEnabled, onReasoningChange, locked, modelsLocked = locked, beforeModels
 }: ComposerModelPanelProps): ReactElement {
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState(() => initialExpandedModelGroups(groups, selectedProviderId))

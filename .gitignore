@@ -60,6 +60,7 @@ TestResults.xml
 .kun-design/
 .kun/images/
 .kun/research/
+.kun/tmp/
 # Generated images from releases before the Kun directory migration.
 .deepseekgui-images/
 .kun-canvas/

@@ -57,10 +57,10 @@ export function SettingsFeatureCard({
       {children ? (
         switchable ? (
           <SettingsReveal open={enabled}>
-            <div className="ds-settings-feature-body divide-y divide-ds-border-muted">{children}</div>
+            <div className="ds-settings-feature-body">{children}</div>
           </SettingsReveal>
         ) : (
-          <div className="ds-settings-feature-body divide-y divide-ds-border-muted">{children}</div>
+          <div className="ds-settings-feature-body">{children}</div>
         )
       ) : null}
     </section>

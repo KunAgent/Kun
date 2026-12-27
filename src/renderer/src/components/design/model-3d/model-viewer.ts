@@ -1,9 +1,11 @@
 import type { Design3dScene } from '@shared/design-3d'
+import type { DesignModelReadResult } from '@shared/design-model-file'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { loadDesignModel } from '../../../design/model-3d/load-model'
-import { buildPrimitives, centerModel, disposeModel, frameModel, type ModelView } from './model-scene'
+import { ModelPlayback } from './model-playback'
+import { buildPrimitives, centerModel, disposeModel, frameModel, visibleModelBounds, type ModelView } from './model-scene'
 
 export type ViewerStatus = 'loading' | 'ready' | 'webgl' | 'read' | 'invalid' | 'complex' | 'external'
 
@@ -15,13 +17,15 @@ export function bufferSize(width: number, height: number, dpr: number, maxEdge =
 }
 
 // Called synchronously after render, before the browser clears the WebGL back buffer.
-export function captureThumbnail(source: HTMLCanvasElement): string | null {
+export function captureThumbnail(source: HTMLCanvasElement | HTMLImageElement): string | null {
   try {
     const copy = document.createElement('canvas')
     const context = copy.getContext('2d')
     if (!context) return null
     for (const edge of [768, 512, 384]) {
-      const [width, height] = bufferSize(source.width, source.height, 1, edge)
+      const [width, height] = 'naturalWidth' in source
+        ? bufferSize(source.naturalWidth, source.naturalHeight, 1, edge)
+        : bufferSize(source.width, source.height, 1, edge)
       copy.width = width
       copy.height = height
       context.drawImage(source, 0, 0, width, height)
@@ -60,12 +64,31 @@ export function mountViewer(
   source: Design3dScene,
   workspaceRoot: string,
   setStatus: (status: ViewerStatus) => void,
+  firstFrame: (canvas: HTMLCanvasElement | null) => void,
+  previewBytes?: ArrayBuffer
+) {
+  // Generated GLB stays in memory and passes the same guarded loader as imports.
+  if (previewBytes) return mountViewerWithReader(host,
+    { version: 1, background: source.background, model: 'preview.glb' },
+    async () => ({ ok: true, bytes: previewBytes }), setStatus, firstFrame)
+  return mountViewerWithReader(host, source,
+    path => window.kunGui?.readDesignModel?.({ workspaceRoot, path }), setStatus, firstFrame)
+}
+
+// Offline exports use this same renderer, with their embedded bytes as the
+// only possible source. The standalone bundle never needs a preload bridge.
+export function mountViewerWithReader(
+  host: HTMLDivElement,
+  source: Design3dScene,
+  read: (path: string) => Promise<DesignModelReadResult> | undefined,
+  setStatus: (status: ViewerStatus) => void,
   firstFrame: (canvas: HTMLCanvasElement | null) => void
 ) {
   const scene = new THREE.Scene()
   const model = new THREE.Group()
   const camera = new THREE.PerspectiveCamera(38)
   const target = new THREE.Vector3()
+  let playback: ModelPlayback | undefined
   let renderer: THREE.WebGLRenderer | undefined
   let environment: ReturnType<typeof studioLighting>
   let observer: ResizeObserver | undefined
@@ -84,7 +107,7 @@ export function mountViewer(
   function fit(next: ModelView): void {
     if (!half) return
     const distance = frameModel(camera, half, next)
-    target.set(0, 0, 0)
+    camera.position.add(target)
     if (controls) {
       controls.target.copy(target)
       controls.minDistance = half.length() * 0.05
@@ -95,6 +118,13 @@ export function mountViewer(
   }
 
   function view(next: ModelView): void {
+    // Refit to edited, visible geometry without changing any exported transform.
+    const bounds = visibleModelBounds(model)
+    const size = bounds.getSize(new THREE.Vector3())
+    if (size.lengthSq() > 0 && Number.isFinite(size.lengthSq())) {
+      half = size.multiplyScalar(0.5)
+      bounds.getCenter(target)
+    }
     fit(next)
     requestRender()
   }
@@ -153,6 +183,7 @@ export function mountViewer(
       controls.addEventListener('change', change)
       canvas.tabIndex = 0
     } else if (!enabled && controls) {
+      playback?.stop()
       target.copy(controls.target)
       controls.removeEventListener('change', change)
       controls.dispose()
@@ -163,6 +194,7 @@ export function mountViewer(
 
   function dispose(): void {
     if (closed) return
+    playback?.dispose()
     setInteractive(false)
     closed = true
     if (pending !== undefined) cancelAnimationFrame(pending)
@@ -196,8 +228,9 @@ export function mountViewer(
     try {
       if (source.model) {
         stage = 'read'
-        if (!window.kunGui?.readDesignModel) return fail('read')
-        const result = await window.kunGui.readDesignModel({ workspaceRoot, path: source.model })
+        const request = read(source.model)
+        if (!request) return fail('read')
+        const result = await request
         if (closed) return
         if (!result.ok) return fail('read')
         stage = 'invalid'
@@ -207,6 +240,7 @@ export function mountViewer(
       } else {
         model.add(buildPrimitives(source.objects ?? []))
       }
+      playback = new ModelPlayback(model.children[0], requestRender)
       half = centerModel(model)
       scene.add(model)
       scene.background = new THREE.Color(source.background ?? '#f2f4f8')
@@ -216,7 +250,7 @@ export function mountViewer(
       canvas.className = 'block h-full w-full focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent'
       canvas.addEventListener('webglcontextlost', contextLost)
       host.appendChild(canvas)
-      environment = studioLighting(scene, renderer, !!source.model)
+      environment = studioLighting(scene, renderer, !!source.model || !!source.blender)
       observer = new ResizeObserver(requestRender)
       observer.observe(host)
       window.addEventListener('resize', requestRender)
@@ -228,5 +262,11 @@ export function mountViewer(
 
   // Avoid starting a read or allocating a WebGL context for a discarded StrictMode mount.
   queueMicrotask(() => void start())
-  return { dispose, view, zoom, setInteractive }
+  function runtime() {
+    if (closed || !rendered || !controls || !renderer || !playback) return
+    return { scene, root: model.children[0], camera, canvas: renderer.domElement, controls, playback, requestRender }
+  }
+  return { dispose, view, zoom, setInteractive, runtime }
 }
+
+export type ModelRuntime = NonNullable<ReturnType<ReturnType<typeof mountViewer>['runtime']>>

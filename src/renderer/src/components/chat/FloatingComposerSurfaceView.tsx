@@ -1,3 +1,6 @@
+import { ActivityGlyph } from '../icons/ActivityGlyph'
+import { TurnLifecycleStatus } from './TurnLifecycleStatus'
+import { ComposerTermHint } from '../../term-learning/ComposerTermHint'
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { nativePermissionPreview } from '../../lib/harness-native-permission'
 import { selectedNativeAgentPreview, useHarnessNativeAgentStore } from '../../lib/harness-native-agent'
@@ -27,7 +30,7 @@ import { MODEL_REASONING_EFFORTS } from '@shared/app-settings-types-provider'
 import { hasWorkbenchCapabilityConstraints } from '../../../../../kun/src/contracts/thread-workbench-origin'
 import { composerToolbarFitRef } from './composer-toolbar-fit'
 import { composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
-import { FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
+import { ComposerStopButton, FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
 import { ScheduledSendTriggerButton } from './ScheduledSendPopover'
 import { FloatingComposerInterruptSlot } from './FloatingComposerInterruptSlot'
 import { ComposerPredictionPreview } from './composer-prediction-preview'
@@ -45,12 +48,10 @@ import type { TrayKindId } from './composer-tray/tray-kind'
 export function FloatingComposerSurfaceView({
   context,
   aboveInput,
-  topicControls,
   openTrayKind
 }: {
   context: FloatingComposerRenderContext
   aboveInput?: ReactNode
-  topicControls?: ReactNode
   openTrayKind?: TrayKindId | null
 }): ReactElement {
   const {
@@ -62,7 +63,7 @@ export function FloatingComposerSurfaceView({
     Square, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread,
     activeThreadId, adeComposer, adeComposerEnabled, attachmentUploadEnabled, attachmentUploadError, attachments, busy,
     collaborationError, dismissCollaborationError,
-    canChangeModel, canCompose, canEditComposer, canOpenComposerMenu,
+    canChangeModel, canChangeSpeed, canCompose, canEditComposer, canOpenComposerMenu,
     canToggleWorktreeMode, compact, composerFastMode, composerSpeedTier, composerMenuButtonRef, composerMenuOpen, composerShellRef,
     composerModel, composerModelGroups, composerPickList, composerProviderId,
     composerReasoningEffort, contextChips, designTaskProfile, designProfileLocked, dictation, draft, effectiveWorkspaceRoot,
@@ -77,13 +78,13 @@ export function FloatingComposerSurfaceView({
     onWorktreeBranchChange, openSettings, placeholder, primaryActionDisabled,
     primaryActionKind, primaryActionLabel, primaryActionLoading, prediction, promptEnhance, queuedMessages,
     route, runtimeReady, scheduledSendDisabled, showComposerMenuButton,
-    showExecutionSettingsPicker, showProviderInModelLabel, showScheduledSendButton, showToolbarStartControls,
+    showExecutionSettingsPicker, showProviderInModelLabel, showScheduledSendButton, showToolbarStartControls: hasToolbarStart,
     showVoiceDictation, showWorkspaceControls, side, stretchModelPicker, t, useWorktreePool,
     taskSurface, taskSurfaceLocked, emptyTaskLayout, onTaskSurfaceChange, onNewRequirement,
     agentSwitcher, worktreeBranch, composerSendKey
   } = context
-  const hasToolbarStart = showToolbarStartControls || Boolean(topicControls)
   const interrupt = (context.composerInterrupt ?? null) as ComposerInterrupt | null
+  const queueDraft = primaryActionKind === 'queue' && !context.highlightedSlashCommand && !context.canSetGoalPanelDraft
   const composerHarnessId = useChatStore((state) => state.composerHarnessId)
   const rawProviderId = useChatStore((state) => state.composerProviderId)
   const rawModelGroups = useChatStore((state) => state.composerModelGroups)
@@ -122,7 +123,7 @@ export function FloatingComposerSurfaceView({
     return true
   }
   const manageAgent = (harnessId?: string): void => {
-    useHarnessStore.setState({ settingsHarnessId: harnessId ?? adeComposer?.harnessId })
+    useHarnessStore.setState({ settingsHarnessId: harnessId ?? adeComposer?.harnessId, settingsHarnessTab: harnessId ? 'connection' : undefined })
     openSettings('agentsHarnesses')
   }
   const modelPickList = kunComposer && (composerModelGroups.length || modelCatalogStatus !== 'ready')
@@ -139,6 +140,7 @@ export function FloatingComposerSurfaceView({
     hasTrayReference: !side && contextChips.some((chip: { kind: string }) => chip.kind === 'tray-reference'),
     openTrayKind: side ? null : openTrayKind, t
   })
+  const inputMetrics = compact ? 'ds-type-ui py-2' : 'ds-type-body py-2.5'
   const textareaPlaceholder = messageQuoteAttached
     ? t(side ? 'messageQuoteSidePlaceholder' : 'messageQuoteComposerPlaceholder')
     : documentQuoteAttached
@@ -157,7 +159,10 @@ export function FloatingComposerSurfaceView({
     harnessLabel: adeComposer.harnessLabel,
     credentialMode: adeComposer.credentialMode,
     ...(quotaProviderId ? { providerId: quotaProviderId } : {}),
+    quotaSelection,
     rows: adeComposer.rows,
+    discoverLocalAgents: runtimeReady && ['chat', 'ade', 'write'].includes(route) &&
+      typeof window !== 'undefined' && Boolean(window.kunGui?.runtimeRequest) && !window.kunGui.isRemoteWeb,
     loading: adeComposer.rowsLoading,
     workspaceRoots: adeComposer.workspaceRoots,
     supportsAdditionalRoots: adeComposer.supportsAdditionalRoots,
@@ -268,6 +273,13 @@ export function FloatingComposerSurfaceView({
         ) : null}
 
         {aboveInput}
+        <TurnLifecycleStatus threadId={activeThreadId ?? null} side={Boolean(side)}
+          external={Boolean(externalAgent || (side ? sideAgentControls?.harnessId && sideAgentControls.harnessId !== 'kun'
+            : activeThread?.harnessId && activeThread.harnessId !== 'kun'))}
+          showStop={interrupt?.kind === 'user-input'} onInterrupt={() => onInterrupt()} />
+        {!side && !interrupt && !goalInputMode && canEditComposer && (route === 'ade' || (route === 'chat' && taskSurface)) && (
+          <ComposerTermHint text={input} root={activeThread?.workspace || effectiveWorkspaceRoot} threadId={activeThreadId ?? null} composing={draft.composing} />
+        )}
         <div className="ds-composer-input-slot" data-composer-input-slot data-interrupt={interrupt?.kind}>
         {interrupt ? <FloatingComposerInterruptSlot interrupt={interrupt} compact={compact} t={t} /> : null}
         <div hidden={interrupt ? true : undefined} inert={interrupt ? true : undefined}
@@ -301,9 +313,9 @@ export function FloatingComposerSurfaceView({
             <textarea
               ref={draft.textareaRef}
               rows={1}
-              className={`ds-composer-textarea ds-no-drag col-start-1 row-start-1 block w-full min-w-0 resize-none break-words bg-transparent px-1 py-2.5 text-[15px] leading-[1.45] text-ds-ink placeholder:text-ds-faint focus:outline-none [overflow-wrap:anywhere] ${
+              className={`ds-composer-textarea ds-no-drag col-start-1 row-start-1 block w-full min-w-0 resize-none break-words bg-transparent px-1 ${inputMetrics} text-ds-ink placeholder:text-ds-faint focus:outline-none [overflow-wrap:anywhere] ${
                 canEditComposer ? '' : 'opacity-80'
-              } ${promptEnhance?.running ? 'text-ds-muted' : ''} ${compact ? 'text-[14px] py-2' : emptyTaskLayout ? 'min-h-[64px]' : 'min-h-[40px]'}`}
+              } ${promptEnhance?.running ? 'text-ds-muted' : ''} ${compact ? '' : emptyTaskLayout ? 'min-h-[64px]' : 'min-h-[40px]'}`}
               aria-label={prediction?.suggestion ? textareaPlaceholder : undefined}
               placeholder={prediction?.suggestion ? '' : textareaPlaceholder}
               value={input}
@@ -328,7 +340,7 @@ export function FloatingComposerSurfaceView({
               onKeyDown={handleComposerKeyDown}
             />
             {prediction?.suggestion ? (
-              <div className={`pointer-events-none col-start-1 row-start-1 min-w-0 px-1 leading-[1.45] [overflow-wrap:anywhere] ${compact ? 'py-2 text-[14px]' : 'py-2.5 text-[15px]'}`}>
+              <div className={`pointer-events-none col-start-1 row-start-1 min-w-0 px-1 [overflow-wrap:anywhere] ${inputMetrics}`}>
                 <ComposerPredictionPreview text={prediction.suggestion} onAccept={prediction.accept} />
               </div>
             ) : null}
@@ -466,7 +478,6 @@ export function FloatingComposerSurfaceView({
                     onOpenPermissionSettings={() => openSettings('agents')}
                   />
                 ) : null}
-                {topicControls}
               </div>
             ) : null}
             <div
@@ -558,6 +569,7 @@ export function FloatingComposerSurfaceView({
                       onComposerSpeedTierChange={onComposerSpeedTierChange}
                       showProviderInModelLabel={showProviderInModelLabel}
                       canChangeModel={canChangeModel}
+                      canChangeSpeed={canChangeSpeed}
                       stretch={stretchModelPicker || hasToolbarStart}
                       onOpenChange={externalAgent ? adeComposer?.onModelPickerOpen : undefined}
                       onComposerModelChange={onComposerModelChange}
@@ -620,7 +632,7 @@ export function FloatingComposerSurfaceView({
                     </button>
                   ) : null}
                   {!side && promptEnhance?.visible ? <ComposerPromptEnhanceButton enhance={promptEnhance} t={t} /> : null}
-                  {primaryActionKind === 'queue' && !context.sourceConfirming && !compact && composerSendKey !== 'shiftEnter' ? (
+                  {queueDraft && !context.sourceConfirming && !compact && composerSendKey !== 'shiftEnter' ? (
                     <span className="ds-composer-queue-hint shrink-0 whitespace-nowrap px-1 text-[12px] text-ds-faint">
                       {t('composerDock.enterToQueue')}
                     </span>
@@ -632,7 +644,7 @@ export function FloatingComposerSurfaceView({
                       onSchedule={handleScheduledSend}
                     />
                   ) : null}
-                  <FloatingComposerPrimaryAction kind={primaryActionKind ?? 'submit'} label={primaryActionLabel}
+                  <FloatingComposerPrimaryAction kind={primaryActionKind ?? 'submit'} label={primaryActionLabel} queueDraft={queueDraft}
                     disabled={primaryActionDisabled === true} loading={primaryActionLoading === true}
                     onInterrupt={() => onInterrupt()} onSubmit={handlePrimaryAction} t={t} />
                 </>
@@ -640,12 +652,11 @@ export function FloatingComposerSurfaceView({
             </div>
           </div> : <div className="ds-composer-toolbar flex min-h-10 items-center gap-2 px-1 text-xs text-ds-faint"
             data-composer-waiting-for-kun role="status" aria-live="polite">
-            {!runtimeOffline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>{t(runtimeOffline ? 'composerOfflineHint' : 'waitingForKun')}</span>
-            {primaryActionKind === 'interrupt' ? <button type="button" onClick={() => onInterrupt()}
-              aria-label={t('interrupt')} className="ml-auto flex h-10 w-10 items-center justify-center rounded-full">
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </button> : null}
+            {!runtimeOffline && <ActivityGlyph action="working" size={16} />}
+            <span className="min-w-0 flex-1">{t(runtimeOffline ? 'composerOfflineHint' : 'waitingForKun')}</span>
+            {(primaryActionKind === 'interrupt' || primaryActionKind === 'queue') && (
+              <ComposerStopButton hasDraft={primaryActionKind === 'queue'} onInterrupt={() => onInterrupt()} t={t} />
+            )}
           </div>}
         </div>
         {runtimeReady ? <FloatingComposerFooterView context={context} /> : null}

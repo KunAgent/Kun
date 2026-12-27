@@ -158,7 +158,7 @@ export function WriteEditorGroups({
   // A full-page view (library / discover) owns the whole center; the other
   // group (a paper's NOTES) stays mounted but hidden until a reader or
   // document tab is focused again.
-  const expandedGroupId = splitActive && activePaperViewId(editorLayout)
+  const expandedGroupId = splitActive && (focusMode || activePaperViewId(editorLayout))
     ? editorLayout.focusedGroupId
     : null
   const quickOpenFiles = useMemo(() => {
@@ -292,7 +292,7 @@ export function WriteEditorGroups({
             ) : (
               <>
                 {focused && document && document.kind !== 'image' && document.kind !== 'latex' ? focusedToolbar : null}
-                {focused && document && document.kind !== 'latex' ? paperBar : null}
+                {!focusMode && focused && document && document.kind !== 'latex' ? paperBar : null}
                 <WriteEditorGroupContent
                   document={document}
                   whiteboard={board}
@@ -347,7 +347,7 @@ export function WriteEditorGroups({
                     else clearPresentationViewForGroup(group.id, source)
                   }}
                   onSaveShortcut={() => {
-                    if (path) void saveWorkDocumentExplicitly(() => saveDocument(workspaceRoot, path, { resolveExternalConflict: 'keep-local' }))
+                    if (path) void saveWorkDocumentExplicitly(() => saveDocument(workspaceRoot, path))
                   }}
                   onImagePasteSaved={() => { setFileError(null); void refreshWorkspace(workspaceRoot) }}
                   onImagePasteError={setFileError}
@@ -362,7 +362,7 @@ export function WriteEditorGroups({
                   onboarding={group.id === 'primary' && onboardingDecision === 'show'}
                   workspaceLoading={group.id === 'primary' && onboardingDecision === 'pending' && !settingsError && !treeError}
                 />
-                {focused && document && document.kind !== 'image' ? focusedStatusBar : null}
+                {!focusMode && focused && document && document.kind !== 'image' ? focusedStatusBar : null}
               </>
             )}
           </section>

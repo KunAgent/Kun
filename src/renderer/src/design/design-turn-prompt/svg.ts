@@ -2,6 +2,7 @@ import { WRITE_PROTOTYPE_MAX_TEXT_CHARS } from '@shared/write-prototype'
 import { DESIGN_CRAFT_LINES, formatDesignContextLines } from '../design-context'
 import type { DesignTurnOptions } from './shared'
 import { formatContextLocationLines } from './shared'
+import { boardContextLines } from './board-context'
 import { formatProjectDesignSystemLines } from './html-and-canvas'
 
 export function buildSvgTurnPrompt(options: DesignTurnOptions): string {
@@ -35,6 +36,7 @@ export function buildSvgTurnPrompt(options: DesignTurnOptions): string {
     '- fade: { "targetId": "label", "kind": "attribute", "attributeName": "opacity", "values": [0,1], "durationMs": 500 }',
     '- path draw: { "targetId": "logo-path", "kind": "path-draw", "durationMs": 900 }'
   ]
+  lines.push(...boardContextLines(options.canvasSnapshot))
   const contextLines = formatContextLocationLines(options.contextLocations)
   if (contextLines.length > 0) lines.push('', ...contextLines)
   const designContext = formatDesignContextLines(options.designContext)

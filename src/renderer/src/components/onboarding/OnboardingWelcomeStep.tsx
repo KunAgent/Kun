@@ -1,5 +1,5 @@
 import { ProductAnalyticsConsent } from '../../product-analytics/PrivacyControl'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { Check, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { APP_LOCALE_OPTIONS, type AppLocale } from '@shared/app-locales'
@@ -20,7 +20,8 @@ function ThemeArt({ theme }: { theme: ThemePref }): ReactElement {
   )
 }
 
-export function OnboardingWelcomeStep({ locale, theme, onLocale, onTheme }: {
+export function OnboardingWelcomeStep({ locale, theme, onLocale, onTheme, children }: {
+  children?: ReactNode
   locale: AppLocale
   theme: ThemePref
   onLocale: (locale: AppLocale) => void
@@ -29,7 +30,7 @@ export function OnboardingWelcomeStep({ locale, theme, onLocale, onTheme }: {
   const { t } = useTranslation('settings')
   return (
     <>
-      <ProductAnalyticsConsent freshOnly />
+      {children}
       <section aria-labelledby="kun-onb-language">
         <div className="kun-onb-section-label">
           <span id="kun-onb-language">{t('onboarding.welcome.language')}</span>
@@ -87,6 +88,7 @@ export function OnboardingWelcomeStep({ locale, theme, onLocale, onTheme }: {
         <Info size={16} strokeWidth={1.8} aria-hidden="true" />
         <span>{t('onboarding.welcome.note')}</span>
       </div>
+      <ProductAnalyticsConsent freshOnly />
     </>
   )
 }

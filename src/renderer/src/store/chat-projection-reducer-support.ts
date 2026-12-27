@@ -1,3 +1,4 @@
+import { reconcileUserInput } from './user-input-resolution'
 import type { ChatBlock, ThreadDeltaEvent, ToolBlock, ToolEventPayload } from '../agent/types'
 import {
   dedupeTimelineTextBlocks,
@@ -555,12 +556,6 @@ function detailRecord(detail: string | undefined): Record<string, unknown> | und
   }
 }
 
-export function isUserInputInterruptError(message: string | undefined): boolean {
-  if (!message) return false
-  const normalized = message.trim().toLowerCase()
-  return normalized.includes('interrupt') || normalized.includes('cancelled') || normalized.includes('canceled')
-}
-
 export function upsertTimelineBlock(blocks: ChatBlock[], incoming: ChatBlock): ChatBlock[] {
   return upsertTimelineBlockAtCanonicalPosition(incoming, blocks)
 }
@@ -639,6 +634,7 @@ export function reconcileSnapshotBlocks(current: ChatBlock[], persisted: ChatBlo
   )
   return canonicalPersisted.map((block) => {
     const existing = currentByIdentity.get(`${block.kind}:${block.id}`)
+    if (existing?.kind === 'user_input' && block.kind === 'user_input') return reconcileUserInput(existing, block)
     return existing && sameStableTimelineBlock(existing, block) ? existing : block
   })
 }
@@ -659,6 +655,7 @@ export function reconcileSnapshotTurn(
   )
   const stablePersistedTurn = persistedTurn.map((block) => {
     const existing = currentByIdentity.get(`${block.kind}:${block.id}`)
+    if (existing?.kind === 'user_input' && block.kind === 'user_input') return reconcileUserInput(existing, block)
     return existing && sameStableTimelineBlock(existing, block) ? existing : block
   })
   const explicitTargetIndexes = current.flatMap((block, index) =>

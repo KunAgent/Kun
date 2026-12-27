@@ -82,7 +82,7 @@ describe('reader selections go to the Work assistant', () => {
   it('does not bind a pending old highlight to replacement PDF bytes', async () => {
     await capture()
     await act(async () => tree!.update(createElement(Hook, { versionHash: 'b'.repeat(64) })))
-    await act(async () => selection.addHighlight('yellow'))
+    await act(async () => { selection.addHighlight('yellow') })
     expect(usePaperMarksStore.getState().items).toHaveLength(0)
   })
 

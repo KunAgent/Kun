@@ -9,6 +9,7 @@
  * explicit reference marker. The byte store itself is a thin layer on top.
  */
 
+import { detachedText } from '../shared/detached-text.js'
 import { createHash } from 'node:crypto'
 
 export function artifactId(content: string | Buffer): string {
@@ -40,7 +41,7 @@ export function summarizeForModel(input: {
 }): ArtifactSummary {
   const content = input.content
   const byteSize = Buffer.byteLength(content, 'utf8')
-  const lineCount = content.length === 0 ? 0 : content.split('\n').length
+  const lineCount = countLines(content)
   const id = artifactId(content)
   const maxInline = Math.max(0, input.maxInlineChars)
 
@@ -60,7 +61,7 @@ export function summarizeForModel(input: {
   const omittedLines = Math.max(0, lineCount - countLines(head) - countLines(tail))
   const marker = referenceMarker(id, omittedChars, omittedLines)
   const inline = tail ? `${head}\n${marker}\n${tail}` : `${head}\n${marker}`
-  return { artifactId: id, byteSize, lineCount, inline, truncated: true }
+  return { artifactId: id, byteSize, lineCount, inline: detachedText(inline), truncated: true }
 }
 
 function referenceMarker(id: string, omittedChars: number, omittedLines: number): string {
@@ -68,7 +69,12 @@ function referenceMarker(id: string, omittedChars: number, omittedLines: number)
 }
 
 function countLines(text: string): number {
-  return text.length === 0 ? 0 : text.split('\n').length
+  if (!text.length) return 0
+  let lines = 1
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) lines++
+  }
+  return lines
 }
 
 function clampRatio(value: number): number {

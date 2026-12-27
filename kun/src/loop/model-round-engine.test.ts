@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ModelRequest, ModelStreamChunk } from '../ports/model-client.js'
 import type { CacheRequestSignature } from '../cache/cache-diagnostics.js'
 import type { TurnItem } from '../contracts/items.js'
+import { ModelRoundTiming } from './model-round-timing.js'
 import { ModelRoundEngine, type ModelRoundEngineDeps } from './model-round-engine.js'
 
 const usage = {
@@ -82,6 +83,7 @@ function requestSummary(request: ModelRequest) {
 
 function harness(values: readonly ModelStreamChunk[]) {
   const trace: string[] = []
+  const responses: Array<Record<string, unknown> | undefined> = []
   const requests: ModelRequest[] = []
   const cacheSignatures: CacheRequestSignature[] = []
   const recordedEvents: Array<Parameters<ModelRoundEngineDeps['events']['record']>[0]> = []
@@ -152,7 +154,10 @@ function harness(values: readonly ModelStreamChunk[]) {
     ids: {
       next: (prefix) => `${prefix}_${++id}`
     },
-    recordPipelineStage: async (_threadId, _turnId, stage) => { trace.push(`stage:${stage}`) },
+    recordPipelineStage: async (_threadId, _turnId, stage, details) => {
+      trace.push(`stage:${stage}`)
+      if (stage === 'response_received') responses.push(details)
+    },
     recordGoalUsage: async () => { trace.push('goal:usage') },
     rememberFailure: () => { trace.push('failure') },
     recordToolCallLimit: async () => { trace.push('limit') }
@@ -161,6 +166,7 @@ function harness(values: readonly ModelStreamChunk[]) {
   const controller = new AbortController()
   return {
     trace,
+    responses,
     requests,
     cacheSignatures,
     recordedEvents,
@@ -526,33 +532,47 @@ describe('ModelRoundEngine', () => {
     )
   })
 
-  it('flushes a low-volume delta while the provider is paused and leaves no timer behind', async () => {
+  it('flushes the first burst on the next tick, batches the tail and releases timers', async () => {
     vi.useFakeTimers()
     try {
+      let resume!: () => void
+      const next = new Promise<void>(resolve => { resume = resolve })
       let releaseProvider!: () => void
       let providerWaiting!: () => void
       const providerGate = new Promise<void>((resolve) => { releaseProvider = resolve })
       const waiting = new Promise<void>((resolve) => { providerWaiting = resolve })
       const test = harness([])
       const stream = async function *(): AsyncIterable<ModelStreamChunk> {
-        yield { kind: 'assistant_text_delta', text: 'live' }
+        yield { kind: 'assistant_reasoning_delta', text: 'think' }
+        await next
+        yield { kind: 'assistant_text_delta', text: 'li' }
+        yield { kind: 'assistant_text_delta', text: 've' }
         providerWaiting()
         await providerGate
+        yield { kind: 'assistant_text_delta', text: ' tail' }
+        await new Promise(resolve => setTimeout(resolve, 50))
         yield { kind: 'completed', stopReason: 'stop' }
       }
       test.setStream(() => stream())
 
       const running = test.run()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(test.recordedEvents[0]).toMatchObject({ kind: 'assistant_reasoning_delta', item: { text: 'think' } })
+      resume()
       await waiting
-      expect(test.recordedEvents).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(40)
       expect(test.recordedEvents).toHaveLength(1)
-      expect(test.recordedEvents[0]).toMatchObject({
+      await vi.advanceTimersByTimeAsync(1)
+      expect(test.recordedEvents).toHaveLength(2)
+      expect(test.recordedEvents[1]).toMatchObject({
         kind: 'assistant_text_delta',
         item: { text: 'live' }
       })
 
       releaseProvider()
+      await vi.advanceTimersByTimeAsync(30)
+      expect(test.recordedEvents).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(21)
+      expect(test.recordedEvents[2]).toMatchObject({ deltaOffset: 4, item: { text: ' tail' } })
       await expect(running).resolves.toEqual(expect.objectContaining({ kind: 'completed' }))
       expect(vi.getTimerCount()).toBe(0)
     } finally {
@@ -648,6 +668,79 @@ describe('ModelRoundEngine', () => {
       kind: 'error', code: 'model_error_without_message',
       message: expect.stringContaining('without returning a diagnostic message')
     })
+  })
+
+  it('pairs response timing only with the current attempt, excluding progress and empty text', () => {
+    vi.useFakeTimers()
+    try {
+      const timing = new ModelRoundTiming()
+      vi.advanceTimersByTime(2)
+      const late = timing.onDispatch(10)
+      vi.advanceTimersByTime(7)
+      const current = timing.onDispatch(0)
+      late()
+      timing.observe({ kind: 'assistant_text_delta', text: '' })
+      expect(timing.summary()).toEqual({ wireAttempts: 2, preWireMs: 2, connectMs: 0 })
+      vi.advanceTimersByTime(4)
+      current()
+      vi.advanceTimersByTime(3)
+      timing.observe({ kind: 'assistant_reasoning_delta', text: 'first' })
+      vi.advanceTimersByTime(1)
+      timing.observe({ kind: 'assistant_text_delta', text: 'answer' })
+      vi.advanceTimersByTime(2)
+      timing.committedText()
+      expect(timing.summary()).toEqual({ wireAttempts: 2, preWireMs: 2, connectMs: 0, wireToResponseMs: 4,
+        responseToContentMs: 3, firstContentMs: 16, textCommitMs: 2 })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not silently treat unknown cache usage on an earlier retry as a cache hit', async () => {
+    const warm = { ...usage, cacheHitTokens: 3, cacheMissTokens: 0, cacheHitRate: 1 }
+    const test = harness([
+      { kind: 'usage', usage: { ...warm, attemptAccounting: {
+        requestId: 'private-id', usageKnown: true, responseUsageKnown: true, totals: warm,
+        attempts: [usage, warm].map((reading, i) => ({ attemptId: `private-${i}`, providerId: 'p', modelId: 'm',
+          dispatched: true, usageKnown: true, usage: reading }))
+      } } }, { kind: 'completed', stopReason: 'stop' }
+    ])
+    await test.run()
+    expect(test.responses[0]?.incompleteCache).toBe(true)
+    expect(test.responses[0]?.incompleteUsage).toBeUndefined()
+    expect(JSON.stringify(test.responses)).not.toContain('private-')
+  })
+
+  it.each([true, false])('does not let the final charge hide an unpriced dispatched retry (%s)', async dispatched => {
+    const priced = { ...usage, costUsd: 0.01 }
+    const test = harness([
+      { kind: 'usage', usage: { ...priced, attemptAccounting: {
+        requestId: 'private-id', usageKnown: true, responseUsageKnown: true, totals: priced,
+        attempts: [
+          { attemptId: 'private-retry', providerId: 'p', modelId: 'm', dispatched, usageKnown: true, usage },
+          { attemptId: 'private-paid', providerId: 'p', modelId: 'm', dispatched: true, usageKnown: true, usage: priced }
+        ]
+      } } }, { kind: 'completed', stopReason: 'stop' }
+    ])
+    await test.run()
+    expect(test.responses[0]?.incompleteCost).toBe(dispatched || undefined)
+    expect(test.responses[0]?.incompleteUsage).toBeUndefined()
+    expect(JSON.stringify(test.responses)).not.toContain('private-')
+  })
+
+  it.each([true, false])('flags unmetered attempts only if dispatched (%s)', async dispatched => {
+    const test = harness([
+      { kind: 'usage', usage: { ...usage, attemptAccounting: {
+        requestId: 'private-id', usageKnown: true, responseUsageKnown: true, totals: usage,
+        attempts: [
+          { attemptId: 'private-retry', providerId: 'p', modelId: 'm', dispatched, usageKnown: false },
+          { attemptId: 'private-success', providerId: 'p', modelId: 'm', dispatched: true, usageKnown: true }
+        ]
+      } } },
+      { kind: 'completed', stopReason: 'stop' }
+    ])
+    expect((await test.run()).kind).toBe('completed')
+    expect(test.responses).toHaveLength(1)
+    expect(test.responses[0]?.incompleteUsage).toBe(dispatched || undefined)
+    expect(JSON.stringify(test.responses)).not.toContain('private-')
   })
 
   it('keeps usage-only successful streams replayable through the coordinator safety net', async () => {

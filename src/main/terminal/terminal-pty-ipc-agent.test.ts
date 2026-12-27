@@ -6,7 +6,9 @@ vi.mock('../../../kun/src/process/owned-process.js', () => ({
   registerOwnedProcessGroup: vi.fn(async () => ({ stop: vi.fn(async () => {}) }))
 }))
 
-import { registerTerminalPtyIpc } from './terminal-pty-ipc'
+import { registerTerminalPtyIpc, type RegisterTerminalPtyIpcOptions } from './terminal-pty-ipc'
+import { registerOwnedProcessGroup } from '../../../kun/src/process/owned-process.js'
+import { TERMINAL_MAX_SESSIONS } from '../../shared/terminal'
 import { prepareWindowsOwnedPty, stopWindowsOwnedProcess } from '../../../kun/src/process/owned-process-windows.js'
 
 vi.mock('../../../kun/src/process/owned-process-windows.js', () => ({
@@ -18,6 +20,7 @@ type PtySpawn = Pick<typeof import('node-pty'), 'spawn'>['spawn']
 type FakePtyModule = {
   spawn: PtySpawn
   written: string[]
+  kill: () => void
   dataCb?: (chunk: string) => void
   exitCb?: (result: { exitCode: number; signal?: number }) => void
   spawnArgs?: { file: string; args: string[]; options: { env?: Record<string, string> } }
@@ -30,6 +33,7 @@ function fakePtyModule(): FakePtyModule {
   }
   const holder: FakePtyModule = {
     written: [],
+    kill: vi.fn(() => emitExit({ exitCode: 1 })),
     spawn(file: string, args: string | string[], options): IPty {
       const argv = Array.isArray(args) ? args : [args]
       // POSIX gate wraps the spawn as `/bin/sh -c script kun-pty-gate
@@ -50,7 +54,7 @@ function fakePtyModule(): FakePtyModule {
         },
         write: (data: string) => { holder.written.push(data) },
         resize: vi.fn(),
-        kill: vi.fn(() => emitExit({ exitCode: 1 })),
+        kill: holder.kill,
         process: 'sh'
       } as unknown as IPty
       holder.spawnArgs = { file, args: argv, options: options as { env?: Record<string, string> } }
@@ -65,7 +69,7 @@ type RuntimeFetch = (path: string, init?: { method?: string; body?: string }) =>
 function setup(
   runtimeFetch: RuntimeFetch,
   ptyModule: FakePtyModule = fakePtyModule(),
-  extra: { resolveKunCli?: () => Promise<{ binDir: string; cliPath: string } | null> } = {}
+  extra: Pick<RegisterTerminalPtyIpcOptions, 'resolveKunCli' | 'loadPty'> = {}
 ) {
   const handlers = new Map<string, (...args: never[]) => unknown>()
   const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
@@ -76,7 +80,7 @@ function setup(
     send: vi.fn()
   })
   const mainWindow = { isDestroyed: () => false, webContents: sender }
-  registerTerminalPtyIpc({
+  const controller = registerTerminalPtyIpc({
     ipcMain: {
       handle: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler)
     } as never,
@@ -88,6 +92,7 @@ function setup(
     ...extra
   })
   return {
+    controller,
     sender,
     mainFrame,
     ptyModule,
@@ -113,6 +118,151 @@ function fakeRuntime(calls: Array<{ path: string; body: unknown }>): RuntimeFetc
     return new Response('{}', { status: 200 })
   }
 }
+
+describe.skipIf(process.platform === 'win32')('terminal session accounting', () => {
+  it('reclaims 100 naturally exited sessions without killing dead PIDs or accumulating listeners', async () => {
+    const modules: FakePtyModule[] = []
+    const { controller, call, sender } = setup(fakeRuntime([]), undefined, {
+      loadPty: async () => {
+        const backend = fakePtyModule()
+        modules.push(backend)
+        return backend
+      }
+    })
+    const stops = vi.fn(async () => {})
+    for (let i = 0; i < 100; i++) {
+      vi.mocked(registerOwnedProcessGroup).mockResolvedValueOnce({ stop: stops })
+      expect(await call('terminal:create', { sessionId: `exit-${i}` })).toMatchObject({ ok: true })
+      expect(controller.hasOpenOrPendingSessions()).toBe(true)
+      modules[i].exitCb!({ exitCode: 0 })
+    }
+    await vi.waitFor(() => expect(controller.hasOpenOrPendingSessions()).toBe(false))
+    expect(controller.listSessionIds()).toEqual([])
+    expect(stops).toHaveBeenCalledTimes(100)
+    expect(sender.listenerCount('destroyed')).toBe(1)
+    expect(sender.send.mock.calls.filter(([name]) => name === 'terminal:exit')).toHaveLength(100)
+    for (const backend of modules) expect(backend.kill).not.toHaveBeenCalled()
+  })
+
+  it('reserves distinct IDs before backend load and allows coalescing and live replay at capacity', async () => {
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const modules: FakePtyModule[] = []
+    const loadPty = vi.fn(async () => {
+      await blocked
+      const backend = fakePtyModule()
+      modules.push(backend)
+      return backend
+    })
+    const { controller, call, sender } = setup(fakeRuntime([]), undefined, { loadPty })
+    const create = (sessionId: string) => call('terminal:create', { sessionId })
+    const requests = Array.from({ length: 32 }, (_, i) => create(`tab-${i}`))
+    const duplicate = create('tab-0')
+    expect(controller.hasOpenOrPendingSessions()).toBe(true)
+    expect(controller.listSessionIds()).toEqual([])
+    release()
+    const results = await Promise.all(requests)
+    expect(loadPty).toHaveBeenCalledTimes(TERMINAL_MAX_SESSIONS)
+    for (const result of results.slice(0, 16)) expect(result).toMatchObject({ ok: true })
+    for (const result of results.slice(16)) expect(result).toMatchObject({ ok: false, message: expect.stringContaining('limit 16') })
+    expect(await duplicate).toEqual(results[0])
+    expect(controller.listSessionIds()).toHaveLength(16)
+    modules[0].dataCb!('live output')
+    sender.send.mockClear()
+    expect(await create('tab-0')).toMatchObject({ ok: true, replayed: true })
+    expect(sender.send).toHaveBeenCalledWith('terminal:data', { sessionId: 'tab-0', data: expect.stringContaining('live output') })
+    expect(await create('extra')).toMatchObject({ ok: false })
+    modules[1].exitCb!({ exitCode: 0 })
+    expect(await create('extra')).toMatchObject({ ok: true })
+    await controller.disposeAllAndWait()
+    expect(controller.hasOpenOrPendingSessions()).toBe(false)
+  })
+
+  it('releases failed reservations and cancels a replacement queued behind the old tree', async () => {
+    let finish!: () => void
+    const sweep = new Promise<void>((resolve) => { finish = resolve })
+    vi.mocked(registerOwnedProcessGroup).mockResolvedValueOnce({ stop: () => sweep })
+    const backend = fakePtyModule()
+    const loadPty = vi.fn(async () => backend).mockRejectedValueOnce(new Error('load failed'))
+    const { controller, call } = setup(fakeRuntime([]), undefined, { loadPty })
+    const sessionId = 'retry'
+    await expect(call('terminal:create', { sessionId })).rejects.toThrow('load failed')
+    expect(controller.hasOpenOrPendingSessions()).toBe(false)
+    expect(await call('terminal:create', { sessionId })).toMatchObject({ ok: true })
+    backend.exitCb!({ exitCode: 0 })
+    const replacement = call('terminal:create', { sessionId })
+    await Promise.resolve()
+    const closing = call('terminal:dispose', sessionId)
+    finish()
+    expect(await replacement).toMatchObject({ ok: false })
+    expect(await closing).toBe(true)
+    expect(loadPty).toHaveBeenCalledTimes(2)
+    expect(controller.hasOpenOrPendingSessions()).toBe(false)
+  })
+
+  it.each(['dispose', 'exit'])('cleans up ownership acquired after %s during setup without releasing the gate', async (action) => {
+    const stop = vi.fn(async () => {})
+    let finish!: () => void
+    const registration = new Promise<{ stop: typeof stop }>((resolve) => { finish = () => resolve({ stop }) })
+    const register = vi.fn(() => registration)
+    vi.mocked(registerOwnedProcessGroup).mockImplementationOnce(register)
+    const { controller, call, ptyModule } = setup(fakeRuntime([]))
+    const sessionId = 'registering'
+    const creating = call('terminal:create', { sessionId })
+    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    const closing = action === 'dispose' ? call('terminal:dispose', sessionId) : ptyModule.exitCb!({ exitCode: 1 })
+    expect(controller.hasOpenOrPendingSessions()).toBe(true)
+    finish()
+    expect(await creating).toMatchObject({ ok: false })
+    if (action === 'dispose') expect(await closing).toBe(true)
+    expect(ptyModule.written).toEqual([])
+    expect(stop).toHaveBeenCalledOnce()
+    expect(ptyModule.kill).toHaveBeenCalledTimes(action === 'dispose' ? 1 : 0)
+    expect(controller.hasOpenOrPendingSessions()).toBe(false)
+  })
+
+  it('keeps workspace cleanup blocked and reports a failed descendant sweep at shutdown', async () => {
+    const stop = vi.fn(async () => { throw new Error('tree still running') })
+    vi.mocked(registerOwnedProcessGroup).mockResolvedValueOnce({ stop })
+    const { controller, call, ptyModule } = setup(fakeRuntime([]))
+    await call('terminal:create', { sessionId: 'failed-stop' })
+    ptyModule.exitCb!({ exitCode: 0 })
+    await expect(controller.disposeAllAndWait()).rejects.toThrow('Failed to stop terminal process trees')
+    expect(controller.hasOpenOrPendingSessions()).toBe(true)
+    expect(ptyModule.kill).not.toHaveBeenCalled()
+  })
+
+  it('waits for owned cleanup and ignores stale callbacks after same-ID replacement', async () => {
+    let finish!: () => void
+    const stop = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    vi.mocked(registerOwnedProcessGroup).mockResolvedValueOnce({ stop })
+    const old = fakePtyModule()
+    const next = fakePtyModule()
+    const calls: Array<{ path: string; body: unknown }> = []
+    const loadPty = vi.fn(async () => next).mockResolvedValueOnce(old)
+    const { controller, sender, call } = setup(fakeRuntime(calls), undefined, { loadPty })
+    const sessionId = 'reused'
+    await call('terminal:create', { sessionId, agent: { harnessId: 'claude-code', title: 'test' } })
+    old.exitCb!({ exitCode: 2 })
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
+    expect(controller.hasOpenOrPendingSessions()).toBe(true)
+    expect(controller.processInfo(sessionId)).toBeNull()
+    const replacement = call('terminal:create', { sessionId })
+    expect(loadPty).toHaveBeenCalledOnce()
+    finish()
+    expect(await replacement).toMatchObject({ ok: true })
+    sender.send.mockClear()
+    old.exitCb!({ exitCode: 9 })
+    old.dataCb!('late')
+    expect(sender.send).not.toHaveBeenCalled()
+    expect(calls.filter(({ path }) => path.endsWith('/exit'))).toHaveLength(1)
+    expect(await call('terminal:write', { sessionId, data: 'still live' })).toBe(true)
+    expect(next.written.at(-1)).toBe('still live')
+    expect(old.kill).not.toHaveBeenCalled()
+    await controller.disposeAllAndWait()
+    expect(stop).toHaveBeenCalledOnce()
+  })
+})
 
 describe('terminal agent PTY launch', () => {
   it.each(['expired', 'cancelled', 'normal'])('releases the Windows suspended gate only after final validation: %s', async outcome => {

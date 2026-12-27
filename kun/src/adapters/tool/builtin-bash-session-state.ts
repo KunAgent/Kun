@@ -3,13 +3,13 @@ import type { ChildProcess } from 'node:child_process'
 import { isOwnedProcess, stopOwnedProcess } from '../../process/owned-process.js'
 import { OutputAccumulator } from './output-accumulator.js'
 import { formatSize } from './truncate.js'
+import { summarizeBackgroundShellOutput } from '../../services/background-shell-output.js'
 import { DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS, type BackgroundShellRecordInput, type TextSlice, type TruncateMode } from './builtin-tool-types.js'
 import { describeKind, normalizePositiveInteger, terminateSpawnTree } from './builtin-tool-utils.js'
 import type { BackgroundSessionLimits, BashPayload, BashSession, BashSessionStatus } from './builtin-bash-types.js'
 
 const DEFAULT_BASH_YIELD_SECONDS = 10
 const MAX_BASH_YIELD_SECONDS = 60
-const SESSION_EXIT_FLUSH_MS = 50
 export const STOP_GRACE_MS = 1000
 export const STOP_WAIT_MS = 5000
 const FINISHED_SESSION_RETENTION_MS = 10 * 60 * 1000
@@ -129,10 +129,6 @@ export function reserveBackgroundSession(
 }
 
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 const SESSION_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const SESSION_ID_LENGTH = 8
 const SESSION_ID_PATTERN = /^[a-z0-9]{8}$/
@@ -204,14 +200,19 @@ export async function finalizeSessionOutput(session: BashSession): Promise<void>
   if (session.finalized) return
   if (session.finalization) return session.finalization
   const finalization = (async () => {
-    // `exit` can arrive just before the final stdout/stderr data callback.
-    // Retain the small flush grace period, then close both backing writers even
-    // when nobody polls or reads the completed session again.
-    await sleep(SESSION_EXIT_FLUSH_MS)
-    session.output.finish()
-    await session.output.closeTempFile()
-    await session.outputWriter?.close()
-    session.finalized = true
+    try {
+      await session.finishCapture?.()
+      session.output.finish()
+    } finally {
+      session.finishCapture = undefined
+      try {
+        await Promise.all([session.output.closeTempFile(), session.outputWriter?.close()])
+      } catch (error) {
+        session.error ??= error instanceof Error ? error.message : String(error)
+      } finally {
+        session.finalized = true
+      }
+    }
   })()
   session.finalization = finalization
   try {
@@ -236,6 +237,7 @@ export async function backgroundSessionPayload(
     exit_code: session.exitCode,
     output: fields.output,
     output_file: fields.output_file,
+    ...(session.outputWriter?.error ? { output_truncated: true } : {}),
     session_id: session.id,
     status: session.status,
     started_at: session.startedAt,
@@ -375,6 +377,16 @@ async function backgroundShellOutputFields(session: BashSession): Promise<{
       output_file: ''
     }
   }
+  if (writer.error) {
+    const preview = summarizeBackgroundShellOutput(session.output.snapshot().content)
+    session.error ??= `Background log incomplete: ${writer.error.message}`
+    return {
+      output: preview.summary,
+      output_truncated: true,
+      output_total_chars: preview.totalChars,
+      output_file: writer.paths.outputFilePath
+    }
+  }
   const fields = await writer.buildReturnFields()
   return {
     output: fields.summary,
@@ -453,8 +465,13 @@ export async function writeBashSessionStdin(
   const session = sessionById(sessionId, threadId)
   if (!session) return null
   if (session.status !== 'running') return sessionPayload(session)
-  session.child.stdin.write(input)
+  const stdin = session.child.stdin
+  if (session.stdinError) throw session.stdinError
+  if (!stdin.writable || stdin.destroyed) throw new Error('background shell stdin is closed')
+  if (stdin.writableNeedDrain) throw new Error('background shell stdin is backpressured; retry later')
+  stdin.write(input, error => { if (error) session.stdinError ??= error })
   await waitForSessionExitOrDelay(session, normalizeYieldSeconds(yieldSeconds) * 1000)
+  if (session.stdinError) throw session.stdinError
   return sessionPayload(session)
 }
 

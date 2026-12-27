@@ -49,9 +49,10 @@ function parseJsonObject(detail: string | undefined): Record<string, unknown> | 
   }
 }
 
-export function isBridgedFastContextToolName(name: string | undefined | null): boolean {
-  const value = name?.trim() ?? ''
-  return value ? BRIDGED_FAST_CONTEXT_NAME_RE.test(value) : false
+export function isBridgedFastContextToolName(name: unknown, server?: unknown): boolean {
+  if (typeof name !== 'string') return false
+  if (server && (typeof server !== 'string' || !KUN_ACP_SERVER_RE.test(server))) return false
+  return (Boolean(server) && name === 'fast_context') || BRIDGED_FAST_CONTEXT_NAME_RE.test(name.trim())
 }
 
 /** True when `block` is a raw MCP/ACP/Pi transport wrapper for Kun's `/mcp/kun` `fast_context` tool. */
@@ -62,20 +63,8 @@ export function isKunToolsFastContextWrapperBlock(block: ToolBlock): boolean {
   }
   if (toolName.startsWith('acp:')) {
     const presentation = readToolPresentation(block)
-    if (
-      presentation.kind === 'mcp' &&
-      presentation.name === 'fast_context' &&
-      typeof presentation.server === 'string' &&
-      KUN_ACP_SERVER_RE.test(presentation.server)
-    ) {
-      return true
-    }
-    if (presentation.server && !KUN_ACP_SERVER_RE.test(presentation.server)) {
-      return false
-    }
-    if (isBridgedFastContextToolName(presentation.name)) {
-      return true
-    }
+    if (presentation.server && !KUN_ACP_SERVER_RE.test(presentation.server)) return false
+    if (isBridgedFastContextToolName(presentation.name, presentation.kind === 'mcp' ? presentation.server : undefined)) return true
     return BRIDGED_FAST_CONTEXT_TITLE_RE.test((presentation.title ?? '').trim())
   }
   if (toolName === 'fast_context' && block.id.startsWith('pi_tool_')) {

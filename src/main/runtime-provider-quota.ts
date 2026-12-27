@@ -10,9 +10,11 @@ type ProviderQuotaRuntimeRequest = (
 export async function requestRuntimeProviderQuotas(
   runtimeRequest: ProviderQuotaRuntimeRequest,
   forceRefresh = false,
-  providerId?: string
+  providerId?: string,
+  cachedOnly = false
 ): Promise<ProviderQuotaListResult> {
   const params = new URLSearchParams()
+  if (cachedOnly) params.set('cachedOnly', '1')
   if (forceRefresh) params.set('refresh', '1')
   if (providerId !== undefined) params.set('providerId', providerId)
   const query = params.toString()

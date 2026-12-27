@@ -29,6 +29,7 @@ import { buildConversationExportDocument } from '../../lib/conversation-export'
 import { ConversationExportDialog } from '../conversation-export/ConversationExportDialog'
 import { useConversationExportLabels } from '../conversation-export/use-conversation-export-labels'
 import { openWorkbenchOriginChat } from '../rooms/WorkbenchSessionBits'
+import { openSessionWatch, watchAvailable } from '../rooms/session-watch'
 import { sendThreadToBot, watchThreadWithBot } from '../rooms/workbench-bridge-actions'
 import type { EditorPickerState } from './use-editor-picker'
 
@@ -315,6 +316,16 @@ export function WindowsMoreActionsMenu({
                   <span className="flex min-w-0 items-center gap-2.5">
                     <Eye className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={1.75} aria-hidden="true" />
                     <span className="truncate">{t('roomsWorkbenchWatchSession')}</span>
+                  </span>
+                </button>
+              ) : null}
+
+              {activeThread && watchAvailable() ? (
+                <button type="button" role="menuitem" data-more-item="session-watch" className="ds-win-flyout-row"
+                  onClick={() => { closeAll(); openSessionWatch({ threadId: activeThread.id }) }}>
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <ListChecks className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="truncate">{t('watch.delegate')}</span>
                   </span>
                 </button>
               ) : null}

@@ -22,6 +22,7 @@ import {
   normalizeTimeOfDay
 } from './app-settings-normalizers'
 import { isRecord } from '../../kun/src/shared/value-utils'
+import { webWatchSchema, recurringSchedule } from './web-reader'
 
 function normalizeScheduleInternalPort(value: unknown, fallback: number): number {
   if (value === 8788) return DEFAULT_SCHEDULE_INTERNAL_PORT
@@ -36,10 +37,14 @@ export function normalizeScheduledTask(
   const schedule = task.schedule
   const model = normalizeScheduleModel(task.model)
   const harness = normalizeScheduledTaskHarness(task.harness)
+  const watch = task.webWatch === undefined ? undefined : webWatchSchema.safeParse(task.webWatch)
+  // A malformed trigger must not accidentally turn into an unconditional job.
+  const invalidWatch = watch && (!watch.success || !recurringSchedule(schedule?.kind ?? '') || harness)
   return {
     id: typeof task.id === 'string' && task.id.trim() ? task.id.trim() : `task-${index + 1}`,
     title: typeof task.title === 'string' && task.title.trim() ? task.title.trim() : `Task ${index + 1}`,
-    enabled: normalizeBoolean(task.enabled, true),
+    enabled: invalidWatch ? false : normalizeBoolean(task.enabled, true),
+    ...(watch?.success ? { webWatch: watch.data } : {}),
     prompt: typeof task.prompt === 'string' ? task.prompt : '',
     workspaceRoot: typeof task.workspaceRoot === 'string' ? task.workspaceRoot.trim() : '',
     sourcePlanId: typeof task.sourcePlanId === 'string' ? task.sourcePlanId.trim() : '',

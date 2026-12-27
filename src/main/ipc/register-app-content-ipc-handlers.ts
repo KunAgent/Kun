@@ -25,6 +25,8 @@ import type {
   GuiUpdateInstallResult
 } from '../../shared/gui-update'
 import type { ReleaseNotice } from '../../shared/release-notice'
+import { modelEditRequestSchema } from '../../shared/design-model-assistant'
+import { planDesignModelEdits } from '../services/design-model-assistant'
 import {
   appBadgeCountSchema,
   computerUsePermissionKindSchema,
@@ -122,6 +124,7 @@ import {
   getComputerUsePermissions,
   requestComputerUsePermission
 } from '../services/computer-use-permissions'
+import { isRemoteClientSender } from '../remote/remote-sender'
 // Export renderers pull in html-to-docx, react-dom/server, KaTeX and the
 // markdown stack (hundreds of modules); load them on the first export only.
 const loadWriteExportService = () => import('../services/write-export-service')
@@ -200,12 +203,19 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       { parentWindow: getMainWindow() }
     )
   )
-  handleTrusted('design:export-prototype', async (_, payload: unknown) =>
+  handleTrusted('design:export-prototype', async (event, payload: unknown) =>
     (await loadWriteExportService()).exportDesignPrototype(
       parseIpcPayload('design:export-prototype', designExportPayloadSchema, payload),
-      { parentWindow: getMainWindow() }
+      { parentWindow: getMainWindow(), allowLocalModels: !isRemoteClientSender(event.sender) }
     )
   )
+  handleTrusted('design:plan-model-edits', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('design:plan-model-edits', modelEditRequestSchema, payload)
+    const settings = await store.load()
+    if (!trustedWorkbenchSenderIsCurrent(event, getMainWindow())) throw new Error('Design model window closed.')
+    return planDesignModelEdits(settings, request)
+  })
   handleTrusted('design:lint-project-design-md', async (_, payload: unknown) => {
     const request = parseIpcPayload('design:lint-project-design-md', projectDesignMdLintPayloadSchema, payload)
     return (await import('../services/project-design-md-lint')).lintProjectDesignMd(request.content)

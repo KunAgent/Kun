@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import i18n from '../i18n'
 import { confirmDialog } from '../lib/confirm-dialog'
+import type { WorkspaceTextEncoding } from '@shared/workspace-file'
 import { PAPER_NOTES_FILE_NAME } from '@shared/paper/paper-types'
 import { writeJoinPath } from '../write/write-workspace-store-helpers'
 import { paperSpaceItemKey } from './paper-space-store'
@@ -11,6 +12,7 @@ export type PaperNotesDraft = {
   text: string
   saved: string
   mtimeMs?: number
+  encoding?: WorkspaceTextEncoding
   missing: boolean
   status: 'loading' | 'ready' | 'error'
   error: string | null
@@ -70,7 +72,7 @@ export async function loadPaperNotesDraft(workspaceRoot: string, unitDir: string
     } else if (result.truncated) {
       patch(key, { status: 'error', error: i18n.t('common:mobileWorkPaperNotesLarge') })
     } else {
-      patch(key, { text: result.content, saved: result.content, mtimeMs: result.mtimeMs, status: 'ready', missing: false })
+      patch(key, { text: result.content, saved: result.content, mtimeMs: result.mtimeMs, encoding: result.encoding, status: 'ready', missing: false })
     }
   } catch (error) {
     if (loads.get(key) === request) patch(key, { status: 'error', error: error instanceof Error ? error.message : String(error) })
@@ -99,10 +101,12 @@ export async function savePaperNotesDraft(key: string): Promise<boolean> {
         if (!created.ok) throw new Error(created.message)
         const read = await window.kunGui.readWorkspaceFile({ workspaceRoot: draft.workspaceRoot, path: input.path })
         if (!read.ok) throw new Error(read.message)
-        if (read.content !== snapshot) throw new Error(i18n.t('common:mobileWorkPaperNotesConflict'))
+        if (read.truncated || read.content !== snapshot) throw new Error(i18n.t('common:mobileWorkPaperNotesConflict'))
         patch(key, { saved: snapshot, mtimeMs: read.mtimeMs, missing: false })
       } else {
-        const result = await window.kunGui.writeWorkspaceFile({ ...input, expectedMtimeMs: draft.mtimeMs })
+        const result = await window.kunGui.writeWorkspaceFile({
+          ...input, expectedMtimeMs: draft.mtimeMs, expectedContent: draft.saved, expectedEncoding: draft.encoding
+        })
         if (!result.ok) throw new Error(result.code === 'modified_on_disk'
           ? i18n.t('common:mobileWorkPaperNotesConflict') : result.message)
         patch(key, { saved: snapshot, mtimeMs: result.mtimeMs })
@@ -125,6 +129,7 @@ export async function reloadPaperNotesDraft(key: string): Promise<void> {
   const draft = usePaperNotesDraftStore.getState().drafts[key]
   if (!draft || draft.saving) return
   if (draft.text !== draft.saved && !(await confirmDialog(i18n.t('common:paperSpaceNotesDiscardConfirm')))) return
+  if (usePaperNotesDraftStore.getState().drafts[key] !== draft) return
   patch(key, { text: draft.saved })
   await loadPaperNotesDraft(draft.workspaceRoot, draft.unitDir)
 }
@@ -137,8 +142,8 @@ export async function preparePaperNotesForNavigation(): Promise<boolean> {
     return !hasUnsavedPaperNotes()
   }
   if (!(await confirmDialog(i18n.t('common:paperSpaceNotesDiscardConfirm')))) return false
+  if (dirty.some(([key, draft]) => draft.saving || usePaperNotesDraftStore.getState().drafts[key] !== draft)) return false
   for (const [key, draft] of dirty) {
-    if (draft.saving) return false
     patch(key, { text: draft.saved, error: null })
   }
   return true

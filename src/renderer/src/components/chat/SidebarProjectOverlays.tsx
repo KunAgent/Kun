@@ -34,6 +34,7 @@ import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { openCodeProjectManage } from '../../store/code-workspace-project-editor'
 import { threadLooksRunning } from '../../store/chat-store-runtime-helpers'
+import { openSessionWatch, watchAvailable } from '../rooms/session-watch'
 import { sendThreadToBot, watchThreadWithBot } from '../rooms/workbench-bridge-actions'
 import { addThreadToDailyNotes } from '../rooms/daily-notes-workbench-sync'
 import type { SidebarThreadWorktreeRecord } from './sidebar-project-selectors'
@@ -471,6 +472,7 @@ export function ThreadContextMenu({
         <MenuItem icon={<ScrollText className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('dailyNotes.addFromThread')} disabled={busy} onClick={() => run(() => void addThreadToDailyNotes(state.thread))} />
       ) : null}
       {threadLooksRunning(state.thread) && !archived ? <MenuItem icon={<Eye className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('roomsWorkbenchWatchSession')} disabled={busy} onClick={() => run(() => void watchThreadWithBot(state.thread))} /> : null}
+      {watchAvailable() && !archived ? <MenuItem icon={<Bot className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('watch.delegate')} disabled={busy} onClick={() => run(() => openSessionWatch({ threadId: state.thread.id }))} /> : null}
       <MenuItem icon={<ScrollText className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('summarizeSession')} disabled={busy} onClick={() => run(onSummarize)} />
       <MenuItem icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />} label={t('sidebarThreadPrune')} disabled={busy || archived} onClick={() => run(onPrune)} />
       <MenuItem
@@ -605,48 +607,61 @@ export function SidebarActionDialog({
   onConfirm: () => void
   t: Translate
 }): ReactElement {
+  const cancel = useRef<HTMLButtonElement>(null)
+  const Icon = state.danger ? Trash2 : state.confirmLabel === t('sidebarThreadArchiveConfirmButton') ? Archive : ScrollText
   useEscapeToClose(onClose, state.submitting)
+  useLayoutEffect(() => {
+    const previous = document.activeElement
+    cancel.current?.focus()
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus() }
+  }, [])
   return (
     <SidebarOverlayPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="sidebar-action-dialog-title"
-        className="ds-no-drag fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/28 px-4 pb-10 backdrop-blur-[2px] dark:bg-black/45 sm:items-center sm:pb-0"
-        onMouseDown={onClose}
+        role={state.danger ? 'alertdialog' : 'dialog'} aria-modal="true"
+        aria-labelledby="sidebar-action-dialog-title" aria-describedby="sidebar-action-dialog-description"
+        className="ds-no-drag fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/28 p-4 backdrop-blur-[2px] dark:bg-black/45"
+        onMouseDown={state.submitting ? undefined : onClose}
+        onKeyDown={event => {
+          if (event.key !== 'Tab') return
+          const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)')
+          const first = buttons[0] as HTMLButtonElement | undefined
+          const last = buttons[buttons.length - 1] as HTMLButtonElement | undefined
+          if (!first || event.target === (event.shiftKey ? first : last)) {
+            event.preventDefault()
+            if (event.shiftKey) last?.focus()
+            else first?.focus()
+          }
+        }}
       >
         <div
           onMouseDown={(event) => event.stopPropagation()}
-          className="w-full max-w-[520px] rounded-[26px] border border-ds-border bg-[var(--surface-3)] p-6 shadow-[0_26px_82px_rgba(20,47,95,0.24)]"
+          className="flex max-h-full w-full max-w-[460px] flex-col overflow-hidden rounded-[22px] border border-ds-border bg-[var(--surface-3)] text-ds-ink shadow-[0_24px_70px_-14px_#0d1c3934,0_6px_20px_#0d1c390d] [--pad:26px] max-[472px]:[--pad:18px] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-accent [&_button:disabled]:opacity-50"
         >
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h2 id="sidebar-action-dialog-title" className="text-[22px] font-semibold tracking-[-0.04em] text-ds-ink">{state.title}</h2>
-              <p className="mt-2 text-[14px] leading-6 text-ds-muted">{state.description}</p>
-            </div>
-            <button
-              type="button"
-              disabled={state.submitting}
-              onClick={onClose}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink disabled:cursor-wait disabled:opacity-50"
-              aria-label={t('cancel')}
-            >
-              <X className="h-4 w-4" strokeWidth={1.9} />
-            </button>
+          <div className="flex min-h-[50px] shrink-0 items-center gap-2.5 px-[var(--pad)] pt-2 text-[13px] text-ds-muted">
+            <span className="flex items-center gap-2 border-r border-ds-border pr-2.5 font-semibold"><ScrollText size={17} />Kun</span>
+            {t('sidebarThreadsLabel')}
+            <button type="button" disabled={state.submitting} onClick={onClose} aria-label={t('cancel')}
+              className="-mr-1 ml-auto grid size-[30px] place-items-center rounded-[9px] hover:bg-ds-hover"><X size={18} /></button>
           </div>
-          <p className="mt-4 rounded-2xl border border-ds-border-muted bg-ds-main px-3.5 py-3 text-[13px] leading-6 text-ds-muted">{state.detail}</p>
-          <div className="mt-5 flex justify-end gap-2">
-            <button type="button" disabled={state.submitting} onClick={onClose} className="rounded-2xl px-4 py-2 text-[14px] font-medium text-ds-muted transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink disabled:cursor-wait disabled:opacity-60">{t('cancel')}</button>
-            <button
-              type="button"
-              disabled={state.submitting}
-              onClick={onConfirm}
-              className={`rounded-2xl px-5 py-2 text-[14px] font-semibold transition disabled:cursor-wait disabled:opacity-60 ${
-                state.danger
-                  ? 'bg-red-500/12 text-red-600 hover:bg-red-500/18 dark:text-red-300'
-                  : 'bg-accent text-white hover:brightness-110'
-              }`}
-            >
+          <div className="flex min-h-0 items-start gap-[15px] overflow-auto px-[var(--pad)] pt-3.5 pb-6 max-[380px]:flex-col">
+            <div className={`grid size-11 shrink-0 place-items-center rounded-[13px] ${state.danger
+              ? 'bg-[#fff0ef] text-[#c92a2a] dark:bg-[#462928] dark:text-[#ff9188]'
+              : 'bg-[#eaf3ff] text-[#1169c8] dark:bg-[#213550] dark:text-[#86bfff]'}`}><Icon size={24} strokeWidth={1.7} /></div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <h2 id="sidebar-action-dialog-title" className="text-[21px] leading-[1.4] font-semibold tracking-[-.35px] max-[472px]:text-[18px]">{state.title}</h2>
+              <div id="sidebar-action-dialog-description" className="mt-2 text-[14px] leading-[23px] text-ds-muted">
+                <p>{state.description}</p>
+                {state.detail && <p className="mt-1 whitespace-pre-wrap">{state.detail}</p>}
+              </div>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-2.5 border-t border-ds-border-muted px-[var(--pad)] pt-4 pb-5 text-[14px] font-medium [&_button]:min-h-[38px] [&_button]:rounded-[11px] [&_button]:px-[18px] max-[472px]:[&_button]:flex-auto">
+            <button ref={cancel} type="button" disabled={state.submitting} onClick={onClose} className="min-w-20 border border-ds-border bg-ds-card hover:bg-ds-hover">{t('cancel')}</button>
+            <button type="button" disabled={state.submitting} onClick={onConfirm}
+              className={`min-w-[92px] text-white transition hover:brightness-95 ${state.danger
+                ? 'bg-[#c92a2a] dark:bg-[#ff8981] dark:text-[#38100e]'
+                : 'bg-[#096bdc] dark:bg-[#74b4ff] dark:text-[#071f3e]'}`}>
               {state.submitting ? t('loading') : state.confirmLabel}
             </button>
           </div>

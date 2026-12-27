@@ -22,6 +22,7 @@ export type ModelProviderReferenceKind =
   | 'fastContext'
   | 'graph'
   | 'kundive'
+  | 'learningObserver'
   | 'composerPrediction'
   | 'promptOptimization'
   | 'autoPlanBuild'
@@ -29,6 +30,11 @@ export type ModelProviderReferenceKind =
   | 'approvalReview'
   | 'smallModel'
   | 'titleModel'
+  | 'summaryModel'
+  | 'codeReviewModel'
+  | 'planModel'
+  | 'chatTranslation'
+  | 'memoryExtraction'
   | 'routePool'
   | 'failover'
 
@@ -64,7 +70,15 @@ export function listModelProviderReferences(
   if (!id) return references
   if (matches(kun?.providerId, id)) push(references, 'chat')
   if (matches(kun?.smallModelProviderId, id)) push(references, 'smallModel')
-  if (matches(kun?.titleModelProviderId, id)) push(references, 'titleModel')
+  if (matches(kun?.titleProviderId, id) || matches(kun?.titleModelProviderId, id)) push(references, 'titleModel')
+  if (matches(kun?.summaryProviderId, id)) push(references, 'summaryModel')
+  if (matches(kun?.codeReviewProviderId, id)) push(references, 'codeReviewModel')
+  if (matches(kun?.planProviderId, id)) push(references, 'planModel')
+  if (matches(kun?.chatTranslation?.providerId, id)) push(references, 'chatTranslation')
+  const extraction = kun?.memoryExtraction
+  if (extraction?.mode === 'custom' && [extraction.primary, extraction.fallback].some(
+    (target) => target?.kind === 'provider' && matches(target.providerId, id)
+  )) push(references, 'memoryExtraction')
   const approvalReview = kun?.approvalReview
   if (approvalReview?.mode === 'fixed' && matches(approvalReview.providerId, id)) {
     push(references, 'approvalReview')
@@ -75,6 +89,7 @@ export function listModelProviderReferences(
   if (matches(kun?.textToSpeech?.providerId, id)) push(references, 'textToSpeech')
   if (matches(kun?.musicGeneration?.providerId, id)) push(references, 'music')
   if (matches(kun?.videoGeneration?.providerId, id)) push(references, 'video')
+  if (matches(kun?.learningObserver?.providerId, id)) push(references, 'learningObserver')
   if (matches(kun?.composerPrediction?.providerId, id)) push(references, 'composerPrediction')
   if (matches(kun?.promptOptimization?.providerId, id)) push(references, 'promptOptimization')
   if (matches(kun?.fastContext?.providerId, id)) push(references, 'fastContext')

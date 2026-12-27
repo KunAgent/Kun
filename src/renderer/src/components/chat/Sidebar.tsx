@@ -13,6 +13,7 @@ import {
 } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { useChatStore, type SettingsRouteSection } from '../../store/chat-store'
+import { selectProjectPreview } from '../../history-reference/project-preview-state'
 import { markAttentionRead } from '../../store/attention-read-actions'
 import type {
   ClawImChannelV1,
@@ -32,8 +33,6 @@ import { SidebarKunRow } from './SidebarKunRow'
 import { useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
 import { SidebarMenuRow, SidebarMoreTools, SidebarNavRow, SidebarPrimaryActions } from './SidebarCodeNav'
 import { SidebarProjectBoardsSection } from './SidebarProjectBoardsSection'
-import { CodexReferenceDialog } from '../../history-reference/CodexReferenceDialog'
-import { useCodexReferenceEnabled } from '../../history-reference/use-codex-reference-enabled'
 import { useProjectBoardEnabled } from '../../project-board/use-project-board-enabled'
 import { WorkspaceModeTabs } from './WorkspaceModeTabs'
 import { SidebarFrame } from '../sidebar/SidebarPrimitives'
@@ -70,8 +69,6 @@ type Props = {
   onOpenPlugins: () => void
   onOpenExtensions: () => void
   onToggleTheme: () => void
-  focusModeEnabled: boolean
-  onFocusModeChange: (enabled: boolean) => void
   onToggleConnectPhone: () => void
   onCodeOpen: () => void
   onWriteOpen: () => void
@@ -107,8 +104,6 @@ export function Sidebar({
   onOpenPlugins,
   onOpenExtensions,
   onToggleTheme,
-  focusModeEnabled,
-  onFocusModeChange,
   onToggleConnectPhone,
   onCodeOpen,
   onWriteOpen,
@@ -158,8 +153,6 @@ export function Sidebar({
   const resetClawChannelSession = useChatStore((s) => s.resetClawChannelSession)
   const [imDialogMode, setImDialogMode] = useState<ClawImDialogMode | null>(null)
   const { enabled: projectBoardEnabled } = useProjectBoardEnabled()
-  const codexReferenceEnabled = useCodexReferenceEnabled()
-  const [codexDialogOpen, setCodexDialogOpen] = useState(false)
 
   const activeClawChannel = useMemo(
     () => clawChannels.find((channel) => channel.id === activeClawChannelId) ?? clawChannels[0] ?? null,
@@ -196,15 +189,11 @@ export function Sidebar({
       hideTitlebarSpacer={windowsFusedTopBar}
       footer={
         <SidebarStandardFooter
-          focusModeEnabled={focusModeEnabled}
-          onFocusModeChange={onFocusModeChange}
           onOpenSettings={() => onOpenSettings('general')}
           onToggleTheme={onToggleTheme}
         />
       }
     >
-      {codexDialogOpen && codexReferenceEnabled ? <CodexReferenceDialog workspaceRoot={workspaceRoot}
-        onClose={() => setCodexDialogOpen(false)} onCreated={(id) => { setCodexDialogOpen(false); onSelectThread(id) }} /> : null}
       <div className="workspace-mode-controls ds-no-drag flex flex-col px-1">
         {!windowsFusedTopBar ? (
           <WorkspaceModeTabs
@@ -220,15 +209,11 @@ export function Sidebar({
             newTaskLabel={t('newAgent')}
             newChatLabel={t('agentChatsStart')}
             disabledHint={t('runtimeActionNeedsConnection')}
-            onNewTask={onNewChat}
+            onNewTask={() => { selectProjectPreview(); onNewChat() }}
           />
         ) : null}
         {!chatsScope ? <nav className="sidebar-code-nav" aria-label={t('sidebarTools')}>
           <SidebarKunRow runtimeReady={runtimeReady} />
-          {codexReferenceEnabled && activeView === 'chat' ? <SidebarNavRow
-            icon={<Clock3 {...iconProps} />} label={t('codexHistoryCreate')} active={false}
-            disabled={!runtimeReady} onClick={() => setCodexDialogOpen(true)}
-          /> : null}
           <SidebarMoreTools label={t('sidebarMore')}>
           <SidebarMenuRow
             icon={<Zap {...iconProps} />}
@@ -370,8 +355,8 @@ export function Sidebar({
           locale={i18n.language}
           onPickWorkspace={() => openCodeProjectCreate({ selectAfterSave: 'code' })}
           onRemoveWorkspace={removeWorkspace}
-          onCreateThreadInWorkspace={onNewChatInWorkspace}
-          onSelectThread={onSelectThread}
+          onCreateThreadInWorkspace={(path, options) => { selectProjectPreview(); return onNewChatInWorkspace(path, options) }}
+          onSelectThread={id => { selectProjectPreview(); onSelectThread(id) }}
           onRenameThread={onRenameThread}
           onPinThread={onPinThread}
           onArchiveThread={onArchiveThread}

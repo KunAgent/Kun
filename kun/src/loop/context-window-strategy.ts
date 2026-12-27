@@ -2,10 +2,13 @@ import type { ContextWindowMode } from '../contracts/context-windows.js'
 import type { ContextWindowTransitionCoordinator } from '../services/context-window-transition-coordinator.js'
 import type { ContextWindowStateRestore } from '../services/context-window-state.js'
 import type { ContextWindowBudget, WindowBudgetState } from './context-window-budget.js'
-import { effectiveHistoryAfterLatestCompaction } from './compaction-history.js'
+import { projectHistoryAfterCut } from './compaction-history.js'
 import { repairModelHistoryItemsForModel } from '../domain/model-history-repair.js'
 import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
+import { windowHandoff } from './context-window-handoff.js'
+import { WINDOW_INIT_ITEM_PREFIX } from './context-window-instructions.js'
+import { estimateTurnItemsTokens } from './model-request-estimator.js'
 import { executableHistory } from './executable-history.js'
 import {
   HistoryCompactionService,
@@ -17,6 +20,7 @@ const OUTPUT_RESERVE_CAP_RATIO = 0.85
 const DEFAULT_CAPACITY = 256_000
 
 export type CompactionDispatch = {
+  modeFor?(threadId: string, turnId: string | undefined): ContextWindowMode
   compactIfNeeded(input: CompactIfNeededInput): Promise<HistoryCompactionOutcome>
 }
 
@@ -52,8 +56,12 @@ export type ContextWindowStrategyDeps = {
 export class ContextWindowStrategyCoordinator implements CompactionDispatch {
   constructor(private readonly deps: ContextWindowStrategyDeps) {}
 
+  modeFor(threadId: string, turnId: string | undefined): ContextWindowMode {
+    return this.deps.mode?.(threadId, turnId) ?? 'summary'
+  }
+
   async compactIfNeeded(input: CompactIfNeededInput): Promise<HistoryCompactionOutcome> {
-    const mode = this.deps.mode?.(input.threadId, input.turnId) ?? 'summary'
+    const mode = this.modeFor(input.threadId, input.turnId)
     if (mode !== 'windows' && mode !== 'model_compact') {
       return this.deps.summary.compactIfNeeded(input)
     }
@@ -65,7 +73,7 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
     return capacity !== undefined && capacity > 0 ? Math.floor(capacity) : DEFAULT_CAPACITY
   }
 
-  private async loadExecutableHistory(input: CompactIfNeededInput) {
+  private async loadExecutableHistory(input: CompactIfNeededInput, availableTokens: number) {
     const items = this.deps.sessionStore
       ? await this.deps.sessionStore.loadItems(input.threadId)
       : input.items
@@ -76,9 +84,26 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
     if (store && !thread) throw new Error(`thread not found during context window preparation: ${input.threadId}`)
     // Reloading canonical history also reloads unexecuted queue inputs. Apply
     // the current ownership projection before slicing or repairing history.
-    return repairModelHistoryItemsForModel(
-      effectiveHistoryAfterLatestCompaction(executableHistory(items, thread))
-    )
+    const visible = executableHistory(items, thread)
+    const { history: tail, window: cut } = projectHistoryAfterCut(visible)
+    const active = cut !== undefined && cut.reason !== 'manual-summary' &&
+      cut.turnId === input.turnId && cut.threadId === input.threadId && availableTokens > 0
+    const history = repairModelHistoryItemsForModel(tail.filter(item => item.kind !== 'runtime_context_source' ||
+      (active && item.id === `${WINDOW_INIT_ITEM_PREFIX}${cut.operationId}` && item.turnId === input.turnId)))
+    if (!active) return { history, extraTokens: 0 }
+    // Preflight sees only the visible tail. Account for the request-only handoff
+    // and the active initialization once, including after restart.
+    const initTokens = estimateTurnItemsTokens(history.filter(item => item.kind === 'runtime_context_source'))
+    // A pressure cut happens before the caller restates the full environment.
+    // Reserve that cost even when no model_context item has landed yet.
+    const contextTokens = estimateTurnItemsTokens(history.filter(item => item.kind === 'model_context'))
+    const remaining = availableTokens - initTokens - (contextTokens || input.windowContextTokens?.() || 0)
+    const handoff = windowHandoff(items, cut, thread?.executionTasks?.tasks ?? [], remaining, thread?.turns)
+    const anchor = handoff[0]
+    return {
+      history: [...handoff, ...history], extraTokens: initTokens + estimateTurnItemsTokens(handoff),
+      ...(anchor?.kind === 'user_message' ? { windowAnchor: { itemId: cut.id, userId: anchor.id } } : {})
+    }
   }
 
   private budgetState(
@@ -138,7 +163,6 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
       ? Math.min(Math.floor(capacity * OUTPUT_RESERVE_CAP_RATIO), callerCap)
       : Math.floor(capacity * OUTPUT_RESERVE_CAP_RATIO)
     const overhead = Math.max(0, Math.floor(input.requestOverheadTokens ?? 0))
-    const estimatedInput = Math.max(0, Math.floor(input.requestInputTokens ?? 0))
     const outputReserve = Math.max(0, Math.floor(input.outputBudgetTokens ?? 0))
     const state = this.budgetState(input, capacity, mode)
     // Restore may discover a committed boundary whose initialization append
@@ -146,7 +170,13 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
     // capacity and persisted threshold marks are hydrated, then refresh the
     // history snapshot that this call returns to ModelStepService.
     await this.deps.stateRestore?.ensureRestoredInitialization(input.threadId)
-    const currentHistory = await this.loadExecutableHistory(input)
+    const availableTokens = mode === 'windows'
+      ? Math.max(0, Math.min(input.requestMaxInputTokens ?? Infinity, hardCap - outputReserve) - overhead)
+      : 0
+    const { history: currentHistory, extraTokens, windowAnchor } = await this.loadExecutableHistory(input, availableTokens)
+    const current = { history: currentHistory, ...(windowAnchor ? { windowAnchor } : {}) }
+    const estimatedInput = Math.max(0, Math.floor(input.requestInputTokens ?? 0)) +
+      (input.includesWindowHandoff ? 0 : extraTokens)
 
     // Unrecoverable: the fresh window's initial context (everything that is
     // not conversation history) plus the output reservation already exceeds
@@ -154,7 +184,7 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
     const overheadExceedsInput = overhead > (input.requestMaxInputTokens ?? Infinity)
     if (overhead > 0 && (overheadExceedsInput || overhead + outputReserve > hardCap)) {
       return {
-        history: currentHistory,
+        ...current,
         triggered: true,
         compacted: false,
         replacedTokens: 0,
@@ -173,10 +203,10 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
           force: input.force ?? { reason: 'model_compact hard pressure' }
         })
       }
-      const result = await this.transitionWindow(input)
+      const result = await this.transitionWindow(input, availableTokens)
       if (result) return result
       return {
-        history: currentHistory,
+        ...current,
         triggered: true,
         compacted: false,
         replacedTokens: 0,
@@ -194,7 +224,7 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
       if (notice.notice) {
         await this.deps.stateRestore?.persist(input.threadId, 'threshold-notice')
         return {
-          history: currentHistory,
+          ...current,
           triggered: true,
           compacted: false,
           replacedTokens: 0,
@@ -202,10 +232,10 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
         }
       }
     }
-    return { history: currentHistory, triggered: false, compacted: false, replacedTokens: 0 }
+    return { ...current, triggered: false, compacted: false, replacedTokens: 0 }
   }
 
-  private async transitionWindow(input: CompactIfNeededInput): Promise<HistoryCompactionOutcome | null> {
+  private async transitionWindow(input: CompactIfNeededInput, availableTokens: number): Promise<HistoryCompactionOutcome | null> {
     if (!this.deps.transition) return null
     // Idempotency is per WINDOW: retrying the same crossing replays, but a
     // new transition in the same turn (after the first one committed) must
@@ -222,8 +252,11 @@ export class ContextWindowStrategyCoordinator implements CompactionDispatch {
       signal: input.signal
     })
     if (result.status !== 'committed') return null
+    const noticeTokens = Math.ceil((result.notice?.length ?? 0) / 4)
+    const { history, windowAnchor } = await this.loadExecutableHistory(input, availableTokens - noticeTokens)
     return {
-      history: await this.loadExecutableHistory(input),
+      history,
+      ...(windowAnchor ? { windowAnchor } : {}),
       triggered: true,
       compacted: true,
       replacedTokens: 0,

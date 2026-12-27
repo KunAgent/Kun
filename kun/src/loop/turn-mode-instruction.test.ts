@@ -7,6 +7,36 @@ import { WORK_MODE_INSTRUCTION } from './work-mode.js'
 import { buildTurnModeInstruction } from './turn-mode-instruction.js'
 
 describe('buildTurnModeInstruction', () => {
+  it('adds Swarm fan-out guidance only to explicit Code Graph requests, including managed prompts', () => {
+    const turn = { orchestration: 'graph', agentSurface: 'code', prompt: '/swarm check UI and API' } as const
+    const instruction = buildTurnModeInstruction(turn, false)
+    expect(instruction).toContain('source Graph Lead')
+    expect(instruction).toContain('sibling work tasks')
+    const prefix = '[Code managed instructions]\n\nuse tests\n\n---\n[Current user request]\n'
+    expect(buildTurnModeInstruction({ ...turn, prompt: prefix + '/SWARM\ncheck both' }, false)).toBe(instruction)
+    for (const prompt of ['/swarm', '/swarming', 'example: /swarm build', prefix + 'explain /swarm']) {
+      expect(buildTurnModeInstruction({ ...turn, prompt }, false)).not.toContain('## Swarm')
+    }
+    expect(buildTurnModeInstruction({ ...turn, orchestration: 'direct' }, false)).not.toContain('## Swarm')
+    expect(buildTurnModeInstruction({ ...turn, agentSurface: 'write' }, false)).not.toContain('## Swarm')
+  })
+
+  it('only recommends the detected Blender capability on authoring turns in the desktop GUI', () => {
+    const turn = { clientSurface: 'gui', orchestration: 'direct' as const, guiBlender: true }
+    const hint = 'detected a local Blender-compatible renderer'
+    expect(buildTurnModeInstruction(turn, false)).toContain(hint)
+    expect(buildTurnModeInstruction({ ...turn, guiDesignMode: true, guiDesignCanvas: true }, false)).toContain(hint)
+    const html = buildTurnModeInstruction({ ...turn, guiDesignArtifact: { kind: 'html' } }, false)
+    expect(html).toContain(hint)
+    expect(html).toContain('1–128 parts')
+    expect(html).toContain('Sculta')
+    expect(buildTurnModeInstruction(turn, true)).not.toContain(hint)
+    for (const other of [{ guiBlender: false }, { agentSurface: 'write' as const }, { clientSurface: 'api' },
+      { guiDesignArtifact: { kind: 'svg' } }, { guiExcalidrawCanvas: true }]) {
+      expect(buildTurnModeInstruction({ ...turn, ...other }, false)).not.toContain(hint)
+    }
+  })
+
   it('activates Work policy without replacing an additional turn mode', () => {
     expect(buildTurnModeInstruction({
       agentSurface: 'write', orchestration: 'direct'
@@ -18,6 +48,20 @@ describe('buildTurnModeInstruction', () => {
     expect(instruction).toContain('submit_room_review')
     expect(instruction).toContain('do not modify source files')
     expect(instruction).not.toContain('call the `create_plan` tool')
+  })
+
+  it('guides private GUI link reads only when browser_use is advertised', () => {
+    const room = { roomId: 'room', memberId: 'agent', kind: 'conversation' as const,
+      blockedToolNames: [], blockedProviderIds: [], blockedSkillIds: [] }
+    const turn = { clientSurface: 'gui', orchestration: 'direct' as const }
+    const enabled = { browserUseEnabled: true }
+    const instruction = buildTurnModeInstruction(turn, false, room, [], 'turn', enabled)
+    expect(instruction).toContain('open then snapshot')
+    expect(instruction).toContain('web_fetch fails')
+    expect(instruction).toContain('Respect denials')
+    expect(buildTurnModeInstruction(turn, false, room)).not.toContain('web_fetch fails')
+    expect(buildTurnModeInstruction(turn, false, undefined, [], 'turn', enabled)).not.toContain('web_fetch fails')
+    expect(buildTurnModeInstruction({ ...turn, clientSurface: 'im' }, false, room, [], 'turn', enabled)).toBe('')
   })
 
   it('routes GUI browsing in-app without granting browser access to other surfaces', () => {
@@ -61,6 +105,10 @@ describe('buildTurnModeInstruction', () => {
     expect(instruction).toBe(DESIGN_HTML_PAGE_MODE_INSTRUCTION)
     expect(instruction).toContain('owns one already-reserved HTML file')
     expect(instruction).toContain('Resize-adaptive HTML contract')
+    expect(instruction).toContain('content-based breakpoints')
+    expect(instruction).toContain('container-type: inline-size')
+    expect(instruction).toContain('labeled cards')
+    expect(instruction).toContain('200% text zoom')
     expect(instruction).toContain('Prototype link markup contract')
     expect(instruction).toContain('Design delivery checklist')
     expect(instruction).toContain('Design craft')

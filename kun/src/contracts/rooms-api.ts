@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { RoomAvatarReferenceSchema } from './room-content.js'
-import { RoomIdSchema, RoomMemberSchema, SendRoomMessageSchema } from './rooms.js'
+import { RoomIdSchema, RoomMemberSchema, RoomProjectSchema, SendRoomMessageSchema } from './rooms.js'
 
 export const RoomRepositoryInputSchema = z.object({
   id: RoomIdSchema.optional(),
@@ -24,6 +24,7 @@ export const CreateRoomRequestSchema = z.object({
 export type CreateRoomRequest = z.input<typeof CreateRoomRequestSchema>
 export const UpdateRoomRequestSchema = z.object({
   ...fields,
+  project: RoomProjectSchema.optional(),
   name: fields.name.optional(),
   avatar: RoomAvatarReferenceSchema.nullable().optional(),
   expectedRevision: z.number().int().nonnegative(),

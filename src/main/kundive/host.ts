@@ -13,6 +13,7 @@ export interface KundiveHost {
   load(): Promise<AppSettingsV1>
   acquire(settings: AppSettingsV1): Promise<RuntimeRequestLease>
   project(settings: AppSettingsV1, ids: readonly string[], options: { refreshOAuth: boolean }): Promise<AppSettingsV1>
+  liveKey?(settings: AppSettingsV1, providerId: string, accountId: string): Promise<string>
   save(selection: KundiveSelection, guard: (current: AppSettingsV1) => void): Promise<AppSettingsV1>
 }
 

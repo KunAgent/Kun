@@ -12,6 +12,7 @@ import type { AgentMemoryCapture } from './agent-memory-capture-types.js'
 /** Only stored host execution receipts may claim observed success. Delivery prose is a claim. */
 export async function collectAgentMemoryEvidence(deps: RoomRuntimeDeps, job: AgentMemoryCapture) {
   const sources: MemorySourceEvidence[] = []
+  const directUserSources: Array<{ sourceId: string; workspace?: string; message: RoomMessage }> = []
   const texts: Array<{ id: string; author: string; text: string; trust: string; outcome?: string }> = []
   const capturedTasks: string[] = [], capturedReviews: string[] = []
   let actorHint: RoomMember | undefined
@@ -40,11 +41,12 @@ export async function collectAgentMemoryEvidence(deps: RoomRuntimeDeps, job: Age
   if (privatePreferenceSources) {
     if (!job.handoffId) for (const publication of [...publications].reverse()) {
       if (!publication?.run || sources.length >= 3) continue
-      for (const { message, run } of await privateMemoryUserSources(deps, publication.message, publication.run)) {
+      for (const { message, run, localDesktop, workspace } of await privateMemoryUserSources(deps, publication.message, publication.run)) {
         if (sources.length >= 3) break
         const sourceId = add(message.id, message.body, 'user', `room:${job.roomId}/message:${message.id}`, 'user',
           { threadId: run.threadId, turnId: publication.run.turnId })
         if (!sourceId) continue
+        if (localDesktop) directUserSources.push({ sourceId, workspace, message })
         const passages = privatePreferencePassages(message.body).filter((passage) => texts.at(-1)!.text.includes(passage))
         if (passages.length) privatePreferenceSources[sourceId] = passages
       }
@@ -104,5 +106,5 @@ export async function collectAgentMemoryEvidence(deps: RoomRuntimeDeps, job: Age
     add(message.id, message.body, 'inference', `room:${job.roomId}/message:${message.id}`, message.authorLabelSnapshot,
       run?.threadId ? { threadId: run.threadId, turnId: run.turnId } : {})
   }
-  return { sources, texts, capturedTasks, capturedReviews, actorHint, request, privatePreferenceSources }
+  return { sources, texts, capturedTasks, capturedReviews, actorHint, request, privatePreferenceSources, directUserSources }
 }

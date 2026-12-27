@@ -109,11 +109,11 @@ export function useWorkbenchTaskSurface(input: {
   const designProfileLocked = workbenchDesignProfileIsLocked(activeThread)
   const lockedProfileRef = useRef(lockedProfile)
   lockedProfileRef.current = lockedProfile
-  const legacyDesignRef = activeThread
+  // A locked document always wins over a stale local legacy association.
+  const legacyDesignRef = activeThread && !lockedProfile
     ? designDocRefForThreadId(activeThread.id, designRegistry)
     : null
-  const restoreDesignDocumentId = legacyDesignRef?.docId ??
-    lockedProfile?.documentTarget.documentId ?? ''
+  const restoreDesignDocumentId = lockedProfile?.documentTarget.documentId ?? legacyDesignRef?.docId ?? ''
   const restoreDesignTaskId = restoreDesignDocumentId ? activeThread?.id ?? '' : ''
   const restoreDesignWorkspace = normalizeWorkspaceRoot(
     legacyDesignRef?.workspaceRoot || activeThread?.workspace || input.workspaceRoot
@@ -135,7 +135,7 @@ export function useWorkbenchTaskSurface(input: {
     restoreDesignDocumentId || hasProvisionalDesignDocument ||
     (pendingDesignThreadIntent && input.activeThreadId)
   )
-  const unresolvedLegacyDesignTaskId = legacyDesignThread && !legacyDesignRef
+  const unresolvedLegacyDesignTaskId = legacyDesignThread && !legacyDesignRef && !lockedProfile
     ? activeThread?.id ?? ''
     : ''
 
@@ -331,7 +331,7 @@ export function useWorkbenchTaskSurface(input: {
       // whiteboard instead of the most recently updated one.
       { boardArtifactId: lockedProfile?.documentTarget.boardArtifactId }
     )
-    if (shouldOpenPanel) requestCodeCanvasPanelOpen()
+    if (shouldOpenPanel) requestCodeCanvasPanelOpen({ threadId })
     return threadId
   }, [effectiveDraft.profile, input, lockedProfile])
 

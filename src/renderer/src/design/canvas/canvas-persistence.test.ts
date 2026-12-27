@@ -8,6 +8,7 @@ import {
   canvasDocPath,
   clearCanvasDocumentPersistenceForTests,
   flushPendingCanvasDocuments,
+  loadCanvasDocument,
   parseCanvasDocument,
   persistCanvasDocument,
   serializeCanvasDocument
@@ -369,6 +370,49 @@ describe('persistCanvasDocument debounce', () => {
     clearCanvasDocumentPersistenceForTests()
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('distinguishes absent files from unreadable or incomplete boards so autosave stays gated', async () => {
+    const readWorkspaceFile = vi.fn()
+      .mockResolvedValueOnce({ ok: false, code: 'not_found' })
+      .mockResolvedValueOnce({ ok: false, message: 'denied' })
+      .mockResolvedValueOnce({ ok: true, content: '{' })
+      .mockResolvedValueOnce({ ok: true, content: serializeCanvasDocument(createEmptyDocument()), truncated: true })
+    vi.stubGlobal('window', { kunGui: { readWorkspaceFile } })
+    const load = () => loadCanvasDocument('/repo', 'board', '.kun-design/a')
+    expect(await load()).toBeNull()
+    await expect(load()).rejects.toThrow('denied')
+    await expect(load()).rejects.toThrow('Invalid whiteboard')
+    await expect(load()).rejects.toThrow('Incomplete whiteboard')
+  })
+
+  it('reads the latest board when switching back before debounce or while saving', async () => {
+    vi.useFakeTimers()
+    let disk = serializeCanvasDocument(createEmptyDocument())
+    let complete!: () => void
+    const readWorkspaceFile = vi.fn(async () => ({ ok: true, content: disk }))
+    vi.stubGlobal('window', { kunGui: {
+      readWorkspaceFile,
+      writeWorkspaceFile: ({ content }: { content: string }) => new Promise((resolve) => {
+        complete = () => { disk = content; resolve({ ok: true }) }
+      })
+    } })
+    const doc = createEmptyDocument()
+    const shape = createDefaultShape('text', 12, 34)
+    doc.objects[shape.id] = { ...shape, parentId: doc.rootId }
+    doc.objects[doc.rootId].children.push(shape.id)
+    const base = '.kun-design/a'
+    persistCanvasDocument('/repo', 'board', doc, base)
+    expect((await loadCanvasDocument('/repo', 'board', base))?.objects[shape.id]).toBeDefined()
+    expect(readWorkspaceFile).not.toHaveBeenCalled()
+    expect((await loadCanvasDocument('/repo', 'board', '.kun-design/b'))?.objects[shape.id]).toBeUndefined()
+    vi.advanceTimersByTime(600)
+    const loading = loadCanvasDocument('/repo', 'board', base)
+    expect(readWorkspaceFile).toHaveBeenCalledTimes(1)
+    complete()
+    expect((await loading)?.objects[shape.id]).toBeDefined()
+    persistCanvasDocument('/repo', 'board', createEmptyDocument(), base)
+    expect((await loadCanvasDocument('/repo', 'board', base))?.objects[shape.id]).toBeUndefined()
   })
 
   it('does not let one canvas save cancel another canvas save', () => {

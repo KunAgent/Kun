@@ -26,6 +26,7 @@ export class ChildAdmissionScheduler {
 
   async acquire(input: {
     fastContext: boolean
+    background?: boolean
     parentThreadId: string
     signal: AbortSignal
     queueTimeoutMs?: number
@@ -37,13 +38,14 @@ export class ChildAdmissionScheduler {
       ? await this.fastContext.acquire(
           input.parentThreadId, input.signal, input.queueTimeoutMs
         )
-      : await this.ordinary.acquire(input.signal, input.queueTimeoutMs)
+      : await this.ordinary.acquire(input.signal, input.queueTimeoutMs, input.background)
     try {
-      if (input.borrowGlobal) return lane
+      if (input.signal.aborted) throw new Error('aborted while queued')
+      if (input.borrowGlobal && input.fastContext) return lane
       const remaining = input.queueTimeoutMs === undefined
         ? undefined
         : Math.max(0, input.queueTimeoutMs - (Date.now() - queuedAt))
-      const global = await this.global.acquire(input.signal, remaining)
+      const global = await this.global.acquire(input.signal, remaining, input.background)
       let released = false
       return () => {
         if (released) return

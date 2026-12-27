@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, useRef } from 'react'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
-import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
+import { requestOpenProjectBoardPanel, requestOpenTaskWorkspaceReview } from '../../topic-brief/topic-brief-types'
 import { useWorkbenchLayout } from '../workbench-layout'
 import { act } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -83,6 +83,16 @@ describe('conversation board navigation', () => {
     requestOpenProjectBoardPanel({ threadId: 'manager', highlightSeq: 3 })
     expect(props.openRightPanelTab).toHaveBeenCalledTimes(2)
     useTopicBriefStore.getState().setBoardTarget(null)
+  })
+
+  it('opens the changes panel when a waiting item asks to review a task workspace', async () => {
+    const props = toolsProps()
+    useChatStore.setState({ activeThreadId: 'manager' })
+    await render(createElement(Harness, props))
+    requestOpenTaskWorkspaceReview({ threadId: 'manager', workspaceId: 'tws_1' })
+    expect(props.openRightPanelTab).toHaveBeenCalledWith(BUILTIN_RIGHT_PANEL_IDS.changes)
+    requestOpenTaskWorkspaceReview({ threadId: 'other', workspaceId: 'tws_1' })
+    expect(props.openRightPanelTab).toHaveBeenCalledTimes(1)
   })
 })
 

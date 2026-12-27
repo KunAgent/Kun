@@ -33,7 +33,7 @@ export function FloatingComposerContextChips({
   t: Translate
 }): ReactElement {
   return (
-    <div className="flex flex-wrap items-center gap-2 px-1">
+    <div className={`flex flex-wrap items-center gap-2 px-1 ${chips.some(chip => chip.kind === 'board-reference') ? 'max-h-28 overflow-y-auto' : ''}`}>
       {chips.map((chip) => chip.kind === 'prompt-tag' && chip.promptTag
         ? <PromptTagChip key={chip.id} chip={chip} onRemove={onRemove} t={t} />
         : chip.kind === 'message-quote' && chip.messageQuote

@@ -159,6 +159,9 @@ export function createDictation(focused: () => boolean, publish: (event: Dictati
 
   return {
     active: () => !!current,
+    // These phases are strictly before the focused start handshake. No audio
+    // is captured while a macOS microphone or speech permission sheet is up.
+    waitingForAccess: () => !!current && ['microphone', 'speech', 'authorized'].includes(current.phase),
     begin(id: number, locale: AppLocale, drive?: (event: DriveSpeechEvent) => void) {
       if (current || !focused()) throw new Error('unavailable')
       const job: Job = { id, phase: 'microphone', drive }

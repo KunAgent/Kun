@@ -1,4 +1,5 @@
 import { MEMORY_MAX_SOURCES, type MemoryRecord, type MemorySourceEvidence } from '../contracts/memory.js'
+import { inferPreferenceOrStack } from '../contracts/memory-patterns.js'
 import { normalizeCodeProject } from '../memory/agent-memory-scope.js'
 import { sameAgentFactScope } from '../memory/memory-facts.js'
 import { memoryLifecycleState } from '../memory/memory-ranking.js'
@@ -16,6 +17,8 @@ const negative = /不要|不用|并非|不再|不是|禁止|\b(?:not|never|avoid
 
 /** Only map unambiguous, single-predicate statements. Do not assign keys to old records by similarity. */
 export function extractAgentFact(content: string) {
+  const fact = inferPreferenceOrStack(content)
+  if (fact) return { factKey: fact.key.replaceAll('-', '_'), normalizedValue: fact.value }
   const text = content.normalize('NFKC').trim().toLowerCase()
   const packages = [...new Set(text.match(/\b(?:npm|pnpm|yarn|bun)\b/g) ?? [])]
   const languages = /报告|汇报|\breports?\b/u.test(text)

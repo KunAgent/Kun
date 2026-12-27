@@ -4,7 +4,7 @@ import {
   projectFocusedDocument,
   writeDocumentKey
 } from '../../write/write-editor-layout'
-import { startWriteWorkspaceFileWatch } from '../../write/write-file-watch'
+import { snapshotEncoding, startWriteWorkspaceFileWatch } from '../../write/write-file-watch'
 import { startWriteOfficeSessionWatch } from '../../write/write-office-session-watch'
 import { emptySelection, pathsEqual } from '../../write/write-workspace-store-helpers'
 import { isWriteWorkspaceSaveContentPending } from '../../write/write-save-coordinator'
@@ -29,9 +29,9 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
     .filter(Boolean)
     .sort()
     .join('\0')
-  const officeEpochKey = useWriteWorkspaceStore((state) => editorLayout.groups.map((group) => {
+  const watchIdentity = useWriteWorkspaceStore((state) => editorLayout.groups.map((group) => {
     const document = group.activePath ? state.documentsByPath[writeDocumentKey(group.activePath)] : null
-    return document?.kind === 'office' ? document.documentEpoch : ''
+    return document ? `${document.documentEpoch}:${document.fileEncoding ?? ''}` : ''
   }).join('\0'))
 
   useEffect(() => {
@@ -76,11 +76,13 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
         workspaceRoot,
         path,
         kind: document.kind === 'image' ? 'image' : 'text',
+        preferredEncoding: document.fileEncoding,
         onTextSnapshot: (snapshot) => {
           useWriteWorkspaceStore.setState((current) => {
             const key = writeDocumentKey(path)
             const latest = current.documentsByPath[key]
-            if (!latest || (latest.kind !== 'text' && latest.kind !== 'code')) return {}
+            if (!latest || latest.documentEpoch !== document.documentEpoch || current.workspaceRoot !== workspaceRoot ||
+              (latest.kind !== 'text' && latest.kind !== 'code')) return {}
             if (snapshot.message) {
               const documentsByPath = {
                 ...current.documentsByPath,
@@ -94,6 +96,7 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
             }
             if (typeof snapshot.content !== 'string') return {}
             const content = snapshot.content
+            const fileEncoding = snapshotEncoding(latest.fileEncoding, snapshot.encoding, content)
             if (latest.kind === 'code') {
               const documentsByPath = {
                 ...current.documentsByPath,
@@ -101,6 +104,7 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
                   ...latest,
                   fileContent: content,
                   persistedContent: content,
+                  fileEncoding,
                   fileSize: snapshot.size ?? content.length,
                   fileTruncated: snapshot.truncated === true,
                   fileError: null,
@@ -111,12 +115,21 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
             }
             if (isWriteWorkspaceSaveContentPending(workspaceRoot, path, content)) return {}
             const dirty = latest.fileContent !== latest.persistedContent
+            if (dirty && snapshot.truncated) {
+              const documentsByPath = { ...current.documentsByPath, [key]: {
+                ...latest, saveStatus: 'error' as const, fileError: i18n.t('common:writeExternalChangeConflict')
+              } }
+              return { documentsByPath, ...projectFocusedDocument(current.editorLayout, documentsByPath) }
+            }
+            if (latest.pendingAgentReview && content === latest.persistedContent) return {}
             if (dirty && content !== latest.persistedContent && content !== latest.fileContent) {
               const documentsByPath = {
                 ...current.documentsByPath,
                 [key]: {
                   ...latest,
                   persistedContent: content,
+                  fileEncoding,
+                  saveStatus: 'error' as const,
                   pendingAgentReview: {
                     workspaceRoot,
                     filePath: path,
@@ -134,7 +147,9 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
               [key]: {
                 ...latest,
                 fileContent: dirty ? latest.fileContent : content,
+                ...(latest.pendingAgentReview && content === latest.fileContent ? { pendingAgentReview: null, reviewActive: false } : {}),
                 persistedContent: content,
+                fileEncoding,
                 fileSize: snapshot.size ?? content.length,
                 fileTruncated: snapshot.truncated === true,
                 saveStatus: dirty && latest.fileContent !== content ? 'dirty' as const : 'saved' as const,
@@ -177,7 +192,7 @@ export function useWriteEditorGroupFileWatches({ workspaceRoot, editorLayout }: 
       })]
     })
     return () => cleanups.forEach((cleanup) => cleanup())
-  }, [visibleKey, workspaceRoot, officeEpochKey])
+  }, [visibleKey, workspaceRoot, watchIdentity])
 }
 
 export async function reconcileWriteOfficePreview(

@@ -5,22 +5,10 @@ import {
   writeBrowserStorageItem
 } from '../lib/browser-storage'
 
-/**
- * "Open a design document in the Code whiteboard panel" target.
- *
- * The Code right-panel whiteboard normally shows the active chat thread's own
- * canvas (`code-<threadId>`). When the user asks to view a 设计稿 (from the
- * prototype card or the sidebar design tree), the panel switches to that
- * document's design board instead — without leaving the chat route. The target
- * is scoped to a thread so the panel falls back to the thread canvas whenever
- * a different thread is active.
- *
- * The last target survives panel collapse and renderer reload. A locked runtime
- * Design profile remains authoritative and reasserts this cache on thread load.
- * `surfaceKind` disambiguates the three whiteboard hosts (lightweight code
- * canvas, full `.kun-design` document, central Work whiteboard) and
- * `boardArtifactId` pins the board within a multi-board document, so a mode
- * switch can never remount an unrelated blank canvas.
+/** Last explicit view (including a read-only preview or an in-flight fork).
+ * This cache is not the owner of the conversation whiteboard. The thread
+ * resolver recovers that owner even when this entry belongs to another chat.
+ * Old surfaceKind values remain readable for persisted v2 entries only.
  */
 export type CodeCanvasDesignSurface = {
   surfaceKind?: 'kun-canvas' | 'kun-design' | 'kun-whiteboards'

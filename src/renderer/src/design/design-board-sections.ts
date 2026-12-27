@@ -1,5 +1,7 @@
-import { embeddedArtifactOf, type CanvasDocument, type CanvasSection } from './canvas/canvas-types'
+import { embeddedArtifactOf, type CanvasDocument, type CanvasSection, type CanvasShape } from './canvas/canvas-types'
 import type { DesignArtifact } from './design-types'
+
+export const AGENT_SECTION_GAP = 400
 
 let agentSectionCounter = 0
 function createAgentSectionId(): string {
@@ -46,4 +48,62 @@ export function assignAgentBoardSections(
     }
   }
   return sections ? { ...doc, sections } : doc
+}
+
+/** A webview can measure far taller than the tool's initial size. Reconcile
+ * generated rows from actual frame bounds, not the order of tool completion.
+ * Only push down; never close a gap the user made or move a detached frame. */
+export function separateAgentBoardRows(doc: CanvasDocument, artifacts: readonly DesignArtifact[]): {
+  document: CanvasDocument
+  moved: string[]
+} {
+  if (!doc.sections || doc.sections.length < 2) return { document: doc, moved: [] }
+  const byId = new Map(artifacts.map((artifact) => [artifact.id, artifact]))
+  const rows: CanvasShape[][] = []
+  for (const section of doc.sections) {
+    if (section.collapsed || !section.memberIds.length) continue
+    const frames = section.memberIds.map((id) => doc.objects[id])
+    const first = frames[0]
+    if (!first || !frames.every((frame) => {
+      if (!frame || frame.locked || !frame.visible || frame.rotation || frame.parentId !== doc.rootId ||
+          frame.pageId !== first.pageId || Math.abs(frame.y - first.y) > 1) return false
+      const ref = embeddedArtifactOf(frame)
+      if (!ref) return false
+      const artifact = byId.get(ref.id)
+      return artifact?.kind === 'html' && artifact.boardSection &&
+        titleKey(artifact.boardSection) === titleKey(section.title) &&
+        artifact.node?.sizeMode === 'manual-width-auto-height' &&
+        (!ref.versionId || ref.versionId === `${artifact.id}-v1`)
+    })) continue
+    rows.push(frames)
+  }
+  rows.sort((a, b) => a[0].y - b[0].y)
+  let next = doc
+  const moved: string[] = []
+  const bottoms = new Map<string, number>()
+  function translate(id: string, dy: number): void {
+    const shape = doc.objects[id]
+    if (!shape) return
+    if (next === doc) next = { ...doc, objects: { ...doc.objects } }
+    next.objects[id] = {
+      ...shape, y: shape.y + dy,
+      ...(shape.points ? { points: shape.points.map((p) => ({ ...p, y: p.y + dy })) } : {})
+    }
+    for (const child of shape.children) translate(child, dy)
+  }
+  for (const frames of rows) {
+    const first = frames[0]
+    // Sections arranged side by side deliberately do not form a single stack.
+    const column = `${first.pageId ?? ''}:${Math.round(Math.min(...frames.map((frame) => frame.x)))}`
+    const bottom = bottoms.get(column)
+    const dy = bottom === undefined ? 0 : Math.max(0, bottom + AGENT_SECTION_GAP - first.y)
+    if (dy > 0) {
+      for (const frame of frames) {
+        translate(frame.id, dy)
+        moved.push(frame.id)
+      }
+    }
+    bottoms.set(column, Math.max(...frames.map((frame) => frame.y + frame.height)) + dy)
+  }
+  return { document: next, moved }
 }

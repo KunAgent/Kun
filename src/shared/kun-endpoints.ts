@@ -121,11 +121,12 @@ export const KUN_MEMORY_RECORD_TEMPLATE = '/v1/memory/{id}'
 export function kunMemoryRecordPath(memoryId: string): string {
   return `/v1/memory/${encodeURIComponent(memoryId)}`
 }
+export const KUN_MEMORY_ASSESS_TEMPLATE = '/v1/memory/{id}/assess'
 export const KUN_MEMORY_CONFIRM_TEMPLATE = '/v1/memory/{id}/confirm'
 export const KUN_MEMORY_CORRECT_TEMPLATE = '/v1/memory/{id}/correct'
 export function kunMemoryFeedbackActionPath(
   memoryId: string,
-  action: 'confirm' | 'correct'
+  action: 'confirm' | 'correct' | 'assess'
 ): string {
   return `${kunMemoryRecordPath(memoryId)}/${action}`
 }
@@ -345,6 +346,8 @@ export const KUN_HARNESS_INSTALL_TEMPLATE = '/v1/harnesses/{id}/install'
 export const KUN_HARNESS_INSTALL_CANCEL_TEMPLATE = '/v1/harnesses/{id}/install/cancel'
 // unsaved-definition handshake + credential-store secret refs.
 export const KUN_HARNESS_PROBE_DEFINITION_TEMPLATE = '/v1/harnesses/probe-definition'
+export const KUN_ACP_REGISTRY_TEMPLATE = '/v1/acp-registry'
+export const KUN_ACP_REGISTRY_PREPARE_TEMPLATE = '/v1/acp-registry/prepare'
 export const KUN_HARNESS_SECRETS_TEMPLATE = '/v1/harness-secrets'
 export const KUN_HARNESS_SECRET_TEMPLATE = '/v1/harness-secrets/{ref}'
 export function kunHarnessModelsPath(harnessId: string, credentialMode?: string, selectedModel?: string): string {
@@ -508,6 +511,10 @@ export const KUN_THREAD_STEER_TEMPLATE = '/v1/threads/{id}/turns/{turn}/steer'
 export const KUN_THREAD_CANCEL_QUEUED_TEMPLATE = '/v1/threads/{id}/turns/{turn}/cancel-queued'
 export const KUN_THREAD_QUEUE_POSITION_TEMPLATE = '/v1/threads/{id}/turns/{turn}/queue-position'
 export const KUN_THREAD_TURN_SCHEDULE_TEMPLATE = '/v1/threads/{id}/turns/{turn}/schedule'
+export const KUN_THREAD_AGENT_RECOVERY_TEMPLATE = '/v1/threads/{id}/agent-recovery'
+export function kunThreadAgentRecoveryPath(threadId: string): string {
+  return `${kunThreadPath(threadId)}/agent-recovery`
+}
 export const KUN_THREAD_QUEUE_RESUME_TEMPLATE = '/v1/threads/{id}/queue/resume'
 
 export function kunThreadCancelQueuedPath(threadId: string, turnId: string): string {

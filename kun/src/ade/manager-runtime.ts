@@ -27,6 +27,7 @@ import { guiCreateWorker } from './manager-gui-worker.js'
 import { buildManagerToolContext, type ManagerToolContextInput } from './manager-tool-context.js'
 import { reportWorkerCreateBatch, reportLanguage } from './user-report.js'
 import { workerBatchResult } from './worker-batch-result.js'
+import { hasUltraMarker, ultraCall } from './ultra-worker-admission.js'
 import { isolatedBatchItem, resolveWorkerBaselines, type ParallelWorkerPin, type WorkerBaseline } from './manager-worker-baseline.js'
 import { ManagerWorkerLifecycle } from './manager-worker-lifecycle.js'
 import { refreshWorkerReviewActivity } from './worker-review-activity.js'
@@ -165,7 +166,7 @@ export class ManagerRuntime {
   /**
    * `worker_create_batch`: items run in order; the first
    * worker_limit/batch-level failure marks the rest `skipped`. The invariant
-   * `requested = created + failed + skipped` is asserted by tests.
+   * `requested = created + pending + failed + skipped` includes unstarted intents.
    */
   async createWorkerBatch(
     ctx: ManagerToolContext,
@@ -182,7 +183,9 @@ export class ManagerRuntime {
     skipped: number
     refused?: number
     dispatched: number
-    items: Array<{ index: number; label: string; state?: string; dispatchId?: string; result: WorkerCreateResult | 'skipped' }>
+    /** Capacity handoffs are included in skipped; they were never dispatched. */
+    parentOwned?: number
+    items: Array<{ index: number; label: string; state?: string; dispatchId?: string; scope?: string[]; acceptance?: string; result: WorkerCreateResult | 'skipped' | 'parent_owned' }>
     userReport: string
     followUp?: string
   }> {
@@ -190,6 +193,10 @@ export class ManagerRuntime {
       return this.workerDispatch.createBatch(ctx, rawInput, toolContext)
     }
     const input = WorkerCreateBatchInputSchema.parse(rawInput)
+    if (input.items.some(hasUltraMarker) || ultraCall(toolContext.activeToolCallId)) {
+      return workerBatchResult(this.deps, { ok: false, refusal: 'admission',
+        userReport: 'Ultra requires a manager dispatch intent and tool call ID.' }, undefined, input.items)
+    }
     const refused = await newManagerWorkRefusal(this.deps, ctx.threadId, ctx.turnId)
     if (refused) return workerBatchResult(this.deps, refused, undefined, input.items)
     let baselines: WorkerBaseline[]

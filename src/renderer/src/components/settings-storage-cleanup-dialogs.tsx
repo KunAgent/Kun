@@ -13,7 +13,7 @@ import {
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 
-function DialogFrame({ title, onClose, closeLabel, children, footer, wide = false }: {
+export function DialogFrame({ title, onClose, closeLabel, children, footer, wide = false }: {
   title: string
   onClose: () => void
   closeLabel: string

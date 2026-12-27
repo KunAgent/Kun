@@ -101,6 +101,8 @@ export type PaperSearchResponse = {
 /** Per-source connector input after normalization. */
 export type PaperSourceQuery = {
   query: string
+  /** Set only when the whole query is an identifier, not a topic mentioning one. */
+  exact?: { doi?: string; arxivId?: string }
   limit: number
   yearFrom?: number
   yearTo?: number

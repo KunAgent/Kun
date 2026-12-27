@@ -16,7 +16,6 @@ function buildActions(initial: Partial<ChatState>) {
     i18n: { t: (key: string) => key, changeLanguage: vi.fn(async () => undefined) } as unknown as typeof i18next,
     persistComposerModel: noop,
     persistComposerMode: noop,
-    persistComposerFastMode: noop,
     persistComposerReasoningEffort: noop,
     rememberThreadComposerMode: noop,
     readStoredComposerModel: () => '',

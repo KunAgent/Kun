@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { buildDesign3dBoardHtml, readDesign3dBoard } from '../../shared/design-3d.js'
 import { buildDesignCanvasLocalTools } from './design-canvas-tool.js'
@@ -32,6 +32,73 @@ function codeContext(overrides: Partial<ToolHostContext> = {}): ToolHostContext 
 }
 
 describe('design_open tool', () => {
+  it('uses the conversation, not a mutable title, as the whiteboard identity', () => {
+    expect(designOpenDocumentId('thread_1', 'Draft')).toBe(designOpenDocumentId('thread_1', 'Revised'))
+    expect(designOpenDocumentId('thread_1')).not.toBe(designOpenDocumentId('thread_2'))
+  })
+
+  it('publishes an inert Blender scene, defers rendering and rejects any appended program', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-blender-'))
+    try {
+      const tool = createDesignOpenTool()
+      expect(tool.description).toContain('"blender":{"view":"hero"')
+      const html = buildDesign3dBoardHtml({ version: 1, blender: { lighting: 'cool' }, objects: [
+        { name: 'Halo', shape: 'torus', size: [1, 0.2, 1], position: [0, 0.8, 0], color: '#cf9810', metalness: 0.85 }
+      ] }, 'Lamp')
+      const publish = (board: string) => tool.execute({ title: 'Studio', screens: [{ name: 'Lamp', html: board }] }, codeContext({ workspace }))
+      const result = await publish(html)
+      expect(result.output).toMatchObject({ ok: true, message: expect.stringContaining('render is not yet verified') })
+      const id = designOpenDocumentId('thread_1')
+      const path = join(workspace, '.kun-design', id, designOpenScreenId(id, 'Lamp'), 'v1.html')
+      expect((await publish(html.replace('"lighting":', '"python":"code","lighting":'))).isError).toBe(true)
+      expect(await readFile(path, 'utf8')).toBe(html)
+    } finally { await rm(workspace, { recursive: true, force: true }) }
+  })
+
+  it('publishes the documented Sculta source without installing anything or claiming a verified model', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-cad-'))
+    vi.stubEnv('KUN_SCULTA_DIR', workspace)
+    try {
+      const tool = createDesignOpenTool()
+      const example = tool.description.match(/\{"version":1,"sculta":.*?\}/)?.[0] ?? ''
+      const html = `<html data-kun-design-3d="1"><body><script id="kun-design-3d" type="application/json">${example}</script></body></html>`
+      const result = await tool.execute({ title: 'CAD', screens: [{ name: 'Plate', html }] }, codeContext({ workspace }))
+      expect(result.isError).toBeUndefined()
+      expect(result.output).toMatchObject({ message: expect.stringContaining('geometry unverified') })
+      const id = designOpenDocumentId('thread_1')
+      const board = await readFile(join(workspace, '.kun-design', id, designOpenScreenId(id, 'Plate'), 'v1.html'), 'utf8')
+      expect(readDesign3dBoard(board)?.sculta).toContain('cut(cyl(')
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(!process.env.KUN_SCULTA_TEST_DIR)('preflights real geometry before replacing any board in a batch', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-cad-'))
+    vi.stubEnv('KUN_SCULTA_DIR', process.env.KUN_SCULTA_TEST_DIR)
+    try {
+      const tool = createDesignOpenTool()
+      const example = tool.description.match(/\{"version":1,"sculta":.*?\}/)?.[0] ?? ''
+      const html = `<html data-kun-design-3d="1"><body><script id="kun-design-3d" type="application/json">${example}</script></body></html>`
+      const shown = await tool.execute({ title: 'CAD', screens: [{ name: 'Plate', html }] }, codeContext({ workspace }))
+      expect(shown.output).toMatchObject({ message: expect.stringContaining('1/1 closed parts. plate: 80×48×8 mm') })
+      const id = designOpenDocumentId('thread_1')
+      const path = join(workspace, '.kun-design', id, designOpenScreenId(id, 'Plate'), 'v1.html')
+      const original = await readFile(path, 'utf8')
+      const invalid = buildDesign3dBoardHtml({ version: 1, sculta: 'plate = box(5,5,5) | invalid(4)' }, 'Bad')
+      const failed = await tool.execute({ title: 'CAD', screens: [
+        { name: 'Plate', html: '<p>Replacement</p>' }, { name: 'Bad', html: invalid }
+      ] }, codeContext({ workspace }))
+      expect(failed.isError).toBe(true)
+      expect(failed.output).toMatchObject({ error: expect.stringMatching(/Sculta: .*line 1/) })
+      expect(await readFile(path, 'utf8')).toEqual(original)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(workspace, { recursive: true, force: true })
+    }
+  }, 45_000)
+
   it('accepts its documented 3D example alongside legacy HTML without changing the request contract', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'kun-design-3d-'))
     try {
@@ -195,6 +262,8 @@ describe('design_open tool', () => {
   it('asks the agent to plan a multi-board set instead of one long page', () => {
     const description = createDesignOpenTool().description
     expect(description).toContain('plan the board set')
+    expect(description).toContain('content-based breakpoints')
+    expect(description).toContain('@container')
     expect(description).toContain('section')
     expect(description).toContain('call again with the same title')
   })

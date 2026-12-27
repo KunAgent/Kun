@@ -82,9 +82,17 @@ async function withSupervision(run: GraphRun): Promise<GraphRun> {
   }
 }
 
+type GraphRunSummary = Pick<GraphRun, 'id' | 'threadId' | 'status' | 'createdAt'> & { goal: string; lastEventSeq?: number }
+
 export const graphRuntimeClient = {
   delegationDiagnostics(parentThreadId: string): Promise<GraphDelegationDiagnostics> {
     return request(kunDelegationDiagnosticsPath(parentThreadId))
+  },
+
+  /** Discover recent conversations without listRuns() hydrating every historical graph. */
+  async listRunSummaries(threadId?: string): Promise<GraphRunSummary[]> {
+    const filter = threadId ? `&thread_id=${encodeURIComponent(threadId)}` : ''
+    return (await request<{ runs: GraphRunSummary[] }>(`${KUN_GRAPHS_PATH}?limit=100${filter}`)).runs
   },
 
   async listRuns(threadId?: string): Promise<GraphRun[]> {

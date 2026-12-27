@@ -155,7 +155,7 @@ async function runFlow({ application, page, capture, timeoutMs }) {
   await capture('gen-ui-1-widget')
   checks.push('render_widget output renders in a kun-app:// sandbox page with the window.kun bridge, no network and offline d3')
 
-  // 2. Widget state persists through the runtime and becomes a composer context chip.
+  // 2. Widget state persists through the runtime without occupying the Code composer.
   await guestEvaluate(application, genUiInstance, `(() => {
     document.getElementById('amp').value = '4'; document.getElementById('amp').dispatchEvent(new Event('input'))
     document.getElementById('amp-save').click(); return true })()`)
@@ -163,9 +163,9 @@ async function runFlow({ application, page, capture, timeoutMs }) {
     const state = await runtimeRequest(page, `/v1/threads/${thread.id}/gen-ui/state`)
     return state.entries.some((entry) => entry.state.modelContent?.amplitude === 4)
   }, timeoutMs, 'widget state persisted')
-  await page.getByText(/Amplitude explorer state|Amplitude explorer 状态/u).first().waitFor({ timeout: timeoutMs })
-  await capture('gen-ui-2-state-chip')
-  checks.push('setWidgetState persists per thread and attaches modelContent as a removable composer context chip')
+  assert.equal(await page.getByText(/Amplitude explorer state|Amplitude explorer 状态/u).count(), 0)
+  await capture('gen-ui-2-private-state')
+  checks.push('setWidgetState persists per thread without changing the Code composer')
 
   // 3. A follow-up from the page goes through the confirmation gate and sends to the same thread.
   const dialog = application.waitForEvent('window', { timeout: 15_000 }).catch(() => null)
@@ -179,9 +179,9 @@ async function runFlow({ application, page, capture, timeoutMs }) {
   const followUp = followed.turns.find((turn) => JSON.stringify(turn).includes('[gen-ui-followup] Explain amplitude 4'))
   assert(followUp, 'follow-up prompt reached the runtime')
   const userItem = followUp.items.find((item) => item.kind === 'user')
-  assert(JSON.stringify(userItem?.composerContexts ?? followUp.composerContexts ?? []).includes('amplitude'),
-    `follow-up carried the widget state context: ${JSON.stringify(followUp).slice(0, 3000)}`)
-  checks.push(`sendFollowUpMessage sends to the owning thread (${protectedWindow ? 'after protected confirmation' : 'by native gesture'}) with widget state`)
+  assert(!JSON.stringify(userItem?.composerContexts ?? followUp.composerContexts ?? []).includes('gen-ui-state'),
+    'the explicit follow-up should send the confirmed prompt, not a hidden state attachment')
+  checks.push(`sendFollowUpMessage sends to the owning thread (${protectedWindow ? 'after protected confirmation' : 'by native gesture'}) without a state chip`)
 
   // The widget turn stays mounted across the send, so its page is not reloaded.
   assert.equal(await webview.getAttribute('data-app-sandbox-instance'), genUiInstance, 'widget page survived the follow-up send')

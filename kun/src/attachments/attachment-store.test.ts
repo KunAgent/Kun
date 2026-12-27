@@ -1,7 +1,7 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, open, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_KUN_CAPABILITIES_CONFIG } from '../contracts/capabilities.js'
 import { FileAttachmentStore } from './attachment-store.js'
 
@@ -124,6 +124,37 @@ describe('FileAttachmentStore', () => {
 
     const finalMeta = await storeA.get(created.id)
     expect(finalMeta?.threadIds.sort()).toEqual(['thr_1', 'thr_2'])
+  })
+
+  it.each(['bindScope', 'replaceMetadata'] as const)('rejects late read errors before %s commits metadata', async operation => {
+    const rootDir = await makeRoot()
+    const store = new FileAttachmentStore({ rootDir, config })
+    const data = Buffer.alloc(256 * 1024 + 1, 97)
+    const created = await store.create({ name: 'large.txt', mimeType: 'text/plain', data })
+    const scope = { threadId: 'thr_1' }
+    const update = () => operation === 'bindScope'
+      ? store.bindScope(created.id, scope)
+      : store.replaceMetadata({ ...created, threadIds: [scope.threadId] })
+    const handle = await open(join(rootDir, `${created.id}.bin`), 'r')
+    const prototype = Object.getPrototypeOf(handle)
+    await handle.close()
+    // A short read is not EOF. The following read can still fail.
+    const read = vi.spyOn(prototype, 'read')
+      .mockResolvedValueOnce({ bytesRead: 1 })
+      .mockRejectedValueOnce(new Error('late I/O error'))
+    try {
+      await expect(update()).rejects.toThrow('late I/O error')
+      const chunk = read.mock.calls[0][0]
+      expect(read.mock.calls[1][0]).toBe(chunk)
+      if (!Buffer.isBuffer(chunk)) throw new Error('expected a reusable read buffer')
+      expect(chunk.length).toBeLessThan(data.length)
+    } finally {
+      read.mockRestore()
+    }
+    expect(await store.get(created.id)).toEqual(created)
+    await update()
+    expect((await store.get(created.id))?.threadIds).toEqual([scope.threadId])
+    expect((await store.resolveContent(created.id, scope)).data.equals(data)).toBe(true)
   })
 
   it('writes binary images and metadata atomically with no leftover temp files', async () => {

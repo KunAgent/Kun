@@ -37,8 +37,12 @@ export function isSafeOpenExternalUrl(value: string): boolean {
 
 export const defaultPathSchema = optionalTrimmedString(MAX_PATH_LENGTH)
 
+export const unsavedPathsSchema = z.array(z.string().min(1).max(MAX_PATH_LENGTH)).min(1).max(256)
+
 export const confirmDialogPayloadSchema = z
   .object({
+    presentation: z.enum(['delete', 'revoke', 'overwrite', 'discard', 'backup-failed', 'file']).optional(),
+    comparison: z.object({ before: z.string().max(512), after: z.string().max(512) }).strict().optional(),
     message: trimmedString(4_000),
     detail: z.string().max(8_000).optional(),
     confirmLabel: z.string().trim().max(200).optional(),
@@ -48,6 +52,7 @@ export const confirmDialogPayloadSchema = z
 
 export const alertDialogPayloadSchema = z
   .object({
+    workspaceMissing: z.boolean().optional(),
     message: trimmedString(4_000),
     detail: z.string().max(8_000).optional(),
     buttonLabel: z.string().trim().max(200).optional()

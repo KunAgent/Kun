@@ -2,6 +2,7 @@ import type { Router } from '../router.js'
 import type { ServerRuntime } from './server-runtime.js'
 import { authorize } from './route-auth.js'
 import { ERRORS } from './runtime-error.js'
+import { jsonResponse } from '../response.js'
 import {
   cancelTaskWorkspaceResponse,
   captureTaskWorkspaceResponse,
@@ -39,6 +40,31 @@ export function registerTaskWorkspaceRoutes(router: Router, runtime: ServerRunti
     const svc = service()
     if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
     return listTaskWorkspacesResponse(svc, request)
+  })
+  // Desktop storage IPC uses these routes directly, not the generic renderer request bridge.
+  router.add('GET', '/v1/storage/workspaces', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return jsonResponse(svc.storageInventory())
+  })
+  router.add('GET', '/v1/storage/workspaces/:workspaceId/preview', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return taskWorkspaceReclaimPreviewResponse(svc, ctx.params.workspaceId, true)
+  })
+  router.add('POST', '/v1/storage/workspaces/:workspaceId/quarantine', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, 'quarantine')
+  })
+  router.add('POST', '/v1/storage/workspaces/:workspaceId/reclaim', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, 'pressure')
   })
   // Literal segment must register before :workspaceId — first match wins.
   router.add('GET', '/v1/task-workspaces/preserved-branches', async (request) => {
@@ -133,7 +159,7 @@ export function registerTaskWorkspaceRoutes(router: Router, runtime: ServerRunti
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     const svc = service()
     if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
-    return integrateTaskWorkspaceResponse(svc, request, ctx.params.workspaceId)
+    return integrateTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, runtime)
   })
   router.add('POST', '/v1/task-workspaces/:workspaceId/discard', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
@@ -163,6 +189,6 @@ export function registerTaskWorkspaceRoutes(router: Router, runtime: ServerRunti
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     const svc = service()
     if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
-    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, true)
+    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, 'legacy')
   })
 }

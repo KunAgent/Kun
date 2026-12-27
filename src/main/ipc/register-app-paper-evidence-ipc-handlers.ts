@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { z } from 'zod'
-import { paperEvidencePatchSchema, paperMatrixAxisSchema, paperMatrixPatchSchema } from '../../shared/paper/paper-evidence-types'
+import { PAPER_MATRIX_AXES, paperEvidencePatchSchema, paperMatrixAxisSchema, paperMatrixPatchSchema } from '../../shared/paper/paper-evidence-types'
 import { canonicalPath, expandHomePath } from '../services/workspace-paths'
 import { resolve } from 'node:path'
 import { readPaperEvidence, promotePaperEvidence, updatePaperEvidence, readPaperEvidenceMaterial, readPaperEvidenceSource } from '../services/paper/paper-evidence-service'
@@ -41,7 +41,7 @@ export function registerAppPaperEvidenceIpcHandlers(options: RegisterAppIpcHandl
     (root, request) => updatePaperEvidence(root, request))
   handle('paper-matrices:read', z.object(scope).strict(), (root) => readPaperMatrices(root))
   handle('paper-matrices:create', z.object({ ...scope, title: z.string().trim().min(1).max(200),
-    unitDirs: z.array(path).min(1).max(100), axes: z.array(paperMatrixAxisSchema).min(1).max(12), expectedRevision: revision }).strict(),
+    unitDirs: z.array(path).min(1).max(100), axes: z.array(paperMatrixAxisSchema).min(1).max(PAPER_MATRIX_AXES.length), expectedRevision: revision }).strict(),
     (root, { title, unitDirs, axes, expectedRevision }) => createPaperMatrix(root, { title, unitDirs, axes, expectedRevision }))
   handle('paper-matrices:update', z.object({ ...scope, matrixId: id, expectedRevision: revision, patch: paperMatrixPatchSchema }).strict(),
     (root, { matrixId, patch, expectedRevision }) => updatePaperMatrix(root, { matrixId, patch, expectedRevision }))

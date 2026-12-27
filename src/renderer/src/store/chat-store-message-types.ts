@@ -1,3 +1,4 @@
+import type { TermReference } from '../term-learning/term-reference'
 import type { PaperTurnContext } from '@shared/paper/paper-turn-context'
 import type { HarnessGatewayBinding } from '../../../../kun/src/contracts/harness-gateway-binding.js'
 import type {
@@ -19,6 +20,7 @@ import type {
 export type ScheduleMissedPolicy = 'pause' | 'send_immediately'
 
 export type QueuedUserMessage = {
+  termReference?: TermReference
   id: string
   text: string
   /** Stable idempotency key reused while this user submission is retried. */
@@ -88,6 +90,8 @@ export type QueuedUserMessage = {
   guiDesignArtifact?: GuiDesignArtifactMessageContext
   paperContext?: PaperTurnContext
   writeContext?: WriteAssistantMessageContext
+  /** Preserve false as well as true across queue recovery and retries. */
+  guiCodeLearning?: boolean
   /** Execution settings frozen at enqueue time; empty fields fall back to runtime defaults. */
   approvalPolicy?: ApprovalPolicy
   sandboxMode?: SandboxMode
@@ -139,9 +143,17 @@ export type WriteAssistantMessageContext = {
 }
 
 export type SendMessageOverrides = {
+  /** Renderer only. Kept with the admission waiter, never in a queue row or provider request. */
+  beforeRuntimeAdmission?: (message: QueuedUserMessage, workspace?: string) => Promise<void>
+  /** In-memory guard for a direct quota continuation; never serialized into the queue. */
+  quotaContinuation?: import('./quota-handoff-events').QuotaContinuation
+  /** Transport lost after POST: never roll back or replay this continuation. */
+  onQuotaAdmissionUnknown?: () => void
+  termReference?: TermReference
   queued?: QueuedUserMessage
   /** Optional stable idempotency key for callers that retry one logical submission. */
   clientRequestId?: string
+  guiCodeLearning?: boolean
   /** Per-send execution settings that override the composer snapshot for this submission. */
   approvalPolicy?: ApprovalPolicy
   sandboxMode?: SandboxMode
@@ -187,6 +199,8 @@ export type SendMessageOverrides = {
   attachments?: AttachmentReference[]
   fileReferences?: UserFileReference[]
   composerContexts?: ComposerContextAttachment[]
+  /** Renderer-only: send only explicit contexts, without reading or consuming the composer draft. */
+  isolatedComposerContexts?: boolean
   paperContext?: PaperTurnContext
   writeContext?: WriteAssistantMessageContext
   /** Optional ISO-8601 UTC timestamp to schedule sending this message later. */

@@ -22,6 +22,26 @@ afterEach(async () => {
 })
 
 describe('/v1/threads/:id/topic-brief routes', () => {
+  it('returns 404 from metadata alone for a missing thread', async () => {
+    const threadService = {
+      getMetadata: vi.fn(async () => null),
+      get: vi.fn(async () => { throw new Error('unexpected history read') })
+    }
+    const topicBriefService = { get: vi.fn(), patch: vi.fn(), answerWaiting: vi.fn() }
+    const runtime = { threadService, topicBriefService } as unknown as ServerRuntime
+    const url = 'http://localhost/v1/threads/thr_missing/topic-brief'
+    await expect(getThreadTopicBrief(runtime, 'thr_missing')).resolves.toMatchObject({ status: 404 })
+    await expect(patchThreadTopicBrief(runtime, 'thr_missing', new Request(url, { method: 'PATCH' })))
+      .resolves.toMatchObject({ status: 404 })
+    await expect(answerThreadTopicBrief(runtime, 'thr_missing', new Request(url, { method: 'POST' })))
+      .resolves.toMatchObject({ status: 404 })
+    expect(threadService.getMetadata).toHaveBeenCalledTimes(3)
+    expect(threadService.get).not.toHaveBeenCalled()
+    expect(topicBriefService.get).not.toHaveBeenCalled()
+    expect(topicBriefService.patch).not.toHaveBeenCalled()
+    expect(topicBriefService.answerWaiting).not.toHaveBeenCalled()
+  })
+
   it('supports GET, PATCH (with 409 conflict detection), and POST answer forwarding + Chief wake-up', async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'kun-route-topic-brief-'))
     const threads = new InMemoryThreadStore()
@@ -55,9 +75,10 @@ describe('/v1/threads/:id/topic-brief routes', () => {
       return { threadId: 'thr_1', turnId: 'turn_wake_1' }
     })
 
+    const loadHistory = vi.fn((id: string) => threads.get(id))
     const runtime = {
       topicBriefService,
-      threadService: { get: (id: string) => threads.get(id) },
+      threadService: { get: loadHistory, getMetadata: (id: string) => threads.get(id) },
       turnService: { startTurn },
       runTurn,
       ade: { workerCallbacks: { answerQuestion } }
@@ -151,6 +172,7 @@ describe('/v1/threads/:id/topic-brief routes', () => {
     expect(JSON.parse(chiefAnswerRes.body).wokeTurnId).toBe('turn_wake_1')
     expect(startTurn).toHaveBeenCalledTimes(1)
     expect(runTurn).toHaveBeenCalledWith('thr_1', 'turn_wake_1')
+    expect(loadHistory).not.toHaveBeenCalled()
   })
 
   it('accepts batched selectedOptionIds answers and wakes Chief once with structured decisions', async () => {

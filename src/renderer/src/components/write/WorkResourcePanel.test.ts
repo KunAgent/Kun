@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react'
+import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBlock } from '../../agent/types'
@@ -37,8 +37,8 @@ vi.mock('../../store/chat-store', () => ({
   }), { subscribe: () => () => undefined })
 }))
 vi.mock('../paper/research/PaperResearchPool', () => ({
-  PaperResearchPool: ({ pool, scope, onClose }: { pool: ResearchPool; scope: string; onClose?: () => void }) =>
-    `${scope}:${pool.entries.map((entry) => entry.title).join(',')}:${onClose ? 'close' : 'embedded'}`
+  PaperResearchPool: ({ pool, scope, onClose, idleFooter }: { pool: ResearchPool; scope: string; onClose?: () => void; idleFooter?: ReactNode }) => [
+    `${scope}:${pool.entries.map((entry) => entry.title).join(',')}:${onClose ? 'close' : 'embedded'}`, idleFooter]
 }))
 
 let mount: HTMLDivElement

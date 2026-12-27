@@ -1,4 +1,7 @@
+import { selectProjectPreview, useProjectPreview, useProjectPreviewAvailable } from '../../history-reference/project-preview-state'
 import { ScrollRail } from '../ScrollRail'
+import { useRecentProjectHistory } from '../../history-reference/use-recent-project-history'
+import { projectRowsWithExits, SidebarProjectHistoryRow, withProjectHistory, type ProjectRow } from './SidebarProjectHistory'
 import type { Dispatch, DragEvent as ReactDragEvent, FormEvent,
   MouseEvent as ReactMouseEvent, ReactElement, SetStateAction } from 'react'
 import {
@@ -10,7 +13,7 @@ import {
 import type { NormalizedThread } from '../../agent/types'
 import { codeWorkspaceProjectDisplayName } from '../../lib/code-workspace-folder-sets'
 import { useChatStore } from '../../store/chat-store'
-import { workspaceRootIdentityKey } from '../../lib/workspace-path'
+import { workspaceRootIdentityKey, workspaceRootScopeKey } from '../../lib/workspace-path'
 import { ListExitRow } from '../sidebar/ListExitRow'
 import { SidebarIconButton, SidebarSearchField, SidebarTreeRow } from '../sidebar/SidebarPrimitives'
 import type { ListExitController } from '../sidebar/use-list-exit-motion'
@@ -185,6 +188,12 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
   } = props
   const folderSets = useChatStore((state) => state.codeWorkspaceFolderSets)
   const runningLabel = t('sidebarThreadRunning')
+  const codeChat = useProjectPreviewAvailable()
+  const historyProject = runtimeReady && codeChat && activeView === 'chat' && !showArchived && workspaceRoot
+    ? displayGroups.find(([path]) => workspaceRootScopeKey(path) === workspaceRootScopeKey(workspaceRoot)
+      && !isSidebarWorkspaceCollapsed(sidebarCollapse, path))?.[0] : undefined
+  const preview = useProjectPreview()
+  const history = useRecentProjectHistory(historyProject ? workspaceRoot : '', searchQuery)
 
   const renderThreadRow = (
     thread: NormalizedThread,
@@ -199,7 +208,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
           layout={folderId ? 'folder' : 'project'}
           thread={thread}
           worktreeRecord={worktreeRecordForSidebarThread(thread, threadWorktrees)}
-          active={!exiting && (activeView === 'chat' || activeView === 'write') && activeThreadId === thread.id}
+          active={!preview && !exiting && (activeView === 'chat' || activeView === 'write') && activeThreadId === thread.id}
           deleting={!exiting && deletingThreadIds[thread.id] === true}
           locale={locale}
           showRunning={activity === 'running'}
@@ -325,16 +334,18 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
             return sidebarChildFolders(workspaceFolders, folder.id).some(visibleFolder)
           }
           const rootFolders = sidebarChildFolders(workspaceFolders, null).filter(visibleFolder)
-          const forceVisibleThread = (thread: NormalizedThread): boolean =>
-            isForceVisibleSidebarThread(thread, activeThreadId, sidebarThreadActivityContext)
+          const rootRows = workspacePath === historyProject
+            ? withProjectHistory(rootThreads, history.rows, sidebarThreadActivityContext) : rootThreads
+          const forceVisibleThread = (row: ProjectRow): boolean =>
+            'session' in row ? row.key === preview?.row.key : isForceVisibleSidebarThread(row, activeThreadId, sidebarThreadActivityContext)
           const expansionWindow = sidebarExpansionWindowFor(
-            rootThreads,
+            rootRows,
             expandedWorkspaces,
             workspacePath,
             forceVisibleThread
           )
           const { stage: expansionStage, visibleThreads, hiddenCount: hiddenThreadCount, nextBatchCount } = expansionWindow
-          const renderedRootThreads = threadExits.merge(`${exitScopePrefix}:root`, visibleThreads)
+          const renderedRootThreads = projectRowsWithExits(visibleThreads, threadExits, `${exitScopePrefix}:root`)
           const workspaceCursor = threadListCursorByWorkspace[workspaceRootIdentityKey(workspacePath)]
           const workspacePageLoading = workspaceCursor?.status === 'loading'
           const canLoadWorkspacePage = workspaceCursor?.status === 'unknown'
@@ -414,7 +425,7 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                 ) : (
                   <FolderOpen className="h-[17px] w-[17px] shrink-0 text-ds-muted" strokeWidth={1.75} />
                 )}
-                <span className="min-w-0 flex-1 truncate text-[14px] font-medium leading-5 text-ds-ink">{folderName}</span>
+                <span className="ds-type-ui min-w-0 flex-1 truncate font-[550] text-ds-ink">{folderName}</span>
               </SidebarTreeRow>
 
               {!isCollapsed ? (
@@ -479,8 +490,10 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                     ) : (
                       <SidebarThreadSkeleton />
                     )
-                  ) : renderedRootThreads.map(({ item: thread, exiting }) =>
-                    renderThreadRow(thread, workspacePath, null, exiting)
+                  ) : renderedRootThreads.map(({ item, exiting }) => 'session' in item
+                    ? <SidebarProjectHistoryRow key={item.key} row={item} readOnlyLabel={t('codexHistoryReadOnly')}
+                        active={preview?.row.key === item.key} onOpen={() => selectProjectPreview(item)} />
+                    : renderThreadRow(item, workspacePath, null, exiting)
                   )}
                   {showExpansionControl ? (
                     <SidebarProjectExpansionControl
@@ -494,13 +507,13 @@ export function SidebarProjectsContent(props: SidebarProjectsContentProps): Reac
                           [workspacePath]: showMoreStageFor(
                             current,
                             workspacePath,
-                            rootThreads.length
+                            rootRows.length
                           )
                         }))
                       }}
                       onLoadMore={() => {
                         setExpandedWorkspaces((current) =>
-                          reserveLoadMoreStageFor(current, workspacePath, rootThreads.length)
+                          reserveLoadMoreStageFor(current, workspacePath, rootRows.length)
                         )
                         onLoadMoreThreads(workspacePath)
                       }}

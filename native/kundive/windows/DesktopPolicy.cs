@@ -57,8 +57,25 @@ namespace KunDive
             return new string(text.Where(char.IsLetterOrDigit).ToArray());
         }
 
+        // Regex character classes on .NET Framework inspect UTF-16 units. Check
+        // scalar categories too (e.g. supplementary tag controls), before Normalize.
+        static bool UnsafeUnicode(string text)
+        {
+            for (int i = 0; i < text.Length; i++) {
+                if (char.IsSurrogate(text[i]) && !char.IsSurrogatePair(text, i)) return true;
+                switch (CharUnicodeInfo.GetUnicodeCategory(text, i)) {
+                    case UnicodeCategory.Control:
+                    case UnicodeCategory.Format:
+                    case UnicodeCategory.LineSeparator:
+                    case UnicodeCategory.ParagraphSeparator: return true;
+                }
+                if (char.IsHighSurrogate(text[i])) i++;
+            }
+            return false;
+        }
+
         public static bool Sensitive(string text) =>
-            text == null || text.Length > 1024 || Regex.IsMatch(text, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]") ||
+            text == null || text.Length > 1024 || UnsafeUnicode(text) ||
             SensitiveTerms.Any(Key(text).Contains) || SensitivePattern.IsMatch(text);
 
         public static bool SafeTitle(string title) => !Sensitive(title) && !UnsafeTitles.Any(Key(title).Contains);
@@ -66,8 +83,12 @@ namespace KunDive
         internal static bool Dangerous(string text) => Sensitive(text) || UnsafeActions.Any(Key(text).Contains);
         internal static bool SafeToggle(string label) => !Dangerous(label) && SafeToggles.Contains(Key(label));
         internal static bool ValidText(string text) =>
-            !string.IsNullOrWhiteSpace(text) && text.Length <= 500 && !Dangerous(text) &&
+            !string.IsNullOrWhiteSpace(text) && text.Length <= 500 && text.IndexOf('\uFFFD') < 0 && !Dangerous(text) &&
             !Regex.IsMatch(text.Trim(), @"(?i)^(?:[=+@/\\-]|rm\s|sh\s|python\d*\s|open\s|cmd\b|pwsh\b|start\s)|[;|`<>]|\$\(");
+
+        // Policy folding is never applied to approved text or to verification.
+        internal static bool ExactText(string approved, string actual) =>
+            approved != null && string.Equals(approved, actual, StringComparison.Ordinal);
 
         internal static Rectangle RelativeBounds(Rectangle window, object data)
         {

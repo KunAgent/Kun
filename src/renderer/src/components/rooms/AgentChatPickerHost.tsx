@@ -39,7 +39,8 @@ export function AgentChatPickerHost(): ReactElement | null {
       }} />
     </RoomModal>
   }
-  return <RoomNewChat key={serial} selectionMode="all" initialGroup={group} onClose={close}
+  return <RoomNewChat key={serial} selectionMode="all" initialGroup={group}
+    allowProject={origin?.route === 'agent-chat' && !origin.codeEntry && !group} onClose={close}
     onOpen={(roomId) => { if (stillHere()) openAgentConversationRoom(roomId) }}
     onAgent={openAgentConversation} onFill={() => switchDialog('profile')} />
 }

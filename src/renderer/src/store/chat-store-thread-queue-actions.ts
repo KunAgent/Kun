@@ -45,12 +45,42 @@ export function createThreadQueueActions(
   const { set, get, sseAbortRef } = context
   const cancelRuntimeQueuedTurn = async (threadId: string, message: QueuedUserMessage): Promise<boolean> => {
     const provider = getProvider()
-    if (!message.deliveryTurnId || !provider.cancelQueuedTurn) return false
+    const turnId = message.deliveryTurnId
+    if (!turnId || !provider.cancelQueuedTurn) {
+      if (get().activeThreadId === threadId) set({ error: i18n.t('common:queuedMessageCancelUnavailable') })
+      return false
+    }
     try {
-      await provider.cancelQueuedTurn(threadId, message.deliveryTurnId)
+      await provider.cancelQueuedTurn(threadId, turnId)
       return true
     } catch (error) {
-      if (get().activeThreadId === threadId) set({ error: describeRuntimeError(error).message })
+      // Promotion or a lost cancellation reply can race the click. Neither an
+      // error string nor absence from the queue proves the draft is safe to edit.
+      const snapshot = await fetchRuntimeQueuedTurnsBestEffort(provider, threadId)
+      const receipt = snapshot?.find((turn) => turn.turnId === turnId &&
+        (!message.clientRequestId || !turn.clientRequestId || turn.clientRequestId === message.clientRequestId))
+      if (receipt?.status === 'failed' ||
+        (receipt?.status === 'aborted' && receipt.terminalCode === 'queue_cancelled')) return true
+      const active = get().activeThreadId === threadId
+      if (receipt?.status === 'running' || receipt?.status === 'completed' || receipt?.status === 'aborted') {
+        // Only retire this stale mirror. The turn belongs to the timeline now.
+        const rows = active ? get().queuedMessages : queuedMessagesForThread(threadId)
+        const queuedMessages = rows.filter((row) => row.id !== message.id || row.deliveryTurnId !== turnId)
+        const saved = saveQueuedMessagesForThread(threadId, queuedMessages)
+        if (active) {
+          set({
+            queuedMessages,
+            error: saved ? i18n.t('common:queuedMessageNoLongerQueued') : i18n.t('common:queuedMessagesPersistenceFailed')
+          })
+        } else invalidateThreadSnapshot(threadId)
+        return false
+      }
+      if (active) {
+        const view = describeRuntimeError(error)
+        const unconfirmed = view.code === 'conflict' || view.message.startsWith('turn is not queued:') ||
+          (!snapshot && typeof provider.getQueuedTurns === 'function')
+        set({ error: unconfirmed ? i18n.t('common:queuedMessageCancelUnconfirmed') : view.message })
+      }
       return false
     }
   }
@@ -155,17 +185,11 @@ export function createThreadQueueActions(
       return
     }
     if (removed?.deliveryTurnId && removed.editIntent !== 'restoring') {
-      const provider = getProvider()
-      if (!threadId || !provider.cancelQueuedTurn) {
+      if (!threadId) {
         set({ error: i18n.t('common:queuedMessageCancelUnavailable') })
         return
       }
-      try {
-        await provider.cancelQueuedTurn(threadId, removed.deliveryTurnId)
-      } catch (error) {
-        if (get().activeThreadId === threadId) set({ error: describeRuntimeError(error).message })
-        return
-      }
+      if (!await cancelRuntimeQueuedTurn(threadId, removed)) return
       if (get().activeThreadId !== threadId) {
         saveQueuedMessagesForThread(threadId, queuedMessagesForThread(threadId).filter((row) => row.id !== id))
         invalidateThreadSnapshot(threadId)
@@ -197,7 +221,6 @@ export function createThreadQueueActions(
     if (reason) { set({ error: i18n.t(`common:${reason}`) }); return null }
     const restored = restoreQueuedMessageFromQueue(get().queuedMessages, id)
     if (!restored.restored || restored.restored.steeringRequest || restored.restored.deliveryState === 'starting') return null
-    const provider = getProvider()
     let message = restored.restored
     try {
       if (!threadId) throw new Error('No thread is available for queue editing.')
@@ -209,13 +232,12 @@ export function createThreadQueueActions(
         throw new Error(i18n.t('common:queuedMessageConfirming'))
       }
       if (message.editIntent !== 'restoring') {
-        message = { ...message, editIntent: 'cancelling', deliveryState: 'paused' }
-        saveQueueEditIntent(threadId, message, get, set)
         if (message.deliveryTurnId) {
-          if (!provider.cancelQueuedTurn) throw new Error(i18n.t('common:queuedMessageCancelUnavailable'))
-          await provider.cancelQueuedTurn(threadId, message.deliveryTurnId)
+          message = { ...message, editIntent: 'cancelling', deliveryState: 'paused' }
+          saveQueueEditIntent(threadId, message, get, set)
+          if (!await cancelRuntimeQueuedTurn(threadId, message)) return null
         }
-        message = { ...message, editIntent: 'restoring' }
+        message = { ...message, editIntent: 'restoring', deliveryState: 'paused' }
         saveQueueEditIntent(threadId, message, get, set)
       }
       if (get().activeThreadId !== threadId || !accept) return null

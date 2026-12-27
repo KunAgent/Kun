@@ -67,11 +67,20 @@ export async function readProjectConfigState(
   }
 }
 
-export async function approvedProjectMcpServers(
-  settings: AppSettingsV1
-): Promise<Record<string, Record<string, unknown>>> {
+export type ApprovedWorktreeConfigEntry = {
+  repoRoot: string
+  digest: string
+  worktree: KunProjectWorktreeConfig
+}
+
+/**
+ * Use one whole-file digest check for both projections within this sync.
+ * Reload on every sync so editing any section revokes both grants.
+ */
+export async function approvedProjectConfigForRuntime(settings: AppSettingsV1) {
   const grants = getKunRuntimeSettings(settings).projectConfig.grants
   const servers: Record<string, Record<string, unknown>> = {}
+  const worktrees: ApprovedWorktreeConfigEntry[] = []
   const seenWorkspaces = new Set<string>()
   for (const grant of grants.slice(0, 64)) {
     const loaded = await loadKunProjectConfig(grant.workspaceRoot)
@@ -79,6 +88,11 @@ export async function approvedProjectMcpServers(
     const workspaceKey = comparablePath(loaded.workspaceRoot)
     if (seenWorkspaces.has(workspaceKey)) continue
     seenWorkspaces.add(workspaceKey)
+    worktrees.push({
+      repoRoot: loaded.workspaceRoot,
+      digest: loaded.digest,
+      worktree: loaded.worktree
+    })
     for (const [declaredId, projectServer] of Object.entries(loaded.mcp.servers)) {
       const internalId = generatedProjectMcpServerId(loaded.workspaceRoot, declaredId)
       const parsed = McpServerConfig.safeParse({
@@ -90,40 +104,8 @@ export async function approvedProjectMcpServers(
       if (parsed.success) servers[internalId] = parsed.data
     }
   }
-  return servers
-}
-
-export type ApprovedWorktreeConfigEntry = {
-  repoRoot: string
-  digest: string
-  worktree: KunProjectWorktreeConfig
-}
-
-/**
- * Repositories whose `.kun/project.json` is grant-approved carry their
- * `worktree` section verbatim into `ade.approvedWorktreeConfigs` so Kun can
- * run setup without touching GUI settings. The whole-file
- * digest check means changing any section — including MCP — revokes approval.
- */
-export async function approvedWorktreeConfigs(
-  settings: AppSettingsV1
-): Promise<ApprovedWorktreeConfigEntry[]> {
-  const grants = getKunRuntimeSettings(settings).projectConfig.grants
-  const entries: ApprovedWorktreeConfigEntry[] = []
-  const seen = new Set<string>()
-  for (const grant of grants.slice(0, 64)) {
-    const loaded = await loadKunProjectConfig(grant.workspaceRoot)
-    if (loaded.status !== 'valid' || loaded.digest !== grant.configDigest) continue
-    const key = comparablePath(loaded.workspaceRoot)
-    if (seen.has(key)) continue
-    seen.add(key)
-    entries.push({
-      repoRoot: loaded.workspaceRoot,
-      digest: loaded.digest,
-      worktree: loaded.worktree
-    })
-  }
-  return entries.sort((a, b) => comparablePath(a.repoRoot).localeCompare(comparablePath(b.repoRoot)))
+  worktrees.sort((a, b) => comparablePath(a.repoRoot).localeCompare(comparablePath(b.repoRoot)))
+  return { servers, worktrees }
 }
 
 export function stripGeneratedProjectMcpServers<T>(

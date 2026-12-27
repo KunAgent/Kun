@@ -200,6 +200,18 @@ export class LegacyProviderSettingsMigrationCoordinator {
     this.runtimes.delete(dataDir)
   }
 
+  /** Resolve only the protected credential bound to this exact Registry account.
+   * No settings mirror, legacy plaintext fallback or OAuth refresh. */
+  async resolveAccountKey(settings: AppSettingsV1, providerId: string, accountId: string): Promise<string> {
+    if (!providerId || !accountId) throw new Error('unavailable')
+    const dataDir = resolveSettingsDataDir(settings)
+    assertManagedKunDataDirIsCurrent(dataDir)
+    const { modelConnections } = await this.runtime(dataDir)
+    const result = await modelConnections.resolveApiKey(modelConnectionCredentialSourceId(providerId), accountId)
+    if (!result?.apiKey) throw new Error('unavailable')
+    return result.apiKey
+  }
+
   /**
    * Produces a short-lived Main-only settings view for legacy request paths.
    * Registry credentials never enter ordinary settings or bulk renderer IPC;

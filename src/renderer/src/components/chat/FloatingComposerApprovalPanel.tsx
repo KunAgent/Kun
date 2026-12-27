@@ -3,7 +3,8 @@ import type { ChatBlock } from '../../agent/types'
 import { runTrustedUserActivation } from '../../extensions/protected-user-activation'
 import { useChatStore } from '../../store/chat-store'
 import { approvalCardModel } from './approval-card-model'
-import { ApprovalCardPreview, ApprovalInlineCode, ApprovalKindGlyph, ApprovalOptionDescriptionText } from './approval-card-preview'
+import { ApprovalOptionDescriptionText } from './ApprovalOptionDescriptionText'
+import { ApprovalCardPreview, ApprovalKindGlyph, ApprovalReason } from './approval-card-preview'
 import { sendApprovalDenyNote } from './approval-deny-note'
 import { setDockedApprovalIds } from './approval-dock-registry'
 import { approvalOptionRows } from './approval-kind'
@@ -142,7 +143,7 @@ export function FloatingComposerApprovalPanel({
         <div className="min-w-0">
           {model.description ? (
             <InterruptNote>
-              <span className="line-clamp-3" title={model.description}><ApprovalInlineCode text={model.description} /></span>
+              <ApprovalReason key={current.id} text={model.description} t={t} />
             </InterruptNote>
           ) : null}
           {/* Without the reason line the box keeps the board's 10px (8px compact) below the question. */}

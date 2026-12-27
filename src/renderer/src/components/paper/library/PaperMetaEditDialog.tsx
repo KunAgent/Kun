@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactElement, type ReactNode } from 'rea
 import { Loader2, RefreshCw, Star, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PaperLibraryEntry, PaperLibraryMetaPatch } from '@shared/paper/paper-library-types'
-import type { PaperReadingStatus } from '@shared/paper/paper-meta-v2'
+import { PAPER_RESEARCH_VALUES, type PaperReadingStatus } from '@shared/paper/paper-meta-v2'
 import { updatePaperEntryMeta } from '../../../paper/paper-library-row-actions'
 
 type Form = {
@@ -14,6 +14,9 @@ type Form = {
   arxivId: string
   abstract: string
   tags: string
+  researchNote: string
+  researchValue: typeof PAPER_RESEARCH_VALUES[number]
+  usedInWriting: boolean
   status: PaperReadingStatus
   rating: number
 }
@@ -30,6 +33,9 @@ function formFromEntry(entry: PaperLibraryEntry): Form {
     abstract: meta.abstract ?? '',
     tags: (meta.tags ?? []).join(', '),
     status: meta.status ?? 'unread',
+    researchNote: meta.researchNote ?? '',
+    researchValue: meta.researchValue ?? 'pending',
+    usedInWriting: meta.usedInWriting ?? false,
     rating: meta.rating ?? 0
   }
 }
@@ -37,7 +43,7 @@ function formFromEntry(entry: PaperLibraryEntry): Form {
 /** Only fields the user changed go into the patch. */
 function patchFromForm(before: Form, after: Form): PaperLibraryMetaPatch {
   const patch: PaperLibraryMetaPatch = {}
-  const text = (key: 'year' | 'venue' | 'doi' | 'arxivId' | 'abstract'): void => {
+  const text = (key: 'year' | 'venue' | 'doi' | 'arxivId' | 'abstract' | 'researchNote'): void => {
     if (after[key].trim() !== before[key].trim()) patch[key] = after[key].trim() || null
   }
   if (after.title.trim() && after.title.trim() !== before.title.trim()) patch.title = after.title.trim()
@@ -49,6 +55,9 @@ function patchFromForm(before: Form, after: Form): PaperLibraryMetaPatch {
   text('doi')
   text('arxivId')
   text('abstract')
+  text('researchNote')
+  if (after.researchValue !== before.researchValue) patch.researchValue = after.researchValue
+  if (after.usedInWriting !== before.usedInWriting) patch.usedInWriting = after.usedInWriting
   if (after.tags !== before.tags) {
     patch.tags = after.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean)
   }
@@ -172,6 +181,18 @@ export function PaperMetaEditDialog({
             <Field label="arXiv">
               <input className={input} value={form.arxivId} onChange={(e) => set('arxivId', e.target.value)} />
             </Field>
+          </div>
+          <Field label={t('paperResearchNote')}>
+            <textarea className={input} maxLength={1000} value={form.researchNote} onChange={(e) => set('researchNote', e.target.value)} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-4">
+            <Field label={t('paperResearchValue')}>
+              <select className={input} value={form.researchValue} onChange={(e) => set('researchValue', e.target.value as Form['researchValue'])}>
+                {PAPER_RESEARCH_VALUES.map((value) => <option key={value} value={value}>{t(`paperValue_${value}`)}</option>)}
+              </select>
+            </Field>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={form.usedInWriting}
+              onChange={(e) => set('usedInWriting', e.target.checked)} />{t('paperUsedInWriting')}</label>
           </div>
           <Field label={t('writePaperMetaTags')}>
             <input className={input} value={form.tags} placeholder="agent, code-llm" onChange={(e) => set('tags', e.target.value)} />

@@ -24,6 +24,7 @@ import {
 } from '../../lib/live-office-preview'
 import { extraRootsForWorkspace } from '../../lib/code-workspace-folder-lookup'
 import { useChatStore } from '../../store/chat-store'
+import { useActiveComposerDraft, useDraftField } from '../../store/composer-draft-store'
 import type { ChatFileTreeReference } from '../chat/ChatFileTreePanel'
 import type {
   GeneratedDocumentArtifact,
@@ -182,7 +183,7 @@ export function useWorkbenchFileTreeController({
   setRightPanelMode,
   closeRightPanelTab
 }: WorkbenchFileTreeControllerOptions) {
-  const [composerFileReferences, setComposerFileReferences] = useState<ComposerFileReference[]>([])
+  const [composerFileReferences, setComposerFileReferences] = useDraftField(useActiveComposerDraft(), 'fileReferences')
   const [fileTreeSidePanelOpen, setFileTreeSidePanelOpen] = useState(false)
   const [fileTreeSidePanelView, setFileTreeSidePanelView] =
     useState<WorkbenchFileTreeSidePanelView>('workspace')
@@ -499,7 +500,6 @@ export function useWorkbenchFileTreeController({
 
   useEffect(() => {
     if (route === 'chat') return
-    setComposerFileReferences([])
     setGeneratedDocumentCollection(null)
     setFileTreeSidePanelView((view) => view === 'generated' ? 'workspace' : view)
   }, [route])

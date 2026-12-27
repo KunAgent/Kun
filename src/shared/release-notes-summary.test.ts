@@ -86,6 +86,38 @@ describe('parseReleaseNotes', () => {
     expect(parseReleaseNotes(english, '0.4.1', 'en')?.features.map((item) => item.title)).toEqual(['Focus mode'])
   })
 
+  it('keeps numbered preview steps with their own item and omits CI build metadata', () => {
+    const notes = `# Kun 0.5.0
+## 新功能
+- **分组**：把相关对话放在一起。
+  1. **新建分组**：打开侧栏菜单。
+  2. 将对话拖入分组。
+- **另一项**：不带预览。
+## 修复与改进
+- **列表**：滚动更顺畅。
+---
+## English
+### Features
+- **Groups**: Keep related chats together.
+  1. **Create a group**: Open the sidebar menu.
+  2. Drag a chat into it.
+- **Another change**: No preview.
+### Fixes and improvements
+- **Lists**: Smoother scrolling.
+### Build information
+- Release version: 0.5.0`
+    const zh = parseReleaseNotes(notes, '0.5.0', 'zh')!
+    expect(zh.features).toEqual([
+      { title: '分组', body: '把相关对话放在一起。', steps: [
+        { title: '新建分组', body: '打开侧栏菜单。' }, { title: '', body: '将对话拖入分组。' }
+      ] },
+      { title: '另一项', body: '不带预览。' }
+    ])
+    const en = parseReleaseNotes(notes, '0.5.0', 'en')!
+    expect(en.features[0].steps?.map(step => step.body)).toEqual(['Open the sidebar menu.', 'Drag a chat into it.'])
+    expect(en.fixes).toEqual([{ title: 'Lists', body: 'Smoother scrolling.' }])
+  })
+
   it('returns null for text with nothing to summarize', () => {
     expect(parseReleaseNotes('# Kun 1.0.0\n\n## 更新方式\n\n- 重启即可。\n', '1.0.0', 'zh')).toBeNull()
   })

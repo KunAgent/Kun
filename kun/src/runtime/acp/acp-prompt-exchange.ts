@@ -26,6 +26,8 @@ export type AcpPromptExchangeInput = {
   /** The turn's original wall-clock deadline; no prompt may extend it. */
   deadlineMs: number
   signal: AbortSignal
+  /** Unlike a user stop, ends pending RPC waits only after the cancellation grace period or a stream failure. */
+  requestSignal?: AbortSignal
   /** Rejects when the session stream breaks while a prompt is in flight. */
   streamFailure: Promise<never>
   /** The engine declares native pending-tool continuation. */
@@ -61,7 +63,7 @@ export function createAcpPromptExchange(input: AcpPromptExchangeInput): AcpPromp
     input.signal.throwIfAborted()
     return input.rpc.request(ACP_AGENT_METHODS.sessionPrompt,
       { sessionId: input.sessionId, prompt: blocks },
-      { timeoutMs: Math.max(1, input.deadlineMs - Date.now()) })
+      { timeoutMs: Math.max(1, input.deadlineMs - Date.now()), signal: input.requestSignal })
   }
   const parse = (raw: unknown) => parseAcpResponse('session/prompt response', AcpPromptResultSchema, raw)
   const book = async (usage: AcpUsage): Promise<void> => {

@@ -25,6 +25,7 @@ export function defaultKunLabSettings(): KunLabSettingsV1 {
     opencodeReferenceBranches: { enabled: false },
     claudeCodeReferenceBranches: { enabled: false },
     codexReferenceBranches: { enabled: false },
+    codeMode: { enabled: true },
     projectBoard: {
       enabled: false
     },

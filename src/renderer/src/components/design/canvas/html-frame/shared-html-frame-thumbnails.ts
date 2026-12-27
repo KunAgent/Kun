@@ -1,16 +1,16 @@
 import { HTML_FRAME_THUMBNAIL_MAX_BYTES, HtmlFrameThumbnailCache } from './html-frame-preview-budget'
 
-// Keep only existing canvas captures, in memory and bounded across all workspaces.
+// A path is enough for a chat reference, not for a board: the same file can
+// have several responsive layouts, historical snapshots and workspace roots.
+export type ThumbnailVariant = { width: number; height: number; versionId?: string; updatedAt?: string }
 const images = new HtmlFrameThumbnailCache()
 const listeners = new Set<() => void>()
 const pngDataUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
-
-function key(workspaceRoot: string, path: string): string {
-  return JSON.stringify([workspaceRoot, path])
-}
-
-function notify(): void {
-  for (const listener of listeners) listener()
+const sourceKey = (root: string, path: string): string => JSON.stringify([root, path]) + ':'
+export function thumbnailKey(root: string, path: string, variant?: ThumbnailVariant): string {
+  return sourceKey(root, path) + (variant ? JSON.stringify([
+    variant.width, variant.height, variant.versionId, variant.updatedAt
+  ]) : '')
 }
 
 export function subscribeToHtmlFrameThumbnails(listener: () => void): () => void {
@@ -18,22 +18,20 @@ export function subscribeToHtmlFrameThumbnails(listener: () => void): () => void
   return () => { listeners.delete(listener) }
 }
 
-export function getHtmlFrameThumbnail(workspaceRoot: string, path: string): string | undefined {
-  return images.get(key(workspaceRoot, path))
+export function getHtmlFrameThumbnail(root: string, path: string, variant?: ThumbnailVariant): string | undefined {
+  if (variant) return images.get(thumbnailKey(root, path, variant))
+  return images.latestMatching(sourceKey(root, path))
 }
 
-export function shareHtmlFrameThumbnail(workspaceRoot: string, path: string, image: string): void {
-  if (!workspaceRoot || !path || image.length > HTML_FRAME_THUMBNAIL_MAX_BYTES || !pngDataUrl.test(image)) return
-  const id = key(workspaceRoot, path)
+export function shareHtmlFrameThumbnail(root: string, path: string, image: string, variant?: ThumbnailVariant): void {
+  if (!root || !path || image.length > HTML_FRAME_THUMBNAIL_MAX_BYTES || !pngDataUrl.test(image)) return
+  const id = thumbnailKey(root, path, variant)
   if (images.get(id) === image) return
   images.set(id, image)
   // A write can also evict a different path. Subscribers compare their own snapshot.
-  notify()
+  for (const listener of listeners) listener()
 }
 
-export function invalidateSharedHtmlFrameThumbnail(workspaceRoot: string, path: string): void {
-  const id = key(workspaceRoot, path)
-  if (!images.get(id)) return
-  images.delete(id)
-  notify()
+export function invalidateSharedHtmlFrameThumbnail(root: string, path: string): void {
+  if (images.deleteMatching(sourceKey(root, path))) for (const listener of listeners) listener()
 }

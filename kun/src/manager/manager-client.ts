@@ -1,7 +1,7 @@
 import { ServiceManagerUnavailableError } from './manager-resolution-error.js'
 import type { EnsureServiceManagerInput, LegacyRuntimeHandoverStatus } from './manager-startup-options.js'
 export type { EnsureServiceManagerInput, LegacyRuntimeHandoverStatus } from './manager-startup-options.js'
-import { ServiceManagerHttpError } from './usage-errors.js'
+import { ServiceManagerHttpError, ServiceManagerTransportError } from './usage-errors.js'
 import { ManagerRuntimeSlotBusyError } from './manager-runtime-heartbeat-request.js'
 export { ManagerRuntimeSlotBusyError, heartbeatRuntimeWithManager } from './manager-runtime-heartbeat-request.js'
 import { restoreManagerMemoryError } from './manager-memory-errors.js'
@@ -136,7 +136,8 @@ export class ManagerResourceLeaseClient {
 
   getFence(resource: string): ManagerResourceFence | undefined {
     const state = this.resources.get(resource)
-    return state?.held && state.fence ? { ...state.fence } : undefined
+    return state?.held && state.fence && state.expiresAt > Date.now() && state.discovery === this.manager.discovery
+      ? { ...state.fence } : undefined
   }
 
   async maintain(input: {
@@ -147,12 +148,13 @@ export class ManagerResourceLeaseClient {
     if (this.resources.has(input.resource)) throw new Error(`resource lease already maintained: ${input.resource}`)
     this.resources.set(input.resource, {
       held: false,
+      expiresAt: 0,
       generation: 0,
       inFlight: false,
       ...input
     })
     await this.tick(input.resource)
-    return this.resources.get(input.resource)?.held === true
+    return Boolean(this.getFence(input.resource))
   }
 
   async shutdown(): Promise<void> {
@@ -161,7 +163,9 @@ export class ManagerResourceLeaseClient {
     await Promise.all(resources.map(async ([resource, state]) => {
       state.generation += 1
       if (state.timer) clearTimeout(state.timer)
-      if (state.held && state.fence) await this.release(resource, state.fence).catch(() => undefined)
+      if (state.held && state.fence && state.discovery === this.manager.discovery) {
+        await this.release(resource, state.fence).catch(() => undefined)
+      }
     }))
   }
 
@@ -170,14 +174,23 @@ export class ManagerResourceLeaseClient {
     if (!state || state.inFlight) return
     const generation = ++state.generation
     const fence = state.fence
+    const discovery = this.manager.discovery
     state.inFlight = true
     try {
+      const remaining = state.expiresAt - Date.now()
+      if (fence && (remaining <= 0 || state.discovery !== discovery)) {
+        await this.lose(state)
+        return
+      }
       const endpoint = fence ? 'renew' : 'acquire'
       const body = await requestManagerJson(
-        this.manager,
+        { discovery },
         `/v1/leases/resources/${encodeURIComponent(resource)}/${endpoint}`,
         {
           method: 'POST',
+          // A renewal is conditional on the exact same owner and token. Never
+          // replay acquisition or follow a manager rebind on a retry.
+          ...(fence ? { retrySafe: true, timeoutMs: Math.min(5_000, remaining) } : {}),
           body: fence ?? { ownerFlavor: this.flavor, ownerInstanceId: this.instanceId }
         }
       )
@@ -185,28 +198,42 @@ export class ManagerResourceLeaseClient {
       const parsed = fence
         ? z.object({ lease: ManagerResourceLeaseSchema }).parse(body)
         : z.object({ acquired: z.boolean(), lease: ManagerResourceLeaseSchema }).parse(body)
-      const acquired = 'acquired' in parsed ? parsed.acquired : true
-      if (acquired && state.fence && parsed.lease.fencingToken < state.fence.fencingToken) return
-      if (acquired) state.fence = fenceOf(parsed.lease)
-      if (acquired && !state.held) {
+      if ('acquired' in parsed && !parsed.acquired) return
+      const { lease } = parsed
+      const expiresAt = Date.parse(lease.expiresAt)
+      if (this.manager.discovery !== discovery || lease.resource !== resource ||
+        lease.ownerFlavor !== this.flavor || lease.ownerInstanceId !== this.instanceId ||
+        !(expiresAt > Date.now()) || (fence && (lease.fencingToken !== fence.fencingToken || state.expiresAt <= Date.now()))) {
+        await this.lose(state)
+        return
+      }
+      state.discovery = discovery
+      state.fence = fenceOf(lease)
+      state.expiresAt = expiresAt
+      if (!state.held) {
         state.held = true
         await state.onAcquired()
-      } else if (!acquired && state.held) {
-        state.held = false
-        state.fence = undefined
-        await state.onLost()
+        if (this.isCurrent(resource, state, generation) && !this.getFence(resource)) await this.lose(state)
       }
-    } catch {
+    } catch (error) {
       if (!this.isCurrent(resource, state, generation)) return
-      if (state.held) {
-        state.held = false
-        state.fence = undefined
-        await state.onLost()
-      }
+      // A transport outage is not evidence of revocation. It also grants no
+      // extra time: only a validated renewal can move the local deadline.
+      if (fence && this.getFence(resource) && (error instanceof ServiceManagerTransportError ||
+        (error instanceof ServiceManagerHttpError && [502, 503, 504].includes(error.status)))) return
+      await this.lose(state)
     } finally {
       state.inFlight = false
       if (this.isCurrent(resource, state, generation)) this.scheduleTick(resource, state)
     }
+  }
+
+  private async lose(state: ResourceLeaseState): Promise<void> {
+    if (!state.held) return
+    state.held = false
+    state.fence = undefined
+    state.expiresAt = 0
+    await state.onLost()
   }
 
   private isCurrent(resource: string, state: ResourceLeaseState, generation: number): boolean {
@@ -215,7 +242,11 @@ export class ManagerResourceLeaseClient {
 
   private scheduleTick(resource: string, state: ResourceLeaseState): void {
     if (state.timer) clearTimeout(state.timer)
-    state.timer = setTimeout(() => void this.tick(resource), RESOURCE_LEASE_TICK_MS)
+    const delayMs = state.held ? Math.min(RESOURCE_LEASE_TICK_MS, Math.max(0, state.expiresAt - Date.now()))
+      : RESOURCE_LEASE_TICK_MS
+    state.timer = setTimeout(() => {
+      void this.tick(resource).catch(() => console.error('Resource lease lifecycle callback failed'))
+    }, delayMs)
     state.timer.unref?.()
   }
 
@@ -233,6 +264,8 @@ export class ManagerResourceLeaseClient {
 
 type ResourceLeaseState = {
   held: boolean
+  expiresAt: number
+  discovery?: ManagerDiscoveryRecord
   fence?: ManagerResourceFence
   timer?: ReturnType<typeof setTimeout>
   generation: number

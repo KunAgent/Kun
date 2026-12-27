@@ -4,6 +4,9 @@
 .dive-bar:has(.dive-open:focus-visible) { border-color: color-mix(in srgb, var(--accent) 48%, var(--edge)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent), var(--lift); }
 .dive-open::placeholder { color: var(--dim); opacity: .88; }
 .dive-bar .dive-setup, .dive-bar .dive-send { width: 30px; height: 30px; padding: 0; }
+.dive-detail { flex-direction: column; align-items: stretch; gap: 3px; width: min(375px, 94%); margin: 8px auto 0; padding: 10px 14px; border-radius: 15px; max-height: calc(100dvh - 84px); overflow: auto; overflow-wrap: anywhere; font-size: 13px; }
+.dive-detail .sharing { padding: 0; }
+.dive-detail .line { flex-wrap: wrap; }
 .dive-setup { opacity: 0; }
 .dive-bar:is(:hover,:focus-within) .dive-setup { opacity: 1; }
 .dive-status button { width: 28px; height: 28px; }

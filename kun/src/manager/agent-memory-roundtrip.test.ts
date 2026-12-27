@@ -10,6 +10,8 @@ import { AgentMemoryOwnershipSchema } from '../memory/agent-memory-scope.js'
 import { z } from 'zod'
 import { ServiceManagerHttpError } from './usage-errors.js'
 import { AgentMemoryService } from '../agents/agent-memory-service.js'
+import { observeRoutineMemory, readRoutineRecords } from '../agents/routine-memory-store.js'
+import { KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
 import type { MemoryCreateRequest, MemorySourceEvidence } from '../contracts/memory.js'
 
 const bridge = vi.hoisted(() => ({ call: vi.fn() }))
@@ -49,6 +51,36 @@ it('preserves Agent visibility across the real Manager store, remote validation 
   } finally { await shared.close() }
 })
 
+
+it('persists a shared fact through Manager validation and restart, without making it visible to any regular memory scope', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kun-manager-routine-memory-')); roots.push(root)
+  let shared = await ManagerSharedDataStore.create(root)
+  bridge.call.mockImplementation(async (_connection, entity, operation, value) => {
+    expect(entity).toBe('memory')
+    return shared.executeMemory(operation, value)
+  })
+  const remote = new ManagerRemoteMemoryStore({} as ServiceManagerConnection, MemoryCapabilityConfig.parse({ enabled: true }))
+  const scope = { roomId: 'private-routine', project: root, user: true }
+  const observe = (day: number, body: string) => observeRoutineMemory(remote, scope, {
+    body, observedAt: `2025-12-0${day}T00:00:00.000Z`, source: { locator: `code:fixture/${day}`, itemId: `msg-${day}` }
+  }, async () => true)
+  try {
+    await observe(1, '项目默认使用 npm')
+    await observe(2, '项目改用 pnpm')
+    await shared.close()
+    shared = await ManagerSharedDataStore.create(root)
+    const [record] = await readRoutineRecords(remote, scope, 8)
+    expect(record.normalizedValue).toBe('pnpm')
+    expect(record.history[0].snapshot.normalizedValue).toBe('npm')
+    expect(await remote.list({ agent: { agentId: KUN_DEFAULT_AGENT_ID, conversationId: scope.roomId }, project: root })).toEqual([])
+    expect(await remote.list({ all: true })).toEqual([])
+    expect(await readRoutineRecords(remote, { ...scope, project: undefined }, 8)).toEqual([])
+    expect(await readRoutineRecords(remote, { ...scope, roomId: 'foreign' }, 8)).toEqual([])
+    await remote.delete(record.id, { agent: { agentId: KUN_DEFAULT_AGENT_ID, conversationId: scope.roomId, manage: true } })
+    await observe(3, 'The project uses pnpm.')
+    expect(await readRoutineRecords(remote, scope, 8)).toEqual([])
+  } finally { await shared.close() }
+})
 
 it('carries lifecycle revisions, forgetting checks, and erasure through the real Manager', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kun-manager-memory-lifecycle-')); roots.push(root)

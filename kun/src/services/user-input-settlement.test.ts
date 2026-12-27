@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../ports/session-store.js'
+import { replayRuntimeEvents } from '../domain/runtime-event-reducer.js'
+import { UserInputEvent } from '../contracts/events.js'
 import { settleUserInputResolution } from './user-input-settlement.js'
 
 function baseInput(overrides: Partial<Parameters<typeof settleUserInputResolution>[0]> = {}) {
@@ -39,6 +41,15 @@ describe('settleUserInputResolution', () => {
       status: 'submitted'
     }))
     expect(input.warn).not.toHaveBeenCalled()
+  })
+
+  it('keeps Kun attribution through durable settlement and event-only replay', async () => {
+    const input = baseInput({ resolution: { status: 'submitted', answers: [{ id: 'q', label: 'Right', value: 'Right' }], answeredBy: 'kun_watch' } })
+    await settleUserInputResolution(input)
+    expect(input.turns.updateItem).toHaveBeenCalledWith('thread_1', 'item_in_1', expect.objectContaining({ answeredBy: 'kun_watch' }))
+    const [[event]] = vi.mocked(input.events.record).mock.calls
+    const projection = replayRuntimeEvents([UserInputEvent.parse({ ...event, seq: 10, timestamp: input.nowIso() })])
+    expect(projection.items).toContainEqual(expect.objectContaining({ kind: 'user_input', status: 'submitted', answeredBy: 'kun_watch' }))
   })
 
   it('bounds the dedup probe to events after the request seq', async () => {

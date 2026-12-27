@@ -1,3 +1,5 @@
+import type { ManagerContextResolver, ManagerContextSnapshot } from '../ade/manager-context.js'
+import type { DelegationContextRequest } from '../delegation/delegation-context.js'
 import type { ActingTurnModelRoute, Turn } from '../contracts/turns.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { TurnItem } from '../contracts/items.js'
@@ -200,11 +202,15 @@ export async function adeManagerContextBlock(
     | Pick<ThreadRecord, 'workspaceMode' | 'collaboration' | 'parentThreadId' | 'harnessId' | 'agentSurface' | 'executionUnit' | 'roomContext'>
     | undefined,
   threadId: string,
-  resolve?: (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined>,
-  turnSurface?: Turn['agentSurface']
-): Promise<KunTurnContextBlock | null> {
-  const newWorkAllowed = thread?.collaboration?.enabled ?? thread?.workspaceMode === 'ade'
-  const controlsAllowed = newWorkAllowed || thread?.collaboration?.everEnabled === true
+  resolve?: ManagerContextResolver,
+  turnSurface?: Turn['agentSurface'],
+  toolNames?: ReadonlySet<string>
+): Promise<(KunTurnContextBlock & Pick<ManagerContextSnapshot, 'autopilot' | 'hasPendingWork'>) | null> {
+  // Request tools reflect turn overrides and policy filters, not just thread defaults.
+  const newWorkAllowed = toolNames
+    ? ['worker_create', 'worker_create_batch', 'worker_send'].some(name => toolNames.has(name))
+    : thread?.collaboration?.enabled ?? thread?.workspaceMode === 'ade'
+  const controlsAllowed = newWorkAllowed || (toolNames?.has('worker_status') ?? thread?.collaboration?.everEnabled === true)
   if (
     !resolve ||
     !thread ||
@@ -218,8 +224,11 @@ export async function adeManagerContextBlock(
   ) {
     return null
   }
-  const content = (await resolve({ threadId, newWorkAllowed }).catch(() => undefined)) ?? ''
-  return content ? kunContextBlock('ade-manager', 'runtime', content) : null
+  const snapshot = await resolve({ threadId, newWorkAllowed }).catch(() => undefined)
+  if (!snapshot) return null
+  const { content, autopilot, hasPendingWork } = typeof snapshot === 'string'
+    ? { content: snapshot, autopilot: false, hasPendingWork: false } : snapshot
+  return { ...kunContextBlock('ade-manager', 'runtime', content), autopilot, hasPendingWork }
 }
 
 /**
@@ -240,7 +249,7 @@ export async function taskSuggestionContextBlock(
 }
 
 /**
- * The dispatch ladder and role ownership for top-level native conversations
+ * Role ownership hints for top-level native conversations
  * that can hand work over; Graph Leads, children, workers and rooms skip it.
  */
 export async function delegationContextBlock(
@@ -248,8 +257,9 @@ export async function delegationContextBlock(
   thread: (Pick<ThreadRecord, 'relation' | 'parentThreadId' | 'harnessId' | 'agentSurface' | 'roomContext' | 'executionUnit'> &
     { workspace?: string }) | undefined,
   threadId: string,
-  resolve?: (input: { threadId: string; workspace?: string; surface?: 'code' | 'write' | 'design' }) => Promise<string | undefined>,
-  agentSurface?: Turn['agentSurface']
+  resolve?: (input: DelegationContextRequest) => Promise<string | undefined>,
+  agentSurface?: Turn['agentSurface'],
+  toolNames?: ReadonlySet<string>
 ): Promise<KunTurnContextBlock | null> {
   if (!resolve || !thread || orchestration === 'graph' || thread.parentThreadId || thread.relation === 'side' ||
     thread.roomContext !== undefined || thread.executionUnit !== undefined ||
@@ -258,6 +268,7 @@ export async function delegationContextBlock(
   const content = (await resolve({
     threadId,
     workspace: thread.workspace,
+    ...(toolNames ? { toolNames } : {}),
     ...(surface ? { surface } : {})
   }).catch(() => undefined)) ?? ''
   return content ? kunContextBlock('delegation', 'runtime', content) : null
@@ -277,19 +288,19 @@ export async function planningTeamContextBlocks(
     | undefined,
   threadId: string,
   graphHarnessSummary?: () => Promise<string | undefined>,
-  adeManagerContext?: (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined>,
+  adeManagerContext?: ManagerContextResolver,
   taskSuggestionContext?: (input: { threadId: string }) => Promise<string | undefined>,
-  delegationContext?: (input: { threadId: string; workspace?: string; surface?: 'code' | 'write' | 'design' }) => Promise<string | undefined>
-): Promise<KunTurnContextBlock[]> {
+  delegationContext?: (input: DelegationContextRequest) => Promise<string | undefined>,
+  toolNames?: ReadonlySet<string>
+): Promise<{ blocks: KunTurnContextBlock[]; autopilot: boolean; hasPendingWork: boolean }> {
   const [graph, ade, tasks, delegation] = await Promise.all([
     graphHarnessContextBlock(turn.orchestration, graphPlanCommitted, graphHarnessSummary),
-    adeManagerContextBlock(thread, threadId, adeManagerContext, turn.agentSurface),
+    adeManagerContextBlock(thread, threadId, adeManagerContext, turn.agentSurface, toolNames),
     taskSuggestionContextBlock(thread, threadId, taskSuggestionContext),
-    delegationContextBlock(turn.orchestration, thread, threadId, delegationContext, turn.agentSurface)
+    delegationContextBlock(turn.orchestration, thread, threadId, delegationContext, turn.agentSurface, toolNames)
   ])
-  return [graph, ade, tasks, delegation].filter(
-    (block): block is KunTurnContextBlock => block !== null
-  )
+  const blocks = [graph, ade, tasks, delegation].filter((block): block is KunTurnContextBlock => block !== null)
+  return { blocks, autopilot: ade?.autopilot ?? false, hasPendingWork: ade?.hasPendingWork ?? false }
 }
 
 export function knowledgeBaseContextBlocks(
@@ -349,6 +360,7 @@ export function toolCatalogPolicyScope(prepared: Pick<
   PreparedTurnContext,
   | 'mode'
   | 'dedicatedSvgTurn'
+  | 'toolDiscoveryContext'
   | 'allowedToolNames'
   | 'skillResolution'
   | 'extensionToolCatalogEpoch'
@@ -357,6 +369,9 @@ export function toolCatalogPolicyScope(prepared: Pick<
   return JSON.stringify({
     mode: prepared.mode,
     dedicatedSvgTurn: prepared.dedicatedSvgTurn,
+    memoryPolicy: prepared.toolDiscoveryContext.memoryPolicy,
+    executionTaskToolsRequested: prepared.toolDiscoveryContext.executionTaskToolsRequested === true,
+    ultraPlanning: prepared.toolDiscoveryContext.ultraPlanning === true,
     activeSkillIds: [...prepared.skillResolution.activeSkillIds].sort(),
     allowedToolNames: prepared.allowedToolNames ? [...prepared.allowedToolNames].sort() : [],
     extensionToolCatalogEpoch: prepared.extensionToolCatalogEpoch?.fingerprint ?? null,

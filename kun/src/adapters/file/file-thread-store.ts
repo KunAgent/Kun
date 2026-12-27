@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../shared/native-store-boundary.js'
 import { retainNativeFollowUpRequests } from '../../domain/native-followup-requests.js'
 import { hasThreadHistoryReference } from '../hybrid/hybrid-thread-reference-lookup.js'
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
@@ -44,8 +45,12 @@ export class FileThreadStore implements ThreadStore {
   private indexQueue: Promise<void> = Promise.resolve()
   private readonly threadQueues = new Map<string, Promise<void>>()
   private reconciliation: Promise<void> | null = null
+  // One bounded, already validated JSON document, not a mutable thread graph.
+  // Always read the file first: edits, access revocation and deletion are live.
+  private lastValidated?: { threadId: string; raw: string }
 
   constructor(options: FileThreadStoreOptions) {
+    assertLegacyStoreRoot(options.dataDir)
     this.dataDir = resolve(options.dataDir, 'threads')
     this.now = options.now ?? (() => new Date())
     this.writeFile = options.writeFile ?? atomicWriteFile
@@ -74,12 +79,23 @@ export class FileThreadStore implements ThreadStore {
     try {
       raw = await readFile(path, 'utf-8')
     } catch (error) {
+      if (this.lastValidated?.threadId === threadId) this.lastValidated = undefined
       if (isErrno(error, 'ENOENT')) return null
       throw fileError(`read thread ${threadId}`, path, error)
     }
     try {
+      // Reparse into a fresh object on every hit. Only canonical documents
+      // qualify: migration defaults, stripped fields and other normalization
+      // must never be skipped just because the source bytes are unchanged.
+      if (this.lastValidated?.threadId === threadId && this.lastValidated.raw === raw) {
+        return JSON.parse(raw) as ThreadRecord
+      }
+      this.lastValidated = undefined
       const parsed = ThreadSchemaReadable.safeParse(JSON.parse(raw))
       if (!parsed.success) throw parsed.error
+      if (raw.length <= 512 * 1024 && JSON.stringify(parsed.data) === raw) {
+        this.lastValidated = { threadId, raw }
+      }
       return parsed.data
     } catch (error) {
       throw fileError(`parse thread ${threadId}`, path, error)
@@ -142,7 +158,12 @@ export class FileThreadStore implements ThreadStore {
 
   async delete(threadId: string): Promise<boolean> {
     if (!isSafeThreadId(threadId)) return false
+    return this.withThreadWrite(threadId, () => this.deleteThread(threadId))
+  }
+
+  private async deleteThread(threadId: string): Promise<boolean> {
     const dir = this.threadDir(threadId)
+    if (this.lastValidated?.threadId === threadId) this.lastValidated = undefined
     try {
       await stat(dir)
     } catch (error) {

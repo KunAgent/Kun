@@ -38,7 +38,7 @@ Use `render_widget` to show a small interactive page inside the current desktop 
 ## State and follow-ups
 - `window.kun.widgetState` is the last saved snapshot (`{ modelContent, privateContent }`) or `null`. Restore from it on load and on the `kun:set_globals` window event.
 - Preserve existing state field names when revising a tool. Read older snapshots and supply defaults for newly added fields so existing selections survive the update.
-- After a meaningful interaction, call `window.kun.setWidgetState({ modelContent, privateContent }).catch(() => {})`. The snapshot is at most 16 KiB. `modelContent` holds choices the user may ask about next (it is attached to their next message); `privateContent` holds view details worth restoring. Never save on load.
+- After a meaningful interaction, call `window.kun.setWidgetState({ modelContent, privateContent }).catch(() => {})`. The snapshot is at most 16 KiB. `privateContent` holds local choices and view details worth restoring. Use `modelContent` only for shareable data. Code does not automatically attach widget state to the next message. Never save on load.
 - For drill-down actions, add a clearly labeled button whose click handler calls `await window.kun.sendFollowUpMessage({ prompt, title })` with the selected values in the prompt. The user may be asked to confirm.
 - Links: use normal `<a href="https://…">` anchors, or call `window.kun.openExternal({ href })` from a click handler. Only http(s) URLs open.
 

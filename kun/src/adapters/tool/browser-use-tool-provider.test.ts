@@ -147,6 +147,35 @@ describe('buildBrowserUseToolProviders', () => {
     }
   )
 
+  it('routes a bound call using the active call ID, never model-supplied routing or an alternate page', async () => {
+    const browser = controller()
+    const host = localToolHost(browser)
+    const id = 'canvas-browser:52eb2321-d579-46b4-ad25-44b862f86dc4'
+    const ctx = context({ canvasBrowserRequestId: id, threadMode: 'agent' })
+    const call = { callId: 'call-selected', toolName: 'browser_use', arguments: { action: 'snapshot' } }
+    await host.execute(call, ctx)
+    expect(browser.execute).toHaveBeenCalledWith(expect.objectContaining({
+      threadId: ctx.threadId, turnId: ctx.turnId,
+      canvas: { phase: 'action', clientRequestId: id, workspace: ctx.workspace, callId: call.callId }
+    }))
+    for (const [index, args] of [{ action: 'screenshot' }, { action: 'tabs' }, { action: 'open', url: 'https://example.test' },
+      { action: 'snapshot', canvas: { phase: 'release' } }].entries()) {
+      const response = await host.execute({ ...call, callId: `blocked-${index}`, arguments: args }, ctx)
+      expect(response.item).toMatchObject({ isError: true })
+    }
+    expect(browser.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not replay a canvas interaction on an interrupted transport', async () => {
+    const browser = controller()
+    vi.mocked(browser.execute).mockRejectedValueOnce(new Error('connection lost'))
+    const result = await localToolHost(browser).execute({
+      callId: 'call-scroll', toolName: 'browser_use', arguments: { action: 'scroll', direction: 'down' }
+    }, context({ canvasBrowserRequestId: 'canvas-browser:52eb2321-d579-46b4-ad25-44b862f86dc4', threadMode: 'agent' }))
+    expect(result.item).toMatchObject({ isError: true, output: { code: 'result_unknown' } })
+    expect(browser.execute).toHaveBeenCalledTimes(1)
+  })
+
   it('strictly rejects selectors/scripts before calling Main', async () => {
     const browserController = controller()
     const host = localToolHost(browserController)

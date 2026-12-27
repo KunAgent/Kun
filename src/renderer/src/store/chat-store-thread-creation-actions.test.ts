@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentProvider } from '../agent/types'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
+import { composerDraftFor, composerDraftKey, forgetThreadComposerDraft } from './composer-drafts'
 import type { BrowserStorageLike } from '../lib/browser-storage'
 import { clearThreadSnapshotCache, getThreadSnapshot } from './thread-snapshot-cache'
 
@@ -9,6 +10,7 @@ const registryMock = vi.hoisted(() => ({ getProvider: vi.fn() }))
 vi.mock('../agent/registry', () => ({ getProvider: registryMock.getProvider }))
 
 import { createThreadActions } from './chat-store-thread-actions'
+import { beginSourceSwitch, switchChatSource } from '../components/chat/composer-handoff'
 
 class MemoryStorage implements BrowserStorageLike {
   private readonly values = new Map<string, string>()
@@ -65,6 +67,112 @@ describe('createThread for a project', () => {
     rendererRuntimeClient.invalidateSettings()
     clearThreadSnapshotCache()
     vi.unstubAllGlobals()
+  })
+
+  it.each(['blank', 'reviewed', 'superseded'] as const)(
+    'isolates a %s account handoff through thread creation, selection and draft storage', async (kind) => {
+      const workspace = '/workspace/deepseek-gui'
+      const { actions, state } = buildHarness()
+      const get = () => state
+      const source = `source-${kind}`, id = `destination-${kind}`
+      const draft = composerDraftFor(`thread:${source}`)
+      draft.setState({ text: 'unsent private draft' })
+      const summary = kind === 'blank' ? '' : 'Reviewed task only'
+      const sendMessage = vi.fn()
+      const createThread = vi.fn(async (options: Parameters<AgentProvider['createThread']>[0]) => {
+        if (kind === 'superseded') beginSourceSwitch(get)
+        return { ...options, id, status: 'idle', turnCount: 0, updatedAt: '2026-10-23T00:00:00Z' }
+      })
+      registryMock.getProvider.mockReturnValue({ createThread, subscribeThreadEvents: () => new Promise(() => {}) })
+      Object.assign(state, {
+        ...actions, workspaceRoot: workspace, activeThreadId: source, adeThreads: [], composerModelGroups: [],
+        composerProjectDefaults: { workspaceRoot: workspace, revision: 'rev', value: { isolation: 'local' } },
+        composerHarnessId: 'claude-code', composerCredentialMode: 'native-login', composerProviderId: 'old',
+        composerModel: 'sonnet', blocks: [{ kind: 'user', text: 'private transcript' }],
+        threads: [{ id: source, workspace, agentSurface: 'code', status: 'idle', turnCount: 1 }],
+        setComposerHarness: vi.fn(), setComposerModel: vi.fn(), refreshThreads: vi.fn(), sendMessage
+      })
+      try {
+        const result = await switchChatSource(get, {
+          id: 'named', harnessId: 'claude-code', label: 'Team', agentLabel: 'Claude Code', billing: 'subscription',
+          groupId: 'ade-cred:native-login:team', models: ['sonnet'],
+          quota: { kind: 'subscription', request: { harnessId: 'claude-code', credentialMode: 'native-login',
+            providerId: 'team', accountId: 'team-owner', workspaceRoot: workspace } }
+        }, 'sonnet', summary, () => true, () => true)
+        expect(createThread).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          workspace, routeIntent: 'explicit', harnessId: 'claude-code', credentialMode: 'native-login',
+          model: 'sonnet', providerId: 'team', accountId: 'team-owner'
+        }))
+        expect(JSON.stringify(createThread.mock.calls)).not.toMatch(/private|Reviewed|historySelection|handoffId/)
+        expect(sendMessage).not.toHaveBeenCalled()
+        expect(draft.getState().text).toBe('unsent private draft')
+        expect(result, state.error ?? '').toBe(kind !== 'superseded')
+        expect(state.activeThreadId).toBe(kind === 'superseded' ? source : id)
+        expect(composerDraftFor(`thread:${id}`).getState().text).toBe(kind === 'reviewed' ? summary : '')
+        if (result) {
+          expect(state.blocks).toEqual([])
+          expect(state.composerProviderId).toBe('team')
+          expect(getThreadSnapshot(source)?.blocks).toEqual([{ kind: 'user', text: 'private transcript' }])
+        }
+      } finally {
+        forgetThreadComposerDraft(source)
+        forgetThreadComposerDraft(id)
+      }
+    })
+
+  it('starts a print thread with its own draft and keeps the library draft intact', async () => {
+    const workspaceRoot = '/workspace/deepseek-gui'
+    const { actions, state } = buildHarness()
+    const createThread = vi.fn(async (options: Parameters<AgentProvider['createThread']>[0]) => ({
+      ...options, id: 'print', status: 'idle', turnCount: 0, model: 'default', updatedAt: '2026-10-23T00:00:00Z'
+    }))
+    registryMock.getProvider.mockReturnValue({ createThread })
+    Object.assign(state, { workspaceRoot, refreshThreads: vi.fn(), selectThread: vi.fn(async (id: string) => {
+      expect(state.activeThreadId).toBeNull()
+      state.activeThreadId = id
+    }) })
+    const key = composerDraftKey(state)
+    const blank = composerDraftFor(key)
+    blank.setState({ text: 'unsent' })
+    try {
+      await expect(actions.createThread({ workspaceRoot, forceNew: true, separateDraft: true,
+        agentSurface: 'code' })).resolves.toBe('print')
+      expect(state.activeThreadId).toBe('print')
+      expect(composerDraftFor(key).getState().text).toBe('unsent')
+      expect(composerDraftFor('thread:print').getState().text).toBe('')
+    } finally {
+      blank.setState({ text: '' })
+      forgetThreadComposerDraft('print')
+    }
+  })
+
+  it('keeps a native import separate from the blank composer and project route', async () => {
+    const workspaceRoot = '/workspace/deepseek-gui'
+    const { actions, state } = buildHarness()
+    const createThread = vi.fn(async (options: Parameters<AgentProvider['createThread']>[0]) => ({
+      ...options, id: 'import', status: 'idle', turnCount: 0, model: 'default', updatedAt: '2026-10-23T00:00:00Z'
+    }))
+    registryMock.getProvider.mockReturnValue({ createThread })
+    Object.assign(state, { workspaceRoot, composerAgentId: 'prior', composerModel: 'prior-model',
+      composerProjectDefaults: { workspaceRoot, revision: 'rev', value: { isolation: 'local' } },
+      selectThread: vi.fn(async (id: string) => { state.activeThreadId = id }), refreshThreads: vi.fn() })
+    const key = composerDraftKey(state)
+    const blank = composerDraftFor(key)
+    blank.setState({ text: 'unrelated draft' })
+    try {
+      await expect(actions.createThread({ workspaceRoot, forceNew: true, harnessId: 'cursor-cli',
+        historySelection: 'selection', resumeNativeHistory: true, credentialMode: 'native-login' })).resolves.toBe('import')
+      const request = createThread.mock.calls[0][0]
+      expect(request).toMatchObject({ routeIntent: 'explicit', projectDefaultsRevision: 'rev',
+        harnessId: 'cursor-cli', credentialMode: 'native-login', workspace: workspaceRoot })
+      for (const k of ['model', 'providerId', 'agentId', 'systemPrompt', 'historySelection']) expect(request).not.toHaveProperty(k)
+      expect(state.composerAgentId).toBe('prior')
+      expect(composerDraftFor(key).getState().text).toBe('unrelated draft')
+      expect(composerDraftFor('thread:import').getState().text).toBe('')
+    } finally {
+      blank.setState({ text: '' })
+      forgetThreadComposerDraft('import')
+    }
   })
 
   it('seeds the new thread for an instant selection and does not wait for the sidebar refresh', async () => {

@@ -18,7 +18,7 @@ import {
   enqueueSharedModelMutation,
   stageSharedProviderCredentialMutation
 } from './shared-provider-mutation-coordinator'
-import { markOverviewTourPending } from './guided-tour/guided-tour-store'
+import { markOverviewTourPending, useGuidedTourStore } from './guided-tour/guided-tour-store'
 
 export type ThemePref = AppSettingsV1['theme']
 export type SetupFormPatch = AppSettingsPatch
@@ -366,13 +366,12 @@ export async function dismissInitialSetup(input: {
   probeRuntime: (mode?: 'user' | 'background') => Promise<void>
   closeInitialSetup: () => void
 }): Promise<void> {
-  if (input.mode === 'required') {
-    await input.persistCompletion()
-    markOverviewTourPending()
-  }
+  if (input.mode === 'required') await input.persistCompletion()
   await input.reloadUiSettings()
   input.closeInitialSetup()
   if (input.mode === 'required') {
+    // Respect Skip: point to the optional tours instead of opening another modal.
+    useGuidedTourStore.setState({ hint: true })
     void input.probeRuntime('user')
   }
 }

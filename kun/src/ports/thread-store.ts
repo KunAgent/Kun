@@ -64,6 +64,8 @@ export interface ThreadStore {
   get(threadId: string): Promise<ThreadRecord | null>
   /** Read the durable Thread/Turn projection without hydrating item history. */
   getMetadata?(threadId: string): Promise<ThreadRecord | null>
+  /** Restart prefilter only. Unknown or possibly actionable threads must be omitted. */
+  settledRestartThreadIds?(threadIds: string[]): Promise<string[]>
   /** Update only rebuildable Thread metadata, without hydrating item history. */
   touch?(threadId: string, updatedAt: string): Promise<boolean>
   upsert(thread: ThreadRecord): Promise<ThreadRecord>

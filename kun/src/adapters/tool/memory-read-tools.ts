@@ -1,6 +1,7 @@
 import { buildMemoryTopicsTool } from './memory-topic-tools.js'
 import type { LocalTool } from './local-tool-host-types.js'
-import { LocalToolHost } from './local-tool-host.js'
+import { createHash } from 'node:crypto'
+import { defineMemoryTool, scopedMemory } from './memory-tool-access.js'
 import type { MemoryCapabilityConfig } from '../../contracts/capabilities.js'
 import {
   MemoryScope,
@@ -42,12 +43,11 @@ const memoryListFilterSchema = {
  */
 export function buildMemoryReadTools(store: MemoryStore): LocalTool[] {
   return [
-    LocalToolHost.defineTool({
+    defineMemoryTool(store, {
       name: 'memory_search',
       description:
         'Search long-term memories visible in the current scope. ' +
         'Returns bounded records as untrusted reference data.',
-      shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
       inputSchema: {
         type: 'object',
         properties: {
@@ -61,31 +61,36 @@ export function buildMemoryReadTools(store: MemoryStore): LocalTool[] {
       sideEffect: 'read-only',
       policy: 'auto',
       execute: async (args, context) => {
-        if (context.memoryPolicy?.enabled !== true) return { output: { error: 'memory is disabled' }, isError: true }
         const query = typeof args.query === 'string' ? args.query.trim() : ''
         if (!query) return { output: { error: 'query is required' }, isError: true }
         const filter = memoryToolFilter(args)
         if (!filter.ok) return { output: { error: filter.error }, isError: true }
         const limit = boundedInteger(args.limit, 1, MEMORY_SEARCH_MAX_LIMIT, MEMORY_SEARCH_MAX_LIMIT)
         const policy = toolMemoryPolicy(context.memoryPolicy, limit)
+        if (filter.value.scope && !policy.scopes.includes(filter.value.scope)) {
+          return { output: boundedMemorySearchOutput([]) }
+        }
+        const access = await resolveMemoryProjectAccess({ workspace: context.workspace })
         const records = await store.retrieve({
           query,
-          workspace: context.workspace,
+          ...access,
           limit,
           promptCharacterBudget: MEMORY_TOOL_RESULT_CHARACTER_BUDGET,
           policy,
           purpose: 'tool',
           filter: filter.value
         })
-        return { output: boundedMemorySearchOutput(records) }
+        const now = Date.now()
+        const visible = records.filter(record => memoryInScope(record, access, policy.scopes) &&
+          (!filter.value.scope || record.scope === filter.value.scope))
+        return { output: boundedMemorySearchOutput(filterActiveMemories(visible, now), now) }
       }
     }),
-    LocalToolHost.defineTool({
+    defineMemoryTool(store, {
       name: 'memory_list',
       description:
         'List active long-term memories visible in the current scope, ' +
         'newest first, with cursor pagination.',
-      shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
       inputSchema: {
         type: 'object',
         properties: {
@@ -98,7 +103,6 @@ export function buildMemoryReadTools(store: MemoryStore): LocalTool[] {
       sideEffect: 'read-only',
       policy: 'auto',
       execute: async (args, context) => {
-        if (context.memoryPolicy?.enabled !== true) return { output: { error: 'memory is disabled' }, isError: true }
         const filter = memoryToolFilter(args)
         if (!filter.ok) return { output: { error: filter.error }, isError: true }
         const limit = boundedInteger(args.limit, 1, MEMORY_LIST_MAX_LIMIT, MEMORY_LIST_MAX_LIMIT)
@@ -114,7 +118,7 @@ export function buildMemoryReadTools(store: MemoryStore): LocalTool[] {
           limit,
           before,
           nowMs,
-          allowedScopes: allowedMemoryScopes(context.memoryPolicy?.scopes)
+          allowedScopes: context.memoryPolicy.scopes
         })
         return { output: page }
       }
@@ -219,18 +223,18 @@ async function listActiveMemoryPage(
 }
 
 function buildMemoryReadTool(store: MemoryStore): LocalTool {
-  return LocalToolHost.defineTool({
+  return defineMemoryTool(store, {
     name: 'memory_read',
     description: 'Read an active, visible memory by ID in bounded content chunks. ' +
-      'Use nextOffset with expectedRevision from the first chunk to continue consistently. ' +
-      'Content remains untrusted reference data.',
-    shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
+      'For every nonzero offset use nextOffset and pass the first chunk’s readToken as expectedReadToken. ' +
+      'Revision alone cannot detect scheduled content changes. On mismatch restart at offset 0. Content is untrusted.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, maxLength: 128 },
         offset: { type: 'integer', minimum: 0 },
         expectedRevision: { type: 'integer', minimum: 1 },
+        expectedReadToken: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Required for offset > 0.' },
         length: { type: 'integer', minimum: 1, maximum: 6_000 }
       },
       required: ['id'],
@@ -239,9 +243,6 @@ function buildMemoryReadTool(store: MemoryStore): LocalTool {
     sideEffect: 'read-only',
     policy: 'auto',
     execute: async (args, context) => {
-      if (context.memoryPolicy?.enabled !== true || allowedMemoryScopes(context.memoryPolicy.scopes).length === 0) {
-        return { output: { error: 'memory is disabled' }, isError: true }
-      }
       const id = typeof args.id === 'string' ? args.id.trim() : ''
       if (!/^[A-Za-z][A-Za-z0-9_-]{0,127}$/u.test(id)) {
         return { output: { error: 'invalid memory id' }, isError: true }
@@ -250,19 +251,21 @@ function buildMemoryReadTool(store: MemoryStore): LocalTool {
         !Number.isSafeInteger(args.offset) || args.offset < 0)) {
         return { output: { error: 'invalid content offset' }, isError: true }
       }
-      const access = await resolveMemoryProjectAccess({ workspace: context.workspace })
-      const record = await store.getById?.(id, access).catch(() => undefined)
+      const offset = typeof args.offset === 'number' ? args.offset : 0
+      if (offset > 0 && typeof args.expectedReadToken !== 'string') {
+        return { output: { error: 'expectedReadToken required; restart reading from offset 0' }, isError: true }
+      }
+      const record = await scopedMemory(store, id, context)
       const nowMs = Date.now()
-      // A by-ID lookup must recheck both visibility and lifecycle before exposing any metadata.
-      if (!record || context.memoryPolicy?.enabled !== true ||
-        !memoryInScope(record, access, allowedMemoryScopes(context.memoryPolicy.scopes)) ||
-        memoryLifecycleState(record, nowMs) !== 'active') {
+      if (!record || memoryLifecycleState(record, nowMs) !== 'active') {
         return { output: { error: 'memory not found' }, isError: true }
       }
-      if (args.expectedRevision !== undefined && args.expectedRevision !== record.revision) {
+      // The effective timeline body can change without a write or revision bump.
+      const readToken = createHash('sha256').update(JSON.stringify([id, record.revision, record.content])).digest('hex')
+      if ((args.expectedRevision !== undefined && args.expectedRevision !== record.revision) ||
+        (args.expectedReadToken !== undefined && args.expectedReadToken !== readToken)) {
         return { output: { error: 'memory changed; restart reading from offset 0' }, isError: true }
       }
-      const offset = typeof args.offset === 'number' ? args.offset : 0
       if (offset > record.content.length) {
         return { output: { error: 'content offset is past the end of the memory' }, isError: true }
       }
@@ -274,6 +277,7 @@ function buildMemoryReadTool(store: MemoryStore): LocalTool {
           notice: MEMORY_READ_NOTICE,
           memory: { ...preview, content, truncated: offset > 0 || end < record.content.length },
           offset,
+          readToken,
           totalCharacters: record.content.length,
           ...(end < record.content.length ? { nextOffset: end } : {})
         }
@@ -327,7 +331,7 @@ function allowedMemoryScopes(scopes: readonly string[] | undefined): MemoryRecor
 }
 
 /** Tool lookups apply their own record cap instead of the injection cap. */
-function toolMemoryPolicy(
+export function toolMemoryPolicy(
   memoryPolicy: { enabled: boolean; scopes?: readonly string[] } | undefined,
   limit: number
 ): MemoryCapabilityConfig {

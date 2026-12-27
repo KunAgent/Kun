@@ -1,3 +1,4 @@
+import { quotaAdmission } from './quota-handoff-events'
 import { rememberSubmittedComposerRoute } from './chat-store-submitted-route'
 import { bindWorkAnalyticsTurn, noteWorkSubmissionOutcome } from '../product-analytics/work'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -5,6 +6,7 @@ import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
 import { queuedMessagesForThread, saveQueuedMessagesForThread } from './queued-message-persistence'
+import { withTermReference } from '../term-learning/term-reference'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
 import { currentTurnStartGeneration } from './turn-start-fence'
 import {
@@ -41,14 +43,17 @@ import {
   scheduleUnknownOutcomeRetry,
   startingQueuedSubmission,
   settleRuntimeTurnAdmission,
+  validateRuntimeTurnAdmission,
   turnAdmissionOutcomeMayBeUnknown,
   upsertQueuedSubmission,
-  withoutConsumedComposerContexts
+  consumedComposerContextPatch
 } from './chat-store-thread-actions-support'
 import type { PreparedThreadSend } from './chat-store-thread-send-direct-types'
 import { emptyLiveProjection } from './chat-store-live-projection'
 import { adeDraftStillCurrent, cancelStaleAdeDraftSend, validateAdeDraftWorkspace } from './chat-store-ade-send-snapshot'
 import { createNewSendThread, reusableThreadForSend, shouldRenameReusedSendThread } from './chat-store-thread-send-create'
+import { adoptBlankComposerDraft } from './composer-drafts'
+import { bindDraftComposerSpeed } from './thread-composer-speed'
 import {
   isAdeProjectDefaultsStaleError,
   requestAdeProjectDefaultsRefresh
@@ -226,8 +231,12 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
           }
           return false
         }
+        // Keep follow-up text and pending uploads typed during first-turn creation.
+        const speed = bindDraftComposerSpeed(threadId, get())
+        adoptBlankComposerDraft(get(), threadId)
         set((s) => ({
           activeThreadId: threadId,
+          ...speed,
           composerCollaborationEnabled: false,
           ...(adeSend ? { adeDraftOpen: false } : {}),
           // Freshly created threads are always primary — clear any side-session
@@ -313,6 +322,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       sseAbortRef.current = null
       clearBusyWatchdog()
     }
+    let quotaPosted = false
     let runtimeTurnAccepted = false
     let acceptedTurnId: string | null = null
     let seqAtSend = 0
@@ -341,7 +351,8 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         activeThreadId,
         fallbackWorkspaceRoot: currentCodeWorkspaceRoot(get(), settings)
       })
-      const runtimeText = runtimePromptForSurface({
+      const termReference = queued?.termReference ?? overrides?.termReference
+      const runtimeText = overrides?.quotaContinuation?.summaryOnly ? trimmedText : runtimePromptForSurface({
         channel,
         requestedAgentSurface,
         writeContext,
@@ -349,22 +360,28 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         prompt: trimmedText
       })
       const runtimeDisplayText = channel ? displayText : (userDisplayText ?? trimmedText)
-      if (!expectedThreadStillActive()) {
+      if (submittedMessageForQueue.waitForRuntimeAdmission) {
+        await validateRuntimeTurnAdmission(clientRequestId, submittedMessageForQueue,
+          get().threads.find(thread => thread.id === activeThreadId)?.workspace)
+      }
+      if (!expectedThreadStillActive() || (overrides?.quotaContinuation && !ownsActiveTurn())) {
         if (ownsActiveTurn()) {
           set({
             ...preSendSnapshotPatch(previous),
-            error: i18n.t('common:designThreadChangedBeforeSend')
+            queuedMessages: get().queuedMessages,
+            error: overrides?.quotaContinuation ? null : i18n.t('common:designThreadChangedBeforeSend')
           })
           runtime.persistActiveQueuedMessages()
-        } else {
+        } else if (!overrides?.quotaContinuation) {
           set({ error: i18n.t('common:designThreadChangedBeforeSend') })
         }
         return false
       }
       // Persist the idempotency key before the POST. If the runtime accepts the
       // turn but the response is lost (or the app exits), recovery retries the
-      // exact same admission instead of creating a duplicate turn.
-      saveQueuedMessagesForThread(
+      // exact same admission instead of creating a duplicate turn. A quota
+      // continuation is deliberately live-only: never replay after navigation.
+      if (!overrides?.quotaContinuation) saveQueuedMessagesForThread(
         activeThreadId,
         startingQueuedSubmission(
           latestQueuedMessages(),
@@ -372,13 +389,24 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         )
       )
       sendGeneration = currentTurnStartGeneration()
+      const termRoot = termReference && !channel && !writeContext && !messageSource && requestedAgentSurface !== 'write'
+        ? get().threads.find(thread => thread.id === activeThreadId)?.workspace || get().workspaceRoot
+        : ''
+      const outboundText = withTermReference(runtimeText, termReference, termRoot, displayText ?? trimmedText)
+      quotaPosted = Boolean(overrides?.quotaContinuation)
       const {
         turnId,
         userMessageItemId,
         threadAgentSurface: acceptedThreadAgentSurface,
         designProfile: acceptedDesignProfile
-      } = await p.sendUserMessage(activeThreadId, runtimeText, {
+      } = await p.sendUserMessage(activeThreadId, outboundText, {
         clientRequestId,
+        ...(overrides?.quotaContinuation ? {
+          expectedLatestTurnId: overrides.quotaContinuation.expectedLatestTurnId,
+          ...(overrides.quotaContinuation.lease ? { quotaLease: overrides.quotaContinuation.lease } : {}),
+          submissionGuard: () => currentTurnStartGeneration() === sendGeneration && ownsActiveTurn() && expectedThreadStillActive(),
+          ...(overrides.quotaContinuation.summaryOnly ? { inheritHarnessPreferences: false } : {})
+        } : {}),
         ...(paperContext ? { paperContext } : {}),
         mode,
         orchestration,
@@ -482,9 +510,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         runtime.persistActiveQueuedMessages()
       }
       if (!queued && composerContexts.length > 0) {
-        set((state) => ({
-          extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts)
-        }))
+        set((state) => consumedComposerContextPatch(state, composerContexts, overrides))
       }
       // Mirror the composer model selection against the runtime's stable
       // user_message item id so the badge survives page refresh / thread
@@ -599,7 +625,10 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       sseAbortRef.current?.abort()
       const ac = new AbortController()
       sseAbortRef.current = ac
-      const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
+      const sink = buildThreadEventSink(set, get, {
+        threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend,
+        quotaTurn: quotaAdmission(input, activeThreadId, turnId)
+      })
       subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
       armBusyWatchdog(set, get)
       if (shouldRenameThreadAfterSend) {
@@ -670,7 +699,21 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         return false
       }
       const runtimeErrorCode = getRuntimeErrorCode(e)
-      if (runtimeErrorCode === 'thread_busy' || looksLikeActiveTurnError(e)) {
+      const threadBusy = runtimeErrorCode === 'thread_busy' || looksLikeActiveTurnError(e)
+      if (overrides?.quotaContinuation) {
+        // Local preparation and deterministic rejections never committed. Only
+        // an ambiguous POST can have been admitted despite a failed response.
+        const unknown = quotaPosted && !threadBusy && turnAdmissionOutcomeMayBeUnknown(e)
+        if (unknown) overrides.onQuotaAdmissionUnknown?.()
+        noteWorkSubmissionOutcome(clientRequestId, unknown ? 'unknown' : 'failed')
+        if (submittedMessageForQueue.waitForRuntimeAdmission) settleRuntimeTurnAdmission(clientRequestId, false)
+        if (ownsActiveTurn()) {
+          set({ ...preSendSnapshotPatch(previous), queuedMessages: get().queuedMessages })
+          if (unknown || threadBusy) await get().recoverActiveTurn()
+        } else invalidateThreadSnapshot(activeThreadId)
+        return false
+      }
+      if (threadBusy) {
         if (ownsActiveTurn()) {
           set((state) => ({
             blocks: previous.blocks,
@@ -685,7 +728,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
             turnReasoningFirstAtByUserId: previous.turnReasoningFirstAtByUserId,
             turnReasoningLastAtByUserId: previous.turnReasoningLastAtByUserId,
             queuedMessages: upsertQueuedSubmission(state.queuedMessages, submittedMessageForQueue),
-            extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
+            ...consumedComposerContextPatch(state, composerContexts, overrides),
             threads: state.threads.map((thread) => thread.id === activeThreadId
               ? {
                   ...thread,
@@ -736,7 +779,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
             currentTurnOrchestration: previous.currentTurnOrchestration,
             currentTurnUserId: previous.currentTurnUserId,
             queuedMessages: startingQueuedSubmission(state.queuedMessages, submittedMessageForQueue),
-            extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
+            ...consumedComposerContextPatch(state, composerContexts, overrides),
             error: view.summary,
             runtimeErrorDetail: null
           }))

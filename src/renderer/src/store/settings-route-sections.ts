@@ -19,6 +19,7 @@ export type SettingsRouteSection =
   | 'speak'
   | 'speechToText'
   | 'agents'
+  | 'termLearning'
   /** Third-party Agents page (Agent Center deep link). */
   | 'agentsHarnesses'
   /** Collaboration defaults page. */

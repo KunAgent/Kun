@@ -1,0 +1,56 @@
+/* Sits on the composer's top edge: the composer covers its lower lip. */
+.rooms-handoff-tray {
+  width: 100%;
+  max-width: calc(47.5rem + 3.5rem);
+  margin: 4px auto -18px;
+  padding: 0 40px;
+  flex: none;
+}
+.rooms-handoff-surface {
+  padding-bottom: 6px;
+  border: 1px solid var(--ds-border);
+  border-radius: 16px 16px 0 0;
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text-muted);
+  font-size: 13px;
+}
+.rooms-handoff-tray:not(:has(+ .rooms-composer)),
+.rooms-handoff-tray:has(+ .rooms-composer > .rooms-composer-live-hint) { margin-bottom: 0; }
+.rooms-handoff-tray:not(:has(+ .rooms-composer)) > .rooms-handoff-surface,
+.rooms-handoff-tray:has(+ .rooms-composer > .rooms-composer-live-hint) > .rooms-handoff-surface { padding-bottom: 0; border-radius: 14px; }
+.rooms-handoff-summary {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  border-radius: 15px;
+  text-align: left;
+}
+.rooms-handoff-summary > strong { flex: none; color: var(--ds-text); font-weight: 500; }
+.rooms-handoff-summary > svg { flex: none; margin-left: auto; transition: transform .15s ease; }
+.rooms-handoff-summary[aria-expanded='true'] > svg { transform: rotate(180deg); }
+.rooms-handoff-summary:hover > strong, .rooms-handoff-summary:hover > svg { color: var(--ds-accent); }
+.rooms-handoff-counts { display: flex; min-width: 0; flex-wrap: wrap; gap: 2px 14px; }
+.rooms-handoff-counts > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rooms-handoff-counts > [data-tone='needs'],
+.rooms-handoff-surface li[data-group='needs'] :is(.rooms-handoff-icon, .rooms-handoff-status) { color: var(--rooms-attention-text); }
+.rooms-handoff-surface ul { max-height: 220px; margin: 0; padding: 0 5px 6px; overflow-y: auto; list-style: none; }
+.rooms-handoff-surface ul[hidden] { display: none; }
+.rooms-handoff-surface li { display: flex; min-height: 36px; align-items: center; gap: 10px; padding: 0 2px 0 8px; }
+.rooms-handoff-icon { display: grid; width: 16px; flex: none; place-items: center; }
+.rooms-handoff-title { min-width: 0; flex: 1; overflow: hidden; color: var(--ds-text); text-overflow: ellipsis; white-space: nowrap; }
+.rooms-handoff-status { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.rooms-handoff-surface li > button { flex: none; min-height: 28px; padding: 0 9px; border-radius: 9px; color: var(--ds-text-muted); }
+.rooms-handoff-surface li > button:hover { background: var(--ds-surface-hover); color: var(--ds-text); }
+.rooms-handoff-surface button:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: -2px; }
+.rooms-handoff-surface > p { margin: 0; padding: 0 13px 8px; color: var(--ds-danger); font-size: 12px; overflow-wrap: anywhere; }
+.rooms-workspace { --rooms-attention-text: #a85605; }
+[data-theme='dark'] .rooms-workspace { --rooms-attention-text: #f2a63f; }
+@media (max-width: 767px) {
+  .rooms-handoff-tray { padding: 0 24px; }
+  .rooms-handoff-status { display: none; }
+  .rooms-handoff-surface li > button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .rooms-handoff-tray .animate-spin { animation: none; } }

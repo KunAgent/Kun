@@ -1,8 +1,11 @@
+import type { MemoryTimelineRequest } from '../../contracts/memory-timeline.js'
+import { MemoryRevisionConflictError } from '../../memory/memory-revisions.js'
+import { MemoryNotFoundError } from '../../memory/memory-not-found-error.js'
 import { MemoryErasureIncompleteError } from '../../memory/memory-erasure-error.js'
 import type { MemoryRelationCommand } from '../../contracts/memory-relations.js'
-import type { MemoryRelationContextRequest } from '../../contracts/memory-working-context.js'
+import { localEmptyRelationContext, type MemoryRelationContextRequest } from '../../contracts/memory-working-context.js'
 import type { MemoryLifecycleRequest, MemoryLifecycleResult, MemoryHistoryResult } from '../../contracts/memory-lifecycle.js'
-import { applyMemoryForgetting, readMemoryForgetting } from '../../memory/memory-forgetting.js'
+import { readMemoryForgetting } from '../../memory/memory-forgetting.js'
 import { resolveMemoryProjectAccess } from '../../memory/memory-project-identity.js'
 import type { PendingMemoryCandidate } from '../../contracts/memory-distillation-runtime.js'
 import { mkdir } from 'node:fs/promises'
@@ -14,11 +17,13 @@ import {
   type MemoryCreateRequest,
   type MemoryRecord,
   type MemoryRetrievalTrace,
-  type MemoryUpdateRequest
+  type MemoryUpdateRequest,
+  type RetrievedMemoryRecord
 } from '../../contracts/memory.js'
 import {
   assertSafeMemoryIndexPath,
   readCanonicalMemoryDirectory,
+  visibleCanonicalRecords,
   readCanonicalMemoryRecordHashes
 } from '../../memory/memory-canonical-files.js'
 import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
@@ -33,7 +38,8 @@ import {
   selectMemoryDirectives,
   type MemoryDirectiveResult
 } from '../../memory/memory-directives.js'
-import { retrieveMemoryRecords, type MemoryRetrieveRequest } from '../../memory/memory-retrieval.js'
+import { retrieveMemoryRecords, type AssessmentWeight, type MemoryRetrieveRequest } from '../../memory/memory-retrieval.js'
+import { shadowTopics } from '../../memory/memory-shadow.js'
 import { MEMORY_MAX_QUERY_SEARCH_TOKENS, memorySearchTokens } from '../../memory/memory-search-tokens.js'
 import { yieldToEventLoop } from './hybrid-thread-support.js'
 import {
@@ -55,6 +61,12 @@ export class HybridMemoryStore implements MemoryStore {
   private readonly rootDir: string
   private readonly sqlitePath: string
   private readonly canonical: FileMemoryStore
+  private assessmentWeight?: AssessmentWeight
+
+  bindAssessmentWeight(read: AssessmentWeight) {
+    this.assessmentWeight = read
+    this.canonical.bindAssessmentWeight(read)
+  }
   private readonly readyPromise: Promise<void>
   private readonly degraded = new HybridMemoryDegradedState()
   private db: BetterSqliteDatabase | null = null
@@ -67,6 +79,7 @@ export class HybridMemoryStore implements MemoryStore {
   private lastDirectiveInjection: MemoryDirectiveResult | undefined
   private mutationQueue: Promise<unknown> = Promise.resolve()
   private mutationGeneration = 0
+  private readonly boundaries = new Map<string, Pick<MemoryRecord, 'timelineFrom' | 'timelineUntil'>>()
 
   constructor(private readonly options: {
     dataDir: string
@@ -106,6 +119,8 @@ export class HybridMemoryStore implements MemoryStore {
     return this.enqueueMutation(() => this.canonical.relations(command, signal))
   }
   async relationContext(request: MemoryRelationContextRequest, policy = this.config()) {
+    const empty = localEmptyRelationContext(request, policy)
+    if (empty) return empty
     return this.enqueueMutation(() => this.canonical.relationContext(request, policy))
   }
   async waitForBackfill(): Promise<void> { await this.ready(); await this.backfill?.wait() }
@@ -152,6 +167,31 @@ export class HybridMemoryStore implements MemoryStore {
     return this.canonical.isForgotten(input, id)
   }
 
+  async timeline(id: string, request: MemoryTimelineRequest, access: MemoryAccess, policy = this.config()) {
+    return this.enqueueMutation(async () => {
+      await this.ready()
+      if (request.action === 'query') return this.canonical.timeline(id, request, access, policy)
+      this.mutationGeneration++
+      try {
+        const result = await this.canonical.timeline(id, request, access, policy)
+        this.lastInjectedIds = []
+        this.lastRetrieval = undefined
+        const record = await this.canonical.get(id)
+        if (!record?.timelineManaged) throw new Error('timeline projection unavailable')
+        await this.projectRecord(record)
+        return result
+      } catch (error) {
+        // A rename may already have committed even when the following directory sync failed.
+        // In that case the index may still contain an ordinary, pre-activation row.
+        if (!(error instanceof MemoryRevisionConflictError || error instanceof MemoryNotFoundError)) {
+          this.indexStale = true
+          this.reconcileStaleIndex()
+        }
+        throw error
+      }
+    })
+  }
+
   async history(id: string, access?: MemoryAccess): Promise<MemoryHistoryResult> {
     return this.canonical.history(id, access)
   }
@@ -196,7 +236,7 @@ export class HybridMemoryStore implements MemoryStore {
     try {
       if (!this.db || !this.index) throw new Error('memory index is unavailable for erasure')
       this.db.pragma('secure_delete = ON')
-      for (const id of ids) { this.options.beforeIndexRemove?.(id); this.index.remove(id) }
+      for (const id of ids) { this.options.beforeIndexRemove?.(id); this.index.remove(id); this.boundaries.delete(id) }
       const checkpoint = () => {
         const result = this.db!.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy?: number }>
         if (result.some((row) => row.busy !== 0)) throw new Error('memory index checkpoint is busy')
@@ -210,12 +250,41 @@ export class HybridMemoryStore implements MemoryStore {
     }
   }
 
+  private rememberBoundary(record: MemoryRecord) {
+    if (!record.timelineManaged || record.deletedAt) this.boundaries.delete(record.id)
+    else this.boundaries.set(record.id, { timelineFrom: record.timelineFrom, timelineUntil: record.timelineUntil })
+  }
+
+  // Time can move in either direction while the machine is sleeping. Refresh before FTS candidate
+  // selection: the old tokens cannot find a value that was not searchable yesterday.
+  private async refreshTimelines() {
+    if (!this.indexReady() || !this.boundaries.size) return
+    const now = Date.parse(this.now())
+    for (const [id, { timelineFrom, timelineUntil }] of this.boundaries) {
+      if (now >= (timelineFrom ?? -Infinity) && now < (timelineUntil ?? Infinity)) continue
+      try {
+        const current = await this.canonical.get(id)
+        if (!current?.timelineManaged) throw new Error('timeline unavailable')
+        this.mutationGeneration++
+        await this.projectRecord(current)
+      } catch (error) {
+        this.indexStale = true
+        this.degraded.fail('timeline refresh', error)
+        return
+      }
+    }
+  }
+
   private async visibleCanonicalProjection(records: MemoryRecord[]): Promise<MemoryRecord[]> {
+    for (const row of records) if (row.timelineManaged) {
+      const current = await this.canonical.get(row.id)
+      if (!current || canonicalMemoryHash(row) !== canonicalMemoryHash(current)) {
+        this.indexStale = true
+        throw new Error('stale memory timeline projection')
+      }
+    }
     const ledger = await readMemoryForgetting(this.rootDir)
-    return records.flatMap((record) => {
-      const visible = applyMemoryForgetting(ledger, record)
-      return visible ? [visible] : []
-    })
+    return visibleCanonicalRecords(this.rootDir, ledger, records, Date.parse(this.now()))
   }
 
   async getById(id: string, access?: MemoryAccess): Promise<MemoryRecord> { return this.canonical.getById(id, access) }
@@ -284,6 +353,7 @@ export class HybridMemoryStore implements MemoryStore {
   async list(filter: MemoryListFilter = {}): Promise<MemoryRecord[]> {
     filter = await resolveMemoryProjectAccess(filter)
     await this.ready()
+    await this.enqueueMutation(() => this.refreshTimelines())
     if (this.indexReady()) {
       try {
         this.options.beforeIndexQuery?.('list')
@@ -309,6 +379,11 @@ export class HybridMemoryStore implements MemoryStore {
     access: MemoryAccess = {},
     policy: MemoryCapabilityConfig = this.config()
   ): Promise<MemoryDirectiveResult> {
+    if (!policy.enabled || policy.directives?.enabled === false) {
+      const empty = selectMemoryDirectives({ records: [], policy })
+      this.lastDirectiveInjection = empty
+      return empty
+    }
     access = await resolveMemoryProjectAccess(access)
     await this.ready()
     if (this.indexReady()) {
@@ -334,9 +409,10 @@ export class HybridMemoryStore implements MemoryStore {
     return result
   }
 
-  async retrieve(request: MemoryRetrieveRequest): Promise<MemoryRecord[]> {
+  async retrieve(request: MemoryRetrieveRequest): Promise<RetrievedMemoryRecord[]> {
     request = await resolveMemoryProjectAccess(request)
     await this.ready()
+    await this.enqueueMutation(() => this.refreshTimelines())
     const policy = request.policy ?? this.config()
     if (this.indexReady()) {
       try {
@@ -344,8 +420,22 @@ export class HybridMemoryStore implements MemoryStore {
         const queryTokens = memorySearchTokens(request.query, MEMORY_MAX_QUERY_SEARCH_TOKENS)
         const nowIso = this.now()
         const candidates = this.index!.candidates(request, policy, queryTokens, nowIso)
+        let shadowLane
+        if (policy.enabled && request.limit > 0 && !request.agent && (!request.purpose || request.purpose === 'injection')) {
+          const topics = shadowTopics(request.query)
+          if (topics.length) {
+            const started = performance.now()
+            try {
+              const extra = this.index!.candidates(request, policy, queryTokens, nowIso, topics)
+              const records = await this.visibleCanonicalProjection(extra.records)
+              shadowLane = { records, elapsedMs: performance.now() - started }
+            } catch { /* An optional experiment cannot fail or broaden the live query. */ }
+          }
+        }
         const result = retrieveMemoryRecords({
           records: await this.visibleCanonicalProjection(candidates.records),
+          shadowLane,
+          assessmentWeight: this.assessmentWeight,
           request,
           policy,
           mode: 'sqlite-fts5',
@@ -378,7 +468,8 @@ export class HybridMemoryStore implements MemoryStore {
 
   async diagnostics(policy = this.config()): Promise<MemoryDiagnostics> {
     await this.ready()
-    const canonical = await readCanonicalMemoryDirectory(this.rootDir)
+    await this.enqueueMutation(() => this.refreshTimelines())
+    const canonical = await readCanonicalMemoryDirectory(this.rootDir, { nowMs: Date.parse(this.now()) })
     const nowMs = Date.parse(this.now())
     let indexedCount = 0
     let staleCount = 0
@@ -458,9 +549,15 @@ export class HybridMemoryStore implements MemoryStore {
   }
 
   private async initialize(): Promise<void> {
+    await this.canonical.ready()
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 })
+    const factory = this.options.databaseFactory ?? await defaultDatabaseFactory().catch((error) => {
+      this.degraded.fail('initialize', error)
+      return null
+    })
+    assertSafeMemoryIndexPath(this.dataDir, this.sqlitePath)
+    if (!factory) return
     try {
-      const factory = this.options.databaseFactory ?? await defaultDatabaseFactory()
       this.db = factory(this.sqlitePath)
       this.db.pragma('journal_mode = WAL')
       this.db.pragma('secure_delete = ON')
@@ -478,12 +575,18 @@ export class HybridMemoryStore implements MemoryStore {
       this.index.integrityCheck()
       const erased = (await readMemoryForgetting(this.rootDir)).barriers.filter((entry) => entry.erased)
       if (erased.length) this.eraseIndexProjections(erased.map((entry) => entry.memoryId))
+      // Until the initial snapshot is reconciled even an old, unmarked SQLite row can be stale.
+      this.indexStale = true
       this.backfill = new HybridMemoryBackfillCoordinator({
-        readCanonical: () => readCanonicalMemoryDirectory(this.rootDir),
-        readCanonicalRecordHashes: (ids) => readCanonicalMemoryRecordHashes(this.rootDir, ids),
+        readCanonical: () => readCanonicalMemoryDirectory(this.rootDir, { nowMs: Date.parse(this.now()) }),
+        indexSnapshot: (records) => {
+          this.boundaries.clear()
+          for (const row of records) if (row.timelineManaged) this.rememberBoundary(row)
+        },
+        readCanonicalRecordHashes: (ids) => readCanonicalMemoryRecordHashes(this.rootDir, ids, Date.parse(this.now())),
         indexedRows: () => this.index!.indexedRows(),
         upsert: (record, hash) => this.index!.upsert(record, hash),
-        remove: (id) => this.index!.remove(id),
+        remove: (id) => { this.index!.remove(id); this.boundaries.delete(id) },
         enqueueIndexWrite: (write) => this.enqueueMutation(async () => { write() }),
         noteState: (state) => { this.backfillState = state; this.index!.noteBackfillState(state) },
         generation: () => this.mutationGeneration,
@@ -519,6 +622,7 @@ export class HybridMemoryStore implements MemoryStore {
     try {
       this.options.beforeProject?.(record)
       this.index.upsert(record, canonicalMemoryHash(record))
+      this.rememberBoundary(record)
     } catch (error) {
       this.indexStale = true
       this.degraded.fail(`project ${record.id}`, error)
@@ -531,6 +635,11 @@ export class HybridMemoryStore implements MemoryStore {
 
   private reconcileStaleIndex(): void {
     if (this.indexStale) this.backfill?.start()
+  }
+
+  memoryToolPolicy() {
+    const { enabled, scopes } = this.config()
+    return { enabled, scopes: [...scopes] }
   }
 
   private config(): MemoryCapabilityConfig {

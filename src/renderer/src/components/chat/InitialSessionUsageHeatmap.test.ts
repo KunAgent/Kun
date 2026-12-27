@@ -162,7 +162,7 @@ describe('InitialSessionUsageHeatmap', () => {
   it('renders populated usage with accessible day summaries without starter actions', () => {
     const html = render(state({ usage: usage(), loaded: true }))
 
-    expect(html).toContain('ds-runtime-wake-stage')
+    expect(html).not.toContain('ds-runtime-wake-stage')
     expect(html).toContain('Overview')
     expect(html).toContain('Models')
     expect(html).toContain('All')
@@ -179,7 +179,7 @@ describe('InitialSessionUsageHeatmap', () => {
     expect(html).not.toContain('Explain this project&#x27;s structure')
   })
 
-  it('renders the usage panel without the animated hero in focus mode', () => {
+  it('keeps the usage panel controls and summary when the heading is hidden', () => {
     const html = render(state({ usage: usage(), loaded: true }), { hideHero: true })
 
     expect(html).toContain('Daily Kun usage calendar')
@@ -389,12 +389,12 @@ describe('InitialSessionUsageHeatmap', () => {
     expect(errorHtml).not.toContain('Explain this project&#x27;s structure')
   })
 
-  it('renders the Kun hero with a collapsed calendar card', () => {
+  it('keeps a collapsed calendar accessible without a mascot', () => {
     const html = render(state({ usage: usage(), loaded: true }), { initialCollapsed: true })
 
     expect(html).toContain('Expand calendar')
-    expect(html).toContain('ds-runtime-wake-stage')
-    expect(html).toContain('ds-kun-state-sleep')
+    expect(html).not.toContain('ds-runtime-wake-stage')
+    expect(html).not.toContain('ds-kun-state-')
     expect(html).not.toContain('Keep the canvas clear')
     expect(html).not.toContain('Daily Kun usage calendar')
   })

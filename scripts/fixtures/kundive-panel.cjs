@@ -5,7 +5,7 @@ const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { setTimeout: delay } = require('node:timers/promises')
-const { app, BrowserWindow, systemPreferences, shell } = require('electron')
+const { app, BrowserWindow, systemPreferences, shell, globalShortcut } = require('electron')
 const settingsLinks = []
 shell.openExternal = async url => { settingsLinks.push(url) }
 const background = app.commandLine.hasSwitch('kundive-background-test')
@@ -50,6 +50,8 @@ cp.spawn = (file, ...rest) => {
   return child
 }
 const { registerKundive } = require('../../src/main/kundive/host')
+const { CallGuard } = require('../../src/main/kundive/call-guard')
+const { KUNDIVE_STOP_KEY } = require('../../src/shared/kundive')
 const { mergeKunLabSettings } = require('../../src/shared/app-settings-kun-merge')
 const { isProtectedWindowContents } = require('../../src/main/protected-window-contents')
 
@@ -73,6 +75,41 @@ globalThis.fetch = async (url, init) => {
     throw new Error('Unexpected request')
   }
   return Response.json({ schemaVersion: 1, proxyRoutingVersion: 1, revision: 3, metadataRevision: 1, providers: models })
+}
+
+async function checkAsrSetup(run) {
+  // Use the same synthetic, text-only catalog and window as the focus check.
+  // Stop short of starting a call: a background panel must never record audio.
+  const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  const mic = '.live-consent label:last-of-type input'
+  const start = '.live-consent .primary'
+  await until(() => run('!!document.querySelector(".live-entry")'), 'Live entry')
+  await click('.live-entry')
+  await until(() => run('!!document.querySelector(".live-consent:disabled")'), 'ASR setup without a Live account')
+  assert.equal(await run('document.querySelector(".desktop-scope [aria-pressed=true]").textContent'), 'ASR')
+  assert(await run('document.querySelector(".sharing").innerText.includes("account-two / writer")'))
+  await click('.setup-windows')
+  await until(() => run('document.querySelector(".setup-candidates button")?.textContent.includes("Notebook")'), 'ASR target')
+  await click('.setup-candidates button')
+  await click('.scope .link')
+  await until(() => run('!!document.querySelector(".scope input:enabled")'), 'ASR controls permission')
+  assert(await run(`document.querySelector('${mic}').disabled`))
+  await click('.scope input')
+  assert(await run(`!document.querySelector('${mic}').checked && document.querySelector('${start}').disabled`))
+  const backgroundBox = '.live-consent label:nth-last-of-type(2) input'
+  assert(await run(`!document.querySelector('${backgroundBox}').checked && document.querySelector('${backgroundBox}').parentElement.textContent.includes('F8')`))
+  await click(backgroundBox)
+  assert(await run(`document.querySelector('${backgroundBox}').checked && document.querySelector('${start}').disabled`))
+  await click(mic)
+  assert(await run(`!document.querySelector('${start}').disabled`))
+  await click('.desktop-scope button:first-child')
+  await until(() => run('!document.querySelector(".live-consent")'), 'WebRTC without an account')
+  await click('.desktop-scope button:last-child')
+  await until(() => run('!!document.querySelector(".live-consent:disabled")'), 'fresh ASR grant')
+  assert(await run(`!document.querySelector('${mic}').checked && !document.querySelector('${backgroundBox}').checked && !document.querySelector('.setup-windows bdi')`))
+  await click('header button:first-child')
+  await until(() => run('!!document.querySelector(".composer textarea")'), 'leave ASR setup')
+  console.log('PASS: ASR default, ordinary model, separate target and mic consent, reset on channel switch')
 }
 
 async function rejectBackgroundDrive(panel, run) {
@@ -100,9 +137,13 @@ async function rejectBackgroundDrive(panel, run) {
     const { selection, revision } = await run('window.kundivePanel.config()')
     const input = { windowId: target.id, mode: 'guide', controls: true, image: false, language: 'zh', selection, revision }
     await assert.rejects(run(`window.kundivePanel.startDrive(${JSON.stringify(input)})`), /kundive: unavailable/)
+    await assert.rejects(run(`window.kundivePanel.startDrive(${JSON.stringify({ ...input, asrLive: { microphone: true, speak: true } })})`), /kundive: unavailable/)
     assert.deepEqual(commands.filter(op => op !== 'ping'), ['permissions', 'windows'])
     assert.equal(panel.isFocused(), false)
-    console.log('PASS: unfocused Drive rejected before microphone or observation with a valid fixture target')
+    console.log('PASS: unfocused Drive and ASR rejected before microphone or observation with a valid fixture target')
+    await checkAsrSetup(run)
+    assert.equal(panel.isFocused(), false)
+    assert.deepEqual(commands.filter(op => op !== 'ping'), ['permissions', 'windows', 'permissions', 'windows', 'permissions'])
   } finally {
     await run('window.kundivePanel.stop()')
     cp.spawn = spawn
@@ -128,11 +169,13 @@ async function checkDriveHud(panel, run) {
   assert.equal(await run('document.querySelector(".drive-transcript").textContent'), tentative.partial)
   assert.equal(await run('document.querySelector(".drive-instruction bdi").textContent'), tentative.instruction)
   await present('approval', tentative, 'document.querySelector(".approval .primary")?.disabled',
-    { approvalId: 'fixture-only', expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: '标题', text: '日报' } })
-  const confirmed = { instruction: '把标题改成周报', revision: 2 }
+    { approvalId: 'fixture-only', script: { position: 1, total: 2 }, expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: '标题', text: '日报' } })
+  assert.equal(await run('document.querySelector(".approval .step-number").textContent'), '1/2')
+  const confirmed = { instruction: '把标题改成周报', revision: 2, frameCount: 12, taskCount: 3 }
   await present('paused', confirmed, '!!document.querySelector(".paused") && document.querySelector(".drive-hud header button").disabled',
     { code: 'takeover' })
   assert.equal(await run('document.querySelector(".drive-transcript").textContent'), confirmed.instruction)
+  assert(await run('document.querySelector(".drive-context").textContent.includes("截图 12 · 可切回任务 3")'))
   assert(await run('document.querySelector(".drive-hud footer").textContent.includes("接管")'))
   await present('planning', tentative, '!!document.querySelector(".drive-instruction")')
   await run('document.querySelector(".drive-hud header .danger").click()')
@@ -143,6 +186,18 @@ async function checkDriveHud(panel, run) {
 
 async function test() {
   assert(app.isPackaged, 'This test requires the packaged resources path')
+  // Exercise the real Electron registry without injecting any OS input.
+  const guard = new CallGuard()
+  try {
+    guard.arm(() => guard.release())
+    assert(!guard.active)
+    guard.started()
+    assert(guard.active && globalShortcut.isRegistered(KUNDIVE_STOP_KEY))
+    assert.throws(() => new CallGuard().arm(() => {}), /shortcut/)
+    assert(guard.active)
+  } finally { guard.release() }
+  assert(!globalShortcut.isRegistered(KUNDIVE_STOP_KEY))
+  console.log('PASS: packaged emergency shortcut registered, duplicate denied and released')
   const out = join(app.getAppPath(), 'out')
   const entry = pathToFileURL(join(out, 'renderer/fixture.html')).href
   const errors = []
@@ -188,6 +243,13 @@ async function test() {
     await until(() => run('!!document.querySelector(".dive-open") && innerWidth === 320 && innerHeight === 88'), 'compact control bar')
     assert(await run('document.querySelector(".dive-bar").offsetHeight === 42'))
     await until(() => run('document.querySelector(".dive-record")?.title.includes("macOS")'), 'system voice ready')
+    await run('window.kundivePanel.annotate({shape:"text",text:"KunDive 标注 👩‍💻",position:"right"})')
+    const overlay = BrowserWindow.getAllWindows().find(w => w !== owner && w !== panel)
+    assert(overlay?.isVisible() && !overlay.isFocused() && isProtectedWindowContents(overlay.webContents))
+    assert(decodeURIComponent(overlay.webContents.getURL()).includes('👩‍💻</span>'))
+    await run('window.kundivePanel.annotate({shape:"clear"})')
+    assert(overlay.isDestroyed())
+    console.log('PASS: isolated, non-activating caption window opens and clears')
     if (panel.isFocused()) {
       await until(() => run('document.hasFocus() && !document.hidden'), 'panel focused before synthetic speech')
       await run('document.querySelector(".dive-record").click()')
@@ -222,7 +284,9 @@ async function test() {
       el.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
     await until(() => run('!!document.querySelector(".dive-send")'), 'typed instruction')
-    await run('document.querySelector(".dive-send").click()')
+    // In this read-only build the quick bar cannot submit desktop actions.
+    assert(await run('document.querySelector(".dive-send").disabled'))
+    await run('document.querySelector(".dive-setup").click()')
     await until(() => run('!!document.querySelector("#setup-next")'), 'direct inline setup')
     await until(() => run('innerWidth === 460 && innerHeight > 88 && !!document.querySelector(".scope .link") && !!document.querySelector(".composer textarea")'), 'expanded permission setup')
     async function checkUnsent() {
@@ -235,7 +299,7 @@ async function test() {
     await checkUnsent()
     await until(() => run('document.querySelectorAll(".setup-models button").length === 2'), 'both model options')
     assert.equal(await run('typeof window.kunGui + ":" + typeof window.kundiveLauncher'), 'undefined:undefined')
-    assert.equal(await run('document.querySelector(".segments button:last-child").disabled'), true)
+    assert.equal(await run('document.querySelector(".segments:not(.desktop-scope) button:last-child").disabled'), true)
     await open()
     assert.equal(BrowserWindow.getAllWindows().length, 2)
     assert.equal(getPanel(), panel)

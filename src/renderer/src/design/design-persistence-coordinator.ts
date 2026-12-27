@@ -60,6 +60,12 @@ function enqueueDesignPersistenceOperation<T>(
   return task
 }
 
+/** A quick switch back to a document can race its already-dispatched save.
+ * Wait only for that path, never for unrelated documents or whole workspaces. */
+export function pendingDesignFileOperation(workspaceRoot: string, path: string): Promise<unknown> | undefined {
+  return operationQueues.get(operationKey(workspaceRoot, path))
+}
+
 export function setDesignPersistenceFailureHandler(
   handler: DesignPersistenceFailureHandler | null
 ): void {

@@ -3,6 +3,7 @@ import { act, create as createRenderer, type ReactTestRenderer } from 'react-tes
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { useChatStore } from '../../store/chat-store'
+import { selectProjectPreview } from '../../history-reference/project-preview-state'
 import { useTrajectoryUiStore } from '../../store/trajectory-ui-store'
 import { readStylesheetBundle } from '../../testing/stylesheet-bundle'
 import {
@@ -88,6 +89,7 @@ describe('WindowsFusedTopBar', () => {
   })
 
   afterEach(() => {
+    selectProjectPreview()
     useChatStore.setState(initialChatState)
     useTrajectoryUiStore.setState({ byThread: {} })
     vi.unstubAllGlobals()
@@ -123,6 +125,31 @@ describe('WindowsFusedTopBar', () => {
     act(() => renderer.root.findByProps({ 'data-win-status-pill': 'running' }).props.onClick())
     expect(useTrajectoryUiStore.getState().byThread['thread-1']?.view).toBe('trajectory')
 
+    act(() => renderer.unmount())
+  })
+
+  it('replaces the title and hides all background session controls during a history preview', async () => {
+    useChatStore.setState({ route: 'chat' })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = createRenderer(createElement(WindowsFusedTopBar, baseProps())) })
+    const run = renderer.root.findByProps({ 'data-win-status-pill': 'running' }).props.onClick
+    act(() => selectProjectPreview({ key: 'codex:B', label: 'Codex', provider: 'codex', updatedAtMs: 0, session: {
+      path: '/sample.jsonl', title: 'Preview B', workspace: '/workspace/DeepSeek-GUI', sessionId: 'B', updatedAt: '', archived: false
+    } }))
+    const json = JSON.stringify(renderer.toJSON())
+    expect(json).toContain('Preview B')
+    expect(json).not.toContain('对比参考案例')
+    expect(json).not.toContain('data-active-thread-id')
+    expect(json).not.toContain('data-win-status-pill')
+    act(() => run())
+    expect(useTrajectoryUiStore.getState().byThread['thread-1']).toBeUndefined()
+    act(() => renderer.root.findByProps({ 'data-win-more-trigger': true }).props.onClick())
+    for (const name of ['trajectory', 'watch-session', 'send-to-bot', 'task-settings', 'export-session']) {
+      expect(renderer.root.findAllByProps({ 'data-more-item': name })).toHaveLength(0)
+    }
+    expect(renderer.root.findByProps({ 'data-more-item': 'command-palette' })).toBeTruthy()
+    act(() => selectProjectPreview())
+    expect(renderer.root.findByProps({ 'data-win-status-pill': 'running' })).toBeTruthy()
     act(() => renderer.unmount())
   })
 

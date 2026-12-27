@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { RoomDirectHeader, RoomDirectProgress } from './RoomDirectChat'
 import type { AgentDirectActivity, Room } from '@shared/rooms-api'
-import { useFocusModeStore } from '../../store/focus-mode-store'
-import { readStylesheetBundle } from '../../testing/stylesheet-bundle'
+import { useRailCollapseStore } from '../workbench/rail-collapse'
 
 vi.mock('./agent-client', () => ({
   agentPath: (id: string) => '/v1/agents/' + id,
@@ -52,17 +51,32 @@ describe('RoomDirectHeader session sidebar button', () => {
   })
   afterEach(() => {
     if (renderer) act(() => renderer.unmount())
-    useFocusModeStore.getState().setEnabled(false)
+    useRailCollapseStore.setState({ collapsed: false })
   })
 
-  it('keeps the title as the Agent card entry while focus mode hides its portrait', async () => {
+  it('offers chat platforms without connected apps only on embedded desktop', async () => {
+    const personalAgentIm = vi.fn(async () => ({ status: 'targets', targets: [] }))
+    const props = { ...baseProps(), embedded: true }
+    const trigger = () => renderer.root.findAllByProps({ 'aria-label': 'Connect WeChat / Feishu / Telegram' })
+    try {
+      vi.stubGlobal('window', { kunGui: { personalAgentIm, isRemoteWeb: true } })
+      await act(async () => { renderer = create(createElement(RoomDirectHeader, props)) })
+      expect(trigger()).toHaveLength(0)
+      expect(personalAgentIm).not.toHaveBeenCalled()
+      vi.stubGlobal('window', { kunGui: { personalAgentIm } })
+      await act(async () => renderer.update(createElement(RoomDirectHeader, props)))
+      expect(trigger()).toHaveLength(1)
+      expect(personalAgentIm).toHaveBeenCalledWith({ action: 'targets' })
+      await act(async () => renderer.update(createElement(RoomDirectHeader, { ...props, embedded: false })))
+      expect(trigger()).toHaveLength(0)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps the title as the Agent card entry', async () => {
     const onInfo = vi.fn()
-    useFocusModeStore.getState().setEnabled(true)
     await act(async () => { renderer = create(createElement(RoomDirectHeader, { ...baseProps(), onInfo })) })
     await act(async () => { renderer.root.findByProps({ className: 'direct-chat-title' }).props.onClick() })
     expect(onInfo).toHaveBeenCalledOnce()
-    const css = await readStylesheetBundle(new URL('./rooms-direct.css', import.meta.url))
-    expect(css).toContain("html[data-focus-mode='on'] .rooms-workspace .direct-chat-title > .rooms-avatar")
   })
 
   it('exposes all Agent settings directly from embedded private chat', async () => {
@@ -158,7 +172,19 @@ describe('RoomDirectHeader session sidebar button', () => {
     expect(onRemove).toHaveBeenCalledWith('agent')
   })
 
-  it('surfaces Memory, Routines, and connected app status pills directly in the private header', async () => {
+  it('leaves tools to the right rail and mentions apps only when one needs authorization', async () => {
+    const props = { ...baseProps(), embedded: true, onMemory: vi.fn(), onAutomations: vi.fn(), onApps: vi.fn() }
+    await act(async () => { renderer = create(createElement(RoomDirectHeader, { ...props, appsStatus: { connected: 2, needsAuth: 0 } })) })
+    expect(renderer.root.findAllByProps({ 'data-header-tool': 'memory' })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ 'aria-label': 'View Agent session' })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ title: i18n.t('roomsAppsTitle', { ns: 'common' }) })).toHaveLength(0)
+    await act(async () => { useRailCollapseStore.setState({ collapsed: true }) })
+    expect(renderer.root.findAllByProps({ 'data-header-tool': 'memory' })).toHaveLength(1)
+    expect(renderer.root.findAllByProps({ 'aria-label': 'View Agent session' })).toHaveLength(1)
+  })
+
+  it('stands in for a folded rail with Memory, Routines and the app authorization notice', async () => {
+    useRailCollapseStore.setState({ collapsed: true })
     const onMemory = vi.fn()
     const onAutomations = vi.fn()
     const onApps = vi.fn()

@@ -34,6 +34,8 @@ export type GitWorkingState =
       branch: string | null
       /** Short id of HEAD; null before the first commit. */
       head: string | null
+      /** Exact tip for operations that must not rely on the abbreviated display id. */
+      headOid?: string | null
       /** Tracking branch such as `origin/main`; null when none is set. */
       upstream: string | null
       ahead: number
@@ -115,6 +117,7 @@ export type GitCommitMessageResult =
   | { ok: false; reason: 'nothing_to_describe' | 'model' | 'error'; message: string }
 
 export type KunGuiGitCommitApi = {
+  writingVersion: (request: import('./writing-version').WritingVersionRequest) => Promise<import('./writing-version').WritingVersionResult>
   getGitWorkingState: (workspaceRoot: string) => Promise<GitWorkingState>
   getGitBranchComparison: (workspaceRoot: string) => Promise<GitBranchComparison>
   getGitFileDiff: (request: GitFileDiffRequest) => Promise<GitFileDiffResult>

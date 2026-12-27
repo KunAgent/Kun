@@ -20,21 +20,25 @@ const {
   _internals: { assertElfExecutable, linuxElectronLauncherContent, linuxRealExecutableName }
 } = require('./after-pack.cjs')
 
-const APPIMAGE_FILE_PATTERN = /^Kun-[0-9A-Za-z][0-9A-Za-z._-]*-linux-x86_64\.AppImage$/
+const APPIMAGE_FILE_PATTERNS = Object.freeze({
+  x64: /^Kun-[0-9A-Za-z][0-9A-Za-z._-]*-linux-x86_64\.AppImage$/,
+  arm64: /^Kun-[0-9A-Za-z][0-9A-Za-z._-]*-linux-arm64\.AppImage$/
+})
 const APPIMAGE_EXTRACTION_TIMEOUT_MS = 120_000
 const APPIMAGE_DESKTOP_SMOKE_MAX_BUFFER = 1024 * 1024
 const TRANSIENT_CHROMIUM_SIGTRAP_PATTERN =
   /Packaged Electron exited before the desktop smoke completed \(exit=133, signal=null\)/u
 
-function assertLinuxX64(platform = process.platform, arch = process.arch) {
-  if (platform !== 'linux' || arch !== 'x64') {
+function assertLinuxArch(platform = process.platform, arch = process.arch) {
+  if (platform !== 'linux' || !Object.hasOwn(APPIMAGE_FILE_PATTERNS, arch)) {
     throw new Error(
-      `The final AppImage smoke requires a native linux/x64 runner, got ${platform}/${arch}`
+      `The final AppImage smoke requires a native linux/x64 or linux/arm64 runner, got ${platform}/${arch}`
     )
   }
 }
 
-function resolveSingleLinuxAppImage(distDirectory = resolve('dist')) {
+function resolveSingleLinuxAppImage(distDirectory = resolve('dist'), arch = process.arch) {
+  assertLinuxArch('linux', arch)
   const dist = resolve(distDirectory)
   const distDetails = lstatSync(dist)
   if (distDetails.isSymbolicLink() || !distDetails.isDirectory()) {
@@ -42,13 +46,13 @@ function resolveSingleLinuxAppImage(distDirectory = resolve('dist')) {
   }
   const canonicalDist = realpathSync(dist)
   const candidates = readdirSync(dist, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && APPIMAGE_FILE_PATTERN.test(entry.name))
+    .filter((entry) => entry.isFile() && APPIMAGE_FILE_PATTERNS[arch].test(entry.name))
     .map((entry) => join(dist, entry.name))
     .sort()
 
   if (candidates.length !== 1) {
     throw new Error(
-      `Expected exactly one final Linux x64 AppImage in ${dist}, ` +
+      `Expected exactly one final Linux ${arch} AppImage in ${dist}, ` +
       `found ${candidates.length}${candidates.length ? `: ${candidates.join(', ')}` : ''}`
     )
   }
@@ -124,8 +128,8 @@ function createAppImageSmokeInvocation({
 }
 
 function runAppImageSmoke(options = {}) {
-  assertLinuxX64(options.platform, options.arch)
-  const appImage = resolveSingleLinuxAppImage(options.distDirectory)
+  assertLinuxArch(options.platform, options.arch)
+  const appImage = resolveSingleLinuxAppImage(options.distDirectory, options.arch)
   const mode = statSync(appImage).mode
   chmodSync(appImage, mode | 0o111)
   if ((statSync(appImage).mode & 0o111) !== 0o111) {
@@ -344,8 +348,8 @@ function assertContained(root, candidate, label) {
 }
 
 module.exports = {
-  APPIMAGE_FILE_PATTERN,
-  assertLinuxX64,
+  APPIMAGE_FILE_PATTERNS,
+  assertLinuxArch,
   createAppImageExtractionInvocation,
   createAppImageSmokeInvocation,
   inspectExtractedAppImageBundle,

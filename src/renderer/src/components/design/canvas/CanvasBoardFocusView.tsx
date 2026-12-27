@@ -6,10 +6,13 @@ import {
   useCanvasInspectorStore,
   type CanvasBoardFocusFit
 } from '../../../design/canvas/canvas-inspector-store'
-import { isHtmlFrame } from '../../../design/canvas/canvas-types'
+import { embeddedArtifactOf, isHtmlFrame } from '../../../design/canvas/canvas-types'
+import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
+import { designArtifactVersionLabel } from '../../../design/design-types'
 import { embeddedArtifactFile } from '../../../design/canvas/embedded-artifact-file'
 import { useDesignWorkspaceStore } from '../../../design/design-workspace-store'
 import { useDesignHtmlPreview } from '../DesignHtmlPreviewHost'
+import { useBoardAssistant } from '../BoardAssistant'
 import { BoardDownloadMenu } from './chrome/BoardDownloadMenu'
 import { canvasChromeButtonClass } from './chrome/canvas-chrome-primitives'
 
@@ -34,7 +37,7 @@ export function canvasBoardFocusScale(
   return Math.max(MIN_SCALE, Math.min(MAX_SCALE, raw))
 }
 
-function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string }): ReactElement | null {
+function CanvasBoardFocusViewInner({ workspaceRoot, readOnly }: { workspaceRoot: string; readOnly?: boolean }): ReactElement | null {
   const { t } = useTranslation('common')
   const focusedShapeId = useCanvasInspectorStore((s) => s.focusedShapeId)
   const focusBoard = useCanvasInspectorStore((s) => s.focusBoard)
@@ -43,28 +46,74 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
   const shape = useCanvasShapeStore((s) => (focusedShapeId ? s.document.objects[focusedShapeId] : undefined))
   const artifacts = useDesignWorkspaceStore((s) => s.artifacts)
   const file = shape && isHtmlFrame(shape) ? embeddedArtifactFile(shape, artifacts) : null
+  const canLeave = useRef<(() => Promise<boolean>) | null>(null)
+  // Canvas frames are pinned to immutable versions. Display the new bytes as
+  // soon as the sidecar commits, then follow the new frame when canvas sync adds it.
+  const [requested, setRequested] = useState<{ shapeId: string; path: string }>()
+  const [editPending, setEditPending] = useState(false)
+  const [savedPath, setSavedPath] = useState('')
+  const requestedVersion = requested && requested.shapeId === focusedShapeId
+    ? file?.artifact.versions.find(v => v.relativePath === requested.path) : undefined
+  const path = requestedVersion?.relativePath ?? file?.path ?? ''
+  const requestedFrame = useCanvasShapeStore(s => {
+    if (!requestedVersion || !file) return undefined
+    return Object.values(s.document.objects).find(candidate => {
+      const ref = embeddedArtifactOf(candidate)
+      return candidate.visible && ref?.id === file.artifact.id && ref.versionId === requestedVersion.id
+    })?.id
+  })
+  useEffect(() => {
+    if (!requested) return
+    if (requested.shapeId !== focusedShapeId) { setRequested(undefined); return }
+    if (!requestedFrame) return
+    useCanvasSelectionStore.getState().select([requestedFrame])
+    focusBoard(requestedFrame)
+    setRequested(undefined)
+  }, [requested, requestedFrame, focusedShapeId, focusBoard])
+  useEffect(() => {
+    if (!savedPath) return
+    const timer = window.setTimeout(() => setSavedPath(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [savedPath])
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [available, setAvailable] = useState({ width: 0, height: 0 })
   const preview = useDesignHtmlPreview({
     workspaceRoot,
-    relativePath: file?.path ?? '',
+    relativePath: path,
     enabled: Boolean(file && workspaceRoot),
     allow3d: true,
     partition: 'kun-proto'
   })
 
+  // A pending HTML revision is initially an exact copy of the previous model.
+  const settled = (!file?.artifact.previewStatus || file.artifact.previewStatus === 'ready') &&
+    preview.state.relativePath === path && preview.state.renderState === 'renderable' && !preview.state.error
+  const versionIndex = file?.artifact.versions.findIndex(v => v.relativePath === path) ?? -1
+  const { open: assistantOpen, close: closeAssistant, toggle, dock } = useBoardAssistant({
+    shapeId: focusedShapeId, path, title: file?.artifact.title || shape?.name || '',
+    version: file && versionIndex >= 0
+      ? designArtifactVersionLabel(file.artifact.versions[versionIndex], file.artifact.versions.length - versionIndex).toUpperCase() : '',
+    source: preview.state.scultaSource, pending: editPending,
+    ready: !!file && preview.state.hasRenderableContent && !preview.state.error && preview.state.relativePath === path &&
+      (!preview.state.scultaSource || file.path !== file.artifact.relativePath || settled),
+    editable: !readOnly && file?.path === path && file.artifact.relativePath === path &&
+      (!preview.state.is3d || Boolean(preview.state.scultaSource))
+  })
   useEffect(() => {
     if (focusedShapeId && !file) focusBoard(null)
   }, [file, focusBoard, focusedShapeId])
 
   useEffect(() => {
     if (!focusedShapeId) return
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') focusBoard(null)
+    const onKeyDown = async (event: KeyboardEvent): Promise<void> => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      event.preventDefault()
+      if (assistantOpen) closeAssistant?.()
+      else if (await canLeave.current?.() !== false) focusBoard(null)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focusBoard, focusedShapeId])
+  }, [focusBoard, focusedShapeId, assistantOpen, closeAssistant])
 
   useEffect(() => {
     const host = hostRef.current
@@ -98,7 +147,7 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
         <button
           type="button"
           className={canvasChromeButtonClass(false)}
-          onClick={() => focusBoard(null)}
+          onClick={async () => { if (await canLeave.current?.() !== false) focusBoard(null) }}
           title={t('canvasFocusBack')}
           aria-label={t('canvasFocusBack')}
           data-canvas-focus-back="true"
@@ -106,8 +155,24 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
           <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
         </button>
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ds-ink">{title}</h2>
-        <BoardDownloadMenu
-          artifact={{ ...file.artifact, relativePath: file.path }}
+        {savedPath && savedPath === path && <span role="status" className="truncate text-xs text-ds-muted">{t('designModelEditSaved')}</span>}
+        {(preview.state.is3d || requestedVersion) && file.artifact.versions.length > 1 && (
+          <select aria-label={t('designModelEditVersions')} title={t('designModelEditVersions')}
+            className="max-w-[40%] rounded-lg bg-ds-hover px-2 py-1 text-xs text-ds-ink" value={path}
+            onChange={async e => {
+              const next = e.target.value
+              if (next !== path && await canLeave.current?.() !== false) setRequested({ shapeId: focusedShapeId, path: next })
+            }}>
+            {file.artifact.versions.map((version, index) => (
+              <option key={version.id} value={version.relativePath}>
+                {designArtifactVersionLabel(version, file.artifact.versions.length - index)}
+                {version.relativePath === file.artifact.relativePath ? ` · ${t('designModelEditLatest')}` : ''}
+              </option>
+            ))}
+          </select>
+        )}
+        {!preview.state.is3d && <><BoardDownloadMenu
+          artifact={{ ...file.artifact, relativePath: path }}
           workspaceRoot={workspaceRoot}
           buttonClassName={canvasChromeButtonClass(false)}
           iconClassName="h-4 w-4"
@@ -130,9 +195,23 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
               {t(option.labelKey)}
             </button>
           ))}
-        </div>
+        </div></>}
+        {toggle}
       </div>
-      <div ref={hostRef} className="min-h-0 flex-1 overflow-auto">
+      <div className="relative flex min-h-0 flex-1">
+      <div ref={hostRef} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {preview.state.is3d ? preview.renderWebview({
+          className: 'h-full w-full', title,
+          modelPending: !!preview.state.scultaSource && file.artifact.relativePath === path && !settled,
+          modelEditor: !readOnly && file.artifact.relativePath === path && (!preview.state.scultaSource || settled) ? {
+            canLeave, onEditPending: setEditPending,
+            onSaved: next => {
+              if (useCanvasInspectorStore.getState().focusedShapeId !== focusedShapeId) return
+              setSavedPath(next)
+              setRequested({ shapeId: focusedShapeId, path: next })
+            }
+          } : undefined
+        }) : (
         <div
           className="flex min-h-full min-w-full items-center justify-center"
           style={{ padding: FOCUS_GUTTER }}
@@ -152,6 +231,9 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
             </div>
           </div>
         </div>
+        )}
+      </div>
+      {dock}
       </div>
     </div>
   )

@@ -14,6 +14,7 @@ import {
   ProjectBoardRevisionConflictError,
   type ProjectBoardStore
 } from '../ports/project-board-store.js'
+import { runWithConcurrency } from './project-board-bulk-status-support.js'
 
 export type ProjectBoardDispatchSources = {
   dispatchIntents: { list(threadId?: string): Promise<AgentDispatchIntent[]> }
@@ -92,23 +93,32 @@ export async function projectDispatchBoardCards(input: {
   )
   if (matching.length === 0) return []
 
-  const ownerThreadIds = [...new Set(matching.map((intent) => intent.source.threadId))]
+  // Unassigned intents still produce cards, but cannot match any team records.
+  // Dispatch-only targets can match dispatches without a worker ID.
+  const dispatchOwners = new Set<string>()
+  const workerOwners = new Set<string>()
+  for (const { source, target } of matching) {
+    if (target?.workerIds?.length) workerOwners.add(source.threadId)
+    if (target?.workerIds?.length || target?.dispatchIds?.length) dispatchOwners.add(source.threadId)
+  }
   const dispatchesByTeam = new Map<string, DispatchRecord[]>()
   const openQuestionsByTeam = new Map<string, QuestionRecord[]>()
   const workspacesByTeam = new Map<string, TaskWorkspaceRecord[]>()
 
-  await Promise.all(ownerThreadIds.map(async (threadId) => {
+  await runWithConcurrency([...dispatchOwners], 8, async (threadId) => {
+    const hasWorkers = workerOwners.has(threadId)
     const [dispatches, questions] = await Promise.all([
       sources.dispatches?.list(threadId).catch(() => [] as DispatchRecord[]) ?? [],
-      sources.questions?.listOpen(threadId).catch(() => [] as QuestionRecord[]) ?? []
+      hasWorkers ? sources.questions?.listOpen(threadId).catch(() => [] as QuestionRecord[]) ?? [] : []
     ])
     dispatchesByTeam.set(threadId, dispatches)
+    if (!hasWorkers) return
     openQuestionsByTeam.set(threadId, questions)
     workspacesByTeam.set(
       threadId,
       sources.taskWorkspaces?.list({ ownerThreadId: threadId }) ?? []
     )
-  }))
+  })
 
   // Deterministic fallback seqs in creation order for intents created before seq allocation.
   const usedSeqs = new Set(Object.values(dispatchSeqs))

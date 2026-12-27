@@ -1,3 +1,4 @@
+import { stubTermReference } from '../term-learning/term-reference.test-helpers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const runtimeClientMock = vi.hoisted(() => ({
@@ -96,6 +97,29 @@ beforeEach(() => {
 })
 
 describe('submitToRuntimeQueue', () => {
+  it('drops a revoked reference on admission retry, keeping the original text and request id', async () => {
+    const { text, reference, disable } = stubTermReference('/repo')
+    const { state, set, get } = buildHarness({ workspaceRoot: '/repo', threads: [] })
+    const sendUserMessage = vi.fn().mockImplementationOnce(async () => {
+      disable()
+      throw new Error('HTTP 500')
+    }).mockResolvedValue({ turnId: 't1', userMessageItemId: 'u1' })
+    try {
+      const result = await submitToRuntimeQueue({
+        provider: { sendUserMessage, getQueuedTurns: vi.fn(async () => []) } as never,
+        activeThreadId: 'thr_1', trimmedText: text, displayText: text, clientRequestId: 'term-retry',
+        orchestration: 'direct', composerModel: 'test', composerProviderId: 'deepseek',
+        overrides: { termReference: reference }, composerContexts: [], set, get, persistActiveQueuedMessages: vi.fn()
+      } as unknown as Parameters<typeof submitToRuntimeQueue>[0])
+      expect(result).toBe(true)
+      const options = expect.objectContaining({ displayText: text, clientRequestId: 'term-retry' })
+      expect(sendUserMessage).toHaveBeenNthCalledWith(1, 'thr_1', expect.stringContaining('圆角半径'), options)
+      expect(sendUserMessage).toHaveBeenNthCalledWith(2, 'thr_1', text, options)
+      expect(state.queuedMessages[0]).toMatchObject({ text, termReference: reference })
+      expect(JSON.stringify(state.queuedMessages)).not.toContain('圆角半径')
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it.each(['provider', 'settings'])('rechecks the target after awaiting %s preparation', async (stage) => {
     const { state, set, get } = buildHarness()
     const otherRows = [{ id: 'other', text: 'other thread' }]
@@ -120,6 +144,20 @@ describe('submitToRuntimeQueue', () => {
     expect(checkpointMock.startWorkspaceCheckpointSnapshot).not.toHaveBeenCalled()
     expect(persistActiveQueuedMessages).not.toHaveBeenCalled()
     expect(state.queuedMessages).toBe(otherRows)
+  })
+
+  it.each([true, false])('preserves the original preference for busy admission and its local fallback (%s)', async guiCodeLearning => {
+    const { state, set, get } = buildHarness()
+    const sendUserMessage = vi.fn(async () => ({ turnId: 'turn_new', userMessageItemId: 'user_new' }))
+    await submitToRuntimeQueue({
+      provider: { sendUserMessage } as never,
+      activeThreadId: 'thr_1', trimmedText: 'hello', clientRequestId: 'snapshot',
+      orchestration: 'direct', composerModel: 'test', composerProviderId: 'deepseek',
+      queued: { id: 'original', guiCodeLearning }, overrides: { guiCodeLearning: !guiCodeLearning },
+      composerContexts: [], ackNoticeIds: undefined, set, get, persistActiveQueuedMessages: vi.fn()
+    } as unknown as Parameters<typeof submitToRuntimeQueue>[0])
+    expect(sendUserMessage).toHaveBeenCalledWith('thr_1', 'hello', expect.objectContaining({ guiCodeLearning }))
+    expect(state.queuedMessages[0]).toMatchObject({ guiCodeLearning })
   })
 
   it.each(['default', 'named-native-account'])('forwards the explicit native profile %s to queued admission', async (providerId) => {

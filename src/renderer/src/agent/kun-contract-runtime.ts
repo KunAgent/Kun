@@ -1,3 +1,4 @@
+import type { UserInputAnswerSource } from './user-input-receipt'
 import type { HandoffContinuationFailure } from './handoff-continuation'
 import type { CoreChildRuntimeMetadataJson } from './kun-contract-child'
 import type { MemoryRelationAnnotation } from '@shared/memory-working-context'
@@ -149,6 +150,7 @@ export type CoreRuntimeSkillsResponseJson = {
 }
 
 export type CoreModelRequestFailureJson = {
+  reason?: 'credit' | 'quota' | 'rate' | 'overloaded' | 'auth' | 'model' | 'request' | 'other'
   requestState: 'provider_responded' | 'sent_no_response' | 'not_sent'
   providerId?: string
   model?: string
@@ -200,6 +202,16 @@ export type CoreTurnJson = {
   error?: string
 }
 
+export type CoreUltraRunJson = Partial<import('../../../../kun/src/contracts/ultra-plan').UltraRunDetails> & {
+  phase: 'direct' | 'investigate' | 'verify' | 'review' | 'synthesize' | 'worker' | 'graph'
+  reason: string
+  /** Planned automatic investigations, not a concurrency measurement. */
+  planned: number
+}
+
+export const CORE_WATCH_ACTIONS = ['design', 'build', 'verify', 'repair', 'continue', 'recover', 'investigate'] as const
+export type CoreWatchAction = (typeof CORE_WATCH_ACTIONS)[number]
+
 export type CoreTurnItemJson = {
   renderMode?: 'plain-text' | 'safe-markdown'
   sourceHistoryOrder?: { referenceId: string; turnIndex: number; itemIndex: number }
@@ -214,6 +226,8 @@ export type CoreTurnItemJson = {
   kind: string
   text?: string
   displayText?: string
+  /** Host-only session watch attribution, never inferred from the prompt. */
+  watchAction?: CoreWatchAction
   mode?: 'agent' | 'plan'
   guiDesignCanvas?: boolean
   guiExcalidrawCanvas?: boolean
@@ -250,6 +264,7 @@ export type CoreTurnItemJson = {
     minSelections?: number
     maxSelections?: number
   }>
+  answeredBy?: UserInputAnswerSource
   answers?: Array<{
     id: string
     label: string
@@ -279,6 +294,7 @@ export type CoreTurnItemJson = {
   fileReferences?: CoreUserFileReferenceJson[]
   workspaceCheckpointId?: string
   turnChangedPaths?: string[]
+  ultra?: CoreUltraRunJson
   activeSkillIds?: string[]
   injectedMemoryIds?: string[]
   injectedMemorySummaries?: Array<{ id: string; content: string }>
@@ -571,6 +587,7 @@ export type CoreRuntimeEventJson = {
     minSelections?: number
     maxSelections?: number
   }>
+  answeredBy?: UserInputAnswerSource
   answers?: Array<{
     id: string
     label: string

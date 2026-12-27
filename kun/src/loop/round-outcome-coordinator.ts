@@ -1,3 +1,6 @@
+import { classifyToolDispatchLane } from './tool-dispatch-policy.js'
+import { callAllowed, turnExecutionPolicy } from './turn-execution-policy.js'
+import type { ToolCallLike } from '../ports/tool-host.js'
 import type { ToolResultTurnItem } from '../contracts/items.js'
 import { GraphPlanningDraftV1Schema } from '../contracts/graph-planning.js'
 import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
@@ -134,13 +137,32 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
     )
   }
 
+  private async executionPolicy(input: RoundOutcomeInput) {
+    const steering = this.deps.steering
+    const turn = steering?.hasDurablePending(input.turnId)
+      ? await this.deps.turns.getTurn(input.threadId, input.turnId) ?? input.turn : input.turn
+    return turnExecutionPolicy(turn, input.prepared.history, steering?.peek(input.turnId))
+  }
+
+  /** Only host-authored, independent read-only calls. Use the same dispatch
+   * boundary as ordinary tools, without touching model recovery counters. */
+  async dispatchInvestigation(input: RoundOutcomeInput, call: ToolCallLike, signal: AbortSignal) {
+    const policy = await this.executionPolicy(input)
+    const dispatch = { ...this.toolDispatchInput(input, [call], true), signal }
+    if (policy && !callAllowed(policy, { name: call.toolName }, call.arguments)) {
+      await this.deps.suppressToolCalls(dispatch, 'User steering disabled further delegation.')
+      return 'all_suppressed' as const
+    }
+    return this.deps.dispatchToolCalls(dispatch)
+  }
+
   async resolve(input: RoundOutcomeInput): Promise<ModelRoundOutcome> {
     if (input.streamed.kind === 'aborted') return 'aborted'
     if (input.streamed.kind === 'context_overflow') return 'failed'
     if (input.streamed.kind === 'failed') return 'failed'
 
     const streamSnapshot = input.streamed.snapshot
-    const completedToolCalls = [...streamSnapshot.toolCalls]
+    let completedToolCalls = [...streamSnapshot.toolCalls]
     if (completedToolCalls.length === 0) {
       if (input.requiredToolName) {
         return this.resolveMissingRequiredTool(input)
@@ -237,13 +259,35 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
     this.emptyPostToolRecoveryStepsByTurn.delete(input.turnId)
     this.outputTruncationRecoveryStepsByTurn.delete(input.turnId)
     if (input.toolCallsDisabled) {
-      const message =
-        'Tool calls are disabled during final-answer recovery; the provider-emitted calls were not executed.'
+      const message = input.fastContextSynthesis
+        ? 'Fast Context expected final synthesis; tool requests were not executed.'
+        : 'Tool calls are disabled during final-answer recovery; the provider-emitted calls were not executed.'
       await this.deps.suppressToolCalls(
         this.toolDispatchInput(input, completedToolCalls, true),
         message
       )
-      return this.failToolSuppressionRecovery(input.threadId, input.turnId)
+      return this.failToolSuppressionRecovery(input.threadId, input.turnId, input.fastContextSynthesis)
+    }
+    if (input.investigationOnly && completedToolCalls.some(call => classifyToolDispatchLane(call, {
+      approvalPolicy: input.prepared.approvalPolicy, toolProviderKinds: input.toolProviderKinds
+    }) !== 'read_only')) {
+      await this.deps.suppressToolCalls(this.toolDispatchInput(input, completedToolCalls, true),
+        'Only independent local reads are allowed until the investigation joins. Reassess other actions after the reports arrive.')
+      return 'continue'
+    }
+    // A provider can emit an unadvertised call. Enforce the user's opt-out at
+    // execution as well as hiding the tools from the effective catalog.
+    const policy = await this.executionPolicy(input)
+    if (policy) {
+      const prohibited = completedToolCalls.filter(call => !callAllowed(policy, {
+        name: call.toolName, toolKind: input.toolKinds.get(call.toolName) ?? call.toolKind
+      }, call.arguments))
+      if (prohibited.length) {
+        await this.deps.suppressToolCalls(this.toolDispatchInput(input, prohibited, true),
+          'The user restricted this action. Do not retry it. Continue within the remaining permissions.')
+        completedToolCalls = completedToolCalls.filter(call => !prohibited.includes(call))
+        if (!completedToolCalls.length) return this.advanceToolSuppressionRecovery(input)
+      }
     }
     const gate = input.prepared.privateDelivery?.gate ?? 'none'
     const forbidden = gate === 'none' ? [] : completedToolCalls.filter((call) =>
@@ -269,8 +313,9 @@ export class RoundOutcomeCoordinator extends RoundOutcomeRecoveryPhase {
         'The mismatched call was suppressed and was not executed.'
       ].join(' '))
     }
+    const dispatch = this.toolDispatchInput(input, dispatchableToolCalls, true)
     const dispatched = await this.deps.dispatchToolCalls(
-      this.toolDispatchInput(input, dispatchableToolCalls, true)
+      policy?.allowParallelExecution === false ? { ...dispatch, serialOnly: true } : dispatch
     )
     if (dispatched === 'aborted') return 'aborted'
     if (dispatched === 'goal_stopped') return 'stop'

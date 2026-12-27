@@ -27,7 +27,7 @@ import { loadIdentity, resetIdentity } from './identity'
 import { MobileLinkService, type LinkDependencies } from './service'
 import { transferFiles } from './files'
 import { MobileLinkRecovery } from './recovery'
-import { createRuntimeOriginWorkspace } from './terminal-origin'
+import { createRuntimeOriginWorkspace, createRuntimeTerminalDirectory, createRuntimeTerminalFolder } from './terminal-origin'
 import { createSimulatorEngine } from '../remote-simulator/engine'
 import { RelayPreference } from './relay-preference'
 import { ComputerGrantPreferences } from './computer-grant-preferences'
@@ -87,7 +87,7 @@ export function registerMobileLink(
       deviceId: authority.deviceId, authorizationId: authority.authorizationId, scopes: authority.scopes,
       call: { method: `${resource.kind}.history`, params: resource.kind === 'code' ? { threadId: resource.id } : { agentId: resource.id }, requestId: crypto.randomUUID(), expiresAt: Date.now() + 15000 } }))
     if (!response.ok || !authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
-  }, computerPreferences.unlockPreference)
+  }, computerPreferences.unlockPreference, computerPreferences.windowPreference)
   const terminal = createTerminalEngine({
     invoke: async (call, authority) => {
       const lease = await options.acquireRuntimeRequestLease()
@@ -98,7 +98,8 @@ export function registerMobileLink(
       if (!response.ok || !authority.current()) throw Error('TERMINAL_ORIGIN_UNAVAILABLE')
       return JSON.parse(response.body)
     },
-    readWorkspace: createRuntimeOriginWorkspace(options)
+    readWorkspace: createRuntimeOriginWorkspace(options), readDirectory: createRuntimeTerminalDirectory(options),
+    resolveFolder: createRuntimeTerminalFolder(options)
   })
   const simulatorOrigin = createRuntimeOriginWorkspace(options)
   const simulator = createSimulatorEngine(async (origin, authority) => {
@@ -122,6 +123,14 @@ export function registerMobileLink(
     socket: (url, headers) => sockets.open(url, headers),
     lease: options.acquireRuntimeRequestLease,
     completionAttention: () => completionAttention,
+    queueChanged: (threadId) => {
+      const win = options.getMainWindow()
+      if (win && !win.isDestroyed()) win.webContents.send(channels.queueChanged, threadId)
+    },
+    completionRead: (threadId, turnId) => {
+      const win = options.getMainWindow()
+      if (win && !win.isDestroyed()) win.webContents.send(channels.completionRead, threadId, turnId)
+    },
     diagnostic,
     desktop,
     terminal,

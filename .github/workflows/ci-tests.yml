@@ -44,6 +44,18 @@ jobs:
         run: npm run test:release-workflows
       - name: Test Kun build and test runners
         run: npm --prefix kun run test:scripts
+      # Replay fixtures use an in-memory Agent and a mocked provider. Keep
+      # KUN_BENCH local to these tests, not the full sharded suite.
+      - name: Check offline Agent performance budgets and replay comparisons
+        working-directory: kun
+        env:
+          KUN_BENCH: '1'
+        run: >-
+          node scripts/run-tests.mjs
+          src/loop/tool-groups.test.ts src/loop/context-estimator.test.ts
+          src/benchmark/replay-benchmark.test.ts src/benchmark/replay-benchmark-quality.test.ts
+      - name: Check Kun Runtime memory budgets and resource cleanup
+        run: npm --prefix kun run test:memory-growth
 
   vitest:
     name: ${{ matrix.suite }} tests (${{ matrix.shard }}/4)

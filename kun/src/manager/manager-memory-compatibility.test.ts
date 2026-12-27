@@ -76,7 +76,8 @@ async function fixture(options: { sharedData?: boolean; healthPatch?: Record<str
   const request = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const response = await dispatchRequest(router, new Request(url, init))
     if (options.healthPatch && String(url).endsWith('/health')) {
-      return Response.json({ ...await response.json(), ...options.healthPatch })
+      const health = await response.json() as Record<string, unknown>
+      return Response.json({ ...health, ...options.healthPatch })
     }
     return response
   })
@@ -120,7 +121,7 @@ describe('Manager data capability compatibility fence', () => {
     expect(test.executeMemory).not.toHaveBeenCalled()
   })
 
-  it.each(['memory-lifecycle-v1', 'memory-project-facts-v1', 'collaboration-followup-store-v1'])('rejects a current-protocol Manager missing %s', async (capability) => {
+  it.each(['memory-lifecycle-v1', 'memory-timeline-v1', 'memory-project-facts-v1', 'memory-reviewed-context-v1', 'collaboration-followup-store-v1'])('rejects a current-protocol Manager missing %s', async (capability) => {
     const test = await fixture()
     const fetch = test.input.fetch!
     test.input.fetch = async (url, init) => {
@@ -140,7 +141,7 @@ describe('Manager data capability compatibility fence', () => {
     })
     expect(test.request).toHaveBeenCalledTimes(1)
     const health = await (await test.request(`${test.discovery.baseUrl}/health`)).json()
-    expect(health).toMatchObject({ protocolVersion: 7, capabilities: expect.arrayContaining(['memory-lifecycle-v1', 'memory-project-facts-v1', 'collaboration-followup-store-v1']) })
+    expect(health).toMatchObject({ protocolVersion: 7, capabilities: expect.arrayContaining(['memory-lifecycle-v1', 'memory-timeline-v1', 'memory-project-facts-v1', 'collaboration-followup-store-v1']) })
     expect(test.executeMemory).not.toHaveBeenCalled()
   })
 
@@ -151,9 +152,11 @@ describe('Manager data capability compatibility fence', () => {
         headers: { authorization: `Bearer ${test.discovery.managerToken}` }
       })
       expect(response.status).toBe(200)
-      const capabilities = (await response.json()).capabilities
+      const { capabilities } = await response.json() as { capabilities: string[] }
       expect(capabilities).not.toContain('memory-lifecycle-v1')
+      expect(capabilities).not.toContain('memory-timeline-v1')
       expect(capabilities).not.toContain('memory-project-facts-v1')
+      expect(capabilities).not.toContain('memory-reviewed-context-v1')
       expect(capabilities).not.toContain('collaboration-followup-store-v1')
     }
     await expect(ensureServiceManager(test.input)).rejects.toMatchObject({ kind: 'capability_incompatible' })

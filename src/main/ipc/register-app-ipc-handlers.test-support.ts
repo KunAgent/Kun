@@ -128,7 +128,7 @@ vi.mock('../daily-notes/account-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../daily-notes/account-sync')>()),
   attachTodoAccount: vi.fn()
 }))
-vi.mock('../protected-room-dialog', () => ({ showProtectedRoomDialog: electronMock.showProtectedDialog }))
+vi.mock('../protected-room-dialog', () => ({ showProtectedRoomDialog: electronMock.showProtectedDialog, chooseUnsavedDialog: electronMock.showProtectedDialog }))
 
 vi.mock('../services/ui-plugin-service', () => ({
   installUiPluginFromDirectory: uiPluginMocks.installUiPluginFromDirectory,

@@ -96,6 +96,21 @@ describe('LegacyProviderSettingsMigrationCoordinator', () => {
     expect(resolve).toHaveBeenCalledWith(targetProvider.id)
   })
 
+  it('resolves only the requested protected account key without a settings fallback', async () => {
+    const resolveApiKey = vi.fn().mockResolvedValueOnce({ apiKey: 'selected-key' }).mockResolvedValueOnce(null)
+    const factory = vi.fn().mockResolvedValue({ modelConnections: { resolveApiKey } })
+    const coordinator = new LegacyProviderSettingsMigrationCoordinator(factory)
+    const input = {
+      provider: defaultModelProviderSettings(),
+      agents: { kun: { ...defaultKunRuntimeSettings(), dataDir: join(tmpdir(), 'kun-key-test'), apiKey: 'unrelated' } }
+    } as AppSettingsV1
+    await expect(coordinator.resolveAccountKey(input, 'official', '')).rejects.toThrow('unavailable')
+    expect(factory).not.toHaveBeenCalled()
+    await expect(coordinator.resolveAccountKey(input, 'official', 'one')).resolves.toBe('selected-key')
+    await expect(coordinator.resolveAccountKey(input, 'official', 'two')).rejects.toThrow('unavailable')
+    expect(resolveApiKey.mock.calls).toEqual([['model-connection:official', 'one'], ['model-connection:official', 'two']])
+  })
+
   it('does not initialize protected stores in the canonical legacy directory', async () => {
     const runtimeFactory = vi.fn()
     const coordinator = new LegacyProviderSettingsMigrationCoordinator(runtimeFactory)

@@ -6,7 +6,7 @@ import { readJsonBody } from '../read-json-body.js'
 import type { AgentRouteAdd } from './register-agent-identity-routes.js'
 
 const Policy = z.object({ conversationId: RoomIdSchema, projectId: z.string().min(1).max(256),
-  enabled: z.boolean(), clientRequestId: ParticipantAgentId }).strict()
+  enabled: z.boolean(), mode: z.enum(['review', 'reinforce']).optional(), clientRequestId: ParticipantAgentId }).strict()
 
 export function registerMemoryMaintenanceRoutes(add: AgentRouteAdd): void {
   const path = '/v1/agents/:agentId/memory-maintenance'

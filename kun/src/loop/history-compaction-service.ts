@@ -1,3 +1,4 @@
+import { requestUsageGaps } from '../domain/request-usage-coverage.js'
 import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { TurnClientSurface } from '../contracts/turns.js'
@@ -60,6 +61,8 @@ export type HistoryCompactionOutcome = {
   notice?: string
   /** Window-mode deterministic transition; never present in summary mode. */
   windowTransition?: { windowId: string; windowSeq: number; itemId: string }
+  /** Request-only source pair, also present after a model-initiated cut or restore. */
+  windowAnchor?: { itemId: string; userId: string }
   /** Window-mode only: the request cannot fit even after a transition. */
   unrecoverable?: boolean
 }
@@ -77,12 +80,16 @@ export type CompactIfNeededInput = {
     toolSpecs?: readonly ModelToolSpec[]
     requestOverheadTokens?: number
     requestInputTokens?: number
+    /** Fresh-window context reserve, not part of the summary strategy. */
+    windowContextTokens?: () => number
+    /** The exact send-boundary estimate already includes transient window data. */
+    includesWindowHandoff?: boolean
     outputBudgetTokens?: number
     requestMaxInputTokens?: number
     requestHardCapTokens?: number
     allowModelSummary?: boolean
     reserveModelRequest?: () => Promise<{ allowed: boolean; reason?: string }>
-    force?: { reason: string; keepRecent?: number }
+    force?: { reason: string; keepRecent?: number; initiatedByTool?: boolean }
 }
 
 /**
@@ -171,6 +178,7 @@ export class HistoryCompactionService {
       )
     }
     const summaryItemId = this.deps.ids.next('compaction')
+    let summaryModelAttempted = false
     // model_context deltas folded into a canonical baseline by the winning
     // build attempt; surfaced on the completion event for diagnostics.
     let squashed = 0
@@ -264,60 +272,43 @@ export class HistoryCompactionService {
           if (compactionModel.bindingError) {
             await recordFallback(compactionModel.bindingError)
           } else {
-            const reservation = await input.reserveModelRequest?.() ?? { allowed: true }
-            if (!reservation.allowed) {
-              await recordFallback(
-                reservation.reason
-                  ? `${reservation.reason} Model compaction summary was not sent; using heuristic summary.`
-                  : 'Model compaction summary skipped because its model-request budget is exhausted; using heuristic summary.'
-              )
-            } else {
-              const foldedItemIds = new Set(
-                result.summaryItem.kind === 'compaction'
-                  ? result.summaryItem.sourceItemIds ?? []
-                  : []
-              )
-              // The compaction summary is sent alongside the retained tail in
-              // the main request. Feed only the folded source items to the
-              // summarizer so the latest user instruction is not reproduced
-              // inside both the summary and the verbatim tail.
-              const summaryItems = currentItems.filter((item) => foldedItemIds.has(item.id))
-              if (summaryItems.length === 0) {
-                await recordFallback(
-                  'Model compaction summary skipped because no folded source items were available; using heuristic summary.'
-                )
-              } else {
-                modelSummary = await summarizeCompactionWithModel({
+            const foldedItemIds = new Set(result.summaryItem.kind === 'compaction' ? result.summaryItem.sourceItemIds : [])
+            // The main request already retains the tail verbatim. Don't duplicate its instructions.
+            const summaryItems = currentItems.filter((item) => foldedItemIds.has(item.id))
+            modelSummary = await summarizeCompactionWithModel({
+              threadId: input.threadId,
+              turnId: input.turnId,
+              model: compactionModel.model,
+              ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
+              ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
+              ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
+              modelClient: this.deps.model,
+              prefix: this.deps.prefix,
+              contextCompaction,
+              items: summaryItems,
+              pinnedSkillPins: extractSkillPins(summaryItems),
+              heuristicSummary: result.summaryItem.kind === 'compaction' ? result.summaryItem.summary : '',
+              signal: input.signal,
+              reserveModelRequest: input.reserveModelRequest,
+              onRequest: () => { summaryModelAttempted = true },
+              recordUsage: async (usageSnapshot) => {
+                const gaps = requestUsageGaps(usageSnapshot)
+                const usage = this.deps.usage.record(input.threadId, usageSnapshot)
+                await this.deps.recordGoalUsage(input.threadId, usageSnapshot.totalTokens)
+                await this.deps.events.record({
+                  kind: 'usage',
+                  summaryFor: summaryItemId,
+                  ...(Object.values(gaps).some(Boolean) ? { summaryGaps: gaps } : {}),
                   threadId: input.threadId,
                   turnId: input.turnId,
                   model: compactionModel.model,
                   ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
                   ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
-                  ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
-                  modelClient: this.deps.model,
-                  prefix: this.deps.prefix,
-                  contextCompaction,
-                  items: summaryItems,
-                  pinnedSkillPins: extractSkillPins(summaryItems),
-                  heuristicSummary: result.summaryItem.kind === 'compaction' ? result.summaryItem.summary : '',
-                  signal: input.signal,
-                  recordUsage: async (usageSnapshot) => {
-                    const usage = this.deps.usage.record(input.threadId, usageSnapshot)
-                    await this.deps.recordGoalUsage(input.threadId, usageSnapshot.totalTokens)
-                    await this.deps.events.record({
-                      kind: 'usage',
-                      threadId: input.threadId,
-                      turnId: input.turnId,
-                      model: compactionModel.model,
-                      ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
-                      ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
-                      usage
-                    })
-                  },
-                  recordFallback
+                  usage
                 })
-              }
-            }
+              },
+              recordFallback
+            })
           }
           if (input.signal.aborted) {
             return {
@@ -372,6 +363,8 @@ export class HistoryCompactionService {
         await this.deps.rewriteThreadItemsFromSession(input.threadId)
         await this.deps.events.record({
           kind: 'compaction_completed',
+          summaryModelAttempted,
+          initiatedByTool: input.force?.initiatedByTool === true,
           threadId: input.threadId,
           turnId: input.turnId,
           itemId: result.summaryItem.id,

@@ -11,6 +11,8 @@ import { openGraphChildThread } from '../../graph/graph-child-navigation'
 import { useGraphStore } from '../../graph/graph-store'
 import { useGraphThreadObserver } from '../../graph/use-graph-thread-observer'
 import type { GraphPlanningDraftView, GraphRun, GraphRunStatus } from '../../graph/graph-types'
+import { isSwarmRun } from '../chat/composer-graph-preview'
+import { SwarmPanel } from '../swarm/SwarmPanel'
 import { GraphAgentsView } from './GraphAgentsView'
 import { GraphLearningView } from './GraphLearningView'
 import { GraphPlanningCard } from './GraphPlanningCard'
@@ -147,6 +149,7 @@ export function GraphModePanel({
     childReturnTarget,
     selectedRunId,
     selectedNodeId,
+    swarmDetail,
     profiles,
     evidence,
     scores,
@@ -196,7 +199,7 @@ export function GraphModePanel({
   const projectionOwned = graphProjectionOwnedByThread(storeThreadId, graphThreadId)
   const runs = projectionOwned ? storeRuns : []
   const drafts = projectionOwned ? storeDrafts : []
-  const childRuns = projectionOwned ? storeChildRuns : {}
+  const childRuns = useMemo(() => projectionOwned ? storeChildRuns : {}, [projectionOwned, storeChildRuns])
   const sourceGraphTurnActive = graphThreadId === activeThreadId &&
     threadBusy && currentTurnOrchestration === 'graph'
   // Polling decision uses owned projection only; syncStatus is display-only.
@@ -234,7 +237,7 @@ export function GraphModePanel({
   const canvasFocusRequestKey = run && selectedNodeId
     ? `${activeThreadId ?? ''}:${run.id}:${selectedNodeId}`
     : null
-  const hasActiveNode = Boolean(run && Object.values(run.nodes).some((node) =>
+  const hasActiveNode = Boolean(active && run && !graphRunStatusIsTerminal(run.status) && Object.values(run.nodes).some((node) =>
     ['queued', 'running', 'submitted', 'reviewing', 'repair_required'].includes(node.status)))
   useEffect(() => {
     if (!hasActiveNode) return
@@ -261,8 +264,10 @@ export function GraphModePanel({
     })
     void openGraphChildThread(threadId)
   }, [run, setChildReturnTarget])
+  const showSwarm = run && run.id === selectedRunId && run.threadId === activeThreadId && isSwarmRun(run) &&
+    swarmDetail && (swarmDetail === 'final' ? Boolean(run.summary?.finalAnswer) : Boolean(selectedNode))
   const elements = useMemo(
-    () => run
+    () => run && !showSwarm
       ? graphElements(run, reducedMotion, selectedNodeId, {
           childRuns,
           now,
@@ -273,9 +278,18 @@ export function GraphModePanel({
           viewLiveWorkLabel: t('graphViewLiveWork')
         })
       : { nodes: [], edges: [] },
-    [childRuns, now, openChild, reducedMotion, run, selectedNodeId, t]
+    [childRuns, now, openChild, reducedMotion, run, selectedNodeId, showSwarm, t]
   )
   const progress = run ? runProgress(run) : { completed: 0, total: 0 }
+
+  if (showSwarm && run && swarmDetail) {
+    const attemptId = selectedNode?.acceptedAttemptId ?? selectedNode?.attempts.at(-1)?.id
+    return <SwarmPanel key={JSON.stringify([run.threadId, run.id, selectedNodeId, attemptId])}
+      className={className} active={active} run={run} node={selectedNode} childrenById={childRuns}
+      now={now} detail={swarmDetail} onSelect={selectNode} onOpenChild={openChild}
+      onGraph={() => { setView('run'); selectNode(selectedNodeId) }}
+      onClose={() => { setView('run'); selectNode(null); onCollapse?.() }} />
+  }
 
   const sendSteering = (): void => {
     const value = steering.trim()

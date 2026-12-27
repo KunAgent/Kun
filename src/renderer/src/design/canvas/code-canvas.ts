@@ -4,50 +4,33 @@ import { snapshotCanvas, type CanvasSnapshot } from './canvas-snapshot'
 import { loadDesignSystem } from './design-system-persistence'
 import { createEmptyDesignSystem, type DesignSystem } from './design-system-types'
 import { looksLikeStandaloneImageAssetPrompt } from '../design-image-intent'
-import { CODE_CANVAS_ENGINE_FILE, resolvePersistedCanvasEngine } from '../../whiteboard/excalidraw-persistence'
 import type { CanvasEngine } from '../../whiteboard/canvas-engine'
+import { resolvePersistedCanvasEngine } from '../../whiteboard/excalidraw-persistence'
+import { readDesignDocumentsIndex } from '../design-document-persistence'
+import { writableThreadBoard } from '../thread-whiteboard-runtime'
+import { syncDesignArtifactsToBoardDocument } from '../design-board-svg'
+import { CODE_CANVAS_DIR, codeCanvasArtifactId, codeCanvasThreadBaseDir, codeCanvasEnginePath } from '../legacy-thread-whiteboard'
+import { canvasOpErrorKey } from './apply-shape-ops'
 
-/** Workspace subdir for code-mode canvases. Kept out of `.kun-design` so design
- * mode's artifact lister (which enumerates `.kun-design/*`) never sees them. */
-export const CODE_CANVAS_DIR = '.kun-canvas'
-
-export function codeCanvasArtifactId(threadId: string): string {
-  return `code-${threadId}`
-}
-
-export function codeCanvasThreadBaseDir(threadId: string): string {
-  return `${CODE_CANVAS_DIR}/${codeCanvasArtifactId(threadId)}`
-}
-
-export function codeCanvasEnginePath(threadId: string): string {
-  return `${codeCanvasThreadBaseDir(threadId)}/${CODE_CANVAS_ENGINE_FILE}`
-}
+// Compatibility addresses for old saved documents only.
+export { CODE_CANVAS_DIR, codeCanvasArtifactId, codeCanvasThreadBaseDir } from '../legacy-thread-whiteboard'
 
 export async function resolveCodeCanvasEngine(
   workspaceRoot: string,
   threadId: string
 ): Promise<CanvasEngine> {
-  return resolvePersistedCanvasEngine(workspaceRoot, codeCanvasEnginePath(threadId))
+  if (!workspaceRoot.trim() || !threadId.trim()) return 'kun'
+  const board = writableThreadBoard(workspaceRoot, threadId)
+  if (board.engine) return board.engine
+  const index = await readDesignDocumentsIndex(board.workspaceRoot)
+  const saved = index.documents.find((doc) => doc.id === board.documentId)
+  if (saved || !board.defaultBoard) return saved?.engine ?? 'kun'
+  return resolvePersistedCanvasEngine(board.workspaceRoot, codeCanvasEnginePath(threadId))
 }
 
-export async function codeCanvasAdvertisesShapeOps(
-  workspaceRoot: string,
-  threadId: string | null | undefined
-): Promise<boolean> {
-  if (!threadId?.trim()) return true
-  return (await resolveCodeCanvasEngine(workspaceRoot, threadId)) !== 'excalidraw'
-}
-
-export async function codeCanvasAdvertisesExcalidraw(
-  workspaceRoot: string,
-  threadId: string | null | undefined
-): Promise<boolean> {
-  if (!threadId?.trim()) return false
-  return (await resolveCodeCanvasEngine(workspaceRoot, threadId)) === 'excalidraw'
-}
-
-export function codeCanvasErrorKey(threadId: string): string {
-  return `code-canvas:${threadId}`
+export function codeCanvasErrorKey(workspaceRoot: string, threadId: string): string | undefined {
+  const board = writableThreadBoard(workspaceRoot, threadId)
+  return canvasOpErrorKey(board.workspaceRoot, board.documentId, board.artifactId)
 }
 
 export function resolveCodeCanvasWorkspaceRoot(
@@ -266,42 +249,44 @@ export async function loadCodeCanvasDesignSystemForPrompt(
   options: CodeCanvasPromptDesignSystemOptions
 ): Promise<DesignSystem> {
   const loadSystem = options.loadSystem ?? loadDesignSystem
-  return (
-    (await loadSystem(
-      options.workspaceRoot,
-      codeCanvasThreadBaseDir(options.threadId)
-    )) ?? createEmptyDesignSystem()
-  )
+  const board = writableThreadBoard(options.workspaceRoot, options.threadId)
+  const system = await loadSystem(board.workspaceRoot, board.baseDir)
+  if (system) return system
+  if (!board.document && board.defaultBoard) {
+    const legacy = await loadSystem(board.workspaceRoot, codeCanvasThreadBaseDir(options.threadId))
+    if (legacy) return legacy
+  }
+  return createEmptyDesignSystem()
 }
 
 export async function snapshotCodeCanvasForPrompt(
   options: CodeCanvasPromptSnapshotOptions
 ): Promise<CanvasSnapshot | undefined> {
-  const snapshotOptions = (includeViewBox: boolean) => ({
+  const board = writableThreadBoard(options.workspaceRoot, options.threadId)
+  const key = canvasDocumentKey(board.workspaceRoot, board.artifactId, board.baseDir)
+  const live = options.currentDocumentKey === key
+  let doc: CanvasDocument | null = live ? options.currentDocument : null
+  // Until the initial canvas read completes the viewport has a placeholder
+  // with the right key but no shapes. Never borrow a different view's selection.
+  if (!doc || !doc.objects[doc.rootId]?.children.length) {
+    const load = options.loadDocument ?? loadCanvasDocument
+    doc = await load(board.workspaceRoot, board.artifactId, board.baseDir)
+    if (!doc && board.defaultBoard && !board.document) {
+      doc = await load(board.workspaceRoot, codeCanvasArtifactId(options.threadId), CODE_CANVAS_DIR)
+    }
+  }
+  if (!doc) return undefined
+  // A prompt may arrive before the viewport mounts or reconciles a new screen.
+  // Project the same frame ids as the editor without writing a second document.
+  const artifacts = board.document?.artifacts
+  const projected = artifacts?.some((item) => item.kind === 'html' || item.kind === 'svg')
+    ? syncDesignArtifactsToBoardDocument(doc, artifacts).document : doc
+  const snapshot = snapshotCanvas(projected, live ? options.selectedIds : new Set<string>(), {
     maxShapes: options.maxShapes ?? 180,
     defaultScreenSize: options.defaultScreenSize,
-    projectId: codeCanvasArtifactId(options.threadId),
-    ...(includeViewBox ? { viewBox: options.viewBox } : {})
+    projectId: board.artifactId,
+    artifacts,
+    ...(live ? { viewBox: options.viewBox } : {})
   })
-  const expectedDocumentKey = canvasDocumentKey(
-    options.workspaceRoot,
-    codeCanvasArtifactId(options.threadId),
-    CODE_CANVAS_DIR
-  )
-  const storeMatchesThread = options.currentDocumentKey === expectedDocumentKey
-  const selectedIds = storeMatchesThread ? options.selectedIds : new Set<string>()
-  if (storeMatchesThread) {
-    const currentSnapshot = snapshotCanvas(options.currentDocument, selectedIds, snapshotOptions(true))
-    if (currentSnapshot.shapeCount > 0) return currentSnapshot
-  }
-
-  const loadDocument = options.loadDocument ?? loadCanvasDocument
-  const persisted = await loadDocument(
-    options.workspaceRoot,
-    codeCanvasArtifactId(options.threadId),
-    CODE_CANVAS_DIR
-  )
-  if (!persisted) return undefined
-  const persistedSnapshot = snapshotCanvas(persisted, selectedIds, snapshotOptions(storeMatchesThread))
-  return persistedSnapshot.shapeCount > 0 ? persistedSnapshot : undefined
+  return snapshot.shapeCount > 0 ? snapshot : undefined
 }

@@ -190,7 +190,7 @@ export class AcpDraftEmitter {
             cumulativeText: next
           }
           if (chunkBytes >= this.coalesceMaxBytes) await this.flush()
-          else this.armDeltaTimer()
+          else this.armDeltaTimer(draft.deltaOffset === 0)
         } else {
           this.pendingDelta.parts.push(item.text)
           this.pendingDelta.bytes += chunkBytes
@@ -239,12 +239,14 @@ export class AcpDraftEmitter {
     }
   }
 
-  private armDeltaTimer(): void {
+  // First burst per delegated item: collapse same-tick notifications, but
+  // don't make the user wait a full batch interval for text or reasoning.
+  private armDeltaTimer(first: boolean): void {
     if (this.deltaTimer) return
     this.deltaTimer = setTimeout(() => {
       this.deltaTimer = undefined
       this.enqueuePendingDelta()
-    }, this.coalesceMaxDelayMs)
+    }, first ? 0 : this.coalesceMaxDelayMs)
     this.deltaTimer.unref?.()
   }
 

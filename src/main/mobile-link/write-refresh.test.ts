@@ -70,11 +70,20 @@ describe('desktop receipt path', () => {
           { url: 'wss://relay.test/ws', ticket: 'ticket' } : { ok: true }) },
       socket: () => (socket = { onopen: null, onmessage: null, onerror: null, onclose: null,
         close: () => socket.onclose?.(), send: (raw) => frames.push(JSON.parse(raw)) }) }
-    const service = new MobileLinkService(deps)
+    const queueChanged = vi.fn()
+    const service = new MobileLinkService({ ...deps, queueChanged })
     const invoke = (method: string, params: unknown, id: string) => socket.onmessage?.({ data: JSON.stringify({ v: 1,
       kind: 'invoke', src: phone, id, payload: { method, params, requestId: id, expiresAt: Date.now() + 60000 } }) })
-    return { service, frames, invoke, hello: () => socket.onmessage?.({ data: '{"v":1,"kind":"hello"}' }) }
+    return { service, frames, queueChanged, invoke, hello: () => socket.onmessage?.({ data: '{"v":1,"kind":"hello"}' }) }
   }
+  it('notifies the desktop of an applied phone admission', async () => {
+    const f = fixture(applied())
+    try {
+      await f.service.enable(true); await tick(); f.hello()
+      f.invoke('execution.queue.enqueue', { threadId: 'task', text: 'hi', attachmentIds: [] }, 'enqueue')
+      await vi.waitFor(() => expect(f.queueChanged).toHaveBeenCalledWith('task'))
+    } finally { f.service.dispose(); await tick() }
+  })
   it('refreshes the phone page after its applied send has been answered', async () => {
     const f = fixture(applied({ threadId: 'task', turnId: 'turn', userMessageItemId: 'item' }))
     const order: string[] = []

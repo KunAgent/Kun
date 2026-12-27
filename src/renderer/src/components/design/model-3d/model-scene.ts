@@ -11,17 +11,21 @@ export function buildPrimitives(objects: NonNullable<Design3dScene['objects']>):
     let geometry = geometries.get(object.shape)
     if (!geometry) {
       // Unit bounds on all three axes; the cylinder's longitudinal axis is Y.
-      geometry = object.shape === 'cylinder'
-        ? new THREE.CylinderGeometry(0.5, 0.5, 1, 48)
-        : object.shape === 'sphere'
-          ? new THREE.SphereGeometry(0.5, 48, 32)
-          : new THREE.BoxGeometry()
+      switch (object.shape) {
+        case 'cylinder': geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 48); break
+        case 'cone': geometry = new THREE.ConeGeometry(0.5, 1, 64); break
+        case 'torus': geometry = new THREE.TorusGeometry(0.4, 0.1, 24, 64).rotateX(-Math.PI / 2).scale(1, 5, 1); break
+        case 'sphere': geometry = new THREE.SphereGeometry(0.5, 48, 32); break
+        default: geometry = new THREE.BoxGeometry()
+      }
       geometries.set(object.shape, geometry)
     }
-    let material = materials.get(object.color)
+    const { color, roughness = 0.68, metalness = 0 } = object
+    const materialKey = `${color}:${roughness}:${metalness}`
+    let material = materials.get(materialKey)
     if (!material) {
-      material = new THREE.MeshStandardMaterial({ color: object.color, roughness: 0.68 })
-      materials.set(object.color, material)
+      material = new THREE.MeshStandardMaterial({ color, roughness, metalness })
+      materials.set(materialKey, material)
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = object.name ?? ''
@@ -68,6 +72,21 @@ export function centerModel(wrapper: THREE.Group): THREE.Vector3 {
   if (!(half.lengthSq() > 0 && Number.isFinite(half.lengthSq()))) throw new Error('Invalid bounds')
   bounds.getCenter(wrapper.position).negate()
   return half
+}
+
+// Box3.setFromObject includes invisible children. Neither deleted parts nor a
+// hidden accessory should affect framing or the editor's selection outline.
+export function visibleModelBounds(root: THREE.Object3D, bounds = new THREE.Box3()): THREE.Box3 {
+  root.updateWorldMatrix(true, true)
+  bounds.makeEmpty()
+  const box = new THREE.Box3()
+  root.traverseVisible(object => {
+    if (!(object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points)) return
+    const source = object instanceof THREE.SkinnedMesh ? object : object.geometry
+    if (object instanceof THREE.SkinnedMesh || !source.boundingBox) source.computeBoundingBox()
+    if (source.boundingBox) bounds.union(box.copy(source.boundingBox).applyMatrix4(object.matrixWorld))
+  })
+  return bounds
 }
 
 export function frameModel(camera: THREE.PerspectiveCamera, half: THREE.Vector3, view: ModelView): number {

@@ -10,6 +10,11 @@ import { memoryInScope } from './memory-ranking.js'
 import { MemoryRevisionConflictError } from './memory-revisions.js'
 import { MemoryNotFoundError } from './memory-not-found-error.js'
 import type { MemoryAccess } from './memory-store.js'
+import { readMemoryImpactRecords } from './memory-canonical-files.js'
+import { affectedMemories, confirmedImpact } from './memory-impact.js'
+import { recordMemoryForgetting } from './memory-forgetting.js'
+import { sameRelationScope } from './memory-relations.js'
+import { MemoryErasureIncompleteError } from './memory-erasure-error.js'
 
 const Visibility = z.object({
   id: z.string(), scope: MemoryScope, workspace: z.string().optional(), project: z.string().optional(),
@@ -47,6 +52,32 @@ export async function prepareMemoryErasureOperation(root: string, operationId: s
   // This receipt contains scope and IDs only, never memory bodies, excerpts or revision snapshots.
   await atomicWriteFile(pathFor(root, operationId), JSON.stringify(record), { durable: true, allowDirectWriteFallback: false })
 }
+/** After reauthorizing a retry, reconcile legacy receipts made from a partial scan.
+ * The original ledger IDs are durable seeds even if their files have been purged.
+ * An Agent preview, a different owner, or a later edit needs fresh confirmation. */
+export async function reconcileErasureReceipt(root: string, receipt: MemoryErasureOperation,
+  approved: Set<string>, now: string): Promise<string[]> {
+  const records = await readMemoryImpactRecords(root, Date.parse(now))
+  const extra = affectedMemories(records, receipt.memoryId, 'record_and_descendants', approved)
+  if (extra.length) {
+    if (confirmedImpact.getStore() || receipt.visibility.agentContext || extra.some(record =>
+      !sameRelationScope(receipt.visibility, record) || !(Date.parse(record.updatedAt) <= Date.parse(receipt.preparedAt)))) {
+      throw new MemoryRevisionConflictError('memory impact changed; review derived records before erasing')
+    }
+    await recordMemoryForgetting(root, extra, true, now, receipt.operationId)
+    for (const record of extra) approved.add(record.id)
+  }
+  // Commit barriers first. A crash before updating the receipt is repaired from them on retry.
+  const affectedIds = [...new Set([...receipt.affectedIds, ...approved])]
+  if (affectedIds.length !== receipt.affectedIds.length) {
+    try {
+      await atomicWriteFile(pathFor(root, receipt.operationId), JSON.stringify({ ...receipt, affectedIds }),
+        { durable: true, allowDirectWriteFallback: false })
+    } catch (error) { throw new MemoryErasureIncompleteError(error, affectedIds) }
+  }
+  return affectedIds
+}
+
 export function authorizeMemoryErasureRetry(operation: MemoryErasureOperation, id: string,
   request: MemoryLifecycleRequest, access: MemoryAccess | undefined): void {
   if (request.confirmation?.memoryId !== id || !request.confirmation.irreversible ||

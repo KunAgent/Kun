@@ -20,6 +20,8 @@ export type LinkDependencies = {
   socket(url: string, headers: Record<string, string>): Socket
   lease(): Promise<ProtectedRuntimeRequestLease>
   completionAttention?(): WorkboardCompletionAttention
+  queueChanged?(threadId: string): void
+  completionRead?(threadId: string, turnId: string): void
   diagnostic?: ClientDependencies['diagnostic']
   desktop?: import('../remote-desktop/session-service').RemoteDesktopService
   terminal?: import('../remote-terminal/session-service').RemoteTerminalService

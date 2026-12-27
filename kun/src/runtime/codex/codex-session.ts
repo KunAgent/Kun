@@ -42,6 +42,7 @@ export type CodexRequestRouter = {
 }
 
 export class CodexSession implements HarnessSession {
+  readonly handlesAbortSignal = true
   readonly providerSessionId: string
   readonly preparation: HarnessSessionStartInput['preparation']
   readonly replayedHistory: boolean
@@ -75,6 +76,7 @@ export class CodexSession implements HarnessSession {
     sink: HarnessTurnSink,
     signal: AbortSignal
   ): Promise<HarnessTurnResult> {
+    if (signal.aborted) return { status: 'cancelled' }
     if (!this.replayedHistory && isPureCompactSlashCommand(input)) {
       return this.runNativeCompact(sink, signal)
     }
@@ -92,8 +94,8 @@ export class CodexSession implements HarnessSession {
     this.turnStarted.catch(() => undefined)
     // Notifications are filtered by codex threadId inside the mapper.
     const unsubscribe = this.subscribeNotifications(mapper, sink)
-    const turnDone = this.waitForTurnCompletion(sink)
-    this.disposers.push(unsubscribe)
+    const turnDone = this.waitForTurnCompletion(sink, signal)
+    this.disposers.push(unsubscribe, turnDone.dispose)
 
     const wireInput = toCodexUserInput(input)
     let turn: CodexTurn
@@ -114,7 +116,7 @@ export class CodexSession implements HarnessSession {
         clientUserMessageId: run === 1 ? this.input.turnId : `${this.input.turnId}:${run}`
       })
     } catch (error) {
-      unsubscribe()
+      this.disposeRun()
       started.reject(error)
       this.turnStarted = undefined
       if (signal.aborted) return { status: 'cancelled' }
@@ -136,15 +138,15 @@ export class CodexSession implements HarnessSession {
     else signal.addEventListener('abort', onAbort, { once: true })
 
     try {
-      const result = await turnDone
-      return result
+      if (turn.status !== 'inProgress') return turnStatusToResult(turn)
+      return await turnDone.promise
     } finally {
       signal.removeEventListener('abort', onAbort)
       // A guidance sent from here on must fail, not target a finished turn.
       this.activeCodexTurnId = undefined
       this.turnStarted = undefined
       // A follow-up run of this turn must not feed this run's mapper too.
-      unsubscribe()
+      this.disposeRun()
     }
   }
 
@@ -262,6 +264,10 @@ export class CodexSession implements HarnessSession {
   detach(): void {
     if (this.detached) return
     this.detached = true
+    this.disposeRun()
+  }
+
+  private disposeRun(): void {
     for (const dispose of this.disposers.splice(0)) dispose()
   }
 
@@ -336,21 +342,17 @@ export class CodexSession implements HarnessSession {
    * Resolves when `turn/completed` for the active codex turn arrives, or when
    * the turn-start ack carries a terminal status already.
    */
-  private async waitForTurnCompletion(
-    sink: HarnessTurnSink
-  ): Promise<HarnessTurnResult> {
-    return new Promise<HarnessTurnResult>((resolve) => {
-      let settled = false
-      let disposeRequest = (): void => {}
-      let unsubscribe = (): void => {}
+  private waitForTurnCompletion(sink: HarnessTurnSink, signal: AbortSignal) {
+    const unsubs: (() => void)[] = []
+    let dispose!: () => void
+    const promise = new Promise<HarnessTurnResult>((resolve) => {
       const finish = (result: HarnessTurnResult): void => {
-        if (settled) return
-        settled = true
-        disposeRequest()
-        unsubscribe()
+        if (!unsubs.length) return
+        for (const off of unsubs.splice(0)) off()
         resolve(result)
       }
-      unsubscribe = this.client.onNotification(
+      dispose = () => finish({ status: 'cancelled' })
+      unsubs.push(this.client.onNotification(
         CODEX_NOTIFICATIONS.turnCompleted,
         (_m, params) => {
           const p = params as { threadId?: string; turn?: CodexTurn }
@@ -365,25 +367,21 @@ export class CodexSession implements HarnessSession {
           }
           finish(turnStatusToResult(turn))
         }
-      )
-      disposeRequest = this.router.register(
+      ))
+      unsubs.push(this.router.register(
         `${this.providerSessionId}:*`,
-        async (method, params) =>
-          this.handleServerRequest(method, params, sink)
-      )
-      this.disposers.push(unsubscribe, disposeRequest)
-      // The process dying mid-turn means no turn/completed is coming; fail
-      // the wait instead of hanging on a dead transport.
-      void this.client.process.exit.then((info) => {
-        finish({
-          status: 'failed',
-          code: 'harness_crashed',
-          message:
-            `codex app-server exited (code ${info.code ?? 'null'}, ` +
-            `signal ${info.signal ?? 'null'})`
+        async (method, params) => this.handleServerRequest(method, params, sink)
+      ))
+      unsubs.push(this.client.onClose(info => {
+        finish(signal.aborted ? { status: 'cancelled' } : {
+          status: 'failed', code: 'harness_crashed',
+          message: info
+            ? `codex app-server exited (code ${info.code ?? 'null'}, signal ${info.signal ?? 'null'})`
+            : 'codex app-server transport closed before turn/completed'
         })
-      })
+      }))
     })
+    return { promise, dispose }
   }
 
   private async handleServerRequest(

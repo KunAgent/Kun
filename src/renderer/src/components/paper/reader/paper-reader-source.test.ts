@@ -27,9 +27,9 @@ const makeEntry = (title: string): PaperLibraryEntry => ({
 let tree: ReactTestRenderer | undefined
 let references: ReturnType<typeof usePaperReferenceLibrary>
 function ReferenceProbe({ root }: { root: string }) { references = usePaperReferenceLibrary(root); return null }
-function PositionProbe({ root }: { root: string }) {
+function PositionProbe({ root, page = 2 }: { root: string; page?: number }) {
   usePaperReaderPosition({ pdfDocument: document, unitDir: 'papers/a', workspaceRoot: root,
-    libraryEntry: undefined, currentPage: 2, pageCount: 10, scrollToPage: scroll, publishContext: false })
+    libraryEntry: undefined, currentPage: page, pageCount: 10, scrollToPage: scroll, publishContext: false })
   return null
 }
 
@@ -66,6 +66,19 @@ describe('reader source boundaries', () => {
     expect(usePaperModeStore.getState().entries[0].meta).toMatchObject({ title: 'Work', status: 'unread' })
     expect(usePaperSpaceStore.getState().entriesByRoot['/legacy'][0]).toMatchObject({ lastPage: 4, meta: { status: 'reading' } })
     expect(usePaperSpaceStore.getState().entriesByRoot['/other'][0].meta.status).toBe('unread')
+  })
+
+  it('flushes the latest page on a fast exit, even if restore is late', async () => {
+    let finish!: (value: unknown) => void
+    read.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await act(async () => { tree = create(createElement(PositionProbe, { root: '/legacy', page: 1 })) })
+    for (const page of [4, 9, 7]) await act(async () => { tree!.update(createElement(PositionProbe, { root: '/legacy', page })) })
+    await act(async () => { finish({ units: { 'papers/a': { lastPage: 8 } } }) })
+    expect(scroll).not.toHaveBeenCalled()
+    await act(async () => { tree!.unmount(); tree = undefined })
+    expect(write.mock.calls.filter(([payload]) => payload.patch.lastPage)).toEqual([[{
+      libraryRoot: '/legacy', unitRelDir: 'papers/a', patch: { lastPage: 7, pageCount: 10 }
+    }]])
   })
 
   it('cancels old page restore and debounce callbacks when the source changes, without publishing Work context', async () => {

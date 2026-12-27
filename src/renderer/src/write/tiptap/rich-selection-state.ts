@@ -77,11 +77,11 @@ function newlineCount(text: string): number {
  * agent sees must match the real file — the markdown projection is a
  * different coordinate space and frontmatter is not part of the editor.
  */
-const startLineCache = new WeakMap<PMNode, { ctx: WorkDocContext; lines: number[] }>()
+const startLineCache = new WeakMap<PMNode, { ctx: WorkDocContext; frontmatter: string; lines: number[] }>()
 
-function blockStartLines(doc: PMNode, ctx: WorkDocContext): number[] {
+export function blockStartLines(doc: PMNode, ctx: WorkDocContext): number[] {
   const cached = startLineCache.get(doc)
-  if (cached && cached.ctx === ctx) return cached.lines
+  if (cached && cached.ctx === ctx && cached.frontmatter === ctx.frontmatter) return cached.lines
 
   const lines: number[] = []
   let line = 1 + newlineCount(ctx.frontmatter) + newlineCount(ctx.leading)
@@ -100,10 +100,10 @@ function blockStartLines(doc: PMNode, ctx: WorkDocContext): number[] {
     const raw = ctx.sourceMap.rawFor(blockId)
     prevLineCount = raw !== undefined
       ? newlineCount(raw)
-      : newlineCount(node.textBetween(0, node.content.size, '\n', '\n')) + 1
+      : newlineCount(node.textBetween(0, node.content.size, '\n', '\n')) + (node.type.name === 'codeBlock' ? 2 : 0)
     prevBlockId = blockId
   })
-  startLineCache.set(doc, { ctx, lines })
+  startLineCache.set(doc, { ctx, frontmatter: ctx.frontmatter, lines })
   return lines
 }
 
@@ -131,7 +131,12 @@ function sourceLineForPos(doc: PMNode, ctx: WorkDocContext, pos: number): number
   const lines = blockStartLines(doc, ctx)
   const start = lines[block.index]
   if (start === undefined) return null
-  return start + newlineCount(
+  // The projection includes the opening fence, but PM code content does not.
+  // A four-space-indented block, in contrast, starts on its first code line.
+  const node = doc.child(block.index)
+  const raw = ctx.sourceMap.rawFor(node.attrs.blockId)
+  const fenced = node.type.name === 'codeBlock' && (raw === undefined || /^ {0,3}(?:`{3,}|~{3,})/.test(raw))
+  return start + (fenced ? 1 : 0) + newlineCount(
     doc.textBetween(block.start, Math.min(pos, doc.content.size), '\n', '\n')
   )
 }

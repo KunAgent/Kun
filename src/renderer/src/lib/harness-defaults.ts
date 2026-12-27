@@ -107,13 +107,13 @@ export function useHarnessDefaults(enabled = true): Record<string, KunHarnessDef
           const scope = !previous || JSON.stringify(runtimeConnectionSettings(previous)) !== JSON.stringify(runtimeConnectionSettings(settings))
             ? true : harnessIdsWithChangedLaunchSettings(getKunRuntimeSettings(previous).harnesses, harnesses)
           applyHarnessEnablementSettings(harnesses, scope)
-          void loadHarnesses(true)
+          void loadHarnesses(true, { cachedOnly: true })
         }
       }
     }
     window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged)
     const stopSync = window.kunGui?.onRuntimeSettingsSyncStatus?.((status) => {
-      if (status.state === 'synced') void loadHarnesses(true)
+      if (status.state === 'synced') void loadHarnesses(true, { cachedOnly: true })
     })
     return () => {
       cancelled = true

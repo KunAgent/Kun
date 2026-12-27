@@ -19,7 +19,7 @@ import {
   type AcpProcess,
   type AcpSpawnFn
 } from '../runtime/acp/acp-process.js'
-import { ACP_AGENT_METHODS, AcpError, AcpNewSessionResultSchema } from '../runtime/acp/acp-schema.js'
+import { ACP_AGENT_METHODS, AcpError, AcpNewSessionResultSchema, acpSupportsAdditionalDirectories } from '../runtime/acp/acp-schema.js'
 import { acpSessionCatalog } from './acp-model-catalog.js'
 import type { HarnessModelCatalog } from '../contracts/harness-models.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
@@ -268,6 +268,7 @@ export async function probeAcpHandshake(
           }
         : {}),
       capabilities: {
+        additionalDirectories: acpSupportsAdditionalDirectories(caps),
         ...(caps?.loadSession !== undefined ? { sessionResume: caps.loadSession } : {}),
         ...(caps?.promptCapabilities?.image !== undefined
           ? { imageInput: caps.promptCapabilities.image }

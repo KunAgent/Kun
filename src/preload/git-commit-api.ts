@@ -3,6 +3,7 @@ import type { KunGuiGitCommitApi } from '../shared/git-commit'
 
 /** Changes panel commit flow. Spread into the main `kunGui` api object in `index.ts`. */
 export const gitCommitApi: KunGuiGitCommitApi = {
+  writingVersion: (request) => ipcRenderer.invoke('git:writing-version', request),
   getGitWorkingState: (workspaceRoot) => ipcRenderer.invoke('git:working-state', workspaceRoot),
   getGitBranchComparison: (workspaceRoot) => ipcRenderer.invoke('git:branch-comparison', workspaceRoot),
   getGitFileDiff: (request) => ipcRenderer.invoke('git:file-diff', request),

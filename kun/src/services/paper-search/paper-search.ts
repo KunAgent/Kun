@@ -33,7 +33,7 @@ import { searchPubMed } from './paper-search-pubmed.js'
 import { searchZenodo } from './paper-search-zenodo.js'
 import { PaperSearchCache, paperSourceCacheKey } from './paper-search-cache.js'
 import { PaperRateLimiter, PaperRateLimitError } from './paper-search-rate-limit.js'
-import { jaccardSimilarity, normalizeArxivId, titleKey, titleTokens } from './paper-search-text.js'
+import { exactPaperId, jaccardSimilarity, normalizeArxivId, paperIdsConflict, titleKey, titleTokens } from './paper-search-text.js'
 
 export * from './paper-search-types.js'
 export { PaperSearchCache, PaperRateLimiter, PaperRateLimitError }
@@ -156,12 +156,14 @@ function canonicalArxivKey(hit: Pick<PaperSearchHit, 'arxivId' | 'doi'>): string
   return doi?.startsWith('10.48550/arxiv.') ? normalizeArxivId(doi) : undefined
 }
 
-function mergeKey(hit: Pick<PaperSearchHit, 'doi' | 'arxivId' | 'coolId' | 'title'>): string {
-  if (hit.doi) return `doi:${hit.doi.toLowerCase()}`
+function lookupKeys(hit: PaperSourceHit): string[] {
   const arxiv = canonicalArxivKey(hit)
-  if (arxiv) return `arxiv:${arxiv}`
-  if (hit.coolId) return `cool:${hit.coolId}`
-  return `title:${titleKey(hit.title)}`
+  return [
+    ...(hit.doi ? [`doi:${hit.doi.toLowerCase()}`] : []),
+    ...(arxiv ? [`arxiv:${arxiv}`] : []),
+    ...(hit.coolId ? [`cool:${hit.coolId}`] : []),
+    `title:${titleKey(hit.title)}`
+  ]
 }
 
 function mergeInto(target: PaperSearchHit, hit: PaperSourceHit): void {
@@ -198,7 +200,8 @@ function fuzzyMatch(
     ) {
       continue
     }
-    if (jaccardSimilarity(tokens, mergedTokens[i]) >= FUZZY_TITLE_JACCARD) return target
+    if (jaccardSimilarity(tokens, mergedTokens[i]) >= FUZZY_TITLE_JACCARD &&
+        !paperIdsConflict(lookupKeys(hit), lookupKeys(target))) return target
   }
   return undefined
 }
@@ -216,19 +219,11 @@ export function mergePaperSearchResults(
   const merged: PaperSearchHit[] = []
   const mergedTokens: Array<Set<string>> = []
   const index = new Map<string, PaperSearchHit>()
-  const lookupKeys = (hit: PaperSourceHit): string[] => {
-    const arxiv = canonicalArxivKey(hit)
-    return [
-      ...(hit.doi ? [`doi:${hit.doi.toLowerCase()}`] : []),
-      ...(arxiv ? [`arxiv:${arxiv}`] : []),
-      ...(hit.coolId ? [`cool:${hit.coolId}`] : []),
-      `title:${titleKey(hit.title)}`
-    ]
-  }
   for (const { source, hits } of lists) {
     hits.forEach((hit, rank) => {
       const keys = lookupKeys(hit)
-      let target = keys.map((key) => index.get(key)).find(Boolean) ?? fuzzyMatch(merged, mergedTokens, hit)
+      let target = keys.map((key) => index.get(key)).find((entry) => entry && !paperIdsConflict(keys, lookupKeys(entry)))
+        ?? fuzzyMatch(merged, mergedTokens, hit)
       if (!target) {
         target = { ...hit, authors: [...hit.authors], key: '', sources: [], score: 0 }
         merged.push(target)
@@ -243,7 +238,7 @@ export function mergePaperSearchResults(
       for (const key of lookupKeys(target)) index.set(key, target)
     })
   }
-  for (const hit of merged) hit.key = mergeKey(hit)
+  for (const hit of merged) hit.key = lookupKeys(hit)[0]
   return merged.sort((a, b) => b.score - a.score || (b.citations ?? 0) - (a.citations ?? 0))
 }
 
@@ -252,8 +247,14 @@ export async function runPaperSearch(
   options: PaperSearchOptions = {}
 ): Promise<PaperSearchResponse> {
   const query = request.query.replace(/\s+/g, ' ').trim()
-  const sources = normalizePaperSearchSources(request.sources)
+  const selected = normalizePaperSearchSources(request.sources)
   if (!query) return { query, hits: [], sources: [] }
+  const exact = exactPaperId(query)
+  // Stay inside the selected sources. If none support direct lookup, retain
+  // the usual full-text behavior rather than enabling a different provider.
+  const direct = exact ? selected.filter((source) => source === 'semantic_scholar' || source === 'openalex' ||
+    (exact.arxivId ? source === 'arxiv' : source === 'crossref')) : []
+  const sources = direct.length ? direct : selected
   const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(request.limit ?? DEFAULT_LIMIT)))
   let yearFrom = normalizeYear(request.yearFrom)
   let yearTo = normalizeYear(request.yearTo)
@@ -266,7 +267,7 @@ export async function runPaperSearch(
     sleep: options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   }
   const results = await Promise.all(
-    sources.map((source) => runSource(source, { query, limit, yearFrom, yearTo }, runOptions))
+    sources.map((source) => runSource(source, { query, exact, limit, yearFrom, yearTo }, runOptions))
   )
   return {
     query,

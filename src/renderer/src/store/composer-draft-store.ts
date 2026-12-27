@@ -1,33 +1,45 @@
-import { create } from 'zustand'
+import { useCallback, type SetStateAction } from 'react'
+import { useStore } from 'zustand'
+import { useChatStore } from './chat-store'
+import { useWriteWorkspaceStore } from '../write/write-workspace-store'
+import {
+  composerDraftFor, composerDraftKey, updateDraftField,
+  type ComposerDraft, type ComposerDraftState
+} from './composer-drafts'
 
-/**
- * The workbench composer draft is shared by every workbench route (chat,
- * design, write, papers, colab), so it lives outside any component: typing must
- * not re-render the workbench shell, only the surfaces that show the text.
- */
-type ComposerDraftState = {
-  text: string
+// Resolve at event time for commands (prefill, slash menu, queued edits). A
+// rendered input or asynchronous action instead captures its draft below.
+export function activeComposerDraft(): ComposerDraft {
+  return composerDraftFor(composerDraftKey(useChatStore.getState(), useWriteWorkspaceStore.getState().workspaceRoot))
 }
 
-export const useComposerDraftStore = create<ComposerDraftState>(() => ({ text: '' }))
-
-type ComposerDraftUpdate = string | ((current: string) => string)
-
-function resolveDraftUpdate(update: ComposerDraftUpdate, current: string): string {
-  return typeof update === 'function' ? update(current) : update
+export function setComposerDraft(update: SetStateAction<string>): void {
+  updateDraftField(activeComposerDraft(), 'text', update)
 }
 
-/** Stable setter; matches `Dispatch<SetStateAction<string>>` for functional updates. */
-export function setComposerDraft(update: ComposerDraftUpdate): void {
-  useComposerDraftStore.setState((state) => {
-    const next = resolveDraftUpdate(update, state.text)
-    return next === state.text ? state : { text: next }
-  })
-}
-
-/** Event-time read: callers never subscribe to keystrokes. */
 export function readComposerDraft(): string {
-  return useComposerDraftStore.getState().text
+  return activeComposerDraft().getState().text
+}
+
+export function useActiveComposerDraft(): ComposerDraft {
+  const writeRoot = useWriteWorkspaceStore((state) => state.workspaceRoot)
+  return composerDraftFor(useChatStore((state) => composerDraftKey(state, writeRoot)))
+}
+
+export function useDraftSetter<K extends keyof ComposerDraftState>(draft: ComposerDraft, field: K) {
+  return useCallback((update: SetStateAction<ComposerDraftState[K]>) => {
+    updateDraftField(draft, field, update)
+  }, [draft, field])
+}
+
+export function useDraftField<K extends keyof ComposerDraftState>(draft: ComposerDraft, field: K) {
+  const value = useStore(draft, (state) => state[field])
+  return [value, useDraftSetter(draft, field)] as const
+}
+
+// Keep the shell subscribed only to the derived flags it needs, not keystrokes.
+export function useComposerDraftStore<T>(selector: (state: ComposerDraftState) => T): T {
+  return useStore(useActiveComposerDraft(), selector)
 }
 
 export function useComposerDraftText(): string {

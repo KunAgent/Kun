@@ -22,7 +22,7 @@ export function SettingsReveal({
       aria-hidden={open ? undefined : true}
       inert={!open}
     >
-      <div className="ds-settings-reveal-inner divide-y divide-ds-border-muted">{children}</div>
+      <div className="ds-settings-reveal-inner">{children}</div>
     </div>
   )
 }

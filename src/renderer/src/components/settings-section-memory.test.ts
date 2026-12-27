@@ -292,6 +292,14 @@ describe('MemorySettingsSection', () => {
     expect(html).toMatch(titleAttrPattern)
   })
 
+  it('shows the body failure, not the internal placeholder, and keeps management available', () => {
+    const damaged = sampleRecord({ timelineManaged: true, timelineUnresolved: true, timelineBodyUnavailable: true, content: '[unresolved]' })
+    const html = renderToStaticMarkup(createElement(MemorySettingsSection, { ctx: baseCtx({ memoryRecords: [damaged] }) }))
+    expect(html).toContain('mtBodyUnavailable')
+    expect(html).not.toContain('[unresolved]')
+    for (const label of ['Details', 'Disable', 'Delete']) expect(html).toContain(`aria-label="${label}"`)
+  })
+
   it('offers restore instead of disable for a disabled memory', () => {
     const html = renderToStaticMarkup(createElement(MemorySettingsSection, {
       ctx: baseCtx({

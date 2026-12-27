@@ -57,6 +57,8 @@ export const ThreadRuntimeStateSchema = z.object({
   latestTurn: z.object({
     id: z.string().min(1),
     status: TurnStatus,
+    /** Unlike the thread's updatedAt, this does not move on metadata edits. */
+    finishedAt: TurnSchema.shape.finishedAt,
     orchestration: z.enum(['direct', 'graph'])
   }).nullable()
 })

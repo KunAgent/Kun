@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 import type { KunToolPermissionMode } from '@shared/app-settings'
 import { PERMISSION_OPTIONS } from '../initial-setup-dialog-support'
 
-export function OnboardingPermissionStep({ mode, declined, onSelect }: {
+export function OnboardingPermissionStep({ mode, declined, onSelect, disabled, defaultMode = 'full-access' }: {
+  disabled?: boolean
+  defaultMode?: KunToolPermissionMode
   mode: KunToolPermissionMode
   /** Set after the user cancelled Main's consent prompt for this mode. */
   declined: KunToolPermissionMode | null
@@ -25,6 +27,7 @@ export function OnboardingPermissionStep({ mode, declined, onSelect }: {
               key={option.value}
               type="button"
               role="radio"
+              disabled={disabled}
               aria-checked={on}
               className={on ? 'kun-onb-perm is-on' : 'kun-onb-perm'}
               onClick={(event) => onSelect(event, option.value)}
@@ -36,7 +39,7 @@ export function OnboardingPermissionStep({ mode, declined, onSelect }: {
               <span className="kun-onb-perm-text">
                 <span className="kun-onb-perm-title">
                   {t(option.labelKey)}
-                  {option.value === 'full-access' ? <span className="kun-onb-tag">{t('onboarding.permission.default')}</span> : null}
+                  {option.value === defaultMode ? <span className="kun-onb-tag">{t('onboarding.permission.default')}</span> : null}
                 </span>
                 <span className="kun-onb-perm-desc">{t(option.descriptionKey)}</span>
               </span>

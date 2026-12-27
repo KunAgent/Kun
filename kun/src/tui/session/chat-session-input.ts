@@ -320,8 +320,10 @@ export abstract class ChatSessionInput extends ChatSessionPages {
     const before = this.textBeforeCursor()
     const firstLine = this.composer.cursor().line === 0
     if ((firstLine && SLASH_CONTEXT.test(before)) || MENTION_CONTEXT.test(before)) this.requestAutocomplete(false)
-    else if (this.autocompleteValue) {
+    else {
+      // The first lookup may still be pending, with no visible menu yet.
       this.autocompleteAbort?.abort()
+      if (!this.autocompleteValue) return
       this.autocompleteValue = undefined
       this.changed()
     }
@@ -333,10 +335,16 @@ export abstract class ChatSessionInput extends ChatSessionPages {
     this.autocompleteAbort = abort
     const lines = this.composer.getText().split('\n')
     const cursor = this.composer.cursor()
+    // A PTY may deliver the rest of a command and Enter in the same batch.
+    // Never let a key or click apply a completion for the previous prefix.
+    const previous = this.autocompleteValue
+    if (previous && !(lines[cursor.line] ?? '').slice(0, cursor.col).endsWith(previous.prefix)) {
+      this.autocompleteValue = undefined
+      this.changed()
+    }
     void this.autocompleteProvider.getSuggestions(lines, cursor.line, cursor.col, { signal: abort.signal, force })
       .then((suggestions) => {
         if (abort.signal.aborted || this.autocompleteAbort !== abort) return
-        const previous = this.autocompleteValue
         this.autocompleteValue = suggestions?.items.length
           ? {
               items: suggestions.items.slice(0, 50),

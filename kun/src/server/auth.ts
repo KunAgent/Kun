@@ -1,4 +1,4 @@
-export function bearerToken(headers: Headers): string | null {
+export function bearerToken(headers: Pick<Headers, 'get'>): string | null {
   const header = headers.get('authorization')
   if (!header) return null
   const match = header.match(/^Bearer\s+(.+)$/i)
@@ -11,6 +11,6 @@ export function isAuthorized(headers: Headers, expectedToken: string, insecure =
 }
 
 /** Sensitive control planes remain token-bound even when general HTTP auth is disabled. */
-export function isRuntimeTokenAuthorized(headers: Headers, expectedToken: string): boolean {
+export function isRuntimeTokenAuthorized(headers: Pick<Headers, 'get'>, expectedToken: string): boolean {
   return expectedToken.length > 0 && bearerToken(headers) === expectedToken
 }

@@ -11,6 +11,7 @@ import {
   X
 } from 'lucide-react'
 import type { ClawImChannelV1, ScheduledTaskV1 } from '@shared/app-settings'
+import { recurringSchedule } from '@shared/web-reader'
 import {
   compactHomePathForSettingsDisplay,
   expandHomePathForSettingsUse
@@ -373,6 +374,22 @@ export function ScheduleTaskDialog({
                   </div>
                 )}
               </div>
+              {!draft.harness && (recurringSchedule(draft.schedule.kind) || draft.webWatch) && (
+                <div className="mt-4 grid gap-2">
+                  <label className="flex items-center gap-2 text-sm text-ds-ink">
+                    <input type="checkbox" checked={Boolean(draft.webWatch)}
+                      onChange={event => updateDraft({ webWatch: event.target.checked ? { urls: [] } : undefined })} />
+                    {t('readerWatch')}
+                  </label>
+                  {draft.webWatch && <>
+                    <textarea rows={3} maxLength={20500} spellCheck={false} aria-label={t('readerLinks')}
+                      className="w-full rounded-xl border border-ds-border bg-ds-main/55 p-3 text-sm text-ds-ink"
+                      placeholder={t('readerLinks')} value={draft.webWatch.urls.join('\n')}
+                      onChange={event => updateDraft({ webWatch: { urls: event.target.value.split('\n') } })} />
+                    <p className="text-xs leading-5 text-ds-muted">{t('readerWatchHint')}</p>
+                  </>}
+                </div>
+              )}
             </ScheduleDialogSection>
 
             <ScheduleDialogSection

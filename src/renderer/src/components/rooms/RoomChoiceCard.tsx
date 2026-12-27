@@ -34,24 +34,50 @@ export async function submitRoomUserInput(inputId: string, payload: { cancelled:
   return roomsRequest(`/v1/user-inputs/${encodeURIComponent(inputId)}`, 'POST', payload)
 }
 
+export type ChoiceResult = { cancelled: boolean; summary: string }
+
+export function useRoomChoiceSubmission(inputId: string | undefined, onUpdated: (result: ChoiceResult) => Promise<void>) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<ChoiceResult | null>(null)
+  const locked = useRef(false)
+  const submit = async (answers?: Answers) => {
+    if (!inputId || locked.current) return
+    locked.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await submitRoomUserInput(inputId, answers ? { answers } : { cancelled: true })
+      const recorded = { cancelled: !answers, summary: answers?.map(answer => answer.value).filter(Boolean).join(' · ') ?? '' }
+      setResult(recorded)
+      // A refresh failure must never invite a second submission of a recorded answer.
+      void onUpdated(recorded).catch(() => undefined)
+    } catch (cause) {
+      locked.current = false
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, result, submit }
+}
+
 export function RoomChoiceCard({
-  input, title, setupPending, onUpdated, onSkipSetup, resolvedAnswer
+  input, title, setupPending, onUpdated, onSkipSetup, resolvedAnswer, confirmSelection = false
 }: {
   input?: RoomUserInput
   title?: string
   setupPending?: boolean
   onUpdated: () => Promise<void>
   onSkipSetup?: () => Promise<void>
+  confirmSelection?: boolean
   resolvedAnswer?: string
 }) {
   const { t } = useTranslation('common')
   const [selected, setSelected] = useState<Record<string, string[]>>({})
   const [freeform, setFreeform] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [result, setResult] = useState<{ cancelled: boolean; summary: string } | null>(null)
+  const { busy, error, result, submit } = useRoomChoiceSubmission(input?.id, onUpdated)
   const displayResult = result ?? (resolvedAnswer ? { cancelled: false, summary: resolvedAnswer } : null)
-  const locked = useRef(false)
   const prompt = input?.prompt || input?.questions[0]?.question || title || ''
   const questions = input?.questions ?? []
   const valid = questions.every((question) => {
@@ -61,28 +87,6 @@ export function RoomChoiceCard({
       (question.selectionMode === 'multiple' ? question.options.length : 1))
   })
 
-  const submit = async (answers?: Answers, cancelled = false) => {
-    if (!input || locked.current) return
-    locked.current = true
-    setBusy(true)
-    setError('')
-    try {
-      const submittedAnswers = cancelled ? undefined : answers ??
-        (questions.length ? roomInputAnswers(input, selected, freeform) : otherUserInputAnswers(input, freeform[input.id] ?? ''))
-      const payload = cancelled ? { cancelled: true as const } : { answers: submittedAnswers! }
-      await submitRoomUserInput(input.id, payload)
-      const summary = submittedAnswers?.map((answer) => answer.value).filter(Boolean).join(' · ') ?? ''
-      setResult({ cancelled, summary })
-      // The answer is already recorded. A refresh error must never invite a second submission.
-      void onUpdated().catch(() => undefined)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      locked.current = false
-      setBusy(false)
-    }
-  }
-
   const choose = (question: RoomUserInput['questions'][number], label: string) => {
     const current = selected[question.id] ?? []
     const next = question.selectionMode === 'multiple'
@@ -90,7 +94,7 @@ export function RoomChoiceCard({
       : [label]
     setSelected((previous) => ({ ...previous, [question.id]: next }))
     setFreeform((previous) => ({ ...previous, [question.id]: '' }))
-    if (questions.length === 1 && question.selectionMode !== 'multiple') {
+    if (!confirmSelection && questions.length === 1 && question.selectionMode !== 'multiple') {
       void submit(roomInputAnswers(input!, { [question.id]: next }, {}))
     }
   }
@@ -105,7 +109,7 @@ export function RoomChoiceCard({
     <header>
       <strong>{prompt}</strong>
       <button type="button" className="direct-choice-close" aria-label={t('directChoiceClose')} disabled={busy}
-        onClick={() => void submit(undefined, true)}><X size={16} /></button>
+        onClick={() => void submit()}><X size={16} /></button>
     </header>
     {questions.map((question) => <div className="direct-choice-question" key={question.id}>
       {question.question && question.question !== prompt ? <strong>{question.question}</strong> : null}
@@ -116,7 +120,7 @@ export function RoomChoiceCard({
         return <button type="button" key={option.label} className="direct-choice-option" aria-pressed={active}
           disabled={busy || full} onClick={() => choose(question, option.label)}>
           <span className="direct-choice-indicator" aria-hidden="true">{active ? <Check size={13} /> : null}</span>
-          <span><b>{option.label}</b>{option.description ? <small>{option.description}</small> : null}</span>
+          <span><b>{option.label}</b>{confirmSelection && option.recommended ? <small>{t('projectRecommended')}</small> : null}{option.description ? <small>{option.description}</small> : null}</span>
         </button>
       })}
       <input value={freeform[question.id] ?? ''} placeholder={t('directChoiceOther')}
@@ -129,9 +133,10 @@ export function RoomChoiceCard({
     {!questions.length ? <input value={freeform[input.id] ?? ''} placeholder={t('directChoiceOther')}
       aria-label={t('directChoiceOther')} disabled={busy}
       onChange={(event) => setFreeform({ [input.id]: event.target.value })} /> : null}
-    {(questions.length !== 1 || questions[0].selectionMode === 'multiple' || Boolean(freeform[questions[0].id]?.trim())) ?
+    {(confirmSelection || questions.length !== 1 || questions[0].selectionMode === 'multiple' || Boolean(freeform[questions[0].id]?.trim())) ?
       <button type="button" className="direct-choice-submit" disabled={busy || (questions.length ? !valid : !freeform[input.id]?.trim())}
-        onClick={() => void submit()}>{t('roomsSubmitAnswer')}</button> : null}
+        onClick={() => void submit(questions.length ? roomInputAnswers(input, selected, freeform)
+          : otherUserInputAnswers(input, freeform[input.id] ?? ''))}>{t(confirmSelection ? 'projectContinue' : 'roomsSubmitAnswer')}</button> : null}
     {setupPending && onSkipSetup ? <button type="button" className="direct-choice-skip" disabled={busy}
       onClick={() => void onSkipSetup()}>{t('directSkipSetup')}</button> : null}
     {error ? <p role="alert">{error}</p> : null}

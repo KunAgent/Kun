@@ -134,6 +134,18 @@ describe('FileRaceStore', () => {
 })
 
 describe('startRace', () => {
+  it('refuses the entire race before creating workers if worktree admission fails', async () => {
+    const { deps } = await harness()
+    const createWorker = vi.fn()
+    const assertWorktreeCapacity = vi.fn(() => { throw new Error('insufficient space') })
+    const result = await startRace({ createWorker } as unknown as ManagerRuntime,
+      { ...deps, taskWorkspaces: { discard: vi.fn(), assertWorktreeCapacity }, ids: { next: () => 'race_x' } }, CTX,
+      { label: 'fix', task: 'do it', contenders: [{ harnessId: 'codex' }, { harnessId: 'kun' }] }, TOOL_CTX)
+    expect(assertWorktreeCapacity).toHaveBeenCalledWith(2)
+    expect(result).toMatchObject({ ok: false, refusal: 'workspace_unavailable', contenders: [] })
+    expect(createWorker).not.toHaveBeenCalled()
+  })
+
   it('resolves the baseline once and dispatches contenders from the same sha', async () => {
     const repo = await mkdtemp(join(tmpdir(), 'kun-race-repo-'))
     tempDirs.push(repo)

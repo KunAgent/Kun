@@ -1,9 +1,10 @@
+import { selectedPdfSentence } from './paper-sentence'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type {
   WriteEditorSelectionState,
   WriteSelectionPageRect
 } from '../../write/write-markdown-editor-types'
-import type { PaperHighlightColor, PaperRect } from '@shared/paper/paper-marks-types'
+import type { PaperHighlight, PaperHighlightColor, PaperRect } from '@shared/paper/paper-marks-types'
 import { emptyPdfSelection, selectionFromPdf } from '../../write/WritePdfPage'
 import {
   nextPaperMarkId,
@@ -18,13 +19,14 @@ export type PendingPaperSelection = {
   unitDir: string
   pdfSha256?: string
   text: string
+  sentence?: string
   page: number
   /** Normalized 0..1 rects for marks persistence. */
   rects: PaperRect[]
   /** Page-local px rects for the overlay while the popup is open. */
   localRects: WriteSelectionPageRect[]
   /** Anchor position for the floating menu (viewport coords). */
-  anchor: { x: number; y: number }
+  anchor: { x: number; y: number; top?: number }
 }
 
 /**
@@ -40,7 +42,6 @@ export function usePaperSelection({
   unitDir,
   pdfSha256,
   onSelectionChange,
-  onAutoTranslate,
   onQuoteSelection,
   onAskSelection
 }: {
@@ -49,7 +50,6 @@ export function usePaperSelection({
   unitDir: string
   pdfSha256?: string
   onSelectionChange: ((selection: WriteEditorSelectionState) => void) | undefined
-  onAutoTranslate?: (sel: PendingPaperSelection) => void
   /** Host readers route quotes/asks to their own assistant instead of Work. */
   onQuoteSelection?: (selection: PendingPaperSelection) => void
   onAskSelection?: (question: string, selection: PendingPaperSelection) => void
@@ -63,7 +63,7 @@ export function usePaperSelection({
   beginDrag: () => void
   endDrag: () => void
   clearPendingSelection: () => void
-  addHighlight: (color: PaperHighlightColor, comment?: string) => void
+  addHighlight: (color: PaperHighlightColor, comment?: string) => PaperHighlight | undefined
   addToConversation: () => void
   submitQuickAsk: (question: string) => void
   dismissPending: () => void
@@ -73,10 +73,6 @@ export function usePaperSelection({
   const [selectionRects, setSelectionRects] = useState<WriteSelectionPageRect[]>([])
   const selectionTimerRef = useRef<number | null>(null)
   const draggingRef = useRef(false)
-  const autoTranslateTimerRef = useRef<number | null>(null)
-  const autoTranslateKeyRef = useRef('')
-  const autoTranslateRef = useRef(onAutoTranslate)
-  autoTranslateRef.current = onAutoTranslate
 
   // Stable selection publisher — the document hook reloads when it changes.
   const selectionCallbackRef = useRef(onSelectionChange)
@@ -92,6 +88,9 @@ export function usePaperSelection({
   const captureSelection = useCallback((): void => {
     const root = rootRef.current
     if (!root) return
+    const native = window.getSelection()
+    if (native && !native.isCollapsed && ![native.anchorNode, native.focusNode].every((node) =>
+      node?.parentElement?.closest('.write-pdf-text-layer') && root.contains(node))) return
     const next = selectionFromPdf(root)
     publishSelection(next)
     const rects = next.rects ?? []
@@ -102,7 +101,7 @@ export function usePaperSelection({
     setSelectionRects(rects)
     const anchorRect = next.anchorRect
     const anchor = anchorRect
-      ? { x: anchorRect.left, y: anchorRect.bottom }
+      ? { x: anchorRect.left, y: anchorRect.bottom, top: anchorRect.top }
       : { x: 0, y: 0 }
     const normalized = rects.flatMap((rect): PaperRect[] => {
       const el = root.querySelector<HTMLElement>(`[data-write-pdf-page="${rect.page}"]`)
@@ -123,34 +122,13 @@ export function usePaperSelection({
     const sel: PendingPaperSelection = {
       workspaceRoot, unitDir, pdfSha256,
       text: next.text,
+      sentence: selectedPdfSentence(next.text),
       page: first?.page ?? next.pageStart ?? 1,
       rects: normalized,
       localRects: rects,
       anchor
     }
     setPending(sel)
-
-    // R1.3 auto-translate: once the selection is stable for 250ms and the
-    // text is short enough (2–2000 chars), fire the translate card without
-    // waiting for the menu. Same page+text never fires twice.
-    if (autoTranslateTimerRef.current != null) {
-      window.clearTimeout(autoTranslateTimerRef.current)
-      autoTranslateTimerRef.current = null
-    }
-    const length = sel.text.trim().length
-    if (autoTranslateRef.current && length >= 2 && length <= 2000) {
-      const key = `${sel.page}:${sel.text}`
-      if (key !== autoTranslateKeyRef.current) {
-        autoTranslateTimerRef.current = window.setTimeout(() => {
-          autoTranslateTimerRef.current = null
-          autoTranslateKeyRef.current = key
-          // The translate card replaces the selection menu.
-          setPending(null)
-          setAskOpen(false)
-          autoTranslateRef.current?.(sel)
-        }, 250)
-      }
-    }
   }, [publishSelection, rootRef, workspaceRoot, unitDir, pdfSha256])
 
   const captureSelectionSoon = useCallback((): void => {
@@ -166,32 +144,31 @@ export function usePaperSelection({
       const inside = [selection.anchorNode, selection.focusNode].some(
         (node) => node && root.contains(node)
       )
-      if (inside) captureSelectionSoon()
+      if (inside && !selection.isCollapsed) captureSelectionSoon()
     }
     window.document.addEventListener('selectionchange', onDocSelection)
     return () => {
       window.document.removeEventListener('selectionchange', onDocSelection)
       if (selectionTimerRef.current != null) window.clearTimeout(selectionTimerRef.current)
-      if (autoTranslateTimerRef.current != null) window.clearTimeout(autoTranslateTimerRef.current)
     }
   }, [captureSelectionSoon, rootRef])
 
+  // A host can supply a new ref wrapper on each render. Reset only on document changes.
+  const currentRoot = useRef(rootRef)
+  currentRoot.current = rootRef
   const clearPendingSelection = useCallback((): void => {
-    if (autoTranslateTimerRef.current != null) {
-      window.clearTimeout(autoTranslateTimerRef.current)
-      autoTranslateTimerRef.current = null
-    }
+    if (selectionTimerRef.current != null) window.clearTimeout(selectionTimerRef.current)
     setPending(null)
     setAskOpen(false)
     setSelectionRects([])
-    window.getSelection()?.removeAllRanges()
+    const native = window.getSelection()
+    if (native?.anchorNode && currentRoot.current.current?.contains(native.anchorNode)) native.removeAllRanges()
     publishSelection(emptyPdfSelection())
   }, [publishSelection])
 
   // A pending passage belongs to the exact viewer bytes that captured it.
   useEffect(() => {
     clearPendingSelection()
-    autoTranslateKeyRef.current = ''
   }, [workspaceRoot, unitDir, pdfSha256, clearPendingSelection])
 
   const selectionMatches = useCallback((selected: PendingPaperSelection): boolean => Boolean(pdfSha256 &&
@@ -201,18 +178,14 @@ export function usePaperSelection({
   useEffect(() => {
     if (!pending) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') clearPendingSelection()
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[data-paper-translation-settings]')) clearPendingSelection()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [pending, clearPendingSelection, pdfSha256, unitDir, selectionMatches, workspaceRoot])
+  }, [pending, clearPendingSelection])
 
   const beginDrag = useCallback((): void => {
     draggingRef.current = true
-    if (autoTranslateTimerRef.current != null) {
-      window.clearTimeout(autoTranslateTimerRef.current)
-      autoTranslateTimerRef.current = null
-    }
     setPending(null)
     setAskOpen(false)
     setSelectionRects([])
@@ -223,7 +196,7 @@ export function usePaperSelection({
     captureSelectionSoon()
   }, [captureSelectionSoon])
 
-  const addHighlight = useCallback((color: PaperHighlightColor, comment?: string): void => {
+  const addHighlight = useCallback((color: PaperHighlightColor, comment?: string): PaperHighlight | undefined => {
     if (!pending || !selectionMatches(pending) || usePaperMarksStore.getState().unitDir !== unitDir || usePaperMarksStore.getState().workspaceRoot !== workspaceRoot) return
     const mark = newPaperHighlight({
       color,
@@ -235,7 +208,8 @@ export function usePaperSelection({
     if (comment) mark.comment = comment
     usePaperMarksStore.setState((s) => ({ items: [...s.items, mark], dirty: true }))
     clearPendingSelection()
-  }, [pending, clearPendingSelection, pdfSha256, unitDir, selectionMatches, workspaceRoot])
+    return mark
+  }, [pending, clearPendingSelection, pdfSha256, selectionMatches, unitDir, workspaceRoot])
 
   // The passage becomes a quote chip (with its page) on the Work assistant's
   // composer, like a selection in any document; the panel opens on it.

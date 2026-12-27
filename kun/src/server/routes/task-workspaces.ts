@@ -11,7 +11,8 @@ import {
   DiscardTaskWorkspaceRequestSchema,
   IntegrateTaskWorkspaceRequestSchema,
   KeepTaskWorkspaceRequestSchema,
-  ReclaimTaskWorkspaceRequestSchema
+  ReclaimTaskWorkspaceRequestSchema,
+  StorageReclaimRequestSchema
 } from '../../contracts/task-workspace.js'
 import { TaskWorkspaceError, type TaskWorkspaceService } from '../../workspace-tasks/task-workspace-service.js'
 import {
@@ -24,6 +25,8 @@ import {
   TaskWorkspaceDiscardPending
 } from '../../workspace-tasks/task-workspace-integration.js'
 import { captureReviewRevision } from '../../workspace-tasks/review-revision.js'
+import type { ServerRuntime } from './server-runtime.js'
+import { wakeChiefAfterTopicBriefAnswers } from './topic-brief.js'
 
 /** Task-workspace HTTP handlers. */
 
@@ -310,7 +313,8 @@ export async function taskWorkspaceIntegratePreviewResponse(
 export async function integrateTaskWorkspaceResponse(
   service: TaskWorkspaceService,
   request: Request,
-  workspaceId: string
+  workspaceId: string,
+  runtime?: ServerRuntime
 ): Promise<JsonResponse> {
   const body = await request.json().catch(() => undefined)
   const parsed = IntegrateTaskWorkspaceRequestSchema.safeParse(body ?? {})
@@ -319,6 +323,25 @@ export async function integrateTaskWorkspaceResponse(
   }
   try {
     const result = await service.integrate(workspaceId, parsed.data.mode, parsed.data.previewToken)
+    if (
+      runtime?.topicBriefService &&
+      (result.outcome === 'applied' || result.outcome === 'merged' || result.record.state === 'integrated')
+    ) {
+      const ownerThreadId = result.record.ownerThreadId
+      const resolved = await runtime.topicBriefService.resolveWaitingForWorkspace(
+        ownerThreadId,
+        result.record,
+        `Integrated ${result.record.label ?? result.record.workspaceId}`
+      ).catch(() => null)
+      if (resolved && resolved.resolvedItems.length > 0) {
+        await wakeChiefAfterTopicBriefAnswers(
+          runtime,
+          ownerThreadId,
+          resolved.brief,
+          resolved.resolvedItems
+        )
+      }
+    }
     return jsonResponse({
       record: result.record,
       outcome: result.outcome,
@@ -351,9 +374,11 @@ export async function discardTaskWorkspaceResponse(
 
 export async function taskWorkspaceReclaimPreviewResponse(
   service: TaskWorkspaceService,
-  workspaceId: string
+  workspaceId: string,
+  pressure = false
 ): Promise<JsonResponse> {
   try {
+    if (pressure) return jsonResponse(await service.previewStorage(workspaceId))
     return jsonResponse({ preview: await service.previewReclaim(workspaceId) })
   } catch (error) {
     return serviceError(error)
@@ -364,12 +389,21 @@ export async function reclaimTaskWorkspaceResponse(
   service: TaskWorkspaceService,
   request: Request,
   workspaceId: string,
-  legacyCleanup = false
+  mode: 'manual' | 'legacy' | 'pressure' | 'quarantine' = 'manual'
 ): Promise<JsonResponse> {
-  const parsed = ReclaimTaskWorkspaceRequestSchema.safeParse(await request.json().catch(() => undefined))
+  const parsed = (mode === 'pressure' ? StorageReclaimRequestSchema : ReclaimTaskWorkspaceRequestSchema).safeParse(await request.json().catch(() => undefined))
   if (!parsed.success) return ERRORS.validation('reclaim requires a fresh preview version', parsed.error.issues)
   try {
-    const record = legacyCleanup
+    if (mode === 'quarantine') {
+      return jsonResponse({ workspaceId, quarantined: await service.quarantineResidue(workspaceId, parsed.data.version) })
+    }
+    if (mode === 'pressure') {
+      const removeBranch = 'deleteMergedBranch' in parsed.data && parsed.data.deleteMergedBranch === true
+      const record = await service.reclaimPressure(workspaceId, parsed.data.version, removeBranch)
+      return jsonResponse({ workspaceId, reclaimed: record.reclamation?.status === 'reclaimed',
+        ...(removeBranch ? { branchKept: record.reclamation?.branchKept } : {}) })
+    }
+    const record = mode === 'legacy'
       ? await service.cleanupIntegrated(workspaceId, parsed.data.version)
       : await service.reclaim(workspaceId, parsed.data.version)
     return jsonResponse({ record })

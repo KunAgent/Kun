@@ -323,27 +323,19 @@
 
 .rooms-composer-recipient { max-width: 150px; border-color: transparent; }
 .room-permission-picker.is-compact { margin: 0; padding: 0; width: auto; min-width: 0; }
-.rooms-private-badge {
-  flex: none;
-  padding: 3px 7px;
-  border-radius: 7px;
-  background: var(--ds-surface-hover);
-  color: var(--ds-text-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
 .direct-workspace-control {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
   max-width: 190px;
-  padding: 5px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: 8px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 10px;
   color: var(--ds-text-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
+.direct-workspace-control:hover { background: var(--ds-surface-hover); color: var(--ds-text); }
 .direct-workspace-control > svg { flex: none; }
 .direct-workspace-control > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rooms-workspace[data-room-surface='agent-chat'] .rooms-composer { padding: 12px 24px 20px; }
@@ -373,7 +365,6 @@
   .rooms-composer-model { max-width: 220px; }
 }
 @media (max-width: 520px) {
-  .rooms-private-badge { display: none; }
   .direct-workspace-control { max-width: 112px; }
 }
 

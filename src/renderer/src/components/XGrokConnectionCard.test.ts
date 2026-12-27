@@ -57,10 +57,10 @@ describe('X Grok installation guidance', () => {
 
     expect(action('roomsAppsAuthorize')).toBeUndefined()
     await act(async () => action('roomsXCopyInstallCommand')!.click())
-    expect(copy).toHaveBeenCalledWith('curl -fsSL https://x.ai/cli/install.sh | bash -s -- 1.0.106')
+    expect(copy).toHaveBeenCalledWith('curl -fsSL https://x.ai/cli/unified/install.sh | bash')
     const guide = container.querySelector('a')!
     await act(async () => guide.click())
-    expect(openExternal).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/github\.com\/xai-org\/grok-build\/.+#installation$/))
+    expect(openExternal).toHaveBeenCalledWith('https://docs.grok.com/build/overview')
 
     await act(async () => action('roomsXRecheckCli')!.click())
     expect(checkApp).toHaveBeenCalledWith('x')
@@ -71,7 +71,7 @@ describe('X Grok installation guidance', () => {
   it('shows a PowerShell command on Windows', async () => {
     await render('win32', missing)
     expect(container.textContent).toContain('roomsXInstallPowerShell')
-    expect(container.querySelector('code')?.textContent).toBe("$env:GROK_VERSION = '1.0.106'; irm https://x.ai/cli/install.ps1 | iex")
+    expect(container.querySelector('code')?.textContent).toBe('irm https://x.ai/cli/unified/install.ps1 | iex')
   })
 
   it('links to version instructions for an existing incompatible installation', async () => {

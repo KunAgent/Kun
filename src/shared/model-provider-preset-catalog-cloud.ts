@@ -1,5 +1,7 @@
 import type { ModelProviderEndpointsV1 } from './app-settings-types'
 import type { ModelProviderPreset, ModelProviderTokenPlanRegion } from './model-provider-preset-types'
+import { DEEPSEEK_REASONING } from './model-provider-preset-types'
+import { visionChatProfile } from './model-provider-preset-profile-builders'
 
 /**
  * Fourth batch: Chinese and global cloud platforms with several plans or
@@ -32,6 +34,12 @@ function yylx(id: string, name: string, host: string): ModelProviderTokenPlanReg
 }
 
 const QIANFAN_PLANS = [qianfanPlan('personal', 'Personal', 'personal'), qianfanPlan('team', 'Enterprise', 'team')]
+
+/**
+ * Explicit declaration for the Qianfan and Huawei token plans only (#1513).
+ * A model id in the discovery catalog does not establish relay vision support.
+ */
+const DEEPSEEK_V41_FLASH_VISION_PROFILE = visionChatProfile(1_000_000, DEEPSEEK_REASONING)
 const TOKENHUB_REGIONS = [tokenhub('cn', 'China', 'tokenhub.tencentmaas.com'), tokenhub('intl', 'Global', 'tokenhub-intl.tencentmaas.com')]
 const BEDROCK_REGIONS = ['us-east-1', 'us-east-2', 'us-west-2', 'eu-central-1', 'eu-west-1', 'ap-northeast-1', 'ap-southeast-1']
   .map(bedrock)
@@ -62,6 +70,9 @@ export const MODEL_PROVIDER_PRESETS_CLOUD: ModelProviderPreset[] = [
       endpointFormat: 'chat_completions',
       models: ['qianfan-code-latest', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v3.2',
         'glm-5.3', 'glm-5.3-flash', 'glm-5.2', 'glm-5.1', 'glm-5'],
+      modelProfiles: {
+        'deepseek-v4.1-flash': DEEPSEEK_V41_FLASH_VISION_PROFILE
+      },
       apiKeyUrl: 'https://console.bce.baidu.com/qianfan/resource/token-plan'
     },
     docsUrl: 'https://cloud.baidu.com/doc/qianfan/s/Dmrabu8b6',
@@ -82,6 +93,9 @@ export const MODEL_PROVIDER_PRESETS_CLOUD: ModelProviderPreset[] = [
       endpoints: { chat_completions: `${HUAWEI}/plan/v2`, messages: `${HUAWEI}/plan/anthropic` },
       endpointFormat: 'chat_completions',
       models: ['glm-5.3', 'glm-5.1', 'kimi-k2.6', 'deepseek-v4.1-flash', 'deepseek-v4-flash'],
+      modelProfiles: {
+        'deepseek-v4.1-flash': DEEPSEEK_V41_FLASH_VISION_PROFILE
+      },
       apiKeyUrl: 'https://console.huaweicloud.com/modelarts/?#/model-studio/authmanage'
     },
     docsUrl: 'https://support.huaweicloud.com/usermanual-maas/maas_01_0001.html',

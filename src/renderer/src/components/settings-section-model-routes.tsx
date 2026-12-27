@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import { settingsButtonClass } from './settings-button'
 import type { ModelProviderSettingsV1, ModelRoutePoolV1, ModelRouteStrategy } from '@shared/app-settings'
 import {
@@ -218,9 +219,9 @@ export function ModelRoutesSettings({
     setActiveTab('models')
   }
 
-  const removePool = (): void => {
+  const removePool = async (): Promise<void> => {
     if (!selected) return
-    if (typeof globalThis.confirm === 'function' && !globalThis.confirm(t('modelRoutes.confirmDeleteModel', { modelId: selected.modelId }))) return
+    if (!await confirmDialog(t('modelRoutes.confirmDeleteModel', { modelId: selected.modelId }), undefined, t('modelRoutes.deleteModel'), { presentation: 'delete' })) return
     const next = settings.routePools.filter((pool) => pool.id !== selected.id)
     onChange({ ...settings, routePools: next })
     setSelectedId(next[0]?.id ?? '')

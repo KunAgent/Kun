@@ -6,9 +6,11 @@ import type {
   ProviderQuotaEntry,
   ProviderQuotaMetric
 } from '@shared/provider-quota'
+import { openCodeGoQuotaNote } from '../../../../../kun/src/contracts/provider-quota-model'
 import { quotaResetReminders } from '@shared/provider-quota-reminders'
 import { ProviderIcon } from '../provider-icon'
 import { formatProviderLocalCostAmount } from '../provider-local-cost-summary'
+import { quotaBalanceFigure, quotaEntryKey, quotaPercentFigure } from './QuotaNumber'
 import {
   QuotaBarMeter,
   QuotaRingMeter,
@@ -19,7 +21,6 @@ import {
   quotaWindowLabel
 } from './QuotaMeter'
 import {
-  formatPercent,
   formatQuotaAmount,
   groupQuotaMetrics,
   isMeterMetric,
@@ -156,7 +157,9 @@ export function QuotaDetailRow({ metric, now, locale }: { metric: ProviderQuotaM
   return (
     <div className="kq-detail-row" data-quota-metric={metric.id}>
       <span>{quotaWindowLabel(metric, t)}</span>
-      <strong>{formatQuotaAmount(amount, metric.unit, locale)}</strong>
+      <strong>
+        {metric.remaining !== undefined ? quotaBalanceFigure(metric, locale) : formatQuotaAmount(amount, metric.unit, locale)}
+      </strong>
       {reset ? <small>{reset}</small> : null}
     </div>
   )
@@ -230,6 +233,7 @@ export function QuotaAllowanceCard({
 
   return (
     <article
+      key={quotaEntryKey(entry)}
       className="kq-card"
       data-variant={variant}
       data-quota-provider={entry.providerId}
@@ -327,11 +331,11 @@ export function QuotaBalanceGrid({
               {clickable ? <ArrowUpRight className="kq-balance-arrow" aria-hidden="true" strokeWidth={1.8} /> : null}
             </span>
             <strong className="kq-balance-amount">
-              {balance?.remaining !== undefined ? formatQuotaAmount(balance.remaining, balance.unit, locale) : '—'}
+              {balance ? quotaBalanceFigure(balance, locale) : '—'}
             </strong>
             {others.map((metric) => (
               <span key={metric.id} className="kq-balance-extra">
-                {quotaWindowLabel(metric, t)} {formatQuotaAmount(metric.remaining!, metric.unit, locale)}
+                {quotaWindowLabel(metric, t)} {quotaBalanceFigure(metric, locale)}
               </span>
             ))}
             {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={locale} /> : null}
@@ -339,7 +343,7 @@ export function QuotaBalanceGrid({
         )
         return clickable ? (
           <button
-            key={entry.providerId}
+            key={quotaEntryKey(entry)}
             type="button"
             className="kq-balance"
             data-quota-provider={entry.providerId}
@@ -349,7 +353,7 @@ export function QuotaBalanceGrid({
             {body}
           </button>
         ) : (
-          <div key={entry.providerId} className="kq-balance" data-quota-provider={entry.providerId}>
+          <div key={quotaEntryKey(entry)} className="kq-balance" data-quota-provider={entry.providerId}>
             {body}
           </div>
         )
@@ -404,13 +408,14 @@ export function QuotaProblemList({
         const updatedText = entry.status === 'error' ? formatLastUpdated(entry.updatedAt, now, locale) : undefined
         const subtitle = updatedText ? t('usagePanelLastUpdatedAt', { time: updatedText }) : account
         const staleMeters = entry.status === 'error' ? entry.metrics.filter(isMeterMetric).slice(0, 2) : []
-        const message = guideUrl && entry.presetId === 'gemini-subscription' && !entry.source
+        const message = entry.presetId === 'opencode-go' ? openCodeGoQuotaNote(/^zh/i.test(locale ?? ''))
+          : guideUrl && entry.presetId === 'gemini-subscription' && !entry.source
           ? t('usagePanelAntigravityQuotaHint')
           : entry.message || (credentials ? t('providerQuotaMissingCredentialsHint')
             : entry.status === 'available' ? t('providerQuotaNoMetrics') : t('providerQuotaLoadFailed'))
         const tone = credentials ? 'warn' : guideUrl || entry.status === 'available' ? 'neutral' : 'danger'
         return (
-          <div key={entry.providerId} className="kq-problem" data-quota-provider={entry.providerId} data-status={entry.status}>
+          <div key={quotaEntryKey(entry)} className="kq-problem" data-quota-provider={entry.providerId} data-status={entry.status}>
             <div className="kq-problem-head">
               <span className="kq-card-icon">
                 <ProviderIcon presetId={entry.presetId} providerId={entry.providerId} size={15} />
@@ -436,7 +441,7 @@ export function QuotaProblemList({
                     <div key={metric.id} className="kq-problem-stale-row" data-severity={quotaSeverity(used)}>
                       <div>
                         <span>{quotaWindowLabel(metric, t)}</span>
-                        <span>{formatPercent(fill)}</span>
+                        <span>{quotaPercentFigure(metric, mode, fill)}</span>
                       </div>
                       <span className="kq-track">
                         <span className="kq-fill" style={{ width: `${fill}%` }} />

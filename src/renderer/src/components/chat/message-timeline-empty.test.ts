@@ -62,16 +62,6 @@ describe('MessageTimelineEmptyHero — chat init welcome', () => {
     expect(html).not.toContain('ds-composer-shell')
     expect(html).not.toContain('ds-composer-task-profile')
   })
-
-  it('keeps the static welcome copy visible in focus mode without restoring the usage panel', () => {
-    const html = renderEmptyHero({ focusModeEnabled: true })
-
-    expect(html).toContain('ds-chat-empty-hero')
-    expect(html).toContain('What would you like to do with Kun today?')
-    expect(html).toContain('Start with an idea, build it with code, or explore a design.')
-    expect(html).not.toContain('ds-kun-state-')
-    expect(html).not.toContain('ds-initial-usage-heatmap')
-  })
 })
 
 describe('MessageTimelineEmptyHero — runtime status on the chat home', () => {
@@ -135,6 +125,12 @@ describe('MessageTimelineEmptyHero — runtime status on the chat home', () => {
     expect(errored).not.toContain('ds-kun-state-')
   })
 
+  it('keeps the connected channel welcome free of mascot artwork', () => {
+    const html = renderEmptyHero({ route: 'claw', ready: true })
+    expect(html).toContain('<h1')
+    expect(html).not.toContain('ds-kun-state-')
+  })
+
   it('keeps the channel-specific recovery hero on the Claw route', () => {
     const html = renderEmptyHero({ route: 'claw', ready: false })
 
@@ -150,6 +146,7 @@ describe('MessageTimelineEmptyHero — runtime status on the chat home', () => {
       runtimeError: i18n.t('common:runtimePortConflict')
     })
 
+    expect(html).not.toContain('ds-kun-state-')
     expect(html).toContain('Choose working directory')
     expect(html).toContain('data-runtime-home-status')
     expect(html).toContain('Cannot connect to the local runtime')
@@ -161,6 +158,7 @@ describe('MessageTimelineEmptyHero — runtime status on the chat home', () => {
   it('does not show runtime status on the workspace picker once the runtime is ready', () => {
     const html = renderEmptyHero({ ready: true, hasWorkspace: false })
 
+    expect(html).not.toContain('ds-kun-state-')
     expect(html).toContain('Choose working directory')
     expect(html).not.toContain('data-runtime-home-status')
     expect(html).not.toContain('Retry')

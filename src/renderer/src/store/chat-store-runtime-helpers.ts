@@ -17,6 +17,8 @@ import { ensureThreadBinding } from './review-store'
 import type { TaskWorkspaceThreadEvent } from '@shared/task-workspace'
 import type { ChatState } from './chat-store-types'
 import { emptyLiveProjection } from './chat-store-live-projection'
+import { threadHasComposerDraft } from './composer-drafts'
+import { composerSpeedState, readThreadComposerSpeed } from './thread-composer-speed'
 import { queuedTaskWorkspaceMatches, queuedTaskWorkspaceRequirement, rememberQueuedTaskWorkspace } from './task-workspace-queue-identity'
 
 type ThreadDetailProviderLike = {
@@ -29,7 +31,7 @@ export function threadBelongsToWorkspace(
 ): boolean {
   const normalizedWorkspace = normalizeWorkspaceRoot(workspaceRoot)
   if (!normalizedWorkspace) return false
-  return normalizeWorkspaceRoot(thread.workspace) === normalizedWorkspace
+  return workspaceRootScopeKey(thread.workspace) === workspaceRootScopeKey(normalizedWorkspace)
 }
 
 export function hasPendingRuntimeWork(block: ChatBlock): boolean {
@@ -77,6 +79,7 @@ function assistantBlockHasVisibleContent(block: Extract<ChatBlock, { kind: 'assi
 const TERMINAL_INTERRUPTION_ERROR_CODES = new Set([
   'owner_lease_expired',
   'orphaned_after_restart',
+  'turn_step_limit',
   'turn_wall_time_limit',
   'extension_budget_exhausted'
 ])
@@ -176,6 +179,23 @@ export function findLatestUserBlockId(blocks: ChatBlock[]): string | null {
     if (block?.kind === 'user') return block.id
   }
   return null
+}
+
+// These fields can arrive long after admission, even after a different turn has started.
+export function isTurnMetadataUpdate(event: UserMessageEventPayload): boolean {
+  return !event.startedAt && Boolean(event.meta?.turnChangedPaths || event.meta?.ultra)
+}
+
+export function patchTurnMetadata(blocks: ChatBlock[], event: UserMessageEventPayload): ChatBlock[] {
+  const { turnChangedPaths, ultra } = event.meta ?? {}
+  const target = blocks.find(block => block.kind === 'user' && block.id === event.itemId) ??
+    (ultra && event.turnId ? blocks.find(block => block.kind === 'user' && isOptimisticUserBlockId(block.id) &&
+      (block.turnId ?? block.meta?.turnId) === event.turnId) : undefined)
+  if (!target) return blocks
+  return blocks.map(block => block === target && block.kind === 'user' ? {
+    ...block,
+    meta: { ...block.meta, ...(turnChangedPaths ? { turnChangedPaths } : {}), ...(ultra ? { ultra } : {}) }
+  } : block)
 }
 
 export function upsertUserBlock(blocks: ChatBlock[], ev: UserMessageEventPayload): ChatBlock[] {
@@ -313,6 +333,8 @@ export function clearedThreadSelection(): Pick<
   | 'activeThreadId'
   | 'lastContextSnapshot'
   | 'composerCollaborationEnabled'
+  | 'composerSpeedTier'
+  | 'composerFastMode'
   | 'threadLoadingId'
   | 'threadRefreshingId'
   | 'threadHistoryCursor'
@@ -348,6 +370,7 @@ export function clearedThreadSelection(): Pick<
 > {
   return {
     activeThreadId: null,
+    ...composerSpeedState(),
     lastContextSnapshot: null,
     composerCollaborationEnabled: true,
     threadLoadingId: null,
@@ -386,29 +409,22 @@ export async function findReusableEmptyThreadId(
   const normalizedWorkspace = normalizeWorkspaceRoot(workspaceRoot)
   if (!normalizedWorkspace) return null
   const usable = (thread: NormalizedThread): boolean =>
+    threadBelongsToWorkspace(thread, normalizedWorkspace) &&
+    thread.titleAuto !== false && shouldAutoTitleThread(thread) &&
     isThreadAvailableForNewSession(thread) && isReusableThread(thread)
-
   const activeThread = state.activeThreadId
     ? state.threads.find((thread) => thread.id === state.activeThreadId)
     : null
   if (
     activeThread &&
     usable(activeThread) &&
-    shouldAutoTitleThread(activeThread) &&
-    normalizeWorkspaceRoot(activeThread.workspace) === normalizedWorkspace &&
     activeThreadIsUntouched(state)
   ) {
     return activeThread.id
   }
 
   const candidates = state.threads
-    .filter(
-      (thread) =>
-        thread.id !== activeThread?.id &&
-        usable(thread) &&
-        shouldAutoTitleThread(thread) &&
-        normalizeWorkspaceRoot(thread.workspace) === normalizedWorkspace
-    )
+    .filter((thread) => thread.id !== activeThread?.id && usable(thread))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 
   // The thread list already says which threads never accepted a turn, so New
@@ -437,7 +453,9 @@ export async function findReusableEmptyThreadId(
  * team or worker binding, and no running turn. Archiving hides it entirely.
  */
 export function isThreadAvailableForNewSession(thread: NormalizedThread): boolean {
-  if (thread.archived === true) return false
+  if (thread.archived === true || threadHasComposerDraft(thread.id)) return false
+  if (thread.historyRefId || thread.forkedFromThreadId || thread.scheduledTurnCount) return false
+  if (!thread.turnCount && readThreadComposerSpeed(thread.id).composerSpeedTier !== 'standard') return false
   if (thread.roomContext || thread.workbenchOrigin || thread.taskOrigin || thread.executionUnit) return false
   if (thread.relation === 'side' || thread.relation === 'task' || thread.relation === 'fork') return false
   if (thread.status && runtimeStatusLooksRunning(thread.status)) return false
@@ -453,14 +471,19 @@ export function isThreadAvailableForNewSession(thread: NormalizedThread): boolea
 export function activeThreadIsUntouched(
   state: Pick<ChatState,
     'busy' | 'busyUnconfirmed' | 'blocks' | 'queuedMessages' | 'threadLoadingId' |
-    'threadRefreshingId' | 'activeThreadId' | 'lastSeq'>
+    'threadRefreshingId' | 'activeThreadId' | 'lastSeq' | 'threads' | 'currentTurnId'>
 ): boolean {
-  if (state.busy || state.busyUnconfirmed) return false
+  if (state.busy || state.busyUnconfirmed || state.currentTurnId) return false
   if (state.queuedMessages.length > 0) return false
   if (state.activeThreadId && state.threadLoadingId === state.activeThreadId) return false
   if (state.activeThreadId && state.threadRefreshingId === state.activeThreadId) return false
-  // Any recorded event means the thread is not the blank page it looks like.
-  if ((state.lastSeq ?? 0) > 0) return false
+  const active = state.threads.find((thread) => thread.id === state.activeThreadId)
+  const verdict = active ? listedThreadEmptiness(active) : 'unknown'
+  if (verdict === 'used') return false
+  // thread_created and metadata updates advance the event cursor before the
+  // first message. Only trust a nonzero cursor with an explicitly empty row
+  // and an empty projection; legacy rows without a turn count stay guarded.
+  if ((state.lastSeq ?? 0) > 0) return verdict === 'empty' && state.blocks.length === 0
   if (threadHasUserMessage(state.blocks)) return false
   return !threadHasPendingRuntimeWork(state.blocks)
 }

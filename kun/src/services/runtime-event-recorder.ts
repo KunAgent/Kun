@@ -57,6 +57,18 @@ export class RuntimeEventRecorder {
     this.options = options
   }
 
+  memoryStats() {
+    let graphEvents = 0
+    for (const events of this.graphEvents.values()) graphEvents += events.size
+    return {
+      sequenceThreads: this.lastIssuedSeq.size,
+      committingThreads: this.commitQueues.size,
+      graphThreads: this.graphEvents.size,
+      graphEvents,
+      observers: this.options.observers?.length ?? 0
+    }
+  }
+
   /**
    * Late-bound observer registration for compositions built after the
    * recorder (e.g. the ADE manager runtime). `notifyObservers` reads the

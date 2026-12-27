@@ -1,6 +1,6 @@
 import { RoomExecutionPolicySchema } from './room-permissions.js'
 import { z } from 'zod'
-import { ConversationKind, ParticipantAgentId, AgentModelRef } from './agent-identities.js'
+import { ConversationKind, ParticipantAgentId, AgentModelRef, KUN_DEFAULT_AGENT_ID } from './agent-identities.js'
 import { SubagentProfileConfig } from './capabilities-core.js'
 import { RoomAvatarReferenceSchema, RoomContentReferenceSchema } from './room-content.js'
 import { AgentWorkbenchPolicySchema } from './workbench-policy.js'
@@ -70,7 +70,21 @@ export const RoomRepositorySchema = z.object({
 }).strict()
 export type RoomRepository = z.infer<typeof RoomRepositorySchema>
 
+/** A project owns one private Lead. Sharing does not grant execution or IM permission. */
+export const RoomProjectSchema = z.object({
+  goal: z.string().trim().min(1).max(4000),
+  acceptance: z.string().trim().max(2000).default(''),
+  memory: z.string().trim().max(8000).default(''),
+  priority: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+  paused: z.boolean().default(false),
+  shareWithKun: z.boolean().default(false),
+  dailyBrief: z.boolean().default(false),
+  notifyIm: z.boolean().default(false)
+}).strict().refine(p => p.shareWithKun || !(p.dailyBrief || p.notifyIm), 'Enable project sharing before reminders')
+export type RoomProject = z.infer<typeof RoomProjectSchema>
+
 export const RoomSchema = z.object({
+  project: RoomProjectSchema.optional(),
   conversationKind: ConversationKind.optional(),
   participantAgentIds: z.array(ParticipantAgentId).max(100).optional(),
   privateExecutionPolicy: RoomExecutionPolicySchema.optional(),
@@ -105,6 +119,8 @@ export const RoomSchema = z.object({
   const members = new Set(room.members.map((member) => member.id))
   const repositories = new Set(room.repositories.map((repository) => repository.id))
   const agents = room.members.filter((member) => member.participantAgentId && !member.removedAt).map((member) => member.participantAgentId)
+  if (room.project && (room.conversationKind !== 'user_agent' || agents.length !== 1 || room.members.length !== 1 ||
+    agents[0] === KUN_DEFAULT_AGENT_ID)) issue('a project requires a dedicated Lead')
   if (new Set(agents).size !== agents.length) issue('duplicate agent membership')
   if (members.size !== room.members.length) issue('duplicate member identifiers')
   if (repositories.size !== room.repositories.length) issue('duplicate repository identifiers')
@@ -128,6 +144,8 @@ export const RoomSchema = z.object({
 export type Room = z.infer<typeof RoomSchema>
 
 export const SendRoomMessageSchema = z.object({
+  /** Opt in only on the Conversations surface; never inferred from shared history. */
+  projectAssistant: z.literal(true).optional(),
   clientRequestId: RoomIdSchema,
   rootRequestId: RoomIdSchema.optional(),
   executionIntent: z.enum(['auto', 'discussion', 'execute']).default('auto'),

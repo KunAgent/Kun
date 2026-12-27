@@ -152,6 +152,10 @@ export function userMessageStream(
   text: string,
   images: ReadonlyArray<{ mediaType: string; base64: string }>
 ): AsyncIterable<unknown> {
+  return { [Symbol.asyncIterator]: async function* () { yield sdkUserInput(text, images) } }
+}
+
+export function sdkUserInput(text: string, images: ReadonlyArray<{ mediaType: string; base64: string }> = []) {
   const content: Array<Record<string, unknown>> = []
   if (text.trim()) content.push({ type: 'text', text })
   for (const image of images) {
@@ -160,15 +164,12 @@ export function userMessageStream(
       source: { type: 'base64', media_type: image.mediaType, data: image.base64 }
     })
   }
-  const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
-  return {
-    [Symbol.asyncIterator]: async function* () {
-      yield message
-    }
-  }
+  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as const
 }
 
 export interface SdkRuntimeDeps {
+  openDelegatedSteering?(threadId: string, turnId: string): import('../../services/delegated-steering.js').DelegatedSteering
+  resolveSteeringImages?(threadId: string, workspace: string, ids: readonly string[]): Promise<NonNullable<SdkTurnContext['images']>>
   readiness?: Pick<import('../../harness/harness-readiness.js').HarnessReadinessService, 'validateTurn'>
   /** True when this runtime owns the given provider (kind: 'agent-sdk'). */
   handlesProvider(providerId: string | undefined): boolean

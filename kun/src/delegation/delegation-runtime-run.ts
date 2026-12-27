@@ -111,6 +111,7 @@ export class DelegationRuntimeRun extends DelegationRuntimeBase {
     guiExcalidrawCanvas?: boolean
     returnFormat?: ChildReturnFormat
     /** Strict budgeted source-only retrieval mode used by Fast Context. */
+    ultraInvestigation?: boolean
     fastContext?: boolean
     /** Original task grouping retained in the child record and evidence pack. */
     fastContextTasks?: readonly import('./fast-context-evidence.js').FastContextTask[]
@@ -330,13 +331,11 @@ export class DelegationRuntimeRun extends DelegationRuntimeBase {
       ...(input.launcher ? { launcher: input.launcher } : {}),
       status: 'queued',
       resumable: false,
-      childSeq: this.nextChildSeq(id),
+      childSeq: ++this.childSeq,
       createdAt: queuedAt,
       updatedAt: queuedAt
     })
-    this.ownedChildIds.add(record.id)
-    await this.options.store.upsert(record)
-    await this.recordChildEvent(record)
+    await this.persistQueuedChild(record)
     // Surface allocation as queued. Running is emitted only after a scheduler
     // slot has actually been acquired.
     await notifyLifecycle(input.onQueued, record)
@@ -356,9 +355,13 @@ export class DelegationRuntimeRun extends DelegationRuntimeBase {
           error: 'child run aborted before detached execution started',
           updatedAt: this.now()
         })
-        await this.options.store.upsert(record)
-        await this.recordChildEvent(record)
-        return record
+        try {
+          await this.options.store.upsert(record)
+          await this.recordChildEvent(record)
+          return record
+        } finally {
+          this.ownedChildIds.delete(record.id)
+        }
       }
       // Spawn an independent signal so the parent turn's signal aborting
       // doesn't reach into the background run. The user can still cancel
@@ -479,6 +482,7 @@ export class DelegationRuntimeRun extends DelegationRuntimeBase {
       resolvedReasoningEffort,
       resolvedServiceTier,
       returnFormat,
+      ultraInvestigation: input.ultraInvestigation,
       fastContext: input.fastContext === true,
       fastContextTasks: input.fastContextTasks,
       fastContextHintPaths: input.fastContextHintPaths,
@@ -502,17 +506,14 @@ export class DelegationRuntimeRun extends DelegationRuntimeBase {
     const first = await Promise.race([
       execution.then((settled) => ({ kind: 'settled' as const, settled })),
       detached.then(() => ({ kind: 'detached' as const }))
-    ])
-    if (first.kind === 'settled') {
+    ]).finally(() => {
       control.unlinkParent()
-      this.foregroundChildren.delete(record.id)
-      return first.settled
-    }
+      if (this.foregroundChildren.get(record.id) === control) this.foregroundChildren.delete(record.id)
+    })
+    if (first.kind === 'settled') return first.settled
 
     // The tool call is released immediately, while the same child execution
     // continues under the detached controller and reports back on completion.
-    control.unlinkParent()
-    this.foregroundChildren.delete(record.id)
     void execution
       .then((settled) => this.notifyDetachedChild(settled))
       .catch(() => undefined)

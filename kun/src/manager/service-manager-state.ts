@@ -21,6 +21,7 @@ import {
   type VerifiedForcedRuntimeOwner
 } from './forced-runtime-recovery.js'
 import { sameCanonicalPath } from './canonical-path.js'
+import { reconcileExpiredThreadLeases } from './expired-thread-lease-reconciliation.js'
 import {
   ManagerResourceLeaseRegistry,
   ManagerResourceFenceSchema,
@@ -67,7 +68,7 @@ export const ArtifactStoreOperationSchema = z.enum([
 export const MemoryStoreOperationSchema = z.enum([
   'relationContext',
   'relations',
-  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'isForgotten', 'erasureReceipt', 'previewImpact',
+  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'timeline', 'isForgotten', 'erasureReceipt', 'previewImpact',
   'create', 'createWithId', 'update', 'delete', 'purge', 'list', 'listDirectives', 'retrieve', 'diagnostics',
   'feedbackReady', 'feedbackAppend', 'feedbackEvent', 'feedbackAggregate',
   'feedbackAggregates', 'feedbackDiagnostics', 'feedbackConfirm', 'feedbackCorrect'
@@ -164,6 +165,11 @@ export class ServiceManagerState {
     if (snapshot.version === 4 || snapshot.version === 5) {
       for (const lease of snapshot.pendingExpiredLeases) {
         state.pendingExpiredLeases.set(expiredLeaseKey(lease), lease)
+        // Historical snapshots may not have retained this entry in the map.
+        state.threadLeaseFenceHighWater.set(lease.threadId, Math.max(
+          state.threadLeaseFenceHighWater.get(lease.threadId) ?? state.threadLeaseFenceFloor,
+          lease.fencingToken
+        ))
       }
     }
     state.resourceLeaseRegistry = ManagerResourceLeaseRegistry.restore({
@@ -290,17 +296,20 @@ export class ServiceManagerState {
     ownerFlavor: RuntimeFlavor
     ownerInstanceId: string
   }, now = new Date()): ThreadExecutionLease {
+    // Process a possible wake first: this can extend the slot heartbeat.
+    const expirationNow = this.expirationNow(now, false)
     const slot = this.slots.get(input.ownerFlavor)
-    if (!slot || slot.registration.instanceId !== input.ownerInstanceId) {
+    if (!slot || slot.registration.instanceId !== input.ownerInstanceId ||
+      expirationNow.getTime() - Date.parse(slot.lastHeartbeatAt) > RUNTIME_HEARTBEAT_TTL_MS) {
       throw new RuntimeRegistrationRequiredError('runtime must register before acquiring a thread lease')
     }
-    const expirationNow = this.expirationNow(now, false)
     this.expireLeases(expirationNow)
     const pending = [...this.pendingExpiredLeases.values()]
       .find((lease) => lease.threadId === input.threadId)
     if (pending) throw new ThreadLeaseBusyError(pending)
     const existing = this.leases.get(input.threadId)
     if (existing && (
+      existing.ownerFlavor !== input.ownerFlavor ||
       existing.ownerInstanceId !== input.ownerInstanceId ||
       existing.turnId !== input.turnId
     )) {
@@ -430,16 +439,19 @@ export class ServiceManagerState {
       this.slots.delete(flavor)
       changed = true
     }
-    const expired: ThreadExecutionLease[] = []
+    const matches = (lease: ThreadExecutionLease) =>
+      ownerKeys.has(`${lease.ownerFlavor}:${lease.ownerInstanceId}`)
     for (const [threadId, lease] of this.leases) {
-      if (!ownerKeys.has(`${lease.ownerFlavor}:${lease.ownerInstanceId}`)) continue
+      if (!matches(lease)) continue
       this.leases.delete(threadId)
-      expired.push(lease)
+      this.pendingExpiredLeases.set(expiredLeaseKey(lease), lease)
       changed = true
     }
     if (this.resourceLeaseRegistry.expireOwners(ownerKeys)) changed = true
     if (changed) this.changed()
-    return expired
+    // Include unfinished repairs from a previous startup, but never consume
+    // pending work belonging to an unrelated owner or another data directory.
+    return [...this.pendingExpiredLeases.values()].filter(matches)
   }
 
   acquireResource(input: {
@@ -520,8 +532,8 @@ export class ServiceManagerState {
     }
   }
 
-  releaseResource(input: ManagerResourceFence): boolean {
-    const released = this.resourceLeaseRegistry.release(resourceFenceFrom(input))
+  releaseResource(input: ManagerResourceFence, now = new Date()): boolean {
+    const released = this.resourceLeaseRegistry.release(resourceFenceFrom(input), this.expirationNow(now, false))
     if (released) this.changed()
     return released
   }
@@ -612,8 +624,14 @@ export async function reconcileVerifiedForcedRuntimeRecovery(input: {
   const owners = await forcedRecoveryOwnersForDataDir(input.record.owners, input.dataDir)
   if (owners.length === 0) return 0
   const expired = input.state.expireVerifiedRuntimeOwners(owners)
-  for (const lease of expired) await input.sharedData.reconcileExpiredLease(lease)
-  await input.flushState()
+  if (expired.length > 0) {
+    await reconcileExpiredThreadLeases({
+      leases: expired, state: input.state, sharedData: input.sharedData, flushState: input.flushState
+    })
+  } else {
+    // There may still have been runtime slots or resource leases to remove.
+    await input.flushState()
+  }
   const consumed = await consumeForcedRuntimeRecoveryOwners({
     controlDir: input.controlDir,
     markerId: input.record.markerId,

@@ -1,3 +1,4 @@
+import { hasWorkConflict } from '../../write/work-conflicts'
 import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
 import { useAnnotationReviewOwner } from '../../write/annotations/annotation-review-owner'
 import { annotateWorkSelection, annotationDocumentKey } from '../../write/annotations/selection-target'
@@ -23,6 +24,7 @@ import { resolveWriteQuickActions } from '../../write/quick-actions'
 import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
 import { useWriteWorkspaceLifecycle } from './use-write-workspace-lifecycle'
 import { WriteWorkspaceEmptyState } from './WriteWorkspaceEmptyState'
+import { WorkReadingModes } from './WorkReadingModes'
 import { WriteWorkspaceToolbar } from './WriteWorkspaceToolbar'
 import { WriteFormatToolbar } from './WriteFormatToolbar'
 import { WriteDocumentStatusBar } from './WriteDocumentStatusBar'
@@ -51,6 +53,7 @@ import {
   readWriteOnboardingComplete,
   writeWriteOnboardingComplete
 } from '../../write/write-onboarding'
+import type { WorkEditorSubmit } from '../../write/work-session-actions'
 import { createWriteWorkspaceInlineActions } from './write-workspace-inline-actions'
 import { createWriteWorkspaceFileActions } from './write-workspace-file-actions'
 import { useWriteWorkspaceViewEffects } from './use-write-workspace-view-effects'
@@ -62,7 +65,7 @@ import { usePaperSurfaceSlots } from './use-paper-surface-slots'
 type Props = {
   leftSidebarCollapsed: boolean; onToggleLeftSidebar: () => void
   input: string; setInput: (value: string) => void
-  onSubmitPrompt?: (value: string) => void
+  onSubmitPrompt?: WorkEditorSubmit
   onOpenAgentSettings?: () => void
 }
 
@@ -100,6 +103,7 @@ export function WriteWorkspaceView({
     selectionAssist,
     paperReading,
     imageGenReady,
+    contentRevision,
     fileContent,
     fileSize,
     fileTruncated,
@@ -161,6 +165,7 @@ export function WriteWorkspaceView({
       reviewActive: s.reviewActive,
       setReviewActive: s.setReviewActive,
       imageGenReady: s.imageGenReady,
+      contentRevision: s.contentRevision,
       fileContent: s.fileContent,
       fileSize: s.fileSize,
       fileTruncated: s.fileTruncated,
@@ -236,15 +241,23 @@ export function WriteWorkspaceView({
   })
   // Single-view surface decision: the document editor handles
   // markdown up to the safety cap; everything else renders plain text.
+  const conflict = activeFileIsText && isMarkdown && hasWorkConflict(fileContent)
   const { surface: editorSurface } = resolveWriteEditorSurface({
     path: activeFilePath ?? '',
-    viewMode: previewMode,
+    viewMode: conflict ? 'plain' : previewMode,
     contentLength: fileContent.length,
     truncated: fileTruncated,
     isMarkdown,
     documentEditorV2
   })
   const richModeActive = editorSurface === 'document' && activeFileIsText
+  const reading = activeFileIsText && isMarkdown && previewMode === 'read'
+  const editorReadOnly = reading || renderSafety.readOnly
+  const canRenderMarkdown = !conflict && resolveWriteEditorSurface({
+    path: activeFilePath ?? '', viewMode: 'rich', contentLength: fileContent.length,
+    truncated: fileTruncated, isMarkdown, documentEditorV2
+  }).surface === 'document'
+  useEffect(() => { setDocumentFocusMode(false) }, [workspaceRoot, activeFilePath, editorLayout.focusedGroupId])
   const toggleInlineCompletion = useCallback((): void => {
     const writeState = useWriteWorkspaceStore.getState()
     void writeState.setInlineCompletionEnabled(!writeState.inlineCompletion.enabled)
@@ -259,7 +272,7 @@ export function WriteWorkspaceView({
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (
         !activeFileIsText ||
-        renderSafety.readOnly ||
+        editorReadOnly ||
         isWriteFocusModeFormControl(event.target) ||
         !isInlineCompletionToggleShortcut(event)
       ) return
@@ -268,13 +281,13 @@ export function WriteWorkspaceView({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [activeFileIsText, renderSafety.readOnly, toggleInlineCompletion])
+  }, [activeFileIsText, editorReadOnly, toggleInlineCompletion])
   const saveLabel = activeFileIsImage
     ? t('writeImagePreview')
     : activeFileIsPdf ? t('writePdfPreview')
     : activeFileIsOffice
       ? activeFileIsEditableSpreadsheet ? formatSaveLabel(saveStatus, t) : t('writeOfficePreview')
-    : renderSafety.readOnly ? t('writeReadOnly') : formatSaveLabel(saveStatus, t)
+    : editorReadOnly ? t('writeReadOnly') : formatSaveLabel(saveStatus, t)
   // Only surface the toolbar once the selection gesture settles: while the
   // pointer is down (dragging to select) it stays hidden to avoid flicker.
   const documentEpoch = useWriteWorkspaceStore((state) => state.documentEpoch)
@@ -282,17 +295,13 @@ export function WriteWorkspaceView({
   const frozen = useFrozenSelection(liveSelection, documentKey)
   const selection = frozen.selection
   const selectionEdit = useSelectionEdit({ documentKey, filePath: activeFilePath ?? '', workspaceRoot,
-    fileContent, selection, readOnly: !activeFileIsText || !isMarkdown || renderSafety.readOnly,
+    fileContent, selection, readOnly: !activeFileIsText || !isMarkdown || editorReadOnly,
     model: inlineCompletion.model, recentEdits,
     getHandle: () => documentHandleRef.current,
     getEditContent: () => richHandleRef.current?.getProjectionText() ?? useWriteWorkspaceStore.getState().fileContent,
     setSelection, setError: setFileError, recordEdits: recordRecentEdits,
     onReviewInvalidated: () => { if (activeFilePath) clearAbandonedSelectionReview(activeFilePath) },
-    toChat: (instruction, snapshot) => {
-      setSelection(snapshot); quoteCurrentSelection(workspaceRoot); setAssistantOpen(true)
-      if (onSubmitPrompt) onSubmitPrompt(instruction)
-      else setInput(input.trim() ? `${input.trim()}\n\n${instruction}` : instruction)
-    }
+    toChat: (instruction, snapshot) => submitInlineAgent(instruction, snapshot)
   })
   const selectionAction = !selectionEdit.session && !reviewActive && !frozen.dismissed && shouldShowWriteInlineAgent(selection, pointerSelecting)
     ? inlineAgentPosition(selection)
@@ -366,7 +375,7 @@ export function WriteWorkspaceView({
     isPresentationSource &&
     !fileLoading &&
     !fileTruncated &&
-    !renderSafety.readOnly &&
+    !editorReadOnly &&
     !reviewActive &&
     !busy
   )
@@ -382,6 +391,7 @@ export function WriteWorkspaceView({
     fileContent,
     saveStatus,
     workspaceReady,
+    // Reading is a view preference, not a reason to cancel an existing draft save.
     readOnly: renderSafety.readOnly,
     reviewActive,
     pendingAgentReview,
@@ -454,19 +464,27 @@ export function WriteWorkspaceView({
     workspaceReady,
     workspaceRoot,
     activeFilePath,
-    renderReadOnly: renderSafety.readOnly,
+    documentEpoch,
+    contentRevision,
+    renderReadOnly: editorReadOnly,
     richModeActive,
     selection,
     input,
     setInput,
-    onSubmitPrompt,
+    onSubmitPrompt: onSubmitPrompt && ((value, quote) => {
+      setDocumentFocusMode(false)
+      onSubmitPrompt(value, quote)
+    }),
     richHandleRef,
     markdownHandleRef,
     setAssistantOpen,
     setFileContent,
     setFileError,
     setSelection,
-    quoteCurrentSelection,
+    quoteCurrentSelection: (root) => {
+      setDocumentFocusMode(false)
+      quoteCurrentSelection(root)
+    },
     showExportNotice
   })
 
@@ -541,7 +559,7 @@ export function WriteWorkspaceView({
   // files; chat-mode actions (which only quote into the sidebar) still apply.
   const inlineQuickActions = resolveWriteQuickActions(selectionAssist.quickActions, t)
     .filter((quickAction) => (
-      quickAction.mode !== 'edit' || activeFileIsOffice || (activeFileIsText && isMarkdown && !renderSafety.readOnly)
+      quickAction.mode !== 'edit' || activeFileIsOffice || (activeFileIsText && isMarkdown && !editorReadOnly)
     ))
     .map((quickAction) => activeFileIsOffice
       ? { ...quickAction, mode: 'chat' as const }
@@ -550,16 +568,16 @@ export function WriteWorkspaceView({
 
   const saveNow = (): void => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-    void saveWorkDocumentExplicitly(() => flushSave(workspaceRoot, { resolveExternalConflict: 'keep-local' }))
+    void saveWorkDocumentExplicitly(() => flushSave(workspaceRoot))
   }
   const focusedStatusBar = activeFileIsText ? (
     <WriteDocumentStatusBar documentStatsLabel={documentStatsLabel} saveLabel={saveLabel} saveStatus={saveStatus}
-      readOnly={renderSafety.readOnly} reviewActive={reviewActive} onSave={saveNow} />
+      readOnly={editorReadOnly} reviewActive={reviewActive} onSave={saveNow} />
   ) : null
   // A paper's PDF owns its chrome: the reader's floating capsules replace the
   // 52px file toolbar; unit actions live in the info drawer.
   const hidePaperReaderChrome = activeFileIsPdf && inPaperUnit
-  const focusedToolbar = hidePaperReaderChrome ? null : (
+  const focusedToolbar = hidePaperReaderChrome || documentFocusMode ? null : (
     <WriteWorkspaceToolbar
         embedded
         showSidebarToggle={false}
@@ -572,8 +590,15 @@ export function WriteWorkspaceView({
         activeFileLabel={activeFileLabel}
         activeFileName={activeFileName}
         activeFilePath={activeFilePath ?? ''}
-        formatToolbar={richModeActive
-          ? <WriteFormatToolbar richHandleRef={richHandleRef} disabled={renderSafety.readOnly || reviewActive} />
+        reading={reading}
+        onEnterFocus={() => setDocumentFocusMode(true)}
+        readingModes={activeFileIsText && isMarkdown && !renderSafety.readOnly ? (
+          <WorkReadingModes mode={reading ? 'read' : richModeActive ? 'rich' : 'plain'}
+            disabled={Boolean(fileLoading || reviewActive || pendingAgentReview || annotationReview || selectionEdit.session)}
+            canRender={canRenderMarkdown} onChange={setPreviewMode} />
+        ) : null}
+        formatToolbar={richModeActive && !reading
+          ? <WriteFormatToolbar richHandleRef={richHandleRef} disabled={editorReadOnly || reviewActive} />
           : null}
         onOpenFind={richModeActive ? () => richHandleRef.current?.openFind() : null}
         inlineCompletionEnabled={inlineCompletion.enabled}
@@ -586,7 +611,7 @@ export function WriteWorkspaceView({
         onToggleSurface={() => setPreviewMode(editorSurface === 'plain' ? 'rich' : 'plain')}
         presentationEnabled={presentationEnabled}
         presentationInFlight={presentationInFlight}
-        readOnly={renderSafety.readOnly}
+        readOnly={editorReadOnly}
         saveLabel={saveLabel}
         saveStatus={saveStatus}
         setExportMenuOpen={setExportMenuOpen}
@@ -634,13 +659,13 @@ export function WriteWorkspaceView({
           onPickWorkspace={() => void pickWriteWorkspace()}
         />
       </div>
-      {selectionAction && activeFilePath && (activeFileIsText || activeFileIsPdf || activeFileIsOffice) ? (
+      {selectionAction && activeFilePath && !hidePaperReaderChrome && (activeFileIsText || activeFileIsPdf || activeFileIsOffice) ? (
         <WriteInlineAgent
           action={selectionAction}
           key={documentKey}
           richMode={richModeActive}
           activeFormats={selection.activeFormats}
-          editEnabled={activeFileIsText && isMarkdown && !renderSafety.readOnly}
+          editEnabled={activeFileIsText && isMarkdown && !editorReadOnly}
           readOnlyNote={!activeFileIsOffice && inlineQuickActions.length < resolveWriteQuickActions(selectionAssist.quickActions, t).length}
           onAskEdit={(instruction) => { void submitInlineEdit(instruction) }}
           onAskChat={submitInlineAgent}
@@ -649,7 +674,15 @@ export function WriteWorkspaceView({
           onRestoreSelection={() => { if (selection.ranges[0]) documentHandleRef.current?.restoreSelection(selection.ranges[0]) }}
           onDismiss={frozen.dismiss}
           preferAbove={activeFileIsPdf || activeFileIsOffice}
-          formattingEnabled={activeFileIsText && isMarkdown && !renderSafety.readOnly}
+          pdfText={activeFileIsPdf && selection.sourceKind === 'pdf' ? selection.text.trim() : undefined}
+          readingText={activeFileIsText && isMarkdown && !selection.selectedImage ? selection.text.trim() : undefined}
+          readingActions={reading || activeFileIsPdf}
+          onHighlight={((activeFileIsText && isMarkdown) || activeFileIsPdf) && selection.text.trim()
+            ? () => {
+              if (annotateWorkSelection(workspaceRoot, activeFilePath, selection, 'highlight')) frozen.dismiss()
+              else setFileError(t('writeAnnotationSourceChanged'))
+            } : undefined}
+          formattingEnabled={activeFileIsText && isMarkdown && !editorReadOnly}
           onApplyFormat={applyInlineFormat}
           blockType={selection.blockType}
           onSetBlockType={applyBlockType}
@@ -665,14 +698,14 @@ export function WriteWorkspaceView({
           activeAgentId={assistantAgentPresetId}
           onSelectAgent={setAssistantAgentPresetId}
           onOpenAgentSettings={onOpenAgentSettings}
-          infographicEnabled={activeFileIsText && imageGenReady && isMarkdown && !renderSafety.readOnly}
+          infographicEnabled={activeFileIsText && imageGenReady && isMarkdown && !editorReadOnly}
           onGenerateInfographic={generateInfographic}
           focusMode={documentFocusMode}
         />
       ) : null}
 
       <SelectionEditLayer controller={selectionEdit} focusMode={documentFocusMode} />
-      {fileError ? (
+      {fileError && !pendingAgentReview ? (
         <div className={`pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-red-200/70 bg-red-50/92 px-4 py-2 text-[13px] text-red-700 shadow-[0_14px_32px_rgba(20,47,95,0.12)] dark:border-red-900/60 dark:bg-red-950/84 dark:text-red-200 ${writeFocusModeFloatingLayerClassName(documentFocusMode, 'z-40')}`}>
           {fileError}
         </div>

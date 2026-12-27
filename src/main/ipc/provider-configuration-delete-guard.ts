@@ -25,7 +25,13 @@ export class ProviderConfigurationDeleteGuard {
         const refs = listModelProviderReferences(settings, id).filter((reference) => !['routePool', 'failover'].includes(reference.kind) && !(reference.kind === 'chat' && clearedDefault))
         const external = scanProviderReferences({ harnesses: (settings.agents?.kun as unknown as Record<string, unknown>)?.harnesses,
           projects: extras.projects, projectDefaults: extras.projectDefaults, ade: (settings.agents?.kun as unknown as Record<string, unknown>)?.ade }, new Set([id]), 'product')
-        if (refs.length || external.length) throw new Error(`Provider ${id} is used by ${[...refs.map((entry) => entry.detail ?? entry.kind), ...external.map((entry) => entry.path)].join(', ')}. Replace those bindings before deleting it.`)
+        if (refs.length || external.length) {
+          // Electron forwards only the error message. Keep the binding kind
+          // before a user-defined task/workflow name so the UI can route it.
+          const owners = refs.map(({ kind, detail }) => detail ? `${kind}: ${detail}` : kind)
+          owners.push(...external.map((entry) => entry.path))
+          throw new Error(`Provider ${id} is used by ${owners.join(', ')}. Replace those bindings before deleting it.`)
+        }
       }
     }
     const response = await send()

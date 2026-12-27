@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { assertLegacyIndex } from '../../../shared/native-store-boundary.js'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { TODO_LOCAL_SCHEMA, todoTransaction, type TodoReplica, type TodoStore } from '@kun/remote-protocol'
@@ -10,8 +11,10 @@ export class AccountNoteStore implements TodoStore {
     directory: string,
     readonly owner: string
   ) {
+    const path = join(directory, 'todos.sqlite')
+    assertLegacyIndex(directory, path)
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    this.db = new DatabaseSync(join(directory, 'todos.sqlite'))
+    this.db = new DatabaseSync(path)
     this.db.exec(
       'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;' +
         TODO_LOCAL_SCHEMA +

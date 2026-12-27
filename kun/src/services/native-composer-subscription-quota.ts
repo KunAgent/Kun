@@ -13,6 +13,7 @@ import { claudeAccessToken, validClaudeToken } from './provider-subscription-quo
 import { codexUsesOfficialSubscriptionConfig } from './codex-subscription-config.js'
 import { claudeSubscriptionKeychainAccount, readClaudeSubscriptionKeychain } from './claude-subscription-keychain.js'
 import { resolveDevinQuotaCredential } from './devin-subscription-quota.js'
+import { isoDateValue } from './provider-subscription-quota-support.js'
 
 type Env = Record<string, string | undefined>
 export type NativeComposerQuotaDependencies = {
@@ -28,7 +29,7 @@ export type NativeComposerQuotaDependencies = {
 /** No CLI spawn, login, helper execution or credential mutation is performed. */
 export async function nativeComposerSubscriptionProfile(options: NativeComposerQuotaDependencies): Promise<ProviderQuotaProbeProfile | undefined> {
   const { definition } = options
-  if (!['codex', 'claude-code', 'devin'].includes(definition.id)) return undefined
+  if (!['codex', 'claude-code', 'devin', 'grok'].includes(definition.id)) return undefined
   const base = options.baseEnv ?? process.env
   const read = options.readText ?? readBoundedText
   let env: Env
@@ -49,6 +50,24 @@ export async function nativeComposerSubscriptionProfile(options: NativeComposerQ
   const proxyUrl = env.HTTPS_PROXY ?? env.https_proxy ?? env.ALL_PROXY ?? env.all_proxy ?? ''
   const workspace = options.workspaceRoot && isAbsolute(options.workspaceRoot) ? options.workspaceRoot : undefined
   if (options.workspaceRoot && !workspace) return undefined
+  if (definition.id === 'grok') {
+    if (nonempty(env.XAI_API_KEY) || nonempty(env.GROK_API_KEY)) return undefined
+    const dir = grokHomeDirectory(env.GROK_HOME, home)
+    if (!dir) return undefined
+    const credential = grokNativeCredential(json(await read(join(dir, 'auth.json'))))
+    if (!credential) return undefined
+    return {
+      id: 'native:grok',
+      name: 'Grok Build',
+      presetId: 'grok-subscription',
+      kind: 'http',
+      authType: 'oauth',
+      baseUrl: 'https://cli-chat-proxy.grok.com/v1',
+      apiKey: credential,
+      proxyUrl,
+      configured: true
+    }
+  }
   if (definition.id === 'devin') {
     const credential = await resolveDevinQuotaCredential(undefined, {
       env,
@@ -138,6 +157,54 @@ function currentClaudeToken(value: unknown): string | undefined {
   if (typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= Date.now()) return undefined
   return claudeAccessToken(value)
 }
+function grokHomeDirectory(override: string | undefined, home: string): string | undefined {
+  const value = override?.trim()
+  if (!value) return join(home, '.grok')
+  if (value === '~') return home
+  if (value.startsWith('~/') || value.startsWith('~\\')) return join(home, value.slice(2))
+  return isAbsolute(value) ? value : undefined
+}
+
+function grokNativeCredential(auth: Record<string, unknown> | undefined): string | undefined {
+  if (!auth) return undefined
+  const candidates = Object.entries(auth)
+    .filter(([scope, value]) =>
+      (
+        scope.startsWith('https://auth.x.ai::') ||
+        scope === 'https://accounts.x.ai/sign-in' ||
+        scope.includes('/sign-in')
+      ) &&
+      Object.keys(record(value)).length > 0
+    )
+    .sort(([left], [right]) =>
+      Number(!left.startsWith('https://auth.x.ai::')) -
+      Number(!right.startsWith('https://auth.x.ai::'))
+    )
+  for (const [, rawEntry] of candidates) {
+    const entry = record(rawEntry)
+    const authMode = text(entry.auth_mode)
+    if (authMode === 'api_key' || authMode === 'grok' || authMode === 'web_login') continue
+    const accessToken = text(entry.key)
+    if (!accessToken) continue
+    const refreshToken = text(entry.refresh_token)
+    const expiresAtValue = isoDateValue(entry.expires_at)
+    const expiresAt = expiresAtValue ? new Date(expiresAtValue).getTime() : 0
+    if (!refreshToken && expiresAt > 0 && expiresAt <= Date.now()) continue
+    if (!refreshToken) return accessToken
+    return JSON.stringify({
+      kind: 'grok-oauth',
+      accessToken,
+      refreshToken,
+      expiresAt,
+      ...(text(entry.email) ? { email: text(entry.email) } : {}),
+      ...(text(entry.user_id) ? { userId: text(entry.user_id) } : {}),
+      ...(text(entry.oidc_issuer) ? { issuer: text(entry.oidc_issuer) } : {}),
+      ...(text(entry.oidc_client_id) ? { clientId: text(entry.oidc_client_id) } : {})
+    })
+  }
+  return undefined
+}
+
 function officialUrl(value: string, host: string): boolean {
   try { const url = new URL(value); return url.protocol === 'https:' && url.host === host && !url.username && !url.password } catch { return false }
 }

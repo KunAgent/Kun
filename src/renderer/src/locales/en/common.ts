@@ -2,6 +2,7 @@ import latex from './common/latex.json'
 import writeSelectionMenu from './common/write-selection-menu.json'
 import workAnnotations from './common/work-annotations.json'
 import browserFloating from './common/browser-floating.json'
+import webReader from './common/web-reader.json'
 import githubApp from './common/github-app.json'
 import composerSubscriptionQuota from './common/composer-subscription-quota.json'
 import toolApprovalDetails from './common/tool-approval-details.json'
@@ -23,12 +24,15 @@ import roomsInteractions from './common/rooms-interactions.json'
 import roomsExperience from './common/rooms-experience.json'
 import roomsContent from './common/rooms-content.json'
 import roomsWorkbench from './common/rooms-workbench.json'
+import watchUI from './common/watch-ui.json'
+import watch from './common/session-watch.json'
 import shellWorkflow from './common/shell-workflow.json'
 import workflowConnect from './common/workflow-connect.json'
 import phoneComposer from './common/phone-composer.json'
 import pluginMarket from './common/plugin-market.json'
 import pluginsPage from './common/plugins-page.json'
 import composerFastMode from './common/composer-fast-mode.json'
+import chatTr from './common/chat-translation.json'
 import composerPromptEnhance from './common/composer-prompt-enhance.json'
 import commandsSdd from './common/commands-sdd.json'
 import providerErrors from './common/provider-errors.json'
@@ -107,6 +111,7 @@ import colabNotebook from './common/colab-notebook.json'
 const common = {
   ...latex,
   ...browserFloating,
+  ...webReader,
   ...writeSelectionMenu,
   ...workAnnotations,
   ...githubApp,
@@ -129,18 +134,23 @@ const common = {
   ...roomsContent,
   ...roomsPolish,
   ...roomsWorkbench,
+  watch,
+  watchUI,
   queuedMessageEditAccountUnavailable: 'The original model account is unavailable or has changed. The queued message has been kept.',
   queuedMessageEditSteering: 'This message is being delivered as guidance; editing is temporarily unavailable.',
-  queuedMessageRestorePending: 'Withdrawn · ready to edit',
-  queuedMessageCancelPending: 'Confirming withdrawal',
+  queuedMessageRestorePending: 'Ready to edit',
+  queuedMessageCancelPending: 'Withdrawal unconfirmed',
+  queuedMessageCancelUnconfirmed: 'Could not confirm withdrawal. Your message has been kept. Try Edit or Remove again later.',
   queuedMessageStorageFailed: 'Unable to save queued message for editing. Please retry.',
   queuedMessageCancelUnavailable: 'Runtime queue cancellation is unavailable.',
+  queuedMessageNoLongerQueued: 'This message has left the queue and can no longer be withdrawn. Check the conversation history.',
   ...shellWorkflow,
   ...workflowConnect,
   ...phoneComposer,
   ...pluginMarket,
   ...pluginsPage,
   ...composerFastMode,
+  chatTr,
   ...composerPromptEnhance,
   ...commandsSdd,
   ...executionTasks,
