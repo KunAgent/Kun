@@ -217,7 +217,7 @@ requireUnconditionalStepAfter(
   'Upload Linux package',
   nativeEvidenceCommand
 )
-const prMacJob = workflowJob(prWorkflowDocument, 'package-macos', 'macos-latest')
+const prMacJob = workflowJob(prWorkflowDocument, 'package-macos', 'macos-15')
 requireBoundedJobTimeout(prMacJob, 'package-macos', 90)
 requireJobDependencies(prMacJob, 'package-macos', ['test'])
 requireOrderedCommands(prMacJob, 'package-macos', [

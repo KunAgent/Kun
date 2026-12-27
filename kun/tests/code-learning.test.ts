@@ -229,7 +229,12 @@ describe('Code conversation delivery', () => {
       expect(items).toContainEqual(expect.objectContaining({ kind: 'assistant_text', text: '答复正文。' }))
       return estimateModelRequestInputTokens(requests[2])
     }
-    const padding = limit - (small ? 8 : 20) - await run(false)
+    const target = limit - (small ? 8 : 20)
+    let padding = target - await run(false)
+    // The real compiler output and retained context can change when the prompt
+    // approaches the input cap. Calibrate on the padded, learning-off request
+    // too, then use identical input and the original bounds for both modes.
+    if (small) padding += target - await run(false, padding)
     // Allow for variable-width elapsed times in the real compiler result.
     for (const enabled of [false, true]) {
       const estimated = await run(enabled, padding)

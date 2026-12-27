@@ -119,7 +119,7 @@ jobs:
 
   build-macos:
     name: Build macOS
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 180
     needs:
       - prepare

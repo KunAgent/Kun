@@ -253,7 +253,8 @@ jobs:
 
   package-macos:
     name: Build ad-hoc macOS packages (PR)
-    runs-on: macos-latest
+    # Match the ARM64 image used for native checks and the signed release.
+    runs-on: macos-15
     needs: changes
     if: needs.changes.outputs.ci == 'true'
     timeout-minutes: 90

@@ -673,6 +673,16 @@ function Resolve-UpdateHealthToken {
   Write-InstallerResult ([string]$transaction.HealthToken)
 }
 
+function Get-ShortcutContentHash([string]$PathValue) {
+  # Windows PowerShell may inherit a PowerShell 7 module path without Get-FileHash.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [IO.File]::OpenRead($PathValue)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)) }
+    finally { $stream.Dispose() }
+  } finally { $sha.Dispose() }
+}
+
 function Remove-LegacyTransactionShortcuts($Transaction) {
   # Do not rescan the desktop: only unchanged links with a recoverable backup qualify.
   $executable = Join-Path $Transaction.Source 'DeepSeek GUI.exe'
@@ -683,7 +693,7 @@ function Remove-LegacyTransactionShortcuts($Transaction) {
     Assert-ShortcutPathAuthorized $path
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
     if (-not (Test-InstallerShortcut $path $executable)) { continue }
-    if ((Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath $record.Backup).Hash) { continue }
+    if ((Get-ShortcutContentHash $path) -ne (Get-ShortcutContentHash $record.Backup)) { continue }
     Remove-Item -LiteralPath $path -Force -ErrorAction Stop
   }
 }
