@@ -1,10 +1,12 @@
 import type { ArtifactStore } from '../artifacts/artifact-store.js'
+import { contextMemoryPolicy } from '../ports/memory-tool-policy.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { ToolDispatchInput } from './turn-execution-types.js'
 import type { InteractiveToolBridge } from './interactive-tool-bridge.js'
 
 export type ToolExecutionContextFactoryDeps = {
   memoryEnabled: boolean
+  memoryScopes?: readonly string[]
   allowedModelProviderIds?: readonly string[]
   allowedModelIds?: readonly string[]
   allowedProviderIds?: readonly string[]
@@ -36,6 +38,7 @@ export function createToolExecutionContext(
     threadId: input.threadId,
     turnId: input.turnId,
     workspace: input.workspace,
+    ...(input.verificationPaths?.length ? { verificationPaths: input.verificationPaths } : {}),
     ...(input.attachmentAliases !== undefined ? { attachmentAliases: input.attachmentAliases } : {}),
     ...(input.workspaceCheckpointRequestId
       ? { workspaceCheckpointRequestId: input.workspaceCheckpointRequestId }
@@ -68,13 +71,15 @@ export function createToolExecutionContext(
       ? { collaborationEnabled: input.collaborationEnabled } : {}),
     ...(input.collaborationEverEnabled !== undefined
       ? { collaborationEverEnabled: input.collaborationEverEnabled } : {}),
+    ...(input.executionTaskToolsRequested ? { executionTaskToolsRequested: true } : {}),
+    ...(input.ultraPlanning ? { ultraPlanning: true } : {}),
     ...(input.executionUnitKind ? { executionUnitKind: input.executionUnitKind } : {}),
     actingModelRoute: input.actingModelRoute,
     ...(input.approvalIntent ? { approvalIntent: input.approvalIntent } : {}),
     ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
     ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
     activeSkillIds: input.activeSkillIds,
-    memoryPolicy: { enabled: deps.memoryEnabled },
+    memoryPolicy: contextMemoryPolicy(deps, input.memoryPolicy),
     delegationPolicy: { enabled: false },
     ...(input.allowedToolNames ? { allowedToolNames: input.allowedToolNames } : {}),
     ...(input.extensionToolCatalogEpoch

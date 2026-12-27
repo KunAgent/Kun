@@ -1,0 +1,243 @@
+.orca-tools {
+  container-type: inline-size;
+  --orca-blue: #4059c7;
+  --orca-light: #edf1ff;
+  --orca-gap: 16px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+[data-theme='dark'] .orca-tools {
+  --orca-blue: #b0bfff;
+  --orca-light: #839cff21;
+}
+.orca-tools > header,
+.orca-tools > footer {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-inline: var(--orca-gap);
+  height: 49px;
+  gap: 18px;
+}
+.orca-tools > footer {
+  height: 42px;
+  gap: 6px;
+}
+.orca-tools button {
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+.orca-tools button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.orca-tools > header button,
+.orca-tools > footer button,
+.orca-icon,
+.orca-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.orca-tools > header > button {
+  height: 100%;
+  font-size: 13px;
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+}
+.orca-tools > header > button[aria-pressed='true'] {
+  border-color: currentColor;
+  color: var(--orca-blue);
+}
+.orca-menu {
+  width: max-content;
+  max-width: 85cqi;
+}
+.orca-tools .orca-menu button {
+  display: flex;
+  width: 100%;
+  padding: 8px;
+  justify-content: start;
+  border-radius: 6px;
+}
+.orca-body {
+  padding: 14px var(--orca-gap);
+  scrollbar-width: thin;
+}
+.orca-body > :is(p, ul),
+.orca-result {
+  margin-bottom: 12px;
+}
+.orca-promo {
+  display: block;
+  width: 100%;
+  min-height: 87px;
+  padding: 12px 36% 12px 13px;
+  text-align: left;
+  margin-bottom: 14px;
+  border: 1px solid #7594fb40;
+  border-radius: 13px;
+  color: #526694;
+  background:
+    url('./orca-whale.svg') right bottom / min(39%, 137px) auto no-repeat,
+    linear-gradient(116deg, #f5f7ff, #e5ecff);
+}
+[data-theme='dark'] .orca-promo {
+  background-color: #202940;
+  background-image: url('./orca-whale.svg'), linear-gradient(116deg, #222a3e, #293963);
+  color: #becbe9;
+}
+.orca-promo:hover {
+  border-color: #819afa;
+}
+.orca-promo b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--orca-blue);
+}
+.orca-promo small,
+.orca-entry small {
+  font-size: 11.5px;
+  margin-top: 3px;
+  display: block;
+}
+.orca-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  margin: 22px 0 4px;
+}
+.orca-label span {
+  font-weight: 400;
+}
+.orca-label i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #1b9d76;
+}
+.orca-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 64px;
+}
+.orca-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  text-align: left;
+  height: 56px;
+}
+.orca-tile {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  color: white;
+  font-size: 18px;
+  font-weight: 600;
+  background: linear-gradient(145deg, #8196ef, #495ac0);
+}
+.orca-tile[data-mode='data'] {
+  background: linear-gradient(145deg, #46b5ab, #197373);
+}
+.orca-tile[data-mode='declarative'] {
+  background: linear-gradient(145deg, #b588eb, #8352bf);
+}
+.orca-tile[data-mode='trusted-worker'] {
+  background: linear-gradient(145deg, #526578, #1e2536);
+}
+.orca-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex: none;
+}
+.orca-action {
+  padding: 5px 10px;
+  font-weight: 550;
+  border-radius: 8px;
+  background: var(--orca-light);
+  flex: none;
+}
+.orca-link,
+.orca-action,
+.orca-entry:hover b,
+.orca-tools > footer button:hover {
+  color: var(--orca-blue);
+}
+.orca-icon:hover,
+.orca-menu button:hover,
+.orca-action:hover:enabled {
+  background: var(--orca-light);
+  box-shadow: inset 0 0 0 1px #899ded55;
+}
+.orca-tools fieldset,
+.orca-tools fieldset label,
+.orca-tools article bdi {
+  min-width: 0;
+  max-width: 100%;
+}
+.orca-tools article svg {
+  flex: none;
+}
+@container (max-width: 320px) {
+  .orca-tools > header,
+  .orca-tools > footer,
+  .orca-body {
+    --orca-gap: 11px;
+  }
+  .orca-row {
+    gap: 3px;
+  }
+  .orca-entry {
+    gap: 7px;
+  }
+  .orca-tile {
+    width: 31px;
+    height: 31px;
+    font-size: 16px;
+  }
+  .orca-action {
+    padding: 5px 7px;
+  }
+  .orca-promo b {
+    font-size: 13px;
+  }
+}
+.orca-body > article[data-orca-id] {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+}
+.orca-body > article[data-orca-id] h3 {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+.orca-body > article[data-orca-id] fieldset {
+  background: var(--orca-light);
+  border-radius: 10px;
+  padding: 10px;
+  flex-direction: column;
+  align-items: start;
+}
+.orca-body > article[data-orca-id] legend {
+  padding-top: 10px;
+  font-weight: 550;
+}
+.orca-body > article[data-orca-id] button {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+.orca-tools article[data-orca-id] { overflow-wrap: anywhere; }

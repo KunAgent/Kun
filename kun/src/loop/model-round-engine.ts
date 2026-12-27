@@ -1,3 +1,6 @@
+import { requestUsageGaps } from '../domain/request-usage-coverage.js'
+import { kunWireTiming } from '../ports/model-client.js'
+import { ModelRoundTiming } from './model-round-timing.js'
 import type { CacheRequestSignature } from '../cache/cache-diagnostics.js'
 import { utf8PrefixWithinBytes } from '../shared/utf8-text-blocks.js'
 import type { PipelineStage } from '../contracts/events.js'
@@ -48,6 +51,8 @@ export type ModelRoundEngineInput = {
   turnId: string
   signal: AbortSignal
   request: ModelRequest
+  /** Speculative parent reads must not publish a draft answer before the join. */
+  investigationOnly?: boolean
   outputRenderMode?: 'plain-text' | 'safe-markdown'
   maxToolCallsPerStep: number
   toolCallOverflowBehavior?: 'fail' | 'truncate'
@@ -134,7 +139,11 @@ export class ModelRoundEngine {
     let selectedRoute: ModelRouteTargetMetadata | undefined
     let contextOverflow: ModelContextOverflowError | undefined
     let sawModelError = false
+    let incompleteUsage = false
+    let incompleteCache = false
+    let incompleteCost = false
     const persistAccumulatedResponse = async (): Promise<void> => {
+      if (input.investigationOnly) return
       if (collector.reasoning && collector.reasoning !== persistedReasoningText) {
         const nextReasoning = collector.reasoning
         const itemId = reasoningItemId || this.deps.ids.next('item_reasoning')
@@ -174,6 +183,7 @@ export class ModelRoundEngine {
         persistedText = nextText
       }
     }
+    const timing = new ModelRoundTiming()
     const deltaEvents = new AssistantDeltaEventCoalescer(async (delta) => {
       if (delta.kind === 'assistant_text_delta') {
         if (delta.textOffset !== emittedText.length) {
@@ -196,6 +206,7 @@ export class ModelRoundEngine {
           delta.text,
           delta.textOffset
         )
+        if (delta.textOffset === 0) timing.committedText()
         return
       }
       if (delta.textOffset !== emittedReasoningText.length) {
@@ -227,7 +238,9 @@ export class ModelRoundEngine {
       input.preSendDetails
     )
     try {
-      const streamIterator = this.deps.model.stream(input.request)[Symbol.asyncIterator]()
+      const streamIterator = this.deps.model.stream({
+        ...input.request, [kunWireTiming]: timing.onDispatch
+      })[Symbol.asyncIterator]()
       // Calling next() enters async-generator model clients and starts their
       // fetch/SDK request. Post-send telemetry can then overlap provider TTFB
       // instead of delaying the actual network dispatch.
@@ -250,6 +263,7 @@ export class ModelRoundEngine {
           await persistAccumulatedResponse()
           return { kind: 'aborted' }
         }
+        timing.observe(chunk)
         if (chunk.route) {
           if (!selectedRoute) {
             selectedRoute = { ...chunk.route }
@@ -276,6 +290,8 @@ export class ModelRoundEngine {
           return { kind: 'failed' }
         }
         for (const intent of reduction.intents) {
+          if (input.investigationOnly && (intent.kind === 'assistant_text_delta' ||
+              intent.kind === 'assistant_reasoning_delta' || intent.kind === 'generated_image')) continue
           if (
             intent.kind !== 'assistant_text_delta' &&
             intent.kind !== 'assistant_reasoning_delta'
@@ -374,6 +390,10 @@ export class ModelRoundEngine {
               break
             }
             case 'usage': {
+              const gaps = requestUsageGaps(intent.usage)
+              incompleteUsage ||= gaps.incompleteUsage
+              incompleteCache ||= gaps.incompleteCache
+              incompleteCost ||= gaps.incompleteCost
               if (!intent.usage.attemptAccounting || intent.usage.attemptAccounting.responseUsageKnown) this.deps.telemetry.recordPromptPressure(
                 input.threadId,
                 input.request.model,
@@ -481,6 +501,10 @@ export class ModelRoundEngine {
     const snapshot = collector.snapshot()
     await this.deps.recordPipelineStage(input.threadId, input.turnId, 'response_received', {
       stopReason: snapshot.stopReason,
+      timing: timing.summary(),
+      ...(incompleteUsage ? { incompleteUsage: true } : {}),
+      ...(incompleteCache ? { incompleteCache: true } : {}),
+      ...(incompleteCost ? { incompleteCost: true } : {}),
       toolCallCount: snapshot.toolCalls.length,
       ...(collector.truncatedToolCallCount > 0
         ? { truncatedToolCallCount: collector.truncatedToolCallCount }
@@ -630,7 +654,10 @@ class AssistantDeltaEventCoalescer {
           parts: [],
           bytes: 0
         }
-        this.scheduleFlush()
+        // Flush the first text and the first reasoning burst on the next
+        // event-loop turn. Preserve same-tick batching and bound subsequent
+        // writes with the normal 40 ms / 4 KiB policy.
+        this.scheduleFlush(this.pending.textOffset === 0)
       }
       const prefix = utf8PrefixWithinBytes(
         event.text,
@@ -659,11 +686,11 @@ class AssistantDeltaEventCoalescer {
     this.cancelTimer()
   }
 
-  private scheduleFlush(): void {
+  private scheduleFlush(first: boolean): void {
     this.timer = setTimeout(() => {
       this.timer = undefined
       this.enqueuePending()
-    }, this.maxDelayMs)
+    }, first ? 0 : this.maxDelayMs)
     this.timer.unref?.()
   }
 

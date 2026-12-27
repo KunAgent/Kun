@@ -94,6 +94,12 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
 
   const sessionLabel = (session: WorkSessionEntry): string =>
     session.title || anchorName(session.anchor, (id) => whiteboards[id]?.title) || t('workSessionNew')
+  /** In the list, an untitled session says so: a bare file name would read as the file. */
+  const sessionRowLabel = (session: WorkSessionEntry): string => {
+    if (session.title) return session.title
+    const name = anchorName(session.anchor, (id) => whiteboards[id]?.title)
+    return name ? `${t('workSessionNew')} · ${name}` : t('workSessionNew')
+  }
   const sessionTime = (updatedAt: string): string => {
     const age = Date.now() - Date.parse(updatedAt)
     return age < JUST_NOW_MS ? t('workSessionJustNow') : formatRelativeTime(updatedAt, i18n.language)
@@ -205,10 +211,6 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
 
   const actions = (
     <>
-      <SidebarIconButton onClick={() => { setSearchOpen((open) => !open); setQuery('') }} active={searchOpen}
-        className="h-6 w-6" title={t('workSidebarSearchSessions')} ariaLabel={t('workSidebarSearchSessions')}>
-        <Search className="h-3.5 w-3.5" strokeWidth={1.85} />
-      </SidebarIconButton>
       <RoomPopover label={t('workSessionsMore')} trigger={<MoreHorizontal size={14} />}
         className="work-section-menu rooms-icon-button" align="end" width={200}>
         {(close) => (
@@ -219,6 +221,11 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
           </div>
         )}
       </RoomPopover>
+      {/* The last action rests visible. */}
+      <SidebarIconButton onClick={() => { setSearchOpen((open) => !open); setQuery('') }} active={searchOpen}
+        className="h-6 w-6" title={t('workSidebarSearchSessions')} ariaLabel={t('workSidebarSearchSessions')}>
+        <Search className="h-3.5 w-3.5" strokeWidth={1.85} />
+      </SidebarIconButton>
     </>
   )
 
@@ -240,7 +247,6 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
         {draftRow ? (
           <div className="work-session-item" data-work-session-draft>
             <button type="button" className="work-session-row" aria-current="true">
-              <span className="work-session-anchor" aria-hidden="true">K</span>
               <span className="work-session-title" data-placeholder="true">{t('workSessionNew')}</span>
               <span className="work-session-time">{t('workSessionDraft')}</span>
             </button>
@@ -272,10 +278,9 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
                   setRowMenu({ session, point: contextMenuPoint(event) })
                 }}>
                 <button type="button" className="work-session-row" aria-current={isCurrent ? 'true' : undefined}
-                  disabled={exiting} title={sessionLabel(session)} onClick={() => openSession(session)}>
-                  <span className="work-session-anchor" aria-hidden="true">K</span>
+                  disabled={exiting} title={sessionRowLabel(session)} onClick={() => openSession(session)}>
                   <span className="work-session-title" data-placeholder={session.title ? undefined : 'true'}>
-                    {sessionLabel(session)}
+                    {sessionRowLabel(session)}
                   </span>
                   {state !== 'idle' ? (
                     <SidebarActivityIndicator activity={state} className="work-session-activity" runningLabel={t('sidebarThreadRunning')}
@@ -323,8 +328,8 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
         {canFold && (showAll || hidden > 0) ? (
           <button type="button" className="work-session-more" data-work-sessions-fold aria-expanded={showAll}
             onClick={toggleShowAll}>
-            <ChevronDown className="work-session-more-chevron h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
             {showAll ? t('workSessionShowLess') : t('workSessionShowMore', { count: hidden })}
+            <ChevronDown className="work-session-more-chevron h-3.5 w-3.5" strokeWidth={2} aria-hidden />
           </button>
         ) : null}
         {error ? <p className="work-session-loading" role="alert">{t('workSessionLoadFailed')}</p> : null}

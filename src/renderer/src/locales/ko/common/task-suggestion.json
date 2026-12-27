@@ -2,11 +2,11 @@
   "taskSuggestion": {
     "loading": "제안 작업을 불러오는 중…",
     "kicker": "제안 작업 · 병렬 실행 가능",
-    "title": "서로 독립된 후속 작업 {{count}}개",
+    "title": "추천 작업",
     "status": {
       "pending": "시작 대기 {{count}}개",
-      "progress": "{{started}} / {{total}} 시작됨",
-      "countdown": "{{time}} 안에 응답이 없으면 모두 시작",
+      "progress": "{{done}} / {{total}} 완료",
+      "countdown": "{{time}} 후 {{count}}개 자동 시작",
       "paused": "일시 중지됨 · 자동으로 시작하지 않음",
       "settled": "제안 작업 {{count}}개가 끝났습니다"
     },
@@ -43,14 +43,21 @@
       "startNow": "지금 시작",
       "pause": "일시 중지",
       "resume": "카운트다운 다시 시작",
-      "dismiss": "무시",
-      "open": "열기",
+      "dismiss": "모두 무시",
+      "open": "세션 열기",
       "viewResult": "결과 보기",
       "retry": "다시 시도",
-      "noWorktree": "워크트리 없이",
+      "noWorktree": "워크트리 없이 재시도",
       "more": "다른 시작 방법",
       "details": "개요 보기",
-      "hideDetails": "개요 닫기"
+      "hideDetails": "개요 닫기",
+      "changeRoute": "선택한 작업의 에이전트와 모델 변경",
+      "apply": "적용",
+      "collapse": "추천 작업 접기",
+      "pauseToEdit": "카운트다운을 일시 중지하고 편집",
+      "select": "작업 선택",
+      "startOne": "1개 시작",
+      "startSelected": "{{count}}개 병렬 시작"
     },
     "menu": {
       "session": "새 세션으로 시작",
@@ -67,7 +74,8 @@
       "save": "개요 저장",
       "cancel": "취소",
       "copied": "개요를 복사했습니다",
-      "listHint": "한 줄에 하나씩"
+      "listHint": "한 줄에 하나씩",
+      "title": "작업 개요"
     },
     "options": {
       "worktree": "독립 워크트리",
@@ -75,10 +83,12 @@
     },
     "meta": {
       "worktreeOn": "작업마다 독립 워크트리 사용",
-      "worktreeOff": "작업이 현재 체크아웃을 공유",
-      "hint": "시작한 작업은 이 대화 아래의 세션이 되며, 첫 메시지가 작업 개요입니다.",
+      "worktreeOff": "현재 작업 공간",
+      "hint": "각 작업은 별도 하위 세션에서 실행됩니다",
       "routeHint": "작업마다 Agent와 모델을 바꿀 수 있으며, 바꾸면 카운트다운이 다시 시작됩니다.",
-      "autoStarted": "응답이 없어 제안대로 시작했습니다"
+      "autoStarted": "응답이 없어 제안대로 시작했습니다",
+      "mixedWorktrees": "일부만 독립 워크트리 사용",
+      "mixedRoutes": "여러 설정"
     },
     "report": {
       "done": "작업 {{index}} 완료 · {{title}}",

@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
-import { Loader2, RotateCcw } from 'lucide-react'
-import { KubaiGlobe as Globe2 } from '../icons/kubai-main-icons'
+import { useEffect, useRef, useState } from 'react'
+import { Globe, Loader2, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity } from '@shared/rooms-api'
 import type { BrowserUseViewState } from '@shared/browser-use'
 import { AgentBrowserPanel } from '../AgentBrowserPanel'
+import { shouldAutoOpenBrowserUsePreview } from '../agent-browser-preview-state'
 import './rooms-agent-browser.css'
 
 type Activity = AgentDirectActivity | null | undefined
@@ -39,7 +39,7 @@ export function RoomAgentBrowser({ roomId, activity, error, active, selectedRunI
       <AgentBrowserPanel key={`${roomId}:${execution.runId}:${execution.turnId}`} threadId={execution.threadId}
         expectedTurnId={execution.turnId} active={active} />
     </div> : <div className="rooms-agent-browser-empty" role={error ? 'alert' : 'status'}>
-      {state === 'loading' ? <Loader2 size={24} className="animate-spin" /> : <Globe2 size={28} />}
+      {state === 'loading' ? <Loader2 size={24} className="animate-spin" /> : <Globe size={28} />}
       <strong>{error || (historical ? text('历史会话只供查看', 'Historical sessions are read-only') : state === 'loading' ? t('roomsLoading') : idle)}</strong>
       <p>{historical ? text('浏览器只绑定已验证的当前执行，不会从历史会话恢复或重跑任务。', 'The browser follows the verified current execution. Viewing history never resumes or reruns a task.')
         : text('Agent 使用浏览器时，可在这里查看操作、审批或接管。停止和恢复仍使用原任务的控制。', 'When the Agent uses a browser, review its activity, approve actions or take control here. Task stop and recovery stay with the original execution.')}</p>
@@ -49,15 +49,16 @@ export function RoomAgentBrowser({ roomId, activity, error, active, selectedRunI
   </section>
 }
 
-/** Read-only discovery of the existing browser, without mounting it or granting supervision. */
-export function RoomAgentBrowserStatus({ roomId, activity, error, onOpen }: {
-  roomId: string; activity: Activity; error?: string; onOpen: () => void
+/** Only the turn-bound right panel owns the native mount and consent controls. */
+export function RoomAgentBrowserStatus({ roomId, activity, error, selectedRunId, onOpen, onReveal }: {
+  roomId: string; activity: Activity; error?: string; selectedRunId?: string
+  onOpen: () => void; onReveal?: () => void
 }) {
   const { i18n } = useTranslation('common')
   const text = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en
   const execution = currentPrivateExecution(roomId, activity, error)
   const threadId = execution?.threadId, turnId = execution?.turnId
-  const scope = JSON.stringify([roomId, threadId, turnId])
+  const scope = JSON.stringify([roomId, execution?.runId, threadId, turnId])
   const [snapshot, setSnapshot] = useState<{ scope: string; state: BrowserUseViewState }>()
   useEffect(() => {
     if (!threadId || !turnId || !window.kunGui?.getBrowserUseState) return
@@ -76,8 +77,24 @@ export function RoomAgentBrowserStatus({ roomId, activity, error, onOpen }: {
     return () => { live = false; off() }
   }, [scope, threadId, turnId])
   const state = snapshot?.scope === scope ? snapshot.state : undefined
-  // Stay out of the way until the Agent actually starts a browser session; the right panel still hosts it.
-  if (!execution || !state?.sessionId) return null
+  const revealed = useRef<{ key: string; attention?: string } | null>(null)
+  useEffect(() => {
+    if (!onReveal || !threadId || !state?.sessionId || state.controlOwner !== 'agent' ||
+      (selectedRunId && selectedRunId !== execution?.runId)) return
+    // Match Code's initial reveal, but don't steal focus back on every update after a collapse.
+    const key = JSON.stringify([scope, state.sessionId])
+    const attention = state.pendingOriginConsent?.id ?? state.pendingActionConsent?.id ??
+      (state.lifecycle === 'mount-required' ? 'mount' : undefined)
+    const previous = revealed.current
+    if (previous?.key === key && (!attention || previous.attention === attention)) {
+      previous.attention = attention
+      return
+    }
+    if (!shouldAutoOpenBrowserUsePreview(state, threadId)) return
+    revealed.current = { key, attention }
+    onReveal()
+  }, [execution?.runId, onReveal, scope, selectedRunId, state, threadId])
+  if (!execution || !state?.sessionId || state.lifecycle === 'closed') return null
   const label = state.pendingOriginConsent || state.pendingActionConsent ? text('浏览器操作等待你确认', 'Browser action needs your approval')
       : state.controlOwner === 'manual' ? text('你正在控制浏览器', 'You have browser control')
         : state.lifecycle === 'stopped' ? text('浏览器已停止', 'Browser stopped')
@@ -86,6 +103,6 @@ export function RoomAgentBrowserStatus({ roomId, activity, error, onOpen }: {
             : !state.tabs.length ? text('等待浏览器页面', 'Waiting for a browser page')
               : text('Agent 正在使用浏览器', 'Agent browser is active')
   return <div className="rooms-agent-browser-status" data-room-browser-status data-run-id={execution.runId} role="status">
-    <Globe2 size={14} /><span>{label}</span><button type="button" onClick={onOpen}>{text('打开浏览器', 'Open browser')}</button>
+    <Globe size={14} /><span>{label}</span><button type="button" onClick={onOpen}>{text('打开浏览器', 'Open browser')}</button>
   </div>
 }

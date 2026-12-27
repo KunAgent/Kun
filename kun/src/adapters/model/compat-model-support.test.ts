@@ -22,6 +22,18 @@ describe('Anthropic streaming usage merge (mergeUsageSnapshots & decoder)', () =
     cacheWriteUsdPerMillion: 3.75
   }
 
+  it('keeps one consistent input reading across revised and output-only frames', () => {
+    const usage = (fields: Record<string, unknown>) => normalizeCompatUsage({ usage: fields,
+      model: 'test', providerBaseUrl: 'https://example.test' })
+    const delta = usage({ output_tokens: 11 })
+    const cold = usage({ prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } })
+    const warm = usage({ prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 80 } })
+    expect(mergeUsageSnapshots(mergeUsageSnapshots(cold, warm), delta)).toMatchObject({
+      cacheHitTokens: 80, cacheMissTokens: 20, cacheHitRate: 0.8
+    })
+    expect(mergeUsageSnapshots(usage({ input_tokens: 100 }), delta).cacheMissTokens).toBeUndefined()
+  })
+
   it('preserves cacheWriteTokens and combines input/cache costs with output-only message_delta without double-counting', () => {
     const start = normalizeCompatUsage({
       usage: {

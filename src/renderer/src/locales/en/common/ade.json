@@ -313,6 +313,18 @@
   "adeHarnessNextStep.login": "Sign in, then retry",
   "adeHarnessNextStep.enable": "Enable it in settings",
   "adeHarnessOpenSettings": "Open settings",
+  "composerLocalAgents": {
+    "setup": "Connect Agent or model",
+    "setupHint": "Choose a local Agent on the left, then pick a model. If your Agent isn’t listed, scan again or set up a model provider below.",
+    "title": "Installed locally",
+    "refresh": "Rescan local Agents",
+    "scanFailed": "Scan failed. Try again",
+    "connect": "Connect and use",
+    "browse": "Connect and browse models",
+    "login": "Sign in via settings",
+    "retry": "Retry connection",
+    "notReady": "The Agent isn’t ready yet. Check the connection again."
+  },
   "adeIsolation.title": "Isolation",
   "adeIsolation.local": "Local directory",
   "adeIsolation.localHint": "Run in the selected workspace directory.",

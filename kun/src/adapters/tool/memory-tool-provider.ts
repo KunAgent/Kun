@@ -1,8 +1,16 @@
 import type { CapabilityToolProvider } from './capability-registry.js'
-import { LocalToolHost } from './local-tool-host.js'
+import { defineMemoryTool, scopedMemory } from './memory-tool-access.js'
+import { buildMemoryTimelineTools } from './memory-timeline-tools.js'
 import { buildMemoryReadTools } from './memory-read-tools.js'
 import type { MemoryStore } from '../../memory/memory-store.js'
-import { MemoryCreateRequest, MemoryUpdateRequest } from '../../contracts/memory.js'
+import { MemoryCreateRequest, MemoryUpdateRequest, type MemoryRecord } from '../../contracts/memory.js'
+
+const notFound = () => ({ output: { error: 'memory not found' }, isError: true })
+
+// Never spread a canonical record: even a tombstone can retain its body and prior snapshots.
+function receipt({ id, revision, scope, deletedAt }: MemoryRecord) {
+  return { output: { memory: { id, revision, scope, ...(deletedAt ? { deletedAt } : {}) } } }
+}
 
 const memoryTypeSchema = {
   type: 'string',
@@ -57,10 +65,9 @@ export function buildMemoryToolProviders(store: MemoryStore | undefined): Capabi
       guiAutomation: false
     },
     tools: [
-      LocalToolHost.defineTool({
+      defineMemoryTool(store, {
         name: 'memory_create',
-        description: 'Create a long-term memory after explicit user approval.',
-        shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
+        description: 'Create a long-term memory after explicit user approval. Returns a receipt only.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -129,17 +136,19 @@ export function buildMemoryToolProviders(store: MemoryStore | undefined): Capabi
             return invalidArguments('create', [{ path: ['supersedesExpectedRevision'],
               message: 'replacing a memory requires supersedesExpectedRevision; read the current memory first' }])
           }
-          return {
-            output: {
-              memory: await store.create(parsed.data)
-            }
+          if (!context.memoryPolicy.scopes.includes(parsed.data.scope ?? 'workspace')) {
+            return { output: { error: 'memory scope unavailable' }, isError: true }
           }
+          if (parsed.data.supersedes) {
+            const prior = await scopedMemory(store, parsed.data.supersedes, context)
+            if (!prior || prior.deletedAt || prior.scope !== parsed.data.scope) return notFound()
+          }
+          return receipt(await store.create(parsed.data))
         }
       }),
-      LocalToolHost.defineTool({
+      defineMemoryTool(store, {
         name: 'memory_update',
-        description: 'Update or disable an existing long-term memory.',
-        shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
+        description: 'Update or disable an existing long-term memory. Returns a receipt only.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -187,10 +196,11 @@ export function buildMemoryToolProviders(store: MemoryStore | undefined): Capabi
           if (Object.keys(patch).length === 0) {
             return invalidArguments('update', [{ path: [], message: 'at least one update field is required' }])
           }
-          const existing = store.getById
-            ? await store.getById(id, { workspace: context.workspace }).catch(() => undefined)
-            : undefined
-          if (!existing) return { output: { error: 'memory not found' }, isError: true }
+          const existing = await scopedMemory(store, id, context)
+          if (!existing || existing.deletedAt) return notFound()
+          if (existing.timelineManaged && touchesDirectiveEffect(patch)) {
+            return { output: { error: 'Use memory_propose_change for timeline values.' }, isError: true }
+          }
           const parsed = MemoryUpdateRequest.safeParse({
             ...patch, expectedRevision: args.expectedRevision ?? existing.revision
           })
@@ -199,24 +209,19 @@ export function buildMemoryToolProviders(store: MemoryStore | undefined): Capabi
           // what is injected as a user instruction, so it must repeat the
           // explicit user approval by carrying authority='directive'.
           if (patch.authority === undefined && touchesDirectiveEffect(patch)) {
-            if (!store.getById || existing?.authority === 'directive') {
+            if (existing.authority === 'directive') {
               return {
                 output: { error: 'updating a directive requires authority=directive' },
                 isError: true
               }
             }
           }
-          return {
-            output: {
-              memory: await store.update(id, parsed.data, { workspace: context.workspace })
-            }
-          }
+          return receipt(await store.update(id, parsed.data, { workspace: context.workspace }))
         }
       }),
-      LocalToolHost.defineTool({
+      defineMemoryTool(store, {
         name: 'memory_delete',
-        description: 'Delete a long-term memory by writing a tombstone.',
-        shouldAdvertise: (context) => context.memoryPolicy?.enabled === true,
+        description: 'Forget a long-term memory by writing a tombstone. Returns a receipt only, not proof of physical erasure.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -230,20 +235,22 @@ export function buildMemoryToolProviders(store: MemoryStore | undefined): Capabi
         execute: async (args, context) => {
           if (typeof args.id !== 'string') return { output: { error: 'id is required' }, isError: true }
           const access = { workspace: context.workspace }
-          const current = await store.getById?.(args.id, access).catch(() => undefined)
-          if (!current) return { output: { error: 'memory not found' }, isError: true }
-          if (!store.lifecycle) return { output: { error: 'revisioned memory deletion is unavailable' }, isError: true }
+          const current = await scopedMemory(store, args.id, context)
+          if (!current) return notFound()
           if (args.expectedRevision !== undefined && (typeof args.expectedRevision !== 'number' ||
             !Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 1)) {
             return { output: { error: 'invalid expected revision' }, isError: true }
           }
+          if (current.deletedAt) return receipt(current)
+          if (!store.lifecycle) return { output: { error: 'revisioned memory deletion is unavailable' }, isError: true }
           const result = await store.lifecycle(args.id, {
             action: 'forget', expectedRevision: typeof args.expectedRevision === 'number' ? args.expectedRevision : current.revision
           }, access)
-          return { output: { memory: result.memory } }
+          return result.memory?.deletedAt ? receipt(result.memory) : notFound()
         }
       }),
-      ...buildMemoryReadTools(store)
+      ...buildMemoryReadTools(store),
+      ...buildMemoryTimelineTools(store)
     ]
   }]
 }

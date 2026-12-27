@@ -38,10 +38,8 @@ import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { selectHarnessProvider } from '../../lib/harness-provider-selection'
 import { useCodeProjectDefaults } from './use-code-project-defaults'
 import { readHarnessLastModel, rememberHarnessLastModel } from '../../lib/harness-last-model'
-import {
-  additionalWorkspacesForThread,
-  extraRootsForPrimary
-} from '../../lib/code-workspace-folder-sets'
+import { additionalWorkspacesForThread } from '../../lib/code-workspace-folder-sets'
+import { extraRootsForWorkspace } from '../../lib/code-workspace-folder-lookup'
 
 /**
  * ADE composer wiring: harness catalog, per-harness
@@ -89,7 +87,7 @@ export function useAdeComposerControls(input: {
   const previousKunSelection = useRef<{ providerId: string; model: string } | null>(null)
   useEffect(() => { previousKunSelection.current = null }, [activeThreadId, workspaceRoot])
   const harnessDefaults = useHarnessDefaults(enabled)
-  const rows = useHarnessStore((state) => state.rows)
+  const catalogRows = useHarnessStore((state) => state.rows)
   // A background refresh should not make a populated menu look like a cold start.
   const rowsLoading = useHarnessStore((state) => state.rowsLoading && state.rows.length === 0)
   const composerHarnessId = useChatStore((state) => state.composerHarnessId)
@@ -109,14 +107,21 @@ export function useAdeComposerControls(input: {
   const activeThreadSnapshot = useChatStore((state) =>
     state.activeThreadId ? (state.threads ?? []).find((entry) => entry.id === state.activeThreadId) : undefined
   )
+  const folderSets = useChatStore((state) => activeThreadId ? undefined : state.codeWorkspaceFolderSets)
   const workspaceRoots = useMemo(() => {
     const primary = activeThreadSnapshot?.workspace?.trim() || workspaceRoot.trim()
     if (!primary) return [] as string[]
     const extras = activeThreadId
       ? additionalWorkspacesForThread(primary, activeThreadSnapshot?.additionalWorkspaces ?? [])
-      : additionalWorkspacesForThread(primary, extraRootsForPrimary(primary))
+      : additionalWorkspacesForThread(primary, extraRootsForWorkspace(primary, folderSets))
     return [primary, ...extras]
-  }, [activeThreadId, activeThreadSnapshot, workspaceRoot])
+  }, [activeThreadId, activeThreadSnapshot, workspaceRoot, folderSets])
+  // Never lend one ACP profile's capability to a different account. Keep
+  // unsupported Agents visible so the picker can explain the restriction.
+  const rows = useMemo(() => workspaceRoots.length <= 1 ? catalogRows : catalogRows.map((entry) => {
+    if (entry.definition.transport !== 'acp' || !entry.workspaceSupport?.additionalRoots) return entry
+    return { ...entry, readyProfiles: entry.readyProfiles?.filter((p) => p.readiness?.additionalDirectories === true) }
+  }), [catalogRows, workspaceRoots.length])
   /** Host-derived capability row: absence means "unknown", which is blocked. */
   const supportsAdditionalRoots = (nextHarnessId: string): boolean => {
     if (nextHarnessId === 'kun') return true
@@ -163,8 +168,12 @@ export function useAdeComposerControls(input: {
     if (enabled && harnessId !== 'kun' && needsNativeCatalog) void loadHarnessModels(harnessId)
   }, [enabled, harnessId, rowFingerprint, needsNativeCatalog])
   useEffect(() => {
-    if (enabled && harnessId !== 'kun') warmHarnessReadiness(harnessId)
-  }, [enabled, harnessId])
+    if (!enabled || harnessId === 'kun' || !row?.enabled) return
+    const timer = setTimeout(() => warmHarnessReadiness(harnessId, {
+      credentialMode, providerId: composerProviderId, gatewayBinding: composerGatewayBinding ?? undefined
+    }), 250)
+    return () => clearTimeout(timer)
+  }, [enabled, harnessId, row?.enabled, credentialMode, composerProviderId, composerGatewayBinding])
   // A failed native catalog lookup (for example a transient backend timeout
   // inside the Agent) retries on its own with backoff instead of waiting for
   // the user to find the refresh button.
@@ -462,7 +471,7 @@ export function useAdeComposerControls(input: {
     onModelPickerOpen: (open: boolean) => {
       if (!open || !isNativeHarness) return
       if (!row || (row.enabled === true && readyHarnessProfiles(row).length === 0)) {
-        void loadHarnesses(true, { waitMs: 3_000 })
+        void loadHarnesses(true, { waitMs: 3_000, cachedOnly: true })
       }
       if (harnessId === 'cursor') void loadHarnessProviderGroups(harnessId, Boolean(providerGroupCache?.error))
       if (needsNativeCatalog && !modelCache?.loading && !modelCache?.models.length) {

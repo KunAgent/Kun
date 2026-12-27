@@ -4,7 +4,7 @@ import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { usePaperModeStore } from '../../paper/paper-mode-store'
 import { PaperWorkbenchChromeContext, type PaperWorkbenchChrome } from '../../paper/paper-chrome-context'
 import { usePaperStore } from '../../write/paper/paper-store'
-import { submitWorkAssistantPrompt } from '../../write/work-session-actions'
+import { submitWorkAssistantPrompt, type WorkEditorSubmit, type WorkPromptSubmit } from '../../write/work-session-actions'
 import { WritePdfRendererProvider } from './write-pdf-renderer-context'
 import { PaperPdfReader } from '../paper/reader/PaperPdfReader'
 import { PaperImportDialogHost } from '../paper/PaperImportDialogHost'
@@ -20,7 +20,7 @@ export type WorkPaperHostProps = {
   onToggleLeftSidebar: () => void
   input: string
   setInput: (value: string) => void
-  onSubmitPrompt?: (value: string) => void
+  onSubmitPrompt?: WorkPromptSubmit
   /** Attach a base64 PNG to the assistant composer (vision channel). */
   onAttachImage?: (input: { dataBase64: string; name: string }) => Promise<boolean>
   /** Nothing is open: the assistant fills the center and the editor steps aside. */
@@ -30,7 +30,7 @@ export type WorkPaperHostProps = {
   /** Assistant panel and rail, right of the editor. */
   rightPanel: ReactNode
   /** The editor, given the submit its quick asks use (the Work assistant send). */
-  children: (submitPrompt: ((value: string) => void) | undefined) => ReactNode
+  children: (submitPrompt: WorkEditorSubmit | undefined) => ReactNode
 }
 
 /**
@@ -91,8 +91,8 @@ export function WorkPaperHost({
 
   // Paper UI asks the Work assistant directly; the open paper travels with
   // the turn as context, like any document.
-  const submitPaperPrompt = useCallback((value: string): void => {
-    if (onSubmitPrompt) void submitWorkAssistantPrompt(value, onSubmitPrompt)
+  const submitPaperPrompt = useCallback<WorkEditorSubmit>((value, quote) => {
+    if (onSubmitPrompt) void submitWorkAssistantPrompt(value, onSubmitPrompt, quote)
   }, [onSubmitPrompt])
 
   // Deep paper UI (tree rows, reader cards, the info panel, research) submits

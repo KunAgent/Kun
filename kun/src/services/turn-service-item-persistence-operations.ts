@@ -330,6 +330,7 @@ releaseRuntimeTurnExecution(this: TurnService,
       this['inflightTurns'].delete(turnId)
       this['deps'].inflight.end(turnId)
       this['admittedTurnThreads'].delete(turnId)
+      this['deps'].quotaCoordinator?.health.finish(turnId)
     } else if (!this['leasedTurns'].has(turnId)) {
       // An external interrupt may already have released admission before the
       // model loop observes the abort and seals its terminal boundary. The

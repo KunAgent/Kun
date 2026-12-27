@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { InMemoryApprovalGate } from '../../adapters/in-memory-approval-gate.js'
 import { makeHarness } from '../../../tests/helpers/acp-runtime-test-support.js'
 import { AcpClientHost } from './acp-client-host.js'
 import { AcpConnectionPool } from './acp-connection-pool.js'
@@ -30,7 +31,27 @@ it('finishes a turn with a long command as its tool title and preserves its raw 
   expect(harness.requests('session/prompt')).toHaveLength(1)
 })
 
-it('fails only the owning session for a malformed update while a sibling prompt is in flight', async () => {
+it('persists the explanation before opening an ACP permission gate', async () => {
+  const order: string[] = []
+  const approvalGate = new InMemoryApprovalGate()
+  vi.spyOn(approvalGate, 'requestResolution').mockImplementation(async () => {
+    order.push('approval')
+    return { decision: 'deny', reviewer: 'user' }
+  })
+  const harness = await makeHarness({ turns: [{ steps: [
+    { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Why this needs approval.' } } },
+    { clientRequest: { method: 'session/request_permission', params: {
+      toolCall: { toolCallId: 'change', title: 'Write file', kind: 'edit', status: 'pending' },
+      options: [{ optionId: 'accept', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Reject', kind: 'reject_once' }]
+    } } }
+  ] }] }, { deps: { approvalGate }, onDelta: () => order.push('explanation') })
+  expect(await harness.runtime.runTurn('thread_1', 'turn_1', new AbortController().signal)).toBe('completed')
+  expect(order).toEqual(['explanation', 'approval'])
+})
+
+it.each(['malformed update', 'ignored cancellation'])('isolates %s while a sibling prompt is in flight', async (failure) => {
+  const cancel = failure === 'ignored cancellation'
+  const controller = new AbortController()
   const pool = new AcpConnectionPool({ idleReleaseMs: 60_000 })
   let finishHealthy!: () => void
   const barrier = new Promise<void>((resolve) => { finishHealthy = resolve })
@@ -41,17 +62,20 @@ it('fails only the owning session for a malformed update while a sibling prompt 
       connection.rpc.onRequest('fixture/wait', async () => { waiting(); await barrier; return {} })
     }
   }
-  const deps = { connectionPool: pool, clientHost: new FixtureHost() }
-  const healthy = await makeHarness({ turns: [
+  const deps = { connectionPool: pool, clientHost: new FixtureHost(), cancelSettleMs: 25 }
+  const healthy = await makeHarness({ onCancel: { settle: 'ignore' }, turns: [
     { promptIncludes: 'hello agent', steps: [
       { clientRequest: { method: 'fixture/wait' } },
       { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still here.' } } }
     ] },
     { promptIncludes: 'broken prompt', steps: [
-      { update: { sessionUpdate: 'tool_call', title: 'Missing identity' } }
+      { update: cancel
+        ? { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Stopping.' } }
+        : { sessionUpdate: 'tool_call', title: 'Missing identity' } }
     ], neverRespond: true }
   ] }, { deps })
   const broken = await makeHarness('basic-chat.json', {
+    onDelta: () => controller.abort(),
     deps, definition: { launch: healthy.definition.launch }, thread: { id: 'thread_2', workspace: healthy.workspace },
     items: [{ id: 'second-user', threadId: 'thread_2', turnId: 'turn_1', kind: 'user_message', role: 'user',
       text: 'broken prompt', status: 'completed', createdAt: '2026-01-01T00:00:00.000Z' }]
@@ -60,12 +84,20 @@ it('fails only the owning session for a malformed update while a sibling prompt 
   const healthyTurn = healthy.runtime.runTurn('thread_1', 'turn_1', new AbortController().signal)
   try {
     await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce())
-    expect(await broken.runtime.runTurn('thread_2', 'turn_1', new AbortController().signal)).toBe('failed')
+    const second = broken.runtime.runTurn('thread_2', 'turn_1', controller.signal)
+    // Do not unblock the sibling until the offending turn really has settled.
+    await vi.waitFor(() => expect(broken.finished).toHaveLength(1), { timeout: 1_500 })
+    expect(await second).toBe(cancel ? 'aborted' : 'failed')
     finishHealthy()
     expect(await healthyTurn).toBe('completed')
     expect(healthy.deltas.map(({ delta }) => delta).join('')).toBe('Still here.')
     expect(healthy.requests('initialize')).toHaveLength(1)
     expect(healthy.requests('session/cancel').map(({ params }) => params?.sessionId)).toEqual(['sess-2'])
+    if (cancel) {
+      expect(broken.finished[0]?.status).toBe('aborted')
+      expect(broken.deltas.map(d => d.delta)).toEqual(['Stopping.'])
+      return
+    }
     expect(broken.finished.at(-1)).toMatchObject({
       code: 'harness_protocol_error',
       error: expect.stringContaining('toolCallId'),

@@ -1,4 +1,10 @@
 {
+  "kunObserver": "学習アシスタント",
+  "kunObserverDesc": "Code の会話ではこのアシスタントを使用しません。ローカルルールに一致しない場合、外部エージェントを含む完了直後の依頼を分析します。表示された依頼、最終回答、変更キーワードのみを選択モデルに送信します。各ターン最大1回、料金が発生する場合があります。モデル変更時と学習の再開時は再承認が必要です。",
+  "kunObserverAllow": "選択モデルに今後の会話の分析を許可",
+  "kunObserverMissing": "プロバイダーでテキストモデルを設定してください。",
+  "kunTermLearning": "ひとこと学習",
+  "kunTermLearningDesc": "Code ではエージェントが回答の中で説明します。ほかのチャットでは作業後に短いヒントを表示します。入力時に端末上で用語集を検索し、自動引用を許可した用語のみ添付します。オフにしても用語集は残ります。",
   "settingsIaGroupGeneral": "一般",
   "settingsIaGroupModels": "モデル",
   "settingsIaGroupAssistant": "Kun エージェント",

@@ -10,7 +10,7 @@ import { roomPeerStoreBinding } from '../rooms/room-peer-tools.js'
 import { roomRunId } from '../rooms/room-run-recording.js'
 import { boundedRoomText } from '../rooms/room-context.js'
 import { advertiseWorkbenchTool, workbenchToolMeta, workbenchFail } from '../workbench-bridge/tool-scope.js'
-import { conversationMessageScope } from './agent-conversation-history.js'
+import { conversationMessageScope, conversationSource } from './agent-conversation-history.js'
 import { ROOM_AX_TOOL_DESCRIPTIONS } from '../rooms/room-ax-surfaces.js'
 
 const Input = z.object({
@@ -22,7 +22,7 @@ const Input = z.object({
 }).strict()
 
 export async function agentHistoryPage(store: RoomStore, request: RoomRequestState, raw: unknown) {
-  const input = Input.parse(raw), source = await store.get('message', request.sourceMessageId)
+  const input = Input.parse(raw), source = await conversationSource(store, request)
   if (!source || source.roomId !== request.roomId) throw new Error('Conversation source unavailable')
   const rows = input.messageId ? [await store.get<RoomMessage>('message', input.messageId)].filter((row) => row !== null) :
     await store.list<RoomMessage>('message', { roomId: request.roomId, beforeSeq: input.beforeSeq,

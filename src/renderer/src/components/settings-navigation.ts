@@ -32,7 +32,7 @@ import Sparkles from 'kubai-icons-react/icons/sparkles'
 import Stethoscope from 'kubai-icons-react/icons/stethoscope'
 import Terminal from 'kubai-icons-react/icons/terminal'
 import Trash from 'kubai-icons-react/icons/trash'
-import UsersRound from 'kubai-icons-react/icons/users-round'
+import { SubagentIcon } from './subagents/SubagentIcon'
 import Wand from 'kubai-icons-react/icons/wand'
 import Workflow from 'kubai-icons-react/icons/workflow'
 import Wrench from 'kubai-icons-react/icons/wrench'
@@ -147,7 +147,7 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     items: [
       {
         category: 'agents', labelKey: 'settingsIaAssistant', icon: Bot,
-        searchKeys: ['kunProvider', 'kunModel', 'codePromptPrefix', 'kunPromptOptimization', 'kunComposerPrediction', 'browserUseSettingsTitle', 'autoStart']
+        searchKeys: ['kunProvider', 'kunModel', 'codePromptPrefix', 'kunPromptOptimization', 'kunComposerPrediction', 'kunTermLearning', 'kunTermLearningDesc', 'browserUseSettingsTitle', 'autoStart']
       },
       {
         category: 'permissions', labelKey: 'settingsIaPermissions', icon: ShieldCheck,
@@ -156,7 +156,7 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
       { category: 'skills', labelKey: 'settingsIaSkills', icon: Wand, searchKeys: ['skillsDetectedDirs', 'skillsScanDirs', 'labPptTitle', 'labPptImageAssets'] },
       { category: 'mcp', labelKey: 'settingsIaMcp', icon: Wrench, searchKeys: ['mcpSearchEnabled', 'mcpEditor'] },
       { category: 'memory', labelKey: 'memory', icon: Brain },
-      { category: 'subagents', labelKey: 'subagents', icon: UsersRound },
+      { category: 'subagents', labelKey: 'subagents', icon: SubagentIcon },
       { category: 'projects', labelKey: 'settingsIaProjects', icon: Folder, searchKeys: ['projectConfigTitle'] }
     ]
   },
@@ -311,6 +311,7 @@ const ROUTE_SECTION_CATEGORIES: Record<SettingsRouteSection, SettingsCategory> =
   speak: 'mediaGeneration',
   speechToText: 'speechToText',
   agents: 'agents',
+  termLearning: 'agents',
   agentsHarnesses: 'harnesses',
   agentsCollaboration: 'collaboration',
   projects: 'projects',

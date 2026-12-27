@@ -94,7 +94,9 @@ export type HarnessRouterDeps = {
    * host-created isolated worktree. Absent or unknown → not isolated.
    */
   taskWorkspaceIsolated?(workspaceId: string): boolean
-  readiness?: Pick<import('./harness-readiness.js').HarnessReadinessService, 'configurationSignature' | 'prepareTurn' | 'releaseTurn'>
+  readiness?: Pick<import('./harness-readiness.js').HarnessReadinessService, 'configurationSignature' | 'prepareTurn' | 'releaseTurn'> & {
+    acpAdditionalDirectoriesForTurn?(threadId: string, turnId: string): boolean
+  }
   /** Optional extra admission hook. Absent means capability-only routing. */
   admission?(input: {
     definition: HarnessDefinition
@@ -139,7 +141,10 @@ export class HarnessRouter {
     // a transport that cannot enforce extra roots keeps its single-directory
     // behavior instead of silently running in the first directory.
     const declaredRoots = (thread.additionalWorkspaces ?? []).map((root) => root.trim()).filter(Boolean)
-    if (declaredRoots.length > 0 && !transportSupportsAdditionalRoots(definition.transport)) {
+    // ACP admission must wait for the selected profile's handshake, not the picker cache.
+    const checkAcpRoots = declaredRoots.length > 0 && definition.transport === 'acp' &&
+      Boolean(this.deps.readiness?.acpAdditionalDirectoriesForTurn)
+    if (declaredRoots.length > 0 && !checkAcpRoots && !transportSupportsAdditionalRoots(definition.transport)) {
       return { ok: false, error: new HarnessAdmissionError('route_unsupported',
         `${definition.displayName} cannot host a multi-directory workspace yet. Kun and every folder stay selected.`) }
     }
@@ -215,6 +220,10 @@ export class HarnessRouter {
           runTurn: async (threadId, turnId, signal, providerId) => {
             try {
               await readiness.prepareTurn(threadId, turnId, route, signature, signal)
+              if (checkAcpRoots && !readiness.acpAdditionalDirectoriesForTurn?.(threadId, turnId)) {
+                throw new HarnessAdmissionError('route_unsupported',
+                  `${definition.displayName} does not advertise multi-directory support. Select another Agent or remove the extra folders.`)
+              }
               return await underlying.runTurn(threadId, turnId, signal, providerId)
             }
             finally { readiness.releaseTurn(threadId, turnId) }

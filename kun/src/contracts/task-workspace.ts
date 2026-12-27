@@ -157,6 +157,7 @@ export const TaskWorkspaceReclaimPreviewSchema = z.object({
 export type TaskWorkspaceReclaimPreview = z.infer<typeof TaskWorkspaceReclaimPreviewSchema>
 
 export const ReclaimTaskWorkspaceRequestSchema = z.object({ version: ReclaimVersionSchema }).strict()
+export const StorageReclaimRequestSchema = ReclaimTaskWorkspaceRequestSchema.extend({ deleteMergedBranch: z.literal(true).optional() })
 export const KeepTaskWorkspaceRequestSchema = z.object({ keep: z.boolean() }).strict()
 
 export const TaskWorkspaceRecordSchema = z.object({

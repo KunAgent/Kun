@@ -11,7 +11,9 @@ import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-not
 import type { ChatState } from './chat-store-types'
 import {
   isOptimisticUserBlockId,
+  isTurnMetadataUpdate,
   matchingOptimisticUserBlockId,
+  patchTurnMetadata,
   reconcileOptimisticUserBlock,
   upsertUserBlock
 } from './chat-store-runtime-helpers'
@@ -45,13 +47,13 @@ export type ChatProjectionReducerContext = {
     latestTurnStatus?: string
   ) => boolean
 }
+import { resolveUserInputBlocks } from './user-input-resolution'
 import { reduceLateChatProjection } from './chat-projection-reducer-late'
 import { reduceEarlyChatProjection } from './chat-projection-reducer-early'
 import {
   flushLiveProjection,
   findMatchingToolBlockIndex,
   isDetachedSubagentToolEvent,
-  isUserInputInterruptError,
   mergeToolProjectionEvents,
   runtimeEventStartedAt,
   unseenDeltaText,
@@ -100,12 +102,7 @@ export function reduceChatProjection(
   switch (action.type) {
     case 'user_message_received': {
       const event = action.payload
-      if (event.meta?.turnChangedPaths) {
-        // A late shell completion must not promote a queued message or restart a settled turn.
-        return { blocks: state.blocks.map(block => block.kind === 'user' && block.id === event.itemId
-          ? { ...block, meta: { ...block.meta, turnChangedPaths: event.meta?.turnChangedPaths } }
-          : block) }
-      }
+      if (isTurnMetadataUpdate(event)) return { blocks: patchTurnMetadata(state.blocks, event) }
       const flushed = flushLiveProjection(state, context.now)
       const baseBlocks = flushed.blocks ?? state.blocks
       const optimisticUserId = state.currentTurnUserId
@@ -577,14 +574,14 @@ export function reduceChatProjection(
       const req = action.payload
       if (req.questions.length === 0) return {}
       const existing = state.blocks.find(
-        (block) => block.kind === 'user_input' && block.requestId === req.requestId
+        (block) => block.kind === 'user_input' && (block.requestId === req.requestId || block.id === req.itemId)
       )
       if (existing) {
-        if (existing.kind === 'user_input' && existing.live === true) return {}
+        if (existing.kind !== 'user_input' || existing.status !== 'pending' || existing.live) return {}
         return {
           blocks: state.blocks.map((block) =>
-            block.kind === 'user_input' && block.requestId === req.requestId
-              ? { ...block, live: true, status: 'pending' as const }
+            block === existing
+              ? { ...existing, live: true }
               : block
           )
         }
@@ -611,19 +608,7 @@ export function reduceChatProjection(
       const event = action.payload
       return {
         error: context.clearRecoveringError(state.error),
-        blocks: state.blocks.map((block) =>
-          block.kind === 'user_input' && block.id === event.itemId
-            ? block.status === 'submitted' && event.status === 'error' &&
-                isUserInputInterruptError(event.errorMessage)
-              ? block
-              : {
-                  ...block,
-                  status: event.status,
-                  answers: event.answers ?? block.answers,
-                  errorMessage: event.errorMessage ?? block.errorMessage
-                }
-            : block
-        )
+        blocks: resolveUserInputBlocks(state.blocks, event)
       }
     }
     default:

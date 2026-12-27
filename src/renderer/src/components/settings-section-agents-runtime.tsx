@@ -334,12 +334,13 @@ export function AgentsRuntimeSettingsPanel({ view }: { view: Record<string, any>
                       <select
                         className={selectControlClass}
                         aria-label={t('kunCodexTransport')}
-                        value={runtimeTuning.codexTransport ?? 'observe'}
+                        value={runtimeTuning.codexTransport ?? 'auto'}
                         onChange={(event) => updateRuntimeTuning({ codexTransport: event.target.value })}
                       >
-                        <option value="observe">{t('kunCodexObserve')}</option>
+                        <option value="auto">{t('kunCodexAuto')}</option>
                         <option value="websocket">{t('kunCodexWebSocket')}</option>
                         <option value="http">HTTP</option>
+                        <option value="observe">{t('kunCodexObserve')}</option>
                       </select>
                     }
                   />

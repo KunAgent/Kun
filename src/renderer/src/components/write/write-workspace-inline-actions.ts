@@ -3,6 +3,8 @@ import type { TFunction } from 'i18next'
 import { WRITE_INFOGRAPHIC_MAX_TEXT_CHARS } from '@shared/write-infographic'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import type { WriteBlockType } from '../../write/block-type'
+import { quotedSelectionFromEditor } from '../../write/quoted-selection'
+import type { WorkEditorSubmit } from '../../write/work-session-actions'
 import { toggleWriteInlineFormat, type WriteInlineFormatKind } from '../../write/inline-format'
 import type { ResolvedWriteQuickAction } from '../../write/quick-actions'
 import {
@@ -31,12 +33,14 @@ type Params = {
   workspaceReady: boolean
   workspaceRoot: string
   activeFilePath: string | null
+  documentEpoch: number
+  contentRevision: number
   renderReadOnly: boolean
   richModeActive: boolean
   selection: WriteWorkspaceState['selection']
   input: string
   setInput: (value: string) => void
-  onSubmitPrompt?: (value: string) => void
+  onSubmitPrompt?: WorkEditorSubmit
   richHandleRef: RefObject<WriteRichEditorHandle | null>
   markdownHandleRef: RefObject<WriteMarkdownEditorHandle | null>
   setAssistantOpen: WriteWorkspaceState['setAssistantOpen']
@@ -53,6 +57,8 @@ export function createWriteWorkspaceInlineActions({
   workspaceReady,
   workspaceRoot,
   activeFilePath,
+  documentEpoch,
+  contentRevision,
   renderReadOnly,
   richModeActive,
   selection,
@@ -68,18 +74,24 @@ export function createWriteWorkspaceInlineActions({
   quoteCurrentSelection,
   showExportNotice
 }: Params) {
-  const submitInlineAgent = (prompt: string): void => {
+  const submitInlineAgent = (prompt: string, snapshot = selection): void => {
     const trimmed = prompt.trim()
     if (!trimmed || !workspaceReady || !activeFilePath) return
-    // The active agent persona is applied downstream (folded into the prompt
-    // context in sendWritePrompt) so it never shows as raw text in the bubble.
-    setSelection(selection)
-    quoteCurrentSelection(workspaceRoot)
-    setAssistantOpen(true)
     if (onSubmitPrompt) {
-      onSubmitPrompt(trimmed)
+      const latest = useWriteWorkspaceStore.getState()
+      if (latest.workspaceRoot !== workspaceRoot || latest.activeFilePath !== activeFilePath ||
+        latest.documentEpoch !== documentEpoch || latest.contentRevision !== contentRevision) return
+      // The menu can hold a frozen selection. Never stage it in the composer's
+      // bounded quote tray: even a failed send could evict an existing quote.
+      const quote = quotedSelectionFromEditor(snapshot, activeFilePath, workspaceRoot)
+      if (!quote) return
+      if (quote.rects) quote.rects = quote.rects.map((rect) => ({ ...rect }))
+      onSubmitPrompt(trimmed, quote)
       return
     }
+    setSelection(snapshot)
+    quoteCurrentSelection(workspaceRoot)
+    setAssistantOpen(true)
     setInput(input.trim() ? `${input.trim()}\n\n${trimmed}` : trimmed)
   }
 

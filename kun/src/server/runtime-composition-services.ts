@@ -569,7 +569,7 @@ export async function createRuntimeServices(
     ...(model.githubApp ? [buildGitHubAppProvider(model.githubApp.service, core.threadStore, model.githubApp.mcp)] : []),
     ...(model.figma ? [buildFigmaToolProvider(model.figma.service, model.figma.state)] : []),
     { id: 'execution-tasks', kind: 'built-in' as const, enabled: true, available: true,
-      tools: buildExecutionTaskLocalTools(threadService.executionTasks) },
+      tools: buildExecutionTaskLocalTools(threadService.executionTasks, core.activeOptions.runtime?.executionTaskTools) },
     {
       id: 'builtin',
       kind: 'built-in' as const,

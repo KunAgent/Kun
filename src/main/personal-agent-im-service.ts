@@ -1,38 +1,57 @@
 import { controlIm, routeIm } from './personal-im-commands'
 import { randomUUID } from 'node:crypto'
 import type { NormalizedMessage } from '@larksuiteoapi/node-sdk'
-import type { PersonalAgentImRequest, PersonalAgentImResult } from '../shared/personal-agent-im'
+import {
+  directImCard,
+  telegramTokenPattern,
+  type PersonalAgentImProvider,
+  type PersonalAgentImRequest,
+  type PersonalAgentImResult
+} from '../shared/personal-agent-im'
 import type { AppSettingsV1, ClawImChannelV1 } from '../shared/app-settings'
 import type { ClawRuntimeDeps } from './claw-runtime-types'
 import type { PersonalImConnection, PersonalImStore } from './personal-agent-im-store'
 import { FeishuTransportAdapter } from './feishu-transport-adapter'
 import { startFeishuInstallQrcode, pollFeishuInstall } from './claw-platform-install'
-import { setPrivateAgentWeixinHandler } from './personal-agent-weixin-boundary'
+import { dropWeixinInbound, setPrivateAgentWeixinHandler } from './personal-agent-weixin-boundary'
 import { startWeixinLogin, waitForWeixinLogin, startAccountMonitor, stopWeixinChannels,
   textFromItemList } from './weixin-bridge-channel'
 import { activeLogins, type WeixinMessage } from './weixin-bridge-state'
+import {
+  PersonalTelegramTransport,
+  pollTelegramPairing,
+  startTelegramPairing,
+  telegramBotIdFromToken,
+  type PersonalTelegramInboundMessage
+} from './personal-agent-im-telegram'
 
-type Attempt = { id: string; roomId: string; cardId: string; agentId: string; provider: 'feishu' | 'weixin';
-  deviceCode: string; expiresAt: number; cancelled: boolean; connectionId?: string; polling?: Promise<PersonalAgentImResult> }
+type Attempt = { id: string; roomId: string; cardId: string; agentId: string; provider: PersonalAgentImProvider;
+  deviceCode: string; expiresAt: number; cancelled: boolean; abort: AbortController; connectionId?: string;
+  polling?: Promise<PersonalAgentImResult>; botToken?: string; botId?: string; botUsername?: string;
+  pairingNonce?: string; telegramOffset?: number }
 type Delivery = { messages: Array<{ id: string; text: string; hasAttachments: boolean; seq: number; phase?: 'start' | 'progress' | 'final'; reminder?: boolean }>;
-  cursor: number; hasMore: boolean; attention: string[] }
+  cursor: number; hasMore: boolean; attention: string[]; projectNotice?: { id: string; text: string } }
 export type PersonalImServiceDeps = Pick<ClawRuntimeDeps, 'store' | 'runtimeRequest' | 'sendWeixinBridgeMessage'> & {
   workflow?: import('./workflow-runtime').WorkflowRuntime
   secureStore: PersonalImStore
   logError: ClawRuntimeDeps['logError']
-  feishu?: Pick<FeishuTransportAdapter, 'sync' | 'stop' | 'sendText'>
+  feishu?: Pick<FeishuTransportAdapter, 'sync' | 'stop' | 'sendText' | 'has'>
+  telegram?: Pick<PersonalTelegramTransport, 'sync' | 'stop' | 'sendText'>
   startFeishu?: typeof startFeishuInstallQrcode
   pollFeishu?: typeof pollFeishuInstall
   startWeixin?: typeof startWeixinLogin
   pollWeixin?: typeof waitForWeixinLogin
   startWeixinMonitor?: typeof startAccountMonitor
+  startTelegram?: typeof startTelegramPairing
+  pollTelegram?: typeof pollTelegramPairing
 }
 
 /** Desktop-owned transports for a user's existing private Agent, separate from legacy Connect phone channels. */
 export class PersonalAgentImService {
   private readonly attempts = new Map<string, Attempt>()
   private connections: PersonalImConnection[] = []
-  private readonly transport: Pick<FeishuTransportAdapter, 'sync' | 'stop' | 'sendText'>
+  private readonly transport: NonNullable<PersonalImServiceDeps['feishu']>
+  private readonly telegram: Pick<PersonalTelegramTransport, 'sync' | 'stop' | 'sendText'>
   private ready?: Promise<void>
   private writes: Promise<unknown> = Promise.resolve()
   private readonly jobs = new Map<string, Promise<void>>()
@@ -42,6 +61,7 @@ export class PersonalAgentImService {
   private globalError = ''
   private readonly retry = new Map<string, { count: number; after: number }>()
   private transportReady = false
+  private telegramReady = false
 
   constructor(private readonly deps: PersonalImServiceDeps) {
     this.transport = deps.feishu ?? new FeishuTransportAdapter({
@@ -52,6 +72,14 @@ export class PersonalAgentImService {
         else this.reportError()
       },
       onMessage: (id, message) => { void this.feishuInbound(id, message).catch(() => this.reportError(this.connections.find(c => c.id === id))) }
+    })
+    this.telegram = deps.telegram ?? new PersonalTelegramTransport({
+      onError: (id) => this.reportError(id ? this.connections.find(c => c.id === id) : undefined),
+      onRecovered: (id) => {
+        const connection = this.connections.find(c => c.id === id)
+        if (connection) delete connection.errorAt
+      },
+      onMessage: (id, message) => this.telegramInbound(id, message)
     })
   }
   private reportError(connection?: PersonalImConnection): void {
@@ -66,7 +94,19 @@ export class PersonalAgentImService {
     if (!alreadyReported) this.deps.logError('personal-agent-im', 'IM operation did not complete; credentials and message content omitted')
   }
   private async initialize(): Promise<void> {
-    this.ready ??= this.deps.secureStore.load().then((connections) => { this.connections = connections })
+    this.ready ??= this.deps.secureStore.load().then(async (connections) => {
+      this.connections = connections
+      // Header retries mint a new card. Interrupted scans must neither reserve
+      // the account forever nor silently finish authorizing it on restart.
+      const interrupted = connections.filter(c => c.pendingPairing && directImCard.test(c.cardId))
+      if (interrupted.length) {
+        for (const connection of interrupted) this.disable(connection)
+        await this.persist()
+        for (const connection of interrupted) {
+          await this.api(this.connectionPath(connection) + '/disconnect', {}).catch(() => undefined)
+        }
+      }
+    })
       .catch((error) => { this.ready = undefined; throw error })
     return this.ready
   }
@@ -104,10 +144,29 @@ export class PersonalAgentImService {
     await this.transport.sync({ ...settings, claw: { ...settings.claw, enabled: true, channels } })
     this.transportReady = true
     if (this.stopping.signal.aborted) return
+    const telegramChannels = this.connections
+      .filter((item) => item.enabled && item.provider === 'telegram' && item.botToken)
+      .map((item) => ({ id: item.id, botToken: item.botToken!, ownerId: item.ownerId, initialOffset: item.telegramOffset }))
+    this.telegramReady = false
+    await this.telegram.sync(telegramChannels)
+    this.telegramReady = true
+    if (this.stopping.signal.aborted) return
     for (const connection of this.connections.filter((item) => item.enabled && item.provider === 'weixin')) {
       await (this.deps.startWeixinMonitor ?? startAccountMonitor)(connection.accountId!)
     }
     this.wakeDeliveries()
+  }
+  private async hasTelegramBotConflict(botId: string, ignoreAttemptId?: string): Promise<'duplicate' | 'attempt' | null> {
+    const legacy = (await this.deps.store.load()).claw.channels.some((item) => item.enabled &&
+      item.provider === 'telegram' && item.platformCredential?.kind === 'telegram' &&
+      telegramBotIdFromToken(item.platformCredential.botToken.trim()) === botId)
+    if (legacy) return 'duplicate'
+    const duplicate = this.connections.some((item) => (item.enabled || item.pendingPairing) && item.provider === 'telegram' &&
+      (item.botId === botId || (item.botToken ? telegramBotIdFromToken(item.botToken) === botId : false)))
+    if (duplicate) return 'duplicate'
+    const activeAttempt = [...this.attempts.values()].some((entry) =>
+      entry.id !== ignoreAttemptId && !entry.cancelled && entry.provider === 'telegram' && entry.botId === botId)
+    return activeAttempt ? 'attempt' : null
   }
   private commandHost(connection: PersonalImConnection) {
     return { connections: this.connections, save: () => this.persist(), runtime: this.deps.workflow,
@@ -147,12 +206,13 @@ export class PersonalAgentImService {
         }
         if (!connection) return { status: 'disconnected' }
         // Close admission before awaiting any network operation.
-        connection.enabled = false
-        connection.pendingPairing = false
-        await this.persist()
-        await this.api(this.connectionPath(connection) + '/disconnect', {})
-        if (connection.provider === 'weixin') await stopWeixinChannels({ accountId: connection.accountId })
-        if (this.settings) await this.sync(this.settings)
+        this.disable(connection)
+        try {
+          await this.persist()
+          await this.api(this.connectionPath(connection) + '/disconnect', {})
+        } finally {
+          await this.stopDisconnectedTransport(connection)
+        }
         return { status: 'disconnected' }
       }
       if (input.action === 'cancel') {
@@ -166,7 +226,11 @@ export class PersonalAgentImService {
         if (!attempt || attempt.roomId !== input.roomId || attempt.cardId !== input.cardId || attempt.cancelled || Date.now() >= attempt.expiresAt) {
           throw new Error('This QR code expired or was cancelled. Start again.')
         }
-        attempt.polling ??= this.poll(attempt).catch((error) => { this.cancelAttempt(attempt.id, attempt.roomId, attempt.cardId); throw error }).finally(() => { attempt.polling = undefined })
+        attempt.polling ??= this.poll(attempt).catch(async (error) => {
+          this.cancelAttempt(attempt.id, attempt.roomId, attempt.cardId)
+          if (directImCard.test(attempt.cardId)) await this.abortPairedAttempt(attempt)
+          throw error
+        }).finally(() => { attempt.polling = undefined })
         return await attempt.polling
       }
       if (connection?.enabled) return { status: 'connected', connectionId: connection.id }
@@ -182,23 +246,55 @@ export class PersonalAgentImService {
         await this.sync(this.settings ?? await this.deps.store.load())
         return { status: 'connected', connectionId: connection.id }
       }
+      if (input.action === 'startTelegram') {
+        if (directImCard.exec(input.cardId)?.[1] !== 'telegram' || !telegramTokenPattern.test(input.botToken.trim())) {
+          throw new Error('Invalid Telegram pairing request')
+        }
+      } else if (directImCard.exec(input.cardId)?.[1] === 'telegram') {
+        throw new Error('Telegram requires a bot token')
+      }
       const card = await this.api<{ agentId: string; provider: Attempt['provider']; status: string }>(this.cardPath(input.roomId, input.cardId))
       if (card.status !== 'requested') throw new Error('Ask your Agent for a new connection card')
+      if (input.action === 'startTelegram' ? card.provider !== 'telegram' : card.provider === 'telegram') {
+        throw new Error('Provider does not match the connection request')
+      }
       // Only a trusted desktop IPC click reaches this method. The model cannot initiate registration.
       for (const old of this.attempts.values()) {
         if (old.roomId === input.roomId && old.cardId === input.cardId) this.cancelAttempt(old.id, old.roomId, old.cardId)
       }
       if (this.attempts.size >= 8) throw new Error('Close the other connection attempts and try again')
       const attempt: Attempt = { id: randomUUID(), roomId: input.roomId, cardId: input.cardId, agentId: card.agentId,
-        provider: card.provider, deviceCode: '', expiresAt: Date.now() + 300_000, cancelled: false }
+        provider: card.provider, deviceCode: '', expiresAt: Date.now() + 300_000, cancelled: false, abort: new AbortController() }
       this.attempts.set(attempt.id, attempt)
       let url: string, interval = 3
       if (card.provider === 'feishu') {
-        const qr = await (this.deps.startFeishu ?? startFeishuInstallQrcode)(input.isLark === true)
+        const qr = await (this.deps.startFeishu ?? startFeishuInstallQrcode)(input.action === 'start' && input.isLark === true)
         if (!qr.ok) throw new Error('Official Feishu registration is unavailable. Try again later.')
         attempt.deviceCode = qr.deviceCode
         attempt.expiresAt = Date.now() + Math.min(qr.expireIn, 300) * 1000
         url = qr.url; interval = qr.interval
+      } else if (card.provider === 'telegram') {
+        if (input.action !== 'startTelegram') throw new Error('Telegram requires a bot token')
+        const botToken = input.botToken.trim()
+        const candidateBotId = telegramBotIdFromToken(botToken)
+        const preConflict = await this.hasTelegramBotConflict(candidateBotId, attempt.id)
+        if (preConflict === 'duplicate') throw new Error('This account is already connected. Disconnect its existing channel before pairing this Agent.')
+        if (preConflict === 'attempt') throw new Error('Close the other connection attempts and try again')
+        attempt.botId = candidateBotId
+        const started = await (this.deps.startTelegram ?? startTelegramPairing)(
+          botToken,
+          AbortSignal.any([this.stopping.signal, attempt.abort.signal])
+        )
+        const conflict = await this.hasTelegramBotConflict(started.botId, attempt.id)
+        if (conflict === 'duplicate') throw new Error('This account is already connected. Disconnect its existing channel before pairing this Agent.')
+        if (conflict === 'attempt') throw new Error('Close the other connection attempts and try again')
+        attempt.botToken = botToken
+        attempt.botId = started.botId
+        attempt.botUsername = started.botUsername
+        attempt.pairingNonce = started.nonce
+        attempt.telegramOffset = started.offset
+        attempt.deviceCode = started.nonce
+        url = started.url; interval = 3
       } else {
         const qr = await (this.deps.startWeixin ?? startWeixinLogin)({ force: true, protectCredentials: true })
         attempt.deviceCode = String(qr.sessionKey ?? '')
@@ -220,21 +316,35 @@ export class PersonalAgentImService {
     const attempt = id ? this.attempts.get(id) : undefined
     if (!attempt || attempt.roomId !== roomId || attempt.cardId !== cardId) return
     attempt.cancelled = true
+    attempt.abort.abort()
     const connection = this.connections.find((item) => item.id === attempt.connectionId)
     if (connection) connection.enabled = false
     if (attempt.provider === 'weixin') activeLogins.delete(attempt.deviceCode)
     this.attempts.delete(attempt.id)
   }
+  private disable(connection: PersonalImConnection): void {
+    connection.enabled = false
+    connection.pendingPairing = false
+    delete connection.botToken
+    delete connection.appSecret
+  }
+  private async stopDisconnectedTransport(connection: PersonalImConnection): Promise<void> {
+    if (connection.provider === 'weixin') await stopWeixinChannels({ accountId: connection.accountId })
+    if (this.settings) await this.sync(this.settings)
+  }
   private async abortPairedAttempt(attempt: Attempt): Promise<void> {
     const connection = this.connections.find((item) => item.id === attempt.connectionId)
     if (!connection) return
-    connection.enabled = false; connection.pendingPairing = false
-    await this.persist()
-    if (this.stopping.signal.aborted) return
-    // The runtime may not have committed yet; local admission remains closed in either case.
-    await this.api(this.connectionPath(connection) + '/disconnect', {}).catch(() => undefined)
-    if (connection.provider === 'weixin') await stopWeixinChannels({ accountId: connection.accountId })
-    if (this.settings) await this.sync(this.settings)
+    this.disable(connection)
+    try {
+      await this.persist()
+    } finally {
+      if (!this.stopping.signal.aborted) {
+        // The runtime may not have committed yet; local admission remains closed in either case.
+        await this.api(this.connectionPath(connection) + '/disconnect', {}).catch(() => undefined)
+        await this.stopDisconnectedTransport(connection)
+      }
+    }
   }
   private async poll(attempt: Attempt): Promise<PersonalAgentImResult> {
     let connection: PersonalImConnection
@@ -248,6 +358,22 @@ export class PersonalAgentImService {
       connection = { id: randomUUID(), roomId: attempt.roomId, cardId: attempt.cardId, agentId: attempt.agentId,
         provider: 'feishu', ownerId: result.ownerId, appId: result.appId, appSecret: result.appSecret,
         domain: result.domain, enabled: false, pendingPairing: true }
+    } else if (attempt.provider === 'telegram') {
+      const result = await (this.deps.pollTelegram ?? pollTelegramPairing)(
+        {
+          botToken: attempt.botToken!,
+          botUsername: attempt.botUsername!,
+          nonce: attempt.pairingNonce!,
+          offset: attempt.telegramOffset ?? 0
+        },
+        AbortSignal.any([this.stopping.signal, attempt.abort.signal])
+      )
+      attempt.telegramOffset = result.offset
+      if (!result.done) return { status: 'pending' }
+      if (!result.ownerId || !result.chatId) throw new Error('Provider did not verify the scanning account')
+      connection = { id: randomUUID(), roomId: attempt.roomId, cardId: attempt.cardId, agentId: attempt.agentId,
+        provider: 'telegram', ownerId: result.ownerId, botToken: attempt.botToken!, botId: attempt.botId!,
+        botUsername: attempt.botUsername!, telegramOffset: result.offset, enabled: false, pendingPairing: true }
     } else {
       const result = await (this.deps.pollWeixin ?? waitForWeixinLogin)({ accountId: attempt.deviceCode, timeoutMs: 35_000 })
       if (result.pending === true) return { status: 'pending' }
@@ -258,17 +384,24 @@ export class PersonalAgentImService {
     if (attempt.cancelled || Date.now() >= attempt.expiresAt || this.stopping.signal.aborted) return { status: 'cancelled' }
     const legacy = (await this.deps.store.load()).claw.channels.some((item) => item.enabled &&
       (connection.provider === 'feishu' ? item.platformCredential?.kind === 'feishu' && item.platformCredential.appId === connection.appId
+        : connection.provider === 'telegram' ? item.provider === 'telegram' && item.platformCredential?.kind === 'telegram' &&
+          telegramBotIdFromToken(item.platformCredential.botToken.trim()) === connection.botId
         : item.platformCredential?.kind === 'weixin' && item.platformCredential.accountId === connection.accountId))
     if (attempt.cancelled || Date.now() >= attempt.expiresAt || this.stopping.signal.aborted) return { status: 'cancelled' }
     const duplicate = this.connections.some(item => (item.enabled || item.pendingPairing) && item.provider === connection.provider &&
-      (connection.provider === 'feishu' ? item.appId === connection.appId : item.accountId === connection.accountId))
+      (connection.provider === 'feishu' ? item.appId === connection.appId
+        : connection.provider === 'telegram' ? item.botId === connection.botId || (item.botToken ? telegramBotIdFromToken(item.botToken) === connection.botId : false)
+        : item.accountId === connection.accountId))
     if (duplicate || legacy) throw new Error('This account is already connected. Disconnect its existing channel before pairing this Agent.')
     // First persist secrets securely, then bind the verified account, and only then enable transport.
     attempt.connectionId = connection.id
     this.connections.push(connection)
     await this.persist()
     if (attempt.cancelled || this.stopping.signal.aborted) return { status: 'cancelled' }
-    await this.api(this.cardPath(attempt.roomId, attempt.cardId) + '/complete', { connectionId: connection.id, ownerId: connection.ownerId })
+    await this.api(this.cardPath(attempt.roomId, attempt.cardId) + '/complete', {
+      connectionId: connection.id, ownerId: connection.ownerId,
+      ...(directImCard.test(attempt.cardId) ? { agentId: attempt.agentId } : {})
+    })
     if (attempt.cancelled || this.stopping.signal.aborted || !connection.pendingPairing) {
       await this.abortPairedAttempt(attempt)
       return { status: 'cancelled' }
@@ -283,6 +416,11 @@ export class PersonalAgentImService {
     }
     await this.sync(this.settings ?? await this.deps.store.load())
     if (attempt.cancelled || this.stopping.signal.aborted) { await this.abortPairedAttempt(attempt); return { status: 'cancelled' } }
+    // The adapter reports individual channel failures through its logger, not by
+    // rejecting sync(). Only finalize a header pairing if this bridge opened.
+    if (connection.provider === 'feishu' && directImCard.test(attempt.cardId) && !this.transport.has(connection.id)) {
+      throw new Error('Official Feishu channel could not start. Check the network and try again.')
+    }
     this.attempts.delete(attempt.id)
     return { status: 'connected', connectionId: connection.id }
   }
@@ -292,16 +430,37 @@ export class PersonalAgentImService {
     if (!connection || connection.provider !== 'feishu' || !message.chatId?.trim() || !message.senderId?.trim() || message.chatType !== 'p2p' || message.senderId !== connection.ownerId || !message.messageId) return
     await this.admit(connection, message.senderId, message.chatId, message.messageId, message.content)
   }
+  async telegramInbound(id: string, message: PersonalTelegramInboundMessage): Promise<void> {
+    await this.initialize()
+    const connection = this.connections.find((item) => item.id === id && item.enabled)
+    if (!connection || connection.provider !== 'telegram' || !message.chatId?.trim() || !message.senderId?.trim() ||
+        message.senderId !== connection.ownerId || message.chatId !== connection.ownerId || !message.messageId?.trim()) return
+    if (typeof message.updateId === 'number' && Number.isSafeInteger(message.updateId) && message.updateId >= 0) {
+      connection.telegramOffset = Math.max(connection.telegramOffset ?? 0, message.updateId + 1)
+    }
+    await this.admit(connection, message.senderId, message.chatId, message.messageId, message.text)
+  }
   async weixinInbound(message: WeixinMessage, accountId: string): Promise<boolean> {
     await this.initialize()
     const connection = this.connections.find(item => item.enabled && item.accountId === accountId && item.provider === 'weixin')
       ?? this.connections.find(item => item.accountId === accountId && item.provider === 'weixin')
     if (!connection) return false
-    if (!connection.enabled || !message.from_user_id?.trim() || message.from_user_id !== connection.ownerId || message.group_id || message.message_type !== 1) return true
-    const messageId = typeof message.message_id === 'string' ? message.message_id.trim()
-      : Number.isSafeInteger(message.message_id) && Number(message.message_id) >= 0 ? String(message.message_id) : ''
-    if (!messageId) return true
-    await this.admit(connection, message.from_user_id, message.from_user_id, messageId, textFromItemList(message.item_list))
+    if (!connection.enabled) return dropWeixinInbound('connection_disabled')
+    const sender = message.from_user_id
+    if (typeof sender !== 'string' || !sender.trim()) return dropWeixinInbound('missing_sender')
+    if (message.group_id) return dropWeixinInbound('group_message')
+    if (sender !== connection.ownerId) return dropWeixinInbound('owner_mismatch')
+    if (message.message_type !== 1) return dropWeixinInbound('not_user_message')
+
+    const id = message.message_id
+    if (id == null || (typeof id === 'string' && !id.trim())) return dropWeixinInbound('missing_message_id')
+    // A large ID is valid only as a string preserved from the wire. A rounded number cannot be recovered here.
+    if (typeof id === 'number' && id > Number.MAX_SAFE_INTEGER) return dropWeixinInbound('unsafe_numeric_message_id')
+    const messageId = typeof id === 'string' ? id.trim() : Number.isSafeInteger(id) && id >= 0 ? String(id) : ''
+    if (!messageId || messageId.length > 256) return dropWeixinInbound('invalid_message_id')
+    const text = textFromItemList(message.item_list)
+    if (!text) return dropWeixinInbound('empty_or_unsupported_text')
+    await this.admit(connection, sender, sender, messageId, text)
     return true
   }
   private async admit(connection: PersonalImConnection, senderId: string, chatId: string, messageId: string, text: string): Promise<void> {
@@ -311,7 +470,11 @@ export class PersonalAgentImService {
       connection.delivery = { chatId, cursor: 0, sentIds: [], attentionIds: [], uncertainIds: [] }
       await this.persist()
     }
-    if (connection.delivery.chatId !== chatId || !connection.enabled) return
+    if (!connection.enabled) return
+    if (connection.delivery.chatId !== chatId) {
+      if (connection.provider === 'weixin') dropWeixinInbound('chat_mismatch')
+      return
+    }
     connection.receivedAt = Date.now()
     if (await routeIm(connection, messageId, text, this.commandHost(connection)) || !connection.enabled) return
     await this.api<{ requestId: string }>(this.connectionPath(connection) + '/messages', { senderId, chatId, messageId, text })
@@ -328,11 +491,20 @@ export class PersonalAgentImService {
     if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; this.wakeDeliveries() }, 2000)
   }
   private async deliver(connection: PersonalImConnection): Promise<void> {
-    if (connection.provider === 'feishu' && !this.transportReady) return
+    if (connection.provider === 'feishu' && (!this.transportReady || !this.transport.has(connection.id))) return
+    if (connection.provider === 'telegram' && !this.telegramReady) return
     const delivery = connection.delivery!
-    const result = await this.api<Delivery>(this.connectionPath(connection) + '/delivery?cursor=' + delivery.cursor)
+    const projectProgress = connection.agentId === 'agent-default-kun' && connection.progress !== false &&
+      (connection.provider === 'weixin' || connection.provider === 'feishu')
+    const result = await this.api<Delivery>(this.connectionPath(connection) + '/delivery?cursor=' + delivery.cursor +
+      (projectProgress ? '&projectProgress=1' : ''))
     if (!connection.enabled || this.stopping.signal.aborted) return
     this.retry.delete(connection.id)
+    const notice = projectProgress && connection.progress !== false ? result.projectNotice : undefined
+    if (notice && delivery.lastProjectNotice !== notice.id) {
+      delivery.lastProjectNotice = notice.id
+      result.messages.unshift({ ...notice, hasAttachments: false, seq: delivery.cursor, phase: 'progress' })
+    }
     for (const message of result.messages) {
       if (!message.reminder && connection.progress === false && (message.phase === 'start' || message.phase === 'progress')) continue
       if (delivery.sentIds.includes(message.id)) continue
@@ -359,6 +531,8 @@ export class PersonalAgentImService {
     if (!text.trim() || !connection.enabled || this.stopping.signal.aborted) return
     const result = connection.provider === 'feishu'
       ? await this.transport.sendText(connection.id, chatId, text)
+      : connection.provider === 'telegram'
+        ? await this.telegram.sendText(connection.id, chatId, text)
       : await this.deps.sendWeixinBridgeMessage?.({ accountId: connection.accountId!, to: connection.ownerId, text,
           stillAuthorized: () => connection.enabled && !this.stopping.signal.aborted && (!current || current()) })
     if (!result?.ok) throw new Error('IM delivery was not confirmed')
@@ -370,7 +544,7 @@ export class PersonalAgentImService {
     if (this.timer) clearTimeout(this.timer)
     for (const attempt of this.attempts.values()) this.cancelAttempt(attempt.id, attempt.roomId, attempt.cardId)
     setPrivateAgentWeixinHandler(undefined)
-    await this.transport.stop()
+    await Promise.allSettled([this.transport.stop(), this.telegram.stop()])
     await Promise.allSettled([...this.jobs.values(), this.writes])
   }
 }

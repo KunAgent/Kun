@@ -62,6 +62,32 @@ describe('AcpDraftEmitter delta coalescing', () => {
     ])
   })
 
+  it('publishes the first burst per item next tick but batches subsequent fragments normally', async () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
+    const emitter = new AcpDraftEmitter({ turns: {
+      applyAssistantDelta: async (_: string, item: TurnItem, delta: string, offset: number) => {
+        writes.push(`${item.id}@${offset}:${delta}`)
+      }
+    } } as never, 'thread', 'turn', { coalesceDeltas: true })
+    await emitter.emit(reasoningDelta('r', '想', 0))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes).toEqual(['r@0:想'])
+    await emitter.emit(textDelta('a', '你', 0))
+    await emitter.emit(textDelta('a', '好😀', 1))
+    expect(writes).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes).toEqual(['r@0:想', 'a@0:你好😀'])
+    await emitter.emit(textDelta('a', '！', 4))
+    await vi.advanceTimersByTimeAsync(39)
+    expect(writes).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await emitter.emit(textDelta('b', 'new', 0))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes).toEqual(['r@0:想', 'a@0:你好😀', 'a@4:！', 'b@0:new'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('flushes before non-delta events, on lane/item switches, and when maxBytes is reached', async () => {
     vi.useFakeTimers()
     const log: string[] = []

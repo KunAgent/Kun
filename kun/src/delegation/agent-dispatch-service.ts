@@ -1,3 +1,4 @@
+import { AbortableSemaphore } from '../shared/abortable-semaphore.js'
 import { AgentDispatchPreparationError } from './agent-dispatch-preparation.js'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -120,6 +121,8 @@ export class AgentDispatchService {
   private readonly commands = new Set<Promise<unknown>>()
   private readonly controller = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
+  private readonly scanSlots = new AbortableSemaphore(4, 'Dispatch scan')
+  private readonly waiting = new Map<string, { intent: AgentDispatchIntent; done: Promise<void> }>()
   private scan?: Promise<Promise<void>[]>
   private idle = false
   private accepting = true
@@ -376,7 +379,7 @@ export class AgentDispatchService {
     this.accepting = false; this.started = false
     if (this.timer) clearTimeout(this.timer)
     this.controller.abort(new Error('Dispatch service is stopping'))
-    await Promise.allSettled([this.scan, ...this.inFlight.values(), ...this.takeoverOperations.values(), ...this.commands])
+    await Promise.allSettled([this.scan, ...Array.from(this.waiting.values(), entry => entry.done), ...this.inFlight.values(), ...this.takeoverOperations.values(), ...this.commands])
   }
 
   async reconcile(): Promise<void> {
@@ -393,14 +396,41 @@ export class AgentDispatchService {
       // Settled workers waiting only for a verdict need no per-card reread of
       // the entire dispatch file. Actions (including takeover) still read fresh.
       this.idle = pending.every(awaitingReview)
-      return pending.map((intent) => this.launch(intent.intentId, awaitingReview(intent) ? intent : undefined))
+      return pending.map(intent => this.queueScan(intent))
     }).finally(() => { this.scan = undefined })
     this.scan = scan
     return scan
   }
 
+  // Limit only reconciliation. A direct action supersedes a waiting poll and
+  // enters launch immediately; overlapping scans refresh rather than duplicate it.
+  private queueScan(intent: AgentDispatchIntent): Promise<void> {
+    const id = intent.intentId
+    const running = this.inFlight.get(id)
+    if (running) return running
+    const queued = this.waiting.get(id)
+    if (queued) {
+      queued.intent = intent
+      return queued.done
+    }
+    if (!this.accepting) return Promise.resolve()
+    const entry = { intent, done: Promise.resolve() }
+    this.waiting.set(id, entry)
+    entry.done = this.scanSlots.run(this.controller.signal, async () => {
+      if (this.waiting.get(id) !== entry) return this.inFlight.get(id)
+      const current = entry.intent
+      await this.launch(id, awaitingReview(current) ? current : undefined)
+    }).catch(error => {
+      if (!this.controller.signal.aborted) console.warn(`[kun] dispatch scan failed: ${message(error)}`)
+    }).finally(() => {
+      if (this.waiting.get(id) === entry) this.waiting.delete(id)
+    })
+    return entry.done
+  }
+
   private launch(intentId: string, snapshot?: AgentDispatchIntent): Promise<void> {
     if (!this.accepting || !this.started) return Promise.resolve()
+    this.waiting.delete(intentId)
     const existing = this.inFlight.get(intentId)
     if (existing) return existing
     const operation = runWithoutTurnMutationFence(() => this.drive(intentId, snapshot)).catch((error) => {

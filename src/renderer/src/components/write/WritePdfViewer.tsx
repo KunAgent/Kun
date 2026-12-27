@@ -13,6 +13,7 @@ type Props = {
   size: number
   mtimeMs: number
   workspaceRoot: string
+  rememberReading?: boolean
   viewerRef?: RefObject<HTMLDivElement | null>
   onSelectionChange: (selection: WriteEditorSelectionState) => void
   syncPoint?: { page: number; x: number; y: number; token: number } | null
@@ -30,12 +31,23 @@ import {
 } from './WritePdfPage'
 import { useWritePdfDocument } from './use-write-pdf-document'
 import { useWritePdfNavigation } from './use-write-pdf-navigation'
-export function WritePdfViewer({
+import { WorkPdfStack } from './WorkPdfStack'
+
+export function WritePdfViewer(props: Props): ReactElement {
+  // A new path must not consume a pending source jump with the preceding
+  // file's still-loaded proxy while the document effect is being replaced.
+  const key = props.rememberReading && !props.preservePosition
+    ? JSON.stringify([props.workspaceRoot, props.filePath, props.mtimeMs]) : undefined
+  return <PdfViewerContent key={key} {...props} />
+}
+
+function PdfViewerContent({
   filePath,
   dataBase64,
   size,
   mtimeMs,
   workspaceRoot,
+  rememberReading,
   viewerRef,
   onSelectionChange,
   syncPoint,
@@ -100,8 +112,10 @@ export function WritePdfViewer({
     return () => { cancelled = true; observer?.disconnect() }
   }, [fitWidth, pdfDocument, filePath, preservePosition])
 
+  const bookmarkRoot = rememberReading && !preservePosition ? workspaceRoot : undefined
   const {
     currentPage,
+    sourceJump,
     pageInput,
     setPageInput,
     searchQuery,
@@ -113,7 +127,7 @@ export function WritePdfViewer({
     schedulePageSync,
     jumpSearch,
     onPageViewport
-  } = useWritePdfNavigation({ filePath, pdfDocument, pageCount, pageTexts, scrollerRef, preservePosition, renderScale: scale })
+  } = useWritePdfNavigation({ bookmarkRoot, filePath, pdfDocument, pageCount, pageTexts, scrollerRef, preservePosition, renderScale: scale })
 
   useEffect(() => {
     if (!syncPoint || !pdfDocument) return
@@ -337,7 +351,10 @@ export function WritePdfViewer({
                 {t('writePdfNoTextLayer')}
               </div>
             ) : null}
-            {Array.from({ length: pdfDocument.numPages }, (_, index) => index + 1).map((pageNumber) => (
+            {bookmarkRoot ? (
+              <WorkPdfStack pdf={pdfDocument} pageRefs={pageRefs} currentPage={currentPage} scale={scale}
+                selection={committedRectsByPage} sourceJump={sourceJump} onViewport={onPageViewport} onPageText={updatePageText} />
+            ) : Array.from({ length: pdfDocument.numPages }, (_, index) => index + 1).map((pageNumber) => (
               <div
                 key={pageNumber}
                 className="relative"

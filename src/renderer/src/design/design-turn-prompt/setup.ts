@@ -1,4 +1,6 @@
 import type {
+  WorkspaceFileCreatePayload,
+  WorkspaceFileCreateResult,
   WorkspaceFileReadResult,
   WorkspaceFileTarget,
   WorkspaceFileWritePayload,
@@ -13,8 +15,10 @@ import {
 } from '../design-preview-file'
 import type { ResolvedDesignTurnTarget } from './target'
 import { writeDesignWorkspaceFile } from '../design-persistence-coordinator'
+import { stageTurnNotes } from './turn-notes'
 
-type DesignTurnSetupApi = {
+export type DesignTurnSetupApi = {
+  createWorkspaceFile?: (payload: WorkspaceFileCreatePayload) => Promise<WorkspaceFileCreateResult>
   readWorkspaceFile?: (options: WorkspaceFileTarget) => Promise<WorkspaceFileReadResult>
   writeWorkspaceFile?: (payload: WorkspaceFileWritePayload) => Promise<WorkspaceFileWriteResult>
 }
@@ -37,6 +41,7 @@ function currentSetupApi(api?: DesignTurnSetupApi): DesignTurnSetupApi | undefin
   if (typeof window === 'undefined' || !window.kunGui) return undefined
   return {
     readWorkspaceFile: window.kunGui.readWorkspaceFile,
+    createWorkspaceFile: window.kunGui.createWorkspaceFile,
     writeWorkspaceFile: (payload) => writeDesignWorkspaceFile(payload)
   }
 }
@@ -70,16 +75,20 @@ async function writeDesignNotes(options: {
     designContext: options.designContext,
     selectedContext: selectedContextForNotes(options.resolvedTarget)
   })
-  const write = await options.api
-    .writeWorkspaceFile({
-      path: notesPath,
-      workspaceRoot: options.workspaceRoot,
-      content
-    })
-    .catch((error: unknown): WorkspaceFileWriteResult => ({
-      ok: false,
-      message: error instanceof Error ? error.message : String(error)
-    }))
+  const { workspaceRoot } = options
+  const target = { path: notesPath, workspaceRoot }
+  const reservation = options.resolvedTarget.reservation
+  const api = options.api
+  const writeFile = options.api.writeWorkspaceFile
+  if (reservation) {
+    // Keep the generated brief private to the waiter. A cancelled or rejected
+    // request never writes DESIGN.md, even when cancellations arrive out of order.
+    await stageTurnNotes(reservation, target, content, api)
+    return { ok: true, written: false }
+  }
+  const write = await writeFile({ ...target, content }).catch((error: unknown): WorkspaceFileWriteResult => ({
+    ok: false, message: error instanceof Error ? error.message : String(error)
+  }))
   return write.ok ? { ok: true, written: true } : { ok: false, message: write.message }
 }
 
@@ -88,72 +97,26 @@ export async function prepareDesignTurnFiles(
 ): Promise<PrepareDesignTurnFilesResult> {
   if (options.resolvedTarget.target === 'canvas') return { ok: true, notesWritten: false }
   const api = currentSetupApi(options.api)
-  if (options.resolvedTarget.target === 'svg') {
-    if (typeof api?.readWorkspaceFile !== 'function' || typeof api.writeWorkspaceFile !== 'function') {
-      return { ok: false, phase: 'preview', message: 'SVG workspace file access is unavailable.' }
+  const { reservation, target } = options.resolvedTarget
+  let preview: PrepareDesignPreviewFileResult
+  if (reservation) {
+    // The exact copy was created exclusively by the store. Never overwrite it
+    // here, including when reusing a verified first-version skeleton.
+    await reservation.validate()
+    preview = { ok: true, source: options.resolvedTarget.basePath ? 'base' : 'skeleton' }
+  } else if (target === 'svg') {
+    const path = options.resolvedTarget.artifactRelativePath
+    const prepared = await api?.readWorkspaceFile?.({ path, workspaceRoot: options.workspaceRoot })
+    if (!prepared?.ok || prepared.truncated || !prepared.content.trim()) {
+      return { ok: false, phase: 'preview', message: `SVG preview setup failed: ${path} is missing or incomplete.` }
     }
-    const targetPath = options.resolvedTarget.artifactRelativePath
-    const prepared = await api.readWorkspaceFile({
-      path: targetPath,
-      workspaceRoot: options.workspaceRoot
-    }).catch(() => null)
-    if (!prepared?.ok || prepared.truncated) {
-      return {
-        ok: false,
-        phase: 'preview',
-        message: prepared?.ok
-          ? `SVG preview setup failed: ${targetPath} is too large to read safely.`
-          : `SVG preview setup failed: prepared file ${targetPath} is missing.`
-      }
-    }
-    const notes = await writeDesignNotes({
-      api,
-      workspaceRoot: options.workspaceRoot,
-      promptText: options.promptText,
-      resolvedTarget: options.resolvedTarget,
-      artifacts: options.artifacts,
-      designContext: options.designContext
-    })
-    if (!notes.ok) {
-      return { ok: false, phase: 'notes', message: `Design notes setup failed: ${notes.message}` }
-    }
-    return {
-      ok: true,
-      previewSource: options.resolvedTarget.basePath ? 'base' : 'skeleton',
-      notesWritten: notes.written
-    }
+    preview = { ok: true, source: options.resolvedTarget.basePath ? 'base' : 'skeleton' }
+  } else {
+    preview = await prepareDesignPreviewFile(options.workspaceRoot, options.resolvedTarget.artifactRelativePath,
+      options.resolvedTarget.basePath, api)
   }
-  const preview: PrepareDesignPreviewFileResult = await prepareDesignPreviewFile(
-    options.workspaceRoot,
-    options.resolvedTarget.artifactRelativePath,
-    options.resolvedTarget.basePath,
-    api
-  )
-  if (!preview.ok) {
-    return {
-      ok: false,
-      phase: 'preview',
-      message: `Design preview setup failed: ${preview.message}`
-    }
-  }
-  const notes = await writeDesignNotes({
-    api,
-    workspaceRoot: options.workspaceRoot,
-    promptText: options.promptText,
-    resolvedTarget: options.resolvedTarget,
-    artifacts: options.artifacts,
-    designContext: options.designContext
-  })
-  if (!notes.ok) {
-    return {
-      ok: false,
-      phase: 'notes',
-      message: `Design notes setup failed: ${notes.message}`
-    }
-  }
-  return {
-    ok: true,
-    previewSource: preview.source,
-    notesWritten: notes.written
-  }
+  if (!preview.ok) return { ok: false, phase: 'preview', message: `Design preview setup failed: ${preview.message}` }
+  const notes = await writeDesignNotes({ ...options, api })
+  if (!notes.ok) return { ok: false, phase: 'notes', message: `Design notes setup failed: ${notes.message}` }
+  return { ok: true, previewSource: preview.source, notesWritten: notes.written }
 }

@@ -80,6 +80,7 @@ export function stubServices() {
 }
 
 export type WorkbenchFixtureOptions = {
+  agentId?: string
   policy?: Partial<AgentWorkbenchPolicy>
   /** Directory limits; a function receives the fixture's temp directory. */
   allowedRoots?: string[] | ((directory: string) => string[])
@@ -92,14 +93,15 @@ export async function workbenchFixture(options: WorkbenchFixtureOptions = {}) {
   const store = new SqliteRoomStore({ path: join(directory, 'rooms.sqlite') })
   const service = new RoomService(store, () => {})
   const stub = stubServices()
-  const member = { id: 'agent-member', displayName: 'Bot', participantAgentId: 'agent-1', presetId: 'general',
+  const agentId = options.agentId ?? 'agent-1'
+  const member = { id: 'agent-member', displayName: 'Bot', participantAgentId: agentId, presetId: 'general',
     role: 'developer' as const, roleNotes: '', enabled: true, revision: 0, allowedRepositoryIds: [] }
   const room = (await service.create({ clientRequestId: 'create-room', name: 'Bot', members: [member] },
     { id: 'private-room', conversationKind: 'user_agent' })).room
   const now = new Date().toISOString()
-  await store.commit({ requestId: 'seed-agent', checks: [{ kind: 'agent_identity', id: 'agent-1', expectedRevision: null }],
-    puts: [{ kind: 'agent_identity', id: 'agent-1', value: AgentIdentitySchema.parse({
-      schemaVersion: 1, id: 'agent-1', name: 'Bot', revision: 0, createdAt: now, updatedAt: now,
+  await store.commit({ requestId: 'seed-agent', checks: [{ kind: 'agent_identity', id: agentId, expectedRevision: null }],
+    puts: [{ kind: 'agent_identity', id: agentId, value: AgentIdentitySchema.parse({
+      schemaVersion: 1, id: agentId, name: 'Bot', revision: 0, createdAt: now, updatedAt: now,
       ...(options.allowedRoots ? { allowedRepositoryRoots: typeof options.allowedRoots === 'function' ? options.allowedRoots(directory) : options.allowedRoots } : {}),
       workbench: resolveWorkbenchPolicy(options.policy) }) }] })
   const wakes = { count: 0 }
@@ -110,13 +112,13 @@ export async function workbenchFixture(options: WorkbenchFixtureOptions = {}) {
   bindRoomPeerStore(deps.threadStore, store)
   bindWorkbenchBridge(deps.threadStore, bridge)
   const thread = createThreadRecord({ id: 'conv-thread', title: 'Bot', workspace: directory, model: 'test',
-    roomContext: { roomId: room.id, memberId: member.id, participantAgentId: 'agent-1', kind: 'conversation',
+    roomContext: { roomId: room.id, memberId: member.id, participantAgentId: agentId, kind: 'conversation',
       blockedToolNames: [], blockedProviderIds: [], blockedSkillIds: [] } })
   thread.turns.push(createTurnRecord({ id: 'turn-1', threadId: thread.id, prompt: 'do it', clientRequestId: 'req-1', status: 'running' }))
   await deps.threadStore.upsert(thread)
   const runId = roomRunId(room.id, 'req-1')
   await putRoomDocument(store, 'room_run', runId, room.id, RoomRunRecordSchema.parse({
-    id: runId, roomId: room.id, memberId: member.id, memberLabel: 'Bot', participantAgentId: 'agent-1', phase: 'conversation',
+    id: runId, roomId: room.id, memberId: member.id, memberLabel: 'Bot', participantAgentId: agentId, phase: 'conversation',
     attempt: 1, clientRequestId: 'req-1', threadId: thread.id, turnId: 'turn-1', input: 'do it', attachmentIds: [], status: 'running',
     communicationRequired: options.fresh ?? true, createdAt: now, updatedAt: now }), null)
   const context = (toolCallId = 'call-1'): ToolHostContext => ({ threadId: thread.id, turnId: 'turn-1', workspace: directory,

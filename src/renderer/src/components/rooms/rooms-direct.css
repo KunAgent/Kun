@@ -27,8 +27,6 @@
 }
 .direct-chat-title { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ds-text); }
 .direct-chat-title strong { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Focus mode keeps the title as the way into the Agent card, without its portrait. */
-html[data-focus-mode='on'] .rooms-workspace .direct-chat-title > .rooms-avatar { display: none; }
 .direct-current-model { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 260px; font-size: 12px; color: var(--ds-text-muted); padding: 6px 8px; border-radius: 8px; overflow-wrap: anywhere; }
 .direct-current-model:hover { background: var(--ds-surface-hover); }
 .direct-header-spacer { flex: 1; }
@@ -36,7 +34,6 @@ html[data-focus-mode='on'] .rooms-workspace .direct-chat-title > .rooms-avatar {
 .direct-empty-chat h2 { font-size: 22px; font-weight: 550; color: var(--ds-text); }
 .direct-empty-chat p { color: var(--ds-text-muted); font-size: 14px; }
 .rooms-workspace[data-private-chat] .rooms-message-meta strong,
-.rooms-workspace[data-private-chat] .rooms-message-author,
 .rooms-workspace[data-private-chat] .rooms-message-role { display: none; }
 .rooms-workspace[data-private-chat] .rooms-message-meta { font-size: 10px; padding: 0 3px; opacity: .65; }
 .rooms-workspace .rooms-message-row:not(.rooms-agent-activity) { padding-bottom: 0; }
@@ -224,34 +221,17 @@ html[data-remote-surface='mobile'] .rooms-notice-dismiss { padding: 6px; }
 }
 .direct-connectors-pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 5px;
-  height: 26px;
+  gap: 6px;
+  height: 32px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, #10b981 30%, var(--ds-border));
-  border-radius: 999px;
-  background: color-mix(in srgb, #10b981 8%, var(--ds-surface-card));
-  color: var(--ds-text);
-  font-size: 11.5px;
-  font-weight: 500;
+  border-radius: 10px;
+  color: var(--rooms-attention-text);
+  font-size: 13px;
   white-space: nowrap;
 }
-.direct-connectors-pill:hover {
-  background: color-mix(in srgb, #10b981 14%, var(--ds-surface-card));
-}
-.direct-connectors-pill.is-attention {
-  border-color: color-mix(in srgb, #f59e0b 40%, var(--ds-border));
-  background: color-mix(in srgb, #f59e0b 10%, var(--ds-surface-card));
-}
-.direct-connectors-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #10b981;
-}
-.direct-connectors-pill.is-attention .direct-connectors-dot {
-  background: #f59e0b;
-}
+.direct-connectors-pill:hover { background: var(--ds-surface-hover); }
 
 .direct-welcome-avatar {
   margin-bottom: 4px;

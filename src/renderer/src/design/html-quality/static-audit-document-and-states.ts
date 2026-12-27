@@ -32,7 +32,7 @@ export function auditDocumentAndStateQuality(
         suggestion: 'Replace the document title with a specific product, brand, screen, or offer name instead of Draft, Untitled, or page-type copy.'
       })
     }
-    if (!/<meta[^>]+name=["']viewport["']/i.test(normalized)) {
+    if (!(ctx.hasViewport ?? /<meta[^>]+name=["']viewport["']/i.test(normalized))) {
       pushFinding(findings, {
         code: 'missing-viewport',
         severity: 'critical',

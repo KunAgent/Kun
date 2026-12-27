@@ -11,6 +11,8 @@
  * blocks are not re-serialized on every keystroke save.
  */
 export type WorkBlockStyle = {
+  /** Original rich block kind, excluding synthetic blank-line paragraphs. */
+  blockType?: string
   /** Bullet list marker actually used: `-`, `*`, or `+`. */
   bulletMarker?: string
   /** Ordered list delimiter actually used: `.` or `)`. */

@@ -7,6 +7,7 @@ import {
   composerGraphAttention,
   composerGraphSegmentTitles,
   getComposerGraphProgress,
+  isSwarmRun,
   selectThreadComposerGraphRun,
   type ComposerGraphAttentionReason
 } from '../composer-graph-preview'
@@ -125,12 +126,19 @@ export function useGraphTrayKind(context: FloatingComposerRenderContext): TrayKi
     const status = t(`graphStatus_${run.status}`, { defaultValue: run.status })
     const titles = composerGraphSegmentTitles(progress)
     const separator = t('composerTrayGraph.titleSeparator')
-    const label = titles.length > 0
-      ? t('composerTrayGraph.segmentLabel', { titles: titles.join(separator) })
-      : t('composerTrayGraph.segmentLabelStatus', { status })
-    const fullLabel = progress.activeNodeTitles.length > titles.length
-      ? t('composerTrayGraph.segmentLabel', { titles: progress.activeNodeTitles.join(separator) })
-      : label
+    const swarm = isSwarmRun(run)
+    const swarmTitle = t('swarm.title')
+    const formatLabel = (names: string[]) => {
+      if (swarm) {
+        const activity = run.status === 'running' && progress.activeCount > 0
+          ? t('composerTrayGraph.runningSummary', { count: progress.activeCount }) : status
+        return [swarmTitle, activity, names.join(separator)].filter(Boolean).join(' · ')
+      }
+      return names.length > 0 ? t('composerTrayGraph.segmentLabel', { titles: names.join(separator) })
+        : t('composerTrayGraph.segmentLabelStatus', { status })
+    }
+    const label = formatLabel(titles)
+    const fullLabel = progress.activeNodeTitles.length > titles.length ? formatLabel(progress.activeNodeTitles) : label
     const attention = graphSegmentAttention(run.status, attentionReason)
     const waiting = attention != null
     const tone: TrayTone = waiting
@@ -141,10 +149,11 @@ export function useGraphTrayKind(context: FloatingComposerRenderContext): TrayKi
       id: 'graph',
       align: 'start',
       tone,
-      ariaLabel: t(attention ? SEGMENT_ARIA_KEYS[attention] : 'composerTrayGraph.segmentAria', counts),
+      ariaLabel: (swarm ? `${swarmTitle} · ` : '') + t(attention ? SEGMENT_ARIA_KEYS[attention] : 'composerTrayGraph.segmentAria', counts),
       title: fullLabel,
       segmentAttributes: {
         'data-graph-run': run.id,
+        'data-swarm-run': swarm ? run.id : undefined,
         'data-graph-progress': `${progress.completed}/${progress.total}`,
         'data-graph-accepted': progress.completed,
         'data-graph-total': progress.total,

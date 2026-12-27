@@ -1,18 +1,18 @@
-import { useMemo, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { Import, Search } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
-import { buildResearchPool } from '../../paper/paper-research-pool'
+import type { ResearchPool } from '../../paper/paper-research-pool'
 import { openPaperImport, startWorkPaperSearch } from '../../write/work-session-actions'
 import { PaperResearchPool } from '../paper/research/PaperResearchPool'
 
-const buttonClass = 'inline-flex min-h-[33px] min-w-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-medium shadow-sm'
+const buttonClass = 'inline-flex min-h-8 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-[12.5px] font-medium'
 
 export function WorkPaperActions({ inline = false }: { inline?: boolean }): ReactElement {
   const { t } = useTranslation('common')
   return (
-    <div className={`flex shrink-0 flex-wrap justify-center gap-2 ${inline ? 'mt-[19px]' : 'border-t border-ds-border-muted p-3'}`}>
+    <div className={`flex shrink-0 flex-wrap justify-center gap-2 ${inline ? 'mt-[19px]' : 'border-t border-ds-border-muted px-3 py-2.5 [&>button]:flex-1'}`}>
       <button type="button" className={`${buttonClass} border-accent bg-accent text-accent-foreground hover:brightness-95`}
         onClick={() => void startWorkPaperSearch()}>
         <Search size={15} aria-hidden className="shrink-0" />{t('workPaperSearchChip')}
@@ -25,7 +25,8 @@ export function WorkPaperActions({ inline = false }: { inline?: boolean }): Reac
   )
 }
 
-function PaperEmptyState(): ReactElement {
+/** Shared by both paper tabs: what belongs here and the two ways to fill it. */
+export function PaperEmptyState({ title }: { title: string }): ReactElement {
   const { t } = useTranslation('common')
   return (
     <div className="overflow-y-auto overscroll-contain px-3 pb-5 pt-[clamp(24px,10vh,73px)] text-center">
@@ -39,7 +40,7 @@ function PaperEmptyState(): ReactElement {
         <circle cx="57" cy="45" r="13" className="fill-accent-soft" />
         <path d="m63 39-3.5 8.5L51 51l3.5-8.5Z" className="fill-ds-main" />
       </svg>
-      <h3 className="mt-3 text-[15px] font-semibold text-ds-ink">{t('workPaperEmptyTitle')}</h3>
+      <h3 className="mt-3 text-[15px] font-semibold text-ds-ink">{title}</h3>
       <p className="mx-auto mt-1.5 max-w-[18rem] text-balance text-[12.5px] leading-[1.75] text-ds-muted">{t('workPaperEmptyHint')}</p>
       <WorkPaperActions inline />
     </div>
@@ -53,37 +54,32 @@ function focusBlock(blockId: string): void {
 
 /**
  * 论文 rail panel: every paper this session's searches surfaced, deduplicated,
- * with the same selection, library state and import as a research run. Built
- * from the open thread's blocks, so it follows the session.
+ * with the same selection, library state and import as a research run. The
+ * host builds the pool from the open thread's blocks and names it in its tab.
  */
-export function WorkSessionPapersPanel({ onCollapse, hidden = false }: { onCollapse?: () => void; hidden?: boolean }): ReactElement | null {
+export function WorkSessionPapersPanel({ pool, hidden = false }: { pool: ResearchPool; hidden?: boolean }): ReactElement | null {
   const { t } = useTranslation('common')
-  const { blocks, busy, activeThreadId, title } = useChatStore(useShallow((state) => ({
-    blocks: state.blocks,
+  const { busy, activeThreadId, title } = useChatStore(useShallow((state) => ({
     busy: state.busy,
     activeThreadId: state.activeThreadId,
     title: state.threads.find((thread) => thread.id === state.activeThreadId)?.title ?? ''
   })))
-  const pool = useMemo(() => buildResearchPool(blocks), [blocks])
   // Keep the pool mounted across tab changes so its selection and filters survive.
   if (!pool.entries.length && hidden) return null
   return (
     <div hidden={hidden} data-work-session-papers
       className={`work-session-papers min-h-[250px] flex-1 flex-col overflow-y-auto ${hidden ? 'hidden' : 'flex'}`}>
-      {!pool.entries.length ? <PaperEmptyState /> : (
-        <>
-          <div className="min-h-[250px] flex-1">
-            <PaperResearchPool
-              pool={pool}
-              scope={activeThreadId ?? 'work-session'}
-              topic={title || t('workSessionNew')}
-              running={busy}
-              onFocusBlock={focusBlock}
-              onClose={onCollapse}
-            />
-          </div>
-          {!hidden ? <WorkPaperActions /> : null}
-        </>
+      {!pool.entries.length ? <PaperEmptyState title={t('workPaperEmptyTitle')} /> : (
+        <div className="min-h-[250px] flex-1">
+          <PaperResearchPool
+            pool={pool}
+            scope={activeThreadId ?? 'work-session'}
+            topic={title || t('workSessionNew')}
+            running={busy}
+            onFocusBlock={focusBlock}
+            idleFooter={hidden ? null : <WorkPaperActions />}
+          />
+        </div>
       )}
     </div>
   )

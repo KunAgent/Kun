@@ -26,10 +26,8 @@ import { openLatexSession } from '../../write/latex/latex-project-store'
 type Props = {
   activeView: 'chat' | 'write' | 'claw' | 'schedule' | 'workflow'
   connectPhoneSidebarOpen: boolean
-  focusModeEnabled: boolean
   onCodeOpen: () => void
   onWriteOpen: () => void
-  onFocusModeChange: (enabled: boolean) => void
   onOpenSettings: (section?: SettingsRouteSection) => void
   onToggleConnectPhone: () => void
   onToggleTheme?: () => void
@@ -43,10 +41,8 @@ type Props = {
 export function WriteSidebar({
   activeView,
   connectPhoneSidebarOpen,
-  focusModeEnabled,
   onCodeOpen,
   onWriteOpen,
-  onFocusModeChange,
   onOpenSettings,
   onToggleConnectPhone,
   onToggleTheme,
@@ -98,23 +94,23 @@ export function WriteSidebar({
     <>
       <SidebarFrame
         title={t('appName')}
-        showDailyNotes={!hasWorkRail}
         hideTitlebarSpacer={windowsFusedTopBar}
         footer={
           <SidebarStandardFooter
-            focusModeEnabled={focusModeEnabled}
-            onFocusModeChange={onFocusModeChange}
+            showDailyNotes={!hasWorkRail}
             onOpenSettings={() => onOpenSettings('write')}
             onToggleTheme={onToggleTheme}
           />
         }
       >
-        <div ref={menuHost} className="workspace-mode-controls ds-no-drag relative flex flex-col px-1">
+        <div className="workspace-mode-controls ds-no-drag relative flex flex-col px-1">
           {!windowsFusedTopBar ? (
             <WorkspaceModeTabs activeView={activeView} onCodeOpen={onCodeOpen} onWriteOpen={onWriteOpen} />
           ) : null}
+          <div ref={menuHost} className="work-new-menu-host">
           <WorkSidebarPrimaryActions
             runtimeReady={runtimeReady}
+            newMenuOpen={newMenu}
             onNewSession={() => void startWorkSession()}
             onNewDocument={() => setNewMenu((open) => !open)}
           />
@@ -125,6 +121,7 @@ export function WriteSidebar({
               <hr /><button type="button" role="menuitem" onClick={() => importLatex('folder')}><FolderOpen size={15} />{t('latexImportFolder')}</button>
               <button type="button" role="menuitem" onClick={() => importLatex('zip')}><FileArchive size={15} />{t('latexImportZip')}</button></> : null}
           </div> : null}
+          </div>
           {!hasWorkRail ? (
             <>
               <nav className="work-sidebar-nav" aria-label={t('artifactsNav')}>
@@ -149,11 +146,8 @@ export function WriteSidebar({
         ) : (
           <div className="work-sidebar-body ds-no-drag px-1" data-work-sidebar>
             <WorkSessionsSection onOpenArchives={() => onOpenSettings('archives')} />
-            <div className="work-materials-label">{t('workSidebarMaterials')}</div>
-            <div className="work-materials">
-              {/* Last, so the tree takes the remaining height. */}
-              <WorkFilesSection actions={actions} />
-            </div>
+            {/* Last, so the tree takes the remaining height. */}
+            <WorkFilesSection actions={actions} />
           </div>
         )}
       </SidebarFrame>

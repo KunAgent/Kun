@@ -7,6 +7,19 @@ import { computerDesktopScopes, type MobileLinkScope } from '../../shared/mobile
 // can narrow the current defaults, never authorize an account or create a grant.
 export class ComputerGrantPreferences {
   constructor(private readonly root: string) {}
+  // Local restriction of the account link. No selected window ID is persisted.
+  readonly windowPreference = {
+    restricted: () => {
+      try { statSync(join(this.root, 'desktop-window-only')); return true }
+      catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+    },
+    set: (restricted: boolean) => {
+      const file = join(this.root, 'desktop-window-only')
+      if (!restricted) return rmSync(file, { force: true })
+      mkdirSync(this.root, { recursive: true, mode: 0o700 })
+      writeFileSync(file, '', { mode: 0o600 })
+    }
+  }
   readonly unlockPreference = {
     allowed: () => {
       try { statSync(join(this.root, 'mac-unlock.off')); return false }

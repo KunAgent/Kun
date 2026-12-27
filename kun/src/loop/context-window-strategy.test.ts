@@ -27,6 +27,7 @@ import {
   countOrdinaryWorkItems
 } from '../services/context-window-transition-coordinator.js'
 import { ContextWindowBudget } from './context-window-budget.js'
+import { estimateTurnItemsTokens } from './model-request-estimator.js'
 import { ContextCompactor } from './context-compactor.js'
 import { HistoryCompactionService, type HistoryCompactionOutcome } from './history-compaction-service.js'
 import { ContextWindowStrategyCoordinator } from './context-window-strategy.js'
@@ -159,7 +160,9 @@ describe('ContextWindowStrategyCoordinator', () => {
   })
 
   it('performs exactly one deterministic transition on hard pressure', async () => {
-    await sessionStore.appendItem('threadA', message('u-old', 'old work'))
+    await sessionStore.appendItem('threadA', { ...message('u-old', 'old work'), turnId: 'older' })
+    await sessionStore.appendItem('threadA', message('u-current', 'Fix parser. Do not change the API.'))
+    await sessionStore.appendItem('threadA', { ...message('u-queued', 'future request'), turnId: 'queued' })
     const outcome = await strategy.compactIfNeeded(compactInput({
       requestOverheadTokens: 10_000,
       requestInputTokens: HARD_CAP + 1,
@@ -169,8 +172,9 @@ describe('ContextWindowStrategyCoordinator', () => {
     expect(outcome.compacted).toBe(true)
     expect(outcome.windowTransition).toMatchObject({ windowSeq: 1 })
     expect(outcome.notice).toContain('context window 1')
-    // The returned history starts at the new window: pre-boundary items are gone.
-    expect(outcome.history.map((item) => item.id)).not.toContain('u-old')
+    expect(outcome.history.filter(item => item.kind === 'user_message'))
+      .toMatchObject([{ id: 'u-current', role: 'user', text: 'Fix parser. Do not change the API.' }])
+    expect(JSON.stringify(outcome.history)).not.toMatch(/u-old|u-queued|future request/)
 
     // A second hard-pressure call without progress must not create another
     // window and must not fall back to summary compaction.
@@ -186,6 +190,28 @@ describe('ContextWindowStrategyCoordinator', () => {
     const boundaries = (await sessionStore.loadItems('threadA'))
       .filter((item) => item.kind === 'context_window')
     expect(boundaries).toHaveLength(1)
+  })
+
+  it('reserves room for fresh context, includes handoff in preflight, and never counts it twice on retry', async () => {
+    const request = '导出 CSV：' + '检查'.repeat(8000) + '禁止改接口。'
+    await sessionStore.appendItem('threadA', message('big', request))
+    const outcome = await strategy.compactIfNeeded(compactInput({
+      requestOverheadTokens: 1000, requestMaxInputTokens: 3500, requestInputTokens: 20000,
+      windowContextTokens: () => 1200
+    }))
+    expect(outcome.windowTransition).toBeDefined()
+    expect(estimateTurnItemsTokens(outcome.history) + 1000 + 1200 + Math.ceil(outcome.notice!.length / 4))
+      .toBeLessThanOrEqual(3500)
+    expect(outcome.history[0]).toMatchObject({ kind: 'user_message', text: expect.stringContaining('history_read_item') })
+    await sessionStore.appendItem('threadA', message('steer', '保留原编码'))
+    const exact = await strategy.compactIfNeeded(compactInput({
+      requestInputTokens: HARD_CAP - 100, includesWindowHandoff: true
+    }))
+    expect(exact.compacted).toBe(false)
+    const next = await strategy.compactIfNeeded(compactInput({ requestInputTokens: HARD_CAP - 100 }))
+    expect(next.windowTransition?.windowSeq).toBe(2)
+    expect(next.history.filter(item => item.kind === 'user_message').map(item => item.id)).toEqual(['big', 'steer'])
+    expect((await sessionStore.loadItems('threadA')).find(item => item.id === 'big')).toMatchObject({ text: request })
   })
 
   it('treats forced overflow recovery as one single transition', async () => {

@@ -33,6 +33,7 @@ type ExportOptions = {
   format: DesignExportFormat
   unavailableMessage: string
   failedMessage: string
+  modelPdfMessage?: string
 }
 
 export async function exportDesignPrototypeArtifact(options: ExportOptions & {
@@ -62,6 +63,7 @@ export async function exportDesignBoards(options: ExportOptions & { boards: Expo
     ...(options.boards.length > 1 ? { boards: options.boards } : {})
   })
   if (!result.ok && !result.canceled) {
+    if (result.code === '3d_pdf_unsupported' && options.modelPdfMessage) throw new Error(options.modelPdfMessage)
     throw new Error(result.message || options.failedMessage)
   }
 }
@@ -96,7 +98,8 @@ export function useCanvasViewportExports(options: {
       workspaceRoot: options.workspaceRoot,
       format,
       unavailableMessage: t('designPrototypePlayUnavailable'),
-      failedMessage: t('designExportFailed')
+      failedMessage: t('designExportFailed'),
+      modelPdfMessage: t('designModelPdfUnsupported')
     })
   }, [options.boards, options.workspaceRoot, t])
   return { exportCanvas, exportPrototype }

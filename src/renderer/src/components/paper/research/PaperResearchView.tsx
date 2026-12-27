@@ -50,7 +50,7 @@ function useElapsed(since: string | undefined, running: boolean): string {
  * column: sessions are conversations in the sidebar, and the home screen
  * lists the recent ones.
  */
-export function PaperResearchView({ onShowDirect }: { onShowDirect: () => void }): ReactElement {
+export function PaperResearchView({ onShowDirect, leading }: { onShowDirect: () => void; leading?: ReactElement }): ReactElement {
   const { t } = useTranslation('common')
   const assistant = useWriteAssistantStage()
   const libraryRoot = useWriteWorkspaceStore((s) => s.workspaceRoot)
@@ -140,7 +140,8 @@ export function PaperResearchView({ onShowDirect }: { onShowDirect: () => void }
 
   return (
     <div ref={rootRef} data-paper-search="agent" className={layout.surface}>
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-ds-border-muted px-4">
+      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-4">
+        {leading}
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="shrink-0 text-[12.5px] text-ds-faint">{t('workSidebarDiscover')}</span>
           {activeSession ? (

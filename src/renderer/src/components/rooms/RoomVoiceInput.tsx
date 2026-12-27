@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
-import { LoaderCircle, Square, X } from 'lucide-react'
-import { KubaiMic as Mic } from '../icons/kubai-main-icons'
+import { LoaderCircle, Mic, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSpeechToTextSettings, useVoiceDictation } from '../chat/use-voice-dictation'
 import { shouldShowVoiceDictation } from '../chat/floating-composer-policy'
@@ -40,7 +39,7 @@ export function RoomVoiceButton({ voice, disabled, onSetup }: {
   const { t } = useTranslation('common')
   if (!voice.enabled) {
     return onSetup ? <button type="button" className="rooms-composer-voice" data-voice-setup aria-label={t('composerVoiceSetup')}
-      title={t('composerVoiceSetupHint')} disabled={disabled} onClick={onSetup}><Mic size={17} /></button> : null
+      title={t('composerVoiceSetupHint')} disabled={disabled} onClick={onSetup}><Mic size={16} /></button> : null
   }
   const label = voice.status === 'recording' ? t('composerVoiceStop')
     : voice.status === 'starting' ? t('composerVoicePreparing')
@@ -49,8 +48,8 @@ export function RoomVoiceButton({ voice, disabled, onSetup }: {
     aria-pressed={voice.status === 'recording'}
     disabled={disabled || voice.status === 'starting' || voice.status === 'transcribing'}
     onClick={() => voice.status === 'recording' ? voice.stop('insert') : voice.start()}>
-    {voice.status === 'recording' ? <Square size={15} fill="currentColor" />
-      : voice.status === 'idle' ? <Mic size={17} /> : <LoaderCircle size={17} className="animate-spin" />}
+    {voice.status === 'recording' ? <Square size={16} fill="currentColor" />
+      : voice.status === 'idle' ? <Mic size={16} /> : <LoaderCircle size={16} className="animate-spin" />}
   </button>
 }
 

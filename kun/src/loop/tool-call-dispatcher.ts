@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { ToolCallLike, ToolHostContext, ToolHostResult } from '../ports/tool-host.js'
+import { collectTurnPaths } from '../domain/turn-change-paths.js'
 import { makeToolResultItem } from '../domain/item.js'
 import { exclusiveNewContextBatchError } from '../services/context-window-transition-coordinator.js'
 import type { ToolDispatchInput, ToolDispatchOutcome } from './turn-execution-types.js'
@@ -51,6 +52,14 @@ export class ToolCallDispatcher {
     let index = 0
     let executedAny = false
     let suppressedAny = false
+    // Writes and verification run serially. Never infer a change from proposed
+    // arguments or reuse an out-of-date scope for a same-batch check.
+    const verifyPaths = dispatch.calls.some(call => call.toolName === 'verify_changes')
+      ? new Set(input.context.verificationPaths) : undefined
+    const observe = (result: ToolHostResult) => {
+      if (!verifyPaths) return
+      for (const path of collectTurnPaths([result.item], dispatch.turnId)) verifyPaths.add(path)
+    }
 
     // Window transitions are exclusive: a batch mixing new_context with any
     // other call is rejected before a single side effect runs. Every call
@@ -104,7 +113,7 @@ export class ToolCallDispatcher {
         continue
       }
 
-      const parallelCandidates = collectParallelToolDispatchCandidates({
+      const parallelCandidates = !dispatch.serialOnly && collectParallelToolDispatchCandidates({
         calls: dispatch.calls,
         startIndex: index,
         policy: {
@@ -119,7 +128,9 @@ export class ToolCallDispatcher {
         if (input.context.abortSignal.aborted) {
           throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
         }
-        const context = contextForSourceCalls(input.context, [call])
+        const context = call.toolName === 'verify_changes' && verifyPaths?.size
+          ? { ...input.context, verificationPaths: [...verifyPaths] }
+          : contextForSourceCalls(input.context, [call])
         const result = await executeWithFastContextSlot(this.toolExecution, {
           threadId: dispatch.threadId,
           turnId: dispatch.turnId,
@@ -133,6 +144,7 @@ export class ToolCallDispatcher {
         }
         executedAny = true
         await this.toolExecution.persistResult(dispatch.threadId, dispatch.turnId, call, result)
+        observe(result)
         input.stormBreaker?.recordResult(call, result)
         input.onToolExecuted?.(call.toolName, result)
         index += 1
@@ -143,11 +155,16 @@ export class ToolCallDispatcher {
       index += 1
       let suppressedAfterBatch: { call: ToolCallLike; reason?: string } | undefined
       const batchLimit = Math.max(1, input.maxParallelCalls?.() ?? parallelCandidates.calls.length)
+      const fingerprints = input.stormBreaker && batchLimit > 1 && parallelCandidates.calls.length > 1
+        ? new Set([toolCallFingerprint(call)]) : undefined
       for (const next of parallelCandidates.calls.slice(1, batchLimit)) {
         // Settle identical calls before admitting another so one large batch
         // cannot run past the failure threshold before results are observed.
-        if (input.stormBreaker && batch.some((entry) =>
-          toolCallFingerprint(entry) === toolCallFingerprint(next))) break
+        if (fingerprints) {
+          const fingerprint = toolCallFingerprint(next)
+          if (fingerprints.has(fingerprint)) break
+          fingerprints.add(fingerprint)
+        }
         const nextStorm = input.stormBreaker?.inspect(next)
         if (nextStorm?.suppress) {
           suppressedAfterBatch = { call: next, reason: nextStorm.reason }
@@ -159,15 +176,13 @@ export class ToolCallDispatcher {
       }
 
       const parallelBatchId = batch.length >= 2 ? randomUUID() : undefined
+      const batchContext = contextForSourceCalls(input.context, input.context.fastContext ? dispatch.calls : batch)
       const settled = await Promise.allSettled(
         batch.map((entry) => executeWithFastContextSlot(this.toolExecution, {
           threadId: dispatch.threadId,
           turnId: dispatch.turnId,
           call: entry,
-          context: contextForSourceCalls(
-            input.context,
-            input.context.fastContext ? dispatch.calls : batch
-          ),
+          context: batchContext,
           ...(parallelBatchId ? { parallelBatchId } : {}),
           deferSettledPresentation: true
         }))
@@ -223,6 +238,7 @@ export class ToolCallDispatcher {
         }
         const finalResult = finalizedResults?.[batchIndex] ?? result.value
         await this.toolExecution.persistResult(dispatch.threadId, dispatch.turnId, batchCall, finalResult)
+        observe(finalResult)
         input.stormBreaker?.recordResult(batchCall, finalResult)
         input.onToolExecuted?.(batchCall.toolName, finalResult)
       }

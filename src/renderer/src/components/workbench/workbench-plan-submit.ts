@@ -12,7 +12,12 @@ export async function submitWorkbenchPlanIntent(input: {
 }): Promise<void> {
   if (input.mode === 'plan') {
     input.consumeComposer()
-    void input.sendPlanTurn(input.text, input.overrides)
+    let sent = false
+    try {
+      sent = await input.sendPlanTurn(input.text, input.overrides)
+    } finally {
+      if (!sent) input.restoreComposer()
+    }
     return
   }
   await input.requestAutoPlanBuild({

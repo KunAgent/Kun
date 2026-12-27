@@ -293,6 +293,7 @@ export type WritePromptDisplayContext = {
 }
 
 export type WritePromptDisplayQuote = {
+  sourceId?: string
   sourceTitle: string
   sourceFilePath?: string
   sourceKind?: WriteSelectionSourceKind

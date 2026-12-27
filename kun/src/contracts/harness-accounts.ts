@@ -46,6 +46,8 @@ export const EditHarnessAccountSchema = z.union([
 ])
 export const HarnessAccountSchema = z.object({
   id: z.string(),
+  /** Opaque credential owner, distinct from the editable SDK profile slot. */
+  accountId: z.string().min(1).max(128).optional(),
   name,
   enabled: z.boolean().optional(),
   credentialStatus: ModelConnectionCredentialStatusSchema,

@@ -1,4 +1,5 @@
-import { ParticipantAgentId } from '../contracts/agent-identities.js'
+import { AgentIdentitySchema, ParticipantAgentId } from '../contracts/agent-identities.js'
+import { runAgentMemoryTidyUp } from './agent-memory-tidy-up.js'
 import { normalizeCodeProject } from '../memory/agent-memory-scope.js'
 import { MemoryNotFoundError } from '../memory/memory-not-found-error.js'
 import type { RoomRuntime } from '../rooms/room-runtime.js'
@@ -16,7 +17,9 @@ const phase = 'memory_maintenance'
 const minute = 60_000
 const pageSize = 4
 const policyId = (agent: string, room: string, project: string) => agentStableId('memory-policy', agent, room, project)
+type LearningMode = 'review' | 'reinforce'
 type Policy = {
+  mode?: LearningMode
   phase: typeof phase; participantAgentId: string; roomId: string; projectId: string; enabled: boolean
   status: 'off' | 'queued' | 'idle' | 'review_ready' | 'retrying' | 'revoked'
   lastRunAt?: string; nextRunAt?: number; cursor?: string; failures?: number
@@ -26,18 +29,27 @@ type Row = RoomStoredDocument<Policy>
 type Mark = { version: string; attempts: number; retryAt?: number; operationId?: string }
 
 function present(projectId: string, policy?: Policy) {
-  return { projectId, enabled: policy?.enabled === true, lastRunAt: policy?.lastRunAt, status: policy?.status ?? 'off' }
+  return { projectId, enabled: policy?.enabled === true, mode: policy?.mode ?? (policy?.enabled ? 'reinforce' : 'review'),
+    lastRunAt: policy?.lastRunAt, status: policy?.status ?? 'off' }
 }
 
 export async function listMemoryMaintenance(rooms: RoomRuntime, agentId: string, conversationId: string) {
-  const { projects } = await codeAccess(rooms, agentId, conversationId)
+  await privateCodeRoom(rooms, agentId, conversationId)
+  const projects = await codeAccess(rooms, agentId, conversationId).then(grant => grant.projects).catch(error => {
+    if (error instanceof RoomStoreConflictError || error instanceof MemoryNotFoundError) return new Map<string, string>()
+    throw error
+  })
   const rows = await rooms.deps.store.list<Policy>(kind, { phase, roomId: conversationId, participantAgentId: agentId, limit: 1000 })
   const byId = new Map(rows.map(row => [row.id, row.value]))
-  return { policies: [...projects.keys()].map(id => present(id, byId.get(policyId(agentId, conversationId, id)))) }
+  // Only expose opaque IDs for stopping an existing grant, never the former path, titles or activity.
+  const stopOnly = rows.filter(({ id, value: p }) => p.enabled && !projects.has(p.projectId) &&
+    p.participantAgentId === agentId && p.roomId === conversationId && id === policyId(agentId, conversationId, p.projectId))
+    .map(({ value: p }) => ({ projectId: p.projectId, enabled: true, stopOnly: true as const }))
+  return { policies: [...projects.keys()].map(id => present(id, byId.get(policyId(agentId, conversationId, id)))), stopOnly }
 }
 
 export async function setMemoryMaintenance(rooms: RoomRuntime, agentId: string, input: {
-  clientRequestId: string; conversationId: string; projectId: string; enabled: boolean
+  clientRequestId: string; conversationId: string; projectId: string; enabled: boolean; mode?: LearningMode
 }) {
   const { conversationId: roomId, projectId, enabled } = input
   const id = policyId(agentId, roomId, projectId), store = rooms.deps.store
@@ -46,10 +58,10 @@ export async function setMemoryMaintenance(rooms: RoomRuntime, agentId: string, 
     const room = await privateCodeRoom(rooms, agentId, roomId)
     const row = await store.get<Policy>(kind, id)
     if (enabled || !row) codeProject((await codeAccess(rooms, agentId, roomId)).projects, projectId)
-    const value: Policy = { phase, participantAgentId: agentId, roomId, projectId, enabled,
+    const value: Policy = { phase, participantAgentId: agentId, roomId, projectId, enabled, mode: input.mode ?? 'review',
       status: enabled ? 'queued' : 'off', lastRunAt: row?.value.lastRunAt }
     await store.commit({ requestId: agentStableId('memory-policy-set', agentId, roomId, input.clientRequestId),
-      fingerprint: codeDigest([agentId, roomId, projectId, enabled]),
+      fingerprint: codeDigest([agentId, roomId, projectId, enabled, ...(input.mode ? [input.mode] : [])]),
       checks: [{ kind: 'room', id: roomId, expectedRevision: room.revision }, { kind, id, expectedRevision: row?.revision ?? null }],
       puts: [{ kind, id, roomId, value }] })
     // A late duplicate enable must not undo a more recent stop or report an obsolete grant.
@@ -66,6 +78,7 @@ async function threadPage(rooms: RoomRuntime, policy: Policy, project: string) {
   const summaries = page?.threads ?? await store.list(options)
   const threads = summaries.filter(t => t.status === 'idle' && t.agentSurface === 'code' && t.mode === 'agent' &&
     t.relation === 'primary' && !t.workbenchOrigin && !t.ownerExtensionId && !t.historyRefId &&
+    !t.additionalWorkspaces?.length && !t.taskWorkspaceId && !t.parentThreadId &&
     normalizeCodeProject(t.workspace) === project && ParticipantAgentId.safeParse(t.id).success)
   if (page) return { threads, nextCursor: page.nextCursor }
   const start = Number(policy.cursor) || 0
@@ -79,6 +92,9 @@ function backoff(failures: number) {
 export class MemoryMaintenance {
   private nextPass = 0
   private afterSeq?: number
+  private nextDreamCheck = 0
+  private dreamCursor?: number
+  private idleReview?: AbortController
   private running?: Promise<void>
   private closed = false
   constructor(private readonly rooms: RoomRuntime, private readonly active: () => boolean) {}
@@ -87,14 +103,42 @@ export class MemoryMaintenance {
     if (this.running) return this.running
     if (this.closed || now < this.nextPass || !this.active() || !this.rooms.deps.memoryStore) return
     this.nextPass = now + minute
-    this.running = this.run(now).finally(() => { this.running = undefined })
+    this.running = this.run(now).then(() => this.reviewIdle(now)).finally(() => { this.running = undefined })
     return this.running
   }
 
+  interruptIdleReview() { this.idleReview?.abort() }
+
   async close() {
     this.closed = true
+    this.interruptIdleReview()
     // The scheduler reports pass failures. Shutdown still has to release the other room resources.
     await this.running?.catch(() => undefined)
+  }
+
+  private async reviewIdle(now: number) {
+    const deps = this.rooms.deps
+    if (this.closed || !this.active() || now < this.nextDreamCheck || !deps.agentMemory || !deps.peerModels) return
+    this.nextDreamCheck = now + 5 * minute
+    const controller = this.idleReview = new AbortController()
+    const isIdle = () => !controller.signal.aborted && !this.closed && this.active()
+    try {
+      const rows = await deps.store.list('agent_identity', { order: 'asc', afterSeq: this.dreamCursor, limit: 20 })
+      this.dreamCursor = rows.length === 20 ? rows.at(-1)?.seq : undefined
+      for (const row of rows) {
+        const parsed = AgentIdentitySchema.safeParse(row.value)
+        if (!parsed.success || parsed.data.id !== row.id || parsed.data.archivedAt || parsed.data.executor ||
+          parsed.data.memory.idleReviewEnabled !== true) continue
+        if (!isIdle()) return
+        const result = await runAgentMemoryTidyUp(deps, row.id, String(now), { automatic: true, now, isIdle, signal: controller.signal })
+        if (result.reviewedCount) {
+          this.dreamCursor = row === rows.at(-1) && rows.length < 20 ? undefined : row.seq
+          break // One reviewed batch per pass; reservations survive interruption.
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error
+    } finally { this.idleReview = undefined }
   }
 
   private async run(now: number) {
@@ -183,7 +227,7 @@ export class MemoryMaintenance {
       if (result?.proposed) proposed = true
       if (!await this.current(row)) return
     }
-    if ((next.reviewAt ?? 0) <= now) {
+    if (row.value.mode !== 'review' && (next.reviewAt ?? 0) <= now) {
       const review = await maintainProjectSummaries(this.rooms, agentId, roomId, projectId, project, now, () => this.current(row))
       if (!review) return
       next.expired = review.expired; next.conflicts = review.conflicts; next.protectedSummaries = review.protectedSummaries
@@ -221,7 +265,7 @@ export class MemoryMaintenance {
         })
         if (result.status !== 'review_ready' && result.status !== 'succeeded') return
         mark.operationId = result.operationId
-        proposed = result.count > 0 && result.count > await this.reinforce(row, result.operationId)
+        proposed = result.count > 0 && (row.value.mode === 'review' || result.count > await this.reinforce(row, result.operationId))
       } catch (error) {
         // A thread can become busy or ineligible between discovery and import.
         if (error instanceof MemoryNotFoundError) return

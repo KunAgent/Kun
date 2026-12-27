@@ -100,17 +100,33 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
     signal: AbortSignal
   ): Promise<BrowserUseResult> {
     let origin: string
+    let requestedMode = entry.mode
     try {
       origin = normalizeBrowserUseOrigin(rawUrl, entry.mode)
     } catch (error) {
       const code = error instanceof BrowserUseNetworkPolicyError ? error.code : 'invalid_url'
-      return resultError(code, errorMessage(error), entry)
+      if (entry.mode !== 'public' || code !== 'non_public_destination') {
+        return resultError(code, errorMessage(error), entry)
+      }
+      // Only an explicit open can propose a local session, never a redirect or subresource.
+      try {
+        origin = normalizeBrowserUseOrigin(rawUrl, 'local-development')
+      } catch {
+        return resultError(code, errorMessage(error), entry)
+      }
+      if (entry.grants.size || entry.tabs.size || entry.proxy || entry.proxyStart) {
+        return resultError(code, 'Close the public Browser Use session before opening a local preview.', entry)
+      }
+      requestedMode = 'local-development'
+    }
+    if (entry.exactLocalOrigin && entry.exactLocalOrigin !== origin) {
+      return resultError('local_origin_mismatch', 'Close the local preview before opening another origin.', entry)
     }
 
     if (newTab && entry.tabs.size >= this.options.settings().maxTabs) {
       return resultError('tab_limit_reached', 'Browser Use tab limit reached.', entry)
     }
-    if (!(await this.ensureOriginGrant(entry, origin, rawUrl, reviewerSource, signal))) {
+    if (!(await this.ensureOriginGrant(entry, origin, rawUrl, reviewerSource, signal, requestedMode))) {
       return resultError('origin_denied', 'The exact origin was not granted for this session.', entry)
     }
     if (signal.aborted || entry.stopping) {
@@ -331,16 +347,24 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
         if (origin) void this.queueOriginNavigation(entry, url)
       }
     })
-    guest.on('will-redirect', (event, url) => {
+    guest.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
       if (!ownsTab()) {
         event.preventDefault()
         return
       }
-      const origin = safeOrigin(url)
-      if (!origin || !entry.grants.has(origin)) {
-        event.preventDefault()
-        if (origin) void this.queueOriginNavigation(entry, url)
-      }
+      const destination = event.url ?? url
+      const origin = this.pageNavigationOrigin(entry, destination)
+      if (origin && entry.grants.has(origin)) return
+      const mainFrame = event.isMainFrame ?? isMainFrame
+      const active = entry.activeTabId === tab.id
+      // Cancelling a server redirect rejects Electron's loadURL and stops an
+      // open + snapshot batch. Keep a browser-initiated main-frame load intact
+      // when the normal origin policy can grant it immediately. The request
+      // still goes through onBeforeRequest and the destination policy proxy.
+      if (origin && active && mainFrame && !event.initiator &&
+        this.tryGrantOriginSync(entry, origin, destination)) return
+      event.preventDefault()
+      if (origin && active && mainFrame !== false) void this.queueOriginNavigation(entry, destination)
     })
     guest.on('before-input-event', (event, input) => {
       if (entry.controlOwner === 'agent' && !entry.agentInputDispatchActive) {

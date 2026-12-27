@@ -30,6 +30,7 @@ export type RoomSidebarWorkbenchTask = {
 export type RoomSidebarEntry = {
   id: string; roomId?: string; agentId?: string; name: string; title: string; avatar?: RoomAvatarReference
   kind: 'user_agent' | 'group' | 'agent_agent'; members: RoomMember[]; pinned: boolean; archived: boolean; deleted: boolean
+  projectPriority?: 1 | 2 | 3
   notificationsMuted?: boolean
   /** Present on a private chat whose Agent identity is archived (deleted from the Code list). */
   agentArchived?: boolean

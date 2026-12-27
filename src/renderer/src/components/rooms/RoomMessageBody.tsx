@@ -7,7 +7,10 @@ import { RoomLegacyAttachment } from './RoomLegacyAttachment'
 import { RoomLinkPreview } from './RoomLinkPreview'
 import { roomContentKey } from './room-content-client'
 
-export function RoomMessageBody({ body, attachmentIds, room, messageId, references = [], publicMessage = false, collapsible = false,
+/** A reply that opens with a complete bold sentence states its conclusion first. */
+const LEAD_SENTENCE = /^\s*\*\*[^*\n]{2,120}[。！？.!?]\*\*(?=\s|$|[^\s*])/
+
+export function RoomMessageBody({ body, attachmentIds, room, messageId, references = [], publicMessage = false, collapsible = false, streaming = false,
   onOpenContent, onMember }: {
   body: string
   attachmentIds: string[]
@@ -15,6 +18,7 @@ export function RoomMessageBody({ body, attachmentIds, room, messageId, referenc
   messageId?: string
   references?: RoomContentReference[]
   publicMessage?: boolean
+  streaming?: boolean
   collapsible?: boolean
   onOpenContent?: (reference: RoomContentReference, messageId?: string) => void
   onMember?: (memberId: string) => void
@@ -23,14 +27,15 @@ export function RoomMessageBody({ body, attachmentIds, room, messageId, referenc
   const [expanded, setExpanded] = useState(false)
   useEffect(() => setExpanded(false), [messageId])
   const long = collapsible && (body.length > 2400 || body.split('\n').length > 30)
+  const lead = collapsible && LEAD_SENTENCE.test(body)
   const entries = new Map(references.map((reference) => [roomContentKey(reference), reference]))
   for (const attachmentId of attachmentIds) {
     const reference: RoomContentReference = { kind: 'attachment', attachmentId }
     if (!entries.has(roomContentKey(reference))) entries.set(roomContentKey(reference), reference)
   }
-  return <div className="rooms-message-body">
+  return <div className="rooms-message-body" data-lead={lead || undefined}>
     {body ? <div className={long && !expanded ? 'rooms-message-collapsed' : undefined}>
-      <RoomMentionBody body={body} room={room} onMember={onMember} /></div> : null}
+      <RoomMentionBody body={body} streaming={streaming} room={room} onMember={onMember} /></div> : null}
     {long ? <button className="rooms-message-collapse" type="button" aria-expanded={expanded}
       onClick={() => setExpanded((value) => !value)}>{t(expanded ? 'roomsCollapseReply' : 'roomsExpandReply')}</button> : null}
     {entries.size ? <div className="rooms-message-attachments">

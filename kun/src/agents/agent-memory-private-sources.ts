@@ -13,6 +13,14 @@ export async function privateMemoryUserSources(deps: RoomRuntimeDeps, reply: Roo
     run.rootRequestId !== reply.rootRequestId || run.roomId !== reply.roomId || run.memberId !== reply.authorMemberId ||
     run.participantAgentId !== reply.authorAgentId || reply.presentationKind ||
     (reply.originItemId ? roomRunSegmentMessageId(run.id, reply.originItemId) !== reply.id : run.publishedMessageId !== reply.id)) return []
+  return privateRunUserSources(deps, run, reply.createdAt)
+}
+
+/** Shared provenance for a private run. Only messages actually delivered before the
+ * host event belong to it; never reconstruct user text from the enriched prompt. */
+export async function privateRunUserSources(deps: RoomRuntimeDeps, run: RoomRunRecord, before: string) {
+  if (run.phase !== 'conversation' || run.handoffId || run.taskId || run.mergedIntoRunId ||
+    !run.requestId || !run.threadId || !run.turnId) return []
   const request = await deps.store.get<RoomRequestState>('request', run.requestId)
   if (!request || request.value.privateRunId !== run.id || request.value.threadId !== run.threadId ||
     request.value.turnId !== run.turnId || (request.value.rootRequestId ?? request.id) !== run.rootRequestId) return []
@@ -26,7 +34,7 @@ export async function privateMemoryUserSources(deps: RoomRuntimeDeps, reply: Roo
   const thread = await (threadStore.getMetadata?.(run.threadId) ?? threadStore.get(run.threadId))
   const turn = thread?.turns.find((item) => item.id === run.turnId && item.clientRequestId === run.clientRequestId)
   const receipts = turn?.steeringDeliveries?.filter((entry) => entry.delivered && !entry.sourceTurnId &&
-    entry.deliveredAt && Date.parse(entry.deliveredAt) < Date.parse(reply.createdAt))
+    entry.deliveredAt && Date.parse(entry.deliveredAt) < Date.parse(before))
   if (!receipts?.length) return result
   const byOperation = new Map(receipts.map((entry) => [entry.operationId, entry]))
   const requests = await deps.store.list<RoomRequestState>('request', { roomId: run.roomId, threadId: run.threadId, limit: 256 })
@@ -54,7 +62,7 @@ export async function privateMemoryUserSources(deps: RoomRuntimeDeps, reply: Roo
 async function userMessage(deps: RoomRuntimeDeps, row: RoomStoredDocument<RoomRequestState>, run: RoomRunRecord) {
   const request = row.value
   if (row.roomId !== run.roomId || request.roomId !== run.roomId || request.id !== row.id ||
-    request.roomSnapshot.conversationKind !== 'user_agent' || request.privateProtocol !== 'direct-v1' ||
+    request.privateMemoryDisabled || request.roomSnapshot.conversationKind !== 'user_agent' || request.privateProtocol !== 'direct-v1' ||
     request.privateContinuation || request.privateReminder || request.privateLookAround || request.privateInboundTrigger || request.handoffReturnId ||
     request.ruleAdoption || request.cancellationRequested || ['failed', 'cancelled', 'stopping'].includes(request.status) ||
     request.sourceMessageId !== run.triggerMessageId) return null
@@ -63,5 +71,6 @@ async function userMessage(deps: RoomRuntimeDeps, row: RoomStoredDocument<RoomRe
     user.value.status !== 'final' || user.value.presentationKind || user.value.references?.length || user.value.attachmentIds.length ||
     user.value.bodyRevision !== run.triggerMessageRevision || user.value.body !== request.message.body ||
     user.value.clientRequestId !== request.message.clientRequestId || !user.value.body.trim()) return null
-  return { message: user.value, run }
+  return { message: user.value, run, localDesktop: !request.imConnectionId && (!request.clientSurface || request.clientSurface === 'gui'),
+    workspace: request.privateWorkspace }
 }

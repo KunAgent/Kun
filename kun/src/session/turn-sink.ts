@@ -125,6 +125,7 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
   constructor(private readonly deps: KunTimelineTurnSinkDeps) {}
 
   emit(drafts: Parameters<AcpDraftEmitter['emitAll']>[0]): Promise<void> {
+    if (this.disposed) return Promise.resolve()
     // Sampled on arrival: the emitter queue below delays persistence.
     harnessTurnTiming(this.deps.threadId, this.deps.turnId).observe(drafts)
     const next = this.pending.then(() => {
@@ -162,6 +163,7 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
   async requestApproval(
     request: HarnessApprovalRequest
   ): Promise<HarnessApprovalResponse> {
+    if (this.disposed || this.deps.signal?.aborted) return { decision: 'decline' }
     const toolName = APPROVAL_TOOL_NAMES[request.kind] ?? 'harness_action'
     const toolKind = approvalToolKind(request.kind)
     const prepared = prepareApprovalArguments(request.detail ?? {})
@@ -197,8 +199,12 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
       summary: safeApprovalActionSummary(action),
       action
     })
+    // Agent notifications and RPC requests arrive on separate paths. The
+    // explanation already in flight must precede its confirmation card.
+    await this.flush()
+    if (this.disposed || this.deps.signal?.aborted) return { decision: 'decline' }
     const decision = await this.deps.approve(approval)
-    return { decision: decision === 'allow' ? 'accept' : 'decline' }
+    return { decision: !this.disposed && !this.deps.signal?.aborted && decision === 'allow' ? 'accept' : 'decline' }
   }
 
   async requestUserInput(
@@ -206,6 +212,8 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
   ): Promise<HarnessUserInputResponse> {
     const gate = this.deps.userInputGate
     if (!gate || this.disposed || this.deps.signal?.aborted) return { cancelled: true }
+    await this.flush()
+    if (this.disposed || this.deps.signal?.aborted) return { cancelled: true }
     const questions: UserInputQuestion[] = request.questions?.length
       ? request.questions.map((question) => ({
           header: (question.header ?? request.prompt).slice(0, 120),
@@ -345,7 +353,8 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
           await turns.updateItem(this.deps.threadId, itemId, {
             status: resolution.status,
             finishedAt: nowIso(),
-            ...(resolution.status === 'submitted' ? { answers: resolution.answers } : {})
+            ...(resolution.status === 'submitted' ? { answers: resolution.answers,
+            ...(resolution.answeredBy ? { answeredBy: resolution.answeredBy } : {}) } : {})
           })
         }
         await events.record({
@@ -357,7 +366,8 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
           status: resolution.status,
           prompt: request.prompt,
           questions,
-          ...(resolution.status === 'submitted' ? { answers: resolution.answers } : {})
+          ...(resolution.status === 'submitted' ? { answers: resolution.answers,
+            ...(resolution.answeredBy ? { answeredBy: resolution.answeredBy } : {}) } : {})
         })
       }
     }

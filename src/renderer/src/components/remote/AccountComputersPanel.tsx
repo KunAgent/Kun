@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Monitor, RefreshCw } from 'lucide-react'
 import { REMOTE_MACHINE_LIMIT, type AccountComputer, type AccountComputersApi, type AccountComputersStatus } from '@shared/account-computers'
@@ -85,10 +86,10 @@ export function AccountComputersPanel({ api, zh, onBack }: { api: AccountCompute
           subtitle={`${platforms[device.platform] ?? device.platform} · ${status(device, zh)}`}>
           {quota ? <button type="button" className={REMOTE_BUTTON_CLASS} disabled={busy}
             aria-label={zh ? `移除${self ? '本机' : device.name}` : `Remove ${self ? 'this computer' : device.name}`}
-            onClick={() => {
+            onClick={async () => {
               const question = zh ? `从账号移除「${device.name}」？该电脑的账号远控连接将断开，重新加入后需要重新授权。`
                 : `Remove “${device.name}” from your account? Remote connections to it will end, and you'll need to authorize it again after re-adding it.`
-              if (window.confirm(question)) void run(() => api.remove(device.id))
+              if (await confirmDialog(question, undefined, zh ? '移除' : 'Remove')) void run(() => api.remove(device.id))
             }}>{zh ? '移除' : 'Remove'}</button> : null}
         </RemoteCompactRow>
       })}</RemoteGroup> : <p className="text-[12px] text-ds-muted">{zh ? '暂无已登记的远控电脑。' : 'No remote computers are registered.'}</p>}

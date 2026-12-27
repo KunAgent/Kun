@@ -58,6 +58,14 @@ describe('canvas batch export', () => {
     await expect(exportDesignBoards({ ...options, boards, format: 'pdf' })).rejects.toThrow('No boards')
   })
 
+  it('explains in the current locale that 3D pages need an HTML export', async () => {
+    const exportDesignPrototype = vi.fn().mockResolvedValue({ ok: false, code: '3d_pdf_unsupported', message: 'PDF' })
+    vi.stubGlobal('window', { kunGui: { exportDesignPrototype } })
+    const boards = [{ path: artifact('chair').relativePath, title: 'Chair' }]
+    await expect(exportDesignBoards({ ...options, boards, format: 'pdf', modelPdfMessage: '请导出为 HTML' }))
+      .rejects.toThrow('请导出为 HTML')
+  })
+
   it('treats save cancellation as success but reports a failed batch', async () => {
     const exportDesignPrototype = vi.fn()
       .mockResolvedValueOnce({ ok: false, canceled: true })

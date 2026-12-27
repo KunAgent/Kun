@@ -197,6 +197,9 @@ async function handleRequest(id, method, params) {
     case 'authenticate':
       respond(id, scenario.authenticate ?? {})
       return
+    case 'session/list':
+      respond(id, { sessions: scenario.listedSessions ?? [] })
+      return
     case 'session/new': {
       if (scenario.newSession?.error) {
         respondError(id, scenario.newSession.error.code, scenario.newSession.error.message)

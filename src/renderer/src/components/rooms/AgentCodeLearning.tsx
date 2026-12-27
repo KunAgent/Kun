@@ -90,6 +90,10 @@ export function AgentCodeLearning({ agentId, conversationId, active, onUpdated, 
         <details><summary>{t('memoryPanelDetails')}</summary><code>{issue}</code></details>
       </div>
     </div> : null}
+    {!maintenance.error && maintenance.data?.stopOnly?.map(({ projectId: id }) => <button key={id} type="button" disabled={busy}
+      onClick={() => void submit(['stop', id], (request) => client.setMaintenance(request, id, false))}>
+      {t('memoryStopRemovedProject')} · {id.slice(-8)}
+    </button>)}
     {canChoose ? <div className="learning-filters">
       <label><Folder size={16} aria-hidden="true" />
         <select aria-label={t('memoryProject')} disabled={busy || !projects.size} value={projectId} onChange={(event) => {
@@ -135,6 +139,12 @@ export function AgentCodeLearning({ agentId, conversationId, active, onUpdated, 
             void submit(['maintenance', projectId, enabled], (id) => client.setMaintenance(id, projectId, enabled))
           }} />
       </label>
+      {policy?.enabled && data ? <label>{t('memoryAutoSupport')}
+        <input type="checkbox" checked={policy.mode === 'reinforce'} disabled={busy} onChange={event => {
+          const mode = event.target.checked ? 'reinforce' : 'review'
+          void submit(['mode', projectId, mode], id => client.setMaintenance(id, projectId, true, mode))
+        }} />
+      </label> : null}
       <small>{t('memoryCodeScan')}</small>
       <details><summary>{t('memoryCodeMore')}</summary>{t('memoryCodeBackgroundHint')}</details>
       {policy ? <small role="status">{status(policy.status || (policy.enabled ? 'enabled' : 'disabled'))}

@@ -27,6 +27,10 @@ export function adeTeamDir(dataDir: string, managerThreadId: string): string {
   return join(adeTeamsDir(dataDir), safeId(managerThreadId))
 }
 
+export function adeUltraHandoffFile(dataDir: string, teamId: string, turnId: string): string {
+  return join(adeTeamDir(dataDir, teamId), 'ultra-handoffs', `${safeId(turnId)}.json`)
+}
+
 export function adeTeamFile(dataDir: string, managerThreadId: string): string {
   return join(adeTeamDir(dataDir, managerThreadId), 'team.json')
 }

@@ -7,16 +7,14 @@ import {
   CircleAlert,
   CircleCheck,
   CircleSlash,
+  FileText,
   LoaderCircle,
+  PanelRightOpen,
   ShieldCheck,
   ShieldX,
+  Terminal,
   X
 } from 'lucide-react'
-import {
-  KubaiFileText as FileText,
-  KubaiPanelRight as PanelRightOpen,
-  KubaiTerminal as Terminal
-} from '../icons/kubai-main-icons'
 import { useRoomRunSteps } from './useRoomRunSteps'
 import { changedFiles, durationParts, isDecidedApproval, isLiveRun, isToolStep, runElapsedMs, stepClock,
   stepCounts, stepGroup, stepSpanMs, stepsBetween, type RoomApprovalStep, type RoomToolStep } from './room-turn-steps'
@@ -83,7 +81,7 @@ function Decision({ step }: { step: RoomApprovalStep }): ReactElement {
   const { t } = useTranslation('common')
   const Icon = step.status === 'allowed' ? ShieldCheck : ShieldX
   return <p className={`room-turn-decision is-${step.status}`}>
-    <Icon size={13} aria-hidden="true" />
+    <Icon size={14} aria-hidden="true" />
     <strong>{t(`directApprovalDecided_${step.status}`)}</strong>
     <span className="room-turn-decision-label" title={step.label}>{step.label}</span>
     <time dateTime={step.endedAt ?? step.startedAt}>{clock(step.endedAt ?? step.startedAt)}</time>
@@ -117,7 +115,7 @@ export function RoomTurnTrail({ roomId, runId, since, until }: {
     {tools.length ? <>
       <button type="button" className="room-turn-trail-chip" aria-expanded={open} onClick={() => setChoice(!open)}>
         <ChevronRight size={14} className="room-turn-trail-chevron" aria-hidden="true" />
-        {running ? <LoaderCircle size={13} className="animate-spin" aria-hidden="true" /> : <Terminal size={13} aria-hidden="true" />}
+        {running ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <Terminal size={14} aria-hidden="true" />}
         <span className="room-turn-trail-summary">
           {shown.map((entry, index) => <span key={entry.group} className={index === 0 ? 'is-lead' : undefined}>
             {t(`directWork_${entry.group}`, { count: entry.count })}</span>)}
@@ -155,7 +153,7 @@ export function RoomTurnResult({ roomId, runId, openRunId, onRun }: {
     if (!tools.length || !onRun) return null
     return <button type="button" className={'room-turn-compact-pill' + (active ? ' is-active' : '')}
       aria-pressed={active} onClick={() => onRun(runId)}>
-      <Check size={12} strokeWidth={2.5} className="room-turn-compact-check" aria-hidden="true" />
+      <Check size={14} strokeWidth={2.5} className="room-turn-compact-check" aria-hidden="true" />
       <span className="room-turn-compact-status">{t('directTurnResult_completed')}</span>
       <span className="room-turn-compact-sep" aria-hidden="true">·</span>
       <span>{t('directTurnStepsCount', { count: tools.length })}</span>
@@ -166,7 +164,7 @@ export function RoomTurnResult({ roomId, runId, openRunId, onRun }: {
       <span className="room-turn-compact-sep" aria-hidden="true">·</span>
       <span className="room-turn-compact-cta">
         {t(active ? 'directActivityViewing' : 'directActivityViewProcess')}
-        <ChevronRight size={13} aria-hidden="true" />
+        <ChevronRight size={14} aria-hidden="true" />
       </span>
     </button>
   }
@@ -178,7 +176,7 @@ export function RoomTurnResult({ roomId, runId, openRunId, onRun }: {
   ].filter((fact) => fact.value > 0)
   return <section className={`room-turn-result is-${status}`} aria-label={t('directTurnResultLabel')}>
     <header>
-      <span className="room-turn-result-icon"><Icon size={15} aria-hidden="true" /></span>
+      <span className="room-turn-result-icon"><Icon size={16} aria-hidden="true" /></span>
       <strong>{t(`directTurnResult_${status}`)}</strong>
       {elapsed !== undefined && elapsed >= 1000 ? <span>{t('directTurnDuration', { duration: turnDuration(elapsed, t) })}</span> : null}
     </header>
@@ -187,12 +185,12 @@ export function RoomTurnResult({ roomId, runId, openRunId, onRun }: {
         <dt>{t(`directTurnFact_${fact.key}`)}</dt><dd>{fact.value}</dd></div>)}
     </dl> : null}
     {files.length ? <ul className="room-turn-result-files" aria-label={t('directTurnFact_files')}>
-      {files.slice(0, 6).map((file) => <li key={file}><FileText size={13} aria-hidden="true" />
+      {files.slice(0, 6).map((file) => <li key={file}><FileText size={14} aria-hidden="true" />
         <code title={file}>{file.split(/[\\/]/).filter(Boolean).at(-1) ?? file}</code></li>)}
       {files.length > 6 ? <li className="room-turn-result-more">{t('directWorkMore', { count: files.length - 6 })}</li> : null}
     </ul> : null}
     {status === 'failed' && data.run.error ? <p className="room-turn-result-error">{data.run.error}</p> : null}
     {onRun ? <footer><button type="button" className={active ? 'is-active' : undefined} aria-pressed={active} onClick={() => onRun(runId)}>
-      <PanelRightOpen size={13} aria-hidden="true" />{t(active ? 'directActivityViewing' : 'directTurnOpenRun')}</button></footer> : null}
+      <PanelRightOpen size={14} aria-hidden="true" />{t(active ? 'directActivityViewing' : 'directTurnOpenRun')}</button></footer> : null}
   </section>
 }

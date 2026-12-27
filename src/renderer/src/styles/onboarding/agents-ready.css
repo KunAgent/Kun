@@ -630,3 +630,61 @@ display: none;
 flex-wrap: wrap;
 }
 }
+
+/* Native sign-in shortcut, above the appearance controls on first launch. */
+.kun-onb-local {
+  padding: 12px 16px 15px;
+  border: 1px solid var(--onb-accent-line);
+  border-radius: 14px;
+  background: var(--onb-accent-soft);
+}
+
+.kun-onb-local .kun-onb-section-label { margin: 0; flex-wrap: wrap; }
+.kun-onb-local .kun-onb-btn {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kun-onb-local [data-onboarding-local-choice] {
+  min-height: 38px;
+  background: var(--onb-surface);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.kun-onb-local p,
+.kun-onb-local-help {
+  margin: 4px 0 0;
+  color: var(--onb-text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.kun-onb-local-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.kun-onb-local-help {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.kun-onb-local-help > span:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.kun-onb-manual-login {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

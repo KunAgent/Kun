@@ -1,6 +1,6 @@
 import type { WriteEditorSelectionState } from '../../components/write/write-markdown-editor-types'
 
-type SelectionTarget = (selection: WriteEditorSelectionState) => boolean
+type SelectionTarget = (selection: WriteEditorSelectionState, action?: 'highlight') => boolean
 const targets = new Map<string, SelectionTarget>()
 
 export function annotationDocumentKey(workspaceRoot: string, filePath: string): string {
@@ -13,6 +13,8 @@ export function registerAnnotationSelection(key: string, target: SelectionTarget
   return () => { if (targets.get(key) === target) targets.delete(key) }
 }
 
-export function annotateWorkSelection(workspaceRoot: string, path: string, selection: WriteEditorSelectionState): boolean {
-  return targets.get(annotationDocumentKey(workspaceRoot, path))?.(selection) ?? false
+export function annotateWorkSelection(workspaceRoot: string, path: string, selection: WriteEditorSelectionState, action?: 'highlight'): boolean {
+  const target = targets.get(annotationDocumentKey(workspaceRoot, path))
+  if (!target) return false
+  return action ? target(selection, action) : target(selection)
 }

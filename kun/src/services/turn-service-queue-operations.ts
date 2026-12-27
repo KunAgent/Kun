@@ -1,4 +1,4 @@
-import { initializeGraphPlanning } from './turn-service-graph-initialization.js'
+import { graphAdmissionError, initializeGraphPlanning } from './turn-service-graph-initialization.js'
 import type { NativeFollowUpAdmission } from '../contracts/native-followup-requests.js'
 import { prepareNativeFollowUpRequest, commitQueuedTurnPromotion } from './native-followup-admission.js'
 import { PRIVATE_QUEUE_LOCKED, withPrivateQueueAdmission, privateQueuedTurnAllowed } from '../rooms/private-turn-lifecycle.js'
@@ -37,11 +37,8 @@ import {
   firstNonBlank,
   fingerprintStartTurnRequest
 } from './turn-service-core.js'
-import {
-  defaultCredentialMode
-} from '../harness/resolve-turn-harness.js'
 import { resolveDesignTurnAdmission } from './turn-service-design-admission.js'
-import { resolveSupportedAdmissionHarness } from './turn-harness-admission.js'
+import { resolveSupportedAdmissionRoute } from './turn-harness-admission.js'
 import { submittedDesignTaskProfile } from '../domain/design-task-profile.js'
 
 export const QUEUE_CANCELLED_TURN_CODE = 'queue_cancelled'
@@ -145,7 +142,8 @@ export const turnServiceQueueOperations = {
       request: input.request,
       turnId
     })
-    const turnHarnessId = resolveSupportedAdmissionHarness({
+    const { harnessId: turnHarnessId, providerId: turnProviderId, accountId: turnAccountId,
+      credentialMode: turnCredentialMode, gatewayBinding } = resolveSupportedAdmissionRoute({
       request: input.request, thread, effectiveSurface: designAdmission.effectiveSurface,
       providerKinds: this['deps'].providerKinds?.(), harnessCatalog: this['deps'].harnessCatalog
     })
@@ -173,22 +171,7 @@ export const turnServiceQueueOperations = {
       this['deps'].defaultModel,
       this['deps'].model?.model
     )
-    const requestedProviderId = firstNonBlank(input.request.providerId)
-    const threadProviderId = firstNonBlank(thread.providerId)
-    const turnProviderId = requestedProviderId ?? threadProviderId ?? 'default'
-    const turnCredentialMode =
-      input.request.credentialMode ??
-      (turnHarnessId === thread.executionConfig?.route.harnessId
-        ? thread.executionConfig.route.credentialMode : undefined) ??
-      defaultCredentialMode(turnHarnessId, this['deps'].harnessCatalog?.get(turnHarnessId))
-    const turnAccountId = firstNonBlank(input.request.accountId) ?? (
-      !requestedProviderId || requestedProviderId === threadProviderId
-        ? firstNonBlank(thread.accountId)
-        : undefined
-    )
-    const gatewayBinding = input.request.gatewayBinding ?? (!input.request.providerId?.trim() && turnCredentialMode === 'kun-gateway' && turnHarnessId === thread.executionConfig?.route.harnessId
-              ? thread.executionConfig.route.gatewayBinding : undefined)
-          if (gatewayBinding && !this['deps'].gatewayAliasProfilesEnabled?.()) throw new Error('Gateway alias profiles require the Agent router')
+    if (gatewayBinding && !this['deps'].gatewayAliasProfilesEnabled?.()) throw new Error('Gateway alias profiles require the Agent router')
           if (gatewayBinding) {
             if (input.request.providerId?.trim() && input.request.providerId !== 'default') throw new Error('Choose a provider connection or a gateway alias, not both')
             if (turnCredentialMode !== 'kun-gateway' || turnHarnessId === 'kun') throw new Error('Alias bindings require an external Agent in gateway mode')
@@ -230,6 +213,8 @@ export const turnServiceQueueOperations = {
       guiDesignCanvas: input.request.guiDesignCanvas,
       guiExcalidrawCanvas: input.request.guiExcalidrawCanvas,
       guiDesignMode: input.request.guiDesignMode,
+      guiBlender: input.request.guiBlender,
+      guiCodeLearning: input.request.guiCodeLearning,
       agentSurface: designAdmission.effectiveSurface,
       designProfile: designAdmission.effectiveProfile,
       designDocumentTarget: designAdmission.effectiveDocumentTarget,
@@ -469,6 +454,12 @@ export const turnServiceQueueOperations = {
           // A new admission may have arrived between the two mutex scopes.
           // Leave it to the next pass; never promote an uncommitted row.
           if (candidate.admissionPending || candidate.queueEdit?.pending) return null
+          // A queued prompt may have been edited or admitted by an older runtime.
+          const graphError = graphAdmissionError(candidate)
+          if (graphError) {
+            await failCandidateInPlace(thread, candidate, graphError.message)
+            continue
+          }
           const requestSnapshot: StartTurnRequest = {
             prompt: candidate.prompt,
             paperContext: candidate.paperContext,
@@ -563,6 +554,7 @@ export const turnServiceQueueOperations = {
                 })
                 return null
               }
+              this['deps'].quotaCoordinator?.health.track(startedTurn)
               await this['deps'].events.record({
                 kind: 'turn_started',
                 threadId: input.threadId,

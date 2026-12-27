@@ -1,8 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
+import { describe, previewLine, refreshDirectory, retentionDeadline, type TaskState } from './task-details'
 import {
+  STANDALONE_TERMINAL_CAPABILITY, TERMINAL_JOBS_CAPABILITY, TERMINAL_DIRECTORY_CAPABILITY,
   TERMINAL_CAPABILITY, TERMINAL_LIMITS, TERMINAL_METHODS,
   validateOperationParams, validateTerminalResult, isAbsoluteTerminalCwd
 } from '@kun/remote-protocol'
-import type { TerminalEvent, TerminalMethod, TerminalSession, TerminalSnapshot } from '@kun/remote-protocol'
+import type { TerminalLaunch, TerminalDirectory, TerminalEvent, TerminalOrigin, TerminalMethod, TerminalSession, TerminalSnapshot } from '@kun/remote-protocol'
 import type { MobileLinkScope } from '../../shared/mobile-link-scopes'
 import { createReplayScreens, safeReplay, utf8Length, type TerminalScreen, type TerminalScreenFactory } from './screen'
 
@@ -14,12 +17,14 @@ import { createReplayScreens, safeReplay, utf8Length, type TerminalScreen, type 
  * PTY kept for the retention window); revocation, authorization change or lease
  * expiry ends the session. The phone never supplies a directory.
  */
-export type TerminalOrigin = { kind: 'code' | 'agent'; id: string }
+export type { TerminalOrigin } from '@kun/remote-protocol'
 
 export type TerminalAuthority = {
   accountId: string
   deviceId: string
   authorizationId: string
+  runtimeAuthorizationId?: string
+  notifyTask?(sessionId: string, exitCode: number): void
   scopes: MobileLinkScope[]
   current(): boolean
   validForMs(): number
@@ -27,6 +32,7 @@ export type TerminalAuthority = {
 }
 
 export type TerminalPty = {
+  currentDirectory?(): Promise<string | undefined>
   write(data: string): void
   resize(cols: number, rows: number): void
   pause?(): void
@@ -41,7 +47,7 @@ export class TerminalSpawnError extends Error {
   }
 }
 
-export type TerminalSpawnSpec = { origin: TerminalOrigin; cwd: string; cols: number; rows: number }
+export type TerminalSpawnSpec = Pick<TerminalLaunch, 'job' | 'tmux'> & { origin: TerminalOrigin; cwd: string; cols: number; rows: number }
 export type TerminalReceiver = { data(data: string): void; exit(exitCode: number, signal?: string): void }
 export type TerminalHost = {
   spawn(spec: TerminalSpawnSpec, receive: TerminalReceiver, cancelled: () => boolean): Promise<TerminalPty>
@@ -49,6 +55,9 @@ export type TerminalHost = {
 export type TerminalActivity = { show(peer: string, end: () => void): void; update(peer: string): void; hide(): void }
 
 export type TerminalServiceDependencies = {
+  readDirectory?(dir: TerminalDirectory, authority: TerminalAuthority): Promise<string>
+  resolveFolder?(cwd: string, authority: TerminalAuthority): Promise<TerminalDirectory | undefined>
+  tmuxAvailable?(): boolean
   resolveOrigin(authority: TerminalAuthority, origin: TerminalOrigin): Promise<{ cwd: string }>
   spawn: TerminalHost['spawn']
   screens?: TerminalScreenFactory
@@ -62,8 +71,8 @@ export type TerminalServiceDependencies = {
 }
 
 type CloseResult = { state: 'closed'; sessionId: string; reason: string; confirmed: true } | { state: 'missing' }
-type OpenRequest = { origin: TerminalOrigin; cols: number; rows: number }
-type Run = {
+type OpenRequest = TerminalLaunch & { origin: TerminalOrigin; cols: number; rows: number }
+type Run = TaskState & {
   key: string
   authority: TerminalAuthority
   info: TerminalSession
@@ -91,6 +100,7 @@ type Run = {
   closePromise?: Promise<CloseResult>
   exitAt?: number
   detachedAt?: number
+  parkedAt?: number
   pendingExit?: { exitCode: number; signal?: string }
 }
 
@@ -169,9 +179,13 @@ export class RemoteTerminalService {
     const params = validateOperationParams(method as TerminalMethod, raw) as any
     let result: unknown
     switch (method) {
-      case 'terminal.list': result = this.list(authority); break
+      case 'terminal.list':
+        result = params.details ? await this.listDetails(authority, params.directoryFor) : this.list(authority)
+        break
       case 'terminal.open': result = await this.open(params, authority); break
-      case 'terminal.attach': result = await this.attach(params.sessionId, authority); break
+      case 'terminal.attach': result = await this.attach(params.sessionId, authority, params.details); break
+      case 'terminal.park': result = this.park(params.sessionId, params.epoch, authority); break
+      case 'terminal.rename': result = this.rename(params.sessionId, params.name, authority); break
       case 'terminal.write': result = this.write(params, authority); break
       case 'terminal.resize': result = this.resize(params, authority); break
       case 'terminal.close': result = await this.close(params.sessionId, params.reason, authority); break
@@ -180,9 +194,29 @@ export class RemoteTerminalService {
     return validateTerminalResult(method as TerminalMethod, result)
   }
 
+  /** Folder handles are issued only on explicit request and never cached on a PTY across leases. */
+  private async listDetails(authority: TerminalAuthority, directoryFor?: string) {
+    const runs = this.runsFor(authority).filter(run => !this.expired(run, this.now()))
+    const target = runs.find(run => run.info.sessionId === directoryFor)
+    await Promise.all(runs.map(run => refreshDirectory(run, this.now(), run === target)))
+    this.fence(authority)
+    const cwd = target && !target.request.tmux && (target.request.job ? target.info.cwd : target.currentCwd)
+    if (!cwd || !target || target.closed || !this.deps.resolveFolder || !authority.scopes.includes('personal'))
+      return this.list(authority, true)
+    const folder = await this.deps.resolveFolder(cwd, authority).catch(() => undefined)
+    this.fence(authority)
+    const result = this.list(authority, true)
+    const item = result.sessions.find(session => session.sessionId === directoryFor && session.startId === target.info.startId)
+    if (folder && item?.details && !target.closed && (target.request.job || target.currentCwd === cwd)) {
+      item.details.currentCwd = cwd
+      item.details.currentDirectory = folder
+    }
+    return result
+  }
+
   /** Unresolved starts stay invisible until the desktop has a real cwd. */
-  list(authority: TerminalAuthority) {
-    return { sessions: this.runsFor(authority).filter((run) => run.info.cwd !== '').map((run) => run.info) }
+  list(authority: TerminalAuthority, details?: boolean) {
+    return { sessions: this.runsFor(authority).filter((run) => run.info.cwd !== '' && !this.expired(run, this.now())).map((run) => describe(run, details)) }
   }
 
   supported() { return this.deps.supported ? this.deps.supported() : true }
@@ -204,16 +238,19 @@ export class RemoteTerminalService {
   }
 
   capabilities(scopes: readonly MobileLinkScope[]) {
-    return this.descriptors(scopes).length ? [TERMINAL_CAPABILITY] : []
+    if (!this.descriptors(scopes).length) return []
+    return [TERMINAL_CAPABILITY, STANDALONE_TERMINAL_CAPABILITY, TERMINAL_JOBS_CAPABILITY,
+      ...(this.deps.resolveFolder && scopes.includes('personal') ? [TERMINAL_DIRECTORY_CAPABILITY] : []),
+      ...(this.deps.tmuxAvailable?.() ? ['terminal.tmux.v1'] : [])]
   }
 
   /**
    * Captures the sequence boundary before the flush, so the returned snapshot
    * covers exactly those events and nothing newer is dropped.
    */
-  private async snapshot(run: Run): Promise<TerminalSnapshot> {
+  private async snapshot(run: Run, details?: boolean): Promise<TerminalSnapshot> {
     const boundary = run.outputSequence
-    const session = { ...run.info }, inputSequence = run.inputSequence
+    const session = { ...describe(run, details) }, inputSequence = run.inputSequence
     const text = await run.screen.capture()
     const snapshot = utf8Length(text) > TERMINAL_LIMITS.snapshotBytes ? safeReplay(text) : text
     this.dropThrough(run, boundary)
@@ -234,9 +271,9 @@ export class RemoteTerminalService {
       if (run.closed) throw new Error('TERMINAL_START_RETIRED')
       if (!this.sameRequest(run, params)) throw new Error('INVALID_REQUEST')
       this.fence(authority)
-      if (run.detached) return this.attach(run.info.sessionId, authority)
+      if (run.detached) return this.attach(run.info.sessionId, authority, params.details)
       run.authority = authority
-      return this.snapshot(run)
+      return this.snapshot(run, params.details)
     }
     if (this.runsFor(authority).length >= TERMINAL_LIMITS.sessionsPerPeer || this.runs.size >= TERMINAL_LIMITS.sessions) throw new Error('BACKPRESSURE')
     const cols = params.cols ?? TERMINAL_LIMITS.defaultCols
@@ -245,7 +282,9 @@ export class RemoteTerminalService {
     const run: Run = {
       key: this.key(authority, sessionId), authority, cancelled: false,
       info: { schemaVersion: 1, startId: params.startId, sessionId, epoch: 1, origin: { ...params.origin }, cwd: '', cols, rows, state: 'running' },
-      request: { origin: { ...params.origin }, cols, rows },
+      startedAt: this.now(),
+      request: { origin: { ...params.origin }, cols, rows, directory: params.directory, job: params.job,
+        tmux: params.tmux, longRunning: params.longRunning },
       starting: Promise.resolve(), startSettled: false, stopConfirmed: false,
       screen: this.screens.create(cols, rows), outputSequence: 0, queue: [], queued: 0,
       flushing: false, suspended: false, detached: false, inputSequence: 0, closed: false
@@ -257,7 +296,7 @@ export class RemoteTerminalService {
     try {
       await run.starting
       if (run.cancelled || run.closed) throw new Error('TERMINAL_START_CANCELLED')
-      return await this.snapshot(run)
+      return await this.snapshot(run, params.details)
     } catch (error) {
       const cancelled = run.cancelled || run.closed
       run.cancelled = true
@@ -271,7 +310,10 @@ export class RemoteTerminalService {
   }
 
   private sameRequest(run: Run, params: any) {
-    return run.request.origin.kind === params.origin.kind && run.request.origin.id === params.origin.id &&
+    return isDeepStrictEqual(run.request.directory, params.directory) && isDeepStrictEqual(run.request.job, params.job) &&
+      run.request.tmux === params.tmux && run.request.longRunning === params.longRunning &&
+      run.request.origin.kind === params.origin.kind &&
+      (run.request.origin.kind === 'standalone' || run.request.origin.id === params.origin.id) &&
       run.request.cols === (params.cols ?? TERMINAL_LIMITS.defaultCols) &&
       run.request.rows === (params.rows ?? TERMINAL_LIMITS.defaultRows)
   }
@@ -289,12 +331,15 @@ export class RemoteTerminalService {
 
   private async start(run: Run) {
     try {
-      const resolved = await this.deps.resolveOrigin(run.authority, run.info.origin)
+      const { directory, job, tmux } = run.request
+      if (directory && !this.deps.readDirectory) throw Error('TERMINAL_ORIGIN_UNAVAILABLE')
+      const resolved = directory ? { cwd: await this.deps.readDirectory!(directory, run.authority) }
+        : await this.deps.resolveOrigin(run.authority, run.info.origin)
       if (run.cancelled || run.closed) return
-      if (!run.authority.current()) { run.cancelled = true; return }
+      if (!run.authority.current() || run.authority.validForMs() <= 0) { run.cancelled = true; return }
       run.info = { ...run.info, cwd: validCwd(resolved?.cwd) }
       const session = await this.deps.spawn(
-        { origin: run.info.origin, cwd: run.info.cwd, cols: run.info.cols, rows: run.info.rows },
+        { origin: run.info.origin, cwd: run.info.cwd, cols: run.info.cols, rows: run.info.rows, ...(job && { job }), ...(tmux && { tmux }) },
         { data: (data) => this.receive(run, data), exit: (exitCode, signal) => this.exit(run, exitCode, signal) },
         () => run.cancelled || run.closed || !run.authority.current()
       )
@@ -308,7 +353,7 @@ export class RemoteTerminalService {
         run.session = error.pty
         this.showActivity(run)
       }
-      this.deps.log?.('terminal start failed', { sessionId: run.info.sessionId, message: error instanceof Error ? error.message : String(error) })
+      this.deps.log?.('terminal start failed', { sessionId: run.info.sessionId, message: run.request.job ? 'TERMINAL_TASK_START_FAILED' : error instanceof Error ? error.message : String(error) })
       throw error
     } finally {
       run.startSettled = true
@@ -328,6 +373,8 @@ export class RemoteTerminalService {
     if (run.closed || run.info.state !== 'running') return
     if (run.outputSequence >= CAP) { void this.closeRun(run, 'sequence_exhausted').catch(() => {}); return }
     try {
+      run.preview = previewLine(data, run.preview)
+      if (run.detached) run.unread = true
       run.screen.write(data)
       if (!run.parserPaused && (run.screen.pendingBytes ?? 0) >= TERMINAL_LIMITS.outputBytes / 2) {
         run.parserPaused = true
@@ -393,10 +440,15 @@ export class RemoteTerminalService {
   }
 
   private exit(run: Run, exitCode: number, signal?: string) {
-    if (run.closed) return
+    if (run.closed || run.cancelled || run.exitAt !== undefined) return
     run.info = { ...run.info, state: 'exited', exitCode, ...(signal ? { signal } : {}) }
     run.pendingExit = { exitCode, ...(signal ? { signal } : {}) }
     run.exitAt = this.now()
+    if (run.detached) run.unread = true
+    if (run.request.job?.watch && run.authority.validForMs() > 0 && (run.detachedAt !== undefined || run.authority.current())) {
+      try { run.authority.notifyTask?.(run.info.sessionId, exitCode) }
+      catch { this.deps.log?.('terminal notification unavailable') }
+    }
     // Shell exit is not tree exit: nohup/background jobs may still be alive.
     void (run.work ?? Promise.resolve()).then(() => this.stopTree(run))
       .catch((error) => this.deps.log?.('terminal exit cleanup unconfirmed', error))
@@ -404,13 +456,39 @@ export class RemoteTerminalService {
     this.hideActivity()
   }
 
-  private async attach(sessionId: string, authority: TerminalAuthority) {
+  private park(sessionId: string, epoch: number, authority: TerminalAuthority) {
+    const run = this.find(authority, sessionId)
+    // Leaving a screen can race a newer attach. It must not suspend that view or extend a timeout.
+    if (run && !run.closed && run.info.epoch === epoch && !run.detached) {
+      run.detached = true
+      run.parkedAt = this.now()
+      this.dropQueue(run)
+    }
+    return { accepted: true }
+  }
+
+  private rename(sessionId: string, name: string, authority: TerminalAuthority) {
+    const run = this.find(authority, sessionId)
+    if (!run || run.closed || this.expired(run, this.now())) throw new Error('TERMINAL_SESSION_ENDED')
+    run.info = { ...run.info, name }
+    return { accepted: true }
+  }
+
+  private expired(run: Run, now: number) {
+    return now >= retentionDeadline(run)
+  }
+
+  private async attach(sessionId: string, authority: TerminalAuthority, details?: boolean) {
     const run = this.runs.get(this.key(authority, sessionId))
     if (!run || run.closed) return { state: 'missing' as const }
     if (run.authority.accountId !== authority.accountId || run.authority.deviceId !== authority.deviceId ||
       run.authority.authorizationId !== authority.authorizationId) {
       // Revoked or re-authorized: the old session must never be adopted.
       void this.closeRun(run, 'authorization_changed').catch(() => {})
+      return { state: 'missing' as const }
+    }
+    if (this.expired(run, this.now()) || run.authority.validForMs() <= 0) {
+      void this.closeRun(run, 'retention_expired').catch(() => {})
       return { state: 'missing' as const }
     }
     if (run.info.epoch >= CAP) {
@@ -421,11 +499,14 @@ export class RemoteTerminalService {
     run.authority = authority
     run.detached = false
     run.detachedAt = undefined
+    run.parkedAt = undefined
     run.info = { ...run.info, epoch: run.info.epoch + 1 }
     run.inputSequence = 0
     run.suspended = true
-    const snapshot = await this.snapshot(run)
+    run.unread = false
+    const snapshot = await this.snapshot(run, details)
     setTimeout(() => {
+      if (run.info.epoch !== snapshot.epoch) return
       run.suspended = false
       if (!run.closed) this.flush(run)
     }, 0)
@@ -435,7 +516,9 @@ export class RemoteTerminalService {
   private write(params: any, authority: TerminalAuthority) {
     const run = this.find(authority, params.sessionId)
     if (!run || run.closed || run.info.state !== 'running' || !run.session) throw new Error('TERMINAL_SESSION_ENDED')
+    if (this.expired(run, this.now())) throw new Error('TERMINAL_SESSION_ENDED')
     if (run.detached) throw new Error('TERMINAL_SESSION_DETACHED')
+    if (run.request.job) throw new Error('TERMINAL_TASK_READ_ONLY')
     if (params.epoch !== run.info.epoch) throw new Error('TERMINAL_STALE_EPOCH')
     if (run.inputSequence >= CAP) throw new Error('TERMINAL_SESSION_ENDED')
     if (params.sequence <= run.inputSequence) return { accepted: true as const, sequence: run.inputSequence }
@@ -453,6 +536,7 @@ export class RemoteTerminalService {
   private resize(params: any, authority: TerminalAuthority) {
     const run = this.find(authority, params.sessionId)
     if (!run || run.closed || run.info.state !== 'running' || !run.session) throw new Error('TERMINAL_SESSION_ENDED')
+    if (this.expired(run, this.now())) throw new Error('TERMINAL_SESSION_ENDED')
     if (run.detached) throw new Error('TERMINAL_SESSION_DETACHED')
     try {
       run.session.resize(params.cols, params.rows)
@@ -526,11 +610,11 @@ export class RemoteTerminalService {
     this.hideActivity()
   }
 
-  /** A deliberate detach keeps the PTY and blocks input/output until retention. */
+  /** Actual transport loss shortens even an already parked shell’s lifetime. */
   private detach(run: Run) {
     if (run.closed || run.info.state !== 'running') return
     run.detached = true
-    run.detachedAt = this.now()
+    run.detachedAt ??= this.now()
   }
 
   peerGone(deviceId: string) {
@@ -574,15 +658,11 @@ export class RemoteTerminalService {
         continue
       }
       // A dropped socket is not a revocation; detached sessions keep their PTY.
-      if (!run.detached && !run.authority.current()) {
+      if (run.detachedAt === undefined && !run.authority.current()) {
         await this.closeRun(run, 'authorization_expired').catch(() => {})
         continue
       }
-      if (run.info.state === 'exited' && run.exitAt !== undefined && now - run.exitAt >= TERMINAL_LIMITS.retentionMs) {
-        await this.closeRun(run, 'retention_expired').catch(() => {})
-        continue
-      }
-      if (run.detachedAt !== undefined && now - run.detachedAt >= TERMINAL_LIMITS.retentionMs) {
+      if (this.expired(run, now)) {
         await this.closeRun(run, 'retention_expired').catch(() => {})
       }
     }

@@ -6,6 +6,8 @@ import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { FileContextWindowStore } from '../adapters/file/file-context-window-store.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
+import type { ContextWindowMode } from '../contracts/context-windows.js'
+import { makeToolCallItem, makeToolResultItem } from '../domain/item.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { ModelClient, ModelRequest, ModelStreamChunk } from '../ports/model-client.js'
 import { emptyUsageSnapshot } from '../contracts/usage.js'
@@ -18,7 +20,6 @@ import { ContextWindowTurnModes } from './context-window-turn-modes.js'
 import { ContextWindowTransitionCoordinator } from './context-window-transition-coordinator.js'
 import { ContextWindowBudget } from '../loop/context-window-budget.js'
 import { ContextCompactor } from '../loop/context-compactor.js'
-import { effectiveHistoryAfterLatestCompaction } from '../loop/compaction-history.js'
 import { HistoryCompactionService } from '../loop/history-compaction-service.js'
 import { ContextWindowStrategyCoordinator } from '../loop/context-window-strategy.js'
 import {
@@ -30,7 +31,6 @@ import {
 const CAPACITY = 100_000
 const HARD_CAP = 85_000
 const SOFT_THRESHOLD = 60_000
-const STEPS = 8
 const BASE_INPUT = 45_000
 const INPUT_GROWTH = 8_000
 
@@ -51,20 +51,35 @@ class CountingModel implements ModelClient {
   }
 }
 
+// Replay the same public coding transcript, not a live-model benchmark.
+const TASK = 'Fix CSV quoting in src/csv.ts. Keep the public API and do not add dependencies.'
+const CORRECTION = 'Keep CRLF line endings; add a regression test.'
+const actions = [
+  ['read', 'src/csv.ts'], ['read', 'test/csv.test.ts'], ['edit', 'test/csv.test.ts'],
+  ['bash', 'npm test'], ['edit', 'src/csv.ts'], ['bash', 'npm test'],
+  ['read', 'src/csv.ts'], ['bash', 'npm run typecheck']
+] as const
+
 function stepItems(step: number): TurnItem[] {
-  const base = {
-    turnId: 'turn-1', threadId: 'thread-run',
-    role: 'user' as const, status: 'completed' as const, createdAt: NOW()
-  }
-  return [
-    { ...base, id: `u${step}`, kind: 'user_message', text: `step ${step} request` },
-    { ...base, id: `a${step}`, kind: 'assistant_text', role: 'assistant', text: `step ${step} result` }
-  ]
+  const base = { turnId: 'turn-1', threadId: 'thread-run', status: 'completed' as const, createdAt: NOW() }
+  const [toolName, target] = actions[step - 1]!
+  const call = { ...base, callId: `call-${step}`, toolName,
+    toolKind: toolName === 'edit' ? 'file_change' as const : 'tool_call' as const }
+  const items: TurnItem[] = []
+  if (step === 1 || step === 4) items.push({ ...base, id: `u${step}`, role: 'user',
+    kind: 'user_message', text: step === 1 ? TASK : CORRECTION })
+  items.push(
+    makeToolCallItem({ ...call, id: `c${step}`, arguments: toolName === 'bash' ? { command: target } : { path: target } }),
+    makeToolResultItem({ ...call, id: `r${step}`, output: toolName === 'bash'
+      ? { exit_code: step === 4 ? 1 : 0, output: `step ${step} log` } : { path: target, output: `step ${step} file` } }),
+    { ...base, id: `a${step}`, kind: 'assistant_text', role: 'assistant', text: `step ${step}: ${toolName} ${target}` }
+  )
+  return items
 }
 
 type RunMetrics = {
-  mode: 'summary' | 'windows'
-  modelRequests: number
+  mode: ContextWindowMode
+  steps: number
   summaryModelCalls: number
   compactions: number
   transitions: number
@@ -74,7 +89,7 @@ type RunMetrics = {
   prefixStable: boolean
 }
 
-async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Promise<RunMetrics> {
+async function runScriptedTask(mode: ContextWindowMode, dataDir: string): Promise<RunMetrics> {
   const sessionStore = new InMemorySessionStore()
   const eventBus = new InMemoryEventBus()
   const events = new RuntimeEventRecorder({
@@ -83,7 +98,6 @@ async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Pr
     allocateSeq: (threadId) => eventBus.allocateSeq(threadId),
     nowIso: NOW
   })
-  const mainModel = new CountingModel('main-model')
   const summaryModel = new CountingModel('summary-model')
   const prefix = createImmutablePrefix({
     systemPrompt: 'Stable Kun system prefix for the comparison run.',
@@ -136,6 +150,7 @@ async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Pr
   })
   const transition = new ContextWindowTransitionCoordinator({
     contextWindows,
+    sessionStore,
     events,
     modes,
     budget: new ContextWindowBudget({ nowIso: NOW }),
@@ -155,11 +170,11 @@ async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Pr
   })
 
   const metrics: RunMetrics = {
-    mode, modelRequests: 0, summaryModelCalls: 0, compactions: 0,
+    mode, steps: 0, summaryModelCalls: 0, compactions: 0,
     transitions: 0, notices: 0, retrievalBytes: 0, resumedTailIds: [], prefixStable: true
   }
 
-  for (let step = 1; step <= STEPS; step += 1) {
+  for (let step = 1; step <= actions.length; step += 1) {
     for (const item of stepItems(step)) await sessionStore.appendItem('thread-run', item)
     const items = await sessionStore.loadItems('thread-run')
     const requestInput = BASE_INPUT + step * INPUT_GROWTH
@@ -175,13 +190,22 @@ async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Pr
       outputBudgetTokens: 4_000,
       reserveModelRequest: async () => ({ allowed: true })
     })
-    metrics.modelRequests += 1
+    metrics.steps += 1
     metrics.summaryModelCalls = summaryModel.requests
     if (outcome.compacted && outcome.windowTransition) metrics.transitions += 1
     else if (outcome.compacted) metrics.compactions += 1
     if (outcome.notice) metrics.notices += 1
 
-    if (mode === 'windows' && step === STEPS - 1) {
+    if (outcome.windowTransition) {
+      const users = outcome.history.filter(item => item.kind === 'user_message')
+      expect(users.map(item => item.text)).toEqual([TASK, CORRECTION])
+      const init = outcome.history.find(item => item.kind === 'runtime_context_source')
+      expect(init?.content).toContain('{"windowId":"win-0","itemId":"u1"}')
+      const evidence = outcome.history.find(item => item.kind === 'assistant_text')
+      expect(evidence?.text).toContain('Changed file: "src/csv.ts"')
+      expect(evidence?.text).toContain(`"itemId":"r${step}"`)
+    }
+    if (mode === 'windows' && step === actions.length - 1) {
       // Representative recovery work: search + read + note round trip.
       const search = await contextWindows.searchContents('thread-run', { query: 'step 1' })
       for (const match of search.matches) {
@@ -199,14 +223,27 @@ async function runScriptedTask(mode: 'summary' | 'windows', dataDir: string): Pr
   }
 
   metrics.prefixStable = JSON.stringify(prefix) === prefixBefore
-  // Simulated restart: reload canonical items and project the model history.
-  const reloaded = JSON.parse(JSON.stringify(await sessionStore.loadItems('thread-run'))) as TurnItem[]
-  const resumed = effectiveHistoryAfterLatestCompaction(reloaded)
-  metrics.resumedTailIds = resumed.slice(-2).map((item) => item.id)
+  // Exercise real reconstruction after reload, not only canonical tail slicing.
+  const reloaded = new InMemorySessionStore()
+  await reloaded.rewriteItems('thread-run', JSON.parse(JSON.stringify(await sessionStore.loadItems('thread-run'))))
+  const restarted = new ContextWindowStrategyCoordinator({ summary, mode: () => mode, sessionStore: reloaded })
+  promptPressure = undefined
+  const restored = await restarted.compactIfNeeded({
+    items: await reloaded.loadItems('thread-run'), threadId: 'thread-run', turnId: 'turn-1',
+    model: 'main-model', signal: new AbortController().signal
+  })
+  if (mode === 'windows') {
+    expect(restored.history.filter(item => item.kind === 'user_message').map(item => item.text)).toEqual([TASK, CORRECTION])
+    const restoredWindows = new ContextWindowService({ sessionStore: reloaded, notes: contextWindows.notes })
+    const read = await restoredWindows.readItem('thread-run', { windowId: 'win-0', itemId: 'u1' })
+    expect(read.segments[0]?.text).toBe(TASK)
+    metrics.retrievalBytes += Buffer.byteLength(TASK)
+  }
+  metrics.resumedTailIds = restored.history.filter(item => item.kind !== 'runtime_context_source').slice(-2).map(item => item.id)
   return metrics
 }
 
-describe('6.3 window vs summary scripted-task comparison', () => {
+describe('context strategy coding transcript comparison', () => {
   let dataDir: string
 
   beforeEach(async () => {
@@ -217,39 +254,28 @@ describe('6.3 window vs summary scripted-task comparison', () => {
     await rm(dataDir, { recursive: true, force: true })
   })
 
-  it('runs the same scripted task under both strategies and reports the deltas', async () => {
-    const summaryRun = await runScriptedTask('summary', dataDir)
-    const windowRun = await runScriptedTask('windows', dataDir)
-
-    console.log([
-      '',
-      'strategy | model reqs | summary-model calls | summary compactions | window transitions | budget notices | retrieval bytes | resumed tail | prefix stable',
-      `${summaryRun.mode} | ${summaryRun.modelRequests} | ${summaryRun.summaryModelCalls} | ${summaryRun.compactions} | ${summaryRun.transitions} | ${summaryRun.notices} | ${summaryRun.retrievalBytes} | ${summaryRun.resumedTailIds.join(',')} | ${summaryRun.prefixStable}`,
-      `${windowRun.mode} | ${windowRun.modelRequests} | ${windowRun.summaryModelCalls} | ${windowRun.compactions} | ${windowRun.transitions} | ${windowRun.notices} | ${windowRun.retrievalBytes} | ${windowRun.resumedTailIds.join(',')} | ${windowRun.prefixStable}`,
-      ''
-    ].join('\n'))
-
-    // Both strategies carry the task to completion. The summary run's
-    // resumed history ends with the final step's assistant output (summary
-    // compaction may fold the last user request into the summary). The
-    // window run transitioned again on the final crossing (P1-c: same-turn
-    // transitions are now per-window), so its active window is fresh and the
-    // model continues from the durable initialization + history tools.
-    expect(summaryRun.resumedTailIds.at(-1)).toBe(`a${STEPS}`)
-    expect(windowRun.resumedTailIds).toEqual([])
-    expect(windowRun.transitions).toBeGreaterThanOrEqual(2)
-    // The pressure path in window mode never calls the summary model.
-    expect(windowRun.summaryModelCalls).toBe(0)
-    expect(summaryRun.summaryModelCalls).toBeGreaterThan(0)
-    // Window mode resolves hard pressure with deterministic transitions, not
-    // summary compactions; summary mode compacts instead.
-    expect(windowRun.transitions).toBeGreaterThanOrEqual(1)
-    expect(windowRun.compactions).toBe(0)
-    expect(summaryRun.compactions).toBeGreaterThanOrEqual(1)
-    // Retrieval is bounded and paid only in window mode.
-    expect(windowRun.retrievalBytes).toBeGreaterThan(0)
-    expect(windowRun.retrievalBytes).toBeLessThan(16 * 1024 * 4)
-    // The immutable system prefix stays byte-stable through the window run.
-    expect(windowRun.prefixStable).toBe(true)
+  it('replays the same eight steps with synthetic pressure across all three strategies', async () => {
+    const summary = await runScriptedTask('summary', dataDir)
+    const modelCompact = await runScriptedTask('model_compact', dataDir)
+    const windows = await runScriptedTask('windows', dataDir)
+    const runs = [summary, modelCompact, windows]
+    console.log(runs.map(run => [run.mode, `steps=${run.steps}`, `summary calls=${run.summaryModelCalls}`,
+      `compactions=${run.compactions}`, `transitions=${run.transitions}`, `retrieval bytes=${run.retrievalBytes}`].join(' | ')).join('\n'))
+    for (const run of runs) {
+      expect(run.steps).toBe(actions.length)
+      expect(run.prefixStable).toBe(true)
+    }
+    for (const run of [summary, modelCompact]) {
+      expect(run.transitions).toBe(0)
+      expect(run.compactions).toBeGreaterThan(0)
+      expect(run.summaryModelCalls).toBeGreaterThan(0)
+      expect(run.resumedTailIds.at(-1)).toBe(`a${actions.length}`)
+    }
+    expect(modelCompact.compactions).toBeLessThan(summary.compactions)
+    expect(windows.transitions).toBeGreaterThanOrEqual(3)
+    expect(windows.compactions).toBe(0)
+    expect(windows.summaryModelCalls).toBe(0)
+    expect(windows.retrievalBytes).toBeGreaterThan(0)
+    expect(windows.retrievalBytes).toBeLessThan(16 * 1024 * 4)
   })
 })

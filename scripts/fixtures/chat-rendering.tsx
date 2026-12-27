@@ -43,7 +43,56 @@ function blocksFor(state: FixtureState): ChatBlock[] {
   }
   return blocks
 }
-function present(next: FixtureState): void {
+// Exercise the ordinary shell path through call/result projection. These are
+// inert fixture strings, not commands to execute or a parallel dispatch.
+async function toolSequence(mode: 'mixed' | 'running' | 'completed' = 'mixed') {
+  const { chatBlockFromItem, mergeChatBlocks } = await import('../../src/renderer/src/agent/kun-mapper')
+  await language.default.changeLanguage('zh')
+  const id = mode === 'mixed' ? 'tool-sequence' : 'three-commands', turnId = `${id}-turn`
+  const blocks: ChatBlock[] = [
+    { kind: 'user', id: `${id}-user`, turnId, text: '查看工作区状态和任务卡片的相关文件' }
+  ]
+  if (mode === 'mixed') blocks.push({ kind: 'system', id: 'wait', turnId,
+    text: language.default.t('common:toolUploadWaitStatus', { count: 9 }) })
+  const commands = ['git status --short --branch', 'cat AgentDispatchStatusBadge.tsx',
+    'cat AgentDispatchCard.tsx', 'cat AgentDispatchCard.test.ts', 'cat agent-dispatch-card-model.ts',
+    'cat AgentDispatchWorkerGroup.tsx', 'rg -n worker AgentDispatchCard.tsx']
+  const sequence = mode === 'mixed' ? [...commands, ''] : commands.slice(0, 3)
+  for (const [i, command] of sequence.entries()) {
+    if (i === 5) blocks.push({ kind: 'reasoning', id: 'thinking', turnId, text: '核对工具结果。' })
+    const callId = `call_${i}`
+    const common = { turnId, threadId: id, role: 'tool', status: 'completed', createdAt: '2026-01-01T00:00:00Z',
+      callId, toolName: command ? 'bash' : 'task_create' } as const
+    blocks.push(chatBlockFromItem({ ...common, kind: 'tool_call', id: `input_${i}`, status: 'running',
+      arguments: command ? { command } : { title: '检查布局' } })!)
+    if (mode === 'running' && i === sequence.length - 1) continue
+    blocks.push(chatBlockFromItem({ ...common, kind: 'tool_result', id: `output_${i}`,
+      output: command ? { command, exit_code: 0, output: 'OK' } : 'OK' })!)
+  }
+  present({ ...current, mode: 'timeline', id }, mergeChatBlocks(blocks))
+}
+async function ultraSequence(stage: 'starting' | 'mixed' | 'done') {
+  const { chatBlockFromItem, mergeChatBlocks } = await import('../../src/renderer/src/agent/kun-mapper')
+  await language.default.changeLanguage('zh')
+  const id = 'ultra-flow', turnId = `${id}-turn`
+  const blocks: ChatBlock[] = [{ kind: 'user', id: `${id}-user`, turnId, text: '优化攻击轨迹和地图细节',
+    meta: { ultra: { phase: stage === 'done' ? 'synthesize' : 'investigate', reason: 'investigating', planned: 3 } } }]
+  for (const [index, label] of ['攻击轨迹', '场景材质', '预警检查'].entries()) {
+    const done = stage === 'done' || (stage === 'mixed' && index === 2)
+    const common = { turnId, threadId: id, role: 'tool', createdAt: '2026-01-01T00:00:00Z',
+      callId: `call_kun_ultra_scope_${index}`, toolName: 'delegate_task' } as const
+    blocks.push(chatBlockFromItem({ ...common, kind: 'tool_call', id: `start_${index}`, status: done ? 'completed' : 'running',
+      arguments: { label, profile: 'explore' } })!)
+    if (stage !== 'starting') blocks.push(chatBlockFromItem({ ...common, kind: 'tool_result', id: `result_${index}`,
+      status: done ? 'completed' : 'running', output: { childId: `child_${index}`, label,
+        status: done ? 'completed' : 'running', summary: done ? `${label}已核对` : '' } })!)
+  }
+  if (stage === 'done') blocks.push({ kind: 'assistant', turnId, id: 'final', text: '已汇总调查结果。' })
+  present({ ...current, mode: 'timeline', id }, mergeChatBlocks(blocks))
+  if (stage === 'done') useChatStore.setState({ busy: false, currentTurnId: null, currentTurnUserId: null,
+    threads: useChatStore.getState().threads.map(thread => ({ ...thread, status: 'completed' as const })) })
+}
+function present(next: FixtureState, blocks = blocksFor(next)): void {
   current = next
   useChatStore.setState({
     route: 'chat', workspaceRoot: '/fixture', activeThreadId: next.id,
@@ -52,7 +101,7 @@ function present(next: FixtureState): void {
     currentTurnUserId: `${next.id}-user`, currentTurnStartedAtMs: Date.now(),
     threads: [{ id: next.id, title: next.id, updatedAt: new Date().toISOString(),
       status: 'running', model: 'fixture', mode: 'agent', workspace: '/fixture' }],
-    blocks: blocksFor(next), liveAssistant: '', liveReasoning: '',
+    blocks, liveAssistant: '', liveReasoning: '',
     threadHasMoreHistory: false, turnStartedAtByUserId: {}, turnDurationByUserId: {},
     turnReasoningFirstAtByUserId: {}, turnReasoningLastAtByUserId: {}
   })
@@ -60,6 +109,7 @@ function present(next: FixtureState): void {
 }
 const fixture = {
   ready: false,
+  ultraSequence, toolSequence,
   load: (count: number, id = 'chat-a') => present({ ...current, mode: 'timeline', count, id }),
   append: (count: number) => present({ ...current, count: current.count + count }),
   text: (text: string, streaming = true) => present({ ...current, mode: 'text', text, streaming }),

@@ -17,7 +17,7 @@ const direct = {
   revoke: vi.fn(async () => (local = { ...local, grants: [] }))
 }
 const api = { direct, status: vi.fn(async () => relay), enable: vi.fn(), confirm: vi.fn(),
-  entitlements: vi.fn(async () => ({ userId: 'owner', features: { mobileRemote: true } })),
+  entitlements: vi.fn(async () => ({ userId: 'owner', checkedAt: new Date().toISOString(), features: { mobileRemote: true } })),
   revoke: vi.fn(async () => (relay = { ...relay, grants: [] })) }
 const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.includes(label))!
 const click = async (label: string) => act(async () => button(label).click())
@@ -42,7 +42,7 @@ it('mounts passively, separates IM, pairs only after scope selection, expires an
   expect(api.status).toHaveBeenCalledWith(true)
   await click('飞书'); expect(openIm).toHaveBeenCalledOnce()
   const trigger = button('连接手机'); trigger.focus()
-  await click('连接手机'); await click('局域网与自建连接')
+  await click('连接手机'); await click('手机配对')
   expect(direct.pair).not.toHaveBeenCalled()
   direct.pair.mockRejectedValueOnce(new Error('mock'))
   await click('生成一次性配对码'); expect(document.querySelector('[role=alert]')).toBeTruthy()
@@ -70,7 +70,7 @@ it.each(['dark', 'light'])('shows existing offline grants in a narrow %s sidebar
   expect(host.querySelector('bdi')?.title).toBe(name)
   expect(host.textContent).toContain('已配对 · 离线'); expect(host.textContent).toContain('电脑端在线')
   expect(button('连接手机')).toBeUndefined()
-  await click('管理设备'); await click('局域网与自建连接')
+  await click('管理设备'); await click('手机配对')
   expect(direct.pair).not.toHaveBeenCalled(); expect(api.enable).not.toHaveBeenCalled()
   vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
   await click(i18n.t('remoteCompact.revoke')); expect(api.revoke).not.toHaveBeenCalled()
@@ -81,4 +81,20 @@ it('does not mistake missing device data for an empty directory', async () => {
   await mount(); expect(host.textContent).toContain('状态未知'); expect(host.textContent).not.toContain('未配对')
   await click(i18n.t('remoteCompact.retry')); expect(host.textContent).toContain('未配对')
   expect(direct.pair).not.toHaveBeenCalled(); expect(api.confirm).not.toHaveBeenCalled()
+})
+it('uses the official route only after explicit selection and clears the previous QR', async () => {
+  await mount(); await click('连接手机'); await click('手机配对')
+  await click('生成一次性配对码')
+  await click('Kun 远程连接')
+  expect(document.body.textContent).not.toContain('等待手机扫码')
+  await click('生成一次性配对码')
+  expect(direct.pair).toHaveBeenLastCalledWith(DIRECT_MOBILE_DEFAULT_SCOPES, true)
+})
+it('keeps LAN available and only gates Kun pairing behind desktop login', async () => {
+  vi.stubGlobal('kunGui', { mobileLink: api, kunAccount: { onState: () => () => {}, getState: async () => ({ status: 'anonymous', user: null }) } })
+  await mount(); await click('连接手机'); await click('手机配对')
+  expect(button('生成一次性配对码')).toBeDefined()
+  await click('Kun 远程连接')
+  expect(button('生成一次性配对码')).toBeUndefined()
+  expect(button('登录 Kun 以生成远程配对码')).toBeDefined()
 })

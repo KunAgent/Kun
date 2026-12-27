@@ -1,4 +1,10 @@
 {
+  "kunObserver": "轻量教学助手",
+  "kunObserverDesc": "Code 会话不调用此助手。本地规则未命中时，后台分析新完成的任务，包括第三方 Agent 的任务。仅向所选模型发送本轮可见请求、最终答复和少量改动关键词。每轮最多一次，可能产生费用。切换模型或重开总开关后需重新授权。",
+  "kunObserverAllow": "允许所选模型分析后续会话",
+  "kunObserverMissing": "请先在模型供应商中配置可用的文本模型。",
+  "kunTermLearning": "顺手学一句",
+  "kunTermLearningDesc": "在 Code 会话中，Agent 会结合任务直接解释。其他会话可在任务完成后显示简短提示。输入时仅在本机检索项目术语本，只附加已授权自动引用的匹配术语。关闭后保留术语本。",
   "settingsIaGroupGeneral": "常规",
   "settingsIaGroupModels": "模型",
   "settingsIaGroupAssistant": "Kun 助手",

@@ -44,6 +44,14 @@ describe('model request trace safety', () => {
     ])
   })
 
+  it('redacts native fetch response headers without losing visible entries', () => {
+    const response = new Response(null, { headers: { 'x-access-token': 'secret', 'x-visible': 'ok' } })
+    expect(sanitizeModelTraceHeaders(response.headers)).toEqual({
+      values: { 'x-access-token': MODEL_REQUEST_TRACE_REDACTED_VALUE, 'x-visible': 'ok' },
+      redactedNames: ['x-access-token']
+    })
+  })
+
   it('truncates retained text at a valid UTF-8 boundary and keeps byte counts', () => {
     const result = boundedModelTraceText('ab🙂cd', 5)
 
@@ -53,6 +61,21 @@ describe('model request trace safety', () => {
       originalBytes: 8,
       truncated: true
     })
+  })
+
+  it('preserves capture bytes at every UTF-8 boundary, including zero budget', () => {
+    const value = 'a中🙂é最后'
+    const originalBytes = Buffer.byteLength(value)
+    for (let limit = 0; limit <= originalBytes + 1; limit++) {
+      let text = ''
+      for (const char of value) {
+        if (Buffer.byteLength(text + char) > limit) break
+        text += char
+      }
+      expect(boundedModelTraceText(value, limit)).toEqual({
+        text, originalBytes, capturedBytes: Buffer.byteLength(text), truncated: limit < originalBytes
+      })
+    }
   })
 
   it('bounds incremental response retention while counting every byte', () => {

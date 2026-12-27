@@ -1,20 +1,25 @@
+import { initialVersionBusy } from './version-claims'
 import { defaultPreviewNodeSizeForDesignTarget, normalizeDesignTarget } from '../design-context'
 import {
   artifactDesignMdPath,
   artifactDesignMdPathOf,
   artifactDirPath,
-  persistArtifactMeta
+  artifactDirOf
 } from '../design-artifact-persistence'
 import {
   createDesignArtifactId,
   currentDesignArtifactVersion,
+  designArtifactVersionNumber,
   defaultDesignArtifactNode
 } from '../design-types'
 import type { DesignArtifact } from '../design-types'
 import type { DesignWorkspaceState } from '../design-workspace-store-types'
-import { applyToActiveDoc } from './helpers'
+import { buildDesignPreviewSkeleton, readDesignHtmlBase, takeDeferredScreen } from '../design-preview-file'
+import { reserveTurnVersion, type TurnReservation } from './turn-reservation'
+import { assertTurnPrepareContext } from './turn-context'
 import {
   deleteDesignWorkspaceEntry,
+  pendingDesignFileOperation,
   writeDesignWorkspaceFile
 } from '../design-persistence-coordinator'
 
@@ -27,8 +32,10 @@ type SetDesignWorkspaceState = (
 type PrepareHtmlTurnOptions = {
   forceNew?: boolean
   artifactId?: string
+  baseVersionId?: string
   activate?: boolean
   reusePendingInitial?: boolean
+  deferCommit?: boolean
 }
 
 type PrepareHtmlTurnArgs = {
@@ -40,6 +47,7 @@ type PrepareHtmlTurnArgs = {
 }
 
 type PreparedHtmlTurn = {
+  reservation?: TurnReservation
   artifactId: string
   relativePath: string
   basePath?: string
@@ -77,13 +85,13 @@ function buildInitialHtmlArtifact(
   }
 }
 
-export function prepareDesignHtmlTurn({
+export async function prepareDesignHtmlTurn({
   brief,
   options = {},
   get,
   set,
   persistIndex
-}: PrepareHtmlTurnArgs): PreparedHtmlTurn {
+}: PrepareHtmlTurnArgs): Promise<PreparedHtmlTurn> {
   const text = brief.trim()
   const docId = get().ensureActiveDocument()
   const state = get()
@@ -94,51 +102,73 @@ export function prepareDesignHtmlTurn({
   const activeHtml = !options.forceNew && target?.kind === 'html' ? target : null
   const createdAt = new Date().toISOString()
 
-  if (
-    activeHtml &&
-    options.reusePendingInitial &&
-    activeHtml.previewStatus === 'pending' &&
-    activeHtml.versions.length === 1 &&
-    activeHtml.versions[0]?.relativePath === activeHtml.relativePath
-  ) {
-    const designMdPath = activeHtml.designMdPath ?? artifactDesignMdPathOf(activeHtml.relativePath)
-    set((state) =>
-      applyToActiveDoc(state, (artifacts) =>
-        artifacts.map((item) =>
-          item.id === activeHtml.id
-            ? {
-                ...item,
-                updatedAt: createdAt,
-                designMdPath,
-                previewStatus: 'pending' as const,
-                versions: item.versions.map((version) =>
-                  version.id === activeHtml.versions[0]?.id ? { ...version, summary: text } : version
-                )
-              }
-            : item
-        )
-      )
-    )
-    if (options.activate !== false) get().setActiveArtifact(activeHtml.id)
-    const updated = get().artifacts.find((item) => item.id === activeHtml.id)
-    if (updated) persistArtifactMeta(get().workspaceRoot, updated)
-    persistIndex()
-    return { artifactId: activeHtml.id, relativePath: activeHtml.relativePath, designMdPath }
+  if (!activeHtml && (options.baseVersionId || (options.artifactId && !options.forceNew))) {
+    throw new Error('The selected screen is no longer available.')
   }
-
   if (activeHtml) {
-    const versionN = activeHtml.versions.length + 1
-    const dir = activeHtml.relativePath.slice(0, activeHtml.relativePath.lastIndexOf('/'))
-    const relativePath = `${dir}/v${versionN}.html`
-    const designMdPath = activeHtml.designMdPath ?? `${dir}/DESIGN.md`
-    get().addArtifactVersion(activeHtml.id, {
-      id: `${activeHtml.id}-v${versionN}`,
-      relativePath,
-      createdAt,
-      summary: text
-    })
-    if (options.activate !== false) get().setActiveArtifact(activeHtml.id)
-    return { artifactId: activeHtml.id, relativePath, basePath: activeHtml.relativePath, designMdPath }
+    const context = { workspaceRoot: state.workspaceRoot, documentId: docId }
+    const { workspaceRoot } = context
+    const base = activeHtml.versions.find(v => options.baseVersionId
+      ? v.id === options.baseVersionId : v.relativePath === activeHtml.relativePath)
+    if (options.baseVersionId && !base) throw new Error('The selected screen version is no longer available.')
+    const basePath = base?.relativePath ?? activeHtml.relativePath
+    const designMdPath = activeHtml.designMdPath ?? artifactDesignMdPathOf(activeHtml.relativePath)
+    const initial = options.reusePendingInitial && activeHtml.versions.length === 1 && base &&
+      activeHtml.previewStatus === 'pending' && !activeHtml.importedFromPath &&
+      designArtifactVersionNumber(base) === 1 && basePath === activeHtml.relativePath
+    await pendingDesignFileOperation(workspaceRoot, basePath)
+    const api = typeof window !== 'undefined' ? window.kunGui : undefined
+    if (initial && takeDeferredScreen(base)) {
+      // Only a just-created ShapeOp reservation may lack its initial file.
+      // Exclusive creation means an import or writer racing us always wins.
+      if (!api?.createWorkspaceFile) throw new Error('Screen creation is unavailable.')
+      const created = await api.createWorkspaceFile({ workspaceRoot, path: basePath, content: buildDesignPreviewSkeleton(basePath) })
+      if (!created.ok && created.code !== 'already_exists') throw new Error(created.message)
+    }
+    const content = await readDesignHtmlBase(workspaceRoot, basePath)
+    const placeholder = content === buildDesignPreviewSkeleton(basePath)
+    const busy = base && initialVersionBusy(workspaceRoot, base)
+    const reuse = initial && placeholder && !busy
+    const waitingForInitial = !!(options.deferCommit && placeholder && busy)
+    if (!reuse && !waitingForInitial && placeholder) {
+      throw new Error(`The selected design version is still a placeholder: ${basePath}`)
+    }
+    const live = assertTurnPrepareContext(get, context).artifacts.find(a => a.id === activeHtml.id)
+    if (live?.versions !== activeHtml.versions || live.relativePath !== activeHtml.relativePath) {
+      throw new Error('The selected screen changed. Please retry.')
+    }
+    let relativePath = basePath
+    let versions: DesignArtifact['versions'] = activeHtml.versions.map(v => ({ ...v, summary: text, initialClaimed: true }))
+    if (!reuse) {
+      if (!api?.createWorkspaceFile) throw new Error('Exclusive screen version creation is unavailable.')
+      const dir = artifactDirOf(activeHtml.relativePath)
+      let number = Math.max(activeHtml.versions.length, designArtifactVersionNumber(activeHtml) ?? 0,
+        ...activeHtml.versions.map(v => designArtifactVersionNumber(v) ?? 0)) + 1
+      for (let attempt = 0; ; attempt++, number++) {
+        if (attempt >= 100 || !Number.isSafeInteger(number)) throw new Error(`Cannot allocate a version in ${dir}`)
+        relativePath = `${dir}/v${number}.html`
+        const created = await api.createWorkspaceFile({ workspaceRoot, path: relativePath, content })
+        if (created.ok) break
+        if (created.code !== 'already_exists') throw new Error(`Cannot create ${relativePath}: ${created.message}`)
+      }
+      versions = [{ id: `${activeHtml.id}-v${number}`, ...(base ? { baseVersionId: base.id } : {}),
+        relativePath, createdAt, summary: text }, ...activeHtml.versions]
+    }
+    const after: DesignArtifact = { ...live, relativePath, updatedAt: createdAt, versions, designMdPath, previewStatus: 'pending' }
+    const reservation = reserveTurnVersion({ before: activeHtml, after, content, context, get, set, persistIndex,
+      ...(!reuse ? { basePath, waitingForInitial } : {}),
+      activate: options.activate !== false })
+    if (!options.deferCommit) {
+      try {
+        assertTurnPrepareContext(get, context)
+        await reservation.commit()
+      } catch (error) {
+        await reservation.rollback()
+        throw error
+      }
+    }
+    return { artifactId: activeHtml.id, relativePath, designMdPath, ...(!reuse ? { basePath } : {}),
+      ...(options.deferCommit ? { reservation } : {}) }
   }
 
   const artifactId = createDesignArtifactId()
@@ -161,10 +191,14 @@ export function prepareDesignHtmlTurn({
 
 export async function duplicateHtmlArtifact(
   artifactId: string,
-  get: () => DesignWorkspaceState
+  get: () => DesignWorkspaceState,
+  options?: Parameters<DesignWorkspaceState['duplicateArtifact']>[1]
 ): Promise<void> {
   const state = get()
-  const source = state.artifacts.find((item) => item.id === artifactId)
+  const original = state.artifacts.find((item) => item.id === artifactId)
+  const version = options?.versionId && original?.versions.find(v => v.id === options.versionId)
+  if (options?.versionId && !version) return
+  const source = original && version ? { ...original, relativePath: version.relativePath } : original
   const workspaceRoot = state.workspaceRoot
   const documentId = state.activeDocumentId
   if (
@@ -184,7 +218,7 @@ export async function duplicateHtmlArtifact(
   const read = await window.kunGui
     .readWorkspaceFile({ path: source.relativePath, workspaceRoot })
     .catch(() => null)
-  if (!read || !read.ok || !contextMatches()) return
+  if (!read || !read.ok || read.truncated || !contextMatches()) return
 
   const docId = documentId
   const createdAt = new Date().toISOString()
@@ -207,7 +241,7 @@ export async function duplicateHtmlArtifact(
   const designNotes = await window.kunGui
     .readWorkspaceFile({ path: sourceDesignMdPath, workspaceRoot })
     .catch(() => null)
-  if (designNotes?.ok) {
+  if (designNotes?.ok && !designNotes.truncated) {
     const notesWrite = await writeDesignWorkspaceFile({
       path: designMdPath,
       workspaceRoot,
@@ -233,6 +267,6 @@ export async function duplicateHtmlArtifact(
     versions: [{ id: `${copyId}-v1`, relativePath, createdAt, summary: sourceSummary }],
     designMdPath,
     previewStatus: 'ready',
-    node: { ...sourceNode, x: sourceNode.x + 44, y: sourceNode.y + 44, boardHidden: false }
+    node: { ...sourceNode, x: sourceNode.x + 44, y: sourceNode.y + 44, ...options?.position, boardHidden: false }
   })
 }

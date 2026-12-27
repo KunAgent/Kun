@@ -117,12 +117,56 @@ describe('ProviderQuotaPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows one shared partial answer while waiting for the complete list, even across a reopen', async () => {
+    const full = deferredQuota()
+    const partial = { ...result, entries: [result.entries[1]] }
+    const list = vi.fn((request?: { cachedOnly?: boolean }) => request?.cachedOnly ? Promise.resolve(partial) : full.promise)
+    stubWindow(list)
+    const onStatusChange = vi.fn()
+    let renderer!: ReactTestRenderer
+    const open = () => act(async () => {
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { onStatusChange }))
+    })
+    await open()
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(text(renderer)).toContain('DeepSeek Work')
+    expect(renderer.root.findByProps({ 'data-quota-preview': true })).toBeTruthy()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true })
+    act(() => renderer.unmount())
+    await open()
+    expect(text(renderer)).toContain('DeepSeek Work')
+    expect(list.mock.calls).toEqual([[undefined], [{ cachedOnly: true }]])
+    await act(async () => full.resolve(result))
+    expect(renderer.root.findAllByProps({ 'data-quota-preview': true })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: false, refreshedAt: result.refreshedAt })
+    act(() => renderer.unmount())
+  })
+
+  it('restarts after settings invalidate a pending read and ignores both late replies', async () => {
+    const old = deferredQuota()
+    const partial = deferredQuota()
+    const list = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(partial.promise)
+      .mockResolvedValueOnce({ ...result, entries: [result.entries[0]] })
+    stubWindow(list)
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = createRenderer(createElement(ProviderQuotaPanel)) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    await act(async () => providerQuotaListCache.settingsChanged())
+    expect(list).toHaveBeenCalledTimes(3)
+    await act(async () => { partial.resolve(result); old.resolve(result) })
+    expect(text(renderer)).not.toContain('DeepSeek Work')
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    act(() => renderer.unmount())
+  })
+
   it('shows visible feedback through a slow first load, a failure, and a retry', async () => {
     await i18n.changeLanguage('zh')
     const first = deferredQuota()
     const retry = deferredQuota()
     const listProviderQuotas = vi.fn()
       .mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(new Error('preview unavailable'))
       .mockReturnValueOnce(retry.promise)
     const onStatusChange = vi.fn()
     stubWindow(listProviderQuotas)

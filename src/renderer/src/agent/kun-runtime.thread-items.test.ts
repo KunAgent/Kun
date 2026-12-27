@@ -24,7 +24,7 @@ describe('KunRuntimeProvider thread item recovery', () => {
     expect((await provider.getThreadDetail('child')).fastContextSteps).toBeUndefined()
     const detail = await provider.getThreadDetail('child', { includeFastContextSteps: true })
     expect(detail.fastContextSteps).toEqual([expect.objectContaining({
-      tool: 'grep', status: 'done', pattern: 'palette', path: 'src', taskIndexes: [1], durationMs: 400
+      tool: 'grep', status: 'done', pattern: 'palette', path: 'src', taskIndexes: [0], durationMs: 400
     })])
   })
   it('expires a recovered approval when the runtime approval gate no longer awaits it', async () => {

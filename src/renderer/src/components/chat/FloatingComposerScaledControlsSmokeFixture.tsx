@@ -24,6 +24,7 @@ runtime.speechToText = { ...runtime.speechToText, enabled: true,
 runtime.promptOptimization.enabled = true
 const settings = { agents: { kun: runtime } } as AppSettingsV1
 const variantName = new URLSearchParams(location.search).get('variant')
+const translationVariant = variantName === 'translation'
 const predictionVariant = variantName === 'prediction'
 if (predictionVariant) runtime.composerPrediction = { enabled: true, providerId: 'deepseek', model: 'fixture-model' }
 const predictionText = '接下来请把 Windows 和手机的真机验收项列出来，覆盖线路切换和声音重试，再补一份旧客户端的连接测试清单。'
@@ -120,7 +121,7 @@ function WorkFixture() {
 }
 
 function Fixture() {
-  const [input, setInput] = useState(predictionVariant ? '' : 'Explain the proposed change')
+  const [input, setInput] = useState(predictionVariant || translationVariant ? '' : 'Explain the proposed change')
   const [predictionBlocks, setPredictionBlocks] = useState<ChatBlock[]>([])
   const predictionThread = 'prediction-fixture'
   if (predictionVariant) Object.assign(window, {
@@ -139,10 +140,10 @@ function Fixture() {
   const [mode, setMode] = useState<'plan' | 'agent' | 'auto'>(agentVariant || predictionVariant ? 'agent' : 'plan')
   const [effort, setEffort] = useState<'auto' | 'high'>('high')
   Object.assign(window, { composerFixtureEffort: setEffort })
-  const model = agentVariant ? 'deepseek-v41-flash' : 'deepseek-chat-with-a-long-model-name'
+  const model = translationVariant ? 'DeepSeek V4 Pro' : agentVariant ? 'deepseek-v41-flash' : 'deepseek-chat-with-a-long-model-name'
   return <main className="ds-chat-stage" style={{ width: '100%', paddingTop: 48 }}>
     <FloatingComposer
-      workspaceRootOverride="/fixture/workspace" activeThreadIdOverride={predictionVariant ? predictionThread : null}
+      workspaceRootOverride="/fixture/workspace" activeThreadIdOverride={translationVariant ? 'translation-test' : predictionVariant ? predictionThread : null}
       input={input} setInput={setInput} mode={mode} setMode={setMode}
       busy={false} runtimeReady hasActiveThread taskSurface="code"
       predictionContext={predictionVariant ? { threadId: predictionThread, blocks: predictionBlocks } : undefined}
@@ -169,6 +170,10 @@ Object.assign(window, { composerFixture: {
   }
 } })
 await i18n.changeLanguage(new URLSearchParams(location.search).get('language') || 'en')
-createRoot(document.getElementById('root')!).render(
-  variantName === 'reasoning' ? <ReasoningFixture /> : workVariant ? <WorkFixture /> : <Fixture />
-)
+const root = createRoot(document.getElementById('root')!)
+if (translationVariant) {
+  const { TranslationFixture } = await import('./translation/TranslationSmokeFixture')
+  root.render(<TranslationFixture runtime={runtime}><Fixture /></TranslationFixture>)
+} else {
+  root.render(variantName === 'reasoning' ? <ReasoningFixture /> : workVariant ? <WorkFixture /> : <Fixture />)
+}

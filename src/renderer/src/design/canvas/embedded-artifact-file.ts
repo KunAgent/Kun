@@ -15,9 +15,10 @@ export function embeddedArtifactFile(
   const reference = shape ? embeddedArtifactOf(shape) : null
   if (!reference) return null
   const artifact = artifacts.find((item) => item.id === reference.id)
-  if (!artifact) return null
+  if (!artifact || artifact.kind !== reference.kind) return null
   const version = reference.versionId
     ? artifact.versions.find((item) => item.id === reference.versionId)
     : undefined
+  if (reference.versionId && !version && (artifact.kind !== 'html' || artifact.versions.length || reference.versionId !== `${artifact.id}-current`)) return null
   return { artifact, path: version?.relativePath ?? artifact.relativePath }
 }

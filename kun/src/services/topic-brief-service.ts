@@ -13,6 +13,7 @@ import type { IdGenerator } from '../ports/id-generator.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ThreadService } from './thread-service.js'
 import type { FileTopicBriefStore } from '../adapters/file/file-topic-brief-store.js'
+import { waitingItemMatchesWorkspace } from './topic-brief-workspace-waiting.js'
 
 export type TopicBriefServiceOptions = {
   store: FileTopicBriefStore
@@ -146,6 +147,25 @@ export class TopicBriefService {
     })
   }
 
+  async resolveWaitingForWorkspace(
+    threadId: string,
+    record: { workspaceId: string; label?: string; unitId?: string },
+    answer: string
+  ): Promise<{ brief: TopicBriefDocument; resolvedItems: TopicBriefWaitingItem[] }> {
+    const brief = await this.get(threadId)
+    const matches = brief.waitingOnYou.filter((item) => waitingItemMatchesWorkspace(item, {
+      workspaceId: record.workspaceId,
+      label: record.label,
+      unitId: record.unitId
+    }))
+    if (matches.length === 0) return { brief, resolvedItems: [] }
+    return this.answerWaiting(threadId, matches.map((item) => ({
+      id: item.id,
+      handled: true,
+      answer
+    })))
+  }
+
   async answerWaiting(
     threadId: string,
     answers: readonly AnswerTopicBriefItem[]
@@ -231,6 +251,7 @@ function mergeWaitingItems(
     const index = list.findIndex((candidate) =>
       (item.id && candidate.id === item.id) ||
       (!candidate.answeredAt && item.questionId && candidate.questionId === item.questionId) ||
+      (!candidate.answeredAt && item.workspaceId && candidate.workspaceId === item.workspaceId) ||
       (!candidate.answeredAt && item.dispatchIntentId && candidate.dispatchIntentId === item.dispatchIntentId && candidate.title === item.title)
     )
     if (index >= 0) {
@@ -248,6 +269,7 @@ function mergeWaitingItems(
         ...(item.dispatchIntentId ? { dispatchIntentId: item.dispatchIntentId } : {}),
         ...(item.workerId ? { workerId: item.workerId } : {}),
         ...(item.questionId ? { questionId: item.questionId } : {}),
+        ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
         selectedOptionIds: undefined,
         answeredAt: undefined,
         answer: undefined
@@ -266,6 +288,7 @@ function mergeWaitingItems(
         ...(item.dispatchIntentId ? { dispatchIntentId: item.dispatchIntentId } : {}),
         ...(item.workerId ? { workerId: item.workerId } : {}),
         ...(item.questionId ? { questionId: item.questionId } : {}),
+        ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
         createdAt: now
       })
     }

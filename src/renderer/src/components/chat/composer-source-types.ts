@@ -31,6 +31,7 @@ export type SourceQuotaState = {
 }
 
 export type ComposerSourcePickerProps = {
+  allowQuotaOrder?: boolean
   sources: readonly ComposerSource[]
   currentId: string
   model: string
@@ -38,7 +39,9 @@ export type ComposerSourcePickerProps = {
   disabled: boolean
   onOpenChange: (open: boolean) => void
   onConfirmingChange: (confirming: boolean) => void
-  onSelect: (source: ComposerSource, model: string) => boolean
+  /** Only live chats can transfer context. Undefined = no thread, null = unsafe workspace. */
+  handoffSummary?: ((zh: boolean) => string) | null
+  onSelect: (source: ComposerSource, model: string, transfer?: { summary: string; signal: AbortSignal }) => boolean | Promise<boolean>
   onManage?: () => void
   undo?: { label: string; restore: () => void; dismiss: () => void }
 }

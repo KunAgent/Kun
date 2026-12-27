@@ -25,6 +25,7 @@ const WriteReferencesPanel = lazy(() =>
 const WorkResourcePanel = lazy(() =>
   import('./WorkResourcePanel').then((module) => ({ default: module.WorkResourcePanel }))
 )
+const OrcaSidePanel = lazy(() => import('../../extensions/OrcaSidePanel'))
 const McpSkillsPanel = lazy(() =>
   import('../workbench/McpSkillsPanel').then((module) => ({ default: module.McpSkillsPanel }))
 )
@@ -102,7 +103,7 @@ export function WriteRightPanelContent({
       case 'todos':
       case 'notes':
         return (
-          <div className="flex h-full min-h-0 flex-col">
+          <div className="flex h-full min-h-0 flex-col bg-ds-main">
             <WriteRightPanelHeader id={id} onCollapse={collapse} />
             <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {id === 'papers' || id === 'artifacts'
@@ -113,6 +114,15 @@ export function WriteRightPanelContent({
         )
       case 'subagents':
         return null // Legacy selections resolve to the assistant.
+      case 'orca':
+        return (
+          <div className="flex h-full min-h-0 flex-col">
+            <WriteRightPanelHeader id="orca" onCollapse={collapse} />
+            <div className="min-h-0 flex-1">
+              <OrcaSidePanel active={tool === 'orca'} />
+            </div>
+          </div>
+        )
       case 'mcpSkills':
         return (
           <div className="flex h-full min-h-0 flex-col">

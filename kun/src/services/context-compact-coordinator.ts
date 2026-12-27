@@ -45,7 +45,7 @@ export class ContextCompactCoordinator {
         signal: context.abortSignal,
         threadId: context.threadId,
         turnId: context.turnId,
-        force: { reason: 'model compact_context' }
+        force: { reason: 'model compact_context', initiatedByTool: true }
       })
       if (!outcome.compacted) {
         return {

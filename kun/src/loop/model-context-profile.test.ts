@@ -44,6 +44,16 @@ describe('DeepSeek flash aliases', () => {
       expect(capabilities.evidence?.reasoning?.status).not.toBe('unknown')
     }
   })
+  it('keeps DeepSeek V4.1 Flash multimodal under its vendor model id', () => {
+    // Vendors serve this model as `deepseek-v4.1-flash`; without a declared
+    // profile the id matched nothing and fell back to text-only input.
+    const capabilities = modelCapabilitiesForModel('deepseek-v4.1-flash')
+    expect(capabilities.inputModalities).toEqual(['text', 'image'])
+    expect(capabilities.messageParts).toEqual(['text', 'image_url'])
+    expect(capabilities.contextWindowTokens).toBe(1_000_000)
+    expect(capabilities.reasoning?.supportedEfforts).toEqual(['off', 'high', 'max'])
+    expect(resolveModelContextProfile('deepseek-v4.1-flash')?.canonicalModel).toBe('deepseek-v4.1-flash')
+  })
 })
 
 describe('contextThresholdsForModel safety cap', () => {

@@ -73,7 +73,7 @@ export function reminderFireAt(input: { delaySeconds?: number; fireAt?: string }
   }
   const hasDelay = input.delaySeconds !== undefined, hasTime = input.fireAt !== undefined
   if (!hasDelay && !hasTime && input.recurrence) {
-    validateReminderOptions({ recurrence: input.recurrence, timezone: input.timezone })
+    validateReminderOptions({ recurrence: input.recurrence, timezone: input.timezone, preflight: input.preflight, lookAround: input.lookAround, onlyChanges: input.onlyChanges })
     return nextReminderOccurrence({ ...input, fireAt: now.toISOString() },
       new Date(now.getTime() + ROOM_REMINDER_LIMITS.minDelaySec * 1000 - 1).toISOString())!
   }

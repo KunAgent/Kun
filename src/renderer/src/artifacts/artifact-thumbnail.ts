@@ -1,3 +1,4 @@
+import { renderPdfThumbnail } from '../lib/render-pdf-thumbnail'
 import { useEffect, useState } from 'react'
 import { loadBoardPreview } from './artifact-board-preview'
 import { loadDesignScreens } from './artifact-design-screens'
@@ -52,47 +53,11 @@ async function loadDesignThumbnail(artifact: LibraryArtifact): Promise<ArtifactT
   return { status: 'screens', urls, total: screens.length }
 }
 
-function bytesFromBase64(value: string): Uint8Array {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
-
 async function loadPdfThumbnail(artifact: LibraryArtifact): Promise<string> {
   const read = await window.kunGui?.readWorkspacePdf?.({ workspaceRoot: artifact.workspaceRoot, path: artifact.path })
     .catch(() => null)
   if (!read?.ok) return ''
-  const [{ getDocument, GlobalWorkerOptions, PDFWorker }, worker, { acquireSharedPdfWorker }] = await Promise.all([
-    import('pdfjs-dist/build/pdf.mjs'),
-    import('pdfjs-dist/build/pdf.worker.mjs?url'),
-    import('../lib/pdf-worker-pool')
-  ])
-  if (!GlobalWorkerOptions.workerSrc) GlobalWorkerOptions.workerSrc = worker.default
-  const workerLease = acquireSharedPdfWorker(PDFWorker)
-  let pdf: Awaited<ReturnType<typeof getDocument>['promise']> | null = null
-  try {
-    pdf = await getDocument({
-      data: bytesFromBase64(read.dataBase64),
-      worker: workerLease.worker,
-      isEvalSupported: false
-    }).promise
-    const page = await pdf.getPage(1)
-    const base = page.getViewport({ scale: 1 })
-    const viewport = page.getViewport({ scale: PDF_THUMBNAIL_WIDTH / base.width })
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.ceil(viewport.width)
-    canvas.height = Math.ceil(viewport.height)
-    const context = canvas.getContext('2d')
-    if (!context) return ''
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, canvas.width, canvas.height)
-    await page.render({ canvasContext: context, viewport }).promise
-    return canvas.toDataURL('image/webp', 0.82)
-  } finally {
-    await pdf?.destroy().catch(() => undefined)
-    workerLease.release()
-  }
+  return renderPdfThumbnail(read.dataBase64, 1, PDF_THUMBNAIL_WIDTH)
 }
 
 /** A tolerant CSV split for a preview: quoted fields, commas inside quotes, CRLF. */

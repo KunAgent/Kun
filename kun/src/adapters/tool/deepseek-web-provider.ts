@@ -112,6 +112,8 @@ export class DeepSeekWebProvider implements WebProvider {
   }
 
   async fetch(request: WebFetchRequest): Promise<WebFetchResult> {
+    // Explicit reader/full modes need the source HTML, not provider-generated Markdown.
+    if (request.mode && request.mode !== 'auto' && this.fallbackFetch?.fetch) return this.fallbackFetch.fetch(request)
     let fetchError: unknown
     const auth = await this.resolveAuth()
     const apiKey = auth?.apiKey?.trim()

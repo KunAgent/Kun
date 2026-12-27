@@ -8,7 +8,6 @@ import {
   paperSpaceItemKey,
   paperSpaceItems,
   paperSpaceRootKey,
-  patchPaperSpaceItem,
   resolvePaperSpaceRoot,
   usePaperSpaceStore,
   type PaperSpaceItem,
@@ -159,10 +158,8 @@ export async function openPaperSpace(view: PaperSpaceView = 'library', importing
 export async function openPaperSpaceItem(item: PaperSpaceItem): Promise<void> {
   const { preparePaperNotesForNavigation } = await import('./paper-notes-draft')
   if (!(await preparePaperNotesForNavigation())) return
-  let resolvedRoot = item.libraryRoot
   usePaperSpaceStore.setState((state) => {
     const existingRoot = resolvePaperSpaceRoot(state, item.libraryRoot) ?? item.libraryRoot
-    resolvedRoot = existingRoot
     const resolvedKey = paperSpaceItemKey(existingRoot, item.entry.unitDir)
     const targetUnit = item.entry.unitDir.replace(/\\/g, '/').replace(/\/+$/, '')
     const entries = state.entriesByRoot[existingRoot] ?? []
@@ -178,15 +175,5 @@ export async function openPaperSpaceItem(item: PaperSpaceItem): Promise<void> {
   })
   const { useChatStore } = await import('../store/chat-store')
   useChatStore.setState({ route: 'papers' })
-  const now = new Date().toISOString()
-  void window.kunGui.paperLocalStateWrite?.({
-    libraryRoot: resolvedRoot, unitRelDir: item.entry.unitDir, patch: { lastOpenedAt: now }
-  }).catch(() => undefined)
-  const autoMarkReading = usePaperSpaceStore.getState().autoMarkReading ?? useWriteWorkspaceStore.getState().paperMode.autoMarkReading
-  if (autoMarkReading && (item.entry.meta.status ?? 'unread') === 'unread') {
-    const result = await window.kunGui.paperUpdateMeta({
-      workspaceRoot: resolvedRoot, unitDir: item.entry.unitDir, patch: { status: 'reading' }
-    }).catch(() => null)
-    if (result?.ok) patchPaperSpaceItem(resolvedRoot, item.entry.unitDir, { meta: result.meta })
-  }
+  // The PDF reader records opening/reading only once a document has loaded.
 }

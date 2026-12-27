@@ -1,8 +1,29 @@
-import type { TurnItem } from '../contracts/items.js'
+import type { ContextWindowTurnItem, TurnItem, UserTurnItem } from '../contracts/items.js'
 import type { ContextWindowListingReason } from '../contracts/context-windows.js'
 
 /** Stable id of the synthetic window that holds pre-boundary retained history. */
 export const WINDOW_ZERO_ID = 'win-0'
+
+export type WindowRequest = { windowId: string; item: UserTurnItem }
+
+/** Use physical order for history_read_item, not the virtual queue promotion order. */
+export function requestsBeforeWindow(
+  items: readonly TurnItem[], boundary: ContextWindowTurnItem
+): WindowRequest[] {
+  let windowId = WINDOW_ZERO_ID
+  const requests: WindowRequest[] = []
+  for (const item of items) {
+    if (item.kind === 'context_window') {
+      if (item.id === boundary.id) break
+      windowId = item.windowId
+    } else if (item.kind === 'user_message' && item.turnId === boundary.turnId &&
+      item.threadId === boundary.threadId && item.role === 'user' && item.status === 'completed' &&
+      !item.messageSource) {
+      requests.push({ windowId, item })
+    }
+  }
+  return requests
+}
 
 export type WindowRecord = {
   windowId: string

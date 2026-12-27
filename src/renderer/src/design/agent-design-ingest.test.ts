@@ -5,12 +5,16 @@ import type { DesignArtifact } from './design-types'
 import { agentDesignArtifacts, openAgentDesignCanvas } from './agent-design-ingest'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 import { useCodeCanvasDesignSurface } from './code-canvas-design-surface'
+import { threadBoardId, threadDocumentId, threadScreenId } from './thread-whiteboard'
+import { useChatStore } from '../store/chat-store'
 import { takeLiveDesignRequests } from '../components/workbench/useAgentDesignAutoOpen'
 
 const NOW = '2026-10-24T08:00:00.000Z'
+const initialChat = useChatStore.getState()
 const initialDesignState = useDesignWorkspaceStore.getState()
 const initialSurfaceState = useCodeCanvasDesignSurface.getState()
 afterEach(() => {
+  useChatStore.setState(initialChat, true)
   useDesignWorkspaceStore.setState(initialDesignState, true)
   useCodeCanvasDesignSurface.setState(initialSurfaceState, true)
   vi.unstubAllGlobals()
@@ -77,14 +81,27 @@ describe('agent design ingest', () => {
 
   it('reveals a valid design with the originating conversation on its open event', async () => {
     const dispatchEvent = vi.fn()
-    vi.stubGlobal('window', { dispatchEvent })
-    useDesignWorkspaceStore.setState({
-      workspaceRoot: '/repo', settingsLoaded: true, documents: [], activeDocumentId: '0a1b2c3d',
-      createDocument: vi.fn(), upsertArtifact: vi.fn(), setActiveArtifact: vi.fn()
+    vi.stubGlobal('window', {
+      dispatchEvent,
+      kunGui: {
+        createWorkspaceFile: vi.fn(async () => ({ ok: true })),
+        writeWorkspaceFile: vi.fn(async () => ({ ok: true }))
+      }
     })
-    expect(await openAgentDesignCanvas({
-      threadId: 'thread-a', workspaceRoot: '/repo', request: request([{ id: '11111111', name: 'Overview' }])
-    })).toBe(true)
+    const threadId = 'thread-a'
+    const documentId = threadDocumentId(threadId)
+    const id = threadScreenId(documentId, 'Overview')
+    useChatStore.setState({ activeThreadId: threadId, blocks: [] })
+    useDesignWorkspaceStore.setState({
+      workspaceRoot: '/repo', settingsLoaded: true, documents: [], activeDocumentId: null, artifacts: []
+    })
+    const design = request([{ id, name: 'Overview' }])
+    design.documentId = documentId
+    design.screens[0].relativePath = `.kun-design/${documentId}/${id}/v1.html`
+    expect(await openAgentDesignCanvas({ threadId, workspaceRoot: '/repo', request: design })).toBe(true)
+    const state = useDesignWorkspaceStore.getState()
+    expect(state.activeDocumentId).toBe(documentId)
+    expect(state.artifacts.map((item) => item.id)).toEqual([id, threadBoardId(documentId)])
     expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ detail: { target: 'code', threadId: 'thread-a' } }))
   })
 

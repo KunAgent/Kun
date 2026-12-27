@@ -1,3 +1,6 @@
+import type { WorktreeLimits } from '../../kun/src/shared/worktree-limits'
+import { workspacePreference, type WorkspaceCleanupPreference, type WorkspaceCleanupPreview, type WorkspaceProtection, type WorkspaceRules, type WorkspaceResult, type WorkspaceRun } from './workspace-cleanup'
+
 /**
  * Storage management contract shared by main, preload and the Settings page.
  *
@@ -5,7 +8,8 @@
  * content (idle thread replay logs, empty task worktree folders) is only
  * cleaned automatically after the user consents once to a rule set; shrinking
  * the age threshold or widening the rule set needs a fresh consent. Everything
- * the cleaner deletes from disk goes through a trash folder first.
+ * the weekly cleaner deletes from disk goes through a trash folder first.
+ * Low-space Git worktree reclamation has a separate opt-in and no trash.
  */
 
 export const STORAGE_CLEANUP_DEFAULT_OLDER_THAN_DAYS = 30
@@ -74,6 +78,7 @@ export type StorageCleanupConfig = {
   notifyBefore: boolean
   trashDays: number
   consent?: StorageCleanupConsent
+  workspaceCleanup?: WorkspaceCleanupPreference
   lastRunAt?: string
   /** A notice was shown; the automatic run proceeds after this instant. */
   pendingRunAt?: string
@@ -88,6 +93,7 @@ export type StorageCleanupState =
   | 'pending'
 
 export type StorageCleanupStatus = {
+  worktreeLimits?: WorktreeLimits
   config: StorageCleanupConfig
   state: StorageCleanupState
   nextRunAt?: string
@@ -143,6 +149,9 @@ export type StorageCleanupResult = {
 }
 
 export type StorageTrashRun = {
+  workspace?: boolean
+  protected?: boolean
+  original?: string
   runId: string
   createdAt: string
   expiresAt: string
@@ -166,11 +175,26 @@ export type StorageTrashRestoreResponse = StorageTrashRestoreResult & { trash: S
 
 export type StorageCleanupHistoryEntry = StorageCleanupResult | {
   runId: string
+  reason: 'workspacePressure'
+  status?: WorkspaceResult['status']
+  issues?: WorkspaceResult['issues']
+  actualBytes?: number
+  deletedBranches?: number
+  trigger?: 'pressure' | 'scheduled' | 'manual'
+  quarantined?: number
+  trashBytes?: number
+  skipped?: number
+  startedAt: string
+  workspaces: number
+  estimatedBytes: number
+} | {
+  runId: string
   reason: 'skipped'
   startedAt: string
 }
 
 export type StorageCleanupConfigPatch = {
+  worktreeLimits?: WorktreeLimits
   olderThanDays?: number
   notifyBefore?: boolean
   trashDays?: number
@@ -187,13 +211,19 @@ export type StorageCleanupApi = {
   /** Run the given plan items now (a subset of a preview the user reviewed). */
   run: (input: { olderThanDays: number; itemIds: string[] }) => Promise<StorageCleanupResult>
   clearCaches: () => Promise<StorageCleanupResult>
+  /** Kun HTTP and code caches: positive net reduction, 0 if empty, null if no reduction can be confirmed. */
+  clearBrowserCachesOnly: () => Promise<number | null>
   removeMigrationBackups: () => Promise<StorageCleanupResult>
   skipPendingRun: () => Promise<StorageCleanupStatus>
   history: () => Promise<StorageCleanupHistoryEntry[]>
-  restoreTrashRun: (runId: string) => Promise<StorageTrashRestoreResponse>
+  restoreTrashRun: (runId: string, alternate?: true) => Promise<StorageTrashRestoreResponse>
   emptyTrash: () => Promise<StorageTrashSummary>
   reveal: (itemId: StorageManualItemId | 'dataRoot') => Promise<void>
-  /** The advance-notice notification was clicked. */
+  runWorkspaces: (input: WorkspaceRun) => Promise<WorkspaceResult>
+  previewWorkspaces: (rules: WorkspaceRules) => Promise<WorkspaceCleanupPreview>
+  saveWorkspaceCleanup: (input: { rules: WorkspaceRules; confirmed: boolean }) => Promise<StorageCleanupStatus>
+  onWorkspaceProbe: (snapshot: () => Promise<WorkspaceProtection>) => () => void
+  /** A storage notification was clicked. */
   onNoticeClicked: (handler: () => void) => () => void
 }
 
@@ -209,8 +239,10 @@ export function normalizeStorageCleanupConfig(raw: unknown): StorageCleanupConfi
   const iso = (input: unknown): string | undefined =>
     typeof input === 'string' && Number.isFinite(Date.parse(input)) ? input : undefined
   const consentAt = iso(consentRaw?.at)
+  const workspaceCleanup = workspacePreference(value.workspaceCleanup)
   return {
     enabled: value.enabled === true,
+    ...(workspaceCleanup ? { workspaceCleanup } : {}),
     olderThanDays: clampStorageCleanupDays(value.olderThanDays),
     notifyBefore: value.notifyBefore !== false,
     trashDays: clampStorageCleanupDays(value.trashDays, STORAGE_CLEANUP_DEFAULT_TRASH_DAYS),

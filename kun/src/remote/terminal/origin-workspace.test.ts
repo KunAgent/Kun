@@ -177,6 +177,20 @@ describe('phone terminal origin workspace', () => {
     expect(f.execute).not.toHaveBeenCalled()
   })
 
+  it.each(['terminal-folder', 'terminal-directory', 'origin-workspace'])('requires a runtime token in insecure mode: %s', async endpoint => {
+    const f = await fixture()
+    const router = new Router()
+    registerTerminalOriginRoute(router, { ...f.runtime, insecure: true }, { execute: f.execute } as unknown as RemoteFacade)
+    const path = `/v1/remote/${endpoint}`
+    const route = router.match('POST', path)!
+    for (const token of ['', 'wrong']) {
+      const headers = new Headers()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+      const request = new Request('http://local' + path, { method: 'POST', headers, body: '{}' })
+      expect((await route.handler(request, { params: {} })).status).toBe(401)
+    }
+  })
+
   it('serves the origin over a runtime-token route and never echoes a path on failure', async () => {
     const f = await fixture()
     const router = new Router()

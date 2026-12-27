@@ -19,6 +19,7 @@ import { agentWorkspace } from './agent-direct-runner.js'
 import { agentStableId } from './agent-identity-service.js'
 import { clearDirectMailHold, isBackgroundPrivateRequest, readDirectMailHold } from './agent-direct-mail-hold.js'
 import { prepareDirectQueuedCarry } from './agent-direct-queued-carry.js'
+import { directRecovery } from './agent-direct-recovery.js'
 
 export async function privateWorkspace(rooms: RoomRuntime, room: Room) {
   if (room.conversationKind !== 'user_agent') throw new Error('Private conversation required')
@@ -71,7 +72,9 @@ export async function directActivity(rooms: RoomRuntime, roomId: string) {
       !row.value.admissionAttempted && !row.value.turnId && isBackgroundPrivateRequest(row.value)).length
     : 0
   // A merged request already folded into the running reply is not queued work.
+  const recovery = !activeRows.length && await directRecovery(rooms, room, rows[0]?.value)
   return { requests, active, activity, ...(execution ? { execution } : {}),
+    ...(recovery ? { recovery: { ...recovery, readyAt: hold ? Math.max(recovery.readyAt, Date.parse(hold.until)) : recovery.readyAt } } : {}),
     ...(hold ? { rateLimitHold: { until: hold.until, reason: hold.reason, waitReason: hold.waitReason, heldCount } } : {}),
     pendingCount: activeRows.filter((row) => row.value.privateProtocol && !row.value.steer).length, workspace,
     approvals: active?.threadId ? rooms.deps.approvals.pending(active.threadId) : [],
@@ -83,6 +86,15 @@ export async function resumeDirectMailHold(rooms: RoomRuntime, roomId: string) {
   if (cleared) rooms.wake()
   return { cleared }
 }
+export async function validateDirectWorkspace(dataDir: string, path: string, allowedRoots?: string[]) {
+  const workspace = await realpath(path)
+  if (!(await stat(workspace)).isDirectory()) throw new Error('Choose an existing directory')
+  if (allowedRoots && !allowedRoots.includes(workspace)) throw new Error("Project is outside this Agent's allowed directories")
+  const rel = relative(await realpath(dataDir), workspace)
+  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) throw new Error('Select a project outside Kun private data')
+  return workspace
+}
+
 export async function updateDirectWorkspace(rooms: RoomRuntime, roomId: string, input: {
   clientRequestId: string; expectedRevision: number; action: 'workspace' | 'reset'; path?: string | null
 }) {
@@ -93,15 +105,8 @@ export async function updateDirectWorkspace(rooms: RoomRuntime, roomId: string, 
   if (room.conversationKind !== 'user_agent') throw new Error('Private conversation required')
   let workspace = room.privateWorkspace
   if (input.action === 'workspace') {
-    workspace = input.path ? await realpath(input.path) : undefined
-    if (workspace && !(await stat(workspace)).isDirectory()) throw new Error('Choose an existing directory')
     const agent = await rooms.agents.active(room.members[0].participantAgentId!)
-    if (workspace && agent.allowedRepositoryRoots && !agent.allowedRepositoryRoots.includes(workspace)) throw new Error('Project is outside this Agent\'s allowed directories')
-    if (workspace) {
-      const dataRoot = await realpath(rooms.deps.dataDir)
-      const rel = relative(dataRoot, workspace)
-      if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) throw new Error('Select a project outside Kun private data')
-    }
+    workspace = input.path ? await validateDirectWorkspace(rooms.deps.dataDir, input.path, agent.allowedRepositoryRoots) : undefined
   }
   const nextRoom = {
     ...room, privateWorkspace: workspace,
@@ -137,6 +142,7 @@ export async function controlDirectRequest(rooms: RoomRuntime, roomId: string, r
     privateExecutionPolicy: currentRoom.privateExecutionPolicy })
   await freezeAgentPermissions(rooms.agents, snapshot)
   const request: RoomRequestState = { privateModel: await rooms.service.directBinding(snapshot), clientSurface: value.clientSurface, imConnectionId: value.imConnectionId, id, roomId, privateProtocol: 'direct-v1', status: 'pending', rootRequestId: id,
+    ...((value.privateMemoryDisabled || !rooms.agentMemory.enabled(snapshot.members[0]?.participantAgentId)) && { privateMemoryDisabled: true }),
     sourceMessageId: value.sourceMessageId, roomSnapshot: snapshot, message: value.message, threadId: 'private-pending-' + id }
   await store.commit({ requestId: key, fingerprint, checks: [{ kind: 'request', id: requestId, expectedRevision: input.expectedRevision },
     { kind: 'request', id, expectedRevision: null }], puts: [{ kind: 'request', id, roomId, value: request }],

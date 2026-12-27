@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { writePersistedManagerState } from './service-manager-state-persistence.js'
 import type { ServiceManagerStateSnapshot } from './service-manager-state-snapshot.js'
 
+export const MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS = 2_000
+
 export type ManagerStateWriter = (
   path: string,
   snapshot: ServiceManagerStateSnapshot
@@ -83,7 +85,7 @@ export class ManagerStateWriteQueue {
   private failure: unknown
   private permanentFailure: unknown
   private workerRunning = false
-  private waiters: Array<() => void> = []
+  private readonly waiters = new Set<() => void>()
 
   constructor(
     private readonly path: string,
@@ -95,18 +97,59 @@ export class ManagerStateWriteQueue {
     this.onPermanentFailure = options.onPermanentFailure
   }
 
+  observe(state: {
+    onMutation(listener: () => void): void
+    durableSnapshot(): ServiceManagerStateSnapshot
+  }): void {
+    const snapshot = () => state.durableSnapshot()
+    state.onMutation(() => this.enqueue(snapshot))
+  }
+
   enqueue(snapshot: ManagerStateSnapshotSource): void {
     if (this.closing.signal.aborted || this.permanentFailure !== undefined) return
     this.pending = { snapshot, seq: ++this.lastEnqueuedSeq }
     if (!this.workerRunning) void this.drain()
   }
 
-  async flush(): Promise<void> {
+  flush(): Promise<void> { return this.waitForDurability() }
+
+  /** Only validated renewals may return early. Grants and shutdown always use flush(). */
+  async flushForRenewal(ttlMs: number): Promise<void> {
+    if (this.recovering) return
+    const safeWindow = Math.max(0, ttlMs - MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS)
+    const age = Date.now() - this.lastDurableFlushAt
+    try {
+      // A clock rollback cannot establish freshness. Fall back to a strict barrier.
+      if (age < 0 || age >= safeWindow) await this.flush()
+      else await this.waitForDurability(performance.now() + Math.min(25, safeWindow - age))
+    } catch (error) {
+      if (!this.recovering) throw error
+    }
+  }
+
+  private async waitForDurability(deadline?: number): Promise<void> {
     const target = this.lastEnqueuedSeq
     while (this.lastDurableSeq < target) {
       if (this.permanentFailure !== undefined) throw this.permanentFailure
       if (this.failures >= this.retryAttempts && !this.closing.signal.aborted) throw this.failure
-      await new Promise<void>((resolve) => { this.waiters.push(resolve) })
+      const remaining = deadline === undefined ? undefined : deadline - performance.now()
+      if (remaining !== undefined && remaining <= 0) return
+      const timedOut = await new Promise<boolean>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const wake = () => {
+          clearTimeout(timer)
+          resolve(false)
+        }
+        this.waiters.add(wake)
+        if (remaining !== undefined) {
+          timer = setTimeout(() => {
+            this.waiters.delete(wake)
+            resolve(true)
+          }, Math.ceil(remaining))
+          timer.unref?.()
+        }
+      })
+      if (timedOut) return
     }
   }
 
@@ -150,9 +193,8 @@ export class ManagerStateWriteQueue {
   }
 
   private wakeWaiters(): void {
-    const waiters = this.waiters
-    this.waiters = []
-    for (const resolve of waiters) resolve()
+    for (const wake of this.waiters) wake()
+    this.waiters.clear()
   }
 
   private async drain(): Promise<void> {

@@ -84,7 +84,9 @@ export type CreateReviewCommentInput = {
 
 export type UpdateReviewCommentInput = {
   body?: string
-  state?: ReviewCommentState
+  state?: 'draft' | 'resolved'
+  restoreSent?: true
+  move?: { line: number; lineText: string; expectedRevision: ReviewRevision }
 }
 
 export type SendReviewInput = {

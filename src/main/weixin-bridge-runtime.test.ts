@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
+import * as logger from './logger'
+import * as storage from './weixin-bridge-storage'
+import { monitorWeixinAccount } from './weixin-bridge-channel'
 import {
   configureWeixinBridgeRuntimeContextProvider,
   weixinBridgeRuntimeInternals
@@ -66,6 +69,40 @@ describe('weixin bridge runtime', () => {
 
     expect(webhookGeneratedFiles({ ok: true, reply: 'no files' })).toEqual([])
     expect(webhookGeneratedFiles({ files: 'not-an-array' })).toEqual([])
+  })
+
+  it('diagnoses early polling filters and never sends an unclaimed private message to a legacy webhook', async () => {
+    const stop = new AbortController()
+    const account = { accountId: 'test-account', baseUrl: 'https://example.invalid', cdnBaseUrl: '', configured: true, token: 'test-token' }
+    const info = vi.spyOn(logger, 'logInfo').mockImplementation(() => {})
+    const warning = vi.spyOn(logger, 'logWarn').mockImplementation(() => {})
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected webhook'))
+    vi.spyOn(storage, 'resolveWeixinAccount').mockResolvedValue(account)
+    vi.spyOn(storage, 'readJsonFile').mockResolvedValue({})
+    vi.spyOn(storage, 'loadWeixinAccountData').mockResolvedValue({ protectedToken: 'private-token' })
+    let polled = false
+    vi.spyOn(storage, 'apiPost').mockImplementation(async (_, endpoint) => {
+      if (endpoint !== 'ilink/bot/getupdates') return {}
+      if (polled) { stop.abort(); return {} }
+      polled = true
+      return { msgs: [{ message_type: 2, from_user_id: 'bot' }, { message_type: 1, from_user_id: ' ' }] }
+    })
+    try {
+      await monitorWeixinAccount(account.accountId, stop.signal)
+      await expect(weixinBridgeRuntimeInternals.postToDeepSeekGuiWebhook({
+        message_type: 1, from_user_id: 'private-user', message_id: 'private-id',
+        item_list: [{ type: 1, text_item: { text: 'private-text' } }]
+      }, account.accountId)).resolves.toEqual({ ok: true })
+      expect(info.mock.calls).toEqual([['weixin-bridge', 'WeChat inbound filtered: bot_message']])
+      expect(warning.mock.calls).toEqual([
+        ['weixin-bridge', 'WeChat inbound filtered: missing_sender'],
+        ['weixin-bridge', 'WeChat inbound filtered: no_private_route']
+      ])
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      stop.abort()
+      vi.restoreAllMocks()
+    }
   })
 
   it('keeps a webhook failure reply deliverable for WeChat', async () => {

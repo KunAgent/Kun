@@ -2,6 +2,7 @@ import type { ActivityRow } from '@shared/activity-row'
 import { MAX_APP_BADGE_COUNT } from '@shared/kun-gui-api'
 import type { WorkboardCompletionAttention } from '@shared/workboard-attention'
 import type { NormalizedThread } from '../agent/types'
+import type { AttentionSnapshot } from '../../../../kun/src/contracts/quota-coordination'
 import type { AttentionItem } from './attention-items'
 import { selectAttentionItems } from './attention-items'
 import type { ChatState, CompletionAttentionRegistry } from './chat-store-types'
@@ -13,6 +14,7 @@ import { persistUnreadCompletions } from './unread-completions'
  * activity rows that keep a thread's row marked active.
  */
 export type AppBadgeInput = {
+  snapshot?: AttentionSnapshot
   threads: readonly NormalizedThread[]
   unreadThreadIds: CompletionAttentionRegistry
   awaitingUserInputThreadIds: Record<string, true>
@@ -51,6 +53,7 @@ export function appBadgeInputFromChatState(
 export function attentionItemsForBadge(input: AppBadgeInput): AttentionItem[] {
   return selectAttentionItems({
     threads: input.threads,
+    snapshot: input.snapshot,
     activityContext: {
       activeThreadId: input.activeThreadId,
       busy: input.busy,

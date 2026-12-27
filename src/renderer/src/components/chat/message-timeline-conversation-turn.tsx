@@ -1,20 +1,28 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
+import { PublishUltraWorkers } from './ultra-worker-status'
+import { useCallback } from 'react'
 import { FreshAnswer } from './stream-prose-mode'
 import { FirstTokenRose } from './FirstTokenRose'
-import { AgentRose } from './AgentRose'
+import { UltraRunStatus, UltraTurn } from './UltraRunStatus'
+import { inlineAgentSection } from './inline-agent-section'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { useTurnRoseSignal } from './use-turn-rose-signal'
 import { useTurnRoseToolFailure } from './turn-rose-tool-failure'
 import { GitHubRequestedCards } from './github-tool-card'
 import { memo, useMemo, useState, type ReactElement, type RefObject } from 'react'
-import { xLookupSummary } from './message-timeline-process-summary'
+import { turnWorkSummary } from './message-timeline-process-summary'
 import { useTranslation } from 'react-i18next'
-import type { ChatBlock, RuntimeChildActivity, ToolBlock } from '../../agent/types'
-import { childActivityLiveAction } from './message-timeline-tool-action'
+import type { ChatBlock, ToolBlock } from '../../agent/types'
+import { latestRunningTool, ultraActionKey } from './message-timeline-tool-action'
 import { useChatStore } from '../../store/chat-store'
 import { deriveTurnSections, groupTurnProcessTimeline } from './derive-turn-sections'
 import { OrderedTurnTimeline } from './message-timeline-ordered-timeline'
 import { VirtualProcessTimeline } from './VirtualProcessTimeline'
+import { WorkAnswerSource } from '../write/WorkAnswerSource'
 import { MessageBubble } from './message-timeline-bubbles'
 import { TurnArtifacts } from './TurnArtifacts'
+import { TurnTermNote } from '../../term-learning/TurnTermNote'
+import { codeAnswerWithInsight } from '../../term-learning/CodeAnswerInsight'
 import {
   generatedDocumentArtifactsForTurn,
   type GeneratedDocumentArtifact,
@@ -31,7 +39,7 @@ import { AppSurfaceBlocks } from '../../app-surfaces/AppSurfaceBlocks'
 import { ChartRenderer, ChartSkeleton } from './ChartRenderer'
 import { PaperListCard, PaperListSkeleton } from './PaperListCard'
 import type { OpenChildThreadHandler } from './SubagentCallCard'
-import { splitThink, type Turn } from './message-timeline-turns'
+import { splitThink, turnContentId, type Turn } from './message-timeline-turns'
 import { sameConversationTurnProps } from './message-timeline-turn-equality'
 import { extractPlanMetadataFromBlock, type GuiPlanToolMeta } from '../../plan/plan-tool'
 import { planDisplayNameFromRelativePath } from '../../plan/plan-path'
@@ -55,6 +63,7 @@ import {
 export type ConversationTurnProps = {
   turn: Turn
   isProcessing: boolean
+  isLatestTurn?: boolean
   liveReasoning: string
   live: string
   durationMs?: number
@@ -92,6 +101,7 @@ export type ConversationTurnProps = {
 export function ConversationTurn({
   turn,
   isProcessing,
+  isLatestTurn = false,
   liveReasoning,
   live,
   durationMs,
@@ -154,6 +164,7 @@ export function ConversationTurn({
     diagramPrototypeBlocks,
     conversationVisualizationBlocks,
     appSurfaceBlocks,
+    taskSuggestionBlocks,
     generatedFileBlocks,
     turnFileChanges,
     chartBlocks,
@@ -186,16 +197,21 @@ export function ConversationTurn({
     ),
     [turn.blocks, filePreviewWorkspaceRoot, isProcessing]
   )
-  const generatedDocumentTurnId = (
-    turn.turnId ||
-    turn.user?.turnId ||
-    turn.user?.meta?.turnId ||
-    turn.user?.id ||
-    turn.blocks.find((block) => block.turnId)?.turnId ||
-    ''
-  ).trim()
+  const contentTurnId = turnContentId(turn)
   const workProcessBlocks = processBlocks
   const workExpanded = workExpandedOverride ?? false
+  const ultra = turn.user?.meta?.ultra
+  const inline = Boolean(ultra)
+  const [workerSummaries, setWorkerSummaries] = useState<Map<string, string>>()
+  const publishWorker = useCallback((id: string, summary?: string) => {
+    setWorkerSummaries(previous => {
+      if (previous?.get(id) === summary) return previous
+      const next = new Map(previous)
+      if (summary) next.set(id, summary)
+      else next.delete(id)
+      return next.size ? next : undefined
+    })
+  }, [])
   const reviewBlocks = useMemo(
     () => turn.blocks.filter((block) => block.kind === 'review'),
     [turn.blocks]
@@ -204,13 +220,13 @@ export function ConversationTurn({
   const processTimelineEntries = useMemo(
     () => isProcessing
       ? groupTurnProcessTimeline(processTimelineBlocks)
-      : workExpanded
-        ? groupProcessSections(workProcessBlocks).map((section) => ({
+      : workExpanded || inline
+        ? groupProcessSections(workProcessBlocks).filter(section => workExpanded || inlineAgentSection(section)).map((section) => ({
             kind: 'process' as const,
             section
           }))
         : [],
-    [isProcessing, processTimelineBlocks, workProcessBlocks, workExpanded]
+    [isProcessing, processTimelineBlocks, workProcessBlocks, workExpanded, inline]
   )
   const reasoningSectionCount = useMemo(
     () => processTimelineEntries.filter(
@@ -224,9 +240,8 @@ export function ConversationTurn({
     turn.user?.turnId?.trim() ||
     [...assistantContentBlocks].reverse().find((block) => block.turnId?.trim())?.turnId?.trim() ||
     orderedAnswerTurnId
-  const lastActionBlockId =
-    assistantContentBlocks[assistantContentBlocks.length - 1]?.id ??
-    orderedAnswerBlocks[orderedAnswerBlocks.length - 1]?.id
+  const finalAnswer = assistantContentBlocks.at(-1) ?? orderedAnswerBlocks.at(-1)
+  const lastActionBlockId = finalAnswer?.id
   const forkActionBlockId =
     allowMainThreadActions && !isProcessing && forkTurnId
       ? lastActionBlockId
@@ -249,27 +264,23 @@ export function ConversationTurn({
     isProcessing ||
     workProcessBlocks.length > 0 ||
     (runtimeErrorBlocks.length > 0 && typeof durationMs === 'number')
-  const { liveToolBlock, latestWorkBlock } = useMemo(() => {
-    const newestFirst = [...workProcessBlocks].reverse()
-    return {
-      liveToolBlock: newestFirst.find(
-        (block): block is ToolBlock => block.kind === 'tool' && block.status === 'running'
-      ),
-      latestWorkBlock: newestFirst.find((block) => block.kind !== 'system')
+  // Inline investigations already describe their work. A plan alone is not a running team.
+  // Keep the ledger accessible in expanded details, and retain worker and limit notices.
+  const inlineInvestigation = !workExpanded && !workerSummaries &&
+    (ultra?.phase === 'investigate' || ultra?.phase === 'synthesize') &&
+    (ultra.reason === 'investigating' || ultra.reason === 'collecting') &&
+    turn.blocks.some(block => block.kind === 'tool' && (
+      (block.meta?.toolName === 'ultra_plan' && block.status !== 'error') || ultraActionKey(block) === 'ultraScope'
+    ))
+  const liveToolBlock = useMemo(() => isProcessing ? latestRunningTool(workProcessBlocks) : undefined,
+    [isProcessing, workProcessBlocks])
+  const latestWorkBlock = useMemo(() => {
+    if (!isProcessing || liveToolBlock) return
+    for (let index = workProcessBlocks.length - 1; index >= 0; index--) {
+      const block = workProcessBlocks[index]
+      if (block.kind !== 'system') return block
     }
-  }, [workProcessBlocks])
-  const liveChildActivityLabel = useMemo(() => {
-    if (!liveToolBlock) return undefined
-    const child = liveToolBlock.meta?.child
-    if (!child || typeof child !== 'object' || Array.isArray(child)) return undefined
-    const activity = (child as {
-      activity?: { phase?: RuntimeChildActivity['phase']; toolName?: string }
-    }).activity
-    if (!activity) return undefined
-    // Only the nested tool's action word: the child's own label can carry paths
-    // and command text that would bloat the parent turn's one-line status.
-    return childActivityLiveAction({ phase: activity.phase, toolName: activity.toolName }, t)
-  }, [liveToolBlock, t])
+  }, [isProcessing, liveToolBlock, workProcessBlocks])
   // A live user_input gate means the turn is parked waiting for the user, not
   // computing. Surface that instead of the generic "thinking" label.
   const awaitingUserInput = isProcessing && hasLivePendingUserInput(turn.blocks)
@@ -286,16 +297,19 @@ export function ConversationTurn({
     turn.blocks.find((block) => block.turnId?.trim())?.turnId?.trim()
   const signal = useTurnRoseSignal(threadId, roseTurnId, isProcessing)
   const terminal = signal === 'done' || signal === 'error' ? signal : undefined
+  const answerContent = !isProcessing && allowMainThreadActions && surface === 'desktop' && threadId &&
+    finalAnswer && !planResult && terminal !== 'error' && !runtimeErrorBlocks.length
+    ? codeAnswerWithInsight(threadId, turn, finalAnswer) : undefined
   const showLiveProgress = isProcessing && !hasDedicatedLiveOwner && !terminal
   const toolFailed = useTurnRoseToolFailure(roseTurnId, turn.blocks, showLiveProgress)
   const firstTokenWait = showLiveProgress && !liveContent && !liveProcessText && !latestWorkBlock &&
-    !liveChildActivityLabel && !liveToolBlock && !turn.blocks.length
+    !liveToolBlock && !turn.blocks.length
   // Only a turn observed before its first chunk may pace the initial snapshot.
   const [startedHere] = useState(firstTokenWait)
   const directReply = Boolean(liveContent && !liveProcessText && !turn.blocks.length)
   const showWorkMeta = hasProcess && !isProcessing
   const showProcessSection = !hasOrderedTimeline && (showWorkMeta || processTimelineEntries.length > 0)
-  const showLiveThinking = Boolean(liveProcessText.trim()) && !liveChildActivityLabel && !liveToolBlock
+  const showLiveThinking = Boolean(liveProcessText.trim()) && !liveToolBlock
   const hasSettledResultEvidence = !isProcessing && Boolean(
     assistantContentBlocks.length > 0 ||
     orderedAnswerBlocks.length > 0 ||
@@ -327,9 +341,11 @@ export function ConversationTurn({
   }
   const archiveToTurn = async (): Promise<void> => {
     if (!allowMainThreadActions || !forkTurnId || archiving || isProcessing) return
-    if (!window.confirm(t('archiveHistoryConfirm'))) return
+    const activeThread = useChatStore.getState().activeThreadId
     setArchiving(true)
     try {
+      if (!await confirmDialog(t('archiveHistoryConfirm'), undefined, t('archiveHistoryToHere'))) return
+      if (activeThread !== useChatStore.getState().activeThreadId) return
       await archiveActiveThreadToTurn(forkTurnId)
     } finally {
       setArchiving(false)
@@ -338,18 +354,24 @@ export function ConversationTurn({
 
   return (
     <FreshAnswer.Provider value={startedHere && directReply}>
+    <PublishUltraWorkers.Provider value={inline ? publishWorker : null}>
+    <UltraTurn.Provider value={inline}>
     <div className={`flex min-w-0 flex-col ${compactCards ? 'gap-2.5' : 'gap-4'}${terminal ? ' relative' : ''}`}>
       {turn.user ? (
         <MessageBubble block={turn.user} allowThreadActions={allowMainThreadActions} />
       ) : null}
 
+      {ultra && !inlineInvestigation && (
+        <UltraRunStatus ultra={ultra} blocks={turn.blocks} showDetails={workExpanded} workers={workerSummaries} />
+      )}
       {showLiveProgress && (firstTokenWait || directReply) && (
-        <FirstTokenRose waiting={firstTokenWait} started={liveStartedAtMs} turnId={roseTurnId}
-          state={signal === 'waiting' ? 'waiting' : 'thinking'} />
+        <FirstTokenRose waiting={firstTokenWait} started={liveStartedAtMs} threadId={threadId}
+          modelLabel={turn.user?.modelLabel} backoff={signal === 'waiting'} />
       )}
       {hasOrderedTimeline ? (
         <OrderedTurnTimeline
           entries={timelineEntries}
+          answerContent={answerContent}
           turnUsage={turnUsage}
           turnUsageStale={turnUsageStale}
           isProcessing={isProcessing}
@@ -391,7 +413,7 @@ export function ConversationTurn({
         <div className="flex flex-col gap-1 pb-2">
           {showWorkMeta ? (
             <WorkMetaRow
-              summary={workExpanded ? undefined : xLookupSummary(workProcessBlocks, t)}
+              summary={turnWorkSummary(workProcessBlocks, t)}
               processing={false}
               durationMs={durationMs}
               expanded={workExpanded}
@@ -400,6 +422,7 @@ export function ConversationTurn({
             />
           ) : null}
           {processTimelineEntries.length > 0 ? (
+            <div className={isProcessing || !workExpanded ? 'contents' : 'ds-work-steps'}>
             <VirtualProcessTimeline
               entries={processTimelineEntries}
               processing={isProcessing}
@@ -411,6 +434,7 @@ export function ConversationTurn({
               onCancelToolCall={onCancelToolCall}
               allowThreadActions={allowMainThreadActions}
             />
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -445,6 +469,7 @@ export function ConversationTurn({
         <MessageBubble
           key={block.id}
           block={block}
+          answerContent={block === finalAnswer ? answerContent : undefined}
           allowThreadActions={allowMainThreadActions}
           turnUsage={turnUsage}
           turnUsageStale={turnUsageStale}
@@ -469,10 +494,14 @@ export function ConversationTurn({
         />
       ))}
 
+      {!isProcessing && allowMainThreadActions && lastActionBlockId && (
+        <WorkAnswerSource turn={turn} answer={finalAnswer} />
+      )}
       <TurnInlineDecisionCards
         threadId={threadId}
-        turnId={forkTurnId || generatedDocumentTurnId}
+        turnId={contentTurnId}
         turnBusy={isProcessing}
+        latestTurn={isLatestTurn}
         readOnly={!allowMainThreadActions}
       />
 
@@ -536,7 +565,7 @@ export function ConversationTurn({
 
       <TurnArtifacts
         threadId={threadId}
-        turnId={generatedDocumentTurnId}
+        turnId={contentTurnId}
         workspaceRoot={filePreviewWorkspaceRoot}
         live={isProcessing}
         readOnly={!allowMainThreadActions}
@@ -548,6 +577,17 @@ export function ConversationTurn({
         onPreview={onPreviewGeneratedDocument}
         onOpenAll={onOpenGeneratedDocuments}
       />
+
+      {isLatestTurn && threadId && surface === 'desktop' && allowMainThreadActions && hasSettledResultEvidence &&
+        !planResult && terminal !== 'error' && !runtimeErrorBlocks.length && !pendingChartBlocks.length && !pendingPaperListBlocks.length && (
+          <TurnTermNote changes={turnFileChanges} threadId={threadId} turn={turn} root={filePreviewWorkspaceRoot}
+            answer={orderedAnswerBlocks.at(-1)?.text ?? assistantContentBlocks.at(-1)?.text ?? ''}
+            delivered={Boolean(turnFileChanges.length || generatedFileBlocks.length || generatedDocuments.length || designOpenBlocks.length)} />
+        )}
+
+      {taskSuggestionBlocks.length > 0 && (
+        <AgentDispatchGroup blocks={taskSuggestionBlocks} readOnly={!allowMainThreadActions} />
+      )}
 
       {/* Mobile shows archive-earlier-history inside the thread details sheet (U9). */}
       {surface !== 'mobile' && allowMainThreadActions && hasSettledResultEvidence && forkTurnId ? (
@@ -565,7 +605,6 @@ export function ConversationTurn({
 
       {showLiveProgress && !firstTokenWait && !directReply ? (
         <LiveTurnProgressRow
-          turnId={roseTurnId}
           backoff={signal === 'waiting'}
           toolFailed={toolFailed}
           tool={liveToolBlock}
@@ -573,7 +612,6 @@ export function ConversationTurn({
           modelLabel={turn.user?.modelLabel}
           waitingForModel={!liveToolBlock && (!latestWorkBlock || latestWorkBlock.kind === 'tool')}
           replying={!liveToolBlock && latestWorkBlock?.kind === 'assistant'}
-          activityLabel={liveChildActivityLabel}
           awaitingUserInput={awaitingUserInput}
           durationMs={durationMs}
           liveStartedAtMs={liveStartedAtMs}
@@ -582,11 +620,13 @@ export function ConversationTurn({
       ) : null}
       {terminal && !hasDedicatedLiveOwner && (
         <div className="ds-turn-rose-result" role="status" aria-live="polite">
-          <AgentRose state={terminal} motionKey={roseTurnId} />
+          <TurnStatusIcon state={terminal} />
           <span className="sr-only">{t(terminal === 'done' ? 'executionTaskStatus.succeeded' : 'executionTaskStatus.failed')}</span>
         </div>
       )}
     </div>
+    </UltraTurn.Provider>
+    </PublishUltraWorkers.Provider>
     </FreshAnswer.Provider>
   )
 }

@@ -183,6 +183,20 @@ describe('WriteWorkspaceDocumentPane focus mode', () => {
     expect(onFocusModeChange).toHaveBeenCalledWith(false)
   })
 
+  it('keeps an ordinary PDF open in focus mode, honoring Esc only after floating controls', async () => {
+    await act(async () => {
+      renderer.update(createElement(WriteWorkspaceDocumentPane, {
+        ...paneProps(true, onFocusModeChange), activeFileIsPdf: true, activeFileIsText: false,
+        activeFilePath: '/repo/report.pdf', pdfDataBase64: 'AQID', readOnly: true
+      }))
+    })
+    expect(renderer.root.findByProps({ 'aria-label': 'writeFocusModeExit' }).props['aria-pressed']).toBe(true)
+    await act(async () => keydown?.({ key: 'Escape', defaultPrevented: true } as KeyboardEvent))
+    expect(onFocusModeChange).not.toHaveBeenCalled()
+    await act(async () => keydown?.({ key: 'Escape' } as KeyboardEvent))
+    expect(onFocusModeChange).toHaveBeenCalledWith(false)
+  })
+
   it('passes presentation view reporting and keyboard focus to the Office preview', async () => {
     const onPresentationViewChange = vi.fn()
     const officePreview: WorkspaceOfficePreviewSuccess = {

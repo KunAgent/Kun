@@ -24,6 +24,7 @@ type Props<T> = {
   viewportRef: RefObject<HTMLDivElement | null>
   itemKey: (item: T) => string
   estimateSize?: (item: T) => number
+  threshold?: number
   keepMounted?: (item: T) => boolean
   containsBlock?: (item: T, blockId: string) => boolean
   className?: string
@@ -32,7 +33,7 @@ type Props<T> = {
 
 /** Virtualize inside the existing chat scroller, keeping turn anchors in normal flow. */
 export function TimelineVirtualList<T>({
-  items, viewportRef, itemKey, estimateSize, keepMounted, containsBlock, className, children
+  items, viewportRef, itemKey, estimateSize, threshold = TIMELINE_VIRTUAL_THRESHOLD, keepMounted, containsBlock, className, children
 }: Props<T>): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null)
   const retainedRows = useRef(new Map<string, Map<string, unknown>>())
@@ -40,7 +41,7 @@ export function TimelineVirtualList<T>({
   const [scrollMargin, setScrollMargin] = useState(0)
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
-  const enabled = items.length > TIMELINE_VIRTUAL_THRESHOLD
+  const enabled = items.length > threshold
   const keys = useMemo(() => items.map(itemKey), [items, itemKey])
   const pinned = useMemo(() => items.flatMap((item, index) =>
     keys[index] === focusedKey || keepMounted?.(item) ? [index] : []

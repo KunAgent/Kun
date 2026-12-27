@@ -81,9 +81,12 @@ export function DesignCanvasConversationOverlay({
     [documentId, workspaceRoot]
   )
   const [topInset] = useState(() => readCanvasConversationTopInset())
-  const [layout, setLayout] = useState<CanvasConversationLayout>(() =>
-    readCanvasConversationLayout(storageKey, hostBounds, mode, topInset)
-  )
+  const brief = conversation.assistantSubject === 'brief'
+  const owner = useRef({ storageKey, brief })
+  const [layout, setLayout] = useState<CanvasConversationLayout>(() => {
+    const stored = readCanvasConversationLayout(storageKey, hostBounds, mode, topInset)
+    return brief ? { ...stored, open: true, minimized: false } : stored
+  })
   const dragRef = useRef<PanelDragState | null>(null)
   const resizeRef = useRef<PanelResizeState | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -91,10 +94,15 @@ export function DesignCanvasConversationOverlay({
   const conversationOpen = layout.open && !layout.minimized
 
   useEffect(() => {
-    setLayout(readCanvasConversationLayout(storageKey, hostBounds, mode, topInset))
-  }, [hostBounds, mode, storageKey, topInset])
-
-  useEffect(() => {
+    const previous = owner.current
+    owner.current = { storageKey, brief }
+    // Open a new print brief once. A resize must not undo a manual collapse,
+    // and the first accepted turn must not hide the incoming response.
+    if (previous.storageKey !== storageKey || (brief && !previous.brief)) {
+      const stored = readCanvasConversationLayout(storageKey, hostBounds, mode, topInset)
+      setLayout(brief ? { ...stored, open: true, minimized: false } : stored)
+      return
+    }
     const next = clampCanvasConversationLayout(layout, hostBounds, mode, topInset)
     if (
       next.x === layout.x && next.y === layout.y &&
@@ -102,7 +110,7 @@ export function DesignCanvasConversationOverlay({
     ) return
     setLayout(next)
     // Intentionally not persisted: a resize clamp is a transient correction.
-  }, [hostBounds, layout, mode, topInset])
+  }, [hostBounds, layout, mode, topInset, storageKey, brief])
 
   const persist = useCallback((next: CanvasConversationLayout): void => {
     setLayout(next)
@@ -142,7 +150,7 @@ export function DesignCanvasConversationOverlay({
   useEffect(() => {
     if (!conversationOpen || typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       // Escape closes the floating conversation before the focused canvas
       // receives it and exits presentation mode.
       event.preventDefault()
@@ -281,7 +289,7 @@ export function DesignCanvasConversationOverlay({
         aria-expanded={conversationOpen}
       >
         <MessageCircleMore className="h-4 w-4" strokeWidth={1.85} />
-        <span>{t('designCanvasConversationOpen')}</span>
+        <span>{t('designRailTitle')}</span>
         {running ? (
           <span
             className="absolute -right-0.5 -top-0.5 h-3 w-3 animate-pulse rounded-full border-2 border-ds-card bg-emerald-500 motion-reduce:animate-none"

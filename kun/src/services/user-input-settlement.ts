@@ -93,7 +93,8 @@ async function runUserInputSettlement(
   await input.turns.updateItem(input.threadId, input.itemId, {
     status: input.resolution.status,
     finishedAt: input.nowIso(),
-    ...(input.resolution.status === 'submitted' ? { answers: input.resolution.answers } : {})
+    ...(input.resolution.status === 'submitted' ? { answers: input.resolution.answers,
+      ...(input.resolution.answeredBy ? { answeredBy: input.resolution.answeredBy } : {}) } : {})
   } as Partial<TurnItem>)
   let alreadyRecorded = false
   try {
@@ -121,7 +122,8 @@ async function runUserInputSettlement(
       status: input.resolution.status,
       prompt: input.prompt,
       questions: input.questions,
-      ...(input.resolution.status === 'submitted' ? { answers: input.resolution.answers } : {})
+      ...(input.resolution.status === 'submitted' ? { answers: input.resolution.answers,
+      ...(input.resolution.answeredBy ? { answeredBy: input.resolution.answeredBy } : {}) } : {})
     })
   }
   const elapsedMs = Date.now() - startedAt

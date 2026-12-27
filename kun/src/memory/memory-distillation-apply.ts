@@ -1,3 +1,4 @@
+import { compareFact, inferSingleFact } from './memory-fact-identity.js'
 import { mergeMemoryEvidence } from './memory-consolidation.js'
 import { canonicalMemoryHash } from './memory-record-normalizer.js'
 import { normalizeMemoryCandidateContent } from '../contracts/memory-distillation.js'
@@ -61,11 +62,16 @@ export async function validateMemoryDistillationApplyIntent(
   }
 
   const candidateContent = comparableContent(current.candidate.content)
-  const duplicate = active.find((record) =>
-    record.id !== target?.id && comparableContent(record.content) === candidateContent
-  )
-  if (duplicate) {
-    throw new MemoryDistillationConflictError('an equivalent active Memory already exists')
+  const fact = inferSingleFact(current.candidate.content)
+  // Recheck every active workspace record under the canonical mutation lock, not just
+  // the bounded comparison set originally sent to the model.
+  for (const record of active) {
+    if (record.id === target?.id) continue
+    const relation = compareFact(fact, record)
+    if (relation === 'conflict') throw new MemoryDistillationConflictError('a conflicting active Memory already exists')
+    if (relation === 'duplicate' || comparableContent(record.content) === candidateContent) {
+      throw new MemoryDistillationConflictError('an equivalent active Memory already exists')
+    }
   }
   return target
 }

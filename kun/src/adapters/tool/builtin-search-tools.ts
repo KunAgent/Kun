@@ -33,6 +33,7 @@ import {
   withToolBoundary
 } from './builtin-tool-utils.js'
 import { isPathInsideOrEqual, resolvePathThroughSymlinks } from './workspace-path.js'
+import { retrievalScope, sourceLines } from './local-retrieval-cache.js'
 import { runFastContextGlob } from './fast-context-glob.js'
 import { runFastContextGrep, type FastContextGrepOutcome } from './fast-context-grep.js'
 import { fastContextPatternTerms } from './fast-context-ranking.js'
@@ -477,6 +478,7 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
             ignoreCase,
             literal,
             matcher: effectiveMatcher,
+            textCacheScope: retrievalScope(context, root),
             root,
             absolutePath,
             relativePath: targetRelative,
@@ -551,19 +553,24 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
         }
       }
       const matches: GrepMatch[] = []
-      const linesByPath = new Map<string, string[] | null>()
+      const scope = retrievalScope(context, root)
+      // rg is sorted by path and scan visits each candidate once. Retain only
+      // the current file rather than every decoded file in an unbounded walk.
+      let currentPath: string | undefined
+      let currentLines: readonly string[] | null = null
       let scannedBytes = 0
       let skippedLargeFiles = 0
       let scanByteLimitReached = false
       let commandOutputTruncated = false
       const allowedPhysicalRoots = await resolveAllowedReadPhysicalRoots(context, absolutePath)
-      const loadTextLines = async (candidatePath: string): Promise<string[] | null> => {
-        if (linesByPath.has(candidatePath)) return linesByPath.get(candidatePath) ?? null
+      const loadTextLines = async (candidatePath: string): Promise<readonly string[] | null> => {
+        if (currentPath === candidatePath) return currentLines
+        currentPath = candidatePath
+        currentLines = null
         try {
           const linkStat = await lstat(candidatePath)
           const physicalPath = await resolvePathThroughSymlinks(candidatePath)
           if (!allowedPhysicalRoots.some((allowed) => isPathInsideOrEqual(allowed, physicalPath))) {
-            linesByPath.set(candidatePath, null)
             return null
           }
           const fileStat = linkStat.isSymbolicLink() ? await stat(physicalPath) : linkStat
@@ -573,7 +580,6 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
             (maxTotalBytes !== undefined && scannedBytes + fileBytes > maxTotalBytes)) {
             if (fileStat.isFile() && maxFileBytes !== undefined && fileBytes > maxFileBytes) skippedLargeFiles += 1
             if (fileStat.isFile() && maxTotalBytes !== undefined && scannedBytes + fileBytes > maxTotalBytes) scanByteLimitReached = true
-            linesByPath.set(candidatePath, null)
             return null
           }
           const buffer = await readFile(physicalPath)
@@ -582,26 +588,20 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
             (maxTotalBytes !== undefined && scannedBytes + buffer.length > maxTotalBytes)) {
             if (maxFileBytes !== undefined && buffer.length > maxFileBytes) skippedLargeFiles += 1
             if (maxTotalBytes !== undefined && scannedBytes + buffer.length > maxTotalBytes) scanByteLimitReached = true
-            linesByPath.set(candidatePath, null)
             return null
           }
           scannedBytes += buffer.length
-          if (isBinaryBuffer(buffer)) {
-            linesByPath.set(candidatePath, null)
-            return null
-          }
-          const lines = buffer.toString('utf8').replace(/\r\n/g, '\n').split('\n')
-          linesByPath.set(candidatePath, lines)
-          return lines
+          if (isBinaryBuffer(buffer)) return null
+          currentLines = sourceLines(scope, candidatePath, buffer)
+          return currentLines
         } catch {
           // Files can legitimately disappear while rg/scan is walking a live
           // workspace. Treat that one path as unavailable rather than failing
           // the entire bounded search.
-          linesByPath.set(candidatePath, null)
           return null
         }
       }
-      const withContext = (candidatePath: string, candidateRelative: string, lineNumber: number, column: number, text: string, lines: string[] | null): GrepMatch => ({
+      const withContext = (candidatePath: string, candidateRelative: string, lineNumber: number, column: number, text: string, lines: readonly string[] | null): GrepMatch => ({
         path: candidatePath,
         relative_path: candidateRelative,
         line: lineNumber,

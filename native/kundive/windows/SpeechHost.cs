@@ -28,6 +28,25 @@ namespace KunDive
                      vendor.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase))).ToArray();
         }
 
+        // One plain-text utterance, never SSML, voice commands or a network fallback.
+        public static void Speak(string language)
+        {
+            string text = Wire.ReadLine();
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 1500 || text.Any(char.IsControl))
+                throw new Failure("unavailable");
+            using var voice = new SpeechSynthesizer();
+            var voices = voice.GetInstalledVoices().Where(v => v.Enabled &&
+                v.VoiceInfo.Name.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase)).ToArray();
+            string locale = SpeechStream.Match(SpeechStream.PreferredLocale(language),
+                voices.Select(v => v.VoiceInfo.Culture.Name).ToArray());
+            var chosen = voices.FirstOrDefault(v => v.VoiceInfo.Culture.Name == locale);
+            if (chosen == null) throw new Failure("unavailable");
+            voice.SelectVoice(chosen.VoiceInfo.Name);
+            if (voice.Voice.Id != chosen.VoiceInfo.Id || !Wire.ParentAlive()) throw new Failure("unavailable");
+            voice.SetOutputToDefaultAudioDevice();
+            voice.Speak(text);
+        }
+
         public static void Run(string mode, string language)
         {
             string preferred = SpeechStream.PreferredLocale(language);

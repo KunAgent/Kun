@@ -1,14 +1,6 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  AtSign,
-  File,
-  FolderGit2,
-  Image,
-  Reply,
-  X
-} from 'lucide-react'
-import { KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
+import { AtSign, File, FolderGit2, Image, ListTodo, Reply, X } from 'lucide-react'
 import type { Room, RoomMember, RoomTask } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
 import { isRoomComposerImage } from './room-composer-image-preview'
@@ -24,7 +16,7 @@ function ContextChip({ name, icon, onRemove }: {
   return (
     <button type="button" className="rooms-composer-chip" onClick={onRemove}
       title={name} aria-label={t('roomsRemoveContext', { name })}>
-      {icon}<span>{name}</span><X size={12} />
+      {icon}<span>{name}</span><X size={14} />
     </button>
   )
 }
@@ -62,13 +54,13 @@ export function RoomComposerContext({
       ) : null}
       <div className="rooms-composer-chips">
         {mentions.map((id) => (
-          <ContextChip key={id} icon={<AtSign size={13} />}
+          <ContextChip key={id} icon={<AtSign size={14} />}
             name={id === '*' ? t('roomsMentionAll') : room.members.find((member) => member.id === id)?.displayName ?? id}
             onRemove={() => onMentions(mentions.filter((value) => value !== id))} />
         ))}
-        {taskId ? <ContextChip icon={<ListTodo size={13} />}
+        {taskId ? <ContextChip icon={<ListTodo size={14} />}
           name={tasks.find((task) => task.id === taskId)?.title ?? taskId} onRemove={onTask} /> : null}
-        {repositoryId ? <ContextChip icon={<FolderGit2 size={13} />}
+        {repositoryId ? <ContextChip icon={<FolderGit2 size={14} />}
           name={room.repositories.find((repository) => repository.id === repositoryId)?.displayName ?? repositoryId}
           onRemove={onRepository} /> : null}
         {attachments.map((attachment) => isRoomComposerImage(attachment.name, attachment.mimeType) ? (
@@ -85,7 +77,7 @@ export function RoomComposerContext({
             <span className="rooms-composer-image-name">{attachment.name}</span>
           </div>
         ) : (
-          <ContextChip key={attachment.id} icon={<File size={13} />} name={attachment.name}
+          <ContextChip key={attachment.id} icon={<File size={14} />} name={attachment.name}
             onRemove={() => onAttachments(attachments.filter((value) => value.id !== attachment.id))} />
         ))}
       </div>

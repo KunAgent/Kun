@@ -8,6 +8,12 @@ export type ActivityProjection = {
 
 const PREVIEW_MAX = 200
 
+// A short V8 sliced string can pin the entire response in an activity row.
+// Copy only the preview, preserving even a surrogate split at the UI limit.
+function detachedPreview(text: string): string {
+  return Buffer.from(text, 'utf16le').toString('utf16le')
+}
+
 /**
  * Pure mapping from persisted runtime events to activity-row patches.
  * Registration decisions live in the ActivityStore;
@@ -73,7 +79,7 @@ function selfPatch(event: RuntimeEvent): ActivityPatch | null {
       return { currentTool: undefined }
     case 'assistant_text_delta':
       return event.item.kind === 'assistant_text'
-        ? { lastMessagePreview: event.item.text.slice(-PREVIEW_MAX) }
+        ? { lastMessagePreview: detachedPreview(event.item.text.slice(-PREVIEW_MAX)) }
         : null
     case 'item_created':
     case 'item_updated':
@@ -135,8 +141,22 @@ function selfPatch(event: RuntimeEvent): ActivityPatch | null {
 
 function assistantTextPreview(event: RuntimeEvent): ActivityPatch | null {
   if (!('item' in event) || !event.item || event.item.kind !== 'assistant_text') return null
-  const text = event.item.text.replace(/\s+/g, ' ').trim()
-  return text ? { lastMessagePreview: text.slice(0, PREVIEW_MAX) } : null
+  // Same result as replace(/\s+/g, ' ').trim().slice(0, PREVIEW_MAX),
+  // without materializing the rest of a long answer for every update.
+  const text = event.item.text
+  let preview = ''
+  let space = false
+  for (let i = 0; i < text.length && preview.length < PREVIEW_MAX; i++) {
+    const char = text[i]
+    if (/\s/.test(char)) {
+      space = preview.length > 0
+    } else {
+      if (space) preview += ' '
+      if (preview.length < PREVIEW_MAX) preview += char
+      space = false
+    }
+  }
+  return preview ? { lastMessagePreview: detachedPreview(preview) } : null
 }
 
 function childStatusPatch(

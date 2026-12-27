@@ -53,7 +53,7 @@ function createMemoryStorage(): Storage {
   }
 }
 
-async function openDeleteDialog(container: HTMLElement, title: string): Promise<void> {
+async function openDeleteDialog(container: HTMLElement, title: string): Promise<HTMLButtonElement> {
   const row = [...container.querySelectorAll<HTMLButtonElement>('.ds-sidebar-tree-row > button')]
     .find((button) => button.textContent === title)
   expect(row).toBeDefined()
@@ -62,6 +62,10 @@ async function openDeleteDialog(container: HTMLElement, title: string): Promise<
     .find((button) => button.textContent === 'sidebarThreadDelete')
   expect(menuItem).toBeDefined()
   await act(async () => { menuItem!.click() })
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')]
+    .find((button) => button.textContent === 'sidebarThreadDeleteConfirmButton')
+  expect(confirm).toBeDefined()
+  return confirm!
 }
 
 describe('SidebarProjectsSection delete exit motion', () => {
@@ -139,16 +143,13 @@ describe('SidebarProjectsSection delete exit motion', () => {
     const reactRoot = root!
 
     await act(async () => { reactRoot.render(createElement(Harness)) })
-    await openDeleteDialog(container, 'Beta')
-    const confirmButton = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
-      .find((btn) => btn.textContent === 'sidebarThreadDeleteConfirmButton')
-    expect(confirmButton).not.toBeUndefined()
+    const confirmButton = await openDeleteDialog(container, 'Beta')
 
     // Click confirm: thread leaves live array while dialog awaits delete completion,
     // so Beta stays held in place without starting exit motion behind the dialog.
-    act(() => { confirmButton!.click() })
+    act(() => { confirmButton.click() })
     await act(async () => { await Promise.resolve() })
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull()
     expect(container.textContent).toContain('Beta')
     expect(container.querySelector('[data-exiting="true"]')).toBeNull()
 
@@ -158,7 +159,7 @@ describe('SidebarProjectsSection delete exit motion', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     const exiting = container.querySelector<HTMLElement>('[data-exiting="true"]')
     expect(exiting).not.toBeNull()
     expect(exiting?.textContent).toContain('Beta')
@@ -218,12 +219,10 @@ describe('SidebarProjectsSection delete exit motion', () => {
     }
 
     await act(async () => { reactRoot.render(createElement(Harness)) })
-    await openDeleteDialog(container, 'Beta')
-    const confirmButton = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
-      .find((btn) => btn.textContent === 'sidebarThreadDeleteConfirmButton')
+    const confirmButton = await openDeleteDialog(container, 'Beta')
 
     await act(async () => {
-      confirmButton!.click()
+      confirmButton.click()
       await Promise.resolve()
       await Promise.resolve()
     })

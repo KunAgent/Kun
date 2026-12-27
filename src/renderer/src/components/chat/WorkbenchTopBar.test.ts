@@ -9,7 +9,7 @@ import {
   ContributionRegistry,
   ExtensionWorkbenchSnapshotSchema
 } from '../../extensions/contribution-registry'
-import { BUILTIN_RIGHT_PANEL_IDS, isRightPanelContributionId } from '../../extensions/contribution-ids'
+import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
 
 describe('WorkbenchTopActions', () => {
   beforeEach(async () => {
@@ -20,7 +20,7 @@ describe('WorkbenchTopActions', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders restart, editor, terminal, and right workspace actions for the top bar', () => {
+  it('renders editor, terminal, right workspace, and More for the top bar', () => {
     const html = renderToStaticMarkup(
       createElement(WorkbenchTopActions, {
         terminalOpen: false,
@@ -30,11 +30,8 @@ describe('WorkbenchTopActions', () => {
       })
     )
 
-    expect(html).toContain(
-      'data-tooltip="Restart only the Runtime owned by this desktop app. Running tasks will be interrupted; TUI processes and Kun Service Manager are left untouched. You will be asked to confirm."'
-    )
-    expect(html).toContain('data-tooltip-wrap="true"')
-    expect(html).toContain(`aria-label="Restart desktop Runtime"`)
+    expect(html).not.toContain('Restart desktop Runtime')
+    expect(html).toContain('aria-label="More actions"')
     expect(html).not.toContain('rounded-full bg-amber-500')
     expect(html).toContain(`data-tooltip="Choose default editor"`)
     expect(html).toContain(`aria-label="Choose default editor"`)
@@ -51,19 +48,8 @@ describe('WorkbenchTopActions', () => {
       html.indexOf('data-tooltip="Toggle right workspace"')
     )
     expect(html.indexOf('data-tooltip="Toggle right workspace"')).toBeLessThan(
-      html.indexOf('aria-label="Restart desktop Runtime"')
+      html.indexOf('aria-label="More actions"')
     )
-  })
-
-  it('shows the complete Chinese restart scope in the wrapped tooltip', async () => {
-    await i18n.changeLanguage('zh')
-    const html = renderToStaticMarkup(createElement(WorkbenchTopActions, {}))
-
-    expect(html).toContain('aria-label="重启桌面 Runtime"')
-    expect(html).toContain(
-      'data-tooltip="只重启当前桌面应用拥有的 Runtime。运行中的任务会中断；不会影响 TUI 进程或 Kun Service Manager。点击后会再次确认。"'
-    )
-    expect(html).toContain('data-tooltip-wrap="true"')
   })
 
   it('wraps the detailed restart tooltip on hover and keyboard focus', async () => {
@@ -84,106 +70,21 @@ describe('WorkbenchTopActions', () => {
     )
   })
 
-  it('routes the explicit serve restart through the preload bridge', async () => {
-    const restartKunServe = vi.fn(async () => ({ accepted: false }))
-    vi.stubGlobal('window', { kunGui: { restartKunServe } })
-    let renderer!: ReturnType<typeof createRenderer>
-
-    await act(async () => {
-      renderer = createRenderer(createElement(WorkbenchTopActions, {}))
-    })
-    const button = renderer.root.findByProps({ 'aria-label': 'Restart desktop Runtime' })
-    await act(async () => {
-      button.props.onClick()
-      await Promise.resolve()
-    })
-
-    expect(restartKunServe).toHaveBeenCalledOnce()
-    act(() => renderer.unmount())
-  })
-
-  it('renders one compact icon without visible restart text or a status dot', async () => {
-    vi.stubGlobal('window', { kunGui: { restartKunServe: vi.fn() } })
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(WorkbenchTopActions, {}))
-    })
-
-    const button = renderer.root.findByProps({ 'aria-label': 'Restart desktop Runtime' })
-    expect(button.props.className).toContain('h-8 w-8')
-    expect(button.findAllByType('span')).toHaveLength(0)
-    expect(button.findAllByType('svg')).toHaveLength(1)
-    act(() => renderer.unmount())
-  })
-
-  it('keeps the icon-only control disabled with a busy accessible label while restarting', async () => {
-    let finish!: (value: { accepted: boolean }) => void
-    const restartKunServe = vi.fn(() => new Promise<{ accepted: boolean }>((resolve) => {
-      finish = resolve
-    }))
-    vi.stubGlobal('window', { kunGui: { restartKunServe } })
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(WorkbenchTopActions, {}))
-    })
-
-    await act(async () => {
-      renderer.root.findByProps({ 'aria-label': 'Restart desktop Runtime' }).props.onClick()
-      await Promise.resolve()
-    })
-    const busyButton = renderer.root.findByProps({ 'aria-label': 'Restarting…' })
-    expect(busyButton.props.disabled).toBe(true)
-    expect(busyButton.findAllByType('span')).toHaveLength(0)
-    expect(busyButton.findAllByType('svg')).toHaveLength(1)
-
-    await act(async () => {
-      finish({ accepted: true })
-      await Promise.resolve()
-    })
-    act(() => renderer.unmount())
-  })
-
-  it('shows a restart error in the tooltip without adding visible text', async () => {
-    vi.stubGlobal('window', {
-      kunGui: {
-        restartKunServe: vi.fn(async () => ({ accepted: true, error: 'cleanup failed' }))
-      }
-    })
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(WorkbenchTopActions, {}))
-    })
-    await act(async () => {
-      renderer.root.findByProps({ 'aria-label': 'Restart desktop Runtime' }).props.onClick()
-      await Promise.resolve()
-    })
-
-    const button = renderer.root.findByProps({ 'aria-label': 'Restart desktop Runtime' })
-    expect(button.props['data-tooltip']).toBe('cleanup failed')
-    expect(button.findAllByType('span')).toHaveLength(0)
-    act(() => renderer.unmount())
-  })
-
-  it('keeps the running badge left of the right-aligned top actions', async () => {
+  it('shows waiting for input, but not a plain running turn, left of the top actions', async () => {
     const nodeFs = 'node:fs/promises'
     const { readFile } = await import(/* @vite-ignore */ nodeFs)
-    const [stageSource, shellCss] = await Promise.all([
-      readFile(new URL('../workbench/WorkbenchChatStage.tsx', import.meta.url), 'utf8'),
-      readFile(new URL('../../styles/base-shell/session-sidebar-shell.css', import.meta.url), 'utf8')
-    ])
+    const stageSource = await readFile(new URL('../workbench/WorkbenchChatStage.tsx', import.meta.url), 'utf8')
     const actionsStart = stageSource.indexOf('<div className="chat-topbar-actions')
-    const actionsEnd = stageSource.indexOf('</div>', actionsStart)
-    const actionsSource = stageSource.slice(actionsStart, actionsEnd)
-    const topActionsCss = shellCss.match(/\.ds-workbench-top-actions\s*\{([^}]*)\}/)?.[1] ?? ''
+    const actionsSource = stageSource.slice(actionsStart, stageSource.indexOf('</div>', actionsStart))
 
-    expect(actionsSource.indexOf("{t('running')}")).toBeLessThan(
-      actionsSource.indexOf('<WorkbenchTopActions')
-    )
-    expect(topActionsCss).not.toContain('margin-right')
+    expect(actionsSource).not.toContain("{t('running')}")
+    expect(actionsSource.indexOf("{t('awaitingYourInput')}")).toBeGreaterThan(-1)
+    expect(actionsSource.indexOf("{t('awaitingYourInput')}")).toBeLessThan(actionsSource.indexOf('<WorkbenchTopActions'))
   })
 })
 
 describe('WorkbenchSideRail', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
   it('offers collaboration by default without live worker counts', async () => {
     await i18n.changeLanguage('en')
     let renderer!: ReturnType<typeof createRenderer>
@@ -202,21 +103,14 @@ describe('WorkbenchSideRail', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('offers the local simulator only in the desktop workbench with a simulator bridge', () => {
-    const render = (kunGui: object) => {
-      vi.stubGlobal('window', { kunGui })
-      return renderToStaticMarkup(createElement(WorkbenchSideRail, {
-        rightPanelMode: null, onToggleRightPanelMode: vi.fn()
-      }))
-    }
-    const label = `aria-label="${i18n.t('common:rightPanelSimulator')}"`
-    try {
-      expect(render({})).not.toContain(label)
-      expect(render({ localSimulator: {} })).toContain(label)
-      expect(isRightPanelContributionId(BUILTIN_RIGHT_PANEL_IDS.simulator)).toBe(true)
-      expect(render({ localSimulator: {}, isRemoteWeb: true })).not.toContain(label)
-      expect(isRightPanelContributionId(BUILTIN_RIGHT_PANEL_IDS.simulator)).toBe(false)
-    } finally { vi.unstubAllGlobals() }
+  it('keeps branch activity and the unfinished collaboration count visible outside More', () => {
+    const html = renderToStaticMarkup(createElement(WorkbenchSideRail, {
+      rightPanelMode: null, onToggleRightPanelMode: vi.fn(), onOpenSideChat: vi.fn(),
+      sideChatRunningCount: 1, workersRunning: true, workersUnfinished: 2
+    }))
+    expect(html.match(/animate-pulse/g)).toHaveLength(2)
+    expect(html).toContain('data-rail-count="2"')
+    expect(html.indexOf('data-rail-count="2"')).toBeLessThan(html.indexOf('data-rail-entry="more"'))
   })
 
   it('renders visible tooltip labels for right rail icon buttons', () => {
@@ -273,8 +167,8 @@ describe('WorkbenchSideRail', () => {
       'Plan',
       'Changes',
       'Preview',
-      'Whiteboard',
-      'Subagents',
+      'Collaboration',
+      'More panels',
       'Files'
     ]) {
       expect(html).toContain(`data-tooltip="${label}"`)
@@ -283,7 +177,9 @@ describe('WorkbenchSideRail', () => {
     }
 
     expect(html).not.toContain('data-tooltip="Todo"')
-    expect(html).not.toContain('data-tooltip="Graph"')
+    for (const label of ['Whiteboard', 'Subagents', 'Tasks', 'Graph']) {
+      expect(html).not.toContain(`data-tooltip="${label}"`)
+    }
 
     expect(html).toContain('data-tooltip="Usage &amp; quota"')
     expect(html).toContain('aria-label="Usage &amp; quota"')
@@ -306,7 +202,7 @@ describe('WorkbenchSideRail', () => {
       html.indexOf('data-contribution-id="extension:acme.issues/summary"')
     )
     // Workspace tools lead, collaboration follows, tools and status sit at the bottom.
-    const order = ['Files', 'Changes', 'Plan', 'Preview', 'Open branch conversation', 'Subagents', 'Whiteboard', 'MCP &amp; Skills']
+    const order = ['Files', 'Changes', 'Plan', 'Preview', 'Open branch conversation', 'Collaboration', 'More panels', 'MCP &amp; Skills']
       .map((label) => html.indexOf(`data-tooltip="${label}"`))
     expect(order).toEqual([...order].sort((left, right) => left - right))
     expect(html.match(/ds-side-rail-divider/g)).toHaveLength(3)
@@ -321,20 +217,35 @@ describe('WorkbenchSideRail', () => {
     expect(html.match(/ds-side-rail-button/g)?.length).toBeGreaterThanOrEqual(8)
   })
 
-  it('shows the Graph launcher only after Graph is enabled', () => {
-    const disabledHtml = renderToStaticMarkup(createElement(WorkbenchSideRail, {
-      rightPanelMode: null,
-      onToggleRightPanelMode: vi.fn(),
-      graphEnabled: false
+  it('lists available tools directly in the mobile sheet without nesting another More menu', () => {
+    const render = (graphEnabled: boolean) => renderToStaticMarkup(createElement(WorkbenchSideRail, {
+      rightPanelMode: null, onToggleRightPanelMode: vi.fn(), presentation: 'sheet', sheetOpen: true,
+      graphEnabled, canvasEnabled: true
     }))
-    const enabledHtml = renderToStaticMarkup(createElement(WorkbenchSideRail, {
-      rightPanelMode: null,
-      onToggleRightPanelMode: vi.fn(),
-      graphEnabled: true
-    }))
+    expect(render(false)).not.toContain('>Graph<')
+    const html = render(true)
+    for (const label of ['Subagents', 'Tasks', 'Graph', 'Whiteboard']) {
+      expect(html).toContain(`>${label}<`)
+    }
+    expect(html).not.toContain('More panels')
+  })
 
-    expect(disabledHtml).not.toContain('data-tooltip="Graph"')
-    expect(enabledHtml).toContain('data-tooltip="Graph"')
+  it('opens the plugins panel from a desktop-only rail button', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const kunGui = { orcaPlugins: vi.fn(), isRemoteWeb: false }
+    vi.stubGlobal('window', { kunGui })
+    const onToggleRightPanelMode = vi.fn()
+    const render = () => createElement(WorkbenchSideRail, { rightPanelMode: null, onToggleRightPanelMode })
+    let renderer!: ReturnType<typeof createRenderer>
+    act(() => { renderer = createRenderer(render()) })
+    const button = renderer.root.findByProps({ 'data-rail-entry': BUILTIN_RIGHT_PANEL_IDS.orca })
+    expect(button.props['aria-label']).toBe('Plugins')
+    act(() => button.props.onClick())
+    expect(onToggleRightPanelMode).toHaveBeenCalledWith(BUILTIN_RIGHT_PANEL_IDS.orca)
+    expect(kunGui.orcaPlugins).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+    kunGui.isRemoteWeb = true
+    expect(renderToStaticMarkup(render())).not.toContain(BUILTIN_RIGHT_PANEL_IDS.orca)
   })
 
   it('does not expose the migrated Agent Perspective right-rail entry', () => {

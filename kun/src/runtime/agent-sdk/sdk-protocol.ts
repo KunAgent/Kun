@@ -258,6 +258,7 @@ export interface SdkQueryOptions {
   hooks?: Partial<Record<string, SdkHookMatcher[]>>
   agents?: Record<string, SdkAgentDefinition>
   includePartialMessages?: boolean
+  extraArgs?: Record<string, string | null>
   /** Resume a prior SDK session for multi-turn continuity. */
   resume?: string
   /** Scoped env for the spawned Claude Code process (we strip API keys here). */
@@ -277,6 +278,7 @@ export interface SdkQueryInput {
 /** The async generator `query()` returns, with the SDK's control methods. */
 export interface SdkQueryResult extends AsyncIterableIterator<SdkMessage> {
   interrupt?: () => Promise<void>
+  getContextUsage?: () => Promise<{ totalTokens: number; maxTokens: number }>
   setPermissionMode?: (mode: SdkPermissionMode) => Promise<void>
   setModel?: (model: string) => Promise<void>
   applyFlagSettings?: (settings: { effortLevel: 'xhigh'; ultracode: true }) => Promise<void>

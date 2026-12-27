@@ -26,6 +26,7 @@ export type KubaiLineLayer = {
 export type KubaiLineTintLayer = {
   d: string
   key: string
+  k?: string
   tf?: string
 }
 

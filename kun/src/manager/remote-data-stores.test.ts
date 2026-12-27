@@ -372,7 +372,7 @@ describe('remote memory retrieval policy compatibility', () => {
     expect(String(url)).toContain('/v1/data/memory/retrieve')
     expect(JSON.parse(options!.body as string)).toEqual({
       config: override ? policy : config,
-      value: { query: 'recorder', workspace: '/workspace', limit: 3, purpose: 'tool' }
+      value: { query: 'recorder', workspace: '/workspace', limit: 3, purpose: 'tool', includePreviewMetadata: true }
     })
     expect(input).toEqual(original)
   })

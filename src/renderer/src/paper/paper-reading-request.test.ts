@@ -17,6 +17,6 @@ describe('bounded paper reading purposes', () => {
     expect(paperReadingQuestion('review-critique', input)).toContain('author-reported statements from your inferences')
   })
   it('lists every purpose once, in menu order', () => {
-    expect(PAPER_READING_PURPOSES).toEqual(['quick-screen', 'method-deep-read', 'reproduction-prep', 'review-critique'])
+    expect(PAPER_READING_PURPOSES).toEqual(['quick-screen', 'method-deep-read', 'reproduction-prep', 'review-critique', 'literature-review', 'writing'])
   })
 })

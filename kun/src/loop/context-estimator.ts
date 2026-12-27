@@ -20,6 +20,7 @@ import {
  */
 export class ContextEstimator {
   private readonly charsPerToken: number
+  private readonly textCounts = new WeakMap<TurnItem, { text: string; tokens: number }>()
 
   constructor(charsPerToken = 4) {
     this.charsPerToken = Math.max(1, charsPerToken)
@@ -27,17 +28,30 @@ export class ContextEstimator {
 
   estimateItem(item: TurnItem): number {
     const text = this.collectText(item)
+    // Reuse large string fields only. Never pin a serialized object or trust
+    // item id/status: streams and edits may update the same item in place.
+    const reusable = text?.length >= 256 && item.kind !== 'tool_call' && item.kind !== 'review' &&
+      item.kind !== 'approval' && (item.kind !== 'tool_result' || typeof item.output === 'string')
+    if (reusable) {
+      const previous = this.textCounts.get(item)
+      if (previous?.text === text) return previous.tokens
+    }
     let tokens = this.estimateText(text)
     if (item.kind === 'tool_result') {
       // Forwarded screenshots cost a bounded vision-token amount, not the
       // length of their base64 (which `collectText` already drops).
       tokens += extractToolResultImages(item.output).length * IMAGE_TOOL_RESULT_TOKEN_ESTIMATE
     }
-    return Math.max(1, tokens)
+    tokens = Math.max(1, tokens)
+    if (reusable) this.textCounts.set(item, { text, tokens })
+    else this.textCounts.delete(item)
+    return tokens
   }
 
-  estimateItems(items: TurnItem[]): number {
-    return items.reduce((sum, item) => sum + this.estimateItem(item), 0)
+  estimateItems(items: TurnItem[], start = 0, end = items.length): number {
+    let sum = 0
+    for (let index = start; index < end; index++) sum += this.estimateItem(items[index])
+    return sum
   }
 
   /**
@@ -47,6 +61,9 @@ export class ContextEstimator {
    */
   estimateText(text: string): number {
     if (!text) return 0
+    // A single ASCII run (common for source, JSON and command logs) has
+    // no Unicode boundaries. Avoid the JS per-code-unit loop for long runs.
+    if (text.length >= 256 && !/[\u0080-\uffff]/.test(text)) return Math.ceil(text.length / this.charsPerToken)
     let asciiRun = 0
     let tokens = 0
     const flushAscii = (): void => {

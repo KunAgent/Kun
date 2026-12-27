@@ -6,6 +6,7 @@ import {
   type AppSettingsV1, type ScheduleRuntimeStatus, type ScheduleSettingsV1, type ScheduledTaskV1,
   type mergeScheduleSettings
 } from '@shared/app-settings'
+import { watchUrls } from '@shared/web-reader'
 import type { ScheduleTasksBulkInput } from '@shared/schedule-task-bulk'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { formatWorkspacePickerError } from '../../lib/format-workspace-picker-error'
@@ -183,6 +184,10 @@ export function ScheduleTasksView({ leftSidebarCollapsed, onToggleLeftSidebar, o
     const profile = scheduleModelProfileForSelection(provider, selection.model)
     const task = {
       ...dialog.draft, title: dialog.draft.title.trim(), prompt: dialog.draft.prompt, workspaceRoot,
+      webWatch: dialog.draft.webWatch && {
+        ...dialog.draft.webWatch,
+        urls: watchUrls.parse(dialog.draft.webWatch.urls.filter(line => line.trim()))
+      },
       clawChannelId: configuredScheduleImChannels(clawChannels).some((channel) => channel.id === clawChannelId) ? clawChannelId : '',
       providerId: selection.providerId, model: selection.model,
       reasoningEffort: resolveScheduleReasoningSelection(dialog.draft.reasoningEffort, profile),

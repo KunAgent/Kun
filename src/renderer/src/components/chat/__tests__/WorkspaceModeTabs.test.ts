@@ -45,17 +45,56 @@ describe('WorkspaceModeTabs', () => {
   const tab = (renderer: ReactTestRenderer, mode: string) =>
     renderer.root.findByProps({ role: 'tab', 'data-workspace-mode': mode })
 
-  it('renders Code, Work and Chats as one pill switch with the selected label only', () => {
+  it('appends one canvas icon to the existing Code, Work and Chats pill', () => {
     const html = renderToStaticMarkup(createElement(WorkspaceModeTabs, props()))
 
     expect(html).toContain('role="tablist"')
-    expect((html.match(/role="tab"/g) ?? []).length).toBe(3)
-    expect(html).toContain('aria-label="Code / Work / Chats"')
+    expect((html.match(/role="tab"/g) ?? []).length).toBe(4)
+    expect(html).toContain('aria-label="Code / Work / Chats / Infinite Canvas"')
     expect(html).toContain('kun-mode-thumb')
-    expect(html).toContain('kun-mode-tab-label')
+    expect(Array.from(html.matchAll(/data-kubai-icon="([^"]+)"/g), match => match[1])).toEqual([
+      'code', 'briefcase', 'messages-square', 'shapes'
+    ])
+    expect(html).toContain('class="kun-mode-tab-label">Code</span>')
     expect((html.match(/kun-mode-tab-label/g) ?? []).length).toBe(1)
+    expect(html).not.toMatch(/>(Work|Chats|Infinite Canvas)</)
     expect(html).not.toContain('aria-haspopup="menu"')
     expect(html).not.toContain('data-workspace-mode="design"')
+  })
+
+  it('selects Canvas without changing the other buttons or opening a Code or Work task', () => {
+    const { componentProps, renderer } = renderInteractive()
+    const canvas = tab(renderer, 'canvas')
+    expect(canvas.props.title).toBe('Infinite Canvas')
+    act(() => canvas.props.onClick())
+    expect(useChatStore.getState().route).toBe('canvas')
+    expect(canvas.props['aria-selected']).toBe(true)
+    expect(canvas.props['aria-label']).toBe('Infinite Canvas')
+    expect(canvas.findByProps({ className: 'kun-mode-tab-label' }).children).toEqual(['Canvas'])
+    expect(renderer.root.findAllByProps({ className: 'kun-mode-tab-label' })).toHaveLength(1)
+    for (const id of ['chat', 'write', 'chats']) {
+      expect(tab(renderer, id).findAllByType('svg')).toHaveLength(1)
+      expect(tab(renderer, id).findAllByProps({ className: 'kun-mode-tab-label' })).toHaveLength(0)
+    }
+    expect(componentProps.onCodeOpen).not.toHaveBeenCalled()
+    expect(componentProps.onWriteOpen).not.toHaveBeenCalled()
+    act(() => tab(renderer, 'chat').props.onClick())
+    expect(componentProps.onCodeOpen).toHaveBeenCalledOnce()
+    act(() => renderer.unmount())
+  })
+
+  it('keeps the canvas icon and short label in the existing compact switcher', async () => {
+    await i18n.changeLanguage('zh')
+    const componentProps = { ...props(), compactDropdown: true }
+    let renderer!: ReactTestRenderer
+    act(() => { renderer = create(createElement(WorkspaceModeTabs, componentProps)) })
+    act(() => { useChatStore.setState({ route: 'canvas' }) })
+    const trigger = renderer.root.findByProps({ className: 'kun-mode-compact-trigger' })
+    expect(trigger.props['aria-label']).toContain('无限画布')
+    expect(trigger.findByProps({ className: 'kun-mode-tab-label' }).children).toEqual(['画布'])
+    expect(trigger.props['aria-haspopup']).toBe('menu')
+    expect(trigger.findByProps({ 'data-kubai-icon': 'shapes' })).toBeTruthy()
+    act(() => renderer.unmount())
   })
 
   it('marks the current mode and invokes only the newly selected mode callback', () => {
@@ -183,7 +222,7 @@ describe('WorkspaceModeTabs', () => {
     }))
 
     expect(html).toContain(
-      `aria-label="${i18n.t('code')} / ${i18n.t('workspaceModeWorkLabel')} / ${i18n.t('workspaceModeChatsLabel')}"`
+      `aria-label="${i18n.t('code')} / ${i18n.t('workspaceModeWorkLabel')} / ${i18n.t('workspaceModeChatsLabel')} / ${i18n.t('workspaceModeCanvasLabel')}"`
     )
     expect(html).toContain('disabled=""')
     expect(html).toContain('title="Preparing the drawing"')

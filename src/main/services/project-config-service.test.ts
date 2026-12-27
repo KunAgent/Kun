@@ -11,8 +11,7 @@ import {
 import { syncGuiManagedKunConfig } from '../runtime/kun-runtime-config-service'
 import {
   GENERATED_PROJECT_MCP_SERVER_PREFIX,
-  approvedProjectMcpServers,
-  approvedWorktreeConfigs,
+  approvedProjectConfigForRuntime,
   readProjectConfigState,
   stripGeneratedProjectMcpServers
 } from './project-config-service'
@@ -34,10 +33,10 @@ describe('project config MCP grants', () => {
       codegraph: { transport: 'stdio', command: 'node', args: ['server.js'] }
     })
 
-    await expect(approvedProjectMcpServers(settings())).resolves.toEqual({})
-    await expect(approvedProjectMcpServers(settings([
+    await expect(approvedProjectConfigForRuntime(settings())).resolves.toEqual({ servers: {}, worktrees: [] })
+    await expect(approvedProjectConfigForRuntime(settings([
       { workspaceRoot: written.workspaceRoot, configDigest: 'f'.repeat(64) }
-    ]))).resolves.toEqual({})
+    ]))).resolves.toEqual({ servers: {}, worktrees: [] })
 
     await expect(readProjectConfigState(settings(), workspace)).resolves.toMatchObject({
       status: 'valid',
@@ -54,7 +53,7 @@ describe('project config MCP grants', () => {
     const written = await writeProject(workspace, {
       codegraph: { transport: 'stdio', command: 'node', args: ['server.js'] }
     })
-    const servers = await approvedProjectMcpServers(settings([
+    const { servers } = await approvedProjectConfigForRuntime(settings([
       { workspaceRoot: written.workspaceRoot, configDigest: written.digest }
     ]))
     const entries = Object.entries(servers)
@@ -83,7 +82,7 @@ describe('project config MCP grants', () => {
       api: { transport: 'stdio', command: 'node', args: ['b.js'] }
     })
 
-    const servers = await approvedProjectMcpServers(settings([
+    const { servers } = await approvedProjectConfigForRuntime(settings([
       { workspaceRoot: writtenA.workspaceRoot, configDigest: writtenA.digest },
       { workspaceRoot: writtenB.workspaceRoot, configDigest: writtenB.digest }
     ]))
@@ -151,6 +150,9 @@ describe('project config MCP grants', () => {
       appSettings: approved,
       mcpConfigPath: join(root, 'missing-mcp.json')
     })
+    expect(first.ade?.approvedWorktreeConfigs).toMatchObject([
+      { repoRoot: written.workspaceRoot, digest: written.digest }
+    ])
     expect(Object.keys(first.capabilities.mcp.servers).some((id) =>
       id.startsWith(GENERATED_PROJECT_MCP_SERVER_PREFIX)
     )).toBe(true)
@@ -163,6 +165,7 @@ describe('project config MCP grants', () => {
       mcpConfigPath: join(root, 'missing-mcp.json')
     })
 
+    expect(second.ade?.approvedWorktreeConfigs).toEqual([])
     expect(Object.keys(second.capabilities.mcp.servers).some((id) =>
       id.startsWith(GENERATED_PROJECT_MCP_SERVER_PREFIX)
     )).toBe(false)
@@ -182,7 +185,7 @@ describe('project config MCP grants', () => {
       { workspaceRoot: written.workspaceRoot, configDigest: written.digest }
     ])
 
-    const entries = await approvedWorktreeConfigs(granted)
+    const { worktrees: entries } = await approvedProjectConfigForRuntime(granted)
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({
       repoRoot: written.workspaceRoot,
@@ -203,7 +206,7 @@ describe('project config MCP grants', () => {
         setup: [{ name: 'install', command: 'bun', args: ['install'] }]
       }
     }, null, 2))
-    await expect(approvedWorktreeConfigs(granted)).resolves.toEqual([])
+    await expect(approvedProjectConfigForRuntime(granted)).resolves.toEqual({ servers: {}, worktrees: [] })
   })
 
   it('strips only the reserved generated namespace', () => {

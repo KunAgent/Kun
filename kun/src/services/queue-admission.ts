@@ -7,6 +7,7 @@ import { withManagerDataMutex } from '../manager/data-mutex.js'
 import { TurnConflictError, ThreadClosingError, fingerprintStartTurnRequest, type TurnService } from './turn-service-core.js'
 import { queuedResponse } from './turn-service-queue-operations.js'
 import { assertRoomTurnAdmission } from './room-thread-admission-policy.js'
+import { graphAdmissionError } from './turn-service-graph-initialization.js'
 
 export class QueueAdmissionUncertainError extends Error {
   readonly code = 'queue_admission_uncertain'
@@ -81,6 +82,8 @@ export async function enqueueTurnDurably(service: TurnService, input: {
           const turn = thread.turns.find((row) => row.id === replay.turnId)
           return { response: turn?.status === 'queued' ? queuedResponse(thread, turn) : replay }
         }
+        const graphError = graphAdmissionError(input.request)
+        if (graphError) throw graphError
         const prior = nativeFollowUp ? nativeFollowUpRequest(thread, nativeFollowUp.requestId) : undefined
         attemptedTurnId = prior?.turnId ?? service['deps'].ids.next('turn')
         stage = 'persist'

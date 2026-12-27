@@ -65,6 +65,19 @@ export class FileMemoryFeedbackStore implements MemoryFeedbackStore {
     afterCheckpointWrite?: () => Promise<void>
   }) {}
 
+  /** Read only the already-loaded projection. No I/O, no ranking boost for retrieval
+   * alone or for task outcomes (they do not establish that a memory helped). */
+  assessmentWeight(id: string, revision: number): number {
+    const state = this.state
+    if (!state || state.malformedCount || state.degradedReason || this.lastFailure) return 0
+    const row = state.aggregates.get(id)
+    const votes = row?.signalRevision === revision ? row.signals : undefined
+    if (!votes) return 0
+    const positive = (votes.used ?? 0) + 2 * (votes.helpful ?? 0)
+    const negative = (votes.ignored ?? 0) + 3 * ((votes.contradicted ?? 0) + (votes.stale ?? 0))
+    return 0.04 * (positive - negative) / (2 + positive + negative)
+  }
+
   async ready(): Promise<void> {
     await this.withMutation(async () => {
       try {
@@ -446,8 +459,13 @@ function applyEvent(state: FeedbackState, event: MemoryFeedbackEventValue, paylo
     confirmationCount: 0,
     correctionCount: 0
   })
+  const signals = event.kind === 'assessed' && current.signalRevision === event.revision ? current.signals : undefined
   state.aggregates.set(event.memoryId, MemoryFeedbackAggregate.parse({
     ...current,
+    ...(event.kind === 'assessed' && event.revision >= (current.signalRevision ?? 0) ? {
+      signalRevision: event.revision,
+      signals: { ...signals, [event.signal]: (signals?.[event.signal] ?? 0) + 1 }
+    } : {}),
     ...(event.kind === 'retrieved' ? {
       retrievalCount: current.retrievalCount + 1,
       lastRetrievedAt: laterTimestamp(current.lastRetrievedAt, event.occurredAt)

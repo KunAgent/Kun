@@ -42,6 +42,67 @@ describe('ModelRequestTraceStore', () => {
     await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
   })
 
+  it.each(['append', 'delete'])('releases the cold scan overlay after a concurrent %s', async (operation) => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-traces-'))
+    cleanup.push(dataDir)
+    const store = new ModelRequestTraceStore(dataDir, { retention: false, maxCachedThreads: 1 })
+    const first = record('trace-1', '2026-01-01T00:00:01.000Z')
+    const second = record('trace-2', '2026-01-01T00:00:02.000Z')
+    await store.append(first)
+    expect(store.memoryStats()).toMatchObject({ cachedThreads: 0, pendingRecords: 0 })
+    // Pause after the reader has seen EOF, before its page is installed.
+    const reader = store as unknown as { scan: (...args: unknown[]) => Promise<unknown> }
+    const scan = reader.scan.bind(store)
+    let resume!: () => void
+    let scanned!: () => void
+    const paused = new Promise<void>((resolve) => { resume = resolve })
+    const ready = new Promise<void>((resolve) => { scanned = resolve })
+    reader.scan = async (...args) => {
+      const page = await scan(...args)
+      scanned()
+      await paused
+      return page
+    }
+    const loading = store.list('thread-1')
+    await ready
+    await store.append(second)
+    expect(store.memoryStats()).toMatchObject({ pendingRecords: 1, loadingThreads: 1 })
+    if (operation === 'delete') await store.deleteThread(first.threadId)
+    resume()
+    expect((await loading).records).toEqual(operation === 'delete' ? [] : [second, first])
+    // An unrelated write cannot evict the hot page, even with just one slot.
+    await store.append({ ...first, threadId: 'unopened' })
+    expect(store.memoryStats()).toMatchObject({
+      cachedRecords: operation === 'delete' ? 0 : 2, pendingRecords: 0, loadingThreads: 0
+    })
+    await store.shutdown()
+  })
+
+  it('does not serve a page cached while deletion was waiting on a file lock', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-traces-'))
+    cleanup.push(dataDir)
+    const store = new ModelRequestTraceStore(dataDir, { retention: false })
+    const first = record('trace-1', '2026-01-01T00:00:01.000Z')
+    await store.append(first)
+    const path = store['pathForThread'](first.threadId)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const blocked = store['withPathLock'](path, () => gate)
+    const deleting = store.deleteThread(first.threadId)
+    try {
+      // A concurrent read can still see the file before it is unlinked.
+      expect((await store.list(first.threadId)).records).toEqual([first])
+    } finally {
+      release()
+      await Promise.all([blocked, deleting])
+    }
+    expect((await store.list(first.threadId)).records).toEqual([])
+    const replacement = record('trace-2', '2026-01-01T00:00:02.000Z')
+    await store.append(replacement)
+    expect((await store.list(first.threadId)).records).toEqual([replacement])
+    await store.shutdown()
+  })
+
   it('persists private thread JSONL and pages newest-first', async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-traces-'))
     cleanup.push(dataDir)

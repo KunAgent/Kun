@@ -1,0 +1,59 @@
+.canvas-terminal {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 0;
+  isolation: isolate;
+  position: relative;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding: 8px 8px 6px 12px;
+  overflow: hidden;
+  background: #0b1220;
+  color: #cbd5e1;
+  color-scheme: dark;
+}
+
+.canvas-terminal[inert] { visibility: hidden; pointer-events: none; }
+
+.canvas-terminal-host {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvas-terminal-host .xterm { height: 100%; }
+.canvas-terminal-host .xterm-viewport { overscroll-behavior: contain; }
+
+.canvas-terminal-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Avoid changing the PTY grid just because the starting hint disappears. */
+.canvas-terminal-host[aria-busy='true'] + .canvas-terminal-status {
+  position: absolute;
+  bottom: 8px;
+  left: 12px;
+  pointer-events: none;
+}
+
+.canvas-terminal-status[role='alert'] { color: #ffafa7; }
+.canvas-terminal-status span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.canvas-terminal-status button {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid #3a5273;
+  border-radius: 6px;
+  color: #dbeafe;
+  background: #1a2a41;
+  cursor: pointer;
+}
+.canvas-terminal-status button:hover { background: #263f60; }

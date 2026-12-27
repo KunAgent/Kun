@@ -6,6 +6,7 @@ import {
 import {
   Database,
   ScanText,
+  Network,
   LayoutDashboard,
   Sparkles
 } from 'lucide-react'
@@ -21,6 +22,7 @@ import {
   Toggle
 } from './settings-controls'
 import { MemoryImportDialog, MemoryRecordDialog } from './settings-section-memory-dialogs'
+import { MemoryHubPanel } from './memory/MemoryHubPanel'
 import { ProjectKnowledgePanel } from './memory/ProjectKnowledgePanel'
 import { MemoryWorkingContextPanel } from './memory/MemoryWorkingContextPanel'
 import { MemoryDiagnosticsPanel } from './settings-section-memory-diagnostics'
@@ -32,7 +34,7 @@ import {
   type MemoryScope
 } from './settings-section-memory-import'
 
-type MemorySettingsTab = 'overview' | 'records' | 'candidates' | 'context'
+type MemorySettingsTab = 'overview' | 'hub' | 'records' | 'candidates' | 'context'
 
 export type MemoryDraft = {
   content: string
@@ -371,6 +373,7 @@ export function MemorySettingsSection({ ctx }: { ctx: Record<string, any> }): Re
         ariaLabel={t('sectionMemory')}
         items={[
           { id: 'overview', label: t('memoryOverview'), icon: LayoutDashboard },
+          { id: 'hub', label: t('hubTitle'), icon: Network },
           { id: 'records', label: t('memoryRecords'), icon: Database },
           { id: 'candidates', label: t('memoryCandidates'), icon: Sparkles },
           { id: 'context', label: t('memoryContextTitle'), icon: ScanText }
@@ -378,6 +381,21 @@ export function MemorySettingsSection({ ctx }: { ctx: Record<string, any> }): Re
         value={activeTab}
         onChange={setActiveTab}
       />
+
+      <SettingsTabPanel baseId="memory-settings" tabId="hub" active={activeTab === 'hub'}>
+        {activeTab === 'hub' && <SettingsCard title={t('hubTitle')}>
+          <MemoryHubPanel t={t} workspace={ctx.activeProjectWorkspaceRoot ?? ''}
+            enabled={Boolean(kun?.memoryEnabled) && memoryDiagnostics?.enabled !== false}
+            records={memoryRecords ?? []} diagnostics={memoryDiagnostics} create={createMemoryRecord}
+            update={updateMemoryRecord} confirm={confirmMemoryRecord} refresh={ctx.refreshKunDiagnostics}
+            openThread={typeof ctx.selectThread !== 'function' ? undefined : async id => {
+              await ctx.openCode?.()
+              await ctx.selectThread(id)
+            }}
+            openImport={() => { setActiveTab('records'); beginImport() }}
+            viewRecord={memory => { setActiveTab('records'); setDialog({ mode: 'view', memory }) }} />
+        </SettingsCard>}
+      </SettingsTabPanel>
 
       <SettingsTabPanel
         baseId="memory-settings"
@@ -395,6 +413,10 @@ export function MemorySettingsSection({ ctx }: { ctx: Record<string, any> }): Re
               />
             }
           />
+          <SettingRow title={t('hubFeedbackEnable')} description={t('hubFeedbackHint')}
+            control={<Toggle checked={kun?.memoryFeedbackEnabled ?? memoryDiagnostics?.feedback?.enabled ?? false}
+              disabled={!kun?.memoryEnabled && !(kun?.memoryFeedbackEnabled ?? memoryDiagnostics?.feedback?.enabled)}
+              onChange={(checked: boolean) => updateKun({ memoryFeedbackEnabled: checked })} />} />
           <SettingRow
             title={t('memoryDirectivesEnable')}
             description={t('memoryDirectivesEnableDesc')}

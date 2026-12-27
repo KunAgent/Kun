@@ -34,6 +34,7 @@ export const codexQuotaCredentialCache = new Map<string, StoredCodexOAuthCredent
 export const grokQuotaCredentialCache = new Map<string, StoredGrokOAuthCredentials>()
 
 export type ProviderQuotaProbeProfile = {
+  presetMode?: 'api' | 'token-plan'
   accountId?: string
   authType?: 'api-key' | 'oauth' | 'subscription' | 'none'
   authProfile?: ProviderAuthProfile
@@ -87,6 +88,7 @@ export type CodexCredential = {
 export type GrokCredential = {
   accessToken: string
   email?: string
+  userId?: string
 }
 
 export type CursorSession = {
@@ -391,6 +393,73 @@ export function parseCodexSubscriptionQuota(payload: unknown): {
   if (!metrics.length) throw new Error('Codex did not return a recognized rate-limit window.')
   const summary = stringValue(root.plan_type)
   return { metrics, ...(summary ? { summary } : {}) }
+}
+
+function grokCentValue(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  const record = optionalRecord(value)
+  if (!record) return undefined
+  if (!('val' in record) || record.val === undefined || record.val === null) return 0
+  return numberValue(record.val)
+}
+
+/** Parse the official Grok Build `/v1/billing?format=credits` JSON payload. */
+export function parseGrokCreditsQuota(
+  payload: unknown,
+  now: Date = new Date()
+): ProviderQuotaMetric[] {
+  const root = requireRecord(payload, 'Grok billing returned an invalid credits response.')
+  const config = optionalRecord(root.config) ?? root
+  const period = optionalRecord(config.currentPeriod) ?? optionalRecord(config.current_period)
+  const startIso = isoDateValue(period?.start) ??
+    isoDateValue(config.billingPeriodStart) ??
+    isoDateValue(config.billing_period_start)
+  const endIso = isoDateValue(period?.end) ??
+    isoDateValue(config.billingPeriodEnd) ??
+    isoDateValue(config.billing_period_end)
+  const startMs = startIso ? Date.parse(startIso) : undefined
+  const endMs = endIso ? Date.parse(endIso) : undefined
+  const windowSeconds = startMs !== undefined && endMs !== undefined && endMs > startMs
+    ? Math.round((endMs - startMs) / 1_000)
+    : undefined
+  const periodActive = Boolean(
+    endMs !== undefined &&
+    endMs > now.getTime() &&
+    (startMs === undefined || startMs <= now.getTime())
+  )
+
+  let usedPercent = numberValue(config.creditUsagePercent) ?? numberValue(config.credit_usage_percent)
+  if (usedPercent === undefined) {
+    const used = grokCentValue(config.used)
+    const limit = grokCentValue(config.monthlyLimit) ?? grokCentValue(config.monthly_limit)
+    if (used !== undefined && limit !== undefined && limit > 0) usedPercent = (used / limit) * 100
+  }
+  if (usedPercent === undefined && periodActive) usedPercent = 0
+
+  const metrics: ProviderQuotaMetric[] = []
+  if (usedPercent !== undefined) {
+    metrics.push({
+      id: 'credits',
+      label: 'Credits usage',
+      unit: 'percent',
+      usedPercent: clampPercentage(usedPercent),
+      ...(endIso ? { resetsAt: endIso } : {}),
+      ...(windowSeconds && windowSeconds > 0 && windowSeconds <= 400 * 86_400 ? { windowSeconds } : {})
+    })
+  }
+
+  const prepaid = grokCentValue(config.prepaidBalance) ?? grokCentValue(config.prepaid_balance)
+  if (prepaid !== undefined && prepaid >= 0) {
+    metrics.push({
+      id: 'prepaid',
+      label: 'Prepaid balance',
+      unit: 'USD',
+      remaining: prepaid / 100
+    })
+  }
+
+  if (!metrics.length) throw new Error('Grok billing returned an unrecognized quota payload.')
+  return metrics
 }
 
 export function parseGrokSubscriptionQuota(

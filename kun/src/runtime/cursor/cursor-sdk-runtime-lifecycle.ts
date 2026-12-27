@@ -253,6 +253,12 @@ export async function runCursorSdkTurnOwned(
       resolveTurnHandoff({
         enabled: Boolean(deps.sessionCoordinator) && deps.deterministicHandoff !== false,
         preparation: prep,
+        context: {
+          contextWindowTokens: contextProfile?.contextWindowTokens,
+          instructionBlocks,
+          toolTokens: estimateDelegatedTokens(JSON.stringify(kunContext.tools)),
+          occupiedTokens: resolvedImages.images.length * 1024
+        },
         items: historyItems,
         currentTurnId: turnId,
         ownerThreadId: threadId,

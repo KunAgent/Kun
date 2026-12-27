@@ -4,6 +4,7 @@ import { InMemoryThreadStore } from '../adapters/in-memory-thread-store.js'
 import { LocalToolHost, type LocalTool } from '../adapters/tool/local-tool-host.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { createThreadRecord } from '../domain/thread.js'
+import type { RuntimeTuningConfig } from '../config/kun-config.js'
 import type { ModelClient, ModelRequest, ModelStreamChunk } from '../ports/model-client.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import { createChildAgentExecutor } from './child-agent-executor.js'
@@ -58,12 +59,12 @@ class CatalogModel implements ModelClient {
 class ReadForeverModel implements ModelClient {
   readonly provider = 'test'
   readonly model = 'read-forever-model'
-  requests = 0
+  readonly requests: ModelRequest[] = []
 
-  async *stream(): AsyncIterable<ModelStreamChunk> {
-    this.requests += 1
+  async *stream(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
+    this.requests.push(request)
     // Distinct ranges: identical calls in one run are served from the memo.
-    yield { kind: 'tool_call_complete', callId: `read_${this.requests}`, toolName: 'read', arguments: { path: 'src/target.ts', offset: this.requests, task_indexes: [1] } }
+    yield { kind: 'tool_call_complete', callId: `read_${this.requests.length}`, toolName: 'read', arguments: { path: 'src/target.ts', offset: this.requests.length, task_indexes: [1] } }
     yield { kind: 'completed', stopReason: 'tool_calls' }
   }
 }
@@ -109,15 +110,17 @@ class ReadThenSilentFinishModel implements ModelClient {
   readonly model = 'read-then-silent-finish-model'
   requests = 0
 
+  constructor(private readonly finalText = '', private readonly progress = '') {}
+
   async *stream(): AsyncIterable<ModelStreamChunk> {
     this.requests += 1
     if (this.requests <= 3) {
+      if (this.requests === 1 && this.progress) yield { kind: 'assistant_text_delta', text: this.progress }
       yield { kind: 'tool_call_complete', callId: `read_${this.requests}`, toolName: 'read', arguments: { path: 'src/target.ts', task_indexes: [1] } }
       yield { kind: 'completed', stopReason: 'tool_calls' }
       return
     }
-    // Final round: no synthesis text at all — the turn settles completed with
-    // tool_results only (the regression scenario).
+    if (this.finalText) yield { kind: 'assistant_text_delta', text: this.finalText }
     yield { kind: 'completed', stopReason: 'stop' }
   }
 }
@@ -176,7 +179,11 @@ describe('Fast Context child executor', () => {
 
     const result = await executor({ ...fastContextInput(model.model), agentSurface: 'design' })
 
-    expect(result).toMatchObject({ summary: 'Task 1: source found.', evidencePack: { version: 1 } })
+    expect(result).toMatchObject({
+      summary: 'Fast Context found no direct source evidence.',
+      evidencePack: { version: 1, partialReason: 'no_source_evidence' }
+    })
+    expect(result.evidencePack?.tasks[0]).not.toHaveProperty('conclusion')
     expect(model.requests).toHaveLength(1)
     expect(model.requests[0]?.tools.map((tool) => tool.name).sort()).toEqual(['glob', 'grep', 'read'])
     const child = await threadStore.get('child_fast_context')
@@ -212,7 +219,8 @@ describe('Fast Context child executor', () => {
     })
 
     const result = await executor({ ...fastContextInput(model.model), fastContextTasks: groupedTasks })
-    expect(result).toMatchObject({ summary: 'Task 1: source found.', evidencePack: { version: 1 } })
+    expect(result).toMatchObject({ toolInvocations: 0, evidencePack: { version: 1, partialReason: 'no_source_evidence' } })
+    expect(result.summary).not.toContain('source found')
     expect(result.evidencePack?.tasks[0]).toMatchObject({ index: 0, evidence: [] })
     expect(nativeFactoryCalls).toBe(0)
     expect(model.requests).toHaveLength(1)
@@ -253,12 +261,12 @@ describe('Fast Context child executor', () => {
     const result = await executor({ ...fastContextInput(model.model), fastContextTasks: groupedTasks })
     const read = expect.objectContaining({ path: 'src/target.ts', ranges: [[10, 12]], reason: 'local file read' })
     expect(result.evidencePack?.tasks.map((task) => task.evidence)).toEqual([
-      [...[1, 2, 3].map((line) => expect.objectContaining({ path: 'src/search.ts', ranges: [[line, line]] })), read],
+      [read, ...[1, 2, 3].map((line) => expect.objectContaining({ path: 'src/search.ts', ranges: [[line, line]] }))],
       [read]
     ])
   })
 
-  it('caps a Fast Context child at four model steps, reserving the fourth for synthesis', async () => {
+  it('stops after two stagnant rounds even with changing arguments and recovers the confirmed read', async () => {
     const model = new ReadForeverModel()
     let reads = 0
     const executor = createChildAgentExecutor({
@@ -266,12 +274,55 @@ describe('Fast Context child executor', () => {
       prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
     })
 
-    await expect(executor(fastContextInput(model.model))).rejects.toMatchObject({
-      name: 'ChildResultExecutionError',
-      result: { evidencePack: { version: 1, tasks: [{ evidence: [{ path: 'src/target.ts', ranges: [[10, 12]] }] }] } }
+    const result = await executor(fastContextInput(model.model))
+    expect(result.evidencePack).toMatchObject({
+      version: 1, partialReason: 'fast_context_synthesis_violation',
+      callStats: { requestedCalls: 4, executedCalls: 3, suppressedCalls: 1, failedCalls: 0, synthesisViolation: true },
+      tasks: [{ evidence: [{ path: 'src/target.ts', ranges: [[10, 12]] }] }]
     })
-    expect(model.requests).toBe(4)
+    expect(result.evidencePack?.tasks[0]).not.toHaveProperty('conclusion')
+    expect(result.evidencePack?.uncertainties.join(' ')).not.toContain('Retrieval child failed')
+    expect(model.requests).toHaveLength(4)
+    expect(model.requests[3]?.tools).toEqual([])
     expect(reads).toBe(3)
+    expect(result.toolInvocations).toBe(reads)
+    expect(result.evidencePack?.tasks[0]?.uncertainties.join(' ')).not.toContain('tool failed')
+  })
+
+  it.each([undefined, 3, 1])('extends productive rounds up to the effective budget (parent maxSteps %s)', async (maxSteps) => {
+    const model = new ReadForeverModel()
+    let reads = 0
+    const read: LocalTool = { ...sourceTool('read'), execute: async () => ({ output: {
+      relative_path: 'src/file.ts', start_line: ++reads, end_line: reads, content: `line ${reads}`
+    } }) }
+    const executor = createChildAgentExecutor({
+      model, toolHost: new LocalToolHost({ tools: [read] }),
+      prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model,
+      ...(maxSteps ? { runtime: { turnLimits: { maxSteps } } as RuntimeTuningConfig } : {})
+    })
+    const result = await executor(fastContextInput(model.model))
+    const budget = maxSteps ?? 6
+    expect(model.requests).toHaveLength(budget)
+    expect(reads).toBe(Math.max(1, budget - 1))
+    if (budget > 1) expect(model.requests.at(-1)?.tools).toEqual([])
+    expect(result.evidencePack?.tasks[0]?.evidence.length).toBeGreaterThan(0)
+    expect(result.evidencePack).toMatchObject({ partialReason: budget > 1 ? 'fast_context_synthesis_violation' : 'turn_step_limit' })
+  })
+
+  it('does not turn repeated failed or denied calls into evidence', async () => {
+    const model = new ReadForeverModel()
+    const read: LocalTool = { ...sourceTool('read'), execute: async () => ({
+      isError: true, output: { error: 'permission denied', relative_path: 'src/file.ts', start_line: 1, content: 'invalid' }
+    }) }
+    const executor = createChildAgentExecutor({
+      model, toolHost: new LocalToolHost({ tools: [read] }),
+      prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
+    })
+    await expect(executor(fastContextInput(model.model))).rejects.toMatchObject({
+      name: 'ChildResultExecutionError', result: { evidencePack: { tasks: [{ evidence: [] }] } }
+    })
+    expect(model.requests).toHaveLength(3)
+    expect(model.requests.at(-1)?.tools).toEqual([])
   })
 
   it('replaces the fake tool_result summary with the evidence-pack placeholder', async () => {
@@ -281,18 +332,31 @@ describe('Fast Context child executor', () => {
       prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
     })
 
-    // The empty final round legitimately fails the loop turn, but the child
-    // result must not carry a stringified tool_result as its summary.
-    await expect(executor(fastContextInput(model.model))).rejects.toMatchObject({
-      name: 'ChildResultExecutionError',
-      result: {
-        summary: 'Fast Context retrieval incomplete; see evidence pack.',
-        evidencePack: {
-          version: 1,
-          tasks: [{ evidence: [{ path: 'src/target.ts', ranges: [[10, 12]] }] }]
-        }
-      }
+    const result = await executor(fastContextInput(model.model))
+    expect(result.summary).toContain('partial evidence')
+    expect(result.evidencePack).toMatchObject({
+      partialReason: 'model_empty_response', tasks: [{ evidence: [{ path: 'src/target.ts', ranges: [[10, 12]] }] }]
     })
+    expect(result.evidencePack?.tasks[0]).not.toHaveProperty('conclusion')
+  })
+
+  it.each([
+    '',
+    '我将继续查看文件。',
+    '<｜｜DSML｜｜ invoke name="read"><｜｜DSML｜｜ parameter name="task_indexes">[1]',
+    '<tool_call>{"name":"grep","arguments":{"task_indexes":[1]}}</tool_call>'
+  ])('never promotes pre-read progress or a non-answer to synthesis: %s', async finalText => {
+    const model = new ReadThenSilentFinishModel(finalText, 'I will inspect the file.')
+    const executor = createChildAgentExecutor({
+      model, toolHost: new LocalToolHost({ tools: [sourceTool('read')] }),
+      prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
+    })
+    const result = await executor(fastContextInput(model.model))
+    expect(result.summary).toBe('Fast Context returned partial evidence; see evidence pack.')
+    expect(result.evidencePack?.tasks[0]?.evidence).toHaveLength(1)
+    expect(result.evidencePack?.tasks[0]).not.toHaveProperty('conclusion')
+    expect(result.evidencePack?.partialReason).toBe(finalText ? 'missing_synthesis' : 'model_empty_response')
+    expect(result.evidencePack?.callStats).toMatchObject({ requestedCalls: 3, executedCalls: 1, reusedCalls: 2, failedCalls: 0 })
   })
 
   it.each([
@@ -328,13 +392,31 @@ describe('Fast Context child executor', () => {
     })
   })
 
-  it('still fails a completed Fast Context child for a non-whitelisted fatal error', async () => {
+  it('never turns a parent cancellation after a confirmed read into a success', async () => {
+    const parent = new AbortController()
+    const model = new ConcludeThenInjectErrorModel(async () => { parent.abort() })
+    const executor = createChildAgentExecutor({
+      model, toolHost: new LocalToolHost({ tools: [sourceTool('read')] }),
+      prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
+    })
+    await expect(executor(fastContextInput(model.model, parent.signal))).rejects.toMatchObject({
+      name: 'ChildResultExecutionError', result: { evidencePack: {
+        tasks: [{ evidence: [{ path: 'src/target.ts' }] }], uncertainties: ['Retrieval child aborted.']
+      } }
+    })
+  })
+
+  it('still fails for an upstream error after a recoverable loop event', async () => {
     const sessionStore = new InMemorySessionStore()
     const model = new ConcludeThenInjectErrorModel(async () => {
       const started = (await sessionStore.loadEventsSince('child_fast_context', 0))
         .find((event) => event.kind === 'turn_started')
       await sessionStore.appendEvent('child_fast_context', {
-        seq: 100,
+        seq: 100, kind: 'error', threadId: 'child_fast_context', turnId: started?.turnId,
+        message: 'suppressed', code: 'tool_loop_suppressed', severity: 'error', timestamp: new Date().toISOString()
+      })
+      await sessionStore.appendEvent('child_fast_context', {
+        seq: 101,
         kind: 'error',
         threadId: 'child_fast_context',
         ...(started?.turnId ? { turnId: started.turnId } : {}),
@@ -366,7 +448,8 @@ describe('Fast Context child executor', () => {
     })
 
     await expect(executor(fastContextInput(model.model))).resolves.toMatchObject({
-      summary: 'Task 1: source found after bounded reads.'
+      summary: 'Task 1: source found after bounded reads.', toolInvocations: 8,
+      evidencePack: { callStats: { requestedCalls: 9, executedCalls: 8, suppressedCalls: 1, synthesisViolation: false } }
     })
     expect(model.requests).toBe(2)
     expect(reads).toBe(8)

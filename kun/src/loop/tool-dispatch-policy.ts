@@ -76,17 +76,30 @@ export function collectParallelToolDispatchCandidates(input: {
   if (!first) return null
   const lane = classifyToolDispatchLane(first, input.policy)
   if (lane === 'serial') return null
+  // A narrow page from a known file is cheaper than a repository scan.
+  // Admit one extra slot only for pure, bounded read batches. An explicit
+  // limit (including Fast Context's parent budget) always takes precedence.
+  const pageBatch = lane === 'read_only' && input.policy.maxParallelReadOnly === undefined &&
+    first.toolName === 'read' && isNarrowPage(first)
   const maxCalls = lane === 'delegation'
     ? input.calls.length - input.startIndex
     : Math.max(
         1,
-        Math.floor(input.policy.maxParallelReadOnly ?? DEFAULT_MAX_PARALLEL_READ_ONLY_TOOL_CALLS)
+        Math.floor(input.policy.maxParallelReadOnly ?? (DEFAULT_MAX_PARALLEL_READ_ONLY_TOOL_CALLS + Number(pageBatch)))
       )
   const calls: ToolCallLike[] = [first]
   for (let index = input.startIndex + 1; index < input.calls.length && calls.length < maxCalls; index += 1) {
     const next = input.calls[index]
     if (!next || classifyToolDispatchLane(next, input.policy) !== lane) break
+    if (pageBatch && calls.length >= DEFAULT_MAX_PARALLEL_READ_ONLY_TOOL_CALLS &&
+        (!isNarrowPage(next) || !calls.every(isNarrowPage))) break
     calls.push(next)
   }
   return { lane, calls }
+}
+
+function isNarrowPage(call: ToolCallLike): boolean {
+  const { path, limit } = call.arguments
+  return call.toolName === 'read' && typeof path === 'string' && !!path.trim() &&
+    typeof limit === 'number' && Number.isInteger(limit) && limit > 0 && limit <= 200
 }

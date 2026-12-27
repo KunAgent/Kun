@@ -1,4 +1,4 @@
-import type { AdeDispatchRecord } from '@shared/ade-teams'
+import type { AdeDispatchRecord, AdeQuestionRecord } from '@shared/ade-teams'
 import type { ActivityRow } from '@shared/activity-row'
 import type {
   AgentDispatchAssignmentRoute,
@@ -119,7 +119,7 @@ export function formatDispatchClock(ms: number): string {
 
 export type DispatchReviewState = 'awaiting_review' | 'needs_changes' | 'rejected' | 'passed' | 'waived'
 
-function completedReview(dispatch: AdeDispatchRecord): DispatchReviewState {
+export function completedReview(dispatch: AdeDispatchRecord): DispatchReviewState {
   const status = dispatch.verdict?.status
   return !status || status === 'pending' ? 'awaiting_review' : status
 }
@@ -130,30 +130,41 @@ export function originalDispatch(intent: AgentDispatchIntentView, index: number,
     entry.workerId === intent.target?.workerIds?.[index])
 }
 
-export function dispatchReviewState(intent: AgentDispatchIntentView,
-  dispatches: readonly AdeDispatchRecord[]): DispatchReviewState | undefined {
-  if (!['completed', 'awaiting_parent'].includes(intent.state)) return undefined
-  const originals = dispatchAssignments(intent).map((_, index) => originalDispatch(intent, index, dispatches))
-  const reviews = originals.map((entry) => entry?.state === 'completed' ? completedReview(entry) : undefined)
-  if (reviews.includes('rejected')) return 'rejected'
-  if (reviews.includes('needs_changes')) return 'needs_changes'
-  if (reviews.some((entry) => !entry)) return undefined
-  if (reviews.includes('awaiting_review')) return 'awaiting_review'
-  return reviews.includes('waived') ? 'waived' : 'passed'
-}
-
 export type WorkerExecutionState = 'pending' | 'working' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'unknown' | 'refused' | 'skipped'
-export type WorkerProgressState = WorkerExecutionState | DispatchReviewState
+export type WorkerProgressState = WorkerExecutionState | 'partial' | 'incomplete' | 'checks_failed' | 'rejected'
 export type WorkerProgress = {
   workerId?: string
+  /** Visible outcome, distinct from both the execution clock and the acceptance verdict. */
   state: WorkerProgressState
   executionState: WorkerExecutionState
   detail?: string
+  activityAt?: string
+  tool?: string
+  note?: string
   summary?: string
   startedAt?: string
   finishedAt?: string
   reportOutcome?: 'succeeded' | 'partial' | 'failed'
   waitingReason?: ActivityRow['waitingReason']
+}
+
+/** A routine parent review isn't a request for the user to intervene. Never parse free-form notes. */
+function completedResult(record: AdeDispatchRecord): Pick<WorkerProgress, 'state' | 'detail'> {
+  const { workerReport: report, verdict } = record
+  if (report?.outcome === 'failed' || record.outcome === 'failed' || record.failureReason?.trim()) {
+    return { state: 'failed', detail: record.failureReason?.trim() }
+  }
+  if (verdict?.status === 'rejected') return { state: 'rejected', detail: verdict.notes }
+  const failed = verdict?.checks?.find(check => check.status === 'failed') ?? report?.checks?.find(check => check.status === 'failed')
+  if (failed) return { state: 'checks_failed', detail: failed.name }
+  if (report?.outcome === 'partial') return { state: 'partial' }
+  if (verdict?.status === 'needs_changes') {
+    const output = report?.summary.trim() || record.resultExcerpt?.trim()
+    if (!output || verdict.decidedBy === 'user' || verdict.decidedBy === 'reviewer') {
+      return { state: 'incomplete', detail: verdict.notes }
+    }
+  }
+  return { state: 'done' }
 }
 
 function fallbackProgress(intent: AgentDispatchIntentView): WorkerExecutionState {
@@ -164,7 +175,8 @@ function fallbackProgress(intent: AgentDispatchIntentView): WorkerExecutionState
 
 /** A card follows its dispatch, never the worker's subsequent assignment. */
 export function workerProgress(intent: AgentDispatchIntentView, index: number,
-  rows: Readonly<Record<string, ActivityRow>>, dispatches: readonly AdeDispatchRecord[] = []): WorkerProgress {
+  rows: Readonly<Record<string, ActivityRow>>, dispatches: readonly AdeDispatchRecord[] = [],
+  questions: readonly AdeQuestionRecord[] = []): WorkerProgress {
   const workerId = intent.target?.workerIds?.[index]
   const original = originalDispatch(intent, index, dispatches)
   const fallback = fallbackProgress(intent)
@@ -172,6 +184,13 @@ export function workerProgress(intent: AgentDispatchIntentView, index: number,
     ...(workerId && !intent.target?.dispatchIds?.[index] ? { workerId } : {}),
     state: fallback, executionState: fallback
   }
+  return dispatchProgress(original, rows, questions)
+}
+
+/** Shared by the dispatch card and the timeline, including question and verdict precedence. */
+export function dispatchProgress(original: AdeDispatchRecord, rows: Readonly<Record<string, ActivityRow>>,
+  questions: readonly AdeQuestionRecord[] = []): WorkerProgress {
+  const { workerId } = original
   const summary = original.workerReport?.summary?.trim() || original.resultExcerpt?.trim() || original.failureReason?.trim() || undefined
   const base = {
     ...(workerId && !original.prelaunchDisposition ? { workerId } : {}),
@@ -181,7 +200,7 @@ export function workerProgress(intent: AgentDispatchIntentView, index: number,
     ...(original.workerReport ? { reportOutcome: original.workerReport.outcome } : {})
   }
   if (original.prelaunchDisposition) return { ...base, state: original.prelaunchDisposition, executionState: original.prelaunchDisposition }
-  if (original.state === 'completed') return { ...base, state: completedReview(original), executionState: 'done', detail: original.verdict?.notes }
+  if (original.state === 'completed') return { ...base, ...completedResult(original), executionState: 'done' }
   if (original.state === 'failed' || original.state === 'cancelled') return { ...base, state: original.state, executionState: original.state }
   if (original.state === 'uncertain') return { ...base, state: 'unknown', executionState: 'unknown' }
   if (original.state !== 'accepted') return { ...base, state: 'pending', executionState: 'pending' }
@@ -189,14 +208,29 @@ export function workerProgress(intent: AgentDispatchIntentView, index: number,
   // An unbound/restored activity row is not evidence of this dispatch's execution.
   const row = activity && original.turnId && activity.turnId === original.turnId && !activity.restoredUnconfirmed ? activity : undefined
   const state = row?.state === 'waiting' ? 'waiting' : original.startedAt || row?.state === 'working' ? 'working' : 'pending'
+  // The question and activity streams may arrive in either order. Show the actual question
+  // instead of the ask_manager tool name, without displacing an approval or input prompt.
+  if (state !== 'waiting' || !row?.waitingReason || row.waitingReason === 'question') {
+    const question = questions.find(q => q.workerId === workerId && q.dispatchId === original.dispatchId &&
+      (q.state === 'open' || q.state === 'escalated') && q.question.trim())
+    if (question) return { ...base, state: 'waiting', executionState: state, waitingReason: 'question', detail: question.question }
+  }
   const detail = row?.currentTool || row?.progressNote || undefined
-  return { ...base, state, executionState: state, ...(detail ? { detail } : {}),
+  const note = state === 'working' && row?.progressNote && row.progressNote !== detail ? row.progressNote : undefined
+  return { ...base, state, executionState: state, ...(note ? { note } : {}),
+    ...(state === 'working' && row?.currentTool ? { tool: row.currentTool } : {}),
+    ...(detail ? { detail, activityAt: row?.updatedAt } : {}),
     ...(state === 'waiting' && row?.waitingReason ? { waitingReason: row.waitingReason } : {}) }
 }
 
-export function dispatchRollup(progresses: readonly WorkerProgress[]): Record<WorkerExecutionState, number> {
-  const counts: Record<WorkerExecutionState, number> = { pending: 0, working: 0, waiting: 0, done: 0, failed: 0, cancelled: 0, unknown: 0, refused: 0, skipped: 0 }
-  for (const progress of progresses) counts[progress.executionState] += 1
+type RollupState = WorkerExecutionState | 'incomplete'
+
+export function dispatchRollup(progresses: readonly WorkerProgress[]): Record<RollupState, number> {
+  const counts: Record<RollupState, number> = { pending: 0, working: 0, waiting: 0, done: 0, incomplete: 0, failed: 0, cancelled: 0, unknown: 0, refused: 0, skipped: 0 }
+  for (const { state } of progresses) {
+    const key = state === 'partial' || state === 'checks_failed' || state === 'rejected' ? 'incomplete' : state
+    counts[key] += 1
+  }
   return counts
 }
 
@@ -205,7 +239,7 @@ export function workerElapsed(progress: WorkerProgress, now: number): number | n
   const start = Date.parse(progress.startedAt ?? '')
   const end = progress.finishedAt ? Date.parse(progress.finishedAt)
     : ['working', 'waiting'].includes(progress.executionState) ? now : NaN
-  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null
 }
 
 export function dispatchGroupElapsed(progresses: readonly WorkerProgress[], now: number): number | null {

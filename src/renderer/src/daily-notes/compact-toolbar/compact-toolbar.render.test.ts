@@ -22,7 +22,7 @@ describe('compact toolbar render', () => {
   it('keeps all narrow-window entries named, without opening a dialog on mount', () => {
     const html = render({ pinned: true, localSave: 'saved', onPreviousDay: noop, onNextDay: noop,
       onSelectView: noop, onTogglePin: noop, onDockToWorkbench: noop, onOpenOriginalNote: noop, onOpenDesktop: noop })
-    for (const label of ['日记待办工具栏', '待办', '笔记', '前一天', '后一天', '清单', '四象限', '日历', '取消置顶',
+    for (const label of ['待办工具栏', '待办', '笔记', '前一天', '后一天', '清单', '四象限', '日历', '取消置顶',
       '更多操作', '展开桌面待办', '仅本机，待办同步']) {
       expect(html).toContain(`aria-label="${label}"`)
     }

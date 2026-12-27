@@ -366,7 +366,7 @@ describe('DelegationRuntime model provider selection', () => {
         executor: async () => ({ summary: 'done' })
       })
 
-      await runtime.runChild({
+      const child = await runtime.runChild({
         parentThreadId: 'parent',
         parentTurnId: 'turn',
         profile: 'auditor',
@@ -380,6 +380,7 @@ describe('DelegationRuntime model provider selection', () => {
         signal: new AbortController().signal
       })
 
+      expect(child.startedAt).toEqual(expect.any(String))
       expect(lifecycle).toEqual([
         {
           model: 'gpt-5.6-sol',
@@ -391,7 +392,8 @@ describe('DelegationRuntime model provider selection', () => {
           model: 'gpt-5.6-sol',
           providerId: 'openai',
           profile: 'auditor',
-          profileName: 'Security Auditor'
+          profileName: 'Security Auditor',
+          attemptStartedAt: child.startedAt
         }
       ])
       expect(events.record).toHaveBeenCalledWith(expect.objectContaining({

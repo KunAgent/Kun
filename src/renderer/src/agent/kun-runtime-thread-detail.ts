@@ -136,7 +136,7 @@ export async function getKunThreadDetail(threadId: string, options: {
   )
   if (pendingUserInputIds.size > 0) {
     for (const block of blocks) {
-      if (block.kind === 'user_input' && pendingUserInputIds.has(block.requestId)) {
+      if (block.kind === 'user_input' && block.status === 'pending' && pendingUserInputIds.has(block.requestId)) {
         block.live = true
       }
     }

@@ -26,6 +26,20 @@ describe('ModelRoutingService', () => {
     expect(model.requests).toEqual([])
   })
 
+  it('does not project history for decisive requests and preserves manual effort', async () => {
+    const model = new RouterModel()
+    const routing = new ModelRoutingService(model)
+    for (const effort of ['auto', 'high']) {
+      const resolved = await routing.resolve({
+        threadId: 't', turnId: effort, latestRequest: '定位这处死锁',
+        get items(): never { throw new Error('unexpected history projection') },
+        signal: new AbortController().signal, reasoningEffort: effort, candidates: ['auto']
+      })
+      expect(resolved).toEqual({ model: 'deepseek-v4-pro', reasoningEffort: effort === 'auto' ? 'max' : effort })
+    }
+    expect(model.requests).toHaveLength(0)
+  })
+
   it('caches a successful auto route for the active turn only', async () => {
     const model = new RouterModel()
     const routing = new ModelRoutingService(model)

@@ -78,6 +78,7 @@
     "createKey": "生成密钥",
     "rotateKey": "更换",
     "revokeKey": "吊销",
-    "confirmRevokeKey": "吊销共享密钥？之后使用它的工具发来的请求都会被拒绝。"
+    "confirmRevokeKey": "吊销「{{name}}」的共享密钥？",
+    "revokeKeyDetail": "吊销后，网关会拒绝使用这把密钥的请求。要恢复连接，需为相关工具配置新密钥。"
   }
 }

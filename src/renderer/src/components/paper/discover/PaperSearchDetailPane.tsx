@@ -1,4 +1,7 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { PaperAbstract } from '../reader/PaperAbstract'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { candidateFromSearchHit, useLibraryIndex } from '../../../paper/paper-import-candidates'
+import { PaperQuickActions } from '../PaperQuickActions'
 import { ExternalLink, FileText, Loader2, Quote, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PaperSearchHit } from '@shared/paper/paper-search'
@@ -25,12 +28,16 @@ type DetailPaper = {
  */
 export function PaperSearchDetailPane({
   hit,
+  focusPanel = true,
   onClose
 }: {
   hit: PaperSearchHit
+  focusPanel?: boolean
   onClose: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
+  const index = useLibraryIndex()
+  const panel = useRef<HTMLElement>(null)
   const [detail, setDetail] = useState<DetailPaper | null>(null)
   const [trend, setTrend] = useState<Array<{ year: number; citations: number }>>([])
   const [loading, setLoading] = useState(false)
@@ -39,6 +46,11 @@ export function PaperSearchDetailPane({
   const lookupId = hit.doi ?? hit.arxivId ?? hit.coolId ?? hit.url ?? hit.title
 
   useEffect(() => {
+    let active = true
+    if (focusPanel) {
+      panel.current?.focus({ preventScroll: true })
+      panel.current?.scrollIntoView?.({ block: 'nearest' })
+    }
     setDetail(null)
     setTrend([])
     setFailed(false)
@@ -47,6 +59,7 @@ export function PaperSearchDetailPane({
     void window.kunGui
       .paperDetail({ id: lookupId })
       .then((result) => {
+        if (!active) return
         if (result.ok) {
           setDetail(result.paper)
           setTrend(result.countsByYear ?? [])
@@ -54,9 +67,10 @@ export function PaperSearchDetailPane({
           setFailed(true)
         }
       })
-      .catch(() => setFailed(true))
-      .finally(() => setLoading(false))
-  }, [lookupId])
+      .catch(() => { if (active) setFailed(true) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [lookupId, focusPanel])
 
   const paper: DetailPaper = {
     title: detail?.title ?? hit.title,
@@ -76,7 +90,7 @@ export function PaperSearchDetailPane({
   const maxCount = Math.max(0, ...trend.map((row) => row.citations))
 
   return (
-    <aside
+    <aside ref={panel} tabIndex={-1}
       aria-label={t('writePaperDetailTitle')}
       className="flex w-[300px] shrink-0 flex-col rounded-xl border border-ds-border-muted bg-ds-card"
     >
@@ -99,13 +113,14 @@ export function PaperSearchDetailPane({
         <p className="text-[11px] text-ds-faint">
           {[paper.year, paper.venue].filter(Boolean).join(' · ')}
         </p>
+        <PaperQuickActions target={candidateFromSearchHit({ ...hit, pdfUrl: hit.pdfUrl ?? paper.pdfUrl }, index)} />
         {paper.tldr ? (
           <p className="rounded-md bg-accent-tint/[0.08] px-2 py-1.5 text-[11.5px] italic leading-[1.45] text-ds-ink">
             {paper.tldr}
           </p>
         ) : null}
         {paper.abstract ? (
-          <p className="text-[11.5px] leading-[1.5] text-ds-muted">{paper.abstract}</p>
+          <PaperAbstract text={paper.abstract} expanded />
         ) : null}
         {paper.fieldsOfStudy?.length ? (
           <div className="flex flex-wrap gap-1">

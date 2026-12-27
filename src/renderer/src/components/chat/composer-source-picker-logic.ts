@@ -1,3 +1,4 @@
+import { isolateSource, sourceRevision } from './composer-handoff'
 import type { ComposerSource } from './composer-source-types'
 
 export function sourceMatches(sources: readonly ComposerSource[], query: string) {
@@ -17,5 +18,7 @@ export function sourceChange(current: ComposerSource | undefined, model: string,
   const next = match ?? (source.models.includes(model) ? model : source.models[0])
   const agent = current?.harnessId !== source.harnessId
   const paid = current?.billing !== 'api' && source.billing === 'api'
-  return { next, agent, paid, confirm: agent || paid || next !== model || current?.billing !== source.billing }
+  const isolated = isolateSource(current, source)
+  const changed = !current || sourceRevision(current) !== sourceRevision(source)
+  return { next, agent, paid, isolated, confirm: changed || isolated || paid || (source.harnessId === 'kun' && next !== model) }
 }

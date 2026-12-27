@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react'
-import { Brain, Radar } from 'lucide-react'
-import { KubaiFolderOpen as FolderOpen } from '../icons/kubai-main-icons'
+import { Brain, FolderOpen, Radar } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Room } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'

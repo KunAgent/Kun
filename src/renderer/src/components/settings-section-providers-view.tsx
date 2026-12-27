@@ -457,7 +457,7 @@ export function ProvidersSettingsView({ view }: { view: Record<string, any> }): 
           </div>
         </div>
       </section>
-      <ProviderConfigurationPanel t={t} activeProviderId={activeProvider?.id} />
+      <ProviderConfigurationPanel t={t} activeProviderId={activeProvider?.id} openProviderReference={view.openProviderReference} />
       <details
         className="group rounded-2xl border border-ds-border bg-ds-card/95 shadow-sm"
         open={globalNetworkOpen === true}

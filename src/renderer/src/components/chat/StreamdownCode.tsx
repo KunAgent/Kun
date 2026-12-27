@@ -6,6 +6,7 @@ import {
   Copy
 } from 'lucide-react'
 import {
+  KubaiCode as CodeIcon,
   KubaiDownload as Download,
   KubaiShapes as Shapes
 } from '../icons/kubai-main-icons'
@@ -15,6 +16,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -48,9 +50,9 @@ import { StreamCodeDecode } from './StreamCodeDecode'
 import './assistant-stream-fade.css'
 
 const LANGUAGE_REGEX = /language-([^\s]+)/
-const TRAILING_NEWLINES_REGEX = /\n+$/
+const TRAILING_NEWLINES_REGEX = /[\r\n]+$/
 const PLAIN_TEXT_LANGUAGES = new Set(['', 'plain', 'plaintext', 'text', 'txt'])
-const COLLAPSE_HEIGHT = 200
+const PREVIEW_LINES = 10
 const COPY_RESET_MS = 2000
 const STREAMING_HIGHLIGHT_DEBOUNCE_MS = 260
 const STREAMING_HIGHLIGHT_MAX_WAIT_MS = 450
@@ -111,8 +113,16 @@ function isPlainTextLanguage(language: string): boolean {
   return PLAIN_TEXT_LANGUAGES.has(language.trim().toLowerCase())
 }
 
-function displayCodeLanguage(language: string): string {
-  return isPlainTextLanguage(language) ? 'plain text' : language
+// Count source lines, not rendered pixels. Keep the full fence for copy/download,
+// but don't tokenize or mount hidden lines while a long answer is streaming.
+function codePreview(code: string) {
+  let lineCount = 1
+  let end = code.length
+  for (let i = code.indexOf('\n'); i !== -1; i = code.indexOf('\n', i + 1)) {
+    if (lineCount === PREVIEW_LINES) end = code[i - 1] === '\r' ? i - 1 : i
+    lineCount++
+  }
+  return { lineCount, preview: code.slice(0, end) }
 }
 
 function canvasOpsJsonCount(code: string): number | null {
@@ -225,42 +235,44 @@ function CodeBlock({
   const trimmedCode = useMemo(() => code.replace(TRAILING_NEWLINES_REGEX, ''), [code])
   const [highlighted, setHighlighted] = useState<HighlightedCodeSnapshot | null>(null)
   const [isCopied, setIsCopied] = useState(false)
-  const [expandable, setExpandable] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const { lineCount, preview } = useMemo(() => codePreview(trimmedCode), [trimmedCode])
+  const expandable = lineCount > PREVIEW_LINES
+  const visibleCode = expanded ? trimmedCode : preview
+  const bodyId = useId()
   const bodyRef = useRef<HTMLDivElement>(null)
   const copyResetRef = useRef<number | null>(null)
   const lastHighlightAtRef = useRef<number>(0)
   const prevCodeRef = useRef<{ code: string; language: string }>({ code: trimmedCode, language })
-  const displayLanguage = displayCodeLanguage(language)
+  const plain = !language
+  const downloadLabel = t(plain ? 'codeActionDownloadText' : 'codeActionDownload')
+  const copyLabel = isCopied ? t('copySuccess') : t(plain ? 'codeActionCopyText' : 'codeActionCopy')
 
   const prevRenderedLength =
     prevCodeRef.current.language === language && trimmedCode.startsWith(prevCodeRef.current.code)
-      ? prevCodeRef.current.code.length
+      ? Math.min(prevCodeRef.current.code.length, visibleCode.length)
       : 0
 
   const html = useMemo(
     () =>
       buildStreamingCodeHtml({
-        code: trimmedCode,
+        code: visibleCode,
         language,
         base: highlighted,
         previousVisibleLength: prevRenderedLength,
         animateTail: liveStreaming
       }),
-    [trimmedCode, language, highlighted, prevRenderedLength, liveStreaming]
+    [visibleCode, language, highlighted, prevRenderedLength, liveStreaming]
   )
 
-  // Avoid replacing decoded text nodes on unrelated updates (copy, expand).
+  // Avoid replacing decoded text nodes on copy or updates beyond the preview.
   const markup = useMemo(() => ({ __html: html }), [html])
 
   useEffect(() => {
     const prev = prevCodeRef.current
     const replaced = prev.language !== language || !trimmedCode.startsWith(prev.code)
     prevCodeRef.current = { code: trimmedCode, language }
-    if (replaced) {
-      setExpanded(false)
-      setHighlighted(null)
-    }
+    if (replaced) setExpanded(false)
   }, [trimmedCode, language])
 
   useEffect(() => {
@@ -268,9 +280,9 @@ function CodeBlock({
 
     const runHighlight = (): void => {
       lastHighlightAtRef.current = performance.now()
-      void highlightCodeHtml(trimmedCode, language).then((nextHtml) => {
+      void highlightCodeHtml(visibleCode, language).then((nextHtml) => {
         if (!cancelled) {
-          setHighlighted({ code: trimmedCode, language, html: nextHtml })
+          setHighlighted({ code: visibleCode, language, html: nextHtml })
         }
       })
     }
@@ -296,23 +308,7 @@ function CodeBlock({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [trimmedCode, language, liveStreaming])
-
-  useEffect(() => {
-    const el = bodyRef.current
-    if (!el) return
-
-    const update = (): void => {
-      setExpandable(el.scrollHeight > COLLAPSE_HEIGHT)
-    }
-
-    update()
-    if (typeof ResizeObserver === 'undefined') return
-
-    const observer = new ResizeObserver(() => update())
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [html, trimmedCode])
+  }, [visibleCode, language, liveStreaming])
 
   useEffect(
     () => () => {
@@ -333,81 +329,75 @@ function CodeBlock({
     }
   }
 
-  return (
-    <div
-      className="ds-code-block"
-      data-language={displayLanguage}
-      data-streamdown="code-block"
-      style={{
-        contentVisibility: 'auto',
-        containIntrinsicSize: 'auto 220px'
-      }}
-    >
-      <div className="ds-code-block-header" data-streamdown="code-block-header">
-        <span className="ds-code-block-language">{displayLanguage}</span>
-        <div className="ds-code-block-actions">
-          <button
-            type="button"
-            className="ds-code-block-action"
-            title={t('codeActionDownload')}
-            aria-label={t('codeActionDownload')}
-            onClick={() => downloadCode(trimmedCode, language)}
-            disabled={isAnimating}
-          >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
-          </button>
-          <button
-            type="button"
-            className="ds-code-block-action"
-            title={t('codeActionCopy')}
-            aria-label={t('codeActionCopy')}
-            onClick={() => void handleCopy()}
-            disabled={isAnimating}
-          >
-            {isCopied ? (
-              <Check className="h-3.5 w-3.5" strokeWidth={2.1} />
-            ) : (
-              <Copy className="h-3.5 w-3.5" strokeWidth={1.9} />
-            )}
-          </button>
-          {expandable ? (
-            <button
-              type="button"
-              className="ds-code-block-action"
-              title={expanded ? t('codeActionCollapse') : t('codeActionExpand')}
-              aria-label={expanded ? t('codeActionCollapse') : t('codeActionExpand')}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              {expanded ? (
-                <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.9} />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.9} />
-              )}
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      <div
-        className={`ds-code-block-body ${expandable && !expanded ? 'is-collapsed' : ''}`}
+  const actions = (
+    <div className="ds-code-block-actions">
+      <button
+        type="button"
+        className="ds-code-block-action"
+        title={downloadLabel}
+        aria-label={downloadLabel}
+        onClick={() => downloadCode(trimmedCode, language)}
+        disabled={isAnimating}
       >
-        <div
-          ref={bodyRef}
-          className="ds-code-block-html"
-          data-decode-live={liveStreaming || undefined}
-          dangerouslySetInnerHTML={markup}
-        />
-        {liveStreaming && (
-          <StreamCodeDecode key={language} body={bodyRef} code={trimmedCode} html={html} />
+        <Download size={16} />
+      </button>
+      <button
+        type="button"
+        className="ds-code-block-action"
+        data-copied={isCopied || undefined}
+        title={copyLabel}
+        aria-label={copyLabel}
+        onClick={() => void handleCopy()}
+        disabled={isAnimating}
+      >
+        {isCopied ? <Check size={16} strokeWidth={2.25} /> : <Copy size={16} strokeWidth={1.75} />}
+      </button>
+    </div>
+  )
+
+  return (
+    <div className="ds-code-block-container">
+      <div
+        className={plain ? 'ds-code-block is-plain' : 'ds-code-block'}
+        data-language={plain ? 'plain text' : language}
+        data-streamdown="code-block"
+      >
+        {!plain && (
+          <div className="ds-code-block-header" data-streamdown="code-block-header">
+            <CodeIcon size={16} aria-hidden="true" />
+            <span className="ds-code-block-language" title={language}>{language}</span>
+            {expandable && (
+              <span className="ds-code-block-count">{t('codeBlockLineCount', { count: lineCount })}</span>
+            )}
+            {actions}
+          </div>
         )}
-        {expandable && !expanded ? (
+        <div className="ds-code-block-body" id={bodyId}>
+          <div
+            ref={bodyRef}
+            className="ds-code-block-html"
+            data-decode-live={liveStreaming || undefined}
+            dangerouslySetInnerHTML={markup}
+          />
+          {liveStreaming && (
+            <StreamCodeDecode key={language} body={bodyRef} code={visibleCode} html={html} />
+          )}
+          {plain && actions}
+        </div>
+        {expandable && (
           <button
             type="button"
-            className="ds-code-block-fade"
-            aria-label={t('codeActionExpand')}
-            onClick={() => setExpanded(true)}
-          />
-        ) : null}
+            className="ds-code-block-toggle"
+            aria-expanded={expanded}
+            aria-controls={bodyId}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded
+              ? t('codeActionCollapse', { count: PREVIEW_LINES })
+              : t('codeActionExpand', { count: lineCount - PREVIEW_LINES })}
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        )}
       </div>
     </div>
   )
@@ -465,8 +455,9 @@ function CodeComponent({ node, className, children, ...props }: CodeProps) {
     return <CanvasOpsChip code={text} language="design_canvas" />
   }
 
-  if (isPlainTextLanguage(language) && !text.replace(TRAILING_NEWLINES_REGEX, '').trim()) {
-    return null
+  if (isPlainTextLanguage(language)) {
+    // All text aliases use the unhighlighted renderer and the .txt download extension.
+    return text.trim() ? <CodeBlock code={text} language="" /> : null
   }
 
   return <CodeBlock code={text} language={language} />

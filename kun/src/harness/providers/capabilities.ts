@@ -32,18 +32,20 @@ export const CLAUDE_SETTINGS_HOOK_EVENTS = [
 
 const claudeCodeStatuses: HarnessCapabilityStatuses = {
   ...allSupportedStatuses(),
-  fork: up('agent sdk has no native session fork'),
-  rewind: up('agent sdk has no native session rewind'),
-  sameTurnSteer: up('agent sdk query cannot be steered mid-turn'),
+  // The SDK exposes forkSession and rewindFiles, but Kun has no safe session
+  // fork or file-checkpoint binding for this transport yet.
+  fork: todo(),
+  rewind: todo(),
+  sameTurnSteer: { supported: true },
   manualCompact: { supported: true },
   fsMediated: up('agent sdk writes files directly'),
   terminalMediated: up('agent sdk runs commands directly'),
-  nativeContextTelemetry: up('agent sdk does not report context usage')
+  nativeContextTelemetry: { supported: true }
 }
 
 export const CLAUDE_CODE_CAPABILITIES: HarnessCapabilities = {
   statuses: claudeCodeStatuses,
-  facts: { sandbox: 'native', usageReporting: 'exact', compactionOwner: 'harness' }
+  facts: { sandbox: 'native', usageReporting: 'exact', compactionOwner: 'harness', steering: 'live' }
 }
 
 const cursorStatuses: HarnessCapabilityStatuses = {

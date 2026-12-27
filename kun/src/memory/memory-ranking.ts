@@ -7,6 +7,7 @@ import type {
   MemoryScope,
   MemoryType
 } from '../contracts/memory.js'
+import { conceptRelevance } from './memory-concepts.js'
 import { lexicalTokenCoverage, memoryRecordSearchTokens } from './memory-search-tokens.js'
 
 export const MEMORY_FRESHNESS_HALF_LIFE_MS = 180 * 24 * 60 * 60 * 1_000
@@ -39,7 +40,8 @@ export type MemoryRelevanceMode = 'foundation-v1' | 'historical-v1'
 
 export function memoryLifecycleState(record: MemoryRecord, nowMs: number): MemoryLifecycleState {
   if (record.deletedAt) return 'deleted'
-  if (record.disabledAt) return 'disabled'
+  if (record.disabledAt || record.timelineUnresolved || (record.timelineFrom !== undefined && nowMs < record.timelineFrom) ||
+    (record.timelineUntil !== undefined && nowMs >= record.timelineUntil)) return 'disabled'
   if (record.supersededAt) return 'superseded'
   if (record.validFrom && Date.parse(record.validFrom) > nowMs) return 'not-yet-valid'
   if (record.validTo && Date.parse(record.validTo) <= nowMs) return 'expired'
@@ -100,6 +102,7 @@ export function rankMemory(input: {
   query: string
   queryTokens: readonly string[]
   nowMs: number
+  concepts?: readonly string[]
   lexicalOverride?: number
   channel?: RankedMemory['channel']
 }): RankedMemory {
@@ -107,11 +110,13 @@ export function rankMemory(input: {
     input.queryTokens,
     memoryRecordSearchTokens(input.record).tokens
   ))
+  const concept = conceptRelevance(input.concepts ?? [], input.record.content)
   const typeAffinity = memoryTypeAffinity(input.record, input.query)
   const freshness = memoryFreshness(input.record, input.nowMs)
   const scopeAffinity = scopeAffinityFor(input.record.scope)
   const features = {
     lexical,
+    ...(concept ? { concept } : {}),
     scopeAffinity,
     typeAffinity,
     freshness,
@@ -120,7 +125,8 @@ export function rankMemory(input: {
     finalScore: 0
   }
   features.finalScore = clamp01(
-    features.lexical * MEMORY_RANKING_WEIGHTS.lexical +
+    // Replace only the weak portion of the lexical signal. Exact hits retain full weight.
+    Math.max(lexical, concept * (0.82 + 0.18 * lexical)) * MEMORY_RANKING_WEIGHTS.lexical +
     features.scopeAffinity * MEMORY_RANKING_WEIGHTS.scopeAffinity +
     features.typeAffinity * MEMORY_RANKING_WEIGHTS.typeAffinity +
     features.freshness * MEMORY_RANKING_WEIGHTS.freshness +
@@ -134,11 +140,12 @@ export function rankMemory(input: {
   }
 }
 
-export function hasPositiveMemoryRelevance(candidate: RankedMemory, query = ''): boolean {
+export function hasPositiveMemoryRelevance(candidate: RankedMemory, query = '', allowTypeOnly = true): boolean {
   const threshold = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/u.test(query)
     ? MEMORY_MIN_CJK_LEXICAL_RELEVANCE
     : MEMORY_MIN_LEXICAL_RELEVANCE
-  return candidate.features.lexical >= threshold || candidate.features.typeAffinity > 0
+  return (candidate.features.concept ?? 0) > 0 || candidate.features.lexical >= threshold ||
+    (allowTypeOnly && candidate.features.typeAffinity > 0)
 }
 
 export function hasHistoricalPositiveMemoryRelevance(candidate: RankedMemory): boolean {

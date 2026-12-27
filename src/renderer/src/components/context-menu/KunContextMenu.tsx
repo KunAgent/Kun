@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Check } from 'lucide-react'
 import { bodyZoom } from '../../lib/body-zoom'
 import './kun-context-menu.css'
 
@@ -9,6 +10,7 @@ export type KunContextMenuEntry =
     label: string
     icon?: ReactNode
     count?: number
+    current?: boolean
     disabled?: boolean
     danger?: boolean
     title?: string
@@ -129,6 +131,7 @@ export function KunContextMenu({ point, label, entries, onDismiss, width = 232 }
         <div key={`separator-${index}`} className="kun-context-menu-separator" role="separator" />
       ) : (
         <button key={entry.id} type="button" role="menuitem" className="kun-context-menu-item" data-action={entry.id}
+          aria-current={entry.current || undefined}
           data-tone={entry.danger ? 'danger' : undefined} disabled={entry.disabled} title={entry.title ?? entry.label}
           onClick={() => {
             opener.current?.focus({ preventScroll: true })
@@ -138,6 +141,7 @@ export function KunContextMenu({ point, label, entries, onDismiss, width = 232 }
           {entry.icon ?? <span className="kun-context-menu-spacer" aria-hidden="true" />}
           <span className="kun-context-menu-label">{entry.label}</span>
           {entry.count ? <span className="kun-context-menu-count">{entry.count}</span> : null}
+          {entry.current ? <Check className="text-accent" aria-hidden /> : null}
         </button>
       ))}
     </div>,

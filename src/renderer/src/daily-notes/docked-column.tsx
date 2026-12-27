@@ -29,7 +29,7 @@ function currentWorkbenchTheme(): 'dark' | 'light' {
 
 export function DailyNotesDockedColumn() {
   const dock = useDailyNotesDockState()
-  const { i18n } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const [theme, setTheme] = useState<'dark' | 'light'>(currentWorkbenchTheme)
 
   const bridge = typeof window !== 'undefined' && !window.kunGui?.isRemoteWeb
@@ -110,6 +110,8 @@ export function DailyNotesDockedColumn() {
 
   return (
     <aside
+      id="daily-notes-dock"
+      aria-label={t('dailyNotes.title')}
       className="note-docked-shell ds-no-drag"
       data-theme={theme}
       style={{ width: `${dock.width}px` }}

@@ -8,6 +8,7 @@ import type { ChatStoreGet, ChatStoreSet, QueuedUserMessage, SendMessageOverride
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { describeRuntimeError } from '../lib/format-runtime-error'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
+import { withTermReference } from '../term-learning/term-reference'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
 import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
 import { rememberPendingClawFeishuMirror } from './chat-store-runtime-notifications'
@@ -20,9 +21,10 @@ import {
   ensureRuntimeProviderForSend
 } from './chat-store-thread-action-helpers'
 import {
+  executionSnapshotOverrides,
   pendingQueuedMessage,
   turnAdmissionOutcomeMayBeUnknown,
-  withoutConsumedComposerContexts
+  consumedComposerContextPatch
 } from './chat-store-thread-actions-support'
 import { queuedMessagesForThread, saveQueuedMessagesForThread } from './queued-message-persistence'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
@@ -107,6 +109,7 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
     const settings = await rendererRuntimeClient.getSettings()
     // Preparation may outlive the pet/paper target. No request has been sent yet.
     if (input.submissionGuard?.() === false) return false
+    const termReference = queued?.termReference ?? overrides?.termReference
     const runtimeText = runtimePromptForSurface({
       channel,
       requestedAgentSurface,
@@ -122,9 +125,12 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
     })
     const sendOptions = {
       clientRequestId,
-      ...((queued?.approvalPolicy ?? overrides?.approvalPolicy) ? { approvalPolicy: queued?.approvalPolicy ?? overrides?.approvalPolicy } : {}),
-      ...((queued?.sandboxMode ?? overrides?.sandboxMode) ? { sandboxMode: queued?.sandboxMode ?? overrides?.sandboxMode } : {}),
-      ...((queued?.approvalReviewer ?? overrides?.approvalReviewer) ? { approvalReviewer: queued?.approvalReviewer ?? overrides?.approvalReviewer } : {}),
+      ...executionSnapshotOverrides({
+        guiCodeLearning: queued?.guiCodeLearning ?? overrides?.guiCodeLearning,
+        approvalPolicy: queued?.approvalPolicy ?? overrides?.approvalPolicy,
+        sandboxMode: queued?.sandboxMode ?? overrides?.sandboxMode,
+        approvalReviewer: queued?.approvalReviewer ?? overrides?.approvalReviewer
+      }),
       ...(mode ? { mode } : {}),
       orchestration,
       agentSurface: requestedAgentSurface ??
@@ -166,11 +172,10 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
     }
     const queuedRow = pendingQueuedMessage({
       ...queued,
-      ...(sendOptions.approvalPolicy ? { approvalPolicy: sendOptions.approvalPolicy } : {}),
-      ...(sendOptions.sandboxMode ? { sandboxMode: sendOptions.sandboxMode } : {}),
-      ...(sendOptions.approvalReviewer ? { approvalReviewer: sendOptions.approvalReviewer } : {}),
+      ...executionSnapshotOverrides(sendOptions),
       id: queuedId,
       text: trimmedText,
+      ...(termReference ? { termReference } : {}),
       clientRequestId,
       ...(composerContexts.length ? { composerContexts } : {}),
       ...(ackNoticeIds?.length ? { ackNoticeIds } : {}),
@@ -221,15 +226,19 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
             : message)
       return {
         queuedMessages,
-        extensionComposerContexts: withoutConsumedComposerContexts(s, composerContexts),
+        ...consumedComposerContextPatch(s, composerContexts, overrides),
         error: null
       }
     })
     if (get().activeThreadId === activeThreadId) input.persistActiveQueuedMessages()
 
+    // Admission may retry after the user has disabled learning or edited this term.
+    const termRoot = termReference && !channel && !writeContext && !messageSource && sendOptions.agentSurface !== 'write'
+      ? initialState.threads.find(thread => thread.id === activeThreadId)?.workspace || initialState.workspaceRoot
+      : ''
     const accepted = await confirmQueueAdmission({
       provider: p, threadId: activeThreadId, clientRequestId,
-      send: () => p.sendUserMessage(activeThreadId, runtimeText, {
+      send: () => p.sendUserMessage(activeThreadId, withTermReference(runtimeText, termReference, termRoot, displayText ?? trimmedText), {
         ...sendOptions,
         enqueueIfBusy: true
       })
@@ -274,7 +283,7 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
             : message)
       return {
         queuedMessages,
-        extensionComposerContexts: withoutConsumedComposerContexts(s, composerContexts),
+        ...consumedComposerContextPatch(s, composerContexts, overrides),
         error: null
       }
     })

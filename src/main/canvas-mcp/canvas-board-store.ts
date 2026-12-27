@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
+import type { CanvasAnimation } from '../../shared/canvas-animation'
 import { CANVAS_LABEL_TYPES, canvasBindingId, canvasFrameName, canvasRecord, isCanvasLinearPoints, isCanvasNumber } from '../../shared/canvas-element-input'
 
 export const CANVAS_MAX_ELEMENTS = 5_000
@@ -15,6 +17,15 @@ const UPDATABLE_PROPS = [
   'groupIds', 'locked', 'link', 'name'
 ] as const
 
+export const canvasAnimationSchema = z.strictObject({
+  particles: z.boolean().optional(),
+  autoFocus: z.boolean().optional(),
+  steps: z.array(z.strictObject({
+    targets: z.array(z.string().regex(ID_PATTERN)).min(1).max(50),
+    durationMs: z.number().int().min(100).max(10_000)
+  })).max(100)
+})
+
 export type CanvasElement = Record<string, unknown> & { id: string; type: string }
 
 export type CanvasBoard = {
@@ -25,6 +36,7 @@ export type CanvasBoard = {
   createdAt: string
   updatedAt: string
   elements: CanvasElement[]
+  animation?: CanvasAnimation
   appState: Record<string, unknown>
   files: Record<string, unknown>
   /** True while model-authored skeleton elements still need page normalization. */
@@ -42,6 +54,32 @@ export class CanvasBoardError extends Error {
     super(message)
     this.name = 'CanvasBoardError'
   }
+}
+
+/** Validate replacements against the final scene, but prune stale references on ordinary edits. */
+function reconcileAnimation(board: CanvasBoard, replacement?: CanvasAnimation): void {
+  if (replacement === undefined && !board.animation) return
+  const live = new Set(board.elements.filter((element) => element.isDeleted !== true).map((element) => element.id))
+  if (replacement !== undefined) {
+    const parsed = canvasAnimationSchema.safeParse(replacement)
+    if (!parsed.success) throw new CanvasBoardError('invalid', `invalid animation: ${parsed.error.message}`)
+    let totalMs = 0
+    for (const { targets, durationMs } of parsed.data.steps) {
+      if (new Set(targets).size !== targets.length) throw new CanvasBoardError('invalid', 'duplicate animation target in step')
+      for (const id of targets) {
+        if (!live.has(id)) throw new CanvasBoardError('invalid', `unknown element ${id} in animation`)
+      }
+      totalMs += durationMs
+    }
+    if (totalMs > 120_000) throw new CanvasBoardError('invalid', 'animation exceeds 120 seconds')
+    board.animation = parsed.data
+  } else if (board.animation) {
+    const steps = board.animation.steps
+      .map((step) => ({ ...step, targets: step.targets.filter((id) => live.has(id)) }))
+      .filter((step) => step.targets.length > 0)
+    board.animation = { ...board.animation, steps }
+  }
+  if (!board.animation?.steps.length) delete board.animation
 }
 
 function newElementId(): string {
@@ -195,7 +233,7 @@ export class CanvasBoardStore {
 
   constructor(private readonly dir: string, private readonly nowIso: () => string = () => new Date().toISOString()) {}
 
-  async create(title: string, elements: readonly Record<string, unknown>[] = []): Promise<CanvasBoard> {
+  async create(title: string, elements: readonly Record<string, unknown>[] = [], animation?: CanvasAnimation): Promise<CanvasBoard> {
     if (elements.length > CANVAS_MAX_ELEMENTS) throw new CanvasBoardError('too_large', 'too many elements')
     const normalized = elements.map(normalizeSkeleton)
     const ids = new Set<string>()
@@ -217,7 +255,7 @@ export class CanvasBoardStore {
       pending: elements.length > 0,
       recentOperations: []
     }
-    return this.serialize(() => this.write(board))
+    return this.serialize(() => this.write(board, animation))
   }
 
   async read(boardId: string): Promise<CanvasBoard> {
@@ -257,7 +295,8 @@ export class CanvasBoardStore {
     boardId: string
     expectedRevision?: number
     operationId?: string
-    operations: readonly CanvasOperation[]
+    operations?: readonly CanvasOperation[]
+    animation?: CanvasAnimation
   }): Promise<{ board: CanvasBoard; replayed: boolean }> {
     return this.serialize(async () => {
       const board = await this.read(input.boardId)
@@ -265,20 +304,24 @@ export class CanvasBoardStore {
       if (input.expectedRevision !== undefined && input.expectedRevision !== board.revision) {
         throw new CanvasBoardError('conflict', `board is at revision ${board.revision}`, board.revision)
       }
+      const operations = input.operations ?? []
+      if (!operations.length && input.animation === undefined) {
+        throw new CanvasBoardError('invalid', 'provide operations or animation')
+      }
       let elements = board.elements
-      for (const operation of input.operations) elements = applyOperation(elements, operation)
+      for (const operation of operations) elements = applyOperation(elements, operation)
       if (elements.length > CANVAS_MAX_ELEMENTS) throw new CanvasBoardError('too_large', 'too many elements')
       const next: CanvasBoard = {
         ...board,
         elements,
-        pending: board.pending || input.operations.some((operation) => operation.op !== 'delete'),
+        pending: board.pending || operations.some((operation) => operation.op !== 'delete'),
         revision: board.revision + 1,
         updatedAt: this.nowIso(),
         recentOperations: input.operationId
           ? [...board.recentOperations, input.operationId].slice(-MAX_RECENT_OPERATIONS)
           : board.recentOperations
       }
-      return { board: await this.write(next), replayed: false }
+      return { board: await this.write(next, input.animation), replayed: false }
     })
   }
 
@@ -321,7 +364,8 @@ export class CanvasBoardStore {
     return join(this.dir, `${boardId}.json`)
   }
 
-  private async write(board: CanvasBoard): Promise<CanvasBoard> {
+  private async write(board: CanvasBoard, animation?: CanvasAnimation): Promise<CanvasBoard> {
+    reconcileAnimation(board, animation)
     const serialized = JSON.stringify(board)
     if (Buffer.byteLength(serialized, 'utf8') > CANVAS_MAX_BOARD_BYTES) {
       throw new CanvasBoardError('too_large', 'board exceeds 6 MiB')

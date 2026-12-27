@@ -82,6 +82,24 @@ it('requires a private per-project grant and recovers watermarks without skippin
   expect(await f.memoryStore.list({ agent: { agentId: f.agentId, manage: true } })).toHaveLength(0)
 })
 
+it('skips mixed workspaces before reading a body, then rechecks scope at approval', async () => {
+  const f = await fixture()
+  await grantSupport(f)
+  await f.seed('mixed'); await f.seed('single')
+  const store = f.h.threadStore
+  const mixed = (await store.get('mixed'))!, single = (await store.get('single'))!
+  await store.upsert({ ...mixed, additionalWorkspaces: [f.other] })
+  const read = vi.spyOn(store, 'get')
+  await f.scheduler().tick(now)
+  expect(read).not.toHaveBeenCalledWith('mixed')
+  const jobs = await f.candidates()
+  expect(jobs.map(job => job.value.codeImport?.threadId)).toEqual(['single'])
+  await store.upsert({ ...single, additionalWorkspaces: [f.other] })
+  await expect(decideAgentMemoryCandidate(f.rooms.agentMemory, f.agentId, jobs[0].id,
+    { decision: 'allow', clientRequestId: 'stale', expectedRevision: jobs[0].revision })).rejects.toThrow()
+  expect(await f.memoryStore.list({ agent: { agentId: f.agentId, manage: true } })).toEqual([])
+})
+
 it('limits a pass and survives shutdown while waiting for a page', async () => {
   const f = await fixture()
   for (let i = 0; i < 6; i++) await f.seed('page-' + i, 10 + i)
@@ -159,14 +177,14 @@ it('quarantines only affected summaries, preserving locked records and facts at 
   const conflict = reviewProjectMemories([active, { ...active, id: 'racing' }, clean], now)
   expect(conflict.conflicts).toBe(1)
   expect(conflict.stale.map(r => r.id)).toEqual([clean.id])
-  await f.set(true); await f.scheduler().tick(now)
+  await grantSupport(f); await f.scheduler().tick(now)
   for (const record of [mixed, child]) expect((await f.memoryStore.get(record.id))?.disabledAt).toBeTruthy()
   for (const record of [locked, foreign, clean, active, expired]) expect((await f.memoryStore.get(record.id))?.revision).toBe(record.revision)
 })
 
 it('rebuilds a stale summary only from its still-approved project facts without copying old prose', async () => {
   const f = await fixture()
-  await f.set(true); await f.seed('approved')
+  await grantSupport(f); await f.seed('approved')
   await f.scheduler().tick(now)
   const [job] = await f.candidates()
   await decideAgentMemoryCandidate(f.rooms.agentMemory, f.agentId, job.id,
@@ -190,9 +208,30 @@ it('rebuilds a stale summary only from its still-approved project facts without 
   expect((await f.memoryStore.get(summary.id))?.disabledAt).toBeTruthy()
 })
 
+function grantSupport({ rooms, roomId, agentId, projectId }: Awaited<ReturnType<typeof fixture>>) {
+  return setMemoryMaintenance(rooms, agentId, { conversationId: roomId, clientRequestId: 'support',
+    enabled: true, mode: 'reinforce', projectId })
+}
+
+it('starts in review-only mode and can be stopped without revealing a removed directory', async () => {
+  const f = await fixture()
+  expect(await f.set(true)).toMatchObject({ mode: 'review' })
+  await f.seed('a', 30); await f.scheduler().tick(now)
+  const [first] = await f.candidates()
+  await decideAgentMemoryCandidate(f.rooms.agentMemory, f.agentId, first.id,
+    { decision: 'allow', clientRequestId: 'approved', expectedRevision: first.revision })
+  await f.seed('b', 15); await f.scheduler().tick(now + 11 * minute)
+  expect((await f.candidates()).find(c => c.value.codeImport?.threadId === 'b')?.value).toMatchObject({ status: 'pending', changeKind: 'reinforce' })
+  await f.rooms.workbench.directory.set({ codeProjects: [], workRoots: [] })
+  expect((await f.list()).stopOnly).toEqual([{ projectId: f.projectId, enabled: true, stopOnly: true }])
+  await expect(grantSupport(f)).rejects.toThrow()
+  await f.set(false, 'stop')
+  expect((await f.list()).stopOnly).toEqual([])
+})
+
 it('only auto-reinforces identical approved facts from independent tasks and allows withdrawing that support', async () => {
   const f = await fixture()
-  await f.set(true); await f.seed('a', 30)
+  await grantSupport(f); await f.seed('a', 30)
   await f.scheduler().tick(now)
   const [first] = await f.candidates()
   expect(first.value.status).toBe('pending')

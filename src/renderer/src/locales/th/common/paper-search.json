@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "ค้นหาหลายรอบ ติดตามการอ้างอิง แล้วสรุปรายการแนะนำ",
   "paperSearchModeHint_direct": "ค้นหาหลายแหล่งในคราวเดียว ได้ผลทันที",
   "paperSearchModeLabel": "โหมดการค้นหา",
-  "paperSearchSeedAgent": "ส่งให้เอเจนต์เป็นต้นทาง",
-  "paperSearchSeedAgentHint": "เริ่มการค้นหาด้วยเอเจนต์โดยใช้บทความที่เลือกเป็นจุดเริ่มต้น",
+  "paperSearchSeedAgent": "วิจัยจากบทความที่เลือก",
+  "paperSearchSeedAgentHint": "เริ่มร่างการวิจัยโดยใช้บทความที่เลือกจากผลลัพธ์เหล่านี้",
   "paperSearchSeedPrompt": "บทความต้นทาง (เริ่มจากเหล่านี้แล้วหางานที่เกี่ยวข้อง):",
   "paperToolInPool": "{{count}} รายการ · เข้าพูลใหม่ {{fresh}}"
 }

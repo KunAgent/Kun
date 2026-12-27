@@ -6,11 +6,13 @@ import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-ser
 import type { ApprovedSetupStep } from '../workspace-tasks/setup-runner.js'
 import { BoundedLog } from '../workspace-tasks/setup-runner.js'
 import { spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
+import { verificationEnv, withVerificationSlot } from '../process/verification-queue.js'
 import { shellSpawnEnv } from '../adapters/tool/builtin-shell-utils.js'
 import { reportLanguage, type ReportLanguage } from './user-report.js'
 import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 import { reviewRevisionValidity } from '../contracts/review-revision.js'
 import { errorMessage } from '../shared/value-utils.js'
+import { approvalHint, checkFingerprint } from './ultra-quality.js'
 
 /**
  * Host-originated quality checks: the approved `worktree.checks`
@@ -49,9 +51,19 @@ export type RunWorkspaceChecksResult = {
   userReport: string
 }
 
+type WorkspaceCheckInput = { teamId: string; workerId: string; names?: string[]; signal?: AbortSignal }
+
 export async function runWorkspaceChecks(
   deps: WorkspaceCheckRunnerDeps,
-  input: { teamId: string; workerId: string; names?: string[]; signal?: AbortSignal }
+  input: WorkspaceCheckInput
+): Promise<RunWorkspaceChecksResult> {
+  // Resolve workspace, dispatch, approval and revision only after admission.
+  return withVerificationSlot(input.signal ?? new AbortController().signal, () => runAdmittedChecks(deps, input))
+}
+
+async function runAdmittedChecks(
+  deps: WorkspaceCheckRunnerDeps,
+  input: WorkspaceCheckInput
 ): Promise<RunWorkspaceChecksResult> {
   const language = reportLanguage(deps.language?.())
   const team = await deps.teams.get(input.teamId).catch(() => null)
@@ -69,17 +81,17 @@ export async function runWorkspaceChecks(
     return { ok: false, refusal: 'workspace_not_ready', userReport: say(language, `工作区状态为 ${workspace.state}，不能运行检查。`, `Workspace state is ${workspace.state}; checks cannot run.`) }
   }
   const dispatch = (await deps.dispatches.list(input.teamId))
-    .filter((entry) => entry.workerId === input.workerId)
+    .filter((entry) => entry.workerId === input.workerId && entry.prelaunchDisposition !== 'skipped')
     .at(-1)
   if (!dispatch) {
     return { ok: false, refusal: 'no_dispatch', userReport: say(language, '该 worker 还没有派活记录。', 'The worker has no dispatch to attach checks to.') }
   }
-  const declared = await deps.approvedChecks(workspace.sourceRoot)
+  const declared = await deps.approvedChecks(workspace.sourceRoot).catch(() => [])
   const wanted = input.names?.length
     ? declared.filter((step) => input.names!.includes(step.name))
     : [...declared]
   if (!wanted.length) {
-    return { ok: false, refusal: 'no_approved_checks', userReport: say(language, '没有已批准且匹配的检查命令。', 'No approved check commands match.') }
+    return { ok: false, refusal: 'no_approved_checks', userReport: approvalHint(language === 'zh') }
   }
 
   const beforeRevision = await captureReviewRevision(workspace.workspaceId, workspace.path)
@@ -99,7 +111,7 @@ export async function runWorkspaceChecks(
     const code = await spawn(step.command, step.args, {
       cwd: workspace.path,
       // Repo-declared commands never see Kun tokens or provider credentials.
-      env: (deps.env ?? (() => shellSpawnEnv(process.env)))(),
+      env: verificationEnv(deps.env?.() ?? shellSpawnEnv(process.env)),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     }).then(
@@ -113,9 +125,9 @@ export async function runWorkspaceChecks(
     const detail = `exit ${code === null ? 'timeout' : code === 'spawn-error' ? 'spawn failed' : code} · ${durationMs}ms`
     checks.push({
       name: step.name,
-      status: code === 0 ? 'passed' : 'failed',
+      status: input.signal?.aborted ? 'skipped' : code === 0 ? 'passed' : 'failed',
       source: 'host',
-      detail
+      detail: `${detail} · check-sha256:${checkFingerprint(step)}`
     })
     if (code !== 0) log.line(`[check] "${step.name}" ${detail}`)
   }
@@ -156,6 +168,9 @@ export async function runWorkspaceChecks(
     return { ok: false, refusal: 'no_dispatch', userReport: say(language, '派活记录已变化，检查结果未写入。', 'The dispatch changed; check results were not recorded.') }
   }
   const failed = checks.filter((check) => check.status === 'failed').length
+  const skipped = checks.filter((check) => check.status === 'skipped').length
+  const passed = checks.length - failed - skipped
+  const retry = failed || skipped || revision.completeness !== 'complete'
   return {
     ok: true,
     checks,
@@ -163,8 +178,8 @@ export async function runWorkspaceChecks(
     ...(stored ? { logArtifactId: stored.meta.id } : {}),
     userReport: say(
       language,
-      failed ? `检查完成：${checks.length - failed} 过、${failed} 失败。` : `检查完成：${checks.length} 项全部通过。`,
-      failed ? `Checks done: ${checks.length - failed} passed, ${failed} failed.` : `Checks done: all ${checks.length} passed.`
+      retry ? `检查完成：${passed} 通过、${failed} 失败、${skipped} 跳过。请修复失败项并确保版本稳定，再运行 workspace_run_checks。` : `检查完成：${checks.length} 项全部通过。`,
+      retry ? `Checks done: ${passed} passed, ${failed} failed, ${skipped} skipped. Fix failures and rerun workspace_run_checks on a stable revision.` : `Checks done: all ${checks.length} passed.`
     )
   }
 }
@@ -192,6 +207,7 @@ function waitForExit(
     }, timeoutMs)
     const onAbort = () => kill()
     signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
     child.once('error', (error) => append(`${error.message}\n`))
     child.once('close', (code) => {
       clearTimeout(timer)

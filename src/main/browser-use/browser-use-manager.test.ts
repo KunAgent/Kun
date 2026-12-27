@@ -174,6 +174,7 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
     }),
     stop: vi.fn(),
     getURL: () => currentUrl,
+    isLoadingMainFrame: () => false,
     getZoomFactor: () => 1,
     getTitle: () => currentTitle,
     capturePage: vi.fn(async () => image),
@@ -336,6 +337,24 @@ describe('BrowserUseManager', () => {
     expect(JSON.stringify(harness.manager.auditSnapshot())).not.toContain('secret=redacted')
   })
 
+  it('binds reading to the approved manual tab, turn, window and URL', async () => {
+    const h = fakeHarness()
+    await openAuthorized(h)
+    const { sessionId, tabs } = h.manager.stateForThread('thread-1')
+    const target = {
+      kind: 'browser' as const, threadId: 'thread-1', turnId: 'turn-1', sessionId: sessionId!,
+      tabId: tabs[0].id, url: tabs[0].sanitizedUrl
+    }
+    const window = h.window as never
+    expect(() => h.manager.readerTarget(target, window)).toThrow()
+    h.manager.setControlOwner('thread-1', 'manual', 'turn-1')
+    expect(h.manager.readerTarget(target, window).guest).toBe(h.webContents)
+    expect(() => h.manager.readerTarget(target, {} as never)).toThrow()
+    for (const field of ['sessionId', 'turnId', 'tabId', 'url']) {
+      expect(() => h.manager.readerTarget({ ...target, [field]: 'stale' }, window)).toThrow()
+    }
+  })
+
   it('keeps manual control when the preview is hidden but still supervised', async () => {
     const h = fakeHarness()
     await openAuthorized(h)
@@ -358,15 +377,69 @@ describe('BrowserUseManager', () => {
     })
   })
 
+  it('keeps open + snapshot together across a public short-link redirect without replaying the load', async () => {
+    const h = fakeHarness()
+    const landing = 'https://blog.example/article?token=secret'
+    const commit = h.webContents.loadURL.getMockImplementation()!
+    h.webContents.loadURL.mockImplementationOnce(async () => {
+      const event = { preventDefault: vi.fn(), isMainFrame: true, url: landing }
+      h.emitWebContents('will-redirect', event, landing, false, true)
+      if (event.preventDefault.mock.calls.length) throw new Error('ERR_FAILED (-2)')
+      const beforeRequest = h.webContents.session.webRequest.onBeforeRequest.mock.calls.at(-1)![1]
+      const callback = vi.fn()
+      beforeRequest({ resourceType: 'mainFrame', url: landing, method: 'GET', webContentsId: h.webContents.id }, callback)
+      expect(callback).toHaveBeenCalledWith({ cancel: false })
+      h.setTitle('Article')
+      h.setTarget({ role: 'StaticText', name: 'Article body', localName: 'p', nodeName: 'P', attributes: [] })
+      await commit(landing)
+    })
+    const result = await h.manager.execute('thread-1', 'turn-1', {
+      action: 'batch', steps: [{ action: 'open', url: 'https://t.co/example' }, { action: 'snapshot' }]
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      steps: [{ code: 'opened' }, { code: 'snapshot' }],
+      snapshot: {
+        origin: 'https://blog.example',
+        sanitizedUrl: 'https://blog.example/article',
+        title: 'Article',
+        nodes: [{ role: 'StaticText', name: 'Article body' }]
+      }
+    })
+    expect(h.webContents.loadURL).toHaveBeenCalledOnce()
+    expect(h.manager.auditSnapshot()).toContainEqual(expect.objectContaining({
+      action: 'auto-grant-public-origin', origin: 'https://blog.example', decision: 'allowed'
+    }))
+    expect(JSON.stringify([result, h.manager.auditSnapshot()])).not.toContain('token=secret')
+  })
+
+  it.each(['http://127.0.0.1:3000/', 'https://metadata.google.internal/', 'https://user:pass@other.example/'])(
+    'does not auto-grant an unsafe redirect to %s', async (url) => {
+      const h = fakeHarness()
+      await openAuthorized(h)
+      const event = { preventDefault: vi.fn(), isMainFrame: true, url }
+      h.emitWebContents('will-redirect', event, url, false, true)
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+      await expectNoAdditionalCall(h.webContents.loadURL, 1)
+      expect(h.manager.auditSnapshot().filter((record) => record.action === 'auto-grant-public-origin')).toHaveLength(1)
+    }
+  )
+
+  it('never turns a subframe redirect into a new top-level origin grant or load', async () => {
+    const h = fakeHarness()
+    await openAuthorized(h)
+    const event = { preventDefault: vi.fn(), isMainFrame: false, url: 'https://frame.example/' }
+    h.emitWebContents('will-redirect', event, event.url, false, false)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    await expectNoAdditionalCall(h.webContents.loadURL, 1)
+    expect(h.manager.auditSnapshot().some((record) => record.origin === 'https://frame.example')).toBe(false)
+  })
+
   it('stops a cross-origin redirect and asks for a new exact-origin decision', async () => {
     const harness = fakeHarness({ approvalMode: 'always-ask' })
     await openAuthorized(harness)
-    const redirectEvent = { preventDefault: vi.fn() }
-    harness.emitWebContents(
-      'will-redirect',
-      redirectEvent,
-      'https://other.example/landing?token=secret'
-    )
+    const redirectEvent = { preventDefault: vi.fn(), isMainFrame: true, url: 'https://other.example/landing?token=secret' }
+    harness.emitWebContents('will-redirect', redirectEvent, redirectEvent.url, false, true)
 
     await vi.waitFor(() => {
       expect(harness.manager.stateForThread('thread-1').pendingOriginConsent?.origin)
@@ -381,6 +454,39 @@ describe('BrowserUseManager', () => {
       requestId: request.id,
       decision: 'deny'
     })
+    await expectNoAdditionalCall(harness.webContents.loadURL, 1)
+  })
+
+  it.each(['allow-once', 'deny'] as const)('isolates a local preview in public mode: %s', async (decision) => {
+    const { manager, window, proxy, settings } = fakeHarness()
+    const origin = 'http://127.0.0.1:49851'
+    const state = () => manager.stateForThread('thread-1')
+    const open = (url: string) => manager.execute('thread-1', 'turn-1', { action: 'open', url })
+    const pending = open(`${origin}/preview`)
+    await vi.waitFor(() => expect(state().lifecycle).toBe('mount-required'))
+    manager.mount('thread-1', window as never, { x: 0, y: 0, width: 800, height: 600 }, true)
+    await vi.waitFor(() => expect(state().pendingOriginConsent).toMatchObject({
+      mode: 'local-development', origin
+    }))
+    expect(proxy.start).not.toHaveBeenCalled()
+    expect(state().mode).toBe('public')
+    manager.decideOrigin({ threadId: 'thread-1', requestId: state().pendingOriginConsent!.id, decision })
+    if (decision === 'deny') {
+      await expect(pending).resolves.toMatchObject({ code: 'origin_denied' })
+      expect(proxy.start).not.toHaveBeenCalled()
+      expect(state().mode).toBe('public')
+      await expect(open('https://example.com')).resolves.toMatchObject({ ok: true })
+      await expect(open(origin)).resolves.toMatchObject({ code: 'non_public_destination' })
+    } else {
+      await expect(pending).resolves.toMatchObject({ code: 'opened' })
+      expect(state().mode).toBe('local-development')
+      await expect(open('http://127.0.0.1:49852')).resolves.toMatchObject({ code: 'local_origin_mismatch' })
+      await expect(open('https://example.com')).resolves.toMatchObject({ code: 'local_origin_required' })
+    }
+    expect(settings.mode).toBe('public')
+    await manager.execute('thread-1', 'turn-1', { action: 'close' })
+    expect(state().mode).toBe('public')
+    expect(proxy.stop).toHaveBeenCalled()
   })
 
   it('still requires exact-origin approval in local-development mode', async () => {

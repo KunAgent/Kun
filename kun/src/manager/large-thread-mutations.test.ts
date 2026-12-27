@@ -78,6 +78,7 @@ it('settles and recovers a thread larger than the real Manager HTTP limit withou
     })
     await expect(turns.interruptTurn({ threadId, turnId: activeTurn.id })).resolves.toEqual({ status: 'aborted' })
     expect((await threadStore.getMetadata(threadId))?.status).toBe('idle')
+    expect(await threadStore.settledRestartThreadIds([threadId])).toEqual([threadId])
     expect(readIndex()).toEqual({ message_count: 66, preview: 'Continue' })
 
     // Simulate a persisted running turn with no owner after process restart.
@@ -86,6 +87,7 @@ it('settles and recovers a thread larger than the real Manager HTTP limit withou
       ...thread, status: 'running',
       turns: thread.turns.map((turn) => turn.id === activeTurn.id ? activeTurn : turn)
     })
+    expect(await threadStore.settledRestartThreadIds([threadId])).toEqual([])
     expect(await turns.reconcileOrphanedTurns()).toEqual([{ threadId, turnId: activeTurn.id }])
     expect((await threadStore.getMetadata(threadId))?.turns[1].status).toBe('failed')
     const recovered = await store.sessionStore.loadItems(threadId)

@@ -11,14 +11,20 @@ export function assertMemoryRevision(record: MemoryRecord, expected?: number): v
   if (expected !== undefined && expected !== record.revision) throw new MemoryRevisionConflictError()
 }
 
-export function revisionSnapshot(record: MemoryRecord): MemoryRevision['snapshot'] {
-  return MemoryRevisionSnapshot.parse({
+// JSON omits undefined keys. Enumerate them again on restore so that a missing
+// bound means "unbounded", not "inherit the bound from the current revision".
+function snapshotFields(record: MemoryRevision['snapshot']) {
+  return {
     factKey: record.factKey, normalizedValue: record.normalizedValue,
     content: record.content, tags: record.tags, type: record.type, authority: record.authority,
     confidence: record.confidence, importance: record.importance, sources: record.sources,
     observedAt: record.observedAt, expiresAt: record.expiresAt, validFrom: record.validFrom,
     validTo: record.validTo, disabledAt: record.disabledAt, agentContext: record.agentContext, consolidation: record.consolidation
-  })
+  }
+}
+
+export function revisionSnapshot(record: MemoryRecord): MemoryRevision['snapshot'] {
+  return MemoryRevisionSnapshot.parse(snapshotFields(record))
 }
 
 /** Keep revision snapshots in the same atomic canonical write as their current state. */
@@ -41,8 +47,9 @@ export function rollbackMemory(current: MemoryRecord, targetRevision: number, no
     throw new MemoryRevisionConflictError('rollback cannot change memory ownership')
   }
   return reviseMemory(current, MemoryRecord.parse({
-    ...current, ...entry.snapshot,
-    factKey: entry.snapshot.factKey, normalizedValue: entry.snapshot.normalizedValue,
+    ...current, ...snapshotFields(entry.snapshot),
+    disabledAt: current.disabledAt ?? entry.snapshot.disabledAt,
+    consolidation: entry.snapshot.consolidation ?? current.consolidation,
     agentContext: current.agentContext ? { ...current.agentContext, locked: true } : undefined,
     updatedAt: now
   }), 'rollback')

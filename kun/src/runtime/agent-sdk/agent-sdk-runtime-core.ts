@@ -11,6 +11,7 @@ import {
 } from './sdk-tool-bridge.js'
 import { composeSdkTurnText } from './sdk-context-assembler.js'
 import type { SdkQueryResult } from './sdk-protocol.js'
+import { SdkLiveSteering } from './sdk-live-steering.js'
 import type { DelegatedRuntimeCapabilities } from '../delegated-turn-runtime.js'
 import { capabilitiesV2FromLegacy } from '../../harness/effective-capabilities.js'
 import { CLAUDE_CODE_CAPABILITIES } from '../../harness/builtin-harnesses.js'
@@ -53,6 +54,7 @@ import {
   abortError,
   awaitAbortable,
   closeIterator,
+  completeSdkOccupancy,
   sdkResultTurnCount
 } from './agent-sdk-runtime-stream.js'
 import { decideSdkBuiltinSandbox } from './agent-sdk-runtime-sandbox.js'
@@ -72,7 +74,7 @@ export class AgentSdkRuntime {
 
   capabilities(providerId: string | undefined): DelegatedRuntimeCapabilities | undefined {
     if (!this.handlesProvider(providerId)) return undefined
-    return agentSdkCapabilities()
+    return agentSdkCapabilities(typeof this.deps.openDelegatedSteering === 'function')
   }
 
   async runTurn(
@@ -136,11 +138,12 @@ export class AgentSdkRuntime {
 
     const limits = normalizeTurnLimits(this.deps.getTurnLimits?.())
     const sdkStreamLimits = this.deps.getSdkStreamLimits?.()
+    let resumeSessionId = ctx.resumeSessionId
     const mapper = new SdkEventMapper({
       threadId,
       turnId,
       ...(ctx.billingKind ? { billingKind: ctx.billingKind, model: ctx.model } : {}),
-      nextId: (p) => this.deps.nextId(p), resumedQuery: () => Boolean(ctx.resumeSessionId),
+      nextId: (p) => this.deps.nextId(p), resumedQuery: () => Boolean(resumeSessionId),
       streamLimits: {
         ...sdkStreamLimits,
         // A delegated SDK assistant message is one native model step. Keep the
@@ -166,6 +169,12 @@ export class AgentSdkRuntime {
     const abort = new AbortController()
     const maxWallTimeMs = limits.maxWallTimeMs
     let timedOut = false
+    let guidance: SdkLiveSteering | undefined
+    const openGuidance = () => {
+      const steering = this.deps.openDelegatedSteering?.(threadId, turnId)
+      return steering && new SdkLiveSteering(steering, abort, () => deltaEvents.flush(),
+        async ids => this.deps.resolveSteeringImages?.(threadId, ctx.workspace, ids))
+    }
     let activeStream: SdkQueryResult | undefined
     let activeStreamInterrupted = false
     const interruptActiveStream = (): void => {
@@ -203,6 +212,7 @@ export class AgentSdkRuntime {
 
     try {
       if (abort.signal.aborted) throw abortError(abort.signal)
+      guidance = openGuidance()
       const sdk = await awaitAbortable(() => this.deps.loadSdk(), abort.signal)
 
       // Bridge kun-exclusive tools into an in-process MCP server.
@@ -235,7 +245,6 @@ export class AgentSdkRuntime {
         }
         return result
       })
-      let resumeSessionId = ctx.resumeSessionId
       let activeRebaseReason = ctx.sessionPreparation?.rebaseReason
       const buildOptions = (maxTurns?: number) => assembleSdkOptions({
           cwd: ctx.workspace,
@@ -263,9 +272,11 @@ export class AgentSdkRuntime {
           // instance across independent query transports is not guaranteed to be
           // reconnectable by the Agent SDK.
           mcpServers: bridged.length ? { kun: toSdkMcpServer(sdk, bridged) } : undefined,
-          canUseTool: buildCanUseTool((name, input) => {
+          canUseTool: buildCanUseTool(async (name, input) => {
             const sandboxDecision = decideSdkBuiltinSandbox(name, input, ctx)
             if (sandboxDecision) return sandboxDecision
+            await deltaEvents.flush()
+            if (abort.signal.aborted) return { allow: false, message: 'Turn cancelled', interrupt: true }
             return this.deps.decideToolApproval(threadId, turnId, name, input, abort.signal)
           }),
           baseEnv: {
@@ -287,8 +298,9 @@ export class AgentSdkRuntime {
       // A compatible native session already owns prior context. Portable
       // history is sent only when seeding a new generation.
       const composeTurnText = (): string => composeSdkTurnText(ctx, Boolean(resumeSessionId))
-      const capabilities = agentSdkCapabilities()
+      const capabilities = agentSdkCapabilities(Boolean(guidance))
       const capabilitiesV2 = capabilitiesV2FromLegacy(capabilities, CLAUDE_CODE_CAPABILITIES)
+      if (!guidance) delete capabilitiesV2.facts.steering
       await this.deps.recordEvent({
         kind: 'delegated_runtime',
         threadId,
@@ -332,6 +344,7 @@ export class AgentSdkRuntime {
       let completionGateFailed = false
       let stepLimitFailed = false
       let sdkTurnsUsed = 0
+      let followUp: Awaited<ReturnType<SdkLiveSteering['followUp']>>
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const remainingTurns = limits.maxSteps === undefined
           ? undefined
@@ -340,8 +353,12 @@ export class AgentSdkRuntime {
           stepLimitFailed = true
           break
         }
+        abort.signal.throwIfAborted()
+        if (guidance?.isSealed) guidance = openGuidance()
         const composedText = composeTurnText()
-        const attemptText = attempt === 0
+        const attemptText = followUp
+          ? resumeSessionId ? followUp.text : `${composedText}\n\n${followUp.text}`
+          : attempt === 0
           ? composedText
           : graphRecoveryPhase
             ? delegatedGraphRecoveryInstruction(
@@ -349,14 +366,11 @@ export class AgentSdkRuntime {
                 graphPlanRepairFeedback
               )
             : `${composedText}\n\n${svgCompletionRecoveryInstruction(svgCompletion)}`
-        const prompt = (
-          ctx.images &&
-          ctx.images.length > 0 &&
-          !(ctx.graphPhase && attempt > 0)
-        )
-          ? userMessageStream(attemptText, ctx.images)
-          : attemptText
+        const images = followUp
+          ? [...(!resumeSessionId ? ctx.images ?? [] : []), ...followUp.images ?? []]
+          : ctx.graphPhase && attempt > 0 ? undefined : ctx.images
         const options = buildOptions(remainingTurns)
+        if (guidance) options.extraArgs = { ...options.extraArgs, 'replay-user-messages': null }
         options.spawnClaudeCodeProcess = createOwnedSdkProcessSpawner(() => this.deps.readiness?.validateTurn(threadId, turnId, abort.signal, ctx.harnessRoute) ?? Promise.resolve())
         mapper.beginQuery()
         let attemptFinalSeen = false
@@ -373,7 +387,7 @@ export class AgentSdkRuntime {
           contextInstructions: ctx.contextInstructions ?? [],
           redactedRequestValues: ctx.redactedRequestValues ?? [],
           tools: selectedKunTools,
-          images: (ctx.images ?? []).map((image) => ({ mediaType: image.mediaType })),
+          images: (images ?? []).map((image) => ({ mediaType: image.mediaType })),
           approvalPolicy: ctx.approvalPolicy,
           sandboxMode: ctx.sandboxMode,
           oauthToken: ctx.oauthToken,
@@ -391,6 +405,9 @@ export class AgentSdkRuntime {
         try {
           if (this.deps.readiness && !ctx.harnessRoute) throw new Error('Agent launch has no resolved SDK profile')
           await this.deps.readiness?.validateTurn(threadId, turnId, abort.signal, ctx.harnessRoute)
+          abort.signal.throwIfAborted()
+          const prompt = guidance?.prompt({ text: attemptText, images }) ??
+            (images?.length ? userMessageStream(attemptText, images) : attemptText)
           const stream = sdk.query({ prompt, options })
           activeStream = stream
           activeStreamInterrupted = false
@@ -404,11 +421,16 @@ export class AgentSdkRuntime {
               interruptActiveStream()
               break
             }
+            const mapped = mapper.map(message)
+            const occupancy = message.type === 'result' && guidance && ctx.contextProfile && mapper.getFinal()?.status === 'completed'
+              ? completeSdkOccupancy(stream, mapper.getContextOccupancy(), abort.signal)
+              : undefined
+            guidance?.observe(message)
             if (message.type === 'result') {
               attemptFinalSeen = true
               attemptTurns = sdkResultTurnCount(message)
             }
-            for (const draft of observeSdkMessage(threadId, turnId, message, mapper.map(message))) {
+            for (const draft of observeSdkMessage(threadId, turnId, message, mapped)) {
               captureAgentSdkTraceDraft(trace, draft)
               const delta = assistantDeltaOf(draft)
               if (delta) {
@@ -438,7 +460,7 @@ export class AgentSdkRuntime {
             // `result` is terminal and already carries usage/final status. Give
             // the Query a bounded chance to clean up before a recovery query starts.
             if (attemptFinalSeen) {
-              const live = mapper.getContextOccupancy()
+              const live = occupancy ? await occupancy : mapper.getContextOccupancy()
               if (live) await recordContextSnapshot(live)
               const closed = await closeIterator(iterator, abort.signal)
               if (!closed) interruptActiveStream()
@@ -472,6 +494,7 @@ export class AgentSdkRuntime {
           }
           trace = undefined
         } catch (error) {
+          guidance?.stop()
           await finishAgentSdkTrace(trace, {
             kind: 'error',
             error: new Error(sanitizeAgentSdkError(error, ctx.oauthToken))
@@ -480,6 +503,7 @@ export class AgentSdkRuntime {
           if (resumeSessionId && !attemptMessageSeen && !abort.signal.aborted) {
             resumeSessionId = undefined
             activeRebaseReason = 'native_state_unavailable'
+            try { activeStream?.close?.() } catch { /* rejected transport */ }
             activeStream = undefined
             const rejected = await this.deps.rejectResume?.(threadId, turnId)
             if (rejected) ctx.sessionPreparation = rejected
@@ -524,6 +548,11 @@ export class AgentSdkRuntime {
         if (attemptFinalSeen && mapper.getFinal()?.status === 'failed') break
         if (signal.aborted || abort.signal.aborted) {
           break
+        }
+        followUp = await guidance?.followUp()
+        if (followUp) {
+          attempt -= 1
+          continue
         }
         if (ctx.graphPhase) {
           if (attempt > 0) break
@@ -585,6 +614,8 @@ export class AgentSdkRuntime {
       }
 
       await deltaEvents.flush()
+      await guidance?.finish()
+      abort.signal.throwIfAborted()
       // Some SDK versions omit a fresh init/session message when resuming.
       // A successful resumed query still advances the already validated native
       // session, so retain that ID instead of downgrading the binding.
@@ -629,6 +660,7 @@ export class AgentSdkRuntime {
       } catch (deltaError) {
         failure = deltaError
       }
+      try { await guidance?.finish() } catch (steeringError) { failure = steeringError }
       if (signal.aborted) {
         interruptActiveStream()
         await this.deps.finishTurn(threadId, turnId, 'aborted')

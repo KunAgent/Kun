@@ -41,8 +41,8 @@ export function paperCiteKey(
   if (declared && !taken.has(declared)) return declared
   const base = citeKeyBase(meta)
   if (!taken.has(base)) return base
-  for (let i = 98 /* 'b' */; ; i += 1) {
-    const candidate = `${base}-${String.fromCharCode(i)}`
+  for (let i = 2; ; i += 1) {
+    const candidate = `${base}-${i <= 26 ? String.fromCharCode(96 + i) : i}`
     if (!taken.has(candidate)) return candidate
   }
 }
@@ -76,15 +76,41 @@ export function paperBibtexEntry(meta: PaperUnitMetaV2, citeKey: string): string
   return `@${type}{${citeKey},\n${body}\n}`
 }
 
-/** Whole-library `.bib` text with a trailing newline; dedupes cite keys. */
-export function generatePaperBibtex(metas: readonly PaperUnitMetaV2[]): string {
-  const taken = new Set<string>()
-  const chunks: string[] = []
-  for (const meta of metas) {
-    const key = paperCiteKey(meta, taken)
-    taken.add(key)
-    chunks.push(paperBibtexEntry(meta, key))
+export class PaperCitationConflict extends Error {
+  constructor(readonly key: string, readonly titles: string[]) {
+    super(`BibTeX: ${key} — ${titles.join(' / ')}`)
   }
+}
+
+/** Reserve authored, imported and evidence keys before assigning provisional keys. */
+export function generatePaperBibtex(metas: readonly PaperUnitMetaV2[]): string {
+  const reserved = new Map<string, string>()
+  const fixed = metas.map((meta) => {
+    const raw = meta.bibtex?.trim()
+    let key = meta.citeKey?.trim()
+    if (raw) {
+      const entries = parseBibtexEntries(raw)
+      if (entries.length !== 1 || !/[})]$/.test(entries[0].raw.trim())) {
+        throw new Error(`Invalid BibTeX record: ${meta.title}`)
+      }
+      const imported = entries[0].citeKey
+      if (key && imported !== key) throw new PaperCitationConflict(`${key} / ${imported}`, [meta.title])
+      key = imported
+    }
+    if (key) {
+      const normalized = key.toLowerCase()
+      const previous = reserved.get(normalized)
+      if (previous !== undefined) throw new PaperCitationConflict(key, [previous, meta.title])
+      reserved.set(normalized, meta.title)
+    }
+    return key
+  })
+  const taken = new Set(reserved.keys())
+  const chunks = metas.map((meta, index) => {
+    const key = fixed[index] || paperCiteKey(meta, taken)
+    taken.add(key.toLowerCase())
+    return paperBibtexEntry(meta, key)
+  })
   return chunks.length ? `${chunks.join('\n\n')}\n` : ''
 }
 

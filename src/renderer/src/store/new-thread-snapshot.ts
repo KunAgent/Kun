@@ -13,5 +13,5 @@ export function emptyThreadDetail(): ThreadDetail {
 
 export function seedEmptyThreadSnapshot(thread: NormalizedThread): boolean {
   const snapshot = buildPrefetchedThreadSnapshot(thread, emptyThreadDetail())
-  return snapshot ? cacheThreadSnapshot(snapshot) : false
+  return snapshot ? cacheThreadSnapshot({ ...snapshot, newlyCreated: true }) : false
 }

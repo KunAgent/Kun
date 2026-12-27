@@ -21,6 +21,8 @@ export type SelectionMenuProps = {
   /** Adds the current selection to the writing assistant quote tray without sending a message. */
   onQuoteSelection?: () => void
   onAnnotate?: () => void
+  onHighlight?: () => void
+  readingActions?: boolean
   /** Shown only when the image generation provider is configured. Generation
    * is async: the click inserts an animated placeholder and returns. */
   infographicEnabled?: boolean

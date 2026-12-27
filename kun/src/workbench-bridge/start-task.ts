@@ -6,6 +6,7 @@ import type { Room } from '../contracts/rooms.js'
 import { matchesPatrolWorkspace } from '../rooms/github-patrol-workspace.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { StartTurnRequest } from '../contracts/turns.js'
+import { withTaskSource } from './task-source.js'
 import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
 import { restartSourceIsCurrent } from '../domain/queue-execution-state.js'
 import { disconnectSourceId, hasOriginalWorkspace, hasUserSteering, isTransportDisconnect, ownsTarget } from './disconnect-recovery.js'
@@ -72,10 +73,11 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
     if (target && ownsTarget(link, target)) return admitFirstTurn(bridge, link, target, '')
     return fail(bridge, link, 'The original Code session is no longer available.')
   }
-  if (reconnect && link.dispatchIntentId && !bridge.agentDispatch) return
+  if (link.dispatchIntentId && !bridge.agentDispatch) return
   if (link.dispatchIntentId && bridge.agentDispatch) {
     const intent = await bridge.agentDispatch.get(link.dispatchIntentId)
-    if (!intent || intent.takenOver || (reconnect && (intent.cancellationRequested || ['failed', 'cancelled', 'completed'].includes(intent.state)))) {
+    if (!intent || intent.takenOver || intent.cancellationRequested || ['cancelled', 'completed'].includes(intent.state) ||
+      (reconnect && intent.state === 'failed')) {
       await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status: 'cancelled', cancelRequested: true }))
       return
     }
@@ -247,12 +249,13 @@ async function admitFirstTurn(bridge: WorkbenchBridge, link: WorkbenchLink, thre
     await fail(bridge, link, error instanceof Error ? error.message : String(error))
     return
   }
-  if (!await claimWorkbenchAdmission(bridge, link, clientRequestId)) return
   const reconnect = disconnectSourceId(link)
   const model = link.request.execution?.model ?? (reconnect ? thread : bridge.deps.model())
+  const prompt = await withTaskSource(bridge, link, thread, model, taskPrompt(link, agentName))
+  if (!await claimWorkbenchAdmission(bridge, link, clientRequestId)) return
   try {
     const request: StartTurnRequest = {
-      prompt: taskPrompt(link, agentName), displayText: link.request.title.slice(0, 8000), clientRequestId,
+      prompt, displayText: link.request.title.slice(0, 8000), clientRequestId,
       model: model.model, ...(model.providerId ? { providerId: model.providerId } : {}), ...(model.accountId ? { accountId: model.accountId } : {}),
       ...(link.request.execution?.model?.harnessId ? { harnessId: link.request.execution.model.harnessId } : {}),
       ...(link.request.execution?.model?.credentialMode ? { credentialMode: link.request.execution.model.credentialMode } : {}),

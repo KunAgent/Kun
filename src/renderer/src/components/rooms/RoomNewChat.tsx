@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Users, LoaderCircle, AlertCircle, RotateCcw, ChevronDown } from 'lucide-react'
+import { FolderPlus, Users, LoaderCircle, AlertCircle, RotateCcw, ChevronDown } from 'lucide-react'
 import { KubaiMessageCircle as MessageSquare, KubaiSearch as Search, KubaiSquarePen as PenLine } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentIdentity } from '@shared/rooms-api'
+import { RoomProjectCreate } from './RoomProjectCreate'
 import { RoomModal } from './RoomModal'
 import { RoomCreationModelPicker } from './RoomCreationModelPicker'
 import './room-new-chat-actions.css'
@@ -13,13 +14,15 @@ import { isRoomCoordinatorUnavailable } from './room-coordinator-error'
 import { RoomNewChatCodingAgents } from './RoomNewChatCodingAgents'
 import { codingRouteKey, ensureCodingAgent, groupLeadId, type CodingAgentEntry, type CodingAgentRoute } from './coding-agent-client'
 
-export function RoomNewChat({ onClose, onOpen, onAgent, onFill = null, autoFocus = true, closeAfterAgent = true, initialGroup = false, selectionMode = 'all' }: {
+export function RoomNewChat({ allowProject = false, onClose, onOpen, onAgent, onFill = null, autoFocus = true, closeAfterAgent = true, initialGroup = false, selectionMode = 'all' }: {
   onClose: () => void; onOpen: (roomId: string) => void; onAgent: (agentId: string) => void | Promise<void>; onFill?: (() => void) | null; autoFocus?: boolean; closeAfterAgent?: boolean
+  allowProject?: boolean
   initialGroup?: boolean
   selectionMode?: 'all' | 'private' | 'group'
 }) {
   const { t } = useTranslation('common')
   const [query, setQuery] = useState(''), [groupChoice, setGroupChoice] = useState(initialGroup), [templatesOpen, setTemplatesOpen] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
   const [choosingModel, setChoosingModel] = useState(false)
   const group = selectionMode === 'group' || (selectionMode === 'all' && groupChoice)
   const allowPrivate = selectionMode !== 'group'
@@ -72,6 +75,8 @@ export function RoomNewChat({ onClose, onOpen, onAgent, onFill = null, autoFocus
     })
     if (mounted.current) onOpen(result.roomId)
   })
+  if (creatingProject && allowProject) return <RoomProjectCreate onClose={() => setCreatingProject(false)}
+    onCreated={id => { if (mounted.current) { onOpen(id); onClose() } }} />
   if (choosingModel) return <RoomModal title={t('directCreationModelTitle')} busy={busy} onClose={() => creationDismiss.current()}>
     <RoomCreationModelPicker onBack={() => setChoosingModel(false)} onClose={onClose} onOpen={onOpen} onBusyChange={setBusy} onDismissReady={(dismiss) => { creationDismiss.current = dismiss }} />
   </RoomModal>
@@ -83,6 +88,7 @@ export function RoomNewChat({ onClose, onOpen, onAgent, onFill = null, autoFocus
         <button disabled={busy} onClick={() => setChoosingModel(true)}><MessageSquare size={18} />{t('directDefineByChat')}</button>
         {onFill ? <button disabled={busy} onClick={() => { onFill(); onClose() }}><PenLine size={18} />{t('directFillYourself')}</button> : null}
         {selectionMode === 'all' ? <button aria-pressed={group} disabled={busy} onClick={() => setGroupChoice(!groupChoice)}><Users size={18} />{t('directCreateGroup')}</button> : null}
+        {allowProject && !group && selectionMode === 'all' ? <button disabled={busy} onClick={() => setCreatingProject(true)}><FolderPlus size={18} />{t('projectCreate')}</button> : null}
       </div>}
       {selected.length && group ? <div className="direct-selected">{selected.map((agent) => <button key={agent.id} disabled={busy} onClick={() => setSelected(selected.filter((item) => item.id !== agent.id))}>{agent.name} ×</button>)}</div> : null}
       {!catalog.agents.length && !catalog.error ? <p className="direct-new-chat-empty" role="status">{t(catalog.data ? 'agentsEmpty' : 'roomsLoading')}</p> : null}

@@ -18,6 +18,7 @@ const metadata = mode => mode === 'missing' ? {} : { configOptions: [{
 }] };
 rl.on('line', line => {
   const r = JSON.parse(line);
+  if (r.method === 'session/prompt') r.params.fixtureStartupMode = process.env.TEST_MODE;
   fs.appendFileSync(process.env.FAKE_ACP_JOURNAL, JSON.stringify({dir:'in',frame:r})+'\\n');
   if (r.id === undefined) return;
   if (['session/set_config_option','session/set_mode'].includes(r.method)) {
@@ -70,8 +71,11 @@ it('uses resolved startup permissions, reuses same-mode processes and separates 
     expect(spawnAgent.mock.calls[1][1].slice(-2)).toEqual(['--permission-mode', 'default'])
     nextTurn(h, 'turn_4', true)
     expect(await run('turn_4')).toBe('completed')
-    expect(spawnAgent).toHaveBeenCalledTimes(3)
-    expect(h.requests('session/prompt')).toHaveLength(4)
+    // The pool keys processes by permission policy. Returning to full access
+    // must resume the first process, never send this prompt to the default one.
+    expect(spawnAgent).toHaveBeenCalledTimes(2)
+    expect(h.requests('session/prompt').map(frame => frame.params)).toMatchObject(
+      ['yolo', 'yolo', 'default', 'yolo'].map(fixtureStartupMode => ({ fixtureStartupMode })))
     expect(h.requests('session/set_config_option')).toHaveLength(0)
   } finally { await pool.dispose() }
 })

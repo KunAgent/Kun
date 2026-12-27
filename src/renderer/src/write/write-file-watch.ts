@@ -1,7 +1,8 @@
 import type {
   WorkspaceFileChangePayload,
   WorkspaceFileWatchPayload,
-  WorkspaceFileWatchResult
+  WorkspaceFileWatchResult,
+  WorkspaceTextEncoding
 } from '@shared/workspace-file'
 
 type WriteFileWatchApi = {
@@ -13,6 +14,7 @@ type WriteFileWatchApi = {
 type TextSnapshot = {
   path: string
   content?: string
+  encoding?: WorkspaceTextEncoding
   size?: number
   truncated?: boolean
   message?: string
@@ -25,9 +27,19 @@ type StartWriteFileWatchOptions = {
   workspaceRoot: string
   path: string
   kind: 'text' | 'image'
+  preferredEncoding?: WorkspaceTextEncoding
   onTextSnapshot: (snapshot: TextSnapshot) => void
   onImageChanged: (path: string) => void
   onError: (message: string) => void
+}
+
+/** A watcher echo of an ASCII-only save is indistinguishable from UTF-8.
+ * Keep the open document's legacy encoding until a new baseline proves otherwise. */
+export function snapshotEncoding(
+  current: WorkspaceTextEncoding | undefined, detected: WorkspaceTextEncoding | undefined, content: string
+): WorkspaceTextEncoding | undefined {
+  if (current && detected === 'utf-8' && !current.startsWith('utf-16') && !/[\u0080-\uffff]/.test(content)) return current
+  return detected ?? current
 }
 
 export function startWriteWorkspaceFileWatch(options: StartWriteFileWatchOptions): () => void {
@@ -62,6 +74,7 @@ export function startWriteWorkspaceFileWatch(options: StartWriteFileWatchOptions
       handleTextSnapshot({
         path: payload.path,
         content: payload.content,
+        ...(payload.mode !== 'signal' && payload.encoding ? { encoding: payload.encoding } : {}),
         size: payload.size,
         truncated: payload.truncated,
         animate: true
@@ -77,7 +90,8 @@ export function startWriteWorkspaceFileWatch(options: StartWriteFileWatchOptions
 
   void options.api.watchWorkspaceFile({
     path: options.path,
-    workspaceRoot: options.workspaceRoot
+    workspaceRoot: options.workspaceRoot,
+    ...(options.preferredEncoding ? { preferredEncoding: options.preferredEncoding } : {})
   }).then((result) => {
     if (cancelled) {
       if (result.ok) unwatch(result.watchId)
@@ -95,6 +109,7 @@ export function startWriteWorkspaceFileWatch(options: StartWriteFileWatchOptions
     handleTextSnapshot({
       path: result.path,
       content: result.content,
+      ...(result.mode !== 'signal' && result.encoding ? { encoding: result.encoding } : {}),
       size: result.size,
       truncated: result.truncated,
       animate: false

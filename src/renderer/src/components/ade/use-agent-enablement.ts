@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AdeHarnessRow, AdeHarnessTestResult } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1, KunHarnessSettingsV1 } from '@shared/app-settings'
 import { harnessProfileEnabled, harnessProfileKey, selectedHarnessProfile } from '@shared/harness-enablement'
@@ -21,7 +21,7 @@ export const AGENT_ENABLEMENT_TIMEOUT_MS = 60_000
 export function useAgentEnablement(input: {
   row: AdeHarnessRow
   settings: KunHarnessSettingsV1
-  patch: (patch: Partial<KunHarnessSettingsV1>) => void
+  patch: (patch: Partial<KunHarnessSettingsV1>, signal?: AbortSignal) => void | Promise<void>
   beforeCheck?: () => Promise<boolean>
   draft?: Partial<KunHarnessDefaultsEntryV1>
   onCommitted?: () => void
@@ -53,14 +53,14 @@ export function useAgentEnablement(input: {
   const [error, setError] = useState('')
   const [errorDetail, setErrorDetail] = useState('')
   const [phase, setPhase] = useState<'preparing' | 'checking' | 'activating'>('preparing')
-  const revertDraft = (): void => {
+  const revertDraft = useCallback((): void => {
     const restore = rollback.current
     rollback.current = null
     if (!restore) return
     restore()
     void loadHarnesses(true)
-  }
-  const cancel = (): void => {
+  }, [])
+  const cancel = useCallback((): void => {
     generation.current += 1
     active.current?.abort()
     active.current = null
@@ -69,23 +69,25 @@ export function useAgentEnablement(input: {
     setResult(null)
     setError('')
     setErrorDetail('')
-  }
-  useEffect(() => { cancel() }, [fingerprint])
-  useEffect(() => registerAgentEnablementCancellation(cancel), [])
+  }, [revertDraft])
+  useEffect(() => { cancel() }, [fingerprint, cancel])
+  useEffect(() => registerAgentEnablementCancellation(cancel), [cancel])
   useEffect(() => () => {
     generation.current += 1
     active.current?.abort()
     active.current = null
     // Leaving the page (or picking another Agent) mid-check must not keep an unchecked edit.
     revertDraft()
-  }, [])
+  }, [revertDraft])
 
   const disable = (): void => {
     cancel()
     const latest = current.current
     // The switch turns off the connection that is saved, never an unsaved edit.
-    latest.patch({ enabledProfiles: (latest.saved.enabledProfiles ?? []).filter((entry) =>
-      harnessProfileKey(entry) !== savedProfileKey) })
+    const enabledProfiles = latest.saved.enabledProfiles.filter((entry) => harnessProfileKey(entry) !== savedProfileKey)
+    // Remember a deliberate last disconnect; an untouched install has no such marker.
+    const hide = row.definition.builtin && savedEnabled && !enabledProfiles.some((entry) => entry.harnessId === id)
+    latest.patch({ enabledProfiles, ...(hide ? { disabledIds: [...latest.saved.disabledIds, id] } : {}) })
     input.onCommitted?.()
   }
 
@@ -155,7 +157,7 @@ export function useAgentEnablement(input: {
         disabledIds: latest.settings.disabledIds.filter((id) => id !== profile.harnessId)
       }
       await stage('activating', AGENT_SETTINGS_TIMEOUT_MS, async () => {
-        latest.patch(activation)
+        await latest.patch(activation, controller.signal)
         if (input.beforeCheck && !await input.beforeCheck()) throw new AgentEnablementError('agentEnablement.saveFailed')
         assertCurrent()
         await waitForAgentSettings({ ...latest.settings, ...activation }, controller.signal, {
@@ -164,6 +166,7 @@ export function useAgentEnablement(input: {
         assertCurrent()
         rollback.current = null
         await loadHarnesses(true)
+        assertCurrent()
       })
       input.onCommitted?.()
     } catch (cause) {

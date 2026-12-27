@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { SidebarTitlebarToggleButton } from '../../../sidebar/SidebarPrimitives'
+import { BoardNavigator } from '../board-nav/BoardNavigator'
+import type { BoardGroup } from '../board-nav/board-navigation'
 import { CanvasMinimap } from '../CanvasMinimap'
 import { PptImageSlotToggle } from '../PptImageSlotToggle'
 import { useCanvasInspectorStore } from '../../../../design/canvas/canvas-inspector-store'
@@ -31,6 +33,7 @@ export function CanvasViewportChrome({
   minimapEnabled,
   uiScale,
   fitDesignTools,
+  review,
   bottomInset,
   toolbar,
   viewControls,
@@ -43,6 +46,7 @@ export function CanvasViewportChrome({
   minimapEnabled: boolean
   uiScale: number
   fitDesignTools?: boolean
+  review?: { groups: BoardGroup[]; viewport: RefObject<HTMLDivElement | null>; pageKey: string; onModify?: (prompt: string) => void }
   /** Space taken at the bottom by the inspector drawer or motion dock. */
   bottomInset: number
   toolbar?: ReactNode
@@ -51,6 +55,7 @@ export function CanvasViewportChrome({
 }): ReactElement {
   const minimapVisible = useCanvasInspectorStore((s) => s.minimapVisible)
   const width = useCanvasViewportStore((s) => s.containerWidth)
+  const height = useCanvasViewportStore((s) => s.containerHeight)
   const left = useRef<HTMLDivElement>(null)
   const right = useRef<HTMLDivElement>(null)
   const [tools, setTools] = useState({ left: 0, right: 0 })
@@ -63,7 +68,9 @@ export function CanvasViewportChrome({
     measure()
     return () => observer.disconnect()
   }, [fitDesignTools])
-  const stacked = width < STACKED_CHROME_WIDTH || (fitDesignTools && (tools.left + tools.right) * uiScale + 36 > width)
+  const topSpace = width - 2 * (Math.max(tools.left, tools.right) * uiScale + 24)
+  const short = height < 540
+  const stacked = !review && (width < STACKED_CHROME_WIDTH || (fitDesignTools && (tools.left + tools.right) * uiScale + 36 > width))
   const toolbarScale = fitDesignTools && width > 24 && tools.left ? Math.min(uiScale, (width - 24) / tools.left) : uiScale
   // Each side is positioned on its own: the scale transform shrinks the pills
   // visually but not their layout box, so a shared flex row would wrap early.
@@ -71,7 +78,7 @@ export function CanvasViewportChrome({
   const topRightStyle: CSSProperties = { transform: `scale(${uiScale})`, transformOrigin: 'top right' }
   return (
     <>
-      <div className="pointer-events-none absolute left-3 top-3 z-[41] flex min-w-0 items-start">
+      <div data-review-chrome className="pointer-events-none absolute left-3 top-3 z-[41] flex min-w-0 items-start">
         <div
           className={`pointer-events-auto flex min-w-0 items-center gap-2 ${
             leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
@@ -86,25 +93,32 @@ export function CanvasViewportChrome({
               ariaLabel={leftSidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel}
             />
           ) : null}
-          {toolbar}
+          {!review && toolbar}
         </div>
       </div>
       <div
-        className={`pointer-events-none absolute right-3 z-40 flex flex-col items-end ${stacked ? 'top-[56px]' : 'top-3'}`}
+        data-review-chrome className={`pointer-events-none absolute right-3 z-40 flex flex-col items-end ${stacked ? 'top-[56px]' : 'top-3'}`}
       >
         <div ref={right} className="pointer-events-auto flex flex-col items-end gap-2" style={topRightStyle}>
           {viewControls}
           <PptImageSlotToggle />
         </div>
       </div>
+      {review && <>
+        <div className="bn-tools" data-short={short} style={{ bottom: bottomInset }}>
+          {toolbar}
+        </div>
+        <BoardNavigator key={review.pageKey} groups={review.groups} viewport={review.viewport} onModify={review.onModify}
+          wideTools={short} stacked={topSpace < 220} topSpace={topSpace} bottomInset={bottomInset} />
+      </>}
       {children}
       {minimapEnabled && minimapVisible ? (
         <div
-          className="pointer-events-none absolute left-4 z-40 hidden md:block"
+          data-review-chrome className={`pointer-events-none absolute z-40 hidden md:block ${review ? 'right-4' : 'left-4'}`}
           style={{
-            bottom: bottomInset + 16,
+            bottom: bottomInset + (review ? 76 : 16),
             transform: `scale(${uiScale})`,
-            transformOrigin: 'bottom left'
+            transformOrigin: review ? 'bottom right' : 'bottom left'
           }}
         >
           <div className="pointer-events-auto"><CanvasMinimap /></div>

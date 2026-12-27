@@ -69,6 +69,31 @@ function turn(overrides: Partial<Turn> = {}): Turn {
 }
 
 describe('TurnContextResolver', () => {
+  it.each(['design', 'verify', 'build', 'repair', 'continue', 'recover', 'investigate'] as const)('enforces the %s session watch tool ceiling', async phase => {
+    const resolver = new TurnContextResolver({ toolHost: { listTools: async () => [] },
+      interactiveToolBridge: { awaitUserInput: async () => ({ status: 'cancelled' }) },
+      resolveAttachments: async () => ({ imageAttachments: [], textFallbacks: [], documents: [] }) })
+    const current = turn({ clientSurface: 'gui', agentSurface: 'code', sessionWatch: { id: 'duty', parent: 'original', phase,
+      ...(phase === 'repair' ? { writePaths: ['src/main.ts'] } : phase === 'verify' ? { verificationPaths: ['src/main.ts'] } : {}) } })
+    const resolved = await resolver.resolve({ threadId: 'thread_1', turnId: current.id, thread: thread({ turns: [current] }), turn: current,
+      history: [], model: 'model_1', modelCapabilities: capabilities(['text']), signal: new AbortController().signal,
+      mode: resolveTurnModeContext({ turn: current, workspace: '/workspace', threadMode: 'agent' }), goalNoToolRecoverySteps: 0 })
+    const names = resolved.toolDiscoveryContext.allowedToolNames!
+    expect(names.includes('design_open')).toBe(phase === 'design')
+    expect(names.includes('verify_changes')).toBe(phase === 'build' || phase === 'verify')
+    const implementing = ['build', 'continue', 'recover'].includes(phase)
+    expect(names.includes('edit')).toBe(implementing || phase === 'repair')
+    expect(names.includes('write')).toBe(implementing)
+    expect(!!resolved.toolDiscoveryContext.watchSourceOnly).toBe(implementing || phase === 'repair')
+    if (phase === 'investigate') expect(names).toEqual(['read', 'ls', 'glob', 'grep'])
+    if (phase === 'repair') expect(resolved.toolDiscoveryContext.allowedWritePaths).toEqual(['src/main.ts'])
+    if (phase === 'verify') {
+      expect(names).toEqual(['verify_changes'])
+      expect(resolved.toolDiscoveryContext.watchVerificationPaths).toEqual(['src/main.ts'])
+    }
+    for (const name of ['bash', 'delegate_task', 'workspace_integrate']) expect(names).not.toContain(name)
+  })
+
   it('fences Code previews after publication without leaking into the next turn', async () => {
     const resolver = new TurnContextResolver({
       toolHost: { listTools: async () => [] },

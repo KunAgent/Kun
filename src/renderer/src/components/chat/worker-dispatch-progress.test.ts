@@ -24,12 +24,12 @@ const activity = (turnId: string, state: 'working' | 'waiting' = 'working') => (
 }) as ActivityRow
 
 describe('worker dispatch progress projection', () => {
-  it('counts execution independently from review and never counts queued/approval as working', () => {
+  it('keeps a rejected result out of the completed count without changing the execution clock', () => {
     const records = [dispatch(1, { startedAt: START }), dispatch(2), dispatch(3, { state: 'completed', verdict: { status: 'rejected', checks: [] } })]
     const rows = { w1: activity('t1'), w2: { ...activity('t2', 'waiting'), unitId: 'w2', threadId: 'w2' } }
     const progresses = [0, 1, 2].map((index) => workerProgress(card, index, rows, records))
-    expect(dispatchRollup(progresses)).toMatchObject({ working: 1, waiting: 1, done: 1, failed: 0, pending: 0 })
-    expect(progresses[2].state).toBe('rejected')
+    expect(dispatchRollup(progresses)).toMatchObject({ working: 1, waiting: 1, done: 0, incomplete: 1, failed: 0, pending: 0 })
+    expect(progresses[2]).toMatchObject({ executionState: 'done', state: 'rejected' })
     const queued = workerProgress(card, 1, {}, records)
     expect(queued.executionState).toBe('pending')
   })
@@ -54,10 +54,30 @@ describe('worker dispatch progress projection', () => {
 
   it('prefers the structured report, retains its outcome, then falls back to excerpt and failure reason', () => {
     const report = { summary: 'Reported summary', outcome: 'partial' as const, submittedAt: FINISH }
-    const record = dispatch(1, { state: 'completed', workerReport: report, resultExcerpt: 'Excerpt', failureReason: 'Failure' })
-    expect(workerProgress(card, 0, {}, [record])).toMatchObject({ summary: 'Reported summary', reportOutcome: 'partial', state: 'awaiting_review' })
+    const record = dispatch(1, { state: 'completed', workerReport: report, resultExcerpt: 'Excerpt' })
+    expect(workerProgress(card, 0, {}, [record])).toMatchObject({ summary: 'Reported summary', reportOutcome: 'partial', state: 'partial' })
     expect(workerProgress(card, 0, {}, [{ ...record, workerReport: undefined }]).summary).toBe('Excerpt')
-    expect(workerProgress(card, 0, {}, [{ ...record, workerReport: undefined, resultExcerpt: undefined }]).summary).toBe('Failure')
+    expect(workerProgress(card, 0, {}, [{ ...record, workerReport: undefined, resultExcerpt: undefined, failureReason: 'Failure' }]))
+      .toMatchObject({ summary: 'Failure', state: 'failed' })
+  })
+
+  it('distinguishes routine parent feedback from missing output and explicit changes requested by the user', () => {
+    const original = dispatch(1, { state: 'completed', resultExcerpt: 'Audit results', verdict: { status: 'needs_changes', decidedBy: 'manager' } })
+    expect(workerProgress(card, 0, {}, [original]).state).toBe('done')
+    expect(workerProgress(card, 0, {}, [{ ...original, resultExcerpt: '  ' }]).state).toBe('incomplete')
+    expect(workerProgress(card, 0, {}, [{ ...original, verdict: { status: 'needs_changes', decidedBy: 'user' } }]).state).toBe('incomplete')
+  })
+
+  it('never counts failed checks, partial or failed reports as successful output', () => {
+    const report = { outcome: 'succeeded' as const, submittedAt: FINISH, summary: 'Work returned' }
+    const entries = [dispatch(1, { state: 'completed', workerReport: report, verdict: { status: 'passed',
+      checks: [{ name: 'lint', status: 'failed', source: 'host' }] } }),
+      dispatch(2, { state: 'completed', workerReport: { ...report, outcome: 'partial' } }),
+      dispatch(3, { state: 'completed', workerReport: { ...report, outcome: 'failed' }, verdict: { status: 'needs_changes' } })]
+    const progress = entries.map((_, i) => workerProgress(card, i, {}, entries))
+    expect(progress.map(p => p.state)).toEqual(['checks_failed', 'partial', 'failed'])
+    expect(progress[0].detail).toBe('lint')
+    expect(dispatchRollup(progress)).toMatchObject({ done: 0, incomplete: 2, failed: 1 })
   })
 
   it('ticks live time, freezes at finish, and refuses to infer timing from updatedAt', () => {

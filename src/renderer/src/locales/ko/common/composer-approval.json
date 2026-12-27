@@ -26,16 +26,13 @@
       "moreInput_other": "인자 {{count}}개 더"
     },
     "option": {
-      "allow": "허용",
       "allowAlways": "항상 허용",
       "deny": "거부",
       "denyAlways": "항상 거부",
       "once": "이번만 허용",
-      "denyOnce": "이번만 거부",
-      "alwaysSession": "이번 세션에서 다시 묻지 않음",
-      "alwaysScoped": "이번 세션 동안 {{scope}}에 대해 다시 묻지 않음",
-      "alwaysScopedEdit": "이번 세션 동안 {{scope}}의 편집에 대해 다시 묻지 않음",
-      "denyAlwaysSession": "이번 세션이 끝날 때까지 이런 종류의 작업을 거부"
+      "alwaysEdit": "항상 수정 허용",
+      "sessionAllow": "이 세션 동안 허용",
+      "sessionEdit": "이 세션 동안 수정 허용"
     },
     "feedbackPlaceholder": "Kun에게 대신 할 일을 알려 주세요 — 거부와 함께 전송됩니다…",
     "feedbackEmailPlaceholder": "Kun에게 바꿀 내용을 알려 주세요 — 거부와 함께 전송됩니다…",

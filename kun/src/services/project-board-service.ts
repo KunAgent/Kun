@@ -67,6 +67,7 @@ export type ProjectBoardServiceOptions = {
 
 export class ProjectBoardService {
   private membershipsInFlight: Promise<BoardThreadMembership[]> | null = null
+  private readonly snapshotsInFlight = new Map<string, Promise<ProjectBoardSnapshotResponse>>()
   private readonly membershipPathCache = new Map<
     string,
     { workspace: string; gitProjectRoot: string | null }
@@ -95,7 +96,16 @@ export class ProjectBoardService {
     readOnly?: boolean
   }): Promise<ProjectBoardSnapshotResponse> {
     const workspaceRoot = await canonicalWorkspaceRoot(input.workspace)
-    return this.snapshotCanonical(workspaceRoot, input)
+    // Collapse overlapping polls, not mutation responses or subsequent reads.
+    const key = JSON.stringify([workspaceRoot, input.threadId, input.includeArchived === true,
+      input.cursor, input.readOnly === true])
+    const pending = this.snapshotsInFlight.get(key)
+    if (pending) return pending
+    const task = this.snapshotCanonical(workspaceRoot, input).finally(() => {
+      if (this.snapshotsInFlight.get(key) === task) this.snapshotsInFlight.delete(key)
+    })
+    this.snapshotsInFlight.set(key, task)
+    return task
   }
 
   /** Resolve a projected card identity directly; viewing never repairs board documents. */
@@ -421,6 +431,7 @@ export class ProjectBoardService {
     // A conversation view cannot identify orphaned overlays belonging to other threads.
     if (threadId) {
       await this.options.store.mutate(workspaceRoot, expectedRevision, update)
+      this.snapshotsInFlight.clear()
       return
     }
     const threads = knownThreads ?? await this.boardThreads(workspaceRoot)
@@ -434,6 +445,8 @@ export class ProjectBoardService {
       }
       return update(document)
     })
+    // Reads following a committed write must not join a pre-write projection.
+    this.snapshotsInFlight.clear()
   }
 
   private async snapshotCanonical(
@@ -442,6 +455,7 @@ export class ProjectBoardService {
   ): Promise<ProjectBoardSnapshotResponse> {
     const startedAt = performance.now()
     const read = await this.options.store.read(workspaceRoot, { repair: input.readOnly !== true })
+    const boardReadMs = elapsedMs(startedAt)
     const projection = await this.allCards(workspaceRoot, read.document, input.threadId)
     const allCards = projection.cards
     const counts = countCards(allCards)
@@ -463,6 +477,9 @@ export class ProjectBoardService {
       cards: allCards.length,
       returned: cards.length,
       truncated,
+      boardReadMs,
+      ...projection.timings,
+      threads: projection.threads,
       planFiles: projection.planFiles,
       metadataCacheHits: projection.metadataCacheHits
     })
@@ -475,13 +492,18 @@ export class ProjectBoardService {
     threadId?: string
   ): Promise<{
     cards: ProjectBoardCard[]
+    threads: number
+    timings: { threadsMs: number; plansMs: number; dispatchMs: number }
     planFiles: number
     metadataCacheHits: number
   }> {
+    const startedAt = performance.now()
     const threads = threadId ? [await this.boardThread(workspaceRoot, threadId)] : await this.boardThreads(workspaceRoot)
+    const threadsMs = elapsedMs(startedAt)
     const cards: ProjectBoardCard[] = Object.values(document.manualCards)
       .filter((card) => !threadId || card.threadId === threadId)
       .map((card) => projectManualCard(workspaceRoot, card))
+    const plansStartedAt = performance.now()
     const planPaths = new Set<string>()
     for (const thread of threads) {
       for (const todo of thread.todos?.items ?? []) {
@@ -529,6 +551,8 @@ export class ProjectBoardService {
         })
       }
     }
+    const plansMs = elapsedMs(plansStartedAt)
+    const dispatchStartedAt = performance.now()
     const dispatchCards = await projectDispatchBoardCards({
       workspaceRoot,
       threads,
@@ -537,9 +561,12 @@ export class ProjectBoardService {
       dispatchOverlays: document.dispatchOverlays ?? {},
       sources: this.dispatchSources
     })
+    const dispatchMs = elapsedMs(dispatchStartedAt)
     cards.push(...dispatchCards)
     return {
       cards: cards.sort(compareCards),
+      threads: threads.length,
+      timings: { threadsMs, plansMs, dispatchMs },
       planFiles: planPaths.size,
       metadataCacheHits: loadedMetadata.cacheHits
     }
@@ -581,7 +608,15 @@ export class ProjectBoardService {
         thread.status !== 'deleted' &&
         thread.relation !== 'side' &&
         thread.agentSurface !== 'write')
-      return Promise.all(candidates.map((thread) => this.membership(thread)))
+      // A cold workspace may have thousands of threads but very few paths.
+      // Resolve each path once without queuing thousands of simultaneous fs calls.
+      const paths = new Map<string, ThreadSummary>()
+      for (const thread of candidates) paths.set(thread.workspace ?? '', thread)
+      const memberships = new Map<string, BoardThreadMembership>()
+      await runWithConcurrency([...paths.values()], 8, async thread => {
+        memberships.set(thread.workspace ?? '', await this.membership(thread))
+      })
+      return candidates.map(thread => ({ ...memberships.get(thread.workspace ?? '')!, thread }))
     })().finally(() => {
       if (this.membershipsInFlight === task) this.membershipsInFlight = null
     })
@@ -660,13 +695,17 @@ function setBoundedCache<K, V>(
   }
 }
 
+function elapsedMs(startedAt: number): number {
+  return Math.round((performance.now() - startedAt) * 10) / 10
+}
+
 function logSlowBoardOperation(
   operation: string,
   workspaceIdentity: string,
   startedAt: number,
   details: Record<string, unknown>
 ): void {
-  const durationMs = Math.round((performance.now() - startedAt) * 10) / 10
+  const durationMs = elapsedMs(startedAt)
   if (durationMs < 250) return
   const workspaceHash = createHash('sha256')
     .update(workspaceIdentity)

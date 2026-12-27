@@ -3,6 +3,8 @@ import type { TurnItem } from '../../contracts/items.js'
 import { createThreadRecord } from '../../domain/thread.js'
 import { makeUserItem } from '../../domain/item.js'
 import type { ThreadService } from '../../services/thread-service.js'
+import { bindGmailThreadDataProtection } from '../../gmail/thread-data-state.js'
+import type { ThreadStore } from '../../ports/thread-store.js'
 import {
   contentSearchThreads,
   snippetAroundMatch,
@@ -10,6 +12,61 @@ import {
 } from './thread-content-search.js'
 
 describe('contentSearchThreads', () => {
+  it('scopes a hub lookup before opening transcripts, even if the directory index returns extra rows', async () => {
+    const local = createThreadRecord({ id: 'local', title: 'Local', workspace: '/App', model: 'test', status: 'idle' })
+    const list = vi.fn(async () => [local, { ...local, id: 'case', workspace: '/app' },
+      { ...local, id: 'mixed', additionalWorkspaces: ['/b'] }, { ...local, id: 'child', relation: 'side' },
+      { ...local, id: 'external', historyRefId: 'ref' }, { ...local, id: 'agent', workbenchOrigin: {} }])
+    const searchItemText = vi.fn(async () => 'checkout')
+    const result = await contentSearchThreads({ list } as unknown as ThreadService, { searchItemText },
+      new Request('http://kun.local/v1/threads/content-search?q=checkout&workspace=%2FApp'))
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ workspace: '/App' }))
+    expect(searchItemText).toHaveBeenCalledExactlyOnceWith('local', 'checkout', expect.anything())
+    expect(JSON.parse(result.body).matches).toHaveLength(1)
+  })
+
+  it('excludes protected mail, changed workspaces and stale snippets during a hub lookup', async () => {
+    const base = createThreadRecord({ id: 'safe', title: 'Local', workspace: '/App', model: 'test', status: 'idle' })
+    const rows = ['safe', 'mail', 'moved', 'pending'].map(id => ({ ...base, id, missedScheduledTurnCount: 1 }))
+    const service = { list: async () => rows } as unknown as ThreadService
+    const protectedIds = new Set(['thread:mail'])
+    const threads = { getMetadata: async (id: string) => ({ ...base, id, workspace: id === 'moved' ? '/elsewhere' : '/App' }),
+      get: vi.fn() } as unknown as ThreadStore
+    bindGmailThreadDataProtection(threads, { hasGoogleData: async id => protectedIds.has(id),
+      captureModelSharingFence: () => () => undefined, markGoogleData: async () => {},
+      status: async () => ({ configured: true, connected: true, reconnectRequired: false, scopes: [], allowModelSharing: true }) })
+    const searchItemText = vi.fn(async (id: string) => {
+      if (id === 'pending') protectedIds.add('thread:pending')
+      return 'checkout'
+    })
+    for (const params of ['q=checkout', 'view=followUp']) {
+      const response = await contentSearchThreads(service, { searchItemText },
+        new Request(`http://kun.local/v1/threads/content-search?workspace=%2FApp&${params}`), Date.now, threads)
+      expect(JSON.parse(response.body).matches).toMatchObject([{ threadId: 'safe' }])
+    }
+    expect(searchItemText.mock.calls.map(([id]) => id)).toEqual(['safe', 'pending'])
+    expect(threads.get).not.toHaveBeenCalled()
+  })
+
+  it('requires an exact workspace for follow-up and returns only open work without reading transcripts', async () => {
+    const local = createThreadRecord({ id: 'local', title: 'Local', workspace: '/App', model: 'test', status: 'idle' })
+    const updatedAt = local.updatedAt
+    const item = { status: 'pending', content: 'check the build', updatedAt }
+    const list = vi.fn(async () => [{ ...local, nextScheduledTurnAt: updatedAt, missedScheduledTurnCount: 1,
+      goal: { threadId: local.id, objective: 'publish', status: 'blocked', updatedAt },
+      todos: { threadId: local.id, items: [item, { ...item, status: 'completed' }, { ...item, ownerThreadId: 'other' }] }
+    }, { ...local, id: 'room', agentSurface: 'room', nextScheduledTurnAt: updatedAt }])
+    const searchItemText = vi.fn()
+    const run = (params: string) => contentSearchThreads({ list } as unknown as ThreadService, { searchItemText },
+      new Request(`http://kun.local/v1/threads/content-search?view=followUp${params}`))
+    expect((await run('')).status).toBe(400)
+    expect(list).not.toHaveBeenCalled()
+    const response = await run('&workspace=%2FApp')
+    expect(JSON.parse(response.body).matches.map((r: { kind: string }) => r.kind)).toEqual(['goal', 'missed', 'scheduled', 'todo'])
+    expect(JSON.parse((await run('&workspace=%2FApp&q=build')).body).matches).toMatchObject([{ kind: 'todo', threadId: 'local' }])
+    expect(searchItemText).not.toHaveBeenCalled()
+  })
+
   it('returns one snippet per matching conversation, most recently updated first', async () => {
     const newer = createThreadRecord({
       id: 'thr_newer', title: 'Payment gateway', workspace: '/tmp', model: 'deepseek-chat', status: 'idle'

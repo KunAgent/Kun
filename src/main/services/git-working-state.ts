@@ -238,6 +238,7 @@ export async function getGitWorkingState(workspaceRoot: string): Promise<GitWork
       repositoryRoot: root,
       branch: parsed.branch,
       head: parsed.head ? parsed.head.slice(0, 7) : null,
+      headOid: parsed.head,
       upstream: parsed.upstream,
       ahead: parsed.ahead,
       behind: parsed.behind,

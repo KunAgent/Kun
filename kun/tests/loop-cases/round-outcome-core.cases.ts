@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createTurnRecord } from '../../src/domain/turn.js'
+import { makeToolResultItem } from '../../src/domain/item.js'
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 import { CREATE_PLAN_TOOL_NAME } from '../../src/adapters/tool/create-plan-tool.js'
 import { GRAPH_DEFINE_PLAN_TOOL_NAME } from '../../src/adapters/tool/graph-define-plan-tool.js'
@@ -17,6 +18,25 @@ import {
 } from './round-outcome-support.cases.js'
 
 describe('RoundOutcomeCoordinator', () => {
+  it('seeds standalone and mixed-batch verification with only observed changes from this turn', async () => {
+    const h = harness()
+    const edit = (turn: string, path: string) => makeToolResultItem({
+      id: path, threadId, turnId: turn, callId: path, toolKind: 'file_change', toolName: 'edit', output: { path }
+    })
+    const history = [edit('other', 'earlier.ts'), edit(turnId, 'this.ts')]
+    const verify = { callId: 'verify', toolName: 'verify_changes', arguments: {} }
+    await h.coordinator.resolve(input(completed({ toolCalls: [verify] }), { prepared: prepared({ history }) }))
+    expect(h.dispatches[0]?.verificationPaths).toEqual(['this.ts'])
+    await h.coordinator.resolve(input(completed({ toolCalls: [
+      { callId: 'write', toolName: 'write', arguments: { path: 'proposed.ts' } }, verify
+    ] }), { prepared: prepared({ history }) }))
+    expect(h.dispatches[1]?.verificationPaths).toEqual(['this.ts'])
+    await h.coordinator.resolve(input(completed({ toolCalls: [
+      { callId: 'read', toolName: 'read', arguments: { path: 'this.ts' } }
+    ] }), { prepared: prepared({ history }) }))
+    expect(h.dispatches[2]?.verificationPaths).toBeUndefined()
+  })
+
   it.each(['design_open', 'design_component'])('fences browser calls batched before %s', async (toolName) => {
     const h = harness()
     await h.coordinator.resolve(input(completed({ toolCalls: [

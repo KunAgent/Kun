@@ -4,6 +4,7 @@ import { settingsPatchSchema } from './app-ipc-schemas'
 describe('app-ipc-schemas runtime tuning', () => {
   it('validates ChatGPT transport selection at the settings boundary', () => {
     const patch = (codexTransport: string) => ({ agents: { kun: { runtimeTuning: { codexTransport } } } })
+    expect(settingsPatchSchema.parse(patch('auto'))).toMatchObject(patch('auto'))
     expect(settingsPatchSchema.parse(patch('websocket'))).toMatchObject(patch('websocket'))
     expect(settingsPatchSchema.safeParse(patch('invalid')).success).toBe(false)
   })

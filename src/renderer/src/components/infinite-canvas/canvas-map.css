@@ -1,0 +1,31 @@
+.ic-map { flex: none; margin: 0 7px 6px; border-top: 1px solid var(--ic-line); padding-top: 6px; }
+.ic-map button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px;
+  color: var(--ds-text-muted); font-size: 13px; border-radius: 8px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.ic-map button:hover { background: var(--ic-tint); color: var(--ic-accent); }
+.ic-map svg { width: 15px; height: 15px; pointer-events: none; }
+.ic-map-plane {
+  position: relative; isolation: isolate; overflow: hidden; touch-action: none; cursor: grab;
+  width: min(100%, 32vh, 320px); aspect-ratio: 2; margin: 5px auto;
+  border-radius: 12px; background-color: var(--ic-ground); box-shadow: inset 0 0 0 1px var(--ic-line);
+  background-image: radial-gradient(var(--ic-line) .8px, transparent 1px); background-size: 12px 12px;
+}
+.ic-map :focus-visible { outline: 2px solid var(--ic-accent); outline-offset: -2px; }
+.ic-map-plane > div { position: absolute; border-radius: 5px; min-width: 3px; min-height: 3px; }
+.ic-map-plane [data-map-id] {
+  display: grid; place-items: center; overflow: hidden; cursor: pointer; container-type: size;
+  color: var(--ds-text-muted); background: var(--ds-surface-card); box-shadow: inset 0 0 0 1px var(--ic-line);
+}
+.ic-map-plane [data-current=true], .ic-map-plane [data-map-id]:hover {
+  background: var(--ic-tint); color: var(--ic-accent); box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.ic-map-plane[data-moving=true], .ic-map-plane[data-moving=true] [data-map-id] { cursor: grabbing; }
+.ic-map-view { pointer-events: none; box-shadow: inset 0 0 0 1.5px var(--ic-accent), 0 0 0 500px #152a481c; }
+@container (max-width: 24px) or (max-height: 24px) { .ic-map-plane [data-map-id] svg { display: none; } }
+.ic-focus-nav { display: flex; align-items: center; flex: none; gap: 2px; border-radius: 10px; background: var(--ic-ground); }
+.ic-focus-nav span { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ic-head .ic-focus-nav button { padding: 7px; }
+@container ic (max-width: 430px) { .ic-focus-nav span { display: none; } }
+@media (max-height: 480px) { .ic-map { display: none; } }

@@ -1,4 +1,7 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rm } from 'node:fs/promises'
+import { once } from 'node:events'
+import { StringDecoder } from 'node:string_decoder'
+import { ShellOutputStream } from './background-shell-output-stream.js'
 import { createWriteStream, type WriteStream } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { applyPosixMode } from '../security/posix-permissions.js'
@@ -65,14 +68,13 @@ export function summarizeBackgroundShellOutput(
   fullOutput: string,
   maxChars = DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS
 ): BackgroundShellOutputSummary {
-  const chars = [...fullOutput]
-  const totalChars = chars.length
+  const totalChars = countChars(fullOutput)
   if (totalChars <= maxChars) {
     return { summary: fullOutput, truncated: false, totalChars }
   }
   const noticeChars = [...BACKGROUND_SHELL_OUTPUT_TRUNCATION_NOTICE].length
   const bodyBudget = Math.max(1, maxChars - noticeChars)
-  const body = chars.slice(-bodyBudget).join('')
+  const body = [...fullOutput.slice(-2 * bodyBudget)].slice(-bodyBudget).join('')
   return {
     summary: `${body}${BACKGROUND_SHELL_OUTPUT_TRUNCATION_NOTICE}`,
     truncated: true,
@@ -99,9 +101,19 @@ export async function readBackgroundShellOutputSummary(
   }
 }
 
+function countChars(text: string): number {
+  let chars = 0
+  for (const _char of text) chars++
+  return chars
+}
+
 export class BackgroundShellOutputWriter {
   private stream: WriteStream | undefined
-  private closed = false
+  private sink?: ShellOutputStream
+  private closing?: Promise<void>
+  private readonly decoder = new StringDecoder('utf8')
+  private tail = ''
+  private totalChars = 0
   private bytesWritten = 0
   private storageTruncated = false
   private markerCreated = false
@@ -119,19 +131,29 @@ export class BackgroundShellOutputWriter {
 
   async open(): Promise<void> {
     await this.ensureOutputDir()
-    await writeFile(this.paths.outputFilePath, '', { encoding: 'utf-8', mode: 0o600 })
-    await applyPosixMode(this.paths.outputFilePath, 0o600)
-    await writeFile(backgroundShellActiveMarkerPath(this.paths.outputFilePath), JSON.stringify({
-      pid: process.pid,
-      startedAt: new Date().toISOString()
-    }), { encoding: 'utf8', mode: 0o600 })
+    // Claim the marker first so a concurrent retention scan cannot prune a
+    // newly created live file. Never truncate an earlier session on collision.
+    const marker = await open(backgroundShellActiveMarkerPath(this.paths.outputFilePath), 'wx', 0o600)
     this.markerCreated = true
-    this.stream = createWriteStream(this.paths.outputFilePath, { flags: 'a', mode: 0o600 })
+    try {
+      try {
+        await marker.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }))
+      } finally {
+        await marker.close()
+      }
+      const stream = createWriteStream(this.paths.outputFilePath, { flags: 'wx', mode: 0o600 })
+      this.stream = stream
+      this.sink = new ShellOutputStream(stream)
+      await once(stream, 'open')
+    } catch (error) {
+      await this.close().catch(() => undefined)
+      throw error
+    }
   }
 
-  append(chunk: Buffer | string): void {
-    if (this.closed) return
-    if (!this.stream) {
+  append(chunk: Buffer | string): Promise<void> | undefined {
+    if (this.closing || this.sink?.error) return
+    if (!this.sink) {
       throw new Error('background shell output writer is not open')
     }
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -143,48 +165,41 @@ export class BackgroundShellOutputWriter {
     const written = buffer.subarray(0, remaining)
     this.bytesWritten += written.byteLength
     if (written.byteLength < buffer.byteLength) this.storageTruncated = true
-    this.stream.write(written)
+    // Do not reread and expand a multi-MiB log on every live update.
+    const text = this.decoder.write(written)
+    this.totalChars += countChars(text)
+    this.tail = (this.tail + text).slice(-2 * DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS)
+    return this.sink.write(written)
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return
-    this.closed = true
-    if (!this.stream) {
-      await this.ensureOutputDir()
-      await writeFile(this.paths.outputFilePath, '', { encoding: 'utf-8', mode: 0o600 })
-      await applyPosixMode(this.paths.outputFilePath, 0o600)
-      await this.finishRetention()
-      return
-    }
-    const stream = this.stream
-    this.stream = undefined
+  get error(): Error | undefined {
+    return this.sink?.error
+  }
+
+  close(): Promise<void> {
+    return this.closing ??= this.finish()
+  }
+
+  private async finish(): Promise<void> {
     try {
-      await new Promise<void>((resolvePromise, reject) => {
-        stream.once('finish', resolvePromise)
-        stream.once('error', reject)
-        stream.end()
-      })
+      await this.sink?.close()
     } finally {
-      await this.finishRetention()
+      this.tail = ''
+      if (this.markerCreated) await this.finishRetention()
     }
   }
 
   async buildReturnFields(
     maxChars = DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS
   ): Promise<BackgroundShellOutputSummary & { output_file: string }> {
-    const stream = this.stream
-    if (stream) {
-      await new Promise<void>((resolvePromise, reject) => {
-        stream.write('', (error) => {
-          if (error) reject(error)
-          else resolvePromise()
-        })
-      })
-    }
-    const summary = await readBackgroundShellOutputSummary(this.paths.outputFilePath, maxChars)
+    if (this.closing) await this.closing.catch(() => undefined)
+    const live = !this.closing && !this.error && maxChars <= DEFAULT_BACKGROUND_SHELL_OUTPUT_SUMMARY_MAX_CHARS
+    const summary = live
+      ? { ...summarizeBackgroundShellOutput(this.tail, maxChars), totalChars: this.totalChars }
+      : await readBackgroundShellOutputSummary(this.paths.outputFilePath, maxChars)
     return {
       ...summary,
-      truncated: summary.truncated || this.storageTruncated,
+      truncated: summary.truncated || this.storageTruncated || Boolean(this.error),
       output_file: this.paths.outputFilePath
     }
   }
@@ -199,6 +214,7 @@ export class BackgroundShellOutputWriter {
       this.markerCreated = false
       await rm(backgroundShellActiveMarkerPath(this.paths.outputFilePath), { force: true })
     }
+    if (!this.stream || this.error) return
     await enforceBackgroundShellOutputRetention(
       this.dataDir,
       this.paths.outputFilePath

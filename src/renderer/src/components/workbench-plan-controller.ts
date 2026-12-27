@@ -50,6 +50,7 @@ type PlanTurnOverrides = Pick<
   | 'attachmentIds'
   | 'attachments'
   | 'clientRequestId'
+  | 'termReference'
   | 'displayText'
   | 'fileReferences'
   | 'guiPlan'

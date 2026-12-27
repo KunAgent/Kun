@@ -55,6 +55,8 @@ export type PaperUnitApi = {
     localPdfPath?: string
     /** Search-card metadata that seeds the DOI/OA path (plan P3.2). */
     meta?: PaperImportHintMeta
+    /** Save a search result without fetching its PDF or re-querying the source. */
+    metadataOnly?: boolean
     /** Parent dir relative to the workspace root; defaults to the setting. */
     parentDir?: string
     requestId: string
@@ -139,10 +141,13 @@ export type PaperLibraryApi = {
     workspaceRoot: string
     group: string
   }) => Promise<PaperCreateGroupResult>
-  /** Fetch a missing main PDF from the unit's arXiv id or recorded pdfUrl. */
+  /** Fetch a missing PDF. Search hints are verified against the local record, not written to it. */
   paperDownloadPdf: (payload: {
     workspaceRoot: string
     unitDir: string
+    expectedImportedAt?: string
+    pdfUrl?: string
+    doi?: string
   }) => Promise<PaperDownloadPdfResult>
   /** Move a unit directory to the OS trash. */
   paperTrashUnit: (payload: {
@@ -166,6 +171,7 @@ export type PaperLibraryApi = {
     libraryRoot: string
     unitRelDir: string
     patch: Partial<{
+      favoriteFor: string | null
       lastOpenedAt: string
       lastPage: number
       pageCount: number
@@ -176,7 +182,7 @@ export type PaperLibraryApi = {
     workspaceRoot: string
     papersDir?: string
     unitDir?: string
-  }) => Promise<{ ok: true; bibtex: string } | { ok: false; message: string }>
+  }) => Promise<{ ok: true; bibtex: string; meta?: PaperUnitMetaV2 } | { ok: false; message: string }>
   /** Import a BibTeX file's entries as metadata-only units. */
   paperImportBibtex: (payload: {
     workspaceRoot: string

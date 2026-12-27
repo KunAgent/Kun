@@ -36,8 +36,7 @@ export async function resolveAutoModelRoute(input: {
   abortSignal: AbortSignal
   timeoutMs?: number
 }): Promise<AutoModelRouteSelection> {
-  const fallback = fallbackAutoRoute(input.latestRequest, input.selectedModelMode)
-  if (input.abortSignal.aborted) return fallback
+  if (input.abortSignal.aborted) return fallbackAutoRoute(input.latestRequest, input.selectedModelMode)
   const local = confidentLocalAutoRoute(input.latestRequest, input.selectedModelMode)
   if (local) return local
 
@@ -77,9 +76,9 @@ export async function resolveAutoModelRoute(input: {
     }
     const text = await collectRouterText(input.modelClient.stream(request), controller.signal)
     const recommendation = parseAutoRouteRecommendation(text)
-    return recommendation ? { ...recommendation, source: 'flash-router' } : fallback
+    return recommendation ? { ...recommendation, source: 'flash-router' } : fallbackAutoRoute(input.latestRequest, input.selectedModelMode)
   } catch {
-    return fallback
+    return fallbackAutoRoute(input.latestRequest, input.selectedModelMode)
   } finally {
     clearTimeout(timeout)
     input.abortSignal.removeEventListener('abort', onAbort)
@@ -87,13 +86,16 @@ export async function resolveAutoModelRoute(input: {
 }
 
 export function autoModelHeuristic(input: string, _currentModel = ''): typeof AUTO_MODEL_FLASH | typeof AUTO_MODEL_PRO {
-  const len = [...input].length
   const lower = input.toLowerCase()
   const complexKeywords = [
     'refactor',
     'architecture',
     'design',
     'debug',
+    'race condition',
+    'deadlock',
+    '竞态条件',
+    '死锁',
     'security',
     'review',
     'audit',
@@ -117,8 +119,11 @@ export function autoModelHeuristic(input: string, _currentModel = ''): typeof AU
   if (complexKeywords.some((keyword) => lower.includes(keyword))) {
     return AUTO_MODEL_PRO
   }
-  if (len < 100) return AUTO_MODEL_FLASH
-  if (len > 500) return AUTO_MODEL_PRO
+  // Count code points without allocating an array for a large pasted log.
+  if (input.length > 500) {
+    let count = 0
+    for (const _point of input) if (++count > 500) return AUTO_MODEL_PRO
+  }
   return AUTO_MODEL_FLASH
 }
 
@@ -133,11 +138,7 @@ export function confidentLocalAutoRoute(
   const trimmed = latestRequest.trim()
   if (!trimmed) return fallbackAutoRoute(trimmed, selectedModelMode)
   const routed = fallbackAutoRoute(trimmed, selectedModelMode)
-  const length = [...trimmed].length
-  if (routed.model === AUTO_MODEL_PRO && (
-    length > 500 ||
-    autoModelHeuristic(trimmed, selectedModelMode) === AUTO_MODEL_PRO
-  )) return routed
+  if (routed.model === AUTO_MODEL_PRO) return routed
 
   const normalized = trimmed.toLowerCase().replace(/[!！。.?？]+$/g, '').trim()
   const trivial = /^(hi|hello|hey|thanks|thank you|ok|okay|你好|您好|谢谢|好的|收到|在吗)$/.test(normalized)
@@ -276,8 +277,7 @@ function normalizeAutoRouteEffort(effort: string): AutoRouteReasoningEffort | nu
 }
 
 function autoReasoningHeuristic(input: string): AutoRouteReasoningEffort {
-  const lower = input.toLowerCase()
-  return lower.includes('debug') || lower.includes('error') ? 'max' : 'high'
+  return /debug|error|deadlock|race condition|调试|报错|死锁|竞态条件/i.test(input) ? 'max' : 'high'
 }
 
 function routerRoleForItem(item: TurnItem): string {

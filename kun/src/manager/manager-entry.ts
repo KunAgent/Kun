@@ -11,6 +11,7 @@ import {
 import { startServiceManager } from './service-manager.js'
 import { RuntimeBuildIdSchema } from '../contracts/runtime-info.js'
 import { installLiveProcessLog } from '../cli/live-process-log.js'
+import { installProcessCrashBoundary } from '../shared/process-crash-boundary.js'
 import {
   resolveEventLoopHardStallThresholdMs,
   resolveEventLoopStallThresholdMs,
@@ -80,7 +81,8 @@ export async function main(): Promise<number> {
     protocolVersion: handle.discovery.protocolVersion
   })}\n`)
   let exitCode = 0
-  await new Promise<void>((resolve) => {
+  let requestStop!: () => void
+  const stopped = new Promise<void>((resolve) => {
     let stopping = false
     const stop = (ownerLost = false) => {
       if (stopping) return
@@ -102,6 +104,7 @@ export async function main(): Promise<number> {
         else void handle.close().then(resolve, resolve)
       })
     }
+    requestStop = () => stop(false)
     process.once('SIGTERM', () => stop(false))
     process.once('SIGINT', () => stop(false))
     void handle.shutdownRequested.then(() => stop(false))
@@ -110,6 +113,19 @@ export async function main(): Promise<number> {
       void ownerMonitor.stopRequested.then(() => stop(false))
     }
   })
+  // The hosted Runtime shares this boundary. Stop accepting new work before
+  // cleanup; reuse the same shutdown even if SIGTERM raced the crash.
+  const removeBoundary = installProcessCrashBoundary({
+    component: 'manager',
+    close: () => {
+      exitCode = 70
+      handle.beginDrain()
+      requestStop()
+      return stopped
+    }
+  })
+  await stopped
+  removeBoundary()
   ownerMonitor?.dispose()
   return exitCode
 }

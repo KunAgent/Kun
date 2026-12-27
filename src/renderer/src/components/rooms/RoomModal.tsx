@@ -22,7 +22,8 @@ export function RoomModal({ title, onClose, children, busy = false, size }: {
   }, [])
   return createPortal(<dialog ref={ref} className="rooms-init-dialog" data-size={size} aria-label={title}
     onCancel={(event) => {
-      event.preventDefault()
+      event.stopPropagation()
+    event.preventDefault()
       // A disabled control can lose focus during a save. Escape must still
       // dismiss its nested popover before closing the containing modal.
       const panel = Array.from(ref.current?.querySelectorAll<HTMLElement>('.rooms-popover-surface') ?? []).at(-1)

@@ -1,5 +1,8 @@
 import { runExternalPlanBuildViaRuntime } from './schedule-runtime-external-plan'
 import { runAuditedSchedule } from './schedule-run-audit'
+import { reportSchedulerError } from './workflow-scheduler'
+import { checkWebWatch, watchKey, watchStillCurrent } from './schedule-web-watch'
+import type { WatchBaseline } from '../shared/web-reader'
 import type {
   AppSettingsV1,
   ClawImChannelV1,
@@ -258,13 +261,36 @@ export class ScheduleExecutionQueue {
     if (this.stopped) return
     this.queuedTaskIds.add(task.id)
     this.queuedTaskModes.set(task.id, scheduled)
-    await this.updateTask(task.id, (current) => ({
-      ...current,
-      lastStatus: 'queued',
-      lastMessage: 'Queued',
-      updatedAt: new Date().toISOString()
-    }))
+    try {
+      await this.updateTask(task.id, (current) => ({
+        ...current,
+        lastStatus: 'queued',
+        lastMessage: 'Queued',
+        updatedAt: new Date().toISOString()
+      }))
+    } catch (error) {
+      this.queuedTaskIds.delete(task.id)
+      this.queuedTaskModes.delete(task.id)
+      this.resolveTaskCompletion(task.id, { ok: false, message: 'Failed to queue task.' })
+      throw error
+    }
     void this.drainQueue()
+  }
+
+  private async rejectQueuedTask(taskId: string, message: string, paused = false): Promise<void> {
+    this.queuedTaskIds.delete(taskId)
+    this.queuedTaskModes.delete(taskId)
+    try {
+      await this.updateTask(taskId, (current) => ({
+        ...current,
+        lastStatus: paused ? 'idle' : 'error',
+        lastMessage: paused ? 'Paused' : message,
+        updatedAt: new Date().toISOString()
+      }))
+    } finally {
+      // The task has left the queue even if its status could not be saved.
+      this.resolveTaskCompletion(taskId, { ok: false, message })
+    }
   }
 
   async drainQueue(): Promise<void> {
@@ -278,32 +304,17 @@ export class ScheduleExecutionQueue {
       ) {
         const settings = await this.loadSettings()
         const queued = settings.schedule.tasks
-          .filter((task) => this.queuedTaskIds.has(task.id))
+          .filter((task) => this.queuedTaskIds.has(task.id) &&
+            (settings.schedule.enabled || !this.queuedTaskModes.get(task.id)))
           .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0) || left.createdAt.localeCompare(right.createdAt))
         let next: ScheduledTaskV1 | undefined
         for (const task of queued) {
           if (!task.enabled) {
-            this.queuedTaskIds.delete(task.id)
-            this.queuedTaskModes.delete(task.id)
-            await this.updateTask(task.id, (current) => ({
-              ...current,
-              lastStatus: 'idle',
-              lastMessage: 'Paused',
-              updatedAt: new Date().toISOString()
-            }))
-            this.resolveTaskCompletion(task.id, { ok: false, message: 'Task is paused.' })
+            await this.rejectQueuedTask(task.id, 'Task is paused.', true)
             continue
           }
           if (!task.prompt.trim()) {
-            this.queuedTaskIds.delete(task.id)
-            this.queuedTaskModes.delete(task.id)
-            await this.updateTask(task.id, (current) => ({
-              ...current,
-              lastStatus: 'error',
-              lastMessage: 'Task prompt is empty.',
-              updatedAt: new Date().toISOString()
-            }))
-            this.resolveTaskCompletion(task.id, { ok: false, message: 'Task prompt is empty.' })
+            await this.rejectQueuedTask(task.id, 'Task prompt is empty.')
             continue
           }
           const dependencies = (task.dependsOn ?? [])
@@ -315,15 +326,7 @@ export class ScheduleExecutionQueue {
             const cycleMessage = hasTaskDependencyCycle(task.id, settings.schedule.tasks)
               ? 'Task dependencies contain a cycle.'
               : 'A required task is missing or failed.'
-            this.queuedTaskIds.delete(task.id)
-            this.queuedTaskModes.delete(task.id)
-            await this.updateTask(task.id, (current) => ({
-              ...current,
-              lastStatus: 'error',
-              lastMessage: cycleMessage,
-              updatedAt: new Date().toISOString()
-            }))
-            this.resolveTaskCompletion(task.id, { ok: false, message: cycleMessage })
+            await this.rejectQueuedTask(task.id, cycleMessage)
             continue
           }
           if (this.waitingWorktreeProjects.has(task.id)) continue
@@ -360,6 +363,8 @@ export class ScheduleExecutionQueue {
             void this.drainQueue()
           })
       }
+    } catch (error) {
+      if (!this.stopped) reportSchedulerError(this.deps.logError, 'schedule', 'drain', error)
     } finally {
       this.drainingQueue = false
     }
@@ -391,9 +396,39 @@ export class ScheduleExecutionQueue {
       lastMessage: 'Running',
       nextRunAt: '',
       updatedAt: new Date().toISOString()
-    }))
+    })).catch((error) => {
+      this.runningTaskIds.delete(task.id)
+      throw error
+    })
 
     try {
+      let prompt = task.prompt
+      let baseline: WatchBaseline | undefined
+      if (task.webWatch) {
+        const initial = await this.deps.store.load()
+        const live = initial.schedule.tasks.find(item => item.id === task.id)
+        if (!live || !watchStillCurrent(live, watchKey(task)) || (scheduled && !initial.schedule.enabled)) {
+          throw new Error('Web watch paused or changed before reading.')
+        }
+        const check = await checkWebWatch(initial, live, this.stopController.signal)
+        const fresh = await this.deps.store.load()
+        if (!watchStillCurrent(fresh.schedule.tasks.find(item => item.id === task.id), check.baseline.key) ||
+            (scheduled && !fresh.schedule.enabled)) throw new Error('Web watch paused or changed while reading.')
+        this.stopController.signal.throwIfAborted()
+        if (!check.prompt) {
+          const finishedAt = new Date()
+          const message = fresh.locale === 'zh' ? '网页内容未变化，未调用模型。' : 'No web changes. Model skipped.'
+          await this.updateTask(task.id, current => ({
+            ...current, lastRunAt: finishedAt.toISOString(), nextRunAt: computeScheduleNextRunAt(current, finishedAt),
+            lastStatus: 'success', lastMessage: message, updatedAt: finishedAt.toISOString()
+          }))
+          this.runningTaskIds.delete(task.id)
+          void this.drainQueue()
+          return { ok: true, threadId: '', completed: true, message }
+        }
+        baseline = check.baseline
+        prompt = check.prompt
+      }
       const settings = await this.loadSettings()
       const clawChannel = this.resolveTaskClawChannel(settings, task)
       let workspaceRoot = this.resolveTaskWorkspaceRoot(settings, task, clawChannel)
@@ -447,7 +482,7 @@ export class ScheduleExecutionQueue {
       })
       const result = await runAuditedSchedule(this.deps, settings, task.id, (clientRequestId) => this.runPrompt(settings, {
         clientRequestId,
-        prompt: task.prompt,
+        prompt,
         title: scheduledThreadTitle(task.title),
         workspaceRoot,
         ...(task.sourceThreadId ? { threadId: task.sourceThreadId } : {}),
@@ -461,27 +496,30 @@ export class ScheduleExecutionQueue {
         responseTimeoutMs: TASK_RESPONSE_TIMEOUT_MS,
         signal: this.stopController.signal
       }))
-      return await this.settleStartedTask(task, result)
+      return await this.settleStartedTask(task, result, baseline)
     } catch (error) {
       if (this.stopped) return { ok: false, message: 'Schedule runtime stopped.' }
       const message = error instanceof Error ? error.message : String(error)
       const finishedAt = new Date()
-      await this.updateTask(task.id, (current) => ({
-        ...current,
-        lastRunAt: finishedAt.toISOString(),
-        nextRunAt: computeScheduleNextRunAt(current, finishedAt),
-        lastStatus: 'error',
-        lastMessage: message,
-        updatedAt: finishedAt.toISOString()
-      }))
-      this.runningTaskIds.delete(task.id)
-      await this.releaseTaskWorktree(task.id)
-      void this.drainQueue()
+      try {
+        await this.updateTask(task.id, (current) => ({
+          ...current,
+          lastRunAt: finishedAt.toISOString(),
+          nextRunAt: computeScheduleNextRunAt(current, finishedAt),
+          lastStatus: 'error',
+          lastMessage: message,
+          updatedAt: finishedAt.toISOString()
+        }))
+      } finally {
+        this.runningTaskIds.delete(task.id)
+        await this.releaseTaskWorktree(task.id)
+        void this.drainQueue()
+      }
       return { ok: false, message }
     }
   }
 
-  async monitorTaskTurn(taskId: string, threadId: string, turnId: string): Promise<void> {
+  async monitorTaskTurn(taskId: string, threadId: string, turnId: string, baseline?: WatchBaseline): Promise<void> {
     try {
       const settings = await this.loadSettings()
       const task = settings.schedule.tasks.find((item) => item.id === taskId)
@@ -491,7 +529,8 @@ export class ScheduleExecutionQueue {
         turnId,
         TASK_RESPONSE_TIMEOUT_MS,
         task?.workspaceRoot || this.resolveDefaultWorkspaceRoot(settings),
-        this.stopController.signal
+        this.stopController.signal,
+        Boolean(baseline)
       )
       if (this.stopped) return
       const finishedAt = new Date()
@@ -500,6 +539,8 @@ export class ScheduleExecutionQueue {
         ...(current.schedule.kind === 'at' ? { enabled: false } : {}),
         nextRunAt: current.schedule.kind === 'at' ? '' : computeScheduleNextRunAt(current, finishedAt),
         lastStatus: 'success',
+        ...(baseline && current.webWatch && watchStillCurrent(current, baseline.key)
+          ? { webWatch: { ...current.webWatch, baseline } } : {}),
         lastMessage: summarizeTaskResult(text),
         lastThreadId: threadId,
         updatedAt: finishedAt.toISOString()
@@ -560,7 +601,7 @@ export class ScheduleExecutionQueue {
   }
 
   /** Record a started (or refused) run and hand the turn to the monitor. */
-  private async settleStartedTask(task: ScheduledTaskV1, result: ScheduleRunResult): Promise<ScheduleRunResult> {
+  private async settleStartedTask(task: ScheduledTaskV1, result: ScheduleRunResult, baseline?: WatchBaseline): Promise<ScheduleRunResult> {
     if (this.stopped) return { ok: false, message: 'Schedule runtime stopped.' }
     if (!result.ok) {
       const finishedAt = new Date()
@@ -588,8 +629,12 @@ export class ScheduleExecutionQueue {
       lastMessage: result.message ?? 'Started',
       lastThreadId: result.threadId,
       updatedAt: startedAt.toISOString()
-    }))
-    this.trackTask(Promise.resolve(this.monitorTaskTurn(task.id, result.threadId, result.turnId ?? '')))
+    })).catch((error) => {
+      // The Runtime already accepted the turn. Its monitor still owns the slot
+      // and worktree even if persisting the start receipt timed out.
+      reportSchedulerError(this.deps.logError, 'schedule', 'started', error)
+    })
+    this.trackTask(Promise.resolve(this.monitorTaskTurn(task.id, result.threadId, result.turnId ?? '', baseline)))
     return result
   }
 
@@ -620,10 +665,11 @@ export class ScheduleExecutionQueue {
     turnId: string,
     timeoutMs: number,
     workspaceRoot?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    requireCompleted = false
   ): Promise<string> {
     void workspaceRoot
-    return waitForAssistantTextViaRuntime(this.deps, settings, threadId, turnId, timeoutMs, signal)
+    return waitForAssistantTextViaRuntime(this.deps, settings, threadId, turnId, timeoutMs, signal, requireCompleted)
   }
 
   private trackTask<T>(task: Promise<T>): Promise<T> {

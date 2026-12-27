@@ -72,6 +72,8 @@ test('release builds exercise native Windows KunDive and the Linux distributable
     'node scripts/smoke-kundive-windows.cjs')
   assert.equal(beforeUpload(jobs['build-linux'], 'Smoke final Linux AppImage desktop Chromium', 'Upload Linux artifacts'),
     'npm run smoke:packaged-extension-appimage')
+  assert.equal(beforeUpload(jobs['build-linux-arm64'], 'Smoke final Linux ARM64 AppImage desktop Chromium', 'Upload Linux ARM64 artifacts'),
+    'npm run smoke:packaged-extension-appimage')
   for (const [jobId, arch, deb] of [['build-linux', 'x64', 'amd64'], ['build-linux-arm64', 'ARM64', 'arm64']]) {
     const command = beforeUpload(jobs[jobId], `Smoke Linux ${arch} CLI and deb`,
       arch === 'x64' ? 'Upload Linux artifacts' : 'Upload Linux ARM64 artifacts')
@@ -283,14 +285,14 @@ test('an existing candidate can be revalidated without rebuilding or moving its 
   assert.ok(binding >= 0 && binding < verify)
 })
 
-test('0.4.5 preserves R2 rollback downloads and only previews cleanup', () => {
+test('0.4.5 and 0.4.12 preserve R2 rollback downloads and only preview cleanup', () => {
   const release = readWorkflow('release.yml')
   const cleanup = release.jobs['prune-r2']
   assert.deepEqual(cleanup.needs, ['prepare', 'accept-and-publish'])
-  const preview = stepByName(cleanup, 'Preview superseded R2 cleanup for 0.4.5')
+  const preview = stepByName(cleanup, 'Preview superseded R2 cleanup for migration releases')
   const prune = stepByName(cleanup, 'Delete superseded R2 release archives and installers')
-  assert.equal(preview.if, "env.TAG_NAME == 'v0.4.5'")
-  assert.equal(prune.if, "env.TAG_NAME != 'v0.4.5'")
+  assert.equal(preview.if, "env.TAG_NAME == 'v0.4.5' || env.TAG_NAME == 'v0.4.12'")
+  assert.equal(prune.if, "env.TAG_NAME != 'v0.4.5' && env.TAG_NAME != 'v0.4.12'")
   assert.equal(preview.run, 'node ./scripts/publish-r2.mjs prune --tag "${TAG_NAME}" --channel stable --dry-run')
   assert.equal(prune.run, 'node ./scripts/publish-r2.mjs prune --tag "${TAG_NAME}" --channel stable')
   assert.equal(cleanup.steps.filter(step => step.run?.includes('publish-r2.mjs prune')).length, 2)
@@ -347,7 +349,8 @@ test('personal IM smoke retains strict OS safeStorage proof assertions', () => {
 
 test('macOS PR packaging uses the established renderer heap budget without removing native gates', () => {
   const job = readWorkflow('pr-checks.yml').jobs['package-macos']
-  assert.equal(job['runs-on'], 'macos-latest')
+  assert.equal(job['runs-on'], 'macos-15')
+  assert.equal(readWorkflow('release.yml').jobs['build-macos']['runs-on'], job['runs-on'])
   assert.equal(job.env.NODE_OPTIONS, '--max-old-space-size=6144')
   assert.equal(stepByName(job, 'Build ad-hoc macOS packages (x64 and arm64)').run, 'npm run dist:mac')
   assert.ok(stepByName(job, 'Smoke packaged update handoff (host-native macOS)'))

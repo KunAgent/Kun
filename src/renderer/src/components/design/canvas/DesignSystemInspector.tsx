@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../../lib/confirm-dialog'
 import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import { copyTextWithFeedback } from '../../../lib/copy-text-with-feedback'
 import { useTranslation } from 'react-i18next'
@@ -36,8 +37,9 @@ export function DesignSystemInspector({ workspaceRoot }: { workspaceRoot: string
   const parsed = useMemo(() => parseProjectDesignMd(content), [content])
   if (!open || !document) return null
 
-  const close = (): void => {
-    if (draft?.dirty && !window.confirm('Discard unsaved DESIGN.md changes?')) return
+  const close = async (): Promise<void> => {
+    if (draft?.dirty && !await confirmDialog(t('changesDiscardTitleOne', { name: 'DESIGN.md' }), undefined, t('changesDiscard'))) return
+    if (useProjectDesignSystemStore.getState().draft !== draft) return
     discardDraft()
     setOpen(false)
   }

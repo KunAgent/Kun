@@ -1,6 +1,6 @@
 import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Columns2, Copy, FileText, FilePlus2, Folder, FolderOpen, FolderPlus, FolderSearch, GraduationCap, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Columns2, Copy, FileText, FilePlus2, Folder, FolderOpen, FolderPlus, FolderSearch, GraduationCap, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import { ListExitRow } from '../sidebar/ListExitRow'
@@ -17,12 +17,15 @@ import {
   SidebarSectionHeader,
   SidebarTreeRow
 } from '../sidebar/SidebarPrimitives'
+import { WorkFileName } from './WorkFileName'
+import { useWorkFilePeek } from './WorkFilePeek'
 import { WorkFileTypeIcon, workFileKindForName } from './WorkFileTypeIcon'
 import { chatFileTreeEntryReference } from '../chat/chat-file-tree-helpers'
 import { COMPOSER_FILE_REFERENCE_DRAG_MIME, formatComposerFileMentionToken } from '../../lib/composer-file-references'
-import { contextMenuPoint, KunContextMenu, type KunContextMenuEntry, type KunContextMenuPoint } from '../context-menu/KunContextMenu'
+import { contextMenuPoint, contextMenuPointBelow, KunContextMenu, type KunContextMenuEntry, type KunContextMenuPoint } from '../context-menu/KunContextMenu'
 
 type Props = {
+  git?: import('../chat/use-workspace-git-status').WorkspaceGitStatus
   rootDirectory: string
   entriesByDir: Record<string, WorkspaceEntry[]>
   expandedDirs: Set<string>
@@ -55,6 +58,8 @@ type Props = {
   embedded?: boolean
   /** Rows drag into the assistant composer as references relative to this space root. */
   dragReferenceRoot?: string
+  /** Only the Work files pane opts into reading previews. */
+  readingRoot?: string
 }
 
 function normalizePath(value: string): string {
@@ -84,6 +89,15 @@ function isAssistantInternalDirectory(entry: WorkspaceEntry): boolean {
 
 function isWriteDocument(entry: WorkspaceEntry): boolean {
   return !isAssistantInternalDirectory(entry) && isWriteWorkspaceEntry(entry)
+}
+
+/** Dot entries (.kun, .git…) are tool data: listed last and dimmed, never hidden. */
+function isDotEntry(entry: WorkspaceEntry): boolean {
+  return entry.name.startsWith('.')
+}
+
+function documentsFirst(entries: WorkspaceEntry[]): WorkspaceEntry[] {
+  return [...entries.filter((entry) => !isDotEntry(entry)), ...entries.filter(isDotEntry)]
 }
 
 function isImageEntry(entry: WorkspaceEntry): boolean {
@@ -124,6 +138,7 @@ function TreeActionButton({
 }
 
 export function WriteFileTree({
+  git,
   rootDirectory,
   entriesByDir,
   expandedDirs,
@@ -149,9 +164,16 @@ export function WriteFileTree({
   selectedDirectory,
   onSelectDirectory,
   embedded = false,
-  dragReferenceRoot
+  dragReferenceRoot,
+  readingRoot
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  function gitBadge(path: string, directory: boolean): ReactElement | null {
+    const status = git?.statusFor(path) ?? (directory && git?.hasChangesUnder(path) ? 'modified' : null)
+    if (!status || status === 'ignored') return null
+    const symbol = { modified: 'M', untracked: '+', added: 'A', deleted: 'D', renamed: 'R', conflicted: '!' }[status]
+    return <small title={`Git: ${status}`} className="shrink-0 font-mono text-[11px]" style={{ color: status === 'conflicted' ? 'var(--ds-danger)' : 'var(--ds-text-muted)' }}>{symbol}</small>
+  }
   const startReferenceDrag = (event: ReactDragEvent<HTMLElement>, entry: WorkspaceEntry): void => {
     if (!dragReferenceRoot) return
     const reference = chatFileTreeEntryReference(entry, dragReferenceRoot)
@@ -161,6 +183,7 @@ export function WriteFileTree({
   }
   const [rowMenu, setRowMenu] = useState<{ entry: WorkspaceEntry; point: KunContextMenuPoint } | null>(null)
   const dismissRowMenu = useCallback(() => setRowMenu(null), [])
+  const peek = useWorkFilePeek(readingRoot, rootDirectory, Boolean(rowMenu || inlineCreate || rootLoading || error))
   const entryExits = useListExitMotion<WorkspaceEntry>((entry) => entry.path)
   const clearEntryExits = entryExits.clear
   const pendingDeletePathRef = useRef<string | null>(null)
@@ -243,7 +266,7 @@ export function WriteFileTree({
     activity === 'running' ? 'idle' : activity
 
   const renderEntries = (dirPath: string, depth: number): ReactElement[] => {
-    const entries = (entriesByDir[dirPath] ?? []).filter(isWriteDocument)
+    const entries = documentsFirst((entriesByDir[dirPath] ?? []).filter(isWriteDocument))
     const rendered = entryExits.merge(`dir:${dirPath}`, entries)
     return rendered.flatMap(({ item: entry, exiting }) => {
       const isDirectory = entry.type === 'directory'
@@ -253,11 +276,13 @@ export function WriteFileTree({
       const imageEntry = isImageEntry(entry)
       const codeEntry = isCodeEntry(entry)
       const activity = rowActivity(activityForPath(entry.path, isDirectory))
+      const preview = !exiting && !isDirectory ? peek.forFile(entry) : null
       const row = (
         <ListExitRow key={entry.path} exiting={exiting}>
-          <div data-work-tree-path={entry.path}>
+          <div data-work-tree-path={entry.path} data-dot-entry={isDotEntry(entry) || undefined} {...preview?.events}>
             <SidebarTreeRow
               active={selected}
+              ariaExpanded={isDirectory ? expanded : undefined}
               draggable={!exiting && Boolean(dragReferenceRoot)}
               onDragStart={(event) => startReferenceDrag(event, entry)}
               onClick={(event) => {
@@ -271,103 +296,74 @@ export function WriteFileTree({
                 else onSelectFile(entry.path)
               }}
               onContextMenu={(event) => openRowMenu(event, entry)}
-              className={`min-h-[30px]${!exiting && rowMenu?.entry.path === entry.path ? ' kun-context-menu-target' : ''}`}
-              buttonClassName="items-center gap-1.5 py-1.5 pr-2"
-              buttonStyle={{ paddingLeft: 8 + depth * 14 }}
+              className={!exiting && rowMenu?.entry.path === entry.path ? 'kun-context-menu-target' : undefined}
+              buttonClassName="items-center gap-2.5 pr-2"
+              buttonStyle={{ paddingLeft: 9 + depth * 14 }}
               actionsVisibility="hidden"
               actionsLayout="swap"
               title={isDirectory || !onOpenBeside
                 ? relativeDisplayPath(rootDirectory, entry.path)
                 : `${relativeDisplayPath(rootDirectory, entry.path)} · ${t('workOpenBeside')}: ⌥`}
               trailing={(
-                <SidebarActivityIndicator
-                  activity={activity}
-                  runningLabel={t('sidebarThreadRunning')}
-                  failedLabel={t('sidebarThreadFailed')}
-                  unreadLabel={t('sidebarThreadUnread')}
-                  awaitingInputLabel={t('sidebarThreadAwaitingInput')}
-                />
+                <>
+                  <SidebarActivityIndicator
+                    activity={activity}
+                    runningLabel={t('sidebarThreadRunning')}
+                    failedLabel={t('sidebarThreadFailed')}
+                    unreadLabel={t('sidebarThreadUnread')}
+                    awaitingInputLabel={t('sidebarThreadAwaitingInput')}
+                  />
+                  {preview?.bookmark}
+                </>
               )}
               actions={
                 <>
-                  {isDirectory && (onCreateFile || onCreateDirectory) ? (
-                    <>
-                      {onCreateFile ? (
-                        <TreeActionButton
-                          title={t('writeCreateFileInFolder')}
-                          onClick={() => onCreateFile(entry.path)}
-                          tone="accent"
-                        >
-                          <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                        </TreeActionButton>
-                      ) : null}
-                      {onCreateDirectory ? (
-                        <TreeActionButton
-                          title={t('writeCreateFolderInFolder')}
-                          onClick={() => onCreateDirectory(entry.path)}
-                        >
-                          <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
-                        </TreeActionButton>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {!isDirectory && onOpenPdfAsPaper && isPdfEntry(entry) ? (
+                  {isDirectory && onCreateFile ? (
                     <TreeActionButton
-                      title={openPdfAsPaperTitle ?? t('writePaperOpenAsPaper')}
-                      onClick={() => onOpenPdfAsPaper(entry)}
+                      title={t('writeCreateFileInFolder')}
+                      onClick={() => onCreateFile(entry.path)}
                       tone="accent"
                     >
-                      <GraduationCap className="h-3.5 w-3.5" strokeWidth={1.85} />
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.9} />
                     </TreeActionButton>
                   ) : null}
-                  <TreeActionButton
-                    title={window.kunGui?.platform === 'darwin'
-                      ? t('fileTreeRevealInFinder')
-                      : t('fileTreeRevealInFileManager')}
-                    onClick={() => onRevealEntry(entry)}
+                  {preview?.eye}
+                  {/* Everything else lives in the row menu, so a hovered name stays readable. */}
+                  <button
+                    type="button"
+                    className="ds-sidebar-icon-button work-tree-more ds-no-drag"
+                    title={t('workSessionMore')}
+                    aria-label={t('workSessionMore')}
+                    aria-haspopup="menu"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      if (!inlineCreate) setRowMenu({ entry, point: contextMenuPointBelow(event.currentTarget) })
+                    }}
                   >
-                    <FolderSearch className="h-3.5 w-3.5" strokeWidth={1.85} />
-                  </TreeActionButton>
-                  {onRenameEntry ? (
-                    <TreeActionButton
-                      title={t('writeRenameEntry')}
-                      onClick={() => onRenameEntry(entry)}
-                    >
-                      <Pencil className="h-3.5 w-3.5" strokeWidth={1.85} />
-                    </TreeActionButton>
-                  ) : null}
-                  {onDeleteEntry ? (
-                    <TreeActionButton
-                      title={isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile')}
-                      onClick={() => requestDeleteEntry(entry)}
-                      tone="danger"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                    </TreeActionButton>
-                  ) : null}
+                    <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                  </button>
                 </>
               }
             >
               {isDirectory ? (
-                expanded ? (
-                  <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
-                ) : (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
-                )
+                <span className="work-tree-lead" aria-hidden>
+                  {expanded
+                    ? <FolderOpen className="work-tree-folder" strokeWidth={1.75} />
+                    : <Folder className="work-tree-folder" strokeWidth={1.75} />}
+                  {expanded
+                    ? <ChevronDown className="work-tree-chevron" strokeWidth={2} />
+                    : <ChevronRight className="work-tree-chevron" strokeWidth={2} />}
+                </span>
               ) : (
-                <span className="h-3 w-3 shrink-0" aria-hidden />
+                <span className="work-tree-lead">
+                  <WorkFileTypeIcon
+                    kind={imageEntry ? 'image' : codeEntry ? 'code' : workFileKindForName(entry.name)}
+                    size={16}
+                  />
+                </span>
               )}
-              {isDirectory ? (
-                expanded
-                  ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
-                  : <Folder className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
-              ) : (
-                <WorkFileTypeIcon
-                  kind={imageEntry ? 'image' : codeEntry ? 'code' : workFileKindForName(entry.name)}
-                  size={15}
-                />
-              )}
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+              <WorkFileName name={entry.name} />
+              {gitBadge(entry.path, isDirectory)}
               {loading ? (
                 <span className="shrink-0 text-[11px] text-ds-faint">{t('writeLoadingShort')}</span>
               ) : null}
@@ -447,11 +443,11 @@ export function WriteFileTree({
             ))}
           </div>
         ) : !hasRootOrExiting && !inlineCreate ? (
-          <div className="mx-2 mt-2 rounded-2xl border border-dashed border-ds-border-muted bg-ds-main/35 px-3 py-4">
-            <p className="text-[14px] font-medium text-ds-muted">
+          <div className="px-2.5 pb-2 pt-1">
+            <p className="text-[13px] font-medium text-ds-ink">
               {t('writeWorkspaceEmpty')}
             </p>
-            <p className="mt-1 text-[13px] leading-5 text-ds-faint">
+            <p className="mt-0.5 text-[12px] leading-5 text-ds-muted">
               {t('writeWorkspaceEmptySub')}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -481,6 +477,7 @@ export function WriteFileTree({
           <div>{renderEntries(rootDirectory, 0)}</div>
         )}
       </div>
+      {peek.panel}
       {rowMenu ? (
         <KunContextMenu point={rowMenu.point} label={rowMenu.entry.name} entries={rowMenuEntries(rowMenu.entry)} onDismiss={dismissRowMenu} />
       ) : null}

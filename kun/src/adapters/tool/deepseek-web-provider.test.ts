@@ -34,7 +34,7 @@ describe('DeepSeekWebProvider', () => {
 
   it('calls /v1/tools/search and maps search results', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
-    const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const fetchImpl = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} })
       return Response.json({
         results: [
@@ -154,6 +154,11 @@ describe('DeepSeekWebProvider', () => {
     })
     expect(fallbackResult.text).toBe('fallback content')
     expect(fallbackFetch.fetch).toHaveBeenCalledTimes(1)
+    for (const mode of ['reader', 'full'] as const) {
+      await provider.fetch({ url: 'https://example.test/start', mode, maxBytes: 1000, timeoutMs: 5000, signal: new AbortController().signal })
+      expect(fallbackFetch.fetch).toHaveBeenLastCalledWith(expect.objectContaining({ mode }))
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
   it('wires DeepSeekWebProvider into buildWebToolProviders when DeepSeek provider is configured', () => {

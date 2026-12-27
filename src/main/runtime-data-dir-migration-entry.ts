@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../kun/src/shared/native-store-boundary.js'
 import {
   join
 } from 'node:path'
@@ -122,6 +123,16 @@ export function runCanonicalKunRuntimeDataMigration(
   input: RuntimeDataDirMigrationOptions
 ): RuntimeDataDirMigrationResult {
   try {
+    // Check before recovery, settings rewrites or staging. A custom authority
+    // never migrates the canonical trees, even if they contain old journals.
+    const platform = input.platform ?? process.platform
+    const source = canonicalLegacyKunDataDir(input.homeDir, platform)
+    const target = canonicalCurrentKunDataDir(input.homeDir, platform)
+    const sourceState = pathState(source)
+    if (readSettingsSelection(input.userDataPath, input.homeDir, platform, sourceState).authority !== 'custom') {
+      if (sourceState === 'dir') assertLegacyStoreRoot(source)
+      if (pathState(target) === 'dir') assertLegacyStoreRoot(target)
+    }
     if (!input.skipHistoryPreservationForTests) {
       const recoveryHandoff = finishRuntimeDataRecoveryHandoffIfPresent(input)
       if (recoveryHandoff) return recoveryHandoff

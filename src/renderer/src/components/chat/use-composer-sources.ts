@@ -6,12 +6,13 @@ import { harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enabl
 import { adeHarnessModelGroups, credentialGroupFromKey, harnessModelGroupKey, offersSystemLoginModels } from '../../lib/ade-composer-harness'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { loadClaudeAccounts, loadHarnessModels, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
-import { composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
+import { COMPOSER_SUBSCRIPTION_HARNESS_IDS, composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
 import type { ComposerSource, SourceQuotaTarget } from './composer-source-types'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import type { useAdeComposerControls } from './use-ade-composer-controls'
 
 type Controls = ReturnType<typeof useAdeComposerControls>
+const EMPTY_GROUPS: readonly Group[] = []
 const presets = new Map<string, typeof MODEL_PROVIDER_PRESETS[number]>(MODEL_PROVIDER_PRESETS.map((preset) => [preset.id, preset]))
 
 export function sourceForGroup(group: Group, harnessId: string, agentLabel: string, providers: readonly Group[],
@@ -20,18 +21,20 @@ export function sourceForGroup(group: Group, harnessId: string, agentLabel: stri
   const route = harnessId === 'kun' ? null : credentialGroupFromKey(groupId)
   const providerId = harnessId === 'kun' ? groupId : route?.providerId
   const native = route?.mode === 'native-login'
-  const provider = harnessId === 'kun' ? group : native ? undefined : providers.find((item) => item.providerId === providerId)
+  const sdkAccount = (harnessId === 'claude-code' && native && providerId && providerId !== 'default') ||
+    (harnessId === 'cursor' && route?.mode === 'provider')
+  const provider = harnessId === 'kun' ? group : native || sdkAccount ? undefined : providers.find((item) => item.providerId === providerId)
   const presetId = group.presetSource ?? provider?.presetSource
   const preset = native ? undefined : presets.get(presetId ?? providerId ?? '')
   const subscription = native || harnessId === 'cursor' || (group.presetMode ?? provider?.presetMode) === 'token-plan' ||
     preset?.category === 'subscription' || provider?.kind === 'gemini-cli-api'
-  const accountId = provider?.accountId
+  const accountId = sdkAccount ? group.accountId : provider?.accountId
   let quota: SourceQuotaTarget
   if (route?.gatewayBinding || providerId === 'route-gateway:local') quota = { kind: 'pool' }
   else if (native || harnessId === 'cursor') {
     const request = composerSubscriptionSelection({ enabled: true, harnessId, credentialMode: route?.mode,
-      providerId, model: group.modelIds[0] ?? '', modelGroups: providers, workspaceRoot })
-    quota = request ? { kind: 'subscription', request } : { kind: 'unknown' }
+      providerId, model: group.modelIds[0] ?? '', modelGroups: sdkAccount ? [] : providers, workspaceRoot })
+    quota = request ? { kind: 'subscription', request: accountId ? { ...request, accountId } : request } : { kind: 'unknown' }
   } else if (preset?.origin === 'local') quota = { kind: 'local' }
   else if (providerId) quota = { kind: 'provider', providerId, ...(accountId ? { accountId } : {}) }
   else quota = { kind: 'unknown' }
@@ -47,15 +50,22 @@ export function sourceForGroup(group: Group, harnessId: string, agentLabel: stri
   }
 }
 
-export function selectComposerSource(context: FloatingComposerRenderContext, source: ComposerSource, model: string): boolean {
+export function canSelectComposerSource(context: FloatingComposerRenderContext, source: ComposerSource, model: string): boolean {
   const ade: Controls = context.adeComposer
   if (!context.canChangeModel || context.side || !ade.enabled || source.disabledReason || !source.models.includes(model)) return false
   if (source.harnessId !== 'kun') {
+    if (ade.workspaceRoots?.length > 1 && !ade.supportsAdditionalRoots(source.harnessId)) return false
     const route = credentialGroupFromKey(source.groupId)
     const row = ade.rows.find((item) => item.definition.id === source.harnessId)
     if (!row || !route || !harnessProfileReady(row, { harnessId: source.harnessId, credentialMode: route.mode,
       providerId: route.providerId, gatewayBinding: route.gatewayBinding })) return false
   }
+  return true
+}
+
+export function selectComposerSource(context: FloatingComposerRenderContext, source: ComposerSource, model: string): boolean {
+  if (!canSelectComposerSource(context, source, model)) return false
+  const ade: Controls = context.adeComposer
   if (!ade.selectSourceModel(source.harnessId, model, source.groupId)) return false
   if (ade.harnessId !== source.harnessId && !context.agentSwitcher) context.onTaskSurfaceChange?.('code')
   return true
@@ -65,7 +75,7 @@ export function useComposerSources({ context, open }: { context: FloatingCompose
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language?.startsWith('zh') ?? false
   const ade: Controls = context.adeComposer
-  const providers: readonly Group[] = context.kunProviderGroups ?? []
+  const providers: readonly Group[] = context.kunProviderGroups ?? EMPTY_GROUPS
   const workspace: string = context.activeThread?.workspace || context.effectiveWorkspaceRoot || ''
   const models = useHarnessStore((state) => state.models)
   const groups = useHarnessStore((state) => state.providerGroups)
@@ -74,11 +84,14 @@ export function useComposerSources({ context, open }: { context: FloatingCompose
     (ade.workspaceRoots.length <= 1 || ade.supportsAdditionalRoots(row.definition.id)))
   // The view context is rebuilt on each keystroke. Only changes in admitted
   // catalogs should schedule discovery (in particular after a failed load).
-  const discovery = JSON.stringify(open && !context.side && ade.enabled ? rows.map((row) => {
+  // The detached bar needs the ready subscription catalogs even before opening
+  // the picker. Leave all other Agents and gateway catalogs lazy.
+  const discovery = JSON.stringify(!context.side && ade.enabled ? rows.filter((row) =>
+    open || COMPOSER_SUBSCRIPTION_HARNESS_IDS.has(row.definition.id)).map((row) => {
     const profiles = readyHarnessProfiles(row)
     return { id: row.definition.id,
       native: offersSystemLoginModels(row) && profiles.some((p) => p.credentialMode === 'native-login'),
-      providers: profiles.some((p) => p.credentialMode !== 'native-login'),
+      providers: (open || row.definition.id === 'cursor') && profiles.some((p) => p.credentialMode !== 'native-login'),
       named: row.definition.id === 'claude-code' && profiles.some((p) => p.credentialMode === 'native-login' && p.providerId && p.providerId !== 'default') }
   }) : [])
   useEffect(() => {
@@ -91,6 +104,14 @@ export function useComposerSources({ context, open }: { context: FloatingCompose
   const kunSources = useMemo(() => providers.filter(isKunModelProviderGroup)
     .map((group) => sourceForGroup(group, 'kun', 'Kun', providers, workspace, zh)), [providers, workspace, zh])
   const sources = [...kunSources]
+  if (open && ade.workspaceRoots.length > 1) {
+    for (const { definition: { id, displayName } } of ade.rows) {
+      if (id === 'kun' || ade.supportsAdditionalRoots(id)) continue
+      sources.push({ id: `unsupported:${id}`, agentLabel: displayName, harnessId: id, label: displayName, groupId: '',
+        models: [], billing: 'other', quota: { kind: 'unknown' }, disabledReason: zh
+          ? '当前 Agent 未声明多仓库支持，移除附加目录后可用' : 'Multi-root support not advertised. Remove the extra folders to use this Agent.' })
+    }
+  }
   let currentGroup: string | undefined = context.composerProviderId
   for (const row of rows) {
     const { id, displayName } = row.definition

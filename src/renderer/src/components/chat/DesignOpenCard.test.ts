@@ -96,7 +96,7 @@ function cardText(renderer: ReactTestRenderer): string {
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  useChatStore.setState({ threads: [thread()] })
+  useChatStore.setState({ activeThreadId: 'thread-1', threads: [thread()] })
   useCodeCanvasDesignSurface.getState().clearDesignSurface()
 })
 
@@ -162,6 +162,15 @@ describe('DesignOpenCard', () => {
     expect(card(renderer).props['data-design-open-state']).toBe('failed')
     expect(cardText(renderer)).toContain('screen "A" needs html')
     expect(card(renderer).props.disabled).toBe(true)
+    await act(async () => renderer.unmount())
+  })
+
+  it('ignores a click delivered after switching conversations', async () => {
+    const renderer = await render(readyRequest)
+    await act(async () => useChatStore.setState({ activeThreadId: 'thread-2' }))
+    await act(async () => card(renderer).props.onClick())
+    expect(mocks.openAgentDesignCanvas).not.toHaveBeenCalled()
+    expect(mocks.requestCodeCanvasPanelOpen).not.toHaveBeenCalled()
     await act(async () => renderer.unmount())
   })
 

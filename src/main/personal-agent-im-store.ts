@@ -11,9 +11,11 @@ export const PersonalImConnectionSchema = z.object({
   evidence: imEvidenceSchema.optional(),
   policy: imPolicySchema.optional(), receipts: z.array(imReceiptSchema).optional(),
   id: z.string(), roomId: z.string(), cardId: z.string(), agentId: z.string(), ownerId: z.string(),
-  provider: z.enum(['feishu', 'weixin']), enabled: z.boolean(), pendingPairing: z.boolean().optional(),
+  provider: z.enum(['feishu', 'weixin', 'telegram']), enabled: z.boolean(), pendingPairing: z.boolean().optional(),
   appId: z.string().optional(), appSecret: z.string().optional(), domain: z.string().optional(), accountId: z.string().optional(),
-  delivery: z.object({ chatId: z.string(), cursor: z.number(),
+  botToken: z.string().optional(), botId: z.string().optional(), botUsername: z.string().optional(),
+  telegramOffset: z.number().int().nonnegative().optional(),
+  delivery: z.object({ chatId: z.string(), cursor: z.number(), lastProjectNotice: z.string().optional(),
     sentIds: z.array(z.string()).default([]), attentionIds: z.array(z.string()).default([]),
     uncertainIds: z.array(z.string()).default([]) }).optional()
 

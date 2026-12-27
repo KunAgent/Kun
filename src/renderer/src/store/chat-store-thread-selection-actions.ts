@@ -48,6 +48,7 @@ import { getThreadPrewarmHandle } from './thread-detail-prewarm'
 import { beginThreadSelection, finishThreadHydration, hydrateThreadDetail, isThreadHydrationCancellation, startThreadHydration } from './thread-selection-hydration'
 import { subscribeThreadEventsWithRecovery } from './chat-store-thread-action-helpers'
 import { resolveThreadComposerState } from './chat-store-thread-composer-state'
+import { readThreadComposerSpeed } from './thread-composer-speed'
 import { readDesignThreadRegistry } from '../design/design-thread-registry'
 import { readSddThreadRegistry } from '../sdd/sdd-thread-registry'
 import {
@@ -130,20 +131,20 @@ export function createThreadSelectionActions(
       // The durable queue is the only authoritative queue source. The parked
       // snapshot may hold a queue that was already consumed (e.g. guidance
       // finished while this thread was inactive), so its queuedMessages must
-      // never be restored. durableQueuedMessages was read synchronously above
-      // (before the old snapshot was parked), so it is still fresh here.
+      // never be restored. Keep local creation and providers without a queue
+      // synchronous: even awaiting an already resolved promise yields the view.
+      const knownEmpty = cached.newlyCreated && !refreshCached && !cached.busy &&
+        !targetThread?.turnCount && !targetThread?.latestTurnId && !targetThread?.scheduledTurnCount &&
+        !durableQueuedMessages.length
+      const runtimeQueue = !knownEmpty && typeof p.getQueuedTurns === 'function'
+        ? await fetchRuntimeQueuedTurnsBestEffort(p, id) : undefined
+      if (selectionGeneration !== runtime.threadSelectionGeneration || options?.selectionGuard?.() === false) return
+      if (historyRevision !== codexReferenceRevision()) return get().selectThread(id, options)
       const queuedMessages = reconcileQueuedMessages(durableQueuedMessages, {
         busy: cached.busy,
         turnId: cached.currentTurnId ?? undefined,
         blocks: cached.blocks
-      }, durableQueuedMessages.length > 0 || (targetThread?.scheduledTurnCount ?? 0) > 0
-        ? await fetchRuntimeQueuedTurnsBestEffort(p, id)
-        : undefined)
-      if (selectionGeneration !== runtime.threadSelectionGeneration || options?.selectionGuard?.() === false) return
-      if (historyRevision !== codexReferenceRevision()) {
-        if (selectionGeneration !== runtime.threadSelectionGeneration || options?.selectionGuard?.() === false) return
-        return get().selectThread(id, options)
-      }
+      }, runtimeQueue)
       const remembersCodeThread = targetThread != null &&
         targetThread.archived !== true &&
         isCodeSidebarThread(
@@ -165,6 +166,7 @@ export function createThreadSelectionActions(
           ? { ...state.awaitingUserInputThreadIds, [id]: true }
           : Object.fromEntries(Object.entries(state.awaitingUserInputThreadIds ?? {}).filter(([threadId]) => threadId !== id)),
         activeThreadId: id,
+        ...readThreadComposerSpeed(id),
         threadLoadingId: cached.busy || refreshCached ? id : null,
         threadRefreshingId: null,
         threadHistoryCursor: cached.threadHistoryCursor,
@@ -228,6 +230,8 @@ export function createThreadSelectionActions(
         watchTurnCompletion: nextWatch,
         unreadThreadIds: nextUnread,
         activeThreadId: id,
+        // Restore on activation only: late detail/queue results must not undo a new choice.
+        ...readThreadComposerSpeed(id),
         threadLoadingId: id,
         threadRefreshingId: null,
         threadHistoryCursor: null,
@@ -337,11 +341,6 @@ export function createThreadSelectionActions(
         resetBusyRecoveryAttempts()
         clearBusyWatchdog()
       }
-      // Re-derive the awaiting-input marker from the runtime's pending gate so
-      // switching threads (or restarting) keeps the sidebar hint accurate.
-      const hasLivePendingUserInput = blocks.some(
-        (block) => block.kind === 'user_input' && block.status === 'pending' && block.live === true
-      )
       const priorHistory = cached
         ? {
             blocks: cached.blocks,
@@ -370,6 +369,10 @@ export function createThreadSelectionActions(
             threadHistoryCursor: historyCursor ?? null,
             preservedPrefix: false
           }
+      // The composer and sidebar must agree even if a snapshot raced a live receipt.
+      const hasLivePendingUserInput = mergedHistory.blocks.some(
+        (block) => block.kind === 'user_input' && block.status === 'pending' && block.live === true
+      )
       const sameConfirmedRunningTurn = Boolean(
         busy &&
         cached &&

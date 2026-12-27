@@ -8,6 +8,7 @@
  *   - editing one block only changes that block's output.
  */
 import type { JSONContent } from '@tiptap/core'
+import type { Table } from 'mdast'
 import { splitFrontmatter, joinFrontmatter } from '@shared/markdown/frontmatter'
 import { parseMarkdownToMdast } from './remark-pipeline'
 import { mdastToPm } from './mdast-to-pm'
@@ -175,6 +176,7 @@ type EmittedBlock = {
   text: string
   blockId?: string
   unchanged: boolean
+  sameKind?: boolean
   /** Contentless paragraph — one blank line's worth of Markdown. */
   blank: boolean
   paragraph?: boolean
@@ -188,8 +190,50 @@ function isEmptyParagraphJson(node: JSONContent): boolean {
 
 function emitBlock(node: JSONContent, ctx: WorkDocContext): EmittedBlock {
   const emitted = emitBlockText(node, ctx)
-  if (node.type !== 'paragraph') return emitted
-  return { ...emitted, paragraph: true, softLine: node.attrs?.softLine === true }
+  // Reusing a fragment by signature (paste-back) doesn't mean this ID's
+  // original block is unchanged. Only same-kind edits keep its boundaries.
+  emitted.sameKind = !emitted.blank && node.type !== 'rawMarkdownBlock' &&
+    ctx.sourceMap.styleOf(emitted.blockId).blockType === node.type
+  if (node.type === 'paragraph') {
+    emitted.paragraph = true
+    emitted.softLine = node.attrs?.softLine === true
+  }
+  return emitted
+}
+
+/** Patch one cell using mdast offsets, never a split on (possibly escaped)
+ * pipes. Accept the patch only if the entire result parses as the target
+ * table, including alignment, row boundaries and inline markup. */
+function patchTableCell(raw: string, table: Table, signature: string): string | undefined {
+  const original = parseMarkdownToMdast(raw).children[0]
+  if (original?.type !== 'table' || original.children.length !== table.children.length) return undefined
+  let patched: string | undefined
+  for (const [i, row] of table.children.entries()) {
+    const cells = original.children[i].children
+    if (cells.length !== row.children.length) return undefined
+    for (const [j, cell] of row.children.entries()) {
+      const old = cells[j]
+      if (semanticSignature(old) === semanticSignature(cell)) continue
+      if (patched !== undefined) return undefined
+      let start = old.children[0]?.position?.start.offset
+      let end = old.children.at(-1)?.position?.end.offset
+      if (!old.children.length && old.position?.start.offset !== undefined) {
+        // Empty cells have no inline offsets. Insert between their padding.
+        const offset = old.position.start.offset
+        const empty = raw.slice(offset, old.position.end.offset)
+        const padding = /^\|?([ \t]*)\|?$/.exec(empty)
+        if (!padding) return undefined
+        start = offset + Number(empty.startsWith('|')) + Math.ceil(padding[1].length / 2)
+        end = start
+      }
+      if (start === undefined || end === undefined) return undefined
+      const replacement = mdastBlocksToMarkdown([cell]).replace(/\n$/, '')
+      patched = raw.slice(0, start) + replacement + raw.slice(end)
+    }
+  }
+  if (patched === undefined) return undefined
+  const blocks = parseMarkdownToMdast(patched).children
+  return blocks.length === 1 && semanticSignature(blocks[0]) === signature ? patched : undefined
 }
 
 function emitBlockText(node: JSONContent, ctx: WorkDocContext): EmittedBlock {
@@ -199,14 +243,18 @@ function emitBlockText(node: JSONContent, ctx: WorkDocContext): EmittedBlock {
   if (node.type === 'rawMarkdownBlock') {
     const raw = String(node.attrs?.raw ?? '')
     const original = ctx.sourceMap.sourceFor(blockId, `raw:${raw}`)
-    return { text: original ?? raw, blockId, unchanged: original !== undefined, blank: false }
+    return { text: original ?? raw, blockId, unchanged: ctx.sourceMap.signatureOf(blockId) === `raw:${raw}`, blank: false }
   }
 
   const mdast = pmBlockToMdast(node)
   const signature = semanticSignature(mdast)
-  const original = ctx.sourceMap.sourceFor(blockId, signature)
-  if (original !== undefined) {
-    return { text: original, blockId, unchanged: true, blank }
+  const unchanged = ctx.sourceMap.signatureOf(blockId) === signature
+  // A different table with the same final values may have unrelated padding.
+  // Prefer this table's own cell offsets over a by-signature fallback.
+  const rawTable = mdast.type === 'table' && !unchanged ? ctx.sourceMap.rawFor(blockId) : undefined
+  const original = rawTable ? undefined : ctx.sourceMap.sourceFor(blockId, signature)
+  if (original !== undefined && (!blank || unchanged)) {
+    return { text: original, blockId, unchanged, blank }
   }
 
   if (blank) {
@@ -220,9 +268,9 @@ function emitBlockText(node: JSONContent, ctx: WorkDocContext): EmittedBlock {
     return { text: cached, blockId, unchanged: false, blank }
   }
 
-  const serialized = mdastBlocksToMarkdown([mdast], blockStyleOptions(ctx, blockId))
-    .replace(/\n+$/, '')
-  const text = toEol(serialized, ctx.eol)
+  const patch = mdast.type === 'table' && rawTable ? patchTableCell(rawTable, mdast, signature) : undefined
+  const text = patch ?? toEol(mdastBlocksToMarkdown([mdast], blockStyleOptions(ctx, blockId))
+    .replace(/\n+$/, ''), ctx.eol)
   ctx.sourceMap.cacheSerialize(blockId, signature, text)
   return { text, blockId, unchanged: false, blank }
 }
@@ -258,6 +306,21 @@ function softLineSeparator(prev: EmittedBlock, current: EmittedBlock, ctx: WorkD
   return toEol('\n', ctx.eol)
 }
 
+function originalSeparator(prev: EmittedBlock, current: EmittedBlock, ctx: WorkDocContext): string | undefined {
+  if (!prev.blockId || !current.blockId) return undefined
+  const sep = ctx.separators.get(`${prev.blockId}${current.blockId}`)
+  if (sep === undefined || (prev.unchanged && current.unchanged)) return sep
+  if (!(prev.unchanged || prev.sameKind) || !(current.unchanged || current.sameKind)) return undefined
+  // Keep real blank-line separators, including whitespace and CRLF. Don't
+  // let a formerly safe soft join create a heading or a table after edits.
+  if (prev.paragraph && !prev.blank && !current.blank && sep.indexOf('\n') === sep.lastIndexOf('\n')) {
+    if (current.paragraph && !softLineSeparator(prev, current, ctx)) return undefined
+    // Only an ordered list starting at 1 can interrupt a paragraph.
+    if (!current.paragraph && /^\d+[.)]/.test(current.text) && !/^1[.)]/.test(current.text)) return undefined
+  }
+  return sep
+}
+
 /** Serialize a PM doc, reusing original fragments for unchanged blocks. */
 export function serializeWorkDocument(doc: JSONContent, ctx: WorkDocContext): string {
   const content = doc.content ?? []
@@ -278,10 +341,7 @@ export function serializeWorkDocument(doc: JSONContent, ctx: WorkDocContext): st
   let prev: EmittedBlock | undefined
   for (const current of emitted) {
     if (prev) {
-      const originalSep = prev.unchanged && current.unchanged && prev.blockId && current.blockId
-        ? ctx.separators.get(`${prev.blockId}${current.blockId}`)
-        : undefined
-      out += originalSep ??
+      out += originalSeparator(prev, current, ctx) ??
         (current.blank ? toEol('\n', ctx.eol) : softLineSeparator(prev, current, ctx) ?? defaultSeparator(prev, ctx))
     }
     out += current.text

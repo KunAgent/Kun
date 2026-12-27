@@ -1,3 +1,4 @@
+import { stubTermReference } from '../term-learning/term-reference.test-helpers'
 import { createPaperTurnContext } from '@shared/paper/paper-turn-context'
 import { webcrypto } from 'node:crypto'
 import { setProductCapture } from '../product-analytics/client'
@@ -71,6 +72,20 @@ describe('background queued message delivery', () => {
     threadActionSharedState.drainingQueuedMessageThreadIds.clear()
   })
 
+  it.each([false, true])('rechecks the inactive project’s glossary without freezing it in the queue (off=%s)', async off => {
+    const h = harness()
+    const { text, reference, disable } = stubTermReference('/projects/a')
+    h.get().threads[0].workspace = '/projects/a'
+    h.get().workspaceRoot = '/projects/b'
+    saveQueuedMessagesForThread('thread-a', [{ id: 'q-term', text, deliveryState: 'pending', termReference: reference }])
+    if (off) disable()
+    const sendUserMessage = vi.fn(async () => ({ threadId: 'thread-a', turnId: 'term-turn' }))
+    await drainBackgroundQueuedMessage({ threadId: 'thread-a', provider: provider(sendUserMessage), set: h.set, get: h.get })
+    expect(sendUserMessage).toHaveBeenCalledWith('thread-a', off ? text : expect.stringContaining('圆角半径'),
+      expect.objectContaining({ displayText: text, enqueueIfBusy: true }))
+    expect(JSON.stringify(queuedMessagesForThread('thread-a'))).not.toContain('圆角半径')
+  })
+
   it('keeps Work request attribution on the admitted background thread after navigation', async () => {
     const track = vi.fn(async (_event: unknown, _epoch?: string) => {})
     Object.assign(window.kunGui!, { productAnalytics: { track } })
@@ -119,6 +134,7 @@ describe('background queued message delivery', () => {
         id: 'q-next',
         text: 'send this next',
         clientRequestId: 'turn-client-next',
+        guiCodeLearning: false,
         deliveryState: 'pending',
         mode: 'agent',
         orchestration: 'direct',
@@ -160,6 +176,7 @@ describe('background queued message delivery', () => {
       expect.stringContaining('send this next'),
       expect.objectContaining({
         clientRequestId: 'turn-client-next',
+        guiCodeLearning: false,
         model: 'model-a',
         providerId: 'provider-a',
         reasoningEffort: 'high',

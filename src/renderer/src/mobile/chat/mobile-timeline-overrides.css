@@ -153,10 +153,9 @@
 /* Collapsible "Processed …" tool rows are full-width tap targets. */
 .kun-mobile-app [data-work-meta-row] { min-height: 44px; }
 
-/* Subagent cards: the mascot avatar leaves on mobile (matches the desktop
- * focus-mode precedent), and below 440px the header wraps into two rows —
+/* Subagent cards: hide avatars on mobile. Below 440px the header wraps into two rows —
  * title first, then elapsed/steps on the left and actions on the right. */
-.kun-mobile-app .ds-subagent-mount .ds-subagent-focus-decoration { display: none; }
+.kun-mobile-app .ds-subagent-mount .ds-subagent-avatars { display: none; }
 .kun-mobile-app .kun-mobile-code-timeline { container-type: inline-size; container-name: mobile-timeline; }
 @container mobile-timeline (max-width: 440px) {
   .kun-mobile-app .ds-subagent-mount [data-subagent-header] {

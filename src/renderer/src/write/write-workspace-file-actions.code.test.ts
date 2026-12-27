@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useWriteWorkspaceStore } from './write-workspace-store'
+import { subscribeKnowledgeSourceNavigation } from '../lib/knowledge-source-navigation'
+import { openWorkLocation } from './open-work-location'
+import { resolveWorkLinkTarget } from './work-link'
 
 const WORKSPACE = '/tmp/write'
 
@@ -68,6 +71,91 @@ describe('write workspace code-file actions', () => {
       kind: 'text',
       fileContent: content
     })
+  })
+
+  it('keeps the detected encoding for subsequent group saves even after an ASCII-only edit', async () => {
+    const path = `${WORKSPACE}/legacy.md`
+    const writeWorkspaceFile = vi.fn(async () => ({ ok: true, path, savedAt: 'now' }))
+    vi.stubGlobal('window', { kunGui: {
+      readWorkspaceFile: async () => ({ ok: true, path, encoding: 'gb18030', content: '中文', size: 4, truncated: false }),
+      writeWorkspaceFile
+    } })
+    useWriteWorkspaceStore.setState({ workspaceRoot: WORKSPACE, autoSaveEnabled: false })
+    const store = useWriteWorkspaceStore.getState
+    await store().openFile(WORKSPACE, path)
+    expect(store().fileEncoding).toBe('gb18030')
+    store().setDocumentContent(path, 'abc')
+    expect(await store().saveDocument(WORKSPACE, path)).toBe(true)
+    await store().syncActiveFileFromDisk(WORKSPACE, { path, content: 'abc', encoding: 'utf-8', size: 3 })
+    store().setDocumentContent(path, '新正文')
+    expect(await store().saveDocument(WORKSPACE, path)).toBe(true)
+    expect(writeWorkspaceFile).toHaveBeenLastCalledWith({
+      path, workspaceRoot: WORKSPACE, expectedContent: 'abc', expectedEncoding: 'gb18030', content: '新正文'
+    })
+  })
+
+  it('reopens a clean tab with an explicit decoder and converts even unchanged text through a checked save', async () => {
+    const path = `${WORKSPACE}/short.md`
+    const read = vi.fn(async ({ encoding }: { encoding?: string }) => ({
+      ok: true, path, content: encoding ? 'éé' : '殚', encoding: encoding ?? 'gb18030', size: 2, truncated: false
+    }))
+    const write = vi.fn(async () => ({ ok: true, path, savedAt: 'now' }))
+    vi.stubGlobal('window', { kunGui: { readWorkspaceFile: read, writeWorkspaceFile: write } })
+    useWriteWorkspaceStore.setState({ workspaceRoot: WORKSPACE, autoSaveEnabled: false })
+    const store = useWriteWorkspaceStore.getState
+    await store().openFile(WORKSPACE, path)
+    expect(await store().reopenDocumentWithEncoding(WORKSPACE, path, 'windows-1252')).toBe(true)
+    expect(store()).toMatchObject({ fileEncoding: 'windows-1252', fileContent: 'éé', persistedContent: 'éé' })
+    expect(write).not.toHaveBeenCalled()
+    expect(await store().saveDocument(WORKSPACE, path, { convertToUtf8: true })).toBe(true)
+    expect(write).toHaveBeenCalledWith({ path, workspaceRoot: WORKSPACE, expectedContent: 'éé', content: 'éé', expectedEncoding: 'windows-1252', convertToUtf8: true })
+    expect(store().fileEncoding).toBe('utf-8')
+    store().setDocumentContent(path, '新草稿')
+    expect(await store().reopenDocumentWithEncoding(WORKSPACE, path, 'gb18030')).toBe(false)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(await store().saveDocument(WORKSPACE, path)).toBe(true)
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ expectedEncoding: 'utf-8', content: '新草稿' }))
+  })
+
+  it('does not apply a delayed reopen over a new draft', async () => {
+    const path = `${WORKSPACE}/race.md`
+    const read = installFileReader('text')
+    useWriteWorkspaceStore.setState({ workspaceRoot: WORKSPACE, autoSaveEnabled: false })
+    const store = useWriteWorkspaceStore.getState
+    await store().openFile(WORKSPACE, path)
+    const pending = deferred<unknown>()
+    read.mockReturnValueOnce(pending.promise)
+    const task = store().reopenDocumentWithEncoding(WORKSPACE, path, 'utf-16le')
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    store().setDocumentContent(path, 'draft')
+    pending.resolve({ ok: true, content: 'stale', path, size: 4, truncated: false })
+    expect(await task).toBe(false)
+    expect(store().fileContent).toBe('draft')
+  })
+
+  it('locates cross-file headings and ranges against the open draft, not a stale disk snapshot', async () => {
+    const path = `${WORKSPACE}/notes.md`
+    const read = installFileReader('> # Title\r\n\r\n# Title')
+    useWriteWorkspaceStore.setState({ workspaceRoot: WORKSPACE, autoSaveEnabled: false })
+    const reveal = vi.fn(() => true)
+    const unsubscribe = subscribeKnowledgeSourceNavigation(path, reveal)
+    const follow = async (href: string) => {
+      const target = resolveWorkLinkTarget(href, `${WORKSPACE}/index.md`, WORKSPACE)
+      if (target.kind !== 'workspace-file') throw new Error('expected a workspace target')
+      await openWorkLocation(WORKSPACE, target.path, target.slug, target.page, target.line, undefined, target.lineEnd)
+    }
+    try {
+      await follow('notes.md#title-1')
+      expect(reveal).toHaveBeenLastCalledWith({ kind: 'text', lineStart: 3, lineEnd: 3 })
+      await follow('notes.md#L2-L4')
+      expect(reveal).toHaveBeenCalledOnce()
+      useWriteWorkspaceStore.getState().setDocumentContent(path, '# Title\n\n# Title\nDraft')
+      await follow('notes.md#L2-L4')
+      expect(reveal).toHaveBeenLastCalledWith({ kind: 'text', lineStart: 2, lineEnd: 4 })
+      expect(read).toHaveBeenCalledOnce()
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('rejects unsupported files before invoking the text reader', async () => {
@@ -142,7 +230,8 @@ describe('write workspace code-file actions', () => {
     expect(writeWorkspaceFile).toHaveBeenCalledWith({
       path: previousPath,
       workspaceRoot: WORKSPACE,
-      content: 'const answer = 42\n'
+      content: 'const answer = 42\n',
+      expectedContent: '# Notes\n'
     })
     expect(writeWorkspaceFile.mock.invocationCallOrder[0])
       .toBeLessThan(renameWorkspaceEntry.mock.invocationCallOrder[0])

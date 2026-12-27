@@ -12,6 +12,8 @@ import { useChatStore } from '../../store/chat-store'
 import { SettingsIconTile } from '../settings-icon-tile'
 import { settingsButtonClass } from '../settings-button'
 import { AgentDetail } from './AgentDetail'
+import { AgentComparisonPanel } from './AgentComparisonPanel'
+import { useComparisonCopy } from './agent-comparison-copy'
 import { AgentCatalogSkeleton } from './AgentCenterParts'
 import { AgentCenterRail } from './AgentCenterRail'
 import { AgentSettingsSelect } from './AgentSettingsSelect'
@@ -27,6 +29,7 @@ import { selectedHarnessProfile } from '@shared/harness-enablement'
 import { harnessProfileModelCount } from '../../lib/ade-composer-harness'
 import { exportCustomEntry } from './agent-center-custom-form'
 import { AgentAddDialog } from './AgentAddDialog'
+import { AcpRegistryDialog } from './AcpRegistryDialog'
 import { SETTINGS_CHANGED_EVENT } from '../../lib/keyboard-shortcut-settings'
 import { isUserAgent, userAgentEntry, withAgentCommandPath, withAgentLaunchPatch, withoutUserAgent } from '@shared/harness-provider-settings'
 
@@ -74,6 +77,9 @@ export function AgentCenter({
   const [probingId, setProbingId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [registryOpen, setRegistryOpen] = useState(false)
+  const [compare, setCompare] = useState(false)
+  const compareLabel = useComparisonCopy()
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [tabRequest, setTabRequest] = useState<{ id: string; tab: AgentTabId; at: number } | null>(null)
@@ -98,6 +104,7 @@ export function AgentCenter({
 
   useEffect(() => {
     if (!settingsHarnessId) return
+    setCompare(false)
     setSelectedId(settingsHarnessId)
     setSearch('')
     if (settingsHarnessTab) setTabRequest({ id: settingsHarnessId, tab: settingsHarnessTab, at: Date.now() })
@@ -244,6 +251,11 @@ export function AgentCenter({
               className={settingsButtonClass({ size: 'icon' })}>
               <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${rowsLoading && rows.length > 0 ? 'animate-spin' : ''}`} strokeWidth={2} />
             </button>
+            <button type="button" className={settingsButtonClass({})} aria-expanded={compare}
+              disabled={compactEntries.length === 0} onClick={() => setCompare(!compare)}>{compareLabel('compare')}</button>
+            <button type="button" onClick={() => setRegistryOpen(true)} data-acp-registry-open className={settingsButtonClass({})}>
+              {tSettings('adeSettings.acpRegistryP2.title')}
+            </button>
             <button type="button" onClick={() => setAddOpen(true)} data-agent-add-open
               className={settingsButtonClass({ className: 'shrink-0 whitespace-nowrap' })}>
               <Plus aria-hidden className="h-3.5 w-3.5" strokeWidth={2} />
@@ -251,6 +263,10 @@ export function AgentCenter({
             </button>
           </div>
         </header>
+        {compare && compactEntries.length > 0 && <AgentComparisonPanel rows={compactEntries.map(e => e.row)} settings={settings}
+          refreshing={rowsLoading || !!rowsError} inspect={(id, tab) => {
+            setCompare(false); setSearch(''); setExpanded(true); setSelectedId(id); setTabRequest({ id, tab, at: Date.now() })
+          }} />}
         {rowsError || probeError ? (
           <div role="alert" className="mx-5 mt-3 rounded-lg border border-[color-mix(in_srgb,var(--ds-danger)_30%,transparent)] bg-ds-danger-soft px-3 py-2 text-[12px] text-ds-ink">
             <p>{t('agentIntegrations.catalogError')}</p>
@@ -292,6 +308,10 @@ export function AgentCenter({
           </div>
         )}
       </section>
+      {registryOpen && <AcpRegistryDialog settingsSurface={settingsSurface} settings={settings}
+        updateKun={({ harnesses }) => { if (harnesses) patchHarness(harnesses) }}
+        onClose={() => setRegistryOpen(false)}
+        onSaved={(id) => { setSelectedId(id); setSearch(''); setExpanded(true); setRegistryOpen(false) }} />}
       {addOpen ? (
         <AgentAddDialog
           settingsSurface={settingsSurface}

@@ -189,11 +189,11 @@ describe('CompatModelClient transient gateway retry', () => {
 })
 
 describe('CompatModelClient network retry', () => {
-  it('uses the default five-retry budget and recovers from fetch failures', async () => {
+  it('uses the default ten-retry budget and recovers from fetch failures', async () => {
     let calls = 0
     const fetchImpl = (async () => {
       calls += 1
-      if (calls <= 5) throw new TypeError('fetch failed')
+      if (calls <= 10) throw new TypeError('fetch failed')
       return okJson()
     }) as unknown as typeof fetch
 
@@ -202,20 +202,20 @@ describe('CompatModelClient network retry', () => {
     )
     const retries = chunks.filter((chunk) => chunk.kind === 'retrying')
 
-    expect(calls).toBe(6)
-    expect(retries).toHaveLength(5)
+    expect(calls).toBe(11)
+    expect(retries).toHaveLength(10)
     expect(retries[0]).toEqual(expect.objectContaining({
       kind: 'retrying',
       attempt: 1,
-      maxAttempts: 5,
+      maxAttempts: 10,
       delayMs: 0,
       reason: 'network',
       failureSummary: expect.stringContaining('model provider did not return a response')
     }))
     expect(retries.at(-1)).toEqual(expect.objectContaining({
       kind: 'retrying',
-      attempt: 5,
-      maxAttempts: 5,
+      attempt: 10,
+      maxAttempts: 10,
       delayMs: 0,
       reason: 'network',
       failureSummary: expect.stringContaining('model provider did not return a response')
@@ -224,7 +224,7 @@ describe('CompatModelClient network retry', () => {
     expect(chunks.some((chunk) => chunk.kind === 'error')).toBe(false)
   })
 
-  it('surfaces the fetch failure after the default five retries are exhausted', async () => {
+  it('surfaces the fetch failure after the default ten retries are exhausted', async () => {
     let calls = 0
     const fetchImpl = (async () => {
       calls += 1
@@ -235,8 +235,8 @@ describe('CompatModelClient network retry', () => {
       client(fetchImpl, { initialDelayMs: 0 }).stream(request())
     )
 
-    expect(calls).toBe(6)
-    expect(chunks.filter((chunk) => chunk.kind === 'retrying')).toHaveLength(5)
+    expect(calls).toBe(11)
+    expect(chunks.filter((chunk) => chunk.kind === 'retrying')).toHaveLength(10)
     expect(chunks.at(-1)).toMatchObject({
       kind: 'error',
       code: 'model_provider_unreachable',

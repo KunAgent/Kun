@@ -83,6 +83,7 @@ async materializeDocument(this: ModelConnectionRegistry,
         profile.kind === 'gemini-cli-api'
         ? {
             kind: profile.kind,
+            ...(this['accountScope'] ? { accountId: profile.accountId } : {}),
             apiKey,
             ...(credentialSourceId ? { credentialSourceId } : {}),
             ...(profile.presetSource ? { presetSource: profile.presetSource } : {}),

@@ -241,6 +241,7 @@ let shikiPromise: Promise<typeof import('shiki')> | null = null
 const highlightCache = new Map<string, { html: string; bytes: number }>()
 let highlightCacheBytes = 0
 const inflightHighlights = new Map<string, Promise<string>>()
+let highlightGeneration = 0
 
 function highlightCacheKey(code: string, language: string): string {
   const normalized = normalizeCodeLanguage(language)
@@ -273,10 +274,13 @@ function writeHighlightCache(cacheKey: string, html: string): void {
   }
 }
 
-export function clearHighlightCodeCache(): void {
+export function clearHighlightCodeCache(): boolean {
+  const hadEntries = highlightCache.size > 0
+  highlightGeneration++
   highlightCache.clear()
   highlightCacheBytes = 0
   inflightHighlights.clear()
+  return hadEntries
 }
 
 export function highlightCodeCacheSize(): number {
@@ -339,32 +343,25 @@ export async function highlightCodeHtml(code: string, language: string): Promise
   const inflight = inflightHighlights.get(cacheKey)
   if (inflight) return inflight
 
+  // A trim must not be undone by a late Shiki import/highlight. The original
+  // caller still receives the HTML, even after its generation is retired.
+  const generation = highlightGeneration
   const task = (async () => {
-    if (!normalized || code.length > MAX_HIGHLIGHT_CHARS) {
-      const fallback = renderFallbackCodeHtml(code)
-      writeHighlightCache(cacheKey, fallback)
-      return fallback
-    }
-
+    if (!normalized || code.length > MAX_HIGHLIGHT_CHARS) return renderFallbackCodeHtml(code)
     try {
       const { codeToHtml } = await loadShiki()
-      const html = await codeToHtml(code, {
-        lang: normalized,
-        themes: SHIKI_THEMES
-      })
-      writeHighlightCache(cacheKey, html)
-      return html
+      return await codeToHtml(code, { lang: normalized, themes: SHIKI_THEMES })
     } catch {
-      const fallback = renderFallbackCodeHtml(code)
-      writeHighlightCache(cacheKey, fallback)
-      return fallback
+      return renderFallbackCodeHtml(code)
     }
   })()
 
   inflightHighlights.set(cacheKey, task)
   try {
-    return await task
+    const html = await task
+    if (generation === highlightGeneration) writeHighlightCache(cacheKey, html)
+    return html
   } finally {
-    inflightHighlights.delete(cacheKey)
+    if (inflightHighlights.get(cacheKey) === task) inflightHighlights.delete(cacheKey)
   }
 }

@@ -1,3 +1,6 @@
+import { isRemoteAnswer } from '../agent/user-input-receipt'
+import { createTurnStopController, sideRun } from './turn-stop'
+import { settlePendingRuntimeWorkAfterInterrupt } from './chat-store-runtime-helpers'
 import type {
   ChatState,
   SideConversation,
@@ -9,10 +12,13 @@ import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { serviceTierForComposerSelection } from '../components/chat/composer-fast-mode'
 import { clearUnreadCompletion } from './unread-completions'
 import {
+  checkSideTurn,
   defaultSideModel,
   defaultSideProviderId,
   defaultSideTitle,
   hasCompletedSideTurn,
+  flushSideLiveBlocks,
+  recordCompletedSideTurn,
   patchSide,
   setSidePanel,
   sideReasoningEffortRequestValue,
@@ -44,6 +50,7 @@ export function createSideActions(
   | 'openSideConversationDraft'
   | 'sendSideMessage'
   | 'interruptSide'
+  | 'checkSideTurn'
   | 'resolveSideUserInput'
   | 'setSideInput'
   | 'setSideComposerConfig'
@@ -63,6 +70,7 @@ export function createSideActions(
     | 'openSideConversationDraft'
     | 'sendSideMessage'
     | 'interruptSide'
+    | 'checkSideTurn'
     | 'resolveSideUserInput'
     | 'setSideInput'
     | 'setSideComposerConfig'
@@ -192,7 +200,7 @@ export function createSideActions(
         model: draftModel,
         providerId: draftProviderId,
         reasoningEffort: draftReasoningEffort,
-        fastMode: options?.fastMode ?? state.composerFastMode,
+        fastMode: options?.fastMode ?? false,
         attachments: [...(options?.attachments ?? [])],
         busy: false,
         turnId: null,
@@ -260,7 +268,7 @@ export function createSideActions(
             side.model,
             providerId
           )
-      ctx.set((s) => patchSide(s, sideId, (cur) => ({ ...cur, submitting: true })))
+      ctx.set((s) => patchSide(s, sideId, (cur) => ({ ...cur, submitting: true, turnStop: null, disconnected: false, error: null })))
       try {
         const { turnId } = await provider.sendUserMessage(sideId, trimmed, {
           inheritHarnessPreferences: false,
@@ -327,23 +335,30 @@ export function createSideActions(
       }
     },
 
-    interruptSide: async (sideId) => {
-      const state = ctx.get()
-      const side = state.sideConversations[sideId]
-      if (!side || !side.turnId) return
-      const provider = ctx.getProvider()
-      try {
-        await provider.interruptTurn(sideId, side.turnId)
-        ctx.set((s) => patchSide(s, sideId, (cur) => ({ ...cur, busy: false })))
-      } catch (e) {
-        ctx.set((s) =>
-          patchSide(s, sideId, (cur) => ({
-            ...cur,
-            error: ctx.formatRuntimeError(e)
-          }))
-        )
+    checkSideTurn: (sideId) => checkSideTurn(sideId, ctx),
+
+    interruptSide: (sideId) => createTurnStopController({
+      subscribe: ctx.subscribe,
+      read: () => {
+        const side = ctx.get().sideConversations[sideId]
+        return side && sideRun(side)
+      },
+      publish: (turnStop, error) => ctx.set((s) => patchSide(s, sideId, (side) => ({
+        ...side, turnStop,
+        ...(turnStop.phase === 'unconfirmed' ? { error: ctx.formatRuntimeError(error) } : {})
+      }))),
+      request: (id, turnId) => ctx.getProvider().interruptTurn(id, turnId),
+      confirmed: (id, turnId) => {
+        recordCompletedSideTurn(id, turnId)
+        ctx.set((s) => patchSide(s, sideId, (side) => {
+          const flushed = flushSideLiveBlocks(side).side
+          return {
+            ...flushed, blocks: settlePendingRuntimeWorkAfterInterrupt(flushed.blocks),
+            busy: false, turnId: null, turnStop: null, error: null
+          }
+        }))
       }
-    },
+    })(),
 
     resolveSideUserInput: async (sideId, blockId, action) => {
       const side = ctx.get().sideConversations[sideId]
@@ -358,6 +373,9 @@ export function createSideActions(
         return
       }
 
+      const answeredElsewhere = () => ctx.get().sideConversations[sideId]?.blocks.some(
+        (candidate) => candidate.id === blockId && isRemoteAnswer(candidate)
+      )
       const provider = ctx.getProvider()
       try {
         if (action.kind === 'submit') {
@@ -365,6 +383,7 @@ export function createSideActions(
             throw new Error(ctx.t('common:runtimeUserInputUnsupported'))
           }
           await provider.submitUserInputResponse(block.requestId, action.answers)
+          if (answeredElsewhere()) return
           ctx.set((state) =>
             patchSide(state, sideId, (current) => ({
               ...current,
@@ -388,6 +407,7 @@ export function createSideActions(
           throw new Error(ctx.t('common:runtimeUserInputUnsupported'))
         }
         await provider.cancelUserInput(block.requestId)
+        if (answeredElsewhere()) return
         ctx.set((state) =>
           patchSide(state, sideId, (current) => ({
             ...current,
@@ -404,6 +424,7 @@ export function createSideActions(
           }))
         )
       } catch (error) {
+        if (answeredElsewhere()) return
         const message = ctx.formatRuntimeError(error)
         void window.kunGui?.logError?.('side-user-input', 'Failed to resolve side user input', {
           message,

@@ -108,7 +108,7 @@ function reparseAndReplace(
   const content = parsed.doc.content ?? []
   const tr = editor.state.tr
   // Still raw (or unparseable): just update the attribute.
-  if (content.length === 1 && content[0].type === 'rawMarkdownBlock') {
+  if (parsed.ctx.frontmatter || (content.length === 1 && content[0].type === 'rawMarkdownBlock')) {
     tr.setNodeAttribute(pos, 'raw', raw)
     editor.view.dispatch(tr.scrollIntoView())
     return
@@ -129,7 +129,16 @@ function createRawNodeView(
   getWorkspaceRoot: () => string
 ): NodeView {
   const { dom, badge, previewHost } = buildDom(String(node.attrs.reason ?? ''))
-  renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
+  const refresh = (): void => {
+    const raw = String(node.attrs.raw ?? '')
+    if (node.attrs.reason === 'frontmatter') {
+      const source = document.createElement('pre')
+      source.className = 'write-raw-preview-plain'
+      source.textContent = raw
+      previewHost.replaceChildren(source)
+    } else renderPreview(previewHost, raw, getFilePath, getWorkspaceRoot)
+  }
+  refresh()
 
   let editing = false
   let cm: EditorView | undefined
@@ -139,7 +148,7 @@ function createRawNodeView(
     cm?.destroy()
     cm = undefined
     previewHost.textContent = ''
-    renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
+    refresh()
     dom.classList.remove('is-editing')
   }
 
@@ -196,9 +205,9 @@ function createRawNodeView(
     ignoreMutation: () => true,
     update: (updated) => {
       if (updated.type.name !== node.type.name) return false
-      if (updated.attrs.raw !== node.attrs.raw && !editing) {
-        renderPreview(previewHost, String(updated.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
-      }
+      const changed = updated.attrs.raw !== node.attrs.raw || updated.attrs.reason !== node.attrs.reason
+      node = updated
+      if (changed && !editing) refresh()
       badge.title = `raw markdown · ${String(updated.attrs.reason ?? '')}`
       return true
     },

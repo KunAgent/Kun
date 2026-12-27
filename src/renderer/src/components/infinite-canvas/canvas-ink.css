@@ -1,0 +1,59 @@
+/* Use the existing gap between the overview and the canvas tools. Showing
+   drawing options never changes the stage size or moves a live window. */
+.ic-inkbar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 82px;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--ic-line);
+  border-radius: 14px;
+  background: var(--ds-surface-card);
+  box-shadow: 0 4px 22px #12213c0e, 0 2px 5px #12213c05;
+}
+.ic-inkbar > div { display: flex; gap: 1px; align-items: center; justify-content: center; }
+.ic-inkbar > div + div { border-left: 1px solid var(--ic-line); padding-left: 6px; }
+.ic-inkbar button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  width: 33px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ic-inkbar svg { width: 17px; height: 17px; stroke-width: 1.75; }
+.ic-inkbar button:not(:disabled):hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+.ic-inkbar button[aria-pressed=true]:not([data-color]), .ic-inkbar [data-ink-action=done] {
+  background: var(--ic-tint);
+  color: var(--ic-accent);
+}
+.ic-inkbar [data-ink-action=done] { width: auto; padding-inline: 10px; margin-left: 4px; font-weight: 550; }
+.ic-inkbar [data-ink-action=done]:hover { background: color-mix(in srgb, var(--ic-accent) 10%, var(--ic-tint)); }
+.ic-swatch { width: 15px; height: 15px; border-radius: 50%; background: currentColor; }
+.ic-inkbar [aria-pressed=true] .ic-swatch { box-shadow: 0 0 0 2px var(--ds-surface-card), 0 0 0 3.5px currentColor; }
+.ic-weight { width: 16px; border-radius: 6px; background: currentColor; }
+.ic-space .ic-stage[data-eraser=true], .ic-space .ic-stage[data-eraser=true] .ic-shield {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='8' stroke='white' stroke-width='3' fill='none'/%3E%3Ccircle cx='10' cy='10' r='8' stroke='%232a3545' fill='none'/%3E%3C/svg%3E") 10 10, crosshair;
+}
+@container ic (max-width: 630px) {
+  .ic-inkbar button { width: 30px; }
+  .ic-inkbar [data-ink-action=done] { width: 30px; padding: 0; }
+  .ic-inkbar [data-ink-action=done] span { display: none; }
+}
+@container ic (max-width: 540px) {
+  .ic-inkbar { display: grid; grid-template-columns: auto auto; gap: 4px 6px; }
+  .ic-inkbar > div:nth-child(3) { border: 0; padding-left: 0; }
+  .ic-inkbar button, .ic-inkbar [data-ink-action=done] { width: min(32px, 10cqi); height: 31px; }
+}
+@media (max-height: 550px) { .ic-inkbar { bottom: 71px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ic-inkbar button { transition: background-color .12s, color .12s; }
+}

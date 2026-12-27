@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { GitMerge, GitPullRequestArrow, ListChecks, Loader2, Trash2, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, Ellipsis, GitMerge, GitPullRequestArrow, ListChecks, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
+  ChangeRequestSnapshot,
   TaskWorkspaceDiscardPreview,
   TaskWorkspaceIntegrateMode,
   TaskWorkspaceIntegratePreview,
@@ -10,15 +11,21 @@ import type {
   TaskWorkspaceRecord
 } from '@shared/task-workspace'
 import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
-import { reviewRevisionValidity } from '@shared/review-revision'
-import type { AdeRunWorkerChecksResult } from '@shared/ade-teams'
+import type { ReviewRevision } from '@shared/review-revision'
+import { ReviewChecks, useReviewChecks } from './ReviewChecks'
+import { ReviewConfirm } from './ReviewConfirm'
+import { ReviewCopy, ReviewPopover } from './ReviewPopover'
+import { reviewVerification } from './ReviewRevisionSummary'
 import { getProvider } from '../../agent/registry'
 import {
   discardWorkspace,
   integrateWorkspace,
   latestTaskWorkspaceRecord,
   loadIntegratePreview,
+  loadReviewComments,
   loadWorkspaceDiff,
+  saveReviewEditors,
+  unsentComments,
   useReviewStore
 } from '../../store/review-store'
 
@@ -34,8 +41,7 @@ export function reviewPrimaryMode(
 /**
  * The review panel's lifecycle action row: exactly one
  * highlighted primary action — merge-branch preferred, apply-patch next —
- * with discard always available as an outline button that only turns
- * destructive inside its confirmation dialog.
+ * with discard behind a separate confirmation and version recheck.
  */
 function isActionable(record: TaskWorkspaceRecord): boolean {
   return !taskWorkspacePathUnavailable(record) && ['ready', 'captured', 'conflict'].includes(record.state)
@@ -44,10 +50,14 @@ function isActionable(record: TaskWorkspaceRecord): boolean {
 export function ReviewPrimaryAction({
   binding: initialBinding,
   discardOnly = false,
+  compact = false,
+  request,
   onIntegrateResult
 }: {
   binding: TaskWorkspaceRecord
   discardOnly?: boolean
+  compact?: boolean
+  request?: ChangeRequestSnapshot
   onIntegrateResult?: (mode: TaskWorkspaceIntegrateMode, response: TaskWorkspaceIntegrateResponse) => void
 }): ReactElement | null {
   const { t } = useTranslation('common')
@@ -65,39 +75,58 @@ export function ReviewPrimaryAction({
   const preview = review?.integratePreview
   const previewLoaded = review?.integratePreviewLoaded === true
   const pending = review?.actionPending
-  const previewArtifact = [preview?.sourceRevision, preview?.targetRevision].find((revision) =>
-    revision?.target.kind === 'task-workspace' && revision.target.workspaceId === workspaceId)
-  const previewStale = reviewRevisionValidity(previewArtifact, review?.revision) === 'stale'
-  const previewUnverified = Boolean((preview?.sourceRevision || preview?.targetRevision) && !preview?.previewToken)
+  const verification = reviewVerification(workspaceId, review)
+  const blocked = verification === 'stale' || verification === 'unverified'
+  const loading = Boolean(review?.loading || pending)
   const [discardPreview, setDiscardPreview] = useState<TaskWorkspaceDiscardPreview | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [discardError, setDiscardError] = useState(false)
   const [discardChanged, setDiscardChanged] = useState(false)
   const [checkingDiscard, setCheckingDiscard] = useState(false)
   const discardAttempt = useRef(0)
+  const invalidateDiscard = (): void => { discardAttempt.current++ }
   useEffect(() => {
     setDiscardOpen(false)
     setDiscardPreview(null)
     setCheckingDiscard(false)
-    return () => { discardAttempt.current++ }
+    return invalidateDiscard
   }, [workspaceId, canDiscard])
-  const [checks, setChecks] = useState<AdeRunWorkerChecksResult | null>(null)
-  const [checksPending, setChecksPending] = useState(false)
+  const checks = useReviewChecks(workspaceId, canIntegrate ? binding.unitId : undefined)
+  const [confirm, setConfirm] = useState<{
+    mode: TaskWorkspaceIntegrateMode
+    preview: TaskWorkspaceIntegratePreview
+    target: string
+    revision?: ReviewRevision
+  }>()
+  const destination = (record: TaskWorkspaceRecord, mode: TaskWorkspaceIntegrateMode): string =>
+    mode === 'merge-branch' ? record.targetBranch || record.sourceRoot : record.sourceRoot
+  const recheck = Boolean(review?.progress?.changed.size)
+  const locked = Boolean(loading || checks.pending || review?.sending || review?.movingComment || review?.error || recheck)
+  const changed = confirm && (confirm.preview !== preview || confirm.revision !== review?.revision || confirm.target !== destination(binding, confirm.mode))
   const canRunChecks = canIntegrate && Boolean(binding.unitId)
     && typeof getProvider().runTeamWorkerChecks === 'function'
 
   useEffect(() => {
-    if (canIntegrate && !previewLoaded) void loadIntegratePreview(workspaceId)
-  }, [workspaceId, previewLoaded, canIntegrate])
+    if (canIntegrate && !review?.loading && !review?.error && !previewLoaded) void loadIntegratePreview(workspaceId)
+  }, [workspaceId, previewLoaded, canIntegrate, review?.loading, review?.error])
 
   if (!canIntegrate && !canDiscard) return null
 
   // an open change request makes "view PR" the single primary.
-  const openRequest = canIntegrate && binding.changeRequest?.state === 'open' ? binding.changeRequest : null
+  const currentRequest = request ?? binding.changeRequest
+  const openRequest = canIntegrate && currentRequest?.state === 'open' ? currentRequest : null
   const primaryMode = openRequest ? null : reviewPrimaryMode(preview)
 
-  const runIntegrate = (mode: TaskWorkspaceIntegrateMode): void => {
-    if (!canIntegrate || !isCurrentActionable()) return
+  const runIntegrate = (): void => {
+    const live = useReviewStore.getState().workspaces[workspaceId]
+    const record = currentBinding()
+    if (!confirm || changed || locked || !canIntegrate || !isCurrentActionable() || blocked || !live
+      || live.integratePreview !== confirm.preview || live.revision !== confirm.revision
+      || destination(record, confirm.mode) !== confirm.target || live.progress?.changed.size
+      || live.loading || live.error || live.actionPending || live.movingComment || live.sending) return
+    const { mode } = confirm
+    if (mode === 'merge-branch' ? !preview?.canMergeBranch : !preview?.canApplyPatch) return
+    setConfirm(undefined)
     void integrateWorkspace(workspaceId, mode).then((response) => {
       if (response && !taskWorkspacePathUnavailable(currentBinding())) onIntegrateResult?.(mode, response)
     })
@@ -141,147 +170,110 @@ export function ReviewPrimaryAction({
     }
   }
 
-  const actionButton = (
-    mode: TaskWorkspaceIntegrateMode,
-    label: string,
-    icon: ReactElement,
-    enabled: boolean,
-    blockReason?: string
-  ): ReactElement => {
+  const actionButton = (mode: TaskWorkspaceIntegrateMode): ReactElement => {
+    const merge = mode === 'merge-branch'
+    const enabled = merge ? preview?.canMergeBranch : preview?.canApplyPatch
+    const reason = merge ? preview?.mergeBlockReason : preview?.applyBlockReason
     const primary = mode === primaryMode
     return (
-      <button
-        key={mode}
-        type="button"
-        disabled={!enabled || previewStale || previewUnverified || review?.loading || pending === 'integrate'}
-        title={previewUnverified ? t('reviewVersionCheckRequired') : blockReason}
-        onClick={() => runIntegrate(mode)}
-        className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11.5px] font-medium ${
-          primary
-            ? 'bg-sky-600 text-white hover:bg-sky-500'
-            : 'border border-ds-border-muted text-ds-muted hover:text-ds-ink'
-        } disabled:cursor-not-allowed disabled:opacity-50`}
-        data-primary={primary || undefined}
-      >
-        {pending === 'integrate' && primary
-          ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-          : icon}
-        {label}
+      <button type="button" key={mode} className={primary && !blocked ? 'rv-primary' : 'rv-option'}
+        disabled={!enabled || blocked || locked}
+        title={blocked ? t('reviewVersionCheckRequired') : recheck ? t('reviewNextPending') : reason}
+        onClick={() => {
+          if (!preview || !enabled || locked || blocked || !isCurrentActionable()) return
+          saveReviewEditors(workspaceId)
+          setConfirm({ mode, preview, revision: review?.revision, target: destination(binding, mode) })
+        }} data-primary={primary || undefined}>
+        {pending === 'integrate' && primary ? <Loader2 className="animate-spin" /> : merge ? <GitMerge /> : <GitPullRequestArrow />}
+        {merge ? t('reviewMergeBranch') : t('reviewApplyPatch')}
       </button>
     )
   }
 
-  const runChecks = (): void => {
-    if (!isCurrentActionable()) return
-    if (!binding.unitId) return
-    setChecksPending(true)
-    void getProvider().runTeamWorkerChecks?.(binding.unitId)
-      .then((value) => {
-        setChecks(value)
-        void loadWorkspaceDiff(workspaceId)
-      })
-      .catch((error: unknown) => setChecks({
-        ok: false,
-        userReport: error instanceof Error ? error.message : String(error)
-      }))
-      .finally(() => setChecksPending(false))
-  }
+  const unsent = review ? unsentComments(review).length : 0
 
+  const refreshPrimary = !openRequest && (blocked || Boolean(review?.error))
+  const integration = !blocked && primaryMode && !review?.error ? primaryMode : null
+  const version = review?.revision?.contentHash
+  const discard = canDiscard && (
+    <button type="button" data-testid="review-discard-open" disabled={checkingDiscard || Boolean(pending)}
+      className="rv-discard inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] text-ds-muted disabled:opacity-50"
+      onClick={() => void checkDiscard()}>
+      {pending === 'discard' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+      {t('reviewDiscard')}
+    </button>
+  )
+  const refreshLabel = t(refreshPrimary ? 'reviewRefreshVerify' : 'reviewRefresh')
+  const refresh = (
+    <button type="button" disabled={loading} className={refreshPrimary ? 'rv-primary' : compact ? 'rv-option' : 'rv-icon'}
+      aria-label={refreshLabel} title={refreshPrimary ? t('reviewVersionCheckRequired') : refreshLabel}
+      onClick={() => { void loadWorkspaceDiff(workspaceId); void loadReviewComments(workspaceId) }}>
+      <RefreshCw className={review?.loading ? 'animate-spin' : ''} />{(refreshPrimary || compact) && refreshLabel}
+    </button>
+  )
+  const secondary = <>
+    {!refreshPrimary && refresh}
+    {canRunChecks && <button type="button" onClick={() => {
+      if (!isCurrentActionable()) return
+      if (checks.result && checks.hidden) checks.setHidden(false)
+      else void checks.run()
+    }} disabled={checks.pending || loading} className={compact ? 'rv-option' : 'rv-outline'}>
+      {checks.pending ? <Loader2 className="animate-spin" /> : <ListChecks />}
+      {t(checks.pending ? 'reviewCheckRunning' : checks.result && checks.hidden ? 'reviewCheckDetails' : 'reviewRunChecks')}
+    </button>}
+  </>
+  const alternate = integration && actionButton(integration === 'merge-branch' ? 'apply-patch' : 'merge-branch')
   return (
-    <div
-      className="shrink-0 border-b border-ds-border-muted"
-      data-testid="review-primary-action"
-    >
-      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-      {openRequest ? (
-        <button
-          type="button"
-          onClick={() => void window.kunGui?.openExternal?.(openRequest.url)}
-          className="inline-flex h-7 items-center gap-1.5 rounded-[7px] bg-sky-600 px-2.5 text-[11.5px] font-medium text-white hover:bg-sky-500"
-          data-primary
-        >
-          <GitPullRequestArrow className="h-3.5 w-3.5" strokeWidth={1.8} />
-          {t('reviewCrView')}
-        </button>
-      ) : null}
-      {canIntegrate && actionButton(
-        'merge-branch',
-        t('reviewMergeBranch'),
-        <GitMerge className="h-3.5 w-3.5" strokeWidth={1.8} />,
-        preview?.canMergeBranch === true,
-        preview?.mergeBlockReason
-      )}
-      {canIntegrate && actionButton(
-        'apply-patch',
-        t('reviewApplyPatch'),
-        <GitPullRequestArrow className="h-3.5 w-3.5" strokeWidth={1.8} />,
-        preview?.canApplyPatch === true,
-        preview?.applyBlockReason
-      )}
-      {canRunChecks ? (
-        <button
-          type="button"
-          onClick={runChecks}
-          disabled={checksPending}
-          className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] font-medium text-ds-muted hover:text-ds-ink disabled:opacity-50"
-        >
-          {checksPending
-            ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-            : <ListChecks className="h-3.5 w-3.5" strokeWidth={1.8} />}
-          {t('reviewRunChecks')}
-        </button>
-      ) : null}
-      <div className="min-w-0 flex-1" />
-      {canDiscard ? <button
-        type="button"
-        data-testid="review-discard-open"
-        onClick={() => void checkDiscard()}
-        disabled={checkingDiscard || pending === 'discard'}
-        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] font-medium text-ds-muted hover:text-ds-ink disabled:opacity-50"
-      >
-        {pending === 'discard'
-          ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-          : <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />}
-        {t('reviewDiscard')}
-      </button> : null}
-      </div>
-
-      {canIntegrate && previewUnverified ? <p role="status" className="px-3 pb-2 text-[11px] text-ds-muted">{t('reviewVersionCheckRequired')}</p> : null}
-
-      {checks ? (
-        <div
-          className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 text-[11px] text-ds-muted"
-          data-testid="review-checks-result"
-        >
-          <span className="min-w-0 flex-1">{checks.userReport}</span>
-          {checks.checks?.map((check) => {
-            const validity = reviewRevisionValidity(check.revision, review?.revision)
-            return (
-            <span
-              key={check.name}
-              title={check.detail}
-              className={`rounded-full px-1.5 py-0.5 ${
-                check.status === 'passed' && validity === 'current'
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                  : check.status === 'failed'
-                    ? 'bg-red-500/15 text-red-600 dark:text-red-400'
-                    : 'bg-ds-hover text-ds-faint'
-              }`}
-            >
-              {check.name} · {t(`reviewRevision_${validity}`)}
+    <div className={discardOnly ? '' : 'rv-actions'} data-testid="review-primary-action">
+      {discardOnly ? discard : <div className="rv-tools">
+        {!compact && secondary}
+        {refreshPrimary && refresh}
+        {openRequest && <button type="button" className="rv-primary" data-primary
+          onClick={() => void window.kunGui?.openExternal?.(openRequest.url)}>
+          <GitPullRequestArrow />{t('reviewCrView')}
+        </button>}
+        {integration && <div className="rv-combo">
+          {actionButton(integration)}
+          {!compact && <ReviewPopover className="rv-mode" trigger={<ChevronDown />} label={t('reviewModeMenu')} closeOnSelect>
+            {alternate}
+          </ReviewPopover>}
+        </div>}
+        <ReviewPopover className="rv-more" label={t('reviewMore')} trigger={<Ellipsis />} closeOnSelect>
+          <div className="rv-info">
+            <span>{t(`reviewWorkspaceState.${binding.state}`)}
+              {binding.baseRevision && <small title={binding.baseRevision}>{t('reviewBase')} · {binding.baseRevision.slice(0, 8)}</small>}
             </span>
-            )
-          })}
-          <button
-            type="button"
-            onClick={() => setChecks(null)}
-            aria-label={t('reviewChecksDismiss')}
-            className="inline-flex h-5 w-5 items-center justify-center rounded text-ds-faint hover:text-ds-ink"
-          >
-            <X className="h-3 w-3" strokeWidth={1.8} />
-          </button>
+            {version && <ReviewCopy text={version} label={t('reviewCopyVersion')} />}
+          </div>
+          {compact && secondary}
+          {compact && alternate}
+          {!integration && <>{actionButton('merge-branch')}{actionButton('apply-patch')}</>}
+          {discard}
+        </ReviewPopover>
+      </div>}
+      {!discardOnly && review?.actionError && <div className="rv-message rv-del" role="alert">{review.actionError}</div>}
+      {!discardOnly && !integration && !openRequest && !blocked && !loading && !review?.error && previewLoaded && (
+        <div className="rv-message" role="status">{preview?.mergeBlockReason || preview?.applyBlockReason || t('reviewUnavailable')}</div>
+      )}
+      {canRunChecks && <ReviewChecks checks={checks} revision={loading || review?.error ? undefined : review?.revision} disabled={loading} />}
+      {canIntegrate && confirm && <ReviewConfirm
+        title={t(confirm.mode === 'merge-branch' ? 'reviewConfirmMergeTitle' : 'reviewConfirmPatchTitle')}
+        action={t(confirm.mode === 'merge-branch' ? 'reviewConfirmMerge' : 'reviewConfirmPatch')}
+        onCancel={() => setConfirm(undefined)} onConfirm={runIntegrate} disabled={locked || blocked || changed}>
+        <p>{binding.label || binding.branch || workspaceId} · {t('reviewFileCount', { count: review?.files.length ?? 0 })}</p>
+        <div className="rv-route"><code>{confirm.revision?.contentHash?.slice(0, 8) || binding.branch || workspaceId}</code>
+          <ArrowRight /><b>{confirm.target}</b>
+          {!changed && review && <span className="rv-totals">
+            <span className="rv-add">+{review.files.reduce((n, file) => n + file.insertions, 0)}</span>
+            <span className="rv-del">−{review.files.reduce((n, file) => n + file.deletions, 0)}</span>
+          </span>}
         </div>
-      ) : null}
+        {changed || blocked ? <p role="alert" className="rv-del">{t('reviewDiffStale')}</p>
+          : <p className={verification === 'verified' ? 'rv-add' : 'rv-warn'}>{t(verification === 'verified' ? 'reviewVerified' : 'reviewRevision_unknown')}</p>}
+        <ReviewChecks checks={checks} compact revision={review?.revision} />
+        <p>{t('reviewProgress')} · {review?.progress?.viewed.size ?? 0} / {review?.files.length ?? 0}</p>
+        {unsent > 0 && <p className="rv-warn">{t('reviewUnsentWarning', { total: unsent })}</p>}
+      </ReviewConfirm>}
 
       {canDiscard && discardOpen ? (
         <DiscardConfirmDialog

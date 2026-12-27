@@ -12,7 +12,7 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { harnessExecutableEnv } from './harness-executable-env.js'
 
 const runtimeRequire = createRequire(import.meta.url)
@@ -48,7 +48,8 @@ export function installedClaudeCode(
   const name = binaryName(platform)
   const native = join(home, '.local', 'bin', name)
   if (isExecutable(native, platform)) return native
-  for (const dir of (harnessExecutableEnv(env).PATH ?? '').split(delimiter)) {
+  const delimiter = platform === 'win32' ? win32.delimiter : posix.delimiter
+  for (const dir of (harnessExecutableEnv(env, platform).PATH ?? '').split(delimiter)) {
     if (dir && isExecutable(join(dir, name), platform)) return join(dir, name)
   }
   return undefined

@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "여러 차례 검색하고 인용을 추적한 뒤 추천 목록 제공",
   "paperSearchModeHint_direct": "한 번의 질의로 여러 출처를 검색해 바로 결과 표시",
   "paperSearchModeLabel": "검색 방식",
-  "paperSearchSeedAgent": "시드로 에이전트에게 넘기기",
-  "paperSearchSeedAgentHint": "선택한 논문을 출발점으로 에이전트 검색을 시작합니다",
+  "paperSearchSeedAgent": "선택한 논문으로 조사",
+  "paperSearchSeedAgentHint": "현재 결과에서 선택한 논문으로 조사 초안 만들기",
   "paperSearchSeedPrompt": "시드 논문(이 논문들에서 시작해 관련 연구를 찾기):",
   "paperToolInPool": "{{count}}편 · 풀에 새로 {{fresh}}편"
 }

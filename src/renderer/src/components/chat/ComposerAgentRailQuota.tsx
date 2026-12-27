@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactElement } from 'react'
 import type { TFunction } from 'i18next'
+import type { ComposerSubscriptionQuotaRequest } from '@shared/composer-subscription-quota'
 import { useComposerSubscriptionQuota } from '../../hooks/use-composer-subscription-quota'
 import { composerQuotaWindows } from './composer-subscription-quota-model'
 import { composerSubscriptionSelection } from './composer-subscription-selection'
@@ -21,20 +22,21 @@ export function ComposerAgentRailQuota({
   harnessId,
   credentialMode = 'native-login',
   providerId,
+  activeSelection,
+  workspaceRoot,
   t
 }: {
   harnessId: string
   credentialMode?: 'native-login' | 'provider'
   providerId?: string
+  activeSelection?: ComposerSubscriptionQuotaRequest
+  workspaceRoot?: string
   t: TFunction<'common'>
 }): ReactElement | null {
-  const selection = composerSubscriptionSelection({
-    enabled: true,
-    harnessId,
-    credentialMode,
-    ...(providerId ? { providerId } : {}),
-    model: ''
-  })
+  const selection = activeSelection?.harnessId === harnessId && activeSelection.credentialMode === credentialMode &&
+    (!providerId || activeSelection.providerId === providerId)
+    ? activeSelection
+    : composerSubscriptionSelection({ enabled: true, harnessId, credentialMode, providerId, workspaceRoot, model: '' })
   const { result } = useComposerSubscriptionQuota(selection, `agent-rail:${harnessId}:${providerId ?? ''}`)
   const windows = composerQuotaWindows(result?.entry)
   if (windows.length === 0) return null

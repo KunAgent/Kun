@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { Layers, Shield, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../../store/chat-store'
-import type { PaperReadingPurpose } from '../../../paper/paper-reading-request'
+import { PAPER_READING_PURPOSES, type PaperReadingPurpose } from '../../../paper/paper-reading-request'
 import {
   paperSessionIds,
   startPaperBatchInterpret,
@@ -12,7 +12,6 @@ import {
 import { openPaperSession } from '../../../paper/paper-session-open'
 import { evidenceInput, evidencePrimaryButton } from '../evidence/PaperEvidencePane'
 
-const PURPOSES: readonly PaperReadingPurpose[] = ['quick-screen', 'method-deep-read', 'reproduction-prep', 'review-critique']
 const LISTED = 8
 
 type OpenSession = (workspaceRoot: string, threadId: string, unitDir: string) => void
@@ -98,7 +97,7 @@ export function PaperBatchInterpretDialog({ workspaceRoot, papers, onClose, onOp
           <label className="block text-xs text-ds-muted">{t('paperReadingOpen')}
             <select aria-label={t('paperReadingOpen')} className={evidenceInput} value={purpose}
               onChange={(event) => setPurpose(event.target.value as PaperReadingPurpose)}>
-              {PURPOSES.map((value) => <option key={value} value={value}>{t(`paperReading_${value}`)}</option>)}
+              {PAPER_READING_PURPOSES.map((value) => <option key={value} value={value}>{t(`paperReading_${value}`)}</option>)}
             </select>
           </label>
           {purpose !== 'quick-screen' ? (

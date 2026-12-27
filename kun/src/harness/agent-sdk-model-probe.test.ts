@@ -322,13 +322,16 @@ it('refreshes the catalog after an in-place CLI update even while an old probe i
     let finish!: (value: { value: string }[]) => void
     const supportedModels = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
       .mockResolvedValue([{ value: 'new-model' }])
-    const probe = new AgentSdkModelProbe({ binaryPath: () => path, loadSdk: fakeSdk(() => ({ supportedModels, close: vi.fn() })) })
+    const onCatalog = vi.fn()
+    const probe = new AgentSdkModelProbe({ onCatalog, binaryPath: () => path, loadSdk: fakeSdk(() => ({ supportedModels, close: vi.fn() })) })
     const old = probe.probe(definition)
     await vi.waitFor(() => expect(finish).toBeDefined())
     await writeFile(path, 'upgraded binary')
     probe.invalidate()
     expect(await probe.probe(definition)).toEqual(['new-model'])
-    finish([{ value: 'old-model' }]); await old
+    finish([{ value: 'old-model' }]); expect(await old).toEqual([])
+    expect(onCatalog).toHaveBeenCalledOnce()
+    expect(onCatalog.mock.calls[0]?.[1].models).toEqual(['new-model'])
     expect(probe.peek(definition)).toEqual(['new-model'])
     expect(supportedModels).toHaveBeenCalledTimes(2)
     await writeFile(path, 'newer in-place binary')

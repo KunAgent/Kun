@@ -310,6 +310,7 @@ export const ChildRunRecord = z.object({
 export type ChildRunRecord = z.infer<typeof ChildRunRecord>
 
 export type ChildRunLifecycleMetadata = {
+  attemptStartedAt?: string
   model?: string
   providerId?: string
   accountId?: string
@@ -383,6 +384,8 @@ export type ChildRunExecutor = (input: {
   /** Effective Codex service tier for this child's model requests ('fast' = priority). */
   serviceTier?: 'priority'
   returnFormat?: ChildReturnFormat
+  /** Host-scheduled, turn-owned Ultra investigation or review. */
+  ultraInvestigation?: boolean
   /** Strict budgeted retrieval mode used only by fast_context. */
   fastContext?: boolean
   /** Original task grouping used to build the structured evidence pack. */

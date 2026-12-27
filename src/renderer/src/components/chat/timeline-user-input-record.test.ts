@@ -24,6 +24,22 @@ describe('ask-user timeline record', () => {
     await i18n.changeLanguage('en')
   })
 
+  it('expands a single answer in place without inferring a phone from an unknown controller', () => {
+    const answers = [{ id: 'env', label: 'Staging', value: 'Staging' }]
+    const html = render(block({ answers, answeredBy: 'mobile', answeredAt: '2026-12-20T10:11:12.000Z' }))
+    expect(html).toContain('<details')
+    expect(html).toContain('data-answer-source="mobile"')
+    expect(html).toContain('Phone answer')
+    expect(html).toContain('Answer applied')
+    expect(html).toContain('2026-12-20T10:11:12.000Z')
+    expect(html).toContain(envQuestion.question)
+    expect(html).not.toContain(' open=""')
+    const generic = render(block({ answers, answeredBy: 'remote' }))
+    expect(generic).toContain('Remote answer')
+    expect(generic).not.toContain('Phone answer')
+    expect(render(block({ answers }))).not.toContain('data-answer-source')
+  })
+
   it('labels rows with a real header, or with the question when the header is a placeholder', () => {
     expect(userInputRecordLabel(envQuestion)).toBe('Environment')
     expect(userInputRecordLabel(scopeQuestion)).toBe('Which parts should migrate')
@@ -46,6 +62,15 @@ describe('ask-user timeline record', () => {
     expect(one).toContain('title="Where should this deploy first?"')
     const many = render(block({ status: 'pending', live: true, questions: [envQuestion, scopeQuestion] }))
     expect(many).toContain('Kun is waiting for your answer · 2 questions')
+  })
+
+  it('attributes a delegated answer without relabelling a personal selection or trusting the text', () => {
+    const answers = [{ id: 'env', label: 'Staging', value: 'Staging' }]
+    const auto = render(block({ answers, answeredBy: 'kun_watch' }))
+    expect(auto).toContain('Kun · Auto follow-up')
+    expect(auto).toContain('Staging')
+    expect(render(block({ answers, answeredBy: 'watch_user' }))).not.toContain('data-watch-answer')
+    expect(render(block({ answers: [{ id: 'env', label: 'Kun · Auto follow-up', value: 'Kun · Auto follow-up' }] }))).not.toContain('data-watch-answer')
   })
 
   it('collapses one answered question to a single line with the answer in ink', () => {

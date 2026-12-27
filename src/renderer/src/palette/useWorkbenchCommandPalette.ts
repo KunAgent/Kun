@@ -162,7 +162,8 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
     hasComposerDraft,
     composerModel,
     composerModelGroups,
-    activeThreadPinned
+    activeThreadPinned,
+    readOnlyPreview
   } = input
 
   const open = useCommandPaletteStore((state) => state.open)
@@ -208,7 +209,8 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
       hasComposerDraft,
       composerModel,
       composerModelGroups,
-      activeThreadPinned
+      activeThreadPinned,
+      readOnlyPreview
     }),
     [
       t,
@@ -234,7 +236,8 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
       hasComposerDraft,
       composerModel,
       composerModelGroups,
-      activeThreadPinned
+      activeThreadPinned,
+      readOnlyPreview
     ]
   )
 
@@ -357,7 +360,7 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
     }
     // Offered only once everything else has come up empty, so it never
     // competes with a real destination the user was aiming for.
-    if (results.length === 0 && visibleContentMatches.length === 0 && !contentSearchPending) {
+    if (!readOnlyPreview && results.length === 0 && visibleContentMatches.length === 0 && !contentSearchPending) {
       const fallback = composeFallbackEntries({
         t,
         rawQuery: query,
@@ -371,6 +374,7 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
     return nextGroups.length > 0 ? nextGroups : null
   }, [
     canCreateNewThread,
+    readOnlyPreview,
     contentSearchPending,
     entries,
     entriesById,
@@ -435,7 +439,9 @@ export function useWorkbenchCommandPalette(input: UseWorkbenchCommandPaletteInpu
       case 'thread-action': {
         // The active thread can change between rendering the row and
         // activating it, so re-check before acting on a stale id.
-        resolved = threads.some((thread) => thread.id === activation.threadId)
+        const current = entriesById.get(entry.id)?.activation
+        resolved = current?.kind === 'thread-action' && current.threadId === activation.threadId &&
+          current.action === activation.action && threads.some((thread) => thread.id === activation.threadId)
         if (resolved) handlers['thread-action'](activation.action, activation.threadId)
         break
       }

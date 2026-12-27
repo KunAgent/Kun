@@ -1,3 +1,6 @@
+import { publishAnswerEditor } from '../work-answer-editor'
+import { appendRichAnswer, revealRichCitation } from './rich-answer-editor'
+import { readingGuard } from './reading-guard'
 import type { WriteDocumentReviewHandle, WriteReviewOrigin } from '../../components/write/write-document-editor-handle'
 import { buildRichEditorHandle } from './rich-editor-handle'
 import { WriteSelectionHold } from './selection-hold'
@@ -49,8 +52,8 @@ import { WriteRichTemplateShortcuts } from './extensions/template-shortcuts'
 import { SddRequirementBadges } from './extensions/sdd-requirement-badges'
 import { WriteDiffReview } from './review/review-plugin'
 import { WriteReviewSession } from './review/review-session'
-import { WriteWorkLinks } from './extensions/work-links'
-import { requestKnowledgeSourceNavigation } from '../../lib/knowledge-source-navigation'
+import { closeWorkLinkBubble, WriteWorkLinks } from './extensions/work-links'
+import { openWorkLocation } from '../open-work-location'
 import { useWriteWorkspaceStore } from '../write-workspace-store'
 import { WriteDocumentReviewBar } from '../../components/write/WriteDocumentReviewBar'
 import { WriteDocStatusLine } from '../../components/write/WriteDocStatusLine'
@@ -250,6 +253,8 @@ export function WriteRichEditor({
     const editor = editorRef.current
     if (!editor || editor.isDestroyed) return
 
+    // Invalidate old positions before an asynchronous parse can yield.
+    closeWorkLinkBubble(editor)
     if (value.length >= WORK_PARSE_WORKER_THRESHOLD && typeof Worker !== 'undefined') {
       // Off-thread parse; a newer snapshot arriving mid-parse supersedes
       // this one (streaming agent edits coalesce naturally).
@@ -298,6 +303,7 @@ export function WriteRichEditor({
         getWorkspaceRoot: () => workspaceRootRef.current
       }),
       extra: [
+        readingGuard(() => readOnlyRef.current),
         WritePasteImage.configure({
           getWorkspaceRoot: () => workspaceRootRef.current,
           getFilePath: () => filePathRef.current,
@@ -342,19 +348,9 @@ export function WriteRichEditor({
           navigation: {
             getFilePath: () => filePathRef.current,
             getWorkspaceRoot: () => workspaceRootRef.current,
-            openFile: (path, heading, page) => {
-              // Heading positioning after open is a follow-up; the store
-              // action only accepts the path today. PDF `#page=N` links
-              // (paper citations) are delivered through the knowledge-source
-              // navigation channel once the reader mounts.
-              void heading
-              void useWriteWorkspaceStore.getState().openFile(workspaceRootRef.current, path)
-              if (typeof page === 'number' && Number.isFinite(page)) {
-                requestKnowledgeSourceNavigation({
-                  filePath: path,
-                  location: { kind: 'pdf', pageStart: page, pageEnd: page }
-                })
-              }
+            getDocumentEpoch: () => documentEpochRef.current,
+            openFile: (path, heading, page, line, lineEnd) => {
+              void openWorkLocation(workspaceRootRef.current, path, heading, page, line, undefined, lineEnd)
             }
           }
         }),
@@ -510,6 +506,18 @@ export function WriteRichEditor({
     editor.setEditable(!readOnly && !reviewSessionRef.current?.isActive(), false)
   }, [readOnly])
 
+  useEffect(() => {
+    if (!publishToPanels || !mountedEditor || !workspaceRoot || !filePath || documentEpoch == null) return
+    return publishAnswerEditor({ workspaceRoot, filePath, documentEpoch,
+      editable: !readOnly && !reviewUi.active,
+      reveal: (location) => revealRichCitation(mountedEditor, workCtxRef.current, location),
+      append: (markdown, baseline) => {
+        if (readOnlyRef.current || reviewSessionRef.current?.isActive() || baseline !== lastEmittedValueRef.current) return null
+        return appendRichAnswer(mountedEditor, markdown)
+      }
+    })
+  }, [publishToPanels, mountedEditor, workspaceRoot, filePath, documentEpoch, readOnly, reviewUi.active])
+
   const floatingOutline = useWriteEditorBridgePublisher({ editor: mountedEditor, enabled: publishToPanels,
     scrollHostRef, reviewSessionRef, reviewActive: reviewUi.active, reviewTotal: reviewUi.total })
   const fileName = (() => {
@@ -519,6 +527,7 @@ export function WriteRichEditor({
   })()
 
   const handleFrontmatterChange = (block: string): void => {
+    if (readOnlyRef.current || reviewSessionRef.current?.isActive()) return
     workCtxRef.current.frontmatter = block
     setFrontmatter(block)
     const instance = editorRef.current
@@ -554,7 +563,7 @@ export function WriteRichEditor({
       <WriteFindBar
         editor={mountedEditor}
         open={findBar.open}
-        withReplace={findBar.withReplace}
+        withReplace={findBar.withReplace && !readOnly && !reviewUi.active}
         onClose={() => setFindBar({ open: false, withReplace: false })}
       />
       <div className="write-rich-scroll-wrap relative flex h-0 min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">

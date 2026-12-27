@@ -5,7 +5,6 @@ const linkPath = (roomId: string, linkId: string): string =>
   `${roomPath(roomId)}/workbench-links/${encodeURIComponent(linkId)}`
 
 /** Statuses that still occupy the Agent: shown in the conversation header and never treated as final. */
-export const WORKBENCH_LIVE_STATUSES: readonly WorkbenchLinkStatus[] = ['queued', 'running', 'waiting', 'needs_attention', 'recovery_required', 'scheduled', 'missed', 'plan_ready', 'active', 'paused']
 export const WORKBENCH_FINAL_STATUSES: readonly WorkbenchLinkStatus[] = ['completed', 'failed', 'cancelled', 'dismissed', 'ended']
 
 const decision = async (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>, action: string,
@@ -15,6 +14,7 @@ const decision = async (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revisi
 
 /** Card + header client for the Code/Work hand-offs a bot Agent proposes. */
 export const workbenchClient = {
+  accept: (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>, id?: string) => decision(link, 'accept', undefined, id),
   get: async (roomId: string, linkId: string, signal?: AbortSignal): Promise<WorkbenchLinkEntry> =>
     (await roomsRequest<{ link: WorkbenchLinkEntry }>(linkPath(roomId, linkId), 'GET', undefined, signal)).link,
   list: (roomId: string, statuses?: readonly WorkbenchLinkStatus[], signal?: AbortSignal) =>

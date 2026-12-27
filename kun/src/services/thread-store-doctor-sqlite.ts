@@ -143,20 +143,26 @@ export function validateReadonlyIndex(
           || Number(actual.hidden) !== 0
         ) return 'mismatch'
       }
-      const foreignKey = db.prepare(
-        'SELECT 1 FROM pragma_foreign_key_list(?) LIMIT 1'
-      ).get(table)
-      if (foreignKey) return 'mismatch'
+      const keys = db.prepare(`
+        SELECT id, seq, "table", "from", "to", on_update, on_delete, "match"
+        FROM pragma_foreign_key_list(?) LIMIT 2
+      `).all(table) as Record<string, unknown>[]
+      if (table === 'thread_restart_settled') {
+        const [key] = keys
+        if (keys.length !== 1 || !key || key.id !== 0 || key.seq !== 0 || key.table !== 'threads'
+          || key.from !== 'thread_id' || key.to !== 'id' || key.on_update !== 'NO ACTION'
+          || key.on_delete !== 'CASCADE' || key.match !== 'NONE') return 'mismatch'
+      } else if (keys.length) return 'mismatch'
     }
 
     const trigger = db.prepare(`
       SELECT 1 FROM sqlite_master
-      WHERE type = 'trigger' AND tbl_name IN ('threads', 'usage_events')
+      WHERE type = 'trigger' AND tbl_name IN ('threads', 'usage_events', 'thread_restart_settled')
       LIMIT 1
     `).get()
     if (trigger) return 'mismatch'
 
-    for (const table of Object.keys(REQUIRED_SQLITE_COLUMNS)) {
+    for (const [table, columns] of Object.entries(REQUIRED_SQLITE_COLUMNS)) {
       const indexes = readSqliteIndexList(db, table)
       if (indexes.some((index) => (
         index.partial
@@ -165,9 +171,9 @@ export function validateReadonlyIndex(
       ))) return 'mismatch'
       const primary = indexes.filter((index) => index.origin === 'pk')
       if (primary.length !== 1 || !primary[0]) return 'mismatch'
-      const primaryColumns = table === 'threads'
-        ? [{ name: 'id', descending: false }]
-        : [{ name: 'thread_id', descending: false }, { name: 'seq', descending: false }]
+      const primaryColumns = columns.filter((column) => column.primaryKeyPosition > 0)
+        .sort((a, b) => a.primaryKeyPosition - b.primaryKeyPosition)
+        .map(({ name }) => ({ name, descending: false }))
       if (!matchesSqliteIndex(db, primary[0].name, primaryColumns)) return 'mismatch'
 
       for (const expected of REQUIRED_SQLITE_INDEXES.filter((index) => index.table === table)) {
@@ -182,7 +188,7 @@ export function validateReadonlyIndex(
       }
     }
 
-    // At this point the database contains only the two owned tables and their
+    // At this point the database contains only the owned tables and their
     // catalog-vetted objects, so a full check cannot evaluate unowned SQL.
     try {
       if (db.pragma('quick_check', { simple: true }) !== 'ok') return 'invalid'

@@ -4,12 +4,14 @@ import { disposeIdlePdfWorker } from './pdf-worker-pool'
 import { disposeIdleWorkParseWorker } from '../write/markdown/parse-work-async'
 
 /**
- * Releases rebuildable renderer caches and idle workers when the window hides
- * or enters a low-memory background state, without discarding open threads.
+ * Release rebuildable caches and idle workers, without discarding open threads.
+ * Report whether anything was reclaimed now, never a system-wide memory delta.
  */
-export function trimRendererMemoryCaches(): void {
-  clearHighlightCodeCache()
-  clearMermaidCache()
-  disposeIdlePdfWorker()
-  disposeIdleWorkParseWorker()
+export function trimRendererMemoryCaches(): boolean {
+  return [
+    clearHighlightCodeCache(),
+    clearMermaidCache(),
+    disposeIdlePdfWorker(),
+    disposeIdleWorkParseWorker()
+  ].some(Boolean)
 }

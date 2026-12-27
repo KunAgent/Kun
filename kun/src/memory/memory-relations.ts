@@ -24,7 +24,8 @@ export function relationRecordEligible(record: MemoryRecord, nowMs: number): boo
     memoryLifecycleState(record, nowMs) === 'active'
 }
 
-export function sameRelationScope(source: MemoryRecord, target: MemoryRecord): boolean {
+type RelationScope = Pick<MemoryRecord, 'scope' | 'agentContext' | 'workspace' | 'projectIdentity' | 'project'>
+export function sameRelationScope(source: RelationScope, target: RelationScope): boolean {
   if (source.agentContext || target.agentContext || source.scope !== target.scope) return false
   if (source.scope === 'user') return true
   if (source.scope === 'workspace') {

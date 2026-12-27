@@ -11,9 +11,8 @@ import { mergeKunRuntimeSettings } from '@shared/app-settings-kun-merge'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { emitRendererSettingsChanged } from '../../lib/keyboard-shortcut-settings'
 import { SubagentPanelHeader, SubagentSettingsEditor } from './SubagentSettingsEditor'
-import { ConversationSubagentList } from './ConversationSubagentList'
-import { useChatStore } from '../../store/chat-store'
-import { isSubagentBlock } from '../chat/message-timeline-process-grouping'
+import { ConversationRuns, useConversationRows } from './ConversationSubagentList'
+import { ConversationQueue, ConversationSubagentEmpty } from './ConversationSubagentControls'
 
 type PanelTab = 'run' | 'roles'
 
@@ -33,20 +32,28 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
   const [kun, setKun] = useState<KunRuntimeSettingsV1 | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<PanelTab>('run')
-  const runCount = useChatStore((s) => s.blocks.filter(isSubagentBlock).length)
+  const rows = useConversationRows()
+  const runCount = rows.length
+  const rolesRef = useRef<HTMLButtonElement>(null)
   const mountedRef = useRef(true)
   const revisionRef = useRef(0)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const load = useCallback(async (): Promise<void> => {
+  const readRef = useRef(0)
+  const load = useCallback(async (recovering = false): Promise<void> => {
+    const read = ++readRef.current
+    const revision = revisionRef.current
+    const current = (): boolean => mountedRef.current && read === readRef.current && revision === revisionRef.current
     try {
       const settings = await rendererRuntimeClient.getSettings({ forceRefresh: true })
-      if (!mountedRef.current) return
+      if (!current()) return
       setKun(getKunRuntimeSettings(settings))
-      setError(null)
+      // A successful read restores the persisted snapshot, not the failed write.
+      if (!recovering) setError(null)
     } catch (caught) {
-      if (!mountedRef.current) return
-      setError(caught instanceof Error ? caught.message : String(caught))
+      if (!current()) return
+      const message = caught instanceof Error ? caught.message : String(caught)
+      setError((previous) => recovering && previous ? `${previous} · ${message}` : message)
     }
   }, [])
 
@@ -64,7 +71,6 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
     setError(null)
 
     const save = saveQueueRef.current
-      .catch(() => undefined)
       .then(async () => {
         const saved = await rendererRuntimeClient.setSettings({ agents: { kun: patch } })
         if (!mountedRef.current) return
@@ -76,11 +82,14 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
         }
       })
       .catch((caught: unknown) => {
-        if (!mountedRef.current || revision !== revisionRef.current) return
-        setError(caught instanceof Error ? caught.message : String(caught))
-        void load()
+        if (mountedRef.current && revision === revisionRef.current) {
+          setError(caught instanceof Error ? caught.message : String(caught))
+          void load(true)
+        }
+        throw caught
       })
-    saveQueueRef.current = save
+    // Only the queue tail recovers. A dialog awaiting this write must keep its draft on rejection.
+    saveQueueRef.current = save.catch(() => undefined)
     return save
   }, [load])
 
@@ -95,6 +104,7 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
           <button
             key={id}
             type="button"
+            ref={id === 'roles' ? rolesRef : undefined}
             role="tab"
             aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
             onClick={() => setTab(id)}
@@ -108,11 +118,17 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
         ))}
       </div>
       {tab === 'run' ? (
-        runCount > 0 ? <ConversationSubagentList /> : (
-          <div className="mx-4 mt-2 rounded-[12px] border border-dashed border-ds-border px-4 py-6 text-center text-[12.5px] leading-6 text-ds-muted">
-            {t('subagentsPanel.runEmpty', 'No subagents have run in this chat yet. Pick which roles the main agent may delegate to under Roles.')}
-          </div>
-        )
+        <>
+          {runCount > 0 ? <ConversationRuns rows={rows} /> : (
+            <ConversationSubagentEmpty onRoles={() => {
+              setTab('roles')
+              rolesRef.current?.focus()
+            }} />
+          )}
+          {kun && <ConversationQueue limit={kun.subagents?.maxParallel} onSave={(maxParallel) => {
+            void persistPatch({ subagents: { maxParallel } }).catch(() => undefined)
+          }} />}
+        </>
       ) : null}
       {error ? (
         <div role="alert" className="mx-3 mt-3 flex items-start gap-2 rounded-lg border border-red-300/70 bg-red-50 px-3 py-2 text-[12px] leading-5 text-red-800 dark:border-red-700/60 dark:bg-red-950/30 dark:text-red-200">
@@ -122,7 +138,7 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
             onClick={() => void load()}
             className="shrink-0 rounded-md border border-current/25 px-2 py-0.5 font-semibold hover:bg-red-100 dark:hover:bg-red-900/30"
           >
-            {t('retry', 'Retry')}
+            {t('dispatchIntent.group.retry')}
           </button>
         </div>
       ) : null}

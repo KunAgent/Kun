@@ -117,6 +117,8 @@ describe('DelegationRuntime resume handling', () => {
       })
 
       expect(first.id).toBe('child_ppt')
+      expect(first.childSeq).toBeDefined()
+      expect(resumed.childSeq).toBe(first.childSeq)
       expect(resumed).toMatchObject({
         id: 'child_ppt',
         parentTurnId: 'turn-2',
@@ -306,6 +308,10 @@ describe('DelegationRuntime resume handling', () => {
         requireResumable: true,
         signal: new AbortController().signal
       })
+      // The legacy row above has no sequence. Persist its assigned number
+      // so a fresh Runtime can resume it without an in-memory id journal.
+      expect(resumed.childSeq).toBeDefined()
+      expect((await store.get(resumed.id))?.childSeq).toBe(resumed.childSeq)
       expect(resumed).toMatchObject({
         id: 'child_generic',
         parentTurnId: 'turn-2',

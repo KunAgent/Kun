@@ -12,6 +12,16 @@ describe('paper import selection', () => {
     expect(selectionHas(store().byScope.s ?? [], ['arxiv:1'])).toBe(false)
   })
 
+  it('keeps two different identifiers selectable even when titles coincide', () => {
+    const first = ['doi:10.1234/x', 'title:survey']
+    const second = ['doi:10.1234/y', 'title:survey']
+    store().toggle('s', first)
+    expect(selectionHas(store().byScope.s ?? [], second)).toBe(false)
+    store().toggle('s', second)
+    store().toggle('s', first)
+    expect(store().byScope.s).toEqual([second])
+  })
+
   it('deselecting from a view with fewer keys clears the whole paper', () => {
     store().toggle('s', ['doi:10.1/x', 'arxiv:1', 'title:a b'])
     store().toggle('s', ['title:a b'])

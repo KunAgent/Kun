@@ -91,6 +91,21 @@ describe('private Agent Code sidebar', () => {
     expect(panel.state.activeId).toBe(BUILTIN_RIGHT_PANEL_IDS.wardrobe)
     expect(panel.state.expanded).toBe(true)
   })
+  it('opens and collapses the daily observer only when the Kun conversation supplies it', async () => {
+    function DailyHarness() {
+      panel = useRoomWorkbenchPanel(room.id)
+      return createElement(RoomWorkbenchRightPanel, { room, panel, messages: [], collaboration: null,
+        onCollaborationOpen, daily: createElement('div', { 'data-daily-panel': true }) })
+    }
+    await act(async () => { renderer = create(createElement(DailyHarness)) })
+    const button = () => rail().findByProps({ 'data-room-tool': 'kun-daily' })
+    act(() => button().props.onClick())
+    expect(panel.state.activeId).toBe(BUILTIN_RIGHT_PANEL_IDS.kunDaily)
+    expect(renderer.root.findByProps({ 'data-daily-panel': true })).toBeDefined()
+    expect(renderer.root.findByProps({ role: 'tab' }).props['aria-label']).toBe('kunDailyTitle')
+    act(() => button().props.onClick())
+    expect(shell().props.visible).toBe(false)
+  })
   it('promotes Memory and Routines to first-class rail tabs with a pending memory badge when supplied', async () => {
     function CompanionHarness() {
       const localPanel = useRoomWorkbenchPanel(room.id)

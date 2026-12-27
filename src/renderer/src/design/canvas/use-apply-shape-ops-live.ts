@@ -30,6 +30,8 @@ import type {
   PptCanvasProjectionOptions
 } from './ppt-canvas-projection'
 import {
+  activeUserBlock,
+  userBlockHasDesignDocumentTarget,
   activeCanvasTurnMatchesDesignTarget,
   activeCanvasTurnMatchesThread,
   blocksForActiveCanvasTurn,
@@ -209,10 +211,16 @@ export function useApplyShapeOpsLive(
       generatedImagePlacementTargetId = captured.placementTargetId
     }
 
+    // Screen creation semantics belong to the submitted turn, not the renderer.
+    const optionsForTurn = (blocks: readonly ChatBlock[]): ExecuteOpsOptions | undefined =>
+      activeDesignTarget?.acceptThreadTurns && !userBlockHasDesignDocumentTarget(activeUserBlock({ blocks, currentTurnUserId: useChatStore.getState().currentTurnUserId }))
+        ? { ...executeOptions, screenFallback: 'plain-frame', shapePreset: 'diagram', lintFeedbackKey: errorKey }
+        : executeOptions
+
     const streamingContext = (): CanvasTurnStreamingContext => ({
       activeDesignTarget,
       targetThreadId,
-      executeOptions,
+      executeOptions: optionsForTurn(useChatStore.getState().blocks),
       canvasDocumentReady,
       getChatState: () => useChatStore.getState(),
       getSelectionStore: () => useCanvasSelectionStore.getState(),
@@ -279,7 +287,7 @@ export function useApplyShapeOpsLive(
       const framedRef = { value: framedThisTurn }
       applyCanvasToolBlock(block, replay, {
         targetThreadId,
-        executeOptions,
+        executeOptions: optionsForTurn(replay?.blocks ?? useChatStore.getState().blocks),
         pptProjectionWorkflowId,
         pptProjectionChildId,
         onPptProjectionOpenRequested: onPptProjectionOpenRequestedRef.current,
@@ -544,7 +552,7 @@ export function useApplyShapeOpsLive(
       }
       replayIdleDesignCanvas({
         state, threadId: targetThreadId, target: activeDesignTarget,
-        ready: canvasDocumentReady(), executeOptions, errorKey,
+        ready: canvasDocumentReady(), executeOptions, optionsForTurn, errorKey,
         affectedIds: affectedThisTurn, errors: errorsThisTurn, resetTurn, applyToolBlock,
         onTurnReplayed: (completion, affectedIds) => {
           startTurnContinuation(
@@ -682,6 +690,7 @@ export function useApplyShapeOpsLive(
     errorKey,
     targetThreadId,
     onCanvasExportRequested,
+    designDocumentTarget?.acceptThreadTurns,
     designDocumentTarget?.documentId,
     designDocumentTarget?.boardArtifactId,
     expectedCanvasDocumentKey,

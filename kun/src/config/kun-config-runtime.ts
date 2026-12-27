@@ -29,7 +29,7 @@ export const HttpUrl = z.string().url().refine((value) => {
 
 export const DEFAULT_MODEL_REQUEST_RETRY_CONFIG = {
   // Retries are counted after the initial provider request.
-  maxAttempts: 5,
+  maxAttempts: 10,
   initialDelayMs: 3_000,
   httpStatusCodes: [429, 500, 502, 503, 504]
 } as const
@@ -165,7 +165,9 @@ export const RuntimeTuningConfigSchema = z
   .object({
     /** Global Rooms task ceiling; per-room limits still apply. */
     rooms: z.object({ maxConcurrentTasks: z.number().int().min(1).max(32).optional() }).strict().optional(),
-    codexTransport: z.enum(['http', 'observe', 'websocket']).optional(),
+    codexTransport: z.enum(['auto', 'http', 'observe', 'websocket']).optional(),
+    /** 'auto' (default) exposes the durable checklist only on demand. */
+    executionTaskTools: z.enum(['auto', 'always']).optional(),
     // Max idle gap (ms) between streaming chunks before a turn fails with
     // `stream_idle_timeout`. Local LLM servers prefilling a huge prompt can
     // stay silent well past the 45s default; `0` disables the guard entirely.

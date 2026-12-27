@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ToolBlock } from '../../agent/types'
+import { turnWorkSummary } from './message-timeline-process-summary'
+import { WorkMetaRow } from './message-timeline-cards'
 import { summarizeToolBlock } from './MessageTimeline'
 import {
   describeProcessSection,
@@ -16,6 +18,10 @@ import {
 import { readGeneratedWorkspaceImagePreview } from './generated-media-preview'
 
 const labels: Record<string, string> = {
+  toolSummaryFailed: '{{count}} failed',
+  toolSummaryCanceled: '{{count}} canceled',
+  toolSummaryNotRun: '{{count}} not run',
+  toolSummaryRecovered: '{{count}} succeeded after retry',
   toolLiveActionSearch: 'Searching',
   toolActionCommand: 'Ran command',
   toolBuiltinRead: 'Read',
@@ -340,7 +346,7 @@ describe('MessageTimeline tool summaries', () => {
         t,
         { processing: true, singleReasoningSection: false }
       )
-    ).toBe('Working Searching · Read 1 file · Searched once')
+    ).toBe('Read 1 file · Searched once')
   })
 
   it('folds live reasoning into a preceding non-text tool batch', () => {
@@ -455,5 +461,40 @@ describe('MessageTimeline tool summaries', () => {
     }))).toEqual([
       { kind: 'subagent', ids: ['delegate_1', 'delegate_2'] }
     ])
+  })
+})
+
+
+describe('folded work outcomes', () => {
+  const command: ToolBlock = { kind: 'tool', id: 'a', status: 'error', summary: 'private command', toolKind: 'command_execution' }
+
+  it('protects failed, canceled and not-run counts from activity truncation', () => {
+    const blocks: ToolBlock[] = [command,
+      { ...command, id: 'b', meta: { toolPresentation: { state: 'canceled' } } },
+      { ...command, id: 'c', meta: { toolCallSuppressed: true } },
+      { ...command, id: 'd', status: 'success' }]
+    const summary = turnWorkSummary(blocks, t)
+    expect(summary).toEqual({ activity: 'Ran 3 commands', outcomes: ['1 failed', '1 canceled', '1 not run'] })
+    expect(summarizeProcessWork(blocks, t)).toBe('1 failed · 1 canceled · 1 not run · Ran 3 commands')
+    const html = renderToStaticMarkup(createElement(WorkMetaRow, {
+      summary, processing: false, expanded: false, onToggle: () => undefined, durationMs: 18_000
+    }))
+    expect(html).toMatch(/data-work-outcomes[^>]*>1 failed · 1 canceled · 1 not run<\/span>.*data-work-activity.*data-work-duration/)
+    expect(html).not.toContain('private command')
+    expect(html).not.toContain('text-ds-danger')
+  })
+
+  it('recaps a confirmed child recovery, not an unrelated later success', () => {
+    const child = { childStatus: 'completed', proactiveRetry: { count: 1 } }
+    expect(turnWorkSummary([{ ...command, status: 'success', meta: { child } }], t).outcomes).toEqual(['1 succeeded after retry'])
+    expect(turnWorkSummary([{ ...command, meta: { child } }], t).outcomes).toEqual(['1 failed'])
+    expect(turnWorkSummary([{ ...command, status: 'success' }], t).outcomes).toEqual([])
+  })
+
+  it('keeps a single suppressed lookup identifiable without counting it as a completed query', () => {
+    const { activity, outcomes } = turnWorkSummary([{ ...command, toolKind: 'tool_call', meta: { toolName: 'x_search_posts', toolCallSuppressed: true } }], t)
+    expect(activity).toMatch(/X/)
+    expect(activity).not.toContain('private')
+    expect(outcomes).toEqual(['toolStateNotRun'])
   })
 })

@@ -249,6 +249,21 @@ describe('ActivityStore', () => {
     expect(store.get('missing')).toBeUndefined()
   })
 
+  it('does not recreate timers or timestamps for late events after removal', () => {
+    const store = makeStore({ nowMs: () => 10_000, previewThrottleMs: 2_000 })
+    const delta = ev('assistant_text_delta', 't1', { item: { kind: 'assistant_text', text: 'late' } })
+    registerThread(store, 't1')
+    store.record(delta)
+    expect(store.lastEventAt('t1')).toBe(10_000)
+    store.clearThread('t1')
+    store.record(delta)
+    store.record(delta)
+    store.record(ev('turn_completed', 'missing'))
+    expect(store.memoryStats()).toMatchObject({
+      rows: 0, trackedUnits: 0, pendingPreviews: 0, previewTimers: 0
+    })
+  })
+
   it('enforces producer authority on mainState', () => {
     const store = makeStore()
     store.register({
@@ -329,6 +344,18 @@ describe('ActivityStore', () => {
     vi.advanceTimersByTime(2_000)
     expect(bumps).toBe(2)
     expect(store.get('t1')?.lastMessagePreview).toBe('frag-99')
+  })
+
+  it('preserves normalized heads and exact streaming tails at UTF-16 boundaries', () => {
+    for (const text of [' \t\n', '  Kun\n\t 好\u00a0🙂  ', 'x'.repeat(199) + '   next',
+      '文'.repeat(199) + '🙌', '🙌' + '文'.repeat(199), ' \n'.repeat(4096) + 'ok']) {
+      const item = { kind: 'assistant_text', text }
+      const head = text.replace(/\s+/g, ' ').trim().slice(0, 200)
+      expect(projectRuntimeEvent(ev('item_completed', 't1', { item }))[0]?.patch.lastMessagePreview)
+        .toBe(head || undefined)
+      expect(projectRuntimeEvent(ev('assistant_text_delta', 't1', { item }))[0]?.patch.lastMessagePreview)
+        .toBe(text.slice(-200))
+    }
   })
 
   it('clears the previous answer when the next turn starts', () => {

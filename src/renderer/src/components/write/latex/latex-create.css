@@ -120,9 +120,9 @@
 .latex-new-menu {
   position: absolute;
   z-index: 60;
-  top: 83px;
-  left: 8px;
-  right: 8px;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   padding: 6px;
@@ -140,7 +140,11 @@
   border-radius: 8px;
   padding: 7px 10px;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.latex-new-menu button > svg {
+  color: var(--ds-text-muted);
 }
 
 .latex-new-menu button:hover {

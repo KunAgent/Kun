@@ -187,3 +187,34 @@ describe('repairModelHistoryItems', () => {
     expect(repairModelHistoryItems(items)).toBe(items)
   })
 })
+
+describe('independent host investigations', () => {
+  const a = 'call_kun_ultra_source_1', b = 'call_kun_ultra_counterpart_2'
+  const child = { toolName: 'delegate_task' }
+  const parent = [call('c', 'read'), result('r', 'read')]
+  const first = call('a', a, child), second = call('b', b, child)
+  const firstResult = result('ra', a, child), secondResult = result('rb', b, child)
+
+  it('keeps a parent read and the first completed report while its sibling is running', () => {
+    const history = [call('a', a, { ...child, status: 'running' }), second,
+      parent[0]!, secondResult, result('ra', a, { ...child, status: 'running' }), parent[1]!]
+    expect(repairModelHistoryItemsForModel(history)).toEqual([second, secondResult, ...parent])
+    expect(repairModelHistoryItems(history).map(item => item.id)).toEqual(['b', 'c', 'rb', 'r'])
+  })
+
+  it('keeps the original chronology at rest and projects complete pairs for the model only', () => {
+    const history = [first, second, parent[0]!, secondResult, parent[1]!, firstResult]
+    expect(repairModelHistoryItems(history)).toBe(history)
+    const projected = repairModelHistoryItemsForModel(history)
+    expect(projected).toEqual([first, firstResult, second, secondResult, ...parent])
+    expect(repairModelHistoryItemsForModel(projected)).toBe(projected)
+  })
+
+  it.each([
+    [first, firstResult, firstResult], [firstResult, first],
+    [first, result('ra', a, { ...child, turnId: 'another' })],
+    [first, result('ra', a, { ...child, threadId: 'another' })]
+  ])('does not recover duplicate, out-of-order or mismatched evidence %#', (...invalid) => {
+    expect(repairModelHistoryItemsForModel([...invalid, ...parent])).toEqual(parent)
+  })
+})

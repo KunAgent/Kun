@@ -48,7 +48,7 @@ export class ModelRoutingService {
       ...(input.providerId ? { providerId: input.providerId } : {}),
       ...(input.accountId ? { accountId: input.accountId } : {}),
       latestRequest: input.latestRequest,
-      recentContext: recentAutoRouterContext(input.items, input.turnId),
+      get recentContext() { return recentAutoRouterContext(input.items, input.turnId) },
       selectedModelMode: 'auto',
       abortSignal: input.signal
     })

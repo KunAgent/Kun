@@ -27,7 +27,7 @@ import { loadIdentity, resetIdentity } from './identity'
 import { MobileLinkService, type LinkDependencies } from './service'
 import { transferFiles } from './files'
 import { MobileLinkRecovery } from './recovery'
-import { createRuntimeOriginWorkspace } from './terminal-origin'
+import { createRuntimeOriginWorkspace, createRuntimeTerminalDirectory, createRuntimeTerminalFolder } from './terminal-origin'
 import { createSimulatorEngine } from '../remote-simulator/engine'
 import { RelayPreference } from './relay-preference'
 import { ComputerGrantPreferences } from './computer-grant-preferences'
@@ -45,7 +45,7 @@ const networkKey = () => Object.entries(networkInterfaces()).flatMap(([name, add
     .map((address) => name + ':' + address.family + ':' + address.address)).sort().join('|')
 const DIAGNOSTIC_CODES = new Set([
   'CONNECTING', 'TICKET_READY', 'CONNECTED', 'RETRY_SCHEDULED', 'RECONNECT_REQUIRED', 'RENEWED', 'RENEW_RETRY', 'APPLICATION_CALLBACK_FAILED',
-  'CONNECT_TIMEOUT', 'CONNECT_FAILED', 'SEND_FAILED', 'HELLO_TIMEOUT', 'PROTOCOL_ERROR',
+  'CONNECT_TIMEOUT', 'CONNECT_FAILED', 'SEND_FAILED', 'SOCKET_OPENED', 'SOCKET_OPEN_TIMEOUT', 'HELLO_TIMEOUT', 'PROTOCOL_ERROR',
   'SOCKET_ERROR', 'SOCKET_CLOSED', 'LEASE_EXPIRED', 'AUTHORIZATION_REJECTED', 'VIP_REQUIRED',
   'PONG_TIMEOUT', 'HEARTBEAT_FAILED', 'HOST_SUSPENDED', 'HOST_RESUMED', 'HOST_CLOCK_GAP',
   'NETWORK_ONLINE', 'NETWORK_CHANGED', 'NETWORK_RECOVERY', 'NETWORK_HINT_CHECK', 'LOCAL_LEASE_EXPIRED',
@@ -53,7 +53,7 @@ const DIAGNOSTIC_CODES = new Set([
   'NOTIFICATIONS_UNAVAILABLE', 'NOTIFICATION_POST_FAILED', 'NOTIFICATION_STREAM_RETRY',
   'SHARE_CAPABILITIES_UNAVAILABLE', 'SHARE_METADATA_UNAVAILABLE', 'SHARE_AUTHORIZATION_UNAVAILABLE', 'SHARE_CONNECTED', 'SHARE_RENEWED', 'SHARE_PONG_TIMEOUT', 'SHARE_RENEW_RETRY',
   'WSS_PROXY', 'WSS_DIRECT', 'WSS_PROXY_RESOLUTION_FAILED',
-  'RELAY_PATH_SELECTED', 'RELAY_PATH_DEFAULT', 'RELAY_PATH_OBSERVE_FASTER', 'RELAY_PATH_OBSERVE_DEFAULT',
+  'RELAY_PATH_SELECTED', 'RELAY_PATH_DEFAULT', 'RELAY_PATH_FAILOVER', 'RELAY_PATH_OBSERVE_FASTER', 'RELAY_PATH_OBSERVE_DEFAULT',
   'RELAY_RESUMED', 'RELAY_RESUME_RETRY', 'RELAY_PREFERENCE_FAILED', 'DEVICE_AUTHORIZATION_REQUIRED', 'COMPUTER_HOST_START_FAILED'
 ])
 export function registerMobileLink(
@@ -67,7 +67,7 @@ export function registerMobileLink(
     for (const key of ['attempt', 'elapsedMs', 'delayMs'] as const)
       if (Number.isFinite(details?.[key]) && details![key]! >= 0)
         safe[key] = Math.min(1e9, details![key]!)
-    const log = code.startsWith('RELAY_PATH_') || ['CONNECTING', 'TICKET_READY', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
+    const log = code.startsWith('RELAY_PATH_') || ['CONNECTING', 'TICKET_READY', 'SOCKET_OPENED', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
     log('mobile-link', code, Object.keys(safe).length ? safe : undefined)
   }
   registerControlPackage(options, account)
@@ -87,7 +87,7 @@ export function registerMobileLink(
       deviceId: authority.deviceId, authorizationId: authority.authorizationId, scopes: authority.scopes,
       call: { method: `${resource.kind}.history`, params: resource.kind === 'code' ? { threadId: resource.id } : { agentId: resource.id }, requestId: crypto.randomUUID(), expiresAt: Date.now() + 15000 } }))
     if (!response.ok || !authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
-  }, computerPreferences.unlockPreference)
+  }, computerPreferences.unlockPreference, computerPreferences.windowPreference)
   const terminal = createTerminalEngine({
     invoke: async (call, authority) => {
       const lease = await options.acquireRuntimeRequestLease()
@@ -98,7 +98,8 @@ export function registerMobileLink(
       if (!response.ok || !authority.current()) throw Error('TERMINAL_ORIGIN_UNAVAILABLE')
       return JSON.parse(response.body)
     },
-    readWorkspace: createRuntimeOriginWorkspace(options)
+    readWorkspace: createRuntimeOriginWorkspace(options), readDirectory: createRuntimeTerminalDirectory(options),
+    resolveFolder: createRuntimeTerminalFolder(options)
   })
   const simulatorOrigin = createRuntimeOriginWorkspace(options)
   const simulator = createSimulatorEngine(async (origin, authority) => {
@@ -122,6 +123,14 @@ export function registerMobileLink(
     socket: (url, headers) => sockets.open(url, headers),
     lease: options.acquireRuntimeRequestLease,
     completionAttention: () => completionAttention,
+    queueChanged: (threadId) => {
+      const win = options.getMainWindow()
+      if (win && !win.isDestroyed()) win.webContents.send(channels.queueChanged, threadId)
+    },
+    completionRead: (threadId, turnId) => {
+      const win = options.getMainWindow()
+      if (win && !win.isDestroyed()) win.webContents.send(channels.completionRead, threadId, turnId)
+    },
     diagnostic,
     desktop,
     terminal,

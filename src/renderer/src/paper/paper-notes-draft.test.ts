@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { editPaperNotesDraft, loadPaperNotesDraft, preparePaperNotesForNavigation, savePaperNotesDraft, usePaperNotesDraftStore } from './paper-notes-draft'
+import { appendPaperNotes } from './paper-notes-append'
 import { paperSpaceItemKey } from './paper-space-store'
 
 const confirm = vi.hoisted(() => vi.fn())
@@ -39,7 +40,7 @@ describe('source-scoped paper notes', () => {
     editPaperNotesDraft(key, 'local edits')
     write.mockResolvedValueOnce({ ok: false, code: 'modified_on_disk', message: 'conflict' })
     expect(await savePaperNotesDraft(key)).toBe(false)
-    expect(write).toHaveBeenCalledWith({ workspaceRoot: '/legacy', path: 'papers/a/NOTES.md', content: 'local edits', expectedMtimeMs: 1 })
+    expect(write).toHaveBeenCalledWith({ workspaceRoot: '/legacy', path: 'papers/a/NOTES.md', content: 'local edits', expectedMtimeMs: 1, expectedContent: 'saved notes' })
     expect(usePaperNotesDraftStore.getState().drafts[key]).toMatchObject({ text: 'local edits', saved: 'saved notes', mtimeMs: 1, saving: false })
   })
 
@@ -88,5 +89,42 @@ describe('source-scoped paper notes', () => {
     expect(await savePaperNotesDraft(key)).toBe(false)
     expect(await savePaperNotesDraft(key)).toBe(true)
     expect(write).toHaveBeenCalledTimes(2)
+  })
+})
+
+const exportNotes = () => appendPaperNotes({
+  workspaceRoot: '/legacy', unitDir: 'papers/a', pdfFile: 'paper A.pdf', cards: {},
+  items: [{ id: 'mark1', kind: 'highlight', color: 'blue', quote: 'original', comment: 'my view', page: 6,
+    rects: [[0, 0, 1, 1]], createdAt: '', updatedAt: '' }]
+})
+
+describe('export into the visible notes draft', () => {
+  it('merges a dirty draft and exports the anchored original only once', async () => {
+    await loadPaperNotesDraft('/legacy', 'papers/a')
+    editPaperNotesDraft(key, 'typed  ')
+    expect(await exportNotes()).toEqual({ ok: true, appended: 1 })
+    const { text, saved } = usePaperNotesDraftStore.getState().drafts[key]
+    expect(text).toBe(saved)
+    expect(text).toContain('typed  ')
+    expect(text).toContain('[p.6](paper%20A.pdf#page=6)')
+    expect(text).toContain('> original')
+    expect(text).toContain('my view')
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ path: 'papers/a/NOTES.md', expectedContent: 'saved notes', content: text }))
+    expect(await exportNotes()).toEqual({ ok: true, appended: 0 })
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+  it.each([{ ok: false, message: 'unreadable' }, { ok: true, truncated: true, content: 'partial' }])('does not replace an unreadable file: %j', async (result) => {
+    read.mockResolvedValueOnce(result)
+    expect(await exportNotes()).toEqual({ ok: false, appended: 0 })
+    expect(write).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+  })
+  it('retains edits on conflict and retries the unsaved excerpt instead of reporting a duplicate', async () => {
+    write.mockResolvedValueOnce({ ok: false, code: 'modified_on_disk' })
+    expect(await exportNotes()).toEqual({ ok: false, appended: 0 })
+    expect(usePaperNotesDraftStore.getState().drafts[key].text).toContain('mark1')
+    expect(await exportNotes()).toEqual({ ok: true, appended: 1 })
+    expect(write.mock.calls[1][0].content.match(/paper-mark:mark1/g)).toHaveLength(1)
+    expect(write.mock.calls[1][0].force).toBeUndefined()
   })
 })

@@ -47,7 +47,7 @@ export function AgentDispatchRouteLabel({ route, agentName, compact = false }: {
  * reuses the composer caches; the choice stays local to the card and reaches
  * Kun only through `onChange` (a dispatch `update`).
  */
-export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract, onPendingChange, roleUse, workspace, preference = false }: {
+export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract, onPendingChange, roleUse, workspace, preference = false, hideRole = false }: {
   route: AgentDispatchAssignmentRoute
   disabled: boolean
   onChange: (route: AgentDispatchAssignmentRoute) => void
@@ -57,12 +57,14 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
   onPendingChange?: (pending: boolean) => void
   /** Offer agent roster roles: worker roles for dispatch cards, session roles for task cards. */
   roleUse?: 'worker' | 'session'
+  /** A shared session route edits the engine/model, not each task’s role. */
+  hideRole?: boolean
   workspace?: string
   /** Advisory choices can retain an Agent before its optional model catalog resolves. */
   preference?: boolean
 }) {
   const { t } = useTranslation('common')
-  const roster = useAgentRoster(workspace, Boolean(roleUse))
+  const roster = useAgentRoster(workspace, Boolean(roleUse) && !hideRole)
   const roles = roleUse ? rosterRolesFor(roster.entries, roleUse) : []
   const baseGroups = useChatStore((state) => state.composerModelGroups)
   const rows = useHarnessStore((state) => state.rows)
@@ -217,7 +219,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
       onComposerReasoningEffortChange={canChooseReasoning && !pendingAgent ? selectReasoning : undefined} onOpenChange={setModelMenuOpen} />
     {droppedAgent ? <span role="alert" className="basis-full text-[11.5px] text-ds-status-warning" data-dispatch-route-dropped>
       {t('dispatchIntent.agentNoModel', { agent: droppedAgent })}</span> : null}
-    {roleUse && (roles.length || route.profileId) ? <select value={route.profileId ?? ''} disabled={disabled}
+    {roleUse && !hideRole && (roles.length || route.profileId) ? <select value={route.profileId ?? ''} disabled={disabled}
       aria-label={t('dispatchIntent.roleLabel')} title={t('dispatchIntent.roleHint')} data-dispatch-role-picker={id}
       onChange={(event) => selectRole(event.target.value)}
       className="h-[26px] max-w-[11rem] truncate rounded-lg border border-ds-border bg-ds-card px-1.5 text-[12px] text-ds-ink disabled:opacity-50">

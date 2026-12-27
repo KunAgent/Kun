@@ -41,7 +41,9 @@ export interface CodexIndex {
 export async function indexCodexFile(
   path: string,
   options: {
-    byteLimit?: number; parents?: Set<string>; parentLimits?: Map<string, number>; parentPaths?: Map<string, string>
+    signal?: AbortSignal; byteLimit?: number; parents?: Set<string>; parentLimits?: Map<string, number>; parentPaths?: Map<string, string>
+    /** Local CLI handoff cannot follow arbitrary parent locators in a transcript. */
+    localSession?: { id: string; workspace: string }
   } = {}
 ): Promise<CodexIndex> {
   path = resolve(path)
@@ -65,6 +67,7 @@ export async function indexCodexFile(
     path, sessionId: index.sessionId, byteLength: line.end, sha256: line.sha256, recordCount: line.ordinal
   })
   const includeParent = async (value: unknown): Promise<void> => {
+    if (options.localSession) throw new Error('External parent history is not eligible for local handoff')
     const base = object(value)
     let relative = options.parentPaths?.get(string(base.thread_id)) || (typeof value === 'string' ? value
       : string(base.path) || string(base.rollout_path) || string(base.file_path))
@@ -79,7 +82,7 @@ export async function indexCodexFile(
       const limit = options.parentLimits?.get(parentPath) ??
         (typeof base.end_byte_offset === 'number' ? base.end_byte_offset :
           typeof base.byte_length === 'number' ? base.byte_length : undefined)
-      const parent = await indexCodexFile(parentPath, { byteLimit: limit, parents, parentLimits: options.parentLimits, parentPaths: options.parentPaths })
+      const parent = await indexCodexFile(parentPath, { signal: options.signal, byteLimit: limit, parents, parentLimits: options.parentLimits, parentPaths: options.parentPaths })
       if (string(base.thread_id) && parent.sessionId !== base.thread_id) { warnings.add('Parent history identity does not match.'); return }
       if (typeof base.end_ordinal_exclusive === 'number' && parent.lastOrdinal !== undefined &&
         parent.lastOrdinal + 1 !== base.end_ordinal_exclusive) { warnings.add('Parent history ordinal boundary does not match.'); return }
@@ -113,7 +116,7 @@ export async function indexCodexFile(
     index.turns.push(current)
     pending = new Set()
   }
-  for await (const line of readCodexLines(path, options.byteLimit)) {
+  for await (const line of readCodexLines(path, options.byteLimit, { signal: options.signal })) {
     if (line.malformed) { warnings.add('Malformed, oversized or incomplete Codex records were skipped.'); continue }
     last = line
     const record = line.value
@@ -122,6 +125,9 @@ export async function indexCodexFile(
     const timestamp = string(record.timestamp) || index.updatedAt
     index.updatedAt = timestamp
     if (record.type === 'session_meta') {
+      if (options.localSession && (payload.id !== options.localSession.id || payload.cwd !== options.localSession.workspace)) {
+        throw new Error('CLI session metadata changed')
+      }
       index.sessionId = string(payload.id) || index.sessionId
       index.workspace = string(payload.cwd) || index.workspace
       index.createdAt = string(payload.timestamp) || timestamp
@@ -139,6 +145,7 @@ export async function indexCodexFile(
       continue
     }
     if (record.type === 'turn_context') {
+      if (options.localSession && payload.cwd !== options.localSession.workspace) throw new Error('CLI turn workspace changed')
       turnContext = string(payload.turn_id)
       index.workspace = string(payload.cwd) || index.workspace
       if (current && !current.complete && (!turnContext || !currentTurnId || currentTurnId === turnContext)) {
@@ -227,7 +234,7 @@ export async function indexCodexFile(
       }
       current.items.push(pointer)
       current.boundary = source(line)
-      if (item.kind === 'assistant_text' && !inputBoundary && (payload.channel ?? payload.phase) !== 'commentary' && !explicitLifecycle && pending.size === 0) {
+      if (!options.localSession && item.kind === 'assistant_text' && !inputBoundary && (payload.channel ?? payload.phase) !== 'commentary' && !explicitLifecycle && pending.size === 0) {
         current.complete = true
       }
     }

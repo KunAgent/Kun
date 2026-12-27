@@ -17,6 +17,13 @@ const transportInflight = new Map<string, {
 }>()
 const recent = new Map<string, CachedResponse>()
 
+/** Drop settled responses only. Reopening a panel can still join its pending refresh. */
+export function clearRecentUsageResponses(path: string): void {
+  for (const [key, cached] of recent) {
+    if (cached.path === path) recent.delete(key)
+  }
+}
+
 /**
  * Coalesce identical usage reads across the composer, timeline, welcome view,
  * and right panel. The short success cache absorbs same-commit React effects
@@ -63,9 +70,7 @@ export function requestUsage(
   let request: Promise<RuntimeRequestResult>
   request = transport.then((response) => {
     if (response.ok && generation !== undefined) {
-      for (const [key, cachedResponse] of recent) {
-        if (cachedResponse.path === path && key !== cacheKey) recent.delete(key)
-      }
+      clearRecentUsageResponses(path)
       recent.set(cacheKey, { path, response, settledAt: Date.now() })
       pruneRecentUsageResponses()
     }
@@ -80,7 +85,7 @@ export function requestUsage(
 function pruneRecentUsageResponses(): void {
   const now = Date.now()
   for (const [key, cached] of recent) {
-    if (now - cached.settledAt > RECENT_USAGE_RESPONSE_TTL_MS) recent.delete(key)
+    if (now < cached.settledAt || now - cached.settledAt > RECENT_USAGE_RESPONSE_TTL_MS) recent.delete(key)
   }
   while (recent.size > RECENT_USAGE_RESPONSE_MAX) {
     const oldest = recent.keys().next().value

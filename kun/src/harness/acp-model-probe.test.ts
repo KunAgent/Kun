@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUILTIN_HARNESSES } from './builtin-harnesses.js'
 import { AcpModelProbe, acpModelProbeError } from './acp-model-probe.js'
 import type { AcpSpawnFn } from '../runtime/acp/acp-process.js'
@@ -45,6 +45,112 @@ const failing = { newSession: { error: TEAM_SETTINGS_TIMEOUT } }
 const working = {}
 
 describe('AcpModelProbe', () => {
+  it('reaps a process that finishes spawning after shutdown and never relaunches it', async () => {
+    const fixture = await sequence(working)
+    let child: Awaited<ReturnType<AcpSpawnFn>> | undefined
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const probe = new AcpModelProbe({
+      spawn: async (...args) => {
+        const launched = await fixture.spawnFixture(...args)
+        child = launched
+        await gate
+        return launched
+      },
+      retryDelayMs: 0, idleMs: 60_000, log: () => undefined
+    })
+    const pending = probe.probeCatalog(devin)
+    try {
+      await vi.waitFor(() => expect(child).toBeDefined(), { timeout: 5000 })
+      probe.dispose()
+      release()
+      const result = await pending
+      await vi.waitFor(() => expect(child?.exitCode !== null || child?.signalCode !== null).toBe(true), { timeout: 3000 })
+      expect(result.models).toEqual([])
+      await probe.probeCatalog(opencode)
+      expect(fixture.spawned()).toBe(1)
+    } finally {
+      release()
+      await pending
+      probe.dispose()
+    }
+  })
+
+  it.each(['all', 'single'])('does not publish an older ACP lookup after refresh (scope: %s)', async scope => {
+    const f = await sequence(working)
+    const onCatalog = vi.fn()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const probe = new AcpModelProbe({ onCatalog, retryDelayMs: 0, log: () => undefined,
+      spawn: async (...args) => {
+        const child = await f.spawnFixture(...args)
+        if (f.spawned() === 1) await gate
+        return child
+      } })
+    const old = probe.probeCatalog(devin)
+    try {
+      await vi.waitFor(() => expect(f.spawned()).toBe(1))
+      probe.invalidate(scope === 'single' ? devin.id : undefined)
+      const current = probe.probeCatalog(devin)
+      release()
+      expect((await old).models).toEqual([])
+      expect((await current).models).toEqual(['available-model'])
+      expect(onCatalog).toHaveBeenCalledOnce()
+      expect(f.spawned()).toBe(2)
+    } finally {
+      release()
+      probe.dispose()
+      await old
+    }
+  })
+
+  it.each(['base', 'detail', 'failure'])('keeps a newer real-session seed over an older %s lookup', async kind => {
+    const f = await sequence(kind === 'failure' ? failing : working)
+    const onCatalog = vi.fn()
+    const onModelDetails = vi.fn()
+    const log = vi.fn()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let now = 1000
+    const probe = new AcpModelProbe({ onCatalog, onModelDetails, log, nowMs: () => now, retryDelayMs: 0,
+      spawn: async (...args) => {
+        const child = await f.spawnFixture(...args)
+        await gate
+        return child
+      } })
+    const selected = kind === 'detail' ? 'available-model' : undefined
+    const old = probe.probeCatalog(devin, selected)
+    const joined = probe.probeCatalog(devin, selected)
+    const seed = {
+      models: ['session-only', 'available-model'],
+      modelInfo: [{ id: 'session-only', isDefault: true, reasoningEfforts: [] },
+        { id: 'available-model', reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' }]
+    }
+    try {
+      await vi.waitFor(() => expect(f.spawned()).toBe(1))
+      // Same millisecond as the lookup: wall-clock ordering is insufficient.
+      probe.seed(devin, seed)
+      const fetched = probe.fetchedAt(devin)
+      now += 100
+      release()
+      expect(await Promise.all([old, joined])).toEqual([seed, seed])
+      expect(onCatalog).toHaveBeenCalledOnce()
+      expect(onCatalog).toHaveBeenCalledWith(devin, seed)
+      expect(onModelDetails).not.toHaveBeenCalled()
+      expect(log).not.toHaveBeenCalled()
+      expect(probe.peek(devin)).toEqual(seed.models)
+      expect(probe.peekInfo(devin)).toEqual(seed.modelInfo)
+      expect(probe.fetchedAt(devin)).toBe(fetched)
+      if (selected) expect(probe.fetchedAt(devin, selected)).toBeUndefined()
+      expect(await probe.probeCatalog(devin)).toEqual(seed)
+      expect(f.spawned()).toBe(1)
+    } finally {
+      release()
+      probe.dispose()
+      await Promise.all([old, joined])
+    }
+  })
+
   it('retries a transient session/new failure once and returns the live catalog', async () => {
     const f = await sequence(failing, working)
     const probe = new AcpModelProbe({ spawn: f.spawnFixture, retryDelayMs: 0, log: () => undefined })

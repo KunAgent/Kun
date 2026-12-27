@@ -48,11 +48,16 @@ function context(): ToolHostContext { return { threadId: 'thread', turnId: 'thre
 describe('canonical execution tasks', () => {
   it('exposes atomic tools and rejects every retired native call', async () => {
     const f = await fixture(), host = new LocalToolHost({ tools: buildExecutionTaskLocalTools(f.tasks) })
-    expect((await host.listTools(context())).map((tool) => tool.name)).toEqual(['task_create', 'task_update', 'task_get', 'task_list'])
+    const requested = { ...context(), executionTaskToolsRequested: true }
+    expect(await host.listTools(context())).toEqual([])
+    await expect(host.execute({ callId: 'hidden', toolName: 'task_create', arguments: {} }, context())).rejects.toThrow(/not advertised/)
+    expect((await host.listTools(requested)).map(tool => tool.name)).toEqual(['task_create', 'task_update', 'task_get', 'task_list'])
+    expect((await host.listTools({ ...requested, threadMode: 'plan' })).map(tool => tool.name)).toEqual(['task_get', 'task_list'])
+    expect(await host.listTools({ ...requested, blockedProviderIds: ['builtin'] })).toEqual([])
     for (const toolName of ['todo_write', 'todo_list', 'TodoWrite', 'task_graph']) {
       await expect(host.execute({ callId: toolName, toolName, arguments: {} }, context())).rejects.toThrow(/unknown tool/)
     }
-    const result = await host.execute({ callId: 'create', toolName: 'task_create', arguments: { title: 'Check', clientRequestId: 'check' } }, context())
+    const result = await host.execute({ callId: 'create', toolName: 'task_create', arguments: { title: 'Check', clientRequestId: 'check' } }, requested)
     expect(result.item).toMatchObject({ kind: 'tool_result', isError: false, output: { task: { title: 'Check' } } })
   })
 

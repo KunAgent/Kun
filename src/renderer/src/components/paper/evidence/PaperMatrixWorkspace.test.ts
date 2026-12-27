@@ -97,6 +97,17 @@ describe('PaperMatrixCellEditor explicit manual claims', () => {
 })
 
 describe('PaperMatrixWorkspace persistence', () => {
+  it('starts a new comparison for exactly the library selection even when old matrices exist', async () => {
+    const second = { ...entry, unitDir: 'papers/second', meta: { ...entry.meta, title: 'Second paper' } }
+    tree = await render(createElement(PaperMatrixWorkspace, { workspaceRoot: '/library', selected: [entry, second], startNew: true, onClose: vi.fn() }))
+    expect(nodeText(tree.root)).toContain(second.meta.title)
+    await click(tree, 'paperMatrixCreate')
+    expect(api.paperMatrixCreate).toHaveBeenCalledWith({ workspaceRoot: '/library', title: 'paperMatrixTitle',
+      unitDirs: [entry.unitDir, second.unitDir], expectedRevision: 1,
+      axes: ['task', 'method', 'dataset', 'baseline', 'metric', 'result', 'conditions', 'limitations', 'relevance'] })
+    expect(api.paperMatrixUpdate).not.toHaveBeenCalled()
+  })
+
   it('creates an explicit empty matrix without inventing values or triggering inference', async () => {
     api.paperMatricesRead.mockResolvedValue({ ok: true, revision: 1, matrices: [] })
     tree = await render(createElement(PaperMatrixWorkspace, { workspaceRoot: '/library', selected: [entry], onClose: vi.fn() }))
@@ -135,7 +146,9 @@ describe('PaperMatrixWorkspace persistence', () => {
     expect(button(tree, 'paperMatrixAxes').props['aria-expanded']).toBe(false)
     await click(tree, 'paperMatrixAxes')
     expect(button(tree, 'paperMatrixAxes').props['aria-expanded']).toBe(true)
-    expect(tree.root.findAllByProps({ type: 'checkbox' })).toHaveLength(12)
+    expect(tree.root.findAllByProps({ type: 'checkbox' })).toHaveLength(14)
+    expect(nodeText(tree.root)).toContain('paperMatrixAxis_baseline')
+    expect(nodeText(tree.root)).toContain('paperMatrixAxis_relevance')
     expect(api.paperMatrixUpdate).not.toHaveBeenCalled()
     await click(tree, 'paperMatrixAddAxes')
     expect(api.paperMatrixUpdate.mock.calls[0][0]).toMatchObject({ matrixId: matrix.id, expectedRevision: 1,

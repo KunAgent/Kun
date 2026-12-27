@@ -363,15 +363,13 @@ for (const marker of [
   'linuxRealExecutableName',
   "Exec=AppRun --disable-setuid-sandbox --no-first-run %U"
 ]) check(packagedAppImageSmoke.includes(marker), `AppImage extraction validation omits: ${marker}`)
-check(
-  packagedAppImageSmokeModule.APPIMAGE_FILE_PATTERN?.test(
-    'Kun-1.2.3-linux-x86_64.AppImage'
-  ) === true &&
-    packagedAppImageSmokeModule.APPIMAGE_FILE_PATTERN?.test(
-      'Kun-1.2.3-linux-arm64.AppImage'
-    ) === false,
-  'Final Linux AppImage smoke must select only the canonical x86_64 artifact'
-)
+for (const [arch, expected, other] of [['x64', 'x86_64', 'arm64'], ['arm64', 'arm64', 'x86_64']]) {
+  const pattern = packagedAppImageSmokeModule.APPIMAGE_FILE_PATTERNS?.[arch]
+  check(
+    pattern?.test(`Kun-1.2.3-linux-${expected}.AppImage`) && !pattern.test(`Kun-1.2.3-linux-${other}.AppImage`),
+    `Final Linux AppImage smoke must select only the canonical ${expected} artifact`
+  )
+}
 if (typeof packagedAppImageSmokeModule.createAppImageSmokeInvocation === 'function') {
   const invocation = packagedAppImageSmokeModule.createAppImageSmokeInvocation({
     appImage: '/release/Kun-1.2.3-linux-x86_64.AppImage',

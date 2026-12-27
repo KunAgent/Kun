@@ -61,7 +61,9 @@ describe('sendAppFollowUp (H45)', () => {
     expect(mocks.consumeGesture).not.toHaveBeenCalled()
     expect(mocks.confirmDialog).toHaveBeenCalledTimes(1)
     expect(mocks.confirmDialog.mock.calls[0]?.[1]).toBe(fullPrompt)
-    expect(mocks.sendMessage).toHaveBeenCalledWith(fullPrompt, 'agent', { expectedThreadId: 'thr_1' })
+    expect(mocks.sendMessage).toHaveBeenCalledWith(fullPrompt, 'agent', {
+      expectedThreadId: 'thr_1', isolatedComposerContexts: true
+    })
   })
 
   it('shows the exact prompt up to the 8,000-char cap without 600-char truncation', async () => {

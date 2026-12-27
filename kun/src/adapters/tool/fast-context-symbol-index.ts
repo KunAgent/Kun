@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FAST_CONTEXT_MAX_SCAN_FILE_SIZE, type SourceCommandCapture } from './builtin-tool-types.js'
 import { normalizeToolPath } from './builtin-tool-utils.js'
+import { FAST_CONTEXT_DEFINITION_PATTERN } from './fast-context-symbols.js'
 import { findFastContextGitDirectory, runFastContextGit, splitGitPaths } from './fast-context-git.js'
 import {
   fastContextRipgrepWalkArgs,
@@ -20,18 +21,7 @@ import {
  * returned, so a stale entry costs one cheap file probe, never a wrong answer.
  */
 
-/** One shared capture group: the defined identifier. */
-export const FAST_CONTEXT_DEFINITION_PATTERN = [
-  '^(?:',
-  '(?:export\\s+(?:default\\s+)?)?(?:declare\\s+)?(?:abstract\\s+)?(?:async\\s+)?',
-  '(?:function\\*?|class|interface|type|enum|const|let|var|namespace)',
-  '|[ \\t]*(?:async\\s+)?def|[ \\t]*class',
-  '|[ \\t]*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?(?:unsafe\\s+)?(?:fn|struct|enum|trait|mod|impl)',
-  '|func(?:\\s+\\([^)]*\\))?',
-  '|[ \\t]*(?:(?:public|private|protected|internal|static|final|abstract|sealed|data|open|partial|override)\\s+)*',
-  '(?:class|interface|enum|record|object|struct|protocol|fun|func)',
-  ')\\s+([A-Za-z_$][\\w$]*)'
-].join('')
+export { FAST_CONTEXT_DEFINITION_PATTERN, fastContextIdentifierOf } from './fast-context-symbols.js'
 
 const SOURCE_EXTENSIONS = [
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'py', 'go', 'rs', 'java', 'kt', 'kts',
@@ -409,17 +399,4 @@ async function loadPersisted(root: string, dataDir: string | undefined): Promise
   } catch {
     return null
   }
-}
-
-/**
- * Identifier a grep pattern is looking for, when it is one: a bare name, a
- * `\bname\b` word search, or a declaration such as `function name`.
- */
-export function fastContextIdentifierOf(pattern: string, literal: boolean): string | null {
-  let text = pattern.trim()
-  if (!literal) text = text.replace(/\\b/g, '').replace(/\\s[+*]?/g, ' ').replace(/\\\(/g, '(')
-  text = text.replace(/\($/, '').replace(/\s+/g, ' ').trim()
-  const declaration = /^(?:export )?(?:default )?(?:async )?(?:function|class|interface|type|enum|const|let|var|def|fn|struct|trait|func|fun) ([A-Za-z_$][\w$]*)$/.exec(text)
-  const name = declaration?.[1] ?? text
-  return /^[A-Za-z_$][\w$]{2,}$/.test(name) ? name : null
 }

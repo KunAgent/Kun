@@ -1,4 +1,4 @@
-import { buildToolCatalogFingerprint, type ToolCatalogFingerprint } from '../cache/tool-catalog-fingerprint.js'
+import { buildToolCatalogFingerprint, snapshotTool, toolCatalogDigest, type ToolCatalogFingerprint } from '../cache/tool-catalog-fingerprint.js'
 import type { ToolHost } from '../ports/tool-host.js'
 
 export type ListedTool = Awaited<ReturnType<ToolHost['listTools']>>[number]
@@ -30,29 +30,27 @@ export class TurnToolCatalogFreezer {
     // tools remain usable without allowing an MCP/provider refresh to mutate
     // an already-advertised schema set.
     const key = JSON.stringify([threadId, turnId, scopeKey])
-    const liveCatalog = buildToolCatalogFingerprint(liveTools)
     const existing = this.catalogs.get(key)
     if (existing) {
+      const liveFingerprint = toolCatalogDigest(liveTools)
       this.catalogs.delete(key)
       this.catalogs.set(key, existing)
       if (
-        existing.snapshot.fingerprint === liveCatalog.fingerprint ||
-        existing.lastReportedLiveFingerprint === liveCatalog.fingerprint
+        existing.snapshot.fingerprint === liveFingerprint ||
+        existing.lastReportedLiveFingerprint === liveFingerprint
       ) {
         return { tools: existing.tools, snapshot: existing.snapshot, pendingDrift: { kind: 'none' } }
       }
-      existing.lastReportedLiveFingerprint = liveCatalog.fingerprint
+      existing.lastReportedLiveFingerprint = liveFingerprint
+      const liveCatalog = buildToolCatalogFingerprint(liveTools)
       const pendingDrift = isAdditiveToolCatalogChange(existing.snapshot, liveCatalog)
         ? { kind: 'additive' as const, previous: existing.snapshot }
         : { kind: 'breaking' as const, previous: existing.snapshot }
       return { tools: existing.tools, snapshot: existing.snapshot, pendingDrift, pendingCatalog: liveCatalog }
     }
 
-    const tools = liveTools.map((tool) => ({
-      ...tool,
-      inputSchema: structuredClone(tool.inputSchema)
-    }))
-    const snapshot = liveCatalog
+    const tools = liveTools.map(snapshotTool)
+    const snapshot = buildToolCatalogFingerprint(tools)
     this.catalogs.set(key, { tools, snapshot })
     if (this.catalogs.size > this.maxCatalogs) {
       const oldest = this.catalogs.keys().next().value

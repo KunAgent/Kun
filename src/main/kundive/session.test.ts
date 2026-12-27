@@ -11,11 +11,12 @@ const change = JSON.stringify({ kind: 'setText', ref: 1, text: '周报', message
 const observation: Observation = { token: 'local-only', controls: [
   { ref: 1, role: 'AXTextField', enabled: true, actions: ['setText'], label: '标题' }
 ] }
-function setup() {
+function setup(view: Observation = observation) {
   const calls: string[] = []
   const native = { request: vi.fn(async (op: keyof NativeCommands, _data?: unknown) => {
     calls.push(op)
-    if (op === 'observe') return structuredClone(observation)
+    if (op === 'observe') return structuredClone(view)
+    if (op === 'windows') return [{ id: 42, app: 'Notes', title: 'Draft' }]
     if (op === 'execute') return { verified: true }
     return {}
   }), stop: vi.fn() }
@@ -300,12 +301,71 @@ describe('Drive interruption and steering', () => {
     } finally { unblock(); session.stop() }
   })
 
+  it.each(['operate', 'rehearse'] as const)('reports zero operations rather than a model claim in %s', async mode => {
+    const { session, plan, calls } = setup()
+    plan.mockResolvedValueOnce(done)
+    await session.start({ ...task, mode })
+    expect(session.state).toMatchObject({ phase: 'done', verifiedCount: 0, message: '本轮未执行任何操作。' })
+    expect(calls).toEqual(['observe'])
+  })
+
+  it('does not accept text injected by a clarification question as a user literal', async () => {
+    const { session, plan, calls } = setup()
+    plan.mockResolvedValueOnce('{"kind":"ask","message":"是周报吗？"}')
+    await session.start({ ...task, instruction: '改一下标题' }, drive)
+    expect(session.state.awaitingAnswer).toBe(true)
+    await session.steer('可以', { answer: true })
+    expect(session.state).toMatchObject({ phase: 'error', code: 'unsafe' })
+    expect(calls).not.toContain('mark')
+  })
+
+  function toggleView(toggle?: boolean): Observation {
+    return { token: 'private-toggle', controls: [
+      { ref: 1, label: '预览', role: 'AXCheckBox', actions: ['press'], enabled: true, toggle }
+    ] }
+  }
+  const press = (desired?: boolean) => JSON.stringify({ kind: 'press', ref: 1, desired, message: '切换预览' })
+
+  it.each([[false, false, 'no-progress'], [true, true, 'no-progress'], [undefined, true, 'no-progress'],
+    [false, undefined, 'invalid-plan']] as const)('never toggles blindly: observed %s, requested %s', async (current, desired, code) => {
+    const { session, plan, calls } = setup(toggleView(current))
+    plan.mockResolvedValueOnce(press(desired))
+    await session.start({ ...task, instruction: '切换预览' }, drive)
+    expect(session.state).toMatchObject({ phase: 'error', code })
+    expect(calls).toEqual(['observe'])
+  })
+
+  it('allows a later change of direction only after re-observing and approving the new toggle state', async () => {
+    const view = toggleView(false)
+    const { session, plan, calls } = setup(view)
+    plan.mockResolvedValueOnce(press(true)).mockResolvedValueOnce(done)
+      .mockResolvedValueOnce(press(false)).mockResolvedValueOnce(done)
+    await session.start({ ...task, instruction: '开启预览' }, drive)
+    const input = (i: number) => JSON.parse(plan.mock.calls[i][0].messages[1].content)
+    expect(input(0).controls[0].toggle).toBe(false)
+    expect(session.state.action).toMatchObject({ kind: 'press', desired: true })
+    const first = session.state.approvalId!
+    await session.approve(first)
+    expect(session.state.verifiedCount).toBe(1)
+    view.controls[0].toggle = true
+    await session.steer('关闭预览')
+    expect(input(2)).toMatchObject({ controls: [{ toggle: true }], verified: ['[1] press 预览 → true'] })
+    expect(session.state).toMatchObject({ phase: 'approval', action: { kind: 'press', desired: false } })
+    await expect(session.approve(first)).rejects.toThrow('stale')
+    expect(calls.filter(op => op === 'execute')).toHaveLength(1)
+    await session.approve(session.state.approvalId!)
+    expect(session.state).toMatchObject({ phase: 'listening', verifiedCount: 1 })
+    expect(calls.filter(op => op === 'execute')).toHaveLength(2)
+    session.stop()
+  })
+
   it('preserves verified actions across turns, accepts a corrected literal and refuses to repeat the same write', async () => {
     const { session, plan, native, calls } = setup()
     await session.start(task, drive)
     plan.mockResolvedValueOnce(done)
     await session.approve(session.state.approvalId!)
-    expect(session.state).toEqual({ phase: 'listening', message: '已完成', step: 2 })
+    expect(session.state).toMatchObject({ phase: 'listening', verifiedCount: 1, step: 2 })
+    expect(session.state.message).not.toBe('已完成')
     expect(native.stop).not.toHaveBeenCalled()
     session.pauseDrive()
     await expect(session.resume()).rejects.toThrow('stale')
@@ -376,5 +436,209 @@ describe('local window-image inspection', () => {
     expect(plan).not.toHaveBeenCalled()
     expect(session.state.phase).toBe('paused')
     session.stop()
+  })
+})
+
+describe('single-window act scripts', () => {
+  const request = { ...task, instruction: '把标题改为周报，副标题改为进度，开启预览' }
+  const title = { kind: 'setText', ref: 1, text: '周报', message: '修改标题' }
+  const subtitle = { kind: 'setText', ref: 2, text: '进度', message: '修改副标题' }
+  const preview = { kind: 'press', ref: 3, desired: true, message: '开启预览' }
+  const steps = [title, subtitle, preview]
+  const script = JSON.stringify({ kind: 'act', steps })
+  function form(): Observation {
+    return { token: 'private-1', controls: [
+      { ...observation.controls[0] },
+      { ...observation.controls[0], ref: 2, label: '副标题' },
+      { ref: 3, role: 'AXCheckBox', label: '预览', actions: ['press'], enabled: true, toggle: false }
+    ] }
+  }
+
+  it.each([true, false])('executes the same three changes with individual grants (script: %s)', async scripted => {
+    const view = form()
+    const { session, native, plan } = setup(view)
+    if (scripted) plan.mockResolvedValueOnce(script)
+    else {
+      for (const step of steps) plan.mockResolvedValueOnce(JSON.stringify(step))
+      plan.mockResolvedValueOnce('{"kind":"done","message":"ok"}')
+    }
+    const commands = (op: string) => native.request.mock.calls.filter(([name]) => name === op).map(([, data]) => data)
+    await session.start(request)
+    expect(plan.mock.calls[0][0].messages[0].content).toContain('"kind":"act"')
+    for (let i = 0; i < steps.length; i++) {
+      expect(session.state).toMatchObject({ phase: 'approval', step: i + 1, action: { kind: steps[i].kind } })
+      expect(session.state.script).toEqual(scripted ? { position: i + 1, total: 3 } : undefined)
+      expect(session.state.preview).toBeUndefined()
+      expect(commands('execute')).toHaveLength(i)
+      const id = session.state.approvalId!
+      view.token = `private-${i + 2}`
+      await session.approve(id)
+      await expect(session.approve(id)).rejects.toThrow('stale')
+      expect(() => desktopInputArbiter.idleGeneration()).not.toThrow()
+    }
+    expect(commands('execute')).toEqual([
+      { token: 'private-1', ref: 1, action: 'setText', text: '周报' },
+      { token: 'private-2', ref: 2, action: 'setText', text: '进度' },
+      { token: 'private-3', ref: 3, action: 'press' }
+    ])
+    expect(commands('mark')).toEqual(steps.map(({ ref }) => ({ ref, token: `private-${ref}` })))
+    expect(commands('arm')).toHaveLength(3)
+    expect(commands('disarm')).toHaveLength(3)
+    expect(commands('observe')).toHaveLength(scripted ? 3 : 4)
+    expect(plan).toHaveBeenCalledTimes(scripted ? 1 : 4)
+    expect(JSON.stringify(plan.mock.calls)).not.toContain('private-')
+    expect(session.state).toMatchObject({ phase: 'done', verifiedCount: 3, message: expect.stringContaining('已核验 3') })
+  })
+
+  it('projects all rehearsal actions without authority, refs or native grants', async () => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(script)
+    await session.start({ ...request, mode: 'rehearse' })
+    expect(session.state).toMatchObject({ phase: 'guiding', action: { text: '周报' } })
+    expect(session.state.preview).toEqual([
+      { kind: 'setText', label: '副标题', text: '进度' }, { kind: 'press', label: '预览', desired: true }
+    ])
+    expect(session.state.approvalId).toBeUndefined()
+    await expect(session.approve('anything')).rejects.toThrow('stale')
+    expect(calls).toEqual(['observe', 'mark'])
+    session.stop()
+  })
+
+  it.each([
+    ['one action', [title]], ['too long', [...steps, title, title]], ['repeat', [title, title]],
+    ['injected text', [title, { ...subtitle, text: '另一段' }]], ['bad ref', [title, { ...subtitle, ref: 99 }]],
+    ['blind toggle', [title, { ...preview, desired: false }]], ['unavailable action', [title, { ...preview, ref: 2 }]],
+    ['injected authority', [title, { ...subtitle, approved: true }]], ['nested', [title, { kind: 'act', steps }]],
+    ['launch', [title, { kind: 'openBrowser' }]], ['code', [title, { kind: 'eval', text: '1+2' }]],
+    ['early done', [title, { kind: 'done', message: 'ok' }]]
+  ] as const)('rejects the whole script before marking: %s', async (_, invalid) => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(JSON.stringify({ kind: 'act', steps: invalid }))
+    await session.start(request)
+    expect(session.state.phase).toBe('error')
+    expect(calls).toEqual(['observe'])
+  })
+
+  it.each(['guide', 'desktop', 'read-only preview'] as const)('never offers or accepts scripts for %s', async mode => {
+    const { session, plan, calls } = setup(form())
+    if (mode === 'desktop') plan.mockResolvedValueOnce('{"kind":"window","index":1}')
+    plan.mockResolvedValueOnce(script)
+    await session.start({ ...request, ...(mode === 'guide' && { mode: 'guide' as const }),
+      ...(mode === 'desktop' && { desktop: true as const, windowId: 0 }) },
+    mode === 'read-only preview' ? { drive: true, previewOnly: true } : undefined)
+    expect(plan.mock.calls.at(-1)![0].messages[0].content).not.toContain('"kind":"act"')
+    expect(session.state.phase).toBe(mode === 'read-only preview' ? 'paused' : 'error')
+    expect(calls).not.toContain('mark')
+    session.stop()
+  })
+
+  it.each([
+    'label', 'role', 'moved', 'disabled', 'duplicate', 'lost capability', 'toggle changed', 'unknown toggle'
+  ])('rechecks even later targets before offering the next step: %s', async drift => {
+    const view = form()
+    const { session, calls, plan } = setup(view)
+    plan.mockResolvedValueOnce(script)
+    await session.start(request)
+    const target = view.controls[2]
+    if (drift === 'label') target.label = '粗体'
+    if (drift === 'role') target.role = 'AXSwitch'
+    if (drift === 'moved') target.ref = 9
+    if (drift === 'disabled') target.enabled = false
+    if (drift === 'duplicate') view.controls.push({ ...target, ref: 4, label: ' 预览 ' })
+    if (drift === 'lost capability') target.actions = []
+    if (drift === 'toggle changed') target.toggle = true
+    if (drift === 'unknown toggle') delete target.toggle
+    await session.approve(session.state.approvalId!)
+    expect(session.state).toMatchObject({ phase: 'error', verifiedCount: 1, message: expect.stringContaining('已核验 1') })
+    expect(session.state.approvalId).toBeUndefined()
+    expect(calls).toEqual(['observe', 'mark', 'arm', 'execute', 'disarm', 'observe'])
+    expect(plan).toHaveBeenCalledOnce()
+  })
+
+  it.each(['  ', ' =SUM(1)', 'x\u2028y', 'open file'])('preflights a user literal that a helper would refuse: %j', async text => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(JSON.stringify({ kind: 'act', steps: [title, { ...subtitle, text }] }))
+    await session.start({ ...request, instruction: `把标题改为周报，副标题改为「${text}」` })
+    expect(session.state).toMatchObject({ phase: 'error', code: 'unsafe' })
+    expect(calls).toEqual(['observe'])
+  })
+
+  it.each([5, 6, 7])('reserves the whole script against the eight-step turn after %i single actions', async prior => {
+    const view = form()
+    const { session, plan, calls } = setup(view)
+    for (let i = 0; i < prior; i++) {
+      const ref = i + 4
+      view.controls.push({ ...view.controls[0], ref, label: `备注${i}` })
+      plan.mockResolvedValueOnce(JSON.stringify({ ...title, ref }))
+    }
+    plan.mockResolvedValueOnce(script)
+    await session.start({ ...request, instruction: request.instruction + '，各备注填周报' })
+    for (let i = 0; i < prior; i++) await session.approve(session.state.approvalId!)
+    const prompt = plan.mock.calls[prior][0].messages[0].content
+    expect(prompt.includes('"kind":"act"')).toBe(prior < 7)
+    if (prior === 5) {
+      for (let i = 0; i < steps.length; i++) await session.approve(session.state.approvalId!)
+      expect(session.state).toMatchObject({ phase: 'done', verifiedCount: 8, step: 8 })
+    } else {
+      expect(session.state).toMatchObject({ phase: 'error', code: 'limit', verifiedCount: prior })
+      expect(calls.filter(op => op === 'mark')).toHaveLength(prior)
+    }
+    expect(plan).toHaveBeenCalledTimes(prior + 1)
+  })
+
+  it('prevents a stale replay at the end of a script from dispatching the front', async () => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(JSON.stringify(subtitle)).mockResolvedValueOnce(script)
+    await session.start(request)
+    await session.approve(session.state.approvalId!)
+    expect(session.state).toMatchObject({ phase: 'error', code: 'no-progress', verifiedCount: 1 })
+    expect(calls.filter(op => op === 'mark')).toHaveLength(1)
+  })
+
+  it('cancelling during review keeps a partial receipt, never the next grant or its payload', async () => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(script)
+    await session.start(request)
+    await session.approve(session.state.approvalId!)
+    const next = session.state.approvalId!
+    session.stop()
+    expect(session.state).toEqual({ phase: 'stopped', step: 2, verifiedCount: 1, message: expect.stringContaining('已核验 1') })
+    await expect(session.approve(next)).rejects.toThrow('stale')
+    expect(calls.filter(op => op === 'execute')).toHaveLength(1)
+  })
+
+  it('discards the suffix after an unverified write, without retrying', async () => {
+    const { session, plan, native } = setup(form())
+    plan.mockResolvedValueOnce(script)
+    await session.start(request)
+    native.request.mockResolvedValueOnce({}).mockResolvedValueOnce({ verified: false })
+    await session.approve(session.state.approvalId!)
+    expect(session.state).toMatchObject({ phase: 'error', code: 'unverified' })
+    expect(native.request.mock.calls.map(([op]) => op)).toEqual(['observe', 'mark', 'arm', 'execute'])
+    expect(plan).toHaveBeenCalledOnce()
+  })
+
+  it('drops the remaining script on takeover, requiring fresh planning on resume', async () => {
+    const { session, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(script).mockResolvedValueOnce('{"kind":"done","message":"ok"}')
+    await session.start(request)
+    await session.approve(session.state.approvalId!)
+    const revoked = session.state.approvalId!
+    session.onNativeEvent('takeover')
+    await expect(session.approve(revoked)).rejects.toThrow('stale')
+    await session.resume()
+    expect(session.state).toMatchObject({ phase: 'done', verifiedCount: 1 })
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(calls.filter(op => op === 'execute')).toHaveLength(1)
+  })
+
+  it('does not consume the next action if control changed hands during revalidation', async () => {
+    const { session, validate, plan, calls } = setup(form())
+    plan.mockResolvedValueOnce(script)
+    await session.start(request)
+    validate.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { desktopInputArbiter.beginAi()() })
+    await session.approve(session.state.approvalId!)
+    expect(session.state).toMatchObject({ phase: 'error', code: 'stale' })
+    expect(calls.filter(op => op === 'mark')).toHaveLength(1)
   })
 })

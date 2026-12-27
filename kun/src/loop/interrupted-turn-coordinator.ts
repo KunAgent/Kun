@@ -1,5 +1,6 @@
 import { latestExecutedTurn, hasRunningTurn, restartSourceIsCurrent } from '../domain/queue-execution-state.js'
 import { touchThread } from '../domain/thread.js'
+import { isExternalChat } from '../services/agent-chat-recovery.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
 import type { StartTurnRequest, Turn } from '../contracts/turns.js'
@@ -14,7 +15,7 @@ import { resolveTurnClientSurface } from './turn-context-resolver.js'
 import type { ChildRunFailure, ProactiveRetryStatus } from '../contracts/subagent-retry.js'
 import { computeShortHash } from './compaction-marker.js'
 import { launchContinuationTurn } from './continuation-turn-launch.js'
-import type { RestartRecoverySource } from './restart-recovery-source.js'
+import { readRestartCandidate, type RestartRecoverySource } from './restart-recovery-source.js'
 import { dispatchRoomContinuation } from '../rooms/room-continuation-dispatch.js'
 
 /**
@@ -84,8 +85,10 @@ export class InterruptedTurnCoordinator {
     this.resume = new InterruptedTurnResumeCoordinator({
       launch: (threadId) => this.launchResumeTurn(threadId),
       canResume: async (threadId) => this.canResume(threadId),
+      // This early exit is optional. canResume checks the complete record
+      // immediately afterwards, including when the metadata read fails.
       isThreadBusy: async (threadId) =>
-        hasRunningTurn(await this.deps.threadStore.get(threadId)),
+        hasRunningTurn(await deps.threadStore.getMetadata?.(threadId).catch(() => null)),
       markResumed: async (threadId) => this.markResumed(threadId),
       ...(options.setTimer ? { setTimer: options.setTimer } : {}),
       ...(options.log ? { log: options.log } : {}),
@@ -120,7 +123,7 @@ export class InterruptedTurnCoordinator {
     }
     let resumed = 0
     for (const source of sources) {
-      const thread = await this.deps.threadStore.get(source.threadId)
+      const thread = await readRestartCandidate(this.deps.threadStore, source)
       if (thread?.roomContext && thread.roomContext.kind !== 'conversation') continue
       const latest = latestExecutedTurn(thread)
       if (latest?.id !== source.turnId || latest.status !== 'failed' || latest.paperContext) continue
@@ -132,8 +135,11 @@ export class InterruptedTurnCoordinator {
 
   private async canResume(threadId: string): Promise<boolean> {
     if (!this.enabled) return false
+    // Hydration can add a running or newer turn present only in messages.jsonl.
+    // Check both conditions on the full record on every attempt, including retries.
     const thread = await this.deps.threadStore.get(threadId)
-    if (!thread || thread.queueControl?.reason === 'user_stop' || thread.roomContext && thread.roomContext.kind !== 'conversation') return false
+    if (!thread || hasRunningTurn(thread) || thread.queueControl?.reason === 'user_stop' ||
+      thread.roomContext && thread.roomContext.kind !== 'conversation') return false
     if (thread.relation === 'side' && thread.roomContext?.kind !== 'conversation') return false
     const sourceTurnId = this.recoverySourceTurnByThread.get(threadId)
     const latest = latestExecutedTurn(thread)
@@ -141,7 +147,8 @@ export class InterruptedTurnCoordinator {
     // A continuation turn that dies must not spawn another continuation. Each
     // restart hop re-sends the whole history, so an interrupted auto-resume
     // stays failed and waits for the user instead of resuming unattended.
-    if (latest.interruptedResume) return false
+    // External chat continuations require a fresh, source-specific user choice.
+    if (isExternalChat(thread, latest) || latest.interruptedResume || latest.clientRequestId?.startsWith('canvas-browser:')) return false
     // Without assistant or tool output the interrupted turn never started real
     // work (a lease race or a quit during the first model call). Resuming it
     // would replay the entire history to "continue" nothing.
@@ -174,7 +181,7 @@ export class InterruptedTurnCoordinator {
   private async launchResumeTurn(threadId: string): Promise<void> {
     const thread = await this.deps.threadStore.get(threadId)
     const sourceTurnId = this.recoverySourceTurnByThread.get(threadId)
-    if (!thread || !sourceTurnId) return
+    if (!thread || !sourceTurnId || thread.turns.find(turn => turn.id === sourceTurnId)?.sessionWatch) return
     const lastTurn = latestExecutedTurn(thread)
     const recoveryContext = childRecoveryContext(this.childRecoveryByThread.get(threadId) ?? [])
     if (thread.roomContext) {

@@ -9,5 +9,6 @@ export {
   parseCodexSubscriptionQuota,
   parseCursorSubscriptionQuota,
   parseGoogleCodeAssistQuota,
+  parseGrokCreditsQuota,
   parseGrokSubscriptionQuota
 } from './provider-subscription-quota-parsers'

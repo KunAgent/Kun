@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { exportPaperBibtex, movePaperUnitToGroup } from './paper-library-service'
+import { buildPaperNotesShell } from './paper-unit-service'
+import { exportPaperBibtex, movePaperUnitToGroup, scanPaperLibrary, updatePaperUnitMetaV2 } from './paper-library-service'
 import { readPaperVersion } from './paper-evidence-version'
 import { PAPER_EVIDENCE_IDENTITY_FILE } from './paper-evidence-identity'
 import { parseBibtexEntries } from '../../../shared/paper/paper-bibtex'
@@ -63,4 +64,20 @@ it('does not overwrite a corrupt identity or silently export a mismatched fallba
   await writeFile(path, '{corrupt identity')
   await expect(exportPaperBibtex(root, papers, unit)).rejects.toMatchObject({ code: 'corrupt-identity' })
   expect(await readFile(path, 'utf8')).toBe('{corrupt identity')
+})
+
+it('preserves independent research memberships, PDF and untouched notes when organizing papers', async () => {
+  const notes = join(unit, 'NOTES.md')
+  await writeFile(notes, buildPaperNotesShell(meta))
+  await updatePaperUnitMetaV2(unit, { projectChange: { add: true, name: 'RAG / Methods' }, tags: ['NLP'] })
+  await updatePaperUnitMetaV2(unit, { projectChange: { add: true, name: 'Survey' }, researchValue: 'core', researchNote: 'Check baseline', usedInWriting: true })
+  const [first] = await scanPaperLibrary(root, papers)
+  expect(first.hasNotes).toBe(false)
+  expect(first.meta).toMatchObject({ projects: ['RAG/Methods', 'Survey'], tags: ['NLP'], researchValue: 'core', researchNote: 'Check baseline', usedInWriting: true })
+  await writeFile(notes, buildPaperNotesShell(meta) + 'A new observation')
+  await updatePaperUnitMetaV2(unit, { projectChange: { add: false, name: 'Survey' } })
+  const [second] = await scanPaperLibrary(root, papers)
+  expect(second.hasNotes).toBe(true)
+  expect(second.meta.projects).toEqual(['RAG/Methods'])
+  expect(await readFile(join(unit, 'paper.pdf'), 'utf8')).toBe('%PDF-1.7\nlocal source bytes')
 })

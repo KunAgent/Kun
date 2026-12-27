@@ -61,30 +61,17 @@ function subscriptionProvider(
   }
 }
 
-function grokBillingFrame(
-  usedPercent: number,
-  resetEpoch: number
-): Uint8Array<ArrayBuffer> {
-  const float = Buffer.alloc(4)
-  float.writeFloatLE(usedPercent)
-  const varint: number[] = []
-  let remaining = resetEpoch
-  do {
-    const next = remaining % 128
-    remaining = Math.floor(remaining / 128)
-    varint.push(next | (remaining > 0 ? 0x80 : 0))
-  } while (remaining > 0)
-  const payload = Buffer.concat([
-    Buffer.from([0x0d]),
-    float,
-    Buffer.from([0x10, ...varint])
-  ])
-  const frame = Buffer.alloc(5 + payload.length)
-  frame.writeUInt32BE(payload.length, 1)
-  payload.copy(frame, 5)
-  const output = new Uint8Array(frame.length)
-  output.set(frame)
-  return output
+function grokCreditsResponse(usedPercent: number): Response {
+  return Response.json({
+    config: {
+      creditUsagePercent: usedPercent,
+      currentPeriod: {
+        type: 'USAGE_PERIOD_TYPE_WEEKLY',
+        start: '2030-03-10T17:46:40.000Z',
+        end: '2030-03-17T17:46:40.000Z'
+      }
+    }
+  })
 }
 
 describe('provider quota registry and refresh', () => {
@@ -113,7 +100,7 @@ describe('provider quota registry and refresh', () => {
       'https://opencode.ai/zen/go/v1',
       '',
       'opencode-go'
-    ))?.kind).toBe('opencode-go-local')
+    ))).toBeNull()
     expect(classifyProviderQuotaProbe(
       provider(
         'codex',
@@ -335,13 +322,10 @@ describe('provider quota registry and refresh', () => {
           limits: []
         }))
       }
-      if (requestUrl.includes('GetGrokCreditsConfig')) {
+      if (requestUrl === 'https://cli-chat-proxy.grok.com/v1/billing?format=credits') {
         expect(headers.get('authorization')).toBe('Bearer grok-secret')
-        expect(headers.get('content-type')).toBe('application/grpc-web+proto')
-        expect(Array.from(init?.body as Uint8Array)).toEqual([0, 0, 0, 0, 0])
-        return new Response(grokBillingFrame(32, 1_900_000_000), {
-          headers: { 'Content-Type': 'application/grpc-web+proto' }
-        })
+        expect(headers.get('x-xai-token-auth')).toBe('xai-grok-cli')
+        return grokCreditsResponse(32)
       }
       throw new Error(`Unexpected URL: ${requestUrl}`)
     })
@@ -507,9 +491,8 @@ describe('provider quota registry and refresh', () => {
         return new Response('expired', { status: 401 })
       }
       expect(authorization).toBe('Bearer grok-retry-access')
-      return new Response(grokBillingFrame(18, 1_900_000_000), {
-        headers: { 'Content-Type': 'application/grpc-web+proto' }
-      })
+      expect(String(_url)).toBe('https://cli-chat-proxy.grok.com/v1/billing?format=credits')
+      return grokCreditsResponse(18)
     })
 
     const result = await listProviderQuotas(settings([
@@ -572,59 +555,20 @@ describe('provider quota registry and refresh', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it('reads OpenCode Go local usage without requiring an API key or network request', async () => {
+  it('does not associate an ambient Go session or usage DB with a configured provider', async () => {
     const fetcher = vi.fn()
+    const runtime = {
+      resolveOpenCodeGoCookie: vi.fn(async () => 'auth=another-account'),
+      resolveOpenCodeGoQuota: vi.fn(),
+      fetchOpenCodeGoWebQuota: vi.fn()
+    }
     const result = await listProviderQuotas(settings([
-      provider(
-        'opencode-go',
-        'OpenCode Go',
-        'https://opencode.ai/zen/go/v1',
-        '',
-        'opencode-go'
-      )
-    ]), fetcher, {
-      resolveOpenCodeGoCookie: async () => undefined,
-      resolveOpenCodeGoQuota: async () => ({
-        summary: 'Local estimate · $12 / $30 / $60 plan limits',
-        metrics: [{
-          id: 'weekly',
-          label: 'Weekly usage',
-          unit: 'USD',
-          used: 9,
-          limit: 30,
-          remaining: 21,
-          usedPercent: 30
-        }]
-      })
+      provider('work', 'OpenCode Go', 'https://opencode.ai/zen/go/v1', 'work-key', 'opencode-go')
+    ]), fetcher, runtime)
+    expect(result.entries.find((entry) => entry.providerId === 'work')).toMatchObject({
+      presetId: 'opencode-go', status: 'unsupported', metrics: [], message: expect.stringContaining('cannot verify')
     })
-
-    expect(result.entries.find((entry) => entry.providerId === 'opencode-go')).toMatchObject({
-      providerId: 'opencode-go',
-      status: 'available',
-      source: 'OpenCode Go local usage estimate',
-      summary: 'Local estimate · $12 / $30 / $60 plan limits',
-      metrics: [expect.objectContaining({ id: 'weekly', usedPercent: 30 })]
-    })
+    for (const probe of Object.values(runtime)) expect(probe).not.toHaveBeenCalled()
     expect(fetcher).not.toHaveBeenCalled()
-  })
-
-  it('explains when OpenCode Go has no local usage history yet', async () => {
-    const result = await listProviderQuotas(settings([
-      provider(
-        'opencode-go',
-        'OpenCode Go',
-        'https://opencode.ai/zen/go/v1',
-        '',
-        'opencode-go'
-      )
-    ]), vi.fn(), {
-      resolveOpenCodeGoCookie: async () => undefined,
-      resolveOpenCodeGoQuota: async () => undefined
-    })
-
-    expect(result.entries.find((entry) => entry.providerId === 'opencode-go')).toMatchObject({
-      status: 'missing_credentials',
-      message: 'Sign in to opencode.ai in your browser, or use OpenCode Go locally first so its usage history exists.'
-    })
   })
 })

@@ -1,8 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { FileReviewStore } from './review-store.js'
+import { FileReviewStore, ReviewRangeMismatch } from './review-store.js'
+import { UpdateReviewCommentSchema } from '../contracts/review.js'
+import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
 import { writeAdeJson } from './ade-file.js'
 import { adeReviewFile } from './ade-paths.js'
 import { InMemoryArtifactStore } from '../artifacts/artifact-store.js'
@@ -50,6 +52,33 @@ describe('FileReviewStore', () => {
     expect((await store.list('tws_1')).comments[0]?.revision).toEqual(revision)
   })
 
+  it('moves a draft only to the verified postimage, with context read from the workspace', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'kun-review-move-')))
+    dirs.push(dir)
+    const workspaceId = 'tws_move1234'
+    const workspace: TaskWorkspaceRecord = {
+      workspaceId, path: dir, sourceRoot: dir, ownerThreadId: 't', isolation: 'worktree',
+      startFrom: { kind: 'current-head' }, state: 'captured', setup: { status: 'succeeded' },
+      changedFiles: ['a.ts'], createdAt: NOW, updatedAt: NOW
+    }
+    const revision = { version: 1 as const, target: { kind: 'task-workspace' as const, workspaceId },
+      completeness: 'complete' as const, contentHash: 'a'.repeat(64), capturedAt: NOW, fileCount: 1 }
+    const store = new FileReviewStore(dir, () => NOW, nextId, async () => revision)
+    await writeFile(join(dir, 'a.ts'), 'before\r\ncurrent\r\nafter\r\n')
+    const { commentId } = await store.create(workspaceId, { ...commentInput, path: 'a.ts', side: 'old' })
+    const move = { line: 2, lineText: 'current', expectedRevision: revision }
+    expect(UpdateReviewCommentSchema.safeParse({ move, state: 'resolved' }).success).toBe(false)
+    for (const invalid of [{ ...move, lineText: 'stale' }, { ...move, expectedRevision: { ...revision, contentHash: 'b'.repeat(64) } }]) {
+      await expect(store.update(workspaceId, commentId, { move: invalid }, workspace)).rejects.toThrow(ReviewRangeMismatch)
+    }
+    expect((await store.list(workspaceId)).comments[0]).toMatchObject({ line: 3, side: 'old' })
+    await store.update(workspaceId, commentId, UpdateReviewCommentSchema.parse({ move }), workspace)
+    expect((await store.list(workspaceId)).comments[0]).toMatchObject({
+      commentId, line: 2, side: 'new', body: commentInput.body, outdated: false, revision,
+      anchor: { lineText: 'current', before: ['before'], after: ['after'] }
+    })
+  })
+
   it('creates drafts, edits bodies, resolves, and marks sent', async () => {
     const store = await harness()
     const comment = await store.create('tws_1', commentInput)
@@ -73,6 +102,11 @@ describe('FileReviewStore', () => {
     })
     expect(marked[0]?.state).toBe('sent')
     expect(marked[0]?.sentInRequestId).toMatch(/^rvq_/)
+    await store.update('tws_1', second.commentId, { state: 'resolved' })
+    expect(await store.update('tws_1', second.commentId, { restoreSent: true })).toMatchObject({
+      state: 'sent', sentInRequestId: marked[0].sentInRequestId
+    })
+    await expect(store.update('tws_1', comment.commentId, { restoreSent: true })).rejects.toThrow(ReviewRangeMismatch)
     const file = await store.list('tws_1')
     expect(file.requests).toHaveLength(1)
     expect(file.requests[0].round).toBe(1)

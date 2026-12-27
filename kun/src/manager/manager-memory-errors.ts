@@ -6,12 +6,19 @@ import { MemoryRevisionConflictError } from '../memory/memory-revisions.js'
 import { jsonResponse, type JsonResponse } from '../server/response.js'
 import { ServiceManagerHttpError } from './usage-errors.js'
 
+export class MemoryTimelineUnavailableError extends Error {
+  constructor() { super('memory timeline is unavailable') }
+}
+
 const MemoryErrorBody = z.object({
-  code: z.enum(['memory_not_found', 'memory_forgotten', 'memory_revision_conflict', 'memory_erasure_incomplete']),
+  code: z.enum(['memory_not_found', 'memory_forgotten', 'memory_revision_conflict', 'memory_erasure_incomplete', 'memory_timeline_unavailable']),
   message: z.string().max(512)
 })
 
 export function managerMemoryErrorResponse(error: unknown): JsonResponse | undefined {
+  if (error instanceof MemoryTimelineUnavailableError) {
+    return jsonResponse({ code: 'memory_timeline_unavailable', message: error.message }, 503)
+  }
   if (error instanceof MemoryErasureIncompleteError) {
     return jsonResponse({ code: 'memory_erasure_incomplete', message: error.message }, 503)
   }
@@ -35,6 +42,9 @@ export function restoreManagerMemoryError(error: unknown): Error | undefined {
   if (!parsed.success) return undefined
   if (parsed.data.code === 'memory_not_found') {
     return error.status === 404 ? new MemoryNotFoundError() : undefined
+  }
+  if (parsed.data.code === 'memory_timeline_unavailable') {
+    return error.status === 503 ? new MemoryTimelineUnavailableError() : undefined
   }
   if (parsed.data.code === 'memory_erasure_incomplete') {
     return error.status === 503 ? new MemoryErasureIncompleteError() : undefined

@@ -81,6 +81,59 @@ describe('protected approval content and appearance', () => {
     expect(document.activeElement).toBe(button('cancel'))
   })
 
+  it('shows plugin facts without an empty body and reveals the full checksum only on demand', () => {
+    const name = '黑客帝国主题 </script><img src=x>'
+    const checksum = `SHA-256: ${'abcd'.repeat(16)}`
+    const { key } = mount({
+      kind: 'package', variant: 'confirmation', body: '', bodyLabel: name, workspace: undefined,
+      facts: [{ label: '版本', value: '1.3.2' }, { label: '新增权限', value: 'workspace:read', emphasis: true }],
+      details: checksum, confirmLabel: '安装'
+    })
+    expect(document.querySelector('img')).toBeNull()
+    expect(document.getElementById('body-label')?.textContent).toBe(name)
+    expect(document.getElementById('action-card')?.hidden).toBe(false)
+    expect(document.getElementById('body')?.hidden).toBe(true)
+    expect(document.getElementById('facts')?.hidden).toBe(false)
+    expect(Array.from(document.querySelectorAll('dt, dd'), el => el.textContent)).toEqual(['版本', '1.3.2', '新增权限', 'workspace:read'])
+    expect(document.querySelector('dd.emphasis')?.textContent).toBe('workspace:read')
+    expect(document.getElementById('action-card')?.textContent).not.toContain(checksum)
+    expect(document.querySelector('details')?.open).toBe(false)
+    expect(document.activeElement).toBe(button('cancel'))
+    button('confirm').focus()
+    key('Tab')
+    expect(document.activeElement).toBe(document.querySelector('summary'))
+    document.querySelector('summary')!.click()
+    expect(document.querySelector('details')?.open).toBe(true)
+    expect(document.getElementById('details-body')?.textContent).toBe(checksum)
+  })
+
+  it('keeps an explicit discard separate from cancellation and escapes filenames', () => {
+    const { confirm } = mount({ files: ['C:\\work\\<draft>.md'], discardLabel: '放弃修改', cancelLabel: '继续编辑' })
+    expect(document.activeElement).toBe(button('cancel'))
+    expect(document.querySelector('#files b')?.textContent).toBe('<draft>.md')
+    expect(document.querySelector('#files code')?.textContent).toBe('C:\\work\\')
+    const discard = document.querySelector<HTMLButtonElement>('#discard')!
+    expect(discard.hidden).toBe(false)
+    discard.click()
+    expect(confirm).not.toHaveBeenCalled()
+    discard.onclick!.call(discard, { isTrusted: true } as PointerEvent)
+    trustedClick('confirm')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('discard', 'trusted-nonce')
+    expect(document.getElementById('status')?.hidden).toBe(false)
+  })
+
+  it('shows risks, permission changes and comparisons outside technical details', () => {
+    mount({ artwork: 'worker', warning: '高风险', description: '本机权限', details: 'SHA-256',
+      facts: [{ label: '插件标识', value: 'demo' }], grants: { label: '授权', items: [{ name: '读取', id: 'workspace:read', added: true }] },
+      comparison: { before: '<script>', after: '<img>' } })
+    expect(document.querySelector('.warn strong')?.textContent).toBe('高风险')
+    expect(document.querySelector('#grants code')?.textContent).toBe('workspace:read')
+    expect(document.querySelector('#grants b')?.textContent).toBe('新增')
+    expect(document.querySelector('#comparison img')).toBeNull()
+    expect(document.querySelector('#before')?.textContent).toBe('<script>')
+    expect(document.querySelector('details')?.open).toBe(false)
+  })
+
   it('keeps legacy Rooms content compatible and hides absent regions', () => {
     mount({ language: undefined, kind: undefined, description: undefined, workspace: undefined, details: undefined })
     expect(document.documentElement.lang).toBe('zh')

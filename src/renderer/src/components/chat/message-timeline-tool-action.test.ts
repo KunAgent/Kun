@@ -5,8 +5,10 @@ import i18n from '../../i18n'
 import { LiveTurnProgressRow } from './message-timeline-live-progress'
 import type { ToolBlock } from '../../agent/types'
 import {
-  childActivityLiveAction,
-  summarizeToolLiveAction
+  latestRunningTool,
+  liveProgressTool,
+  summarizeToolLiveAction,
+  toolLiveAction
 } from './message-timeline-tool-action'
 
 const labels: Record<string, string> = {
@@ -37,7 +39,7 @@ describe('live tool action labels', () => {
     const html = renderToStaticMarkup(createElement(LiveTurnProgressRow, { thinking: false, durationMs: 2000,
       tool: toolBlock({ summary: 'grep: private-pattern', filePath: '/private/file', meta: { toolName: 'grep' } }) }))
     expect(html).toContain('正在搜索')
-    expect(html).toContain('2.0s')
+    expect(html).toContain('00:02')
     expect(html).not.toContain('private-pattern')
     expect(html).not.toContain('/private/file')
     await i18n.changeLanguage('en')
@@ -68,6 +70,16 @@ describe('live tool action labels', () => {
     expect(summarizeToolLiveAction(toolBlock({ meta: { acpKind: 'search', acpTitle: 'grep /private/file' } }), t)).toBe('Searching')
     expect(summarizeToolLiveAction(toolBlock({ summary: 'read: /private/file' }), t)).toBe('Working')
   })
+  it('only treats structured Kun bridge calls as repository searches', () => {
+    const action = (server: string, name: string) => toolLiveAction(toolBlock({
+      meta: { toolName: 'acp:mcp', acpKind: 'mcp', toolPresentation: { name, server, title: 'Run mcp_kun-tools_fast_context' } }
+    }))
+    expect(action('kun-tools_12345678', 'fast_context')).toBe('search')
+    expect(action('other', 'fast_context')).toBe('working')
+    expect(action('kun', 'unknown')).toBe('working')
+    expect(toolLiveAction(toolBlock({ toolKind: 'file_change', meta: { toolName: 'ls' } }))).toBe('list')
+  })
+
   it('names only the action for search tools, never the pattern or path', () => {
     const grep = toolBlock({
       summary: 'grep: branch.*(empty|draft)|fork.*(empty|draft)',
@@ -118,7 +130,20 @@ describe('live tool action labels', () => {
   })
 
   it('projects child activity through the same short vocabulary', () => {
-    expect(childActivityLiveAction({ toolName: 'grep' }, t)).toBe('Searching')
-    expect(childActivityLiveAction({ phase: 'thinking' }, t)).toBeUndefined()
+    const child = (activity: object) => toolBlock({ meta: { toolName: 'delegate_task', child: { activity } } })
+    const search = liveProgressTool(child({ toolName: 'grep', label: 'private-query' }))
+    expect(summarizeToolLiveAction(search, t)).toBe('Searching')
+    expect(toolLiveAction(search)).toBe('search')
+    const thinking = child({ phase: 'thinking' })
+    expect(liveProgressTool(thinking)).toBe(thinking)
+  })
+
+  it('uses the latest still-running tool within the selected turn only', () => {
+    const previous = toolBlock({ turnId: 'old' })
+    const edit = toolBlock({ turnId: 'now', meta: { toolName: 'edit' } })
+    const run = toolBlock({ turnId: 'now', meta: { toolName: 'bash' } })
+    expect(latestRunningTool([previous, edit, run], 'now')).toBe(run)
+    expect(latestRunningTool([previous, edit, { ...run, status: 'success' }], 'now')).toBe(edit)
+    expect(latestRunningTool([previous, toolBlock({})], 'now')).toBeUndefined()
   })
 })

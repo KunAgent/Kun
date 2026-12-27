@@ -1,4 +1,4 @@
-.rooms-workspace .rooms-message-bubble:has(.rooms-app-connection-card) {
+.rooms-message-row .rooms-message-bubble:has(.rooms-app-connection-card) {
   width: min(520px, 100%);
   max-width: 100%;
   padding: 0;

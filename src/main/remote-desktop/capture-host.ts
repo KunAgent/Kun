@@ -1,3 +1,5 @@
+import { WINDOW_DISPLAY } from './window-share'
+import { requestSharedWindow } from './window-picker'
 import { app, BrowserWindow, desktopCapturer, ipcMain, screen, webContents, type IpcMainEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -38,6 +40,7 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
   private url = ''
   private processIdentity?: { pid: number; birth: string }
   private audio?: Pick<SystemOutput, 'start' | 'stop'>
+  private windowAsked = false
   private loopbackAllowed = false
   private outputUntil = 0
   private outputAuthority?: () => boolean
@@ -106,6 +109,14 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
     ses.setDisplayMediaRequestHandler(async (request, callback) => {
       if (this.closing || this.portal || !request.videoRequested || (request.audioRequested && !this.loopbackAllowed) || request.frame !== window.webContents.mainFrame || request.frame.url !== this.url) { callback({}); return }
       try {
+        if (this.displayId === WINDOW_DISPLAY) {
+          if (this.windowAsked || request.audioRequested) { callback({}); return }
+          this.windowAsked = true
+          const source = await requestSharedWindow(() => !this.closing && !window.isDestroyed() &&
+            this.window === window && request.frame === window.webContents.mainFrame && request.frame.url === this.url)
+          callback(source ? { video: source } : {})
+          return
+        }
         const attempts = isKunMobileDisplay(this.displayId) ? 8 : 1
         for (let attempt = 0; !this.closing && attempt < attempts; attempt++) {
           const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
@@ -148,7 +159,7 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
     })
   }
   async start(iceServers: unknown[], quality: string, systemAudio = false): Promise<{ type: 'offer'; sdp: string }> {
-    const audio = systemAudio && quality === 'game60'
+    const audio = this.displayId !== WINDOW_DISPLAY && systemAudio && quality === 'game60'
     this.loopbackAllowed = audio && this.windowsLoopback
     const size = this.portal?.selection
     if (this.portal && !size) throw Error('SCREEN_PERMISSION_REQUIRED')

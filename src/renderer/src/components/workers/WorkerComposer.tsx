@@ -7,7 +7,7 @@ import { createClientTurnRequestId } from '../../store/chat-store-thread-actions
 import { useComposerPrediction, type ComposerPredictionCompletion } from '../chat/composer-prediction'
 import { ComposerPredictionPreview } from '../chat/composer-prediction-preview'
 import type { WorkerRowData } from './worker-row-data'
-import { sendWorkerLocalInput } from './worker-local-input'
+import { sendWorkerLocalInput, type WorkerInputGuard } from './worker-local-input'
 import { uploadWorkerLocalAttachment } from './worker-local-attachment'
 import { EMPTY_WORKER_DRAFT, type WorkerDraft } from './worker-view-store'
 import { WorkerQuestionCard } from './WorkerParts'
@@ -25,6 +25,7 @@ export function WorkerComposer({
   answerBusy,
   onAnswer,
   onRefreshTeam,
+  guard,
   onSent
 }: {
   row: WorkerRowData
@@ -33,6 +34,7 @@ export function WorkerComposer({
   updateDraft: (update: (current: WorkerDraft) => WorkerDraft) => void
   answerBusy: boolean
   onAnswer: (questionId: string, answer: string) => void
+  guard?: WorkerInputGuard
   onRefreshTeam: () => Promise<void>
   onSent: () => void
 }): ReactElement {
@@ -93,6 +95,7 @@ export function WorkerComposer({
     setActionBusy('control')
     setActionError(null)
     try {
+      if (guard) await guard(action)
       await provider.controlTeamWorker(workerId, action)
       setControlOverride(action === 'take-over' ? 'user' : 'manager')
       await onRefreshTeam()
@@ -124,6 +127,7 @@ export function WorkerComposer({
     try {
       const admission = await sendWorkerLocalInput({
         provider: getProvider(),
+        guard,
         workerId,
         text,
         attachmentIds,
@@ -159,6 +163,7 @@ export function WorkerComposer({
     setActionError(null)
     try {
       for (const file of Array.from(files)) {
+        if (guard) await guard('upload')
         const attachment = await uploadWorkerLocalAttachment(file, workerId)
         updateDraft((current) => ({ ...current, attachments: [...current.attachments, attachment], requestId: null }))
       }

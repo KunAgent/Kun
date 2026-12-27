@@ -13,6 +13,10 @@ const BLOCKED_PUBLIC_METADATA_IPS = new Set([
   '168.63.129.16',
   '169.254.169.254'
 ])
+// Some resolvers synthesize this AAAA alongside a public A record (e.g. t.co).
+// It is not a usable Teredo endpoint and must never become a connection candidate.
+const PLACEHOLDER_AAAA = ipaddr.parse('2001::1').toNormalizedString()
+
 // Fake-IP ranges handed out by TUN-mode proxy clients (Clash, sing-box, Surge,
 // Mihomo) instead of real answers. 198.18.0.0/15 is the IETF benchmarking
 // block and fc00::/18 sits in the unassigned half of the ULA prefix, so no
@@ -97,7 +101,9 @@ export function normalizeBrowserUseOrigin(rawUrl: string, mode: BrowserUseMode):
   } else if (LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.local')) {
     throw new BrowserUseNetworkPolicyError(
       'non_public_destination',
-      'Public Browser Use cannot access loopback or local-network names.'
+      LOOPBACK_HOSTS.has(hostname)
+        ? 'Public Browser Use cannot access loopback addresses. For local previews, select Settings > Browser use > Network mode > Local development only, then start a new Browser Use session and approve the exact origin.'
+        : 'Public Browser Use cannot access local-network names.'
     )
   }
   return url.origin
@@ -188,9 +194,7 @@ export async function resolveBrowserUseNetworkTarget(
     throw new BrowserUseNetworkPolicyError('dns_empty', 'Destination DNS returned no addresses.')
   }
 
-  const addresses: BrowserUseResolvedAddress[] = []
-  const seen = new Set<string>()
-  for (const entry of rawAddresses) {
+  const records = rawAddresses.map((entry) => {
     const classified = classifyBrowserUseAddress(entry.address)
     if (entry.family !== classified.family) {
       throw new BrowserUseNetworkPolicyError(
@@ -198,6 +202,14 @@ export async function resolveBrowserUseNetworkTarget(
         'Destination DNS returned an address with a mismatched family.'
       )
     }
+    return classified
+  })
+  const hasPublicA = options.mode === 'public' && !literalFamily &&
+    records.some((record) => record.family === 4 && record.publicUnicast)
+  const addresses: BrowserUseResolvedAddress[] = []
+  const seen = new Set<string>()
+  for (const classified of records) {
+    if (hasPublicA && classified.normalized === PLACEHOLDER_AAAA) continue
     const allowed = options.mode === 'local-development'
       ? classified.loopback
       : classified.publicUnicast || classified.fakeIp

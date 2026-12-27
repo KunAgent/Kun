@@ -4,6 +4,7 @@ import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+import { designModelViewerPlugin } from './scripts/lib/design-model-viewer-plugin'
 
 // Electron Vite reads this path when it launches the local app.
 if (process.platform === 'darwin' && !process.env.ELECTRON_EXEC_PATH &&
@@ -46,6 +47,14 @@ function excalidrawAssetsPlugin() {
   }
 }
 
+const electronMainCjsShim = `
+// -- CommonJS Shims --
+import __cjs_mod__ from 'node:module';
+const __filename = import.meta.filename;
+const __dirname = import.meta.dirname;
+const require = __cjs_mod__.createRequire(import.meta.url);
+`
+
 export default defineConfig({
   main: {
     // Release builds only, after installed arm64 + x64 M3 acceptance. Never read at runtime.
@@ -55,7 +64,7 @@ export default defineConfig({
       __KUNDIVE_M3_ACCEPTED__: JSON.stringify(process.env.KUN_BUILD_KUNDIVE_M3 === 'accepted'),
       __KUNDIVE_WINDOWS_ACCEPTED__: JSON.stringify(process.env.KUN_BUILD_KUNDIVE_WINDOWS === 'accepted')
     },
-    plugins: [externalizeDepsPlugin(), downloadedControlBoundary()],
+    plugins: [designModelViewerPlugin(resolve()), externalizeDepsPlugin(), downloadedControlBoundary()],
     build: {
       // electron-vite disables minification by default; enable esbuild so the
       // shipped main-process bundle is smaller without touching externals.
@@ -71,6 +80,9 @@ export default defineConfig({
           'assistant-mcp-node-entry': resolve('src/main/assistant-mailbox/mcp-node-entry.ts'),
           // sanoTTS WASM inference blocks its JS thread, so it runs on a worker.
           'local-sanotts-worker-entry': resolve('src/main/services/local-sanotts-worker-entry.ts')
+        },
+        output: {
+          banner: electronMainCjsShim
         }
       }
     }

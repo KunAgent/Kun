@@ -44,6 +44,7 @@ type AutoPlanTurnOverrides = Pick<
   | 'attachmentIds'
   | 'agentSurface'
   | 'attachments'
+  | 'termReference'
   | 'displayText'
   | 'fileReferences'
   | 'model'

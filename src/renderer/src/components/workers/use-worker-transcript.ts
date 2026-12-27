@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatBlock } from '../../agent/types'
 import type { ThreadDetail, ThreadEventSink } from '../../agent/provider-types'
 import { getProvider } from '../../agent/registry'
@@ -13,7 +13,7 @@ function mergeBlocks(older: ChatBlock[], latest: ChatBlock[]): ChatBlock[] {
 }
 
 /** A visible inspector owns exactly one cancellable worker subscription. */
-export function useWorkerTranscript(workerId: string, activityStamp: string | undefined) {
+export function useWorkerTranscript(workerId: string, activityStamp: string | undefined, snapshotDelay?: number) {
   const [snapshot, setSnapshot] = useState<{ workerId: string; detail: ThreadDetail; predictionTurnId?: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -25,6 +25,13 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
   const history = useRef<ChatBlock[]>([])
   const historyPage = useRef<Pick<ThreadDetail, 'historyCursor' | 'hasMoreHistory'> | null>(null)
   const historyScope = useRef('')
+  const cadence = useRef(snapshotDelay)
+  const promote = useRef<() => void>(() => {})
+  useLayoutEffect(() => {
+    const previous = cadence.current
+    cadence.current = snapshotDelay
+    if (snapshotDelay !== undefined && previous !== undefined && snapshotDelay < previous) promote.current()
+  }, [snapshotDelay])
   const provider = getProvider()
   // Old runtimes without subscriptions can still refresh from activity.
   const fallbackStamp = typeof provider.subscribeThreadEvents === 'function' ? '' : activityStamp
@@ -42,6 +49,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
     let reading = false
     let again = false
+    let urgent = false
     let previous: ThreadDetail | undefined
     let terminal: { id: string; seq?: number } | undefined
     let latestObservedTurn: { id: string; seq?: number } | undefined
@@ -83,13 +91,41 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
         }
       }
     }
+    let due = 0
     const schedule = (): void => {
-      if (!alive() || refreshTimer) return
-      refreshTimer = setTimeout(() => { refreshTimer = undefined; void read() }, 600)
+      if (!alive() || refreshTimer !== undefined) return
+      const delay = urgent ? 32 : cadence.current ?? 600
+      due = performance.now() + delay
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined
+        if (!reading) urgent = false
+        void read()
+      }, delay)
+    }
+    const expedite = (): void => {
+      if (!alive()) return
+      if (cadence.current !== undefined && !urgent) {
+        urgent = true
+        clearTimeout(refreshTimer)
+        refreshTimer = undefined
+      }
+      schedule()
+    }
+    // Returning to overview can promote dozens of cards together. Only shorten
+    // an outstanding deadline; never restart a regular timer on repeated zoom.
+    promote.current = () => {
+      if (refreshTimer === undefined || urgent || cadence.current === undefined) return
+      const delay = cadence.current
+      if (delay <= 250) { expedite(); return }
+      if (due <= performance.now() + delay) return
+      clearTimeout(refreshTimer)
+      refreshTimer = undefined
+      schedule()
     }
     refreshLive.current = () => {
       clearTimeout(refreshTimer)
       refreshTimer = undefined
+      urgent = reading && cadence.current !== undefined
       if (alive()) void read()
     }
     // Keep the current transcript on screen until the refetch replaces it;
@@ -114,13 +150,13 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
           setSnapshot((current) => current?.workerId === workerId && current.predictionTurnId &&
             current.predictionTurnId !== event.turnId ? { ...current, predictionTurnId: undefined } : current)
         }
-        schedule()
+        expedite()
       },
       onTool: schedule,
       onCompaction: resetHistory,
       onThreadUpdated: resetHistory,
-      onApproval: schedule, onApprovalStatus: schedule, onUserInput: schedule,
-      onUserInputStatus: schedule, onGoal: schedule, onRuntimeStatus: schedule,
+      onApproval: expedite, onApprovalStatus: expedite, onUserInput: expedite,
+      onUserInputStatus: expedite, onGoal: schedule, onRuntimeStatus: schedule,
       onTurnComplete: (event) => {
         if (!alive()) return
         if (event && (event.child || (event.threadId && event.threadId !== workerId))) return
@@ -130,7 +166,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
           }
           terminal = event.status === 'completed' ? { id: event.turnId, seq: event.seq } : undefined
         }
-        schedule()
+        expedite()
       },
       onError: (cause) => { if (alive()) setError(formatRuntimeError(cause)) }
     }
@@ -139,6 +175,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
       return provider.subscribeThreadEvents(workerId, detail.latestSeq, sink, controller.signal)
     }).catch((cause: unknown) => { if (alive()) setError(formatRuntimeError(cause)) })
     return () => {
+      promote.current = () => {}
       controller.abort()
       clearTimeout(refreshTimer)
       refreshLive.current = () => undefined

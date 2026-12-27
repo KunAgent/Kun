@@ -10,6 +10,7 @@ import {
   type AppSettingsV1,
   type KunToolPermissionMode
 } from '@shared/app-settings'
+import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { AppLocale } from '@shared/app-locales'
 import { getKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
 import { parseProviderImportLink } from '@shared/provider-import-link'
@@ -62,6 +63,8 @@ import {
 } from './initial-setup-permission'
 import { OnboardingAccountStep } from './onboarding/OnboardingAccountStep'
 import { OnboardingAgentsStep } from './onboarding/OnboardingAgentsStep'
+import { OnboardingLocalAgents } from './onboarding/OnboardingLocalAgents'
+import { OnboardingLocalStart } from './onboarding/OnboardingLocalStart'
 import { OnboardingModelConfigure } from './onboarding/OnboardingModelConfigure'
 import { OnboardingModelPicker, type OnboardingPickerState } from './onboarding/OnboardingModelPicker'
 import { OnboardingPermissionStep } from './onboarding/OnboardingPermissionStep'
@@ -122,6 +125,7 @@ export function InitialSetupDialog(): ReactElement {
     permissionMode: FIRST_RUN_PERMISSION_MODE,
     permissionTouched: false
   })
+  const [localAgent, setLocalAgent] = useState<AdeHarnessRow | null>(null)
   const [step, setStep] = useState<OnboardingStep>('welcome')
   const [direction, setDirection] = useState<OnboardingDirection>('forward')
   const [modelPhase, setModelPhase] = useState<OnboardingModelPhase>('pick')
@@ -391,8 +395,13 @@ export function InitialSetupDialog(): ReactElement {
     void dismissInitialSetup({
       mode: initialSetupMode,
       persistCompletion: async () => {
-        const next = await rendererRuntimeClient.setSettings({ initialSetupCompleted: true,
-          ...(destination && form ? { locale: form.locale, theme: form.theme } : {}) })
+        // Skipping setup keeps explicit UI choices, never the provider or permission draft.
+        const stored = storedRef.current
+        const next = await rendererRuntimeClient.setSettings({
+          initialSetupCompleted: true,
+          ...(form && (destination || form.locale !== stored?.locale) ? { locale: form.locale } : {}),
+          ...(form && (destination || form.theme !== stored?.theme) ? { theme: form.theme } : {})
+        })
         emitRendererSettingsChanged(next)
       },
       reloadUiSettings,
@@ -438,9 +447,16 @@ export function InitialSetupDialog(): ReactElement {
     ready: t('onboarding.steps.ready.detail')
   }
 
-  const bubble = step === 'welcome' ? t('onboarding.bubble.welcome')
+  const localStart = !isPreview && !saved && Boolean(window.kunGui?.runtimeRequest) && !window.kunGui.isRemoteWeb
+  if (localStart && localAgent) {
+    return <OnboardingLocalStart row={localAgent} form={form} stored={storedRef.current ?? form}
+      stepDetails={stepDetails} dismissing={busy} onSkip={() => { setLocalAgent(null); handleClose() }}
+      onBack={() => { setLocalAgent(null); setDirection('backward') }} />
+  }
+
+  const bubble = step === 'welcome' ? t(localStart ? 'onboarding.local.later' : 'onboarding.bubble.welcome')
     : step === 'model' ? t(modelPhase === 'pick' ? 'onboarding.bubble.modelPick' : `onboarding.bubble.model_${connectKind}`)
-      : step === 'permission' ? t(`onboarding.bubble.permission_${PERMISSION_OPTIONS.find((option) => option.value === selection.permissionMode)?.tone ?? 'full'}`)
+      : step === 'permission' ? t('onboarding.permission.tip', { mode: t('toolPermissionAskForApproval') })
         : step === 'agents'
           ? t(agentLists.installed.length === 0 && !agentLists.detecting ? 'onboarding.bubble.agentsEmpty'
             : connectedAgents.length >= 2 ? 'onboarding.bubble.agentsMany' : 'onboarding.bubble.agents')
@@ -528,17 +544,20 @@ export function InitialSetupDialog(): ReactElement {
   let footer: ReactElement | null = null
   if (step === 'welcome') {
     title = t('onboarding.welcome.title')
-    subtitle = t('onboarding.welcome.subtitle')
+    subtitle = t(localStart ? 'onboarding.local.subtitle' : 'onboarding.welcome.subtitle')
     body = (
       <OnboardingWelcomeStep
         locale={form.locale}
         theme={form.theme}
         onLocale={(locale: AppLocale) => { updateForm({ locale }); void applyI18n(locale) }}
         onTheme={(theme: ThemePref) => { updateForm({ theme }); applyTheme(theme) }}
-      />
+      >
+        {localStart ? <OnboardingLocalAgents settings={harnessSettings} disabled={busy} onChoose={setLocalAgent} /> : null}
+        {errorBlock}
+      </OnboardingWelcomeStep>
     )
     footer = <><button type="button" className="kun-onb-ghost" disabled={busy} onClick={() => openAgentCenter()}>
-      {t('onboarding.ready.openAgentCenter')}</button>{primaryButton(t('onboarding.welcome.start'))}</>
+      {t('onboarding.ready.openAgentCenter')}</button>{primaryButton(t(localStart ? 'onboarding.local.model' : 'onboarding.welcome.start'))}</>
   } else if (step === 'model') {
     title = t('onboarding.model.title')
     if (modelPhase === 'pick') {
@@ -668,6 +687,7 @@ export function InitialSetupDialog(): ReactElement {
   return (
     <OnboardingShell
       step={step}
+      localStart={localStart && step === 'welcome'}
       direction={direction}
       contentKey={`${step}-${modelPhase}`}
       saved={saved}

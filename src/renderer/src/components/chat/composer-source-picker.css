@@ -2,8 +2,15 @@
   color: var(--ds-text); font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums;
   display: flex; border: 1px solid var(--ds-border-muted); min-width: 0; overflow: hidden;
 }
-.ds-src-trigger { margin-left: auto; max-width: min(222px, 100%); flex: 0 1 auto; height: 29px; background: var(--ds-surface-subtle); border-radius: 9px; }
-.ds-src-trigger[data-compact=true] { max-width: min(182px, 100%); height: 27px; }
+[data-composer-source-control] {
+  flex: 1 1 0; min-width: 30px; max-width: 100%; container: quota-slot / inline-size;
+}
+[data-composer-source-control]:has([data-compact=true] [data-source-quota-trigger]) { min-width: min(100%, 192px); }
+.ds-src-trigger {
+  margin-left: auto; width: fit-content; max-width: 100%; height: 32px; align-items: center;
+  justify-content: flex-end; gap: 2px; border: 0; font-size: 13.5px; white-space: nowrap;
+}
+.ds-src-trigger[data-compact=true] { height: 28px; }
 .ds-src-trigger button, .ds-src-popup button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; color: inherit;
   padding: 0 8px; border-radius: 7px; font: inherit; white-space: nowrap; cursor: pointer; transition: background .13s;
@@ -14,10 +21,8 @@
 .ds-src-popup button:is(:disabled,[aria-disabled=true]) { cursor: default; opacity: .65; }
 .ds-src-trigger svg, .ds-src-popup svg { flex: none; }
 .ds-src-trigger button[aria-expanded=true], .ds-src-row[data-current=true], .ds-src-popup [role=radio][aria-checked=true] { color: var(--ds-accent); background: var(--ds-accent-soft); }
-.ds-src-trigger [data-source-quota-trigger] { flex: none; max-width: 60%; position: relative; }
-.ds-src-trigger [data-source-quota-trigger]::before, .ds-src-amount::before { content: ''; height: 16px; position: absolute; left: 0; border-left: 1px solid var(--ds-border-muted); }
-.ds-src-trigger [data-source-trigger] span, .ds-src-popup [role=radio] span, .ds-src-name > *, .ds-src-diff span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }
-.ds-src-trigger [aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.ds-src-amount::before { content: ''; height: 16px; position: absolute; left: 0; border-left: 1px solid var(--ds-border-muted); }
+.ds-src-popup [role=radio] span, .ds-src-name > *, .ds-src-diff span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }
 .ds-src-popup {
   position: fixed; z-index: 1000; flex-direction: column; border-radius: 16px; background: var(--ds-surface-card);
   box-shadow: var(--ds-shadow-overlay); overscroll-behavior: contain; overflow-wrap: anywhere; text-align: left;
@@ -76,8 +81,10 @@
 .ds-src-diff strong { color: var(--ds-text); }
 .ds-src-popup [role=radiogroup] { display: grid; gap: 4px; margin-top: 6px; max-height: 148px; overflow-y: auto; }
 .ds-src-popup [role=radio] { padding: 7px 10px; min-height: 36px; justify-content: space-between; background: var(--ds-surface-subtle); }
-.ds-src-tip { pointer-events: none; }
-.ds-src-tip .ds-src-body { max-height: 310px; }
+.ds-src-tip {
+  pointer-events: none; container-type: normal; width: max-content; border-radius: 8px;
+  padding: 6px 10px; background: var(--ds-text); color: var(--ds-surface-card); border: 0;
+}
 .ds-src-popup.ds-src-toast { flex-direction: row; align-items: center; padding: 6px 8px 6px 13px; gap: 6px; border-radius: 12px; }
 .ds-src-toast span { flex: 1; min-width: 0; }
 .ds-src-toast button { color: var(--ds-accent); flex: none; }
@@ -94,4 +101,11 @@
 @media (prefers-reduced-motion: reduce) {
   .ds-src-popup, .ds-src-spin { animation: none; }
   .ds-src-trigger button, .ds-src-popup button { transition: none; }
+}
+.ds-src-transfer { display: grid; gap: 8px; margin-block: 12px; }
+.ds-src-transfer p { margin: 0; color: var(--ds-text-muted); }
+.ds-src-transfer label { display: flex; gap: 6px; align-items: flex-start; }
+.ds-src-transfer textarea {
+  box-sizing: border-box; width: 100%; min-height: 78px; padding: 8px; resize: vertical; font: inherit;
+  border: 1px solid var(--ds-border-muted); background: var(--ds-surface-subtle); color: inherit; border-radius: 8px;
 }

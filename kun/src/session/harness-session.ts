@@ -198,6 +198,8 @@ export type HarnessUserInputResponse = {
 }
 
 export interface HarnessSession {
+  /** The adapter already sends its protocol interrupt when runTurn's signal aborts. */
+  readonly handlesAbortSignal?: boolean
   readonly providerSessionId: string
   readonly preparation: DelegatedSessionPreparation
   /** Fresh native session (no replayed history) → handoff/transcript applies. */

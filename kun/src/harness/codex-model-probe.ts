@@ -66,22 +66,26 @@ export class CodexModelProbe {
   }
 
   async probeCatalog(definition: HarnessDefinition): Promise<HarnessModelCatalog> {
+    const key = this.cacheKey(definition)
     const override = this.deps.binaryPath?.(definition.id)
     const command = await resolveCodexExecutable(override ?? definition.launch?.command ?? '', Boolean(override))
-    const key = this.cacheKey(definition)
+    if (key !== this.cacheKey(definition)) return { models: [], modelInfo: [] }
     const cached = this.cache.get(key)
     if (cached && cached.command === command && cached.binaryIdentity === harnessExecutableIdentity(command) && cached.expiresAt > this.nowMs()) return cached.catalog
-    const pendingKey = `${key}:${command}`
+    const binaryIdentity = harnessExecutableIdentity(command)
+    const pendingKey = `${key}:${command}:${binaryIdentity}`
     const inFlight = this.pending.get(pendingKey)
     if (inFlight) return inFlight
     const task = this.probeUncached(definition, command).then((catalog) => {
-      this.cache.set(key, { command, catalog, binaryIdentity: harnessExecutableIdentity(command),
+      if (key !== this.cacheKey(definition) || binaryIdentity !== harnessExecutableIdentity(command)) return { models: [], modelInfo: [] }
+      this.cache.set(key, { command, catalog, binaryIdentity,
         fetchedAt: this.nowMs(), expiresAt: this.nowMs() + (this.deps.cacheMs ?? CODEX_MODEL_PROBE_CACHE_MS) })
       if (catalog.models.length > 0) this.deps.onCatalog?.(definition, catalog)
       return catalog
     }).catch(() => {
       const catalog = { models: [], modelInfo: [] }
-      this.cache.set(key, { command, catalog, binaryIdentity: harnessExecutableIdentity(command), fetchedAt: this.nowMs(), expiresAt: this.nowMs() + 30_000 })
+      if (key !== this.cacheKey(definition) || binaryIdentity !== harnessExecutableIdentity(command)) return { models: [], modelInfo: [] }
+      this.cache.set(key, { command, catalog, binaryIdentity, fetchedAt: this.nowMs(), expiresAt: this.nowMs() + 30_000 })
       return catalog
     }).finally(() => { if (this.pending.get(pendingKey) === task) this.pending.delete(pendingKey) })
     this.pending.set(pendingKey, task)

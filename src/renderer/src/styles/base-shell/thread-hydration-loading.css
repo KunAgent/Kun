@@ -1,48 +1,69 @@
+/* Cover stale messages immediately, but skip the line on fast switches. */
+.ds-thread-loading-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: ds-thread-loading-fade-in 120ms ease-out 180ms backwards;
+}
+
+.ds-thread-loading-bar::before {
+  content: '';
+  display: block;
+  width: 33%;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--ds-accent) 46%, var(--ds-bg-canvas)) 26%,
+    var(--ds-accent) 70% 95%,
+    color-mix(in srgb, var(--ds-accent) 82%, var(--ds-bg-canvas))
+  );
+  animation: ds-thread-loading-pass 2.15s cubic-bezier(0.48, 0.04, 0.42, 0.96) -1.04s infinite alternate;
+}
+
+@keyframes ds-thread-loading-pass {
+  0% {
+    transform: translateX(-10%) scaleX(0.75);
+  }
+
+  52% {
+    transform: translateX(102%) scaleX(1.24);
+  }
+
+  100% {
+    transform: translateX(211%) scaleX(0.76);
+  }
+}
+
 @keyframes ds-thread-loading-fade-in {
-from {
-opacity: 0;
-}
+  from {
+    opacity: 0;
+  }
 
-to {
-opacity: 1;
-}
-}
-
-@keyframes ds-thread-loading-breathe {
-0%,
-100% {
-opacity: 0.35;
-transform: scale(0.96);
-}
-
-50% {
-opacity: 1;
-transform: scale(1);
-}
-}
-
-.ds-thread-loading-logo {
-width: 72px;
-height: 72px;
-object-fit: contain;
-user-select: none;
--webkit-user-drag: none;
-animation:
-ds-thread-loading-fade-in 0.3s ease-out,
-ds-thread-loading-breathe 2.4s ease-in-out 0.3s infinite;
+  to {
+    opacity: 1;
+  }
 }
 
 .ds-thread-loading-slow {
-animation: ds-thread-loading-fade-in 0.3s ease-out;
+  animation: ds-thread-loading-fade-in 150ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-.ds-thread-loading-logo,
-.ds-thread-loading-slow {
-animation: none;
-}
+  .ds-thread-loading-bar {
+    animation-duration: 0s;
+  }
 
-.ds-thread-loading-logo {
-opacity: 0.85;
-}
+  .ds-thread-loading-bar::before {
+    animation: none;
+    transform: translateX(100%);
+    background: var(--ds-accent);
+  }
+
+  .ds-thread-loading-slow {
+    animation: none;
+  }
 }

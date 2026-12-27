@@ -83,10 +83,15 @@ export type ModelStreamChunk = (
  */
 /** Host-only hook. A JSON request from a gateway or an external harness cannot opt in. */
 export const kunAgentTransfer = Symbol('kunAgentTransfer')
+/** Called after admission, immediately before sending. The returned callback
+ * marks fetch headers or the first WebSocket response frame, not a TCP RTT. */
+export type WireTimingObserver = (connectMs?: number) => () => void
+export const kunWireTiming = Symbol('kunWireTiming')
 /** Resolve the user's Ultra preference again when a pool selects a concrete model. Never serialized. */
 export const kunUltraMode = Symbol('kunUltraMode')
 
 export type ModelRequest = {
+  [kunWireTiming]?: WireTimingObserver
   [kunUltraMode]?: { allowParallelTools: boolean }
   [kunAgentTransfer]?: (transport: 'HTTP' | 'WebSocket') => void
   /** Host-owned Google data fence; never accepted from public request JSON. */
@@ -325,9 +330,18 @@ export type GoogleWorkspaceModelFence = (() => void) & {
   assertEndpoint?: (url: string, protocol: string) => void
 }
 
+/** Host-only request presentation. Never changes which tools may execute. */
+export type AgentToolProfile = {
+  directLookups: boolean
+  mcpSchemaThreshold: number | false
+}
+export type AgentToolRoute = Pick<ModelRequest, 'model' | 'providerId' | 'turnId'>
+
 export interface ModelClient {
   readonly provider: string
   readonly model: string
+  /** Absent on unknown, native or not-yet-resolved model routes. */
+  agentToolProfile?(route: AgentToolRoute): AgentToolProfile | undefined
   /** Returns a trusted exact-route fence, or throws before any paper text is transmitted. */
   paperReadOnlyDispatchGuard?(request: Pick<ModelRequest, 'model' | 'providerId'>): () => void
   /** Legacy compatibility metadata; active Gmail dispatch uses conversation permission only. */

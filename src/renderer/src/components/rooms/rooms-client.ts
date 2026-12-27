@@ -31,6 +31,7 @@ export class RoomHttpError extends Error {
 export type RoomInput = Omit<CreateRoomRequest, 'clientRequestId'>
 export type RoomRepositoryInput = NonNullable<RoomInput['repositories']>[number]
 export type RoomPatch = Omit<Partial<RoomInput>, 'avatar'> & {
+  project?: Room['project']
   pinned?: boolean
   archived?: boolean
   deleted?: boolean
@@ -53,7 +54,7 @@ export type RoomUserInput = {
   questions: Array<{
     id: string
     question: string
-    options: Array<{ label: string; description: string }>
+    options: Array<{ label: string; description: string; recommended?: boolean }>
     selectionMode?: 'single' | 'multiple'
     minSelections?: number
     maxSelections?: number

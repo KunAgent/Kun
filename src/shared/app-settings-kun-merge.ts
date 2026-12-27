@@ -15,6 +15,8 @@ import {
   type ModelReasoningEffort
 } from './app-settings-types'
 import { normalizeKunGraphSettings } from './app-settings-graph'
+import { observerSettings } from './learning-observer'
+import { chatTranslationSettings } from './chat-translation'
 
 import {
   normalizeApprovalReviewer,
@@ -362,11 +364,15 @@ export function mergeKunRuntimeSettings(
       providerId: typeof prediction.providerId === 'string' ? prediction.providerId.trim() : '',
       model: typeof prediction.model === 'string' ? prediction.model.trim() : ''
     },
+    learningObserver: observerSettings(current.learningObserver, patch?.learningObserver),
+    chatTranslation: chatTranslationSettings({ ...current.chatTranslation, ...patch?.chatTranslation }),
     promptOptimization: nextPromptOptimization,
     musicGeneration: nextMusicGeneration,
     videoGeneration: nextVideoGeneration,
     modelProfiles: nextModelProfiles,
-    memoryEnabled: patch?.memoryEnabled ?? current.memoryEnabled ?? false,
+    memoryEnabled: patch?.memoryEnabled ?? current.memoryEnabled ?? true,
+    memoryFeedbackEnabled: typeof (patch?.memoryFeedbackEnabled ?? current.memoryFeedbackEnabled) === 'boolean'
+      ? patch?.memoryFeedbackEnabled ?? current.memoryFeedbackEnabled : undefined,
     memoryDistillationEnabled:
       patch?.memoryDistillationEnabled ?? current.memoryDistillationEnabled ?? false,
     memoryDirectivesEnabled:
@@ -493,6 +499,7 @@ export function mergeKunLabSettings(
     opencodeReferenceBranches: { enabled: legacyCurrent?.opencodeReferenceBranches?.enabled === true },
     claudeCodeReferenceBranches: { enabled: legacyCurrent?.claudeCodeReferenceBranches?.enabled === true },
     codexReferenceBranches: { enabled: legacyCurrent?.codexReferenceBranches?.enabled === true },
+    codeMode: { enabled: legacyCurrent?.codeMode?.enabled ?? defaults.codeMode?.enabled ?? true },
     projectBoard: {
       enabled: legacyCurrent?.projectBoard?.enabled ?? defaults.projectBoard.enabled
     },
@@ -550,6 +557,7 @@ export function mergeKunLabSettings(
     codexReferenceBranches: {
       enabled: patch.codexReferenceBranches?.enabled ?? base.codexReferenceBranches.enabled
     },
+    codeMode: { enabled: patch.codeMode?.enabled ?? base.codeMode?.enabled ?? true },
     projectBoard: {
       enabled: patch.projectBoard?.enabled ?? base.projectBoard.enabled
     },

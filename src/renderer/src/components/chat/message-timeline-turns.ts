@@ -10,6 +10,18 @@ export type Turn = {
   blocks: ChatBlock[]
 }
 
+/** Stable owner of inline cards, including legacy turns without a runtime id. */
+export function turnContentId(turn: Turn): string {
+  return (
+    turn.turnId ||
+    turn.user?.turnId ||
+    turn.user?.meta?.turnId ||
+    turn.user?.id ||
+    turn.blocks.find((block) => block.turnId)?.turnId ||
+    ''
+  ).trim()
+}
+
 /** Resolve historical turn intent from its durable user-item projection. */
 export function turnTaskSurface(turn: Turn): 'code' | 'design' {
   const meta = turn.user?.meta
@@ -17,25 +29,30 @@ export function turnTaskSurface(turn: Turn): 'code' | 'design' {
   return 'code'
 }
 
+// A host follow-up must remain visible even when legacy notice hints overlap.
+function isNoticeCandidate(block: ChatBlock): block is Extract<ChatBlock, { kind: 'user' }> {
+  return block.kind === 'user' && !block.meta?.watchAction
+}
+
 export function isBackgroundShellNoticeBlock(block: ChatBlock): boolean {
-  return block.kind === 'user' && isBackgroundShellNoticeUserMessage(block)
+  return isNoticeCandidate(block) && isBackgroundShellNoticeUserMessage(block)
 }
 
 export function isBackgroundSubagentNoticeBlock(block: ChatBlock): boolean {
-  return block.kind === 'user' && isBackgroundSubagentNoticeUserMessage(block)
+  return isNoticeCandidate(block) && isBackgroundSubagentNoticeUserMessage(block)
 }
 
 export function isGraphRuntimeNoticeBlock(block: ChatBlock): boolean {
-  return block.kind === 'user' && block.meta?.messageSource === 'graph_runtime'
+  return isNoticeCandidate(block) && block.meta?.messageSource === 'graph_runtime'
 }
 
 export function isDesignContinuationBlock(block: ChatBlock): boolean {
-  return block.kind === 'user' && block.meta?.messageSource === 'design_continuation'
+  return isNoticeCandidate(block) && block.meta?.messageSource === 'design_continuation'
 }
 
 /** ADE manager wake-up batch — card content, not a user bubble. */
 export function isWorkerUpdateNoticeBlock(block: ChatBlock): boolean {
-  return block.kind === 'user' && isWorkerUpdateNoticeUserMessage(block)
+  return isNoticeCandidate(block) && isWorkerUpdateNoticeUserMessage(block)
 }
 
 export function isBackgroundNoticeBlock(block: ChatBlock): boolean {

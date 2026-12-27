@@ -25,4 +25,4 @@ export type DesignExportPayload = {
 
 export type DesignExportResult =
   | { ok: true; path: string; format: DesignExportFormat; exportedAt: string }
-  | { ok: false; canceled?: boolean; message?: string }
+  | { ok: false; canceled?: boolean; message?: string; code?: '3d_pdf_unsupported' }

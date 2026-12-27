@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { SelectionTranslation } from './translation/SelectionTranslation'
 import { Reply } from 'lucide-react'
 import { KubaiMessageCircle as MessageCircleMore } from '../icons/kubai-main-icons'
 import { useChatStore } from '../../store/chat-store'
@@ -17,6 +18,7 @@ import { createMessageQuote } from '../../lib/message-quote'
 import {
   canReplyInMainComposer,
   replyWithQuoteInMainComposer,
+  replyWithQuoteInParentComposer,
   replyWithQuoteInSideConversation,
   sideConversationQuoteBlocker,
   startSideConversationWithQuote
@@ -43,7 +45,14 @@ type Props = {
 const SELECTION_SETTLE_MS = 150
 
 export function MessageSelectionToolbar({ containerRef, surface, sideId }: Props): ReactElement | null {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = i18n.language?.startsWith('zh')
+  const parent = useChatStore(s => s.activeThreadId)
+  const canReturn = useChatStore(s => !!sideId && s.sideConversations[sideId]?.parentThreadId === s.activeThreadId && s.sidePanel.activeSideId === sideId && canReplyInMainComposer(s))
+  const [preparing, setPreparing] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const owner = useRef('')
+  const scope = JSON.stringify([parent, sideId])
   const [snapshot, setSnapshot] = useState<TimelineSelectionSnapshot | null>(null)
   const [placement, setPlacement] = useState<ToolbarPlacement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
@@ -67,8 +76,12 @@ export function MessageSelectionToolbar({ containerRef, surface, sideId }: Props
     const root = containerRef.current
     const next = root ? readTimelineSelection(root, window.getSelection()) : null
     if (!next) dismissedTextRef.current = null
+    if (next?.text !== snapshotRef.current?.text || next?.sourceBlockId !== snapshotRef.current?.sourceBlockId) {
+      owner.current = scope
+      setFailed(false)
+    }
     setSnapshot(next && next.text !== dismissedTextRef.current ? next : null)
-  }, [containerRef])
+  }, [containerRef, scope])
 
   useEffect(() => {
     if (!enabled || typeof document === 'undefined') return
@@ -141,32 +154,46 @@ export function MessageSelectionToolbar({ containerRef, surface, sideId }: Props
       setPlacement(null)
       return
     }
-    const zoom = bodyZoom()
-    const next = selectionToolbarPlacement({
-      lineRects: snapshot.lineRects,
-      bounds: root.getBoundingClientRect(),
-      toolbar: { width: toolbar.offsetWidth * zoom, height: toolbar.offsetHeight * zoom }
-    })
-    setPlacement(next
-      ? { ...next, left: toLayoutPx(next.left, zoom), top: toLayoutPx(next.top, zoom) }
-      : null)
+    const position = () => {
+      const zoom = bodyZoom()
+      const bounds = root.getBoundingClientRect()
+      toolbar.style.maxWidth = `${Math.max(1, toLayoutPx(bounds.width - 16, zoom))}px`
+      toolbar.style.maxHeight = `${Math.max(1, toLayoutPx(bounds.height - 16, zoom))}px`
+      const next = selectionToolbarPlacement({
+        lineRects: snapshot.lineRects, bounds,
+        toolbar: { width: toolbar.offsetWidth * zoom, height: toolbar.offsetHeight * zoom }
+      })
+      setPlacement(next
+        ? { ...next, left: toLayoutPx(next.left, zoom), top: toLayoutPx(next.top, zoom) }
+        : null)
+    }
+    position()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(position)
+    observer.observe(toolbar)
+    return () => observer.disconnect()
   }, [containerRef, snapshot])
 
-  if (!enabled || !snapshot) return null
+  if (!enabled || !snapshot || owner.current !== scope) return null
 
-  const run = async (action: 'reply' | 'side'): Promise<void> => {
+  const run = async (action: 'reply' | 'side' | 'return'): Promise<void> => {
+    if (preparing) return
     const quote = createMessageQuote({
       rawText: snapshot.text,
       role: snapshot.role,
       sourceBlockId: snapshot.sourceBlockId
     })
     if (!quote) return
-    const done = action === 'side'
-      ? startSideConversationWithQuote(quote)
-      : surface === 'side' && sideId
-        ? replyWithQuoteInSideConversation(sideId, quote)
-        : await replyWithQuoteInMainComposer(quote)
-    if (!done) return
+    let done = false
+    setPreparing(true)
+    try {
+      if (action === 'side') done = startSideConversationWithQuote(quote)
+      else if (action === 'reply') done = surface === 'side' && sideId
+        ? replyWithQuoteInSideConversation(sideId, quote) : await replyWithQuoteInMainComposer(quote)
+      else if (parent && sideId) done = await replyWithQuoteInParentComposer(parent, sideId, quote)
+    } catch { done = false } finally { setPreparing(false) }
+    if (snapshotRef.current?.text !== snapshot.text || snapshotRef.current.sourceBlockId !== snapshot.sourceBlockId) return
+    if (!done) { setFailed(true); return }
     window.getSelection()?.removeAllRanges()
     setSnapshot(null)
   }
@@ -186,7 +213,7 @@ export function MessageSelectionToolbar({ containerRef, surface, sideId }: Props
       aria-label={t('messageQuoteToolbarLabel')}
       data-message-selection-toolbar={surface}
       data-placement={placement?.placement}
-      className="ds-message-selection-toolbar ds-no-drag fixed z-40 flex h-9 items-center gap-0.5 rounded-[10px] border border-ds-border bg-ds-elevated px-1"
+      className="ds-message-selection-toolbar ds-no-drag fixed z-40 flex min-h-9 flex-wrap items-center gap-0.5 overflow-y-auto rounded-[10px] border border-ds-border bg-ds-elevated px-1 py-[3px]"
       style={{
         left: placement?.left ?? 0,
         top: placement?.top ?? 0,
@@ -196,34 +223,42 @@ export function MessageSelectionToolbar({ containerRef, surface, sideId }: Props
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
     >
-      {showSide ? (
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={Boolean(sideBlocker)}
-          title={sideDisabledReason ?? t('messageQuoteStartSideTitle')}
-          onClick={() => void run('side')}
-          data-message-quote-action="side"
-        >
-          <MessageCircleMore className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden />
-          {t('messageQuoteStartSide')}
-        </button>
-      ) : null}
-      {showSide ? (
-        <span aria-hidden className="mx-0.5 h-4 w-px bg-ds-border" />
-      ) : null}
-      {canReply ? (
-        <button
-          type="button"
-          className={buttonClass}
-          title={t('messageQuoteReplyTitle')}
-          onClick={() => void run('reply')}
-          data-message-quote-action="reply"
-        >
-          <Reply className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden />
-          {t('messageQuoteReply')}
-        </button>
-      ) : null}
+      <SelectionTranslation snapshot={snapshot} buttonClass={buttonClass} close={() => {
+        dismissedTextRef.current = snapshot.text
+        setSnapshot(null)
+      }}>
+        {canReturn && <button type="button" className={buttonClass} data-message-quote-action="return" onClick={() => void run('return')}>
+          {zh ? '带回主会话' : 'Quote in main'}</button>}
+        {failed && <span role="alert" className="text-xs text-ds-muted">{zh ? '未添加，请检查引用数量或重新选择。' : 'Check quote limit or reselect.'}</span>}
+        {showSide ? (
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={Boolean(sideBlocker)}
+            title={sideDisabledReason ?? t('messageQuoteStartSideTitle')}
+            onClick={() => void run('side')}
+            data-message-quote-action="side"
+          >
+            <MessageCircleMore className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden />
+            {t('messageQuoteStartSide')}
+          </button>
+        ) : null}
+        {showSide ? (
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-ds-border" />
+        ) : null}
+        {canReply ? (
+          <button
+            type="button"
+            className={buttonClass}
+            title={t('messageQuoteReplyTitle')}
+            onClick={() => void run('reply')}
+            data-message-quote-action="reply"
+          >
+            <Reply className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden />
+            {t('messageQuoteReply')}
+          </button>
+        ) : null}
+      </SelectionTranslation>
     </div>,
     document.body
   )

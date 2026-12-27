@@ -1,4 +1,4 @@
-import { initializeGraphPlanning } from './turn-service-graph-initialization.js'
+import { graphAdmissionError, initializeGraphPlanning } from './turn-service-graph-initialization.js'
 import { replayNativeFollowUpRequest } from './native-followup-admission.js'
 import { validateAttachmentAliases, type AttachmentAliases } from '../contracts/attachment-aliases.js'
 import { restartSourceIsCurrent, insertRecoveryTurn } from '../domain/queue-execution-state.js'
@@ -20,16 +20,13 @@ import { assertHistoryReferenceWorkspace } from './history-reference-workspace.j
 import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
 import { makeUserItem } from '../domain/item.js'
 import { appendTurnItem, createTurnRecord, startTurn as startTurnRecord } from '../domain/turn.js'
-import {
-  defaultCredentialMode
-} from '../harness/resolve-turn-harness.js'
 import { resolveThreadAgentSurface, touchThread } from '../domain/thread.js'
 import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
 import { ComposerContextAttachmentSchema } from '../contracts/composer-context.js'
 import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnInProgressError, ThreadClosingError, TurnCapacityError, fingerprintStartTurnRequest, isActiveTurn, normalizeMaxConcurrentTurns, firstNonBlank, isPendingQueuedAdmission } from './turn-service-core.js'
 import { resolveDesignTurnAdmission } from './turn-service-design-admission.js'
-import { resolveSupportedAdmissionHarness } from './turn-harness-admission.js'
+import { resolveSupportedAdmissionRoute } from './turn-harness-admission.js'
 import {
   InternalTurnRuntimeContext,
   makeInternalTurnRuntimeContextSource
@@ -60,11 +57,18 @@ async startTurn(this: TurnService, input: {
     runtimeContext?: import('../domain/internal-turn-runtime-context.js').InternalTurnRuntimeContext
     /** Atomically bind an automatic restart continuation to its proven failed source. */
     expectedLatestFailedTurnId?: string
+    expectedRecoveryRevision?: number
     expectedGoalRevision?: string
+    /** Revalidate a private delegation inside the thread mutation fence, just before persistence. */
+    sessionWatch?: { origin: NonNullable<Turn['sessionWatch']>; check: (current: ThreadRecord) => Promise<void> }
     /** Runs only for a newly admitted turn, never for an idempotent replay. */
     onAdmitted?: (response: StartTurnResponse) => void | Promise<void>
   } = {}): Promise<StartTurnResponse> {
     return runWithoutTurnMutationFence(async () => {
+    if (input.request.quotaLease && (!this['deps'].quotaCoordinator || input.request.expectedLatestTurnId === undefined ||
+        input.request.enqueueIfBusy || input.request.scheduledFor || input.request.orchestration === 'graph')) {
+      throw new TurnConflictError('Invalid recovery reservation')
+    }
     const attachmentAliases = validateAttachmentAliases(options.attachmentAliases, input.request.attachmentIds ?? [])
     const runtimeContext = options.runtimeContext
       ? InternalTurnRuntimeContext.parse(options.runtimeContext)
@@ -134,7 +138,8 @@ async startTurn(this: TurnService, input: {
           throw new TurnConflictError('goal continuation is no longer current')
         }
         if (options.expectedLatestFailedTurnId) {
-          if (!restartSourceIsCurrent(thread, options.expectedLatestFailedTurnId)) {
+          if ((options.expectedRecoveryRevision !== undefined && (thread.revision ?? 0) !== options.expectedRecoveryRevision) ||
+            !restartSourceIsCurrent(thread, options.expectedLatestFailedTurnId)) {
             throw new TurnConflictError(
               `restart recovery source is no longer latest: ${options.expectedLatestFailedTurnId}`
             )
@@ -142,6 +147,8 @@ async startTurn(this: TurnService, input: {
         }
         const replay = this['idempotentStartFromThread'](thread, input.request, requestFingerprint)
         if (replay) return { kind: 'replay' as const, response: replay }
+        const graphError = graphAdmissionError(input.request)
+        if (graphError) throw graphError
         // Archival is an overlay on the execution-derived thread state. It
         // deliberately permits an already-running turn to settle, but it
         // must not admit a new one while the thread remains archived.
@@ -161,7 +168,8 @@ async startTurn(this: TurnService, input: {
           request: input.request,
           turnId
         })
-        const turnHarnessId = resolveSupportedAdmissionHarness({
+        const { harnessId: turnHarnessId, providerId: turnProviderId, accountId: turnAccountId,
+            credentialMode: turnCredentialMode, gatewayBinding } = resolveSupportedAdmissionRoute({
           request: input.request, thread, effectiveSurface: designAdmission.effectiveSurface,
           providerKinds: this['deps'].providerKinds?.(), harnessCatalog: this['deps'].harnessCatalog
         })
@@ -224,9 +232,17 @@ async startTurn(this: TurnService, input: {
               ...(thread.workspace ? { workspace: thread.workspace } : {})
             })
           }
-          const approvalPolicy = input.request.approvalPolicy ?? thread.approvalPolicy
-          const sandboxMode = input.request.sandboxMode ?? thread.sandboxMode
-          const approvalReviewer = input.request.approvalReviewer ?? thread.approvalReviewer
+          // Scope unattended authority to this turn, never rewrite the user's thread defaults.
+          const follow = options.sessionWatch?.origin
+          // The watch check below revalidates the original turn AND the DM grant. A host
+          // marker alone must never upgrade a restricted thread or an interactive turn.
+          const inherit = follow?.inheritAccess && thread.approvalPolicy === 'auto' && thread.sandboxMode === 'danger-full-access'
+          const approvalPolicy = follow ? inherit ? 'auto' : 'on-request' : input.request.approvalPolicy ?? thread.approvalPolicy
+          const verifyOnly = follow?.phase === 'verify' && !!follow.verificationPaths?.length
+          const sandboxMode = options.sessionWatch
+            ? verifyOnly && thread.sandboxMode === 'danger-full-access' ? thread.sandboxMode : 'workspace-write'
+            : input.request.sandboxMode ?? thread.sandboxMode
+          const approvalReviewer = options.sessionWatch ? 'user' : input.request.approvalReviewer ?? thread.approvalReviewer
           const graphPlanningLifecycle =
             input.request.orchestration === 'graph'
               ? await initializeGraphPlanning(this['deps'], {
@@ -246,24 +262,6 @@ async startTurn(this: TurnService, input: {
             this['deps'].defaultModel,
             this['deps'].model?.model
           )
-          const requestedProviderId = firstNonBlank(input.request.providerId)
-          const threadProviderId = firstNonBlank(thread.providerId)
-          // `undefined` means "consult the current thread/default" to older
-          // consumers. Persist the default alias explicitly so a selection
-          // change after admission cannot move this already-running turn.
-          const turnProviderId = requestedProviderId ?? threadProviderId ?? 'default'
-          const turnCredentialMode =
-            input.request.credentialMode ??
-            (turnHarnessId === thread.executionConfig?.route.harnessId
-              ? thread.executionConfig.route.credentialMode : undefined) ??
-            defaultCredentialMode(turnHarnessId, this['deps'].harnessCatalog?.get(turnHarnessId))
-          const turnAccountId = firstNonBlank(input.request.accountId) ?? (
-            !requestedProviderId || requestedProviderId === threadProviderId
-              ? firstNonBlank(thread.accountId)
-              : undefined
-          )
-          const gatewayBinding = input.request.gatewayBinding ?? (!input.request.providerId?.trim() && turnCredentialMode === 'kun-gateway' && turnHarnessId === thread.executionConfig?.route.harnessId
-              ? thread.executionConfig.route.gatewayBinding : undefined)
           if (gatewayBinding && !this['deps'].gatewayAliasProfilesEnabled?.()) throw new Error('Gateway alias profiles require the Agent router')
           if (gatewayBinding) {
             if (input.request.providerId?.trim() && input.request.providerId !== 'default') throw new Error('Choose a provider connection or a gateway alias, not both')
@@ -287,7 +285,8 @@ async startTurn(this: TurnService, input: {
             model: turnModel,
             providerId: turnProviderId,
             harnessId: turnHarnessId,
-            collaborationEnabled: thread.collaboration?.enabled ?? thread.workspaceMode === 'ade',
+            // Unattended watch turns are direct continuations, never new manager dispatches.
+            collaborationEnabled: follow ? false : thread.collaboration?.enabled ?? thread.workspaceMode === 'ade',
             credentialMode: turnCredentialMode,
             harnessAgentId: input.request.harnessAgentId,
             harnessSettings: input.request.harnessSettings,
@@ -306,6 +305,8 @@ async startTurn(this: TurnService, input: {
             guiDesignCanvas: input.request.guiDesignCanvas,
             guiExcalidrawCanvas: input.request.guiExcalidrawCanvas,
             guiDesignMode: input.request.guiDesignMode,
+            guiBlender: input.request.guiBlender,
+            guiCodeLearning: input.request.guiCodeLearning,
             agentSurface: designAdmission.effectiveSurface,
             designProfile: designAdmission.effectiveProfile,
             designDocumentTarget: designAdmission.effectiveDocumentTarget,
@@ -347,7 +348,21 @@ async startTurn(this: TurnService, input: {
             designImagePlacementTarget: input.request.designImagePlacementTarget
           })
           const controller = new AbortController()
+          if (options.sessionWatch) {
+            if (turn.harnessId !== 'kun' || input.request.enqueueIfBusy || input.request.scheduledFor ||
+                thread.turns.at(-1)?.id !== options.sessionWatch.origin.parent) throw new TurnConflictError('stale session watch')
+            if (verifyOnly && (sandboxMode !== 'danger-full-access' || thread.approvalPolicy !== 'auto')) {
+              throw new TurnConflictError('verification requires existing command access')
+            }
+            await options.sessionWatch.check(thread)
+            turn.sessionWatch = options.sessionWatch.origin
+            if (userItem.kind === 'user_message') userItem.watchAction = options.sessionWatch.origin.phase
+          }
           const startedTurn = startTurnRecord(appendTurnItem(turn, userItem))
+          const coordinator = this['deps'].quotaCoordinator
+          if (coordinator && !await coordinator.admit(thread, startedTurn, input.request)) {
+            throw new TurnConflictError('The recovery reservation, account, or original task changed. Check before continuing.')
+          }
           const pendingThreadSurface = designAdmission.locksSurface
             ? undefined
             : thread.agentSurface
@@ -420,6 +435,7 @@ async startTurn(this: TurnService, input: {
         }
       )
       admissionAccepted = true
+      if (input.request.quotaLease) this['deps'].quotaCoordinator?.committed(started.turnId)
       const committedTurn = committedThread.turns.find((turn) => turn.id === started.turnId)
       if (!committedTurn) throw new Error(`turn not found after admission commit: ${started.turnId}`)
       const threadAgentSurface = resolveThreadAgentSurface(committedThread)
@@ -498,6 +514,7 @@ async startTurn(this: TurnService, input: {
       })
     } catch (error) {
       if (attemptedTurnId && !admissionAccepted) {
+        this['deps'].quotaCoordinator?.rollback(attemptedTurnId)
         const rolledBack = await this['rollbackPendingAdmission'](
           input.threadId,
           attemptedTurnId

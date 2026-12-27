@@ -20,6 +20,17 @@ type MemoryCorrection = {
   expiresAt?: string | null
 }
 
+export async function assessRuntimeMemory(record: CoreMemoryRecordJson, timestamp: string,
+  signal: typeof import('../../../../kun/src/contracts/memory-patterns').memoryUseSignals[number]): Promise<boolean> {
+  const { workspace, project } = record
+  const access = record.scope === 'user' ? {} : record.scope === 'workspace' ? { workspace } : { workspace, project: project ?? workspace }
+  const response = await rendererRuntimeClient.runtimeRequest(kunMemoryFeedbackActionPath(record.id, 'assess'),
+    'POST', JSON.stringify({ access, timestamp, signal, expectedRevision: record.revision ?? 1 }))
+  if (!response.ok) throw runtimeErrorToError(parseRuntimeErrorBody(response.body, 'failed to assess memory'))
+  const { result } = parseJson<{ result: string }>(response.body, 'invalid memory assessment response')
+  return result === 'appended' || result === 'replayed'
+}
+
 export async function confirmRuntimeMemory(
   memoryId: string,
   operationId: string,

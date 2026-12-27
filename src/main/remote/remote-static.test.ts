@@ -181,6 +181,18 @@ describe('remoteBridgeScript', () => {
     expect(typeof (window.kunGui as { getSettings?: unknown }).getSettings).toBe('function')
   })
 
+  it('keeps action details in the browser confirmation and propagates cancellation', async () => {
+    const window = browserWindow()
+    const prompts: string[] = []
+    window.confirm = (text: string) => { prompts.push(text); return false }
+    const bridge = resolve(__dirname, '../../renderer/public/remote-bridge.js')
+    runInNewContext(remoteBridgeScript(bridge, {}, true)!, window)
+    const gui = window.kunGui as { confirmDialog: (input: { message: string; detail?: string }) => Promise<boolean> }
+    await expect(gui.confirmDialog({ message: '删除文稿？', detail: '/drafts/notes.md' })).resolves.toBe(false)
+    await expect(gui.confirmDialog({ message: '继续？' })).resolves.toBe(false)
+    expect(prompts).toEqual(['删除文稿？\n\n/drafts/notes.md', '继续？'])
+  })
+
   it('keeps an unterminated IIFE part from calling into the next part', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kun-remote-bridge-'))
     try {

@@ -27,7 +27,7 @@ const immutableTurnFields = ['clientRequestId', 'clientRequestFingerprint', 'pap
   'messageSource', 'subagentResume', 'interruptedResume', 'model', 'providerId', 'harnessId', 'credentialMode',
   'harnessAgentId', 'harnessSettings', 'gatewayBinding', 'accountId', 'reasoningEffort',
   'collaborationEnabled', 'serviceTier', 'clientSurface', 'approvalPolicy', 'sandboxMode', 'approvalReviewer', 'attachmentIds',
-  'composerContexts', 'guiPlan', 'guiDesignCanvas', 'guiExcalidrawCanvas', 'guiDesignMode',
+  'composerContexts', 'guiPlan', 'guiDesignCanvas', 'guiExcalidrawCanvas', 'guiDesignMode', 'guiCodeLearning',
   'agentSurface', 'designProfile', 'designDocumentTarget', 'writeContext', 'persona', 'guiDesignArtifact',
   'mode', 'orchestration', 'disableUserInput', 'imContext', 'planBuild', 'workspaceCheckpointRequestId',
   // Host-resolved routing and hard gates must not move under an admitted turn.
@@ -42,7 +42,7 @@ const queuedOnlyTurnFields = ['activeSkillIds', 'gatewayAliasGrants', 'workspace
 // writer can add authority or instructions without changing the fingerprint.
 const exactRequestFields = ['paperContext', 'messageSource', 'subagentResume', 'interruptedResume',
   'harnessAgentId', 'harnessSettings', 'reasoningEffort', 'serviceTier', 'clientSurface',
-  'guiPlan', 'guiDesignCanvas', 'guiExcalidrawCanvas', 'guiDesignMode', 'writeContext',
+  'guiPlan', 'guiDesignCanvas', 'guiExcalidrawCanvas', 'guiDesignMode', 'guiCodeLearning', 'writeContext',
   'persona', 'guiDesignArtifact', 'orchestration', 'disableUserInput', 'imContext',
   'planBuild', 'workspaceCheckpointId', 'workspaceCheckpointRequestId'] as const
 

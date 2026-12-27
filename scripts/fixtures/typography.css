@@ -1,0 +1,100 @@
+/* Preview shell only. The sample uses Kun's own styles rather than a parallel theme. */
+html, body { height: auto; overflow: auto; }
+html { color-scheme: light; }
+html[data-theme='dark'] { color-scheme: dark; }
+body { background: var(--ds-bg-sidebar); user-select: text; }
+.lab-head, .lab-caption, .lab-select, .lab-step, .lab-project { display: flex; align-items: center; gap: 8px; }
+.lab-head {
+  flex-wrap: wrap;
+  padding: 16px clamp(14px, 4vw, 72px);
+  background: var(--ds-surface-card);
+  border-bottom: 1px solid var(--ds-border-muted);
+  font-size: 14px;
+}
+.lab-head h1 { margin-inline-end: auto; font-size: 16px; font-weight: 500; }
+.lab-head b { font-size: 21px; margin-inline-end: 12px; letter-spacing: -.04em; }
+.lab-select { padding: 3px; border-radius: 10px; background: var(--ds-bg-sidebar); gap: 2px; }
+.lab-select button, .lab-theme, .lab-head select { border-radius: 8px; padding: 7px 12px; color: var(--ds-text-muted); }
+.lab-select [aria-pressed='true'] { background: var(--ds-surface-card); box-shadow: var(--kun-shadow-hair); color: var(--ds-text); font-weight: 500; }
+.lab-theme, .lab-head select { background: var(--ds-surface-card); border: 1px solid var(--ds-border); min-height: 36px; }
+.lab-head button:hover { color: var(--ds-text); background: var(--ds-surface-hover); }
+.lab-main { width: min(92%, 1420px); margin: 24px auto 64px; }
+.lab-caption { flex-wrap: wrap; justify-content: space-between; margin: 0 2px 12px; font-size: 13px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+.lab-stage { container-type: inline-size; }
+.lab-workspace {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  background: var(--ds-bg-main);
+  box-shadow: var(--kun-shadow-rest);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.lab-workspace nav { padding: 28px 12px; background: var(--ds-bg-sidebar); }
+.lab-workspace .sidebar-projects-title { margin-bottom: 12px; }
+.lab-project { padding: 6px 10px 12px; font-weight: 550; }
+.lab-workspace .ds-sidebar-tree-row { min-height: 36px; }
+.lab-content { width: 100%; min-width: 0; max-width: 56rem; margin: 0 auto; padding: 40px clamp(16px, 4cqi, 52px); }
+.lab-chat { display: flex; flex-direction: column; gap: 12px; }
+.lab-question {
+  align-self: end;
+  max-width: 88%;
+  margin-bottom: 8px;
+  font-size: 16px;
+  line-height: 1.55;
+  background: var(--ds-surface-subtle);
+  padding: 12px 18px;
+  border-radius: 18px;
+}
+.lab-step { min-height: 28px; overflow-wrap: anywhere; }
+.lab-step svg { flex-shrink: 0; }
+.lab-chat pre { overflow-x: auto; padding: 16px; border-radius: 12px; background: var(--ds-surface-subtle); font-size: 14px; }
+.lab-chat textarea {
+  min-width: 0;
+  resize: vertical;
+  background: var(--ds-surface-card);
+  border-radius: 16px;
+  padding: 12px 16px;
+  box-shadow: var(--kun-shadow-rest);
+  margin: 26px 1px 1px;
+}
+.lab-note { color: var(--ds-text-muted); font-size: 13px; margin: 20px var(--settings-space); }
+@container (max-width: 850px) {
+  .lab-workspace { grid-template-columns: minmax(0, 1fr); }
+  .lab-workspace nav { padding: 16px 12px; }
+  .lab-content { padding-block: 24px; }
+}
+@media (max-width: 660px) {
+  .lab-head h1 { width: 100%; }
+  .lab-select button { padding-inline: 9px; }
+}
+
+/* The extra trial changes only the column width, not the default in Kun. */
+[data-version='narrow'] { --kun-reading-measure: 40rem; }
+
+/* Frozen pre-change metrics on the same fixture DOM. No overrides in After. */
+[data-version='before'] { --kun-reading-measure: 46rem; --kun-leading-reading: 1.75; }
+[data-version='before'] .lab-project { font-weight: 500; }
+[data-version='before'] .ds-sidebar-tree-row .ds-type-ui { font-size: 13.5px; line-height: 20px; font-weight: 400; }
+[data-version='before'] .ds-sidebar-tree-row .ds-type-caption { line-height: 16px; }
+[data-version='before'] .ds-markdown.ds-process-prose { padding-block: 6px; font-size: 15px; line-height: 1.7; color: var(--ds-text); }
+[data-version='before'] [data-work-meta-row] { font-size: 13.5px; line-height: 20px; }
+[data-version='before'] .lab-step { font-size: 13.5px; line-height: 24px; }
+[data-version='before'] .ds-process-segment + div[data-timeline-block-id] > .ds-chat-answer { margin-block-start: 0; }
+[data-version='before'] .lab-chat textarea { line-height: 1.45; }
+[data-version='before'] .ds-settings-surface { --settings-group-gap: 1.5rem; }
+[data-version='before'] .ds-settings-page-header h1 { font-size: 1.875rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+[data-version='before'] .ds-settings-card-title { color: var(--ds-text-muted); font-size: 14px; font-weight: 500; line-height: 1.4; }
+[data-version='before'] .ds-setting-row { padding-block: .875rem; }
+[data-version='before'] .ds-setting-row + .ds-setting-row { border-top: 1px dashed color-mix(in srgb, var(--ds-text) 12%, transparent); }
+[data-version='before'] .ds-setting-row-label { line-height: 1.35; }
+@media (max-width: 760px) {
+  [data-version='before'] .ds-settings-surface { --settings-group-gap: 1.25rem; }
+  [data-version='before'] .ds-settings-page-header h1 { font-size: 1.5rem; }
+}
+[data-version='before'] .ds-setting-row-description { margin-top: 3px; line-height: 1.45; }
+
+.lab-approval-prompt { padding: 16px 20px 8px; font-weight: 600; }
+.lab-approval-hint { padding: 8px 20px 16px; color: var(--ds-text-muted); font-size: var(--kun-type-secondary); }
+[data-version='before'] .ds-markdown.ds-chat-answer .ds-passive-markdown > :is(h2, h3, h4) + p { margin-block-start: .875em; }
+.lab-play { align-self: start; padding: 5px 10px; border-radius: 8px; background: var(--ds-surface-subtle); font-size: var(--kun-type-secondary); }
+.lab-play[aria-pressed='true'] { color: var(--ds-accent); }

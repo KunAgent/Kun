@@ -1,5 +1,7 @@
 import type { DesignHtmlQualityAuditInput, DesignHtmlQualityFinding } from './types'
 import { stripHtmlComments, styleContent, textContent } from './helper-index'
+import { auditExperience } from './static-audit-experience'
+import { inspectHtmlSource } from './static-audit-responsive'
 import { auditDocumentAndStateQuality } from './static-audit-document-and-states'
 import { auditProductAndMarketingQuality } from './static-audit-product-and-marketing'
 import { auditCommerceAndStructureQuality } from './static-audit-commerce-and-structure'
@@ -13,11 +15,16 @@ export function auditDesignHtmlQuality(input: DesignHtmlQualityAuditInput): Desi
   const lower = normalized.toLowerCase()
   const visibleText = textContent(normalized)
   const findings: DesignHtmlQualityFinding[] = []
-  const ctx = { html, normalized, styles, lower, visibleText }
+  const responsive = inspectHtmlSource(html)
+  const ctx = { html, normalized, styles, lower, visibleText, hasViewport: responsive?.hasViewport }
   auditDocumentAndStateQuality(input, ctx, findings)
   auditProductAndMarketingQuality(input, ctx, findings)
   auditCommerceAndStructureQuality(input, ctx, findings)
   auditLayoutAndInteractionQuality(input, ctx, findings)
   auditAccessibilityAndPrototypeQuality(input, ctx, findings)
+  if (responsive) {
+    auditExperience(input, responsive, findings)
+    findings.push(...responsive.findings)
+  }
   return findings
 }

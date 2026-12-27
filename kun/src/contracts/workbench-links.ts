@@ -141,6 +141,7 @@ export const WorkbenchOriginSchema = z.discriminatedUnion('kind', [
 ])
 
 export const WorkbenchLinkSchema = z.object({
+  acceptedAt: Timestamp.optional(),
   schemaVersion: z.literal(1),
   id: RoomIdSchema,
   roomId: RoomIdSchema,
@@ -172,6 +173,12 @@ export const WorkbenchLinkSchema = z.object({
   /** Latest safe tool label and execution clock, for the continuous task card. */
   activity: z.object({ action: z.string().max(160).optional(), startedAt: Timestamp.optional() }).strict().optional(),
   result: WorkbenchResultSchema.optional(),
+  /** Host-owned, distinct from execution status. No private quotes or file contents on the card. */
+  review: z.object({
+    turnId: ThreadId,
+    status: z.enum(['checking', 'passed', 'checks_failed', 'missing', 'unverified', 'stale']),
+    matched: z.number().int().min(0).max(12).optional(), total: z.number().int().min(1).max(12).optional()
+  }).strict().optional(),
   /** The user sent their own message in the target thread after the task started. */
   userTookOver: z.boolean().optional(),
   /** A stop was requested; the target turn is being interrupted. */

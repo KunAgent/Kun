@@ -34,6 +34,8 @@ Kun 有两层配置。
 
    `kun serve --config <path>` 可以显式指定配置文件；如果没有指定，Kun 会尝试读取 `{dataDir}/config.json`。
 
+桌面网页阅读、知识库导入和定时网页监控共用 `capabilities.web` 的访问策略。模式、权限、批量限制和离线测试方法见 [Kun Reader 使用说明](KUN_READER.md)。
+
 ## 启动时的读取顺序
 
 GUI 启动 Kun 时会按下面的顺序合并配置。
@@ -121,6 +123,7 @@ GUI 启动 Kun 时会按下面的顺序合并配置。
     "summaryInputMaxBytes": 98304
   },
   "runtime": {
+    "executionTaskTools": "auto",
     "streamIdleTimeoutMs": 450000,
     "toolStorm": { "enabled": true },
     "toolArgumentRepair": { "maxStringBytes": 524288 }
@@ -129,6 +132,15 @@ GUI 启动 Kun 时会按下面的顺序合并配置。
 ```
 
 GUI 管理的运行时会在 `runtimeToken` 为空时自动生成并保存本地访问令牌。
+
+## 执行任务清单
+
+`runtime.executionTaskTools` 控制是否向模型提供 `task_create`、`task_update`、`task_get` 和 `task_list`，不改变任务存储或每日笔记。
+
+- `"auto"`（默认）：普通对话不提供这四个工具。明确要求清单（例如「请生成一份任务清单」）、当前会话有未完成任务、恢复中断的工作、执行已确认的计划、实际分工或运行后台任务时按需提供。仅打开协作开关不会触发。
+- `"always"`：即使没有上述需求，也向允许使用这些工具的会话提供清单工具，不强制模型调用。适合需要持续跟踪任务的工作流。
+
+修改 `<dataDir>/config.json` 后重启 Kun，或通过运行时配置接口应用；热更新从新一轮对话生效。两种模式均遵守现有权限和工具限制，Plan 模式不允许通过清单工具写入任务。已有任务可通过 `task_list` 读取，模型上下文不再随每次更新重复附带清单全文。外部 Agent 上报的进度仍可显示。
 
 ## 模型配置写在哪里
 
@@ -223,6 +235,7 @@ Kun 内置 DeepSeek V4 默认模型画像：
     "summaryTimeoutMs": 15000,
     "summaryMaxTokens": 2048,
     "summaryInputMaxBytes": 98304,
+    "modelInitiatedCompactionEnabled": false,
     "windowModeEnabled": false
   }
 }
@@ -238,13 +251,15 @@ Kun 内置 DeepSeek V4 默认模型画像：
 - `summaryTimeoutMs`: 模型摘要调用超时时间。
 - `summaryMaxTokens`: 模型摘要输出 token 上限。
 - `summaryInputMaxBytes`: 摘要输入文本最大字节数。
-- `windowModeEnabled`: 默认 `false`。GUI 设置页 实验室 → 窗口式上下文 的
-  开关映射到这个字段。开启后自动上下文压力改用窗口策略：
-  模型保存笔记、按需检索历史并通过 `new_context` 无摘要切换上下文窗口，旧对话保持
-  完整可见；手动 `/compact` 仍走摘要并登记为窗口边界。模式在 turn 接纳时冻结，热更新
-  从下一 turn 生效；无法执行所需工具的模型路由会在接纳时直接报错。关闭后回退到现有
-  摘要压缩，从最后有效边界继续，摘要模型、阈值和尾部预算等参数全部保留。详见
-  [kun-architecture.md](kun-architecture.md) 的「窗口式上下文（实验性）」。
+- `modelInitiatedCompactionEnabled`：模型主动上下文压缩的总开关。关闭时使用系统自动摘要；
+  仅开启此项时，模型可调用 `compact_context`，达到硬上限时系统仍会执行摘要。
+- `windowModeEnabled`：窗口式上下文，默认关闭。两个开关都开启时，模型可调用 `new_context`，
+  达到硬上限时系统也可切窗。切窗由本地程序交接当前轮次的原始要求和工作进度，不调用摘要模型。
+  超长消息会标出省略处和原文位置；完整历史和工作笔记仍可按需检索。手动 `/compact` 仍生成摘要，
+  并登记为窗口边界。
+
+以上开关在每轮请求接纳时确定，修改从下一轮生效。主动模式要求模型路由支持工具调用。
+关闭窗口模式后从最后有效边界继续，不重置摘要参数。详见[窗口式上下文](kun-architecture.md)。
 
 ## Agent 配置写在哪里
 

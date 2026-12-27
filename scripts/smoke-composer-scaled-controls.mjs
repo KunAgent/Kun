@@ -11,6 +11,8 @@ import { createServer } from 'vite'
 //   CHROME_PATH=/usr/bin/chromium node scripts/smoke-composer-scaled-controls.mjs
 //   node scripts/smoke-composer-scaled-controls.mjs --electron
 // Add --reasoning-only to check just the model menu and quick reasoning picker.
+// Add --translation-only to exercise offline translation in the real composer and timeline.
+// Add --actions-only to check completed answers in the isolated Electron renderer.
 // Add --prediction-only to check just next-message suggestions in the desktop composers.
 // KUN_COMPOSER_EVIDENCE retains screenshots and JSON measurements.
 // KUN_COMPOSER_BASELINE_CSS optionally names the entire pre-fix stylesheet. It is
@@ -23,6 +25,9 @@ const evidence = process.env.KUN_COMPOSER_EVIDENCE
 const baselineCss = process.env.KUN_COMPOSER_BASELINE_CSS
 const electronMode = process.argv.includes('--electron')
 const reasoningOnly = process.argv.includes('--reasoning-only')
+const translationOnly = process.argv.includes('--translation-only')
+const actionsOnly = process.argv.includes('--actions-only')
+const chatFixture = actionsOnly ? 'AssistantActionsSmokeFixture' : 'FloatingComposerScaledControlsSmokeFixture'
 const predictionOnly = process.argv.includes('--prediction-only')
 const expectHidden = process.argv.includes('--expect-hidden')
 assert.ok(!expectHidden || baselineCss, '--expect-hidden requires KUN_COMPOSER_BASELINE_CSS')
@@ -42,7 +47,7 @@ try {
 const { app, BrowserWindow } = require('electron')
 app.setPath('userData', ${JSON.stringify(join(temporary, 'user-data'))})
 app.setPath('appData', ${JSON.stringify(temporary)})
-app.commandLine.appendSwitch('force-device-scale-factor', '1.5')
+if (!${actionsOnly}) app.commandLine.appendSwitch('force-device-scale-factor', '1.5')
 app.commandLine.appendSwitch('use-fake-device-for-media-stream')
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream')
 app.whenReady().then(() => {
@@ -75,6 +80,16 @@ app.on('window-all-closed', () => app.quit())
     if (process.argv.includes('--serve')) {
       console.log(url)
       await new Promise(() => {})
+    }
+    if (actionsOnly) {
+      const { exerciseAssistantActions } = await import('./smoke-assistant-actions.mjs')
+      await exerciseAssistantActions({ page, url, evidence, measurements })
+      break
+    }
+    if (translationOnly) {
+      const { exerciseChatTranslation } = await import('./smoke-chat-translation.mjs')
+      await exerciseChatTranslation({ page, url, resize, evidence, measurements })
+      break
     }
     if (predictionOnly) {
       await exercisePrediction(url)
@@ -139,7 +154,8 @@ app.on('window-all-closed', () => app.quit())
     server = undefined
   }
   assert.deepEqual(errors, [], 'the real composer must render without page errors')
-  console.log(predictionOnly ? 'Desktop textarea and Rooms rich composer predictions PASS'
+  console.log(actionsOnly ? `Assistant actions: ${measurements.length} layouts PASS`
+    : translationOnly ? 'Desktop translation PASS' : predictionOnly ? 'Desktop textarea and Rooms rich composer predictions PASS'
     : reasoningOnly ? 'Kun and Codex reasoning picker layout and selection PASS' : expectHidden
     ? `Baseline: ${measurements.length} real-renderer layouts reproduce the CSS visibility policy PASS`
     : `Composer scaled controls: ${measurements.length} real-renderer layouts and settings/optimize/send/recording PASS`)
@@ -282,7 +298,7 @@ async function fixtureServer(phase) {
   return createServer({ configFile: false, root: repository,
     esbuild: { jsx: 'automatic' },
     optimizeDeps: {
-      entries: ['src/renderer/src/components/chat/FloatingComposerScaledControlsSmokeFixture.tsx'],
+      entries: [`src/renderer/src/components/chat/${chatFixture}.tsx`],
       include: ['@tiptap/core', '@tiptap/react', '@tiptap/starter-kit']
     },
     cacheDir: join(temporary, `vite-${phase}`),
@@ -309,7 +325,7 @@ async function fixtureServer(phase) {
         vite.middlewares.use(async (request, response, next) => {
           if (!request.url?.startsWith('/__composer')) return next()
           const room = new URL(request.url, 'http://localhost').searchParams.get('variant') === 'room-prediction'
-          const fixture = room ? 'rooms/RoomVoiceInputSmokeFixture' : 'chat/FloatingComposerScaledControlsSmokeFixture'
+          const fixture = room ? 'rooms/RoomVoiceInputSmokeFixture' : `chat/${chatFixture}`
           response.setHeader('Content-Type', 'text/html')
           response.end(await vite.transformIndexHtml('/__composer', `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/src/renderer/src/components/${fixture}.tsx"></script></body></html>`))
         })

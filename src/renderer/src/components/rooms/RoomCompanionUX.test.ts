@@ -9,6 +9,7 @@ import i18n from '../../i18n'
 import { AgentMemoryPanel } from './AgentMemoryPanel'
 import { MemoryToolsHost } from './MemoryPanelTools'
 import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
+import { RoomHealthDraft, healthProposal } from './RoomHealthDraft'
 import { RoomAutomationsPanel } from './RoomAutomationsPanel'
 import { RoomDirectEmptyWelcome } from './RoomDirectEmptyWelcome'
 import { RoomInlineMemoryBar } from './RoomInlineMemoryBar'
@@ -274,6 +275,90 @@ describe('Small Kun Companion UX (Phase 2 & 3)', () => {
     expect(onAgentUpdated).toHaveBeenCalledOnce()
   })
 
+  it('keeps compound commands in chat and allows reviewing and testing local checks before creation', async () => {
+    const text = '小 Kun，以后每隔半小时帮我看看正在执行的 Agent 有没有卡住，有需要我审批的事情就告诉我，正常的话不用打扰我，晚上十一点以后不要通知。'
+    const proposal = healthProposal(text)!
+    expect(proposal).toEqual({ minutes: 30, quiet: true })
+    expect(healthProposal(text + '并检查 org/repo CI')).toBeNull()
+    expect(healthProposal('每天 9 点巡检我的待办')).toBeNull()
+    mocks.request.mockResolvedValue({ status: 'clear' })
+    await act(async () => { root.render(createElement(RoomHealthDraft, {
+      draft: { text, ...proposal, roomId: 'room-1', requestId: 'test' }, close: vi.fn() })) })
+    expect(mocks.request).not.toHaveBeenCalled()
+    await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+    expect(mocks.request).toHaveBeenCalledWith('/v1/rooms/room-1/reminders/preview', 'POST', { trial: 'workbench' })
+    expect(host.textContent).toContain('All clear')
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type=submit]')!.click() })
+    expect(mocks.request).toHaveBeenLastCalledWith('/v1/rooms/room-1/reminders', 'POST', expect.objectContaining({
+      lookAround: true, preflight: 'workbench', quietHours: { start: '23:00', end: '08:00' },
+      recurrence: { kind: 'interval', everySeconds: 1800 }
+    }))
+    expect(host.textContent).toContain('Schedule created.')
+  })
+
+  it('offers Git status only for complete requests and requires a connected project', async () => {
+    const text = '小 Kun，每隔 4 小时巡检本地 Git 仓库，有变化才提醒我。'
+    const proposal = healthProposal(text)!
+    expect(proposal).toEqual({ git: true, minutes: 240, quiet: false })
+    expect(healthProposal('每半小时巡检本地仓库，23:00 到 08:00 免打扰')).toEqual({ git: true, minutes: 30, quiet: true })
+    expect(healthProposal('每小时巡检本地仓库并运行测试')).toBeNull()
+    expect(healthProposal('每 1.5 小时巡检本地仓库')).toBeNull()
+    const connect = vi.fn()
+    await act(async () => { root.render(createElement(RoomHealthDraft, {
+      draft: { text, ...proposal, roomId: 'room-1', requestId: 'draft' }, close: vi.fn(), connect })) })
+    expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true)
+    await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+    expect(connect).toHaveBeenCalledOnce()
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
+  it('requires a local scope preview and explicit confirmation before sending changes for AI review', async () => {
+    const text = '每小时巡检本地仓库，有变化时用 AI 审阅代码'
+    const proposal = healthProposal(text)!
+    expect(proposal).toMatchObject({ git: true, minutes: 60, review: true })
+    const consent = 'a'.repeat(64)
+    mocks.request.mockResolvedValueOnce({ status: 'clear', body: 'demo', review: { consent, model: 'Test model', count: 2, skipped: 1 } })
+      .mockResolvedValueOnce({ over: false }).mockResolvedValueOnce({ ok: true })
+    await act(async () => { root.render(createElement(RoomHealthDraft, {
+      draft: { text, ...proposal, roomId: 'room-1', requestId: 'review' }, close: vi.fn(), workspace: '/demo' })) })
+    const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    expect(submit.disabled).toBe(true)
+    expect(host.textContent).toContain('Charges may apply')
+    expect(mocks.request).not.toHaveBeenCalled()
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type=button]')!.click() })
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('/v1/rooms/room-1/reminders/preview', 'POST', {
+      trial: 'git', review: true, expectedWorkspace: '/demo' })
+    expect(host.textContent).toContain('Test model')
+    expect(submit.disabled).toBe(false)
+    await act(async () => { submit.click() })
+    expect(mocks.request).toHaveBeenNthCalledWith(2, '/v1/rooms/room-1/reminders/preview', 'POST', expect.objectContaining({ reviewConsent: consent }))
+    expect(mocks.request).toHaveBeenLastCalledWith('/v1/rooms/room-1/reminders', 'POST', expect.objectContaining({ reviewConsent: consent, preflight: 'git' }))
+  })
+
+  it('tests the connected repository without saving, then confirms a local schedule in the panel', async () => {
+    const room = { id: 'room-1', conversationKind: 'user_agent', members: [], privateWorkspace: '/projects/demo' } as unknown as Room
+    mocks.resource.mockReturnValue({ data: { reminders: [], triggers: [] }, error: '', refresh: mocks.refresh })
+    mocks.request.mockResolvedValue({ status: 'clear', body: 'demo · main' })
+    const click = async (label: string) => act(async () => {
+      const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!
+      button.click()
+    })
+    await act(async () => { root.render(createElement(RoomAutomationsPanel, { room, active: true, onPatrol: vi.fn() })) })
+    await click('Configure and test')
+    expect(host.textContent).toContain(room.privateWorkspace)
+    expect(mocks.request).not.toHaveBeenCalled()
+    await click('Test without saving')
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('/v1/rooms/room-1/reminders/preview', 'POST', {
+      trial: 'git', expectedWorkspace: room.privateWorkspace })
+    expect(host.textContent).toContain('demo · main')
+    await click('Confirm schedule')
+    expect(mocks.request).toHaveBeenLastCalledWith('/v1/rooms/room-1/reminders', 'POST', expect.objectContaining({
+      lookAround: true, preflight: 'git', expectedWorkspace: room.privateWorkspace,
+      recurrence: { kind: 'interval', everySeconds: 1800 }
+    }))
+    expect(host.textContent).toContain('Schedule created.')
+  })
+
   it('enables preset daily routines with Look Around and shows warm empty welcome cards', async () => {
     const room = {
       id: 'room-1',
@@ -371,8 +456,8 @@ describe('Small Kun Companion UX (Phase 2 & 3)', () => {
       }))
     })
 
-    // Default collapsed state highlights additions, formats inline code, uses kubai sparkles, and hides raw old copy.
-    expect(host.querySelector('[data-kubai-icon="sparkles"]')).not.toBeNull()
+    // The collapsed memory uses the same Lucide icon set as the conversation controls.
+    expect(host.querySelector('.direct-memory-bar-icon svg.lucide-sparkles')).not.toBeNull()
     expect(host.querySelector('code.direct-memory-code')?.textContent).toBe('~/Library/Kun/restore')
     expect(host.querySelector('ins.direct-memory-diff-add')?.textContent).toContain('discards')
     expect(host.textContent).not.toContain('requires re-downloading')

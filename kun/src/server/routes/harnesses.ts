@@ -47,14 +47,16 @@ export async function listHarnesses(
   const list = harnesses.catalog.list().filter((definition) => definition.availability !== 'retired' &&
     (includeDisabled || !harnesses.catalog.isDisabled(definition.id)))
 
-  for (const definition of list) harnesses.readiness?.warmProfiles(definition.id)
-  // Start every detection up front so the wait window covers all of them.
+  // Automatic GUI reads (startup, focus, polling) must not spawn every CLI.
+  // Preserve explicit discovery for existing clients and manual scans.
+  const cachedOnly = url.searchParams.get('cached_only') === 'true'
+  if (!cachedOnly) for (const definition of list) harnesses.readiness?.warmProfiles(definition.id)
   const statuses = new Map(list.map((definition) => [
     definition.id,
-    harnesses.detector.peek(definition.id)
+    cachedOnly ? harnesses.detector.lastKnownStatus(definition.id) : harnesses.detector.peek(definition.id)
   ]))
   if (waitMs > 0) {
-    const pending = list
+    const pending = cachedOnly ? [] : list
       .filter((definition) => {
         const status = statuses.get(definition.id)
         return status?.detecting === true || harnesses.detector.detecting(definition.id)
@@ -89,17 +91,24 @@ export async function listHarnesses(
         installed: 'unknown' as const,
         login: 'unknown' as const,
         checkedAt: runtime.nowIso(),
-        detecting: true
+        detecting: !cachedOnly || harnesses.detector.detecting(definition.id)
       }
       Object.assign(status, nativeAgentNetworkStatus(definition))
       const enabledProfiles = harnesses.catalog.enabledProfiles?.(definition.id) ?? []
+      // A warm may finish while we read the proofs. Capture its state first so a client
+      // seeing the old proof always knows to re-read the cache, without marking it unusable.
+      const refreshing = harnesses.readiness?.checking?.(definition.id) && !harnesses.readiness.verifying(definition.id)
       const readyProfiles = await harnesses.readiness?.readyProfiles(definition.id) ?? []
-      // Warming already started for every row above; only report its state.
+      // Persisted matching display proofs already verified installation. They
+      // never authorize a launch: admission rechecks them before reuse.
+      if (cachedOnly && status.installed === 'unknown' && readyProfiles.length) status.installed = 'yes'
       // A background refresh of a valid proof is not "detecting" (the Agent stays usable).
       if (harnesses.readiness?.verifying(definition.id)) status.detecting = true
       const row: Record<string, unknown> = { definition, status, enabled: !harnesses.catalog.isDisabled(definition.id), enabledProfiles, readyProfiles,
+        ...(refreshing ? { readinessRefreshing: true } : {}),
         // Host-derived from the transport; a custom manifest cannot claim it.
-        workspaceSupport: harnessWorkspaceSupport(definition.transport) }
+        workspaceSupport: harnessWorkspaceSupport(definition.transport,
+          readyProfiles.some((profile) => profile.readiness?.additionalDirectories === true)) }
       if (usage && runtime.harnessAdmission && status) {
         row.admission = await runtime
           .harnessAdmission({ definition, status, usage })
@@ -135,7 +144,10 @@ export function warmHarness(
   const parsedId = HarnessIdSchema.safeParse(params.id)
   if (!parsedId.success) return ERRORS.validation('invalid harness id')
   if (!harnesses.catalog.get(parsedId.data)) return ERRORS.notFound('unknown harness')
-  harnesses.readiness?.warmProfiles(parsedId.data, { refreshStale: true })
+  // This endpoint carries no account selector. Never guess between profiles.
+  if (harnesses.catalog.enabledProfiles(parsedId.data).length === 1) {
+    harnesses.readiness?.warmProfiles(parsedId.data, { refreshStale: true, singleProfile: true })
+  }
   return jsonResponse({ ok: true, checking: harnesses.readiness?.checking(parsedId.data) === true }, 202)
 }
 
@@ -277,6 +289,7 @@ export async function listHarnessModels(
               }))
               return {
                 providerId: provider.id,
+                accountId: provider.accountId,
                 label: provider.name,
                 models: listed.map((entry) => entry.id),
                 modelInfo: cursorHarnessModelInfo(listed, modalities)
@@ -288,6 +301,7 @@ export async function listHarnessModels(
         }
         return {
           providerId: provider.id,
+          ...(cursorAccount ? { accountId: provider.accountId } : {}),
           label: provider.name,
           models: savedModels,
           ...(savedInfo ? { modelInfo: savedInfo } : {})

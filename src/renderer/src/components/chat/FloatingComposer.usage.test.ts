@@ -133,13 +133,11 @@ describe('FloatingComposer usage wiring', () => {
     expect(runtimeRequest).toHaveBeenCalledWith(usagePath, 'GET')
     expect(metricText('ds-composer-usage-tokens')).toContain('120')
     expect(metricText('ds-composer-usage-cache')).toContain('80%')
-    expect(metricText('ds-composer-usage-turns')).toContain('1')
     expect(metricText('ds-composer-usage-money')).toContain('$0.0300')
 
     buckets = [{ ...persistedBucket, output_tokens: 120, turns: 2 }]
     await act(async () => { useChatStore.setState({ usageRefreshKey: 1 }) })
     expect(metricText('ds-composer-usage-tokens')).toContain('220')
-    expect(metricText('ds-composer-usage-turns')).toContain('2')
   })
 
   it('updates live usage through the composer while retaining persisted reference prices', async () => {

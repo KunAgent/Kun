@@ -41,6 +41,7 @@ vi.mock('../lib/apply-theme', () => applyThemeLibMock)
 import {
   createNavigationActions
 } from './chat-store-navigation-actions'
+import { composerDraftFor, forgetThreadComposerDraft } from './composer-drafts'
 
 function thread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'id' | 'workspace'>): NormalizedThread {
   return {
@@ -338,6 +339,27 @@ describe('chat-store navigation workspace selection', () => {
     expect(createThread).toHaveBeenCalledWith(expect.objectContaining({ agentSurface: 'write' }))
     expect(createThread.mock.calls[0]?.[0]).not.toHaveProperty('agentId')
     expect(harness.state.composerAgentId).toBe('')
+  })
+
+  it('hands the Work draft to its new session before the first send reads the input', async () => {
+    const workspace = '/Users/fixture/write'
+    const created = thread({ id: 'work-first-send', workspace, agentSurface: 'write' })
+    registryMock.getProvider.mockReturnValue({ createThread: vi.fn(async () => created) })
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: { workspaceDirectoryExists: vi.fn(async () => true) }
+    })
+    const harness = buildHarness()
+    Object.assign(harness.state, { route: 'write', activeThreadId: null })
+    const blank = composerDraftFor(`blank:write:${workspace}`)
+    blank.setState({ text: 'Review the outline' })
+    harness.selectThread.mockImplementationOnce(async () => {
+      expect(composerDraftFor(`thread:${created.id}`)).toBe(blank)
+    })
+    await expect(harness.actions.createWriteThread(workspace, undefined, { route: {} })).resolves.toBe(created.id)
+    expect(harness.selectThread).toHaveBeenCalledWith(created.id)
+    expect(composerDraftFor(`blank:write:${workspace}`).getState().text).toBe('')
+    forgetThreadComposerDraft(created.id)
   })
 
   it.each([

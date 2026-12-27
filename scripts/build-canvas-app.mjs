@@ -11,6 +11,8 @@ const output = join(root, 'out', 'canvas-app', 'index.html')
 const inputs = [
   join(root, 'vite.canvas-app.config.ts'),
   join(root, 'src', 'shared', 'canvas-element-input.ts'),
+  join(root, 'src', 'shared', 'canvas-animation.ts'),
+  join(root, 'src', 'shared', 'app-sandbox.ts'),
   join(root, 'package-lock.json')
 ]
 

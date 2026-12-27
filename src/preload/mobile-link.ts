@@ -9,6 +9,16 @@ import {
   type MobileLinkApi
 } from '../shared/mobile-link'
 export const mobileLink: MobileLinkApi = {
+  onQueueChanged(listener) {
+    const forward = (_event: Electron.IpcRendererEvent, threadId: string) => listener(threadId)
+    ipcRenderer.on(channels.queueChanged, forward)
+    return () => { ipcRenderer.removeListener(channels.queueChanged, forward) }
+  },
+  onCompletionRead(listener) {
+    const forward = (_event: Electron.IpcRendererEvent, threadId: string, turnId: string) => listener(threadId, turnId)
+    ipcRenderer.on(channels.completionRead, forward)
+    return () => { ipcRenderer.removeListener(channels.completionRead, forward) }
+  },
   accountComputers: {
     list: () => ipcRenderer.invoke(accountComputers.list),
     addCurrent: () => ipcRenderer.invoke(accountComputers.addCurrent),
@@ -46,7 +56,7 @@ export const mobileLink: MobileLinkApi = {
     retry: () => ipcRenderer.invoke(direct.retry),
     status: () => ipcRenderer.invoke(direct.status),
     configure: value => ipcRenderer.invoke(direct.configure, value),
-    pair: scopes => ipcRenderer.invoke(direct.pair, scopes),
+    pair: (scopes, relay) => ipcRenderer.invoke(direct.pair, scopes, relay),
     revoke: id => ipcRenderer.invoke(direct.revoke, id)
   },
   reconnect: () => ipcRenderer.invoke(channels.reconnect),

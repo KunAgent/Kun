@@ -2,7 +2,11 @@
 
 ## Revisions and review
 
-Canonical JSON remains the single source of truth. A record has a monotonic
+For bounded automatic sharing between Kun and Code, see the [routine memory guide](routine-memory.zh-CN.md).
+
+For ordinary records not using a timeline, canonical JSON remains the source
+of truth. See [the timeline guide](memory-timeline.zh-CN.md) for opt-in,
+single-value reference facts. An ordinary record has a monotonic
 `revision` and a bounded tail of prior snapshots (at most 20 revisions and
 64,000 serialized characters). The current record and revision tail commit in
 one atomic write. Older records are read as revision 1 without a migration that
@@ -13,9 +17,11 @@ Ordinary UI edits and corrections send the observed revision. Agent edits keep
 their existing fingerprint fence and commit through the same revisioned store.
 Memory mutation tools also use a revision fence. A stale edit fails; it never
 silently overwrites a newer correction. Rollback creates another revision and
-preserves current ownership/sharing boundaries. Forgotten records cannot be
-restored by rollback. The retained history window is finite; missing older
-snapshots are not fabricated.
+preserves current ownership/sharing boundaries. It restores the snapshot's
+whole validity interval and expiration (including absent bounds), not a patch
+on top of the latest dates. It does not re-enable a disabled record or make an
+expired snapshot eligible. Forgotten records cannot be restored by rollback.
+The retained history window is finite; missing older snapshots are not fabricated.
 
 ## Three distinct actions
 
@@ -43,8 +49,20 @@ IDs. It contains no memory body or source excerpt. Source anchors are independen
 of a memory-local evidence ID, so renaming evidence cannot recapture it. Generic
 labels such as `memory` are not treated as unique source events.
 
-Forget/erase follows canonical consolidation lineage. Pending ordinary
-candidates are scrubbed under the canonical mutation lock; durable run IDs
+Unlike best-effort search, forget/erase requires a complete canonical scan,
+including hidden intermediates. Unreadable records or dangling source links
+block the operation before a new barrier or receipt is written. A preflight
+conflict (409) is **not** proof of isolation. Repair the storage issue and retry.
+A cleanup failure after the barrier (503) means the memory is already hidden.
+
+For older incomplete receipts, reads follow explicit replacement and summary
+links transitively, including for single-ID and SQLite candidate reads. Retrying
+the original confirmed ordinary erasure can add verified same-scope descendants
+last updated no later than that request. Different scopes, later edits and Agent
+impact changes require review; an operation ID alone never expands consent.
+Text equality alone is not a dependency.
+
+Pending ordinary candidates are scrubbed under the canonical mutation lock; durable run IDs
 remain to prevent replay. Agent capture checks barriers when loading, listing,
 and applying work. Its payload is replaced with non-content terminal state.
 Concurrent in-flight results cannot bypass the canonical barrier.
@@ -90,6 +108,43 @@ imported trust. Execution receipts in an exported file are informational, not
 proof of a new execution; imported scripts or instructions grant no execution
 permission or directive authority.
 
+## Recall, verified lessons, and idle review
+
+- Standing rules use their own directive channel. Task-relevant reference memory
+  is selected before cross-surface routine preferences; the latter can only fill
+  the remaining record slots and use at most 1,200 UTF-8 bytes. The desktop Code
+  and private Kun conversation can share an allowlisted fact or two explicitly
+  stated preferences, for example `以后用中文回答，尽量简洁。`. Unrecognized explicit
+  corrections ask for a direct restatement instead of landing in automatic
+  extraction. Quoted, conditional, temporary, or out-of-scope text does not
+  become a shared fact.
+- Reference context and `memory_read` show receipt-derived evidence and
+  observation time. An abbreviated retrieval row is marked as truncated; read
+  the canonical content with `memory_read`, following its snapshot-bound
+  pagination. Retrieval preview fields are never written to the memory store.
+- A new native desktop Code conversation can see a small, body-free project
+  directory when `memory_read` is available and the prompt has space. The
+  directory lists scoped IDs for architecture, decisions, lessons, project
+  preferences and facts; it does not import personal or Agent-private content.
+  `memory_topics` provides the same grouping on demand. Both rebuild against
+  current visibility; neither grants any additional reading permission.
+- Opt-in turn distillation can propose a reusable lesson after a confirmed file
+  change followed by a successful rerun of the same simple verification command
+  in the same working directory and turn. It retains all referenced failure,
+  change, and rerun receipts. It does not treat an aborted or unrelated failure
+  as resolved, and it verifies only the named check, not the cause or broader
+  success. A person still approves the resulting candidate.
+- Use **Tidy up** for a bounded review of new, changed, or aging references in
+  an Agent's current private conversation. The Agent profile option **Review
+  memories with the configured model when idle** enables the same pass in the
+  background. It is off by default, yields to foreground room activity, and
+  limits the Agent's current conversation to one automatic model attempt per
+  24 hours. The tool-free pass reopens only its exact cited, authorized messages.
+  Locked, timed, shared, Gmail-sensitive, and project
+  records are out of scope. Missing evidence is skipped. Suggestions appear in
+  Pending review and do not modify canonical memory until approved. Approval
+  revalidates the input revisions and source messages.
+
 ## Verification
 
 The lifecycle suite covers File/FTS stores, concurrent edits, rollback, scope,
@@ -102,7 +157,10 @@ They exercise ordinary and Agent revision conflicts, history, rollback,
 forgetting, restart, blocked recapture, erasure and retry while a local model
 trap asserts zero requests. Structured transport errors preserve scoped
 not-found, revision-conflict and incomplete-erasure status without turning
-internal failures into missing records.
+internal failures into missing records. Recall regressions exercise the actual
+model-request boundary with file and SQLite stores. The repair replay compares
+real subprocess exit codes with and without recalled evidence using a scripted
+collaborator; it does not estimate success rates for live language models.
 
 The native Electron workflow exercises production memory components and real
 stores/services in an isolated synthetic profile and publishes its screenshots.

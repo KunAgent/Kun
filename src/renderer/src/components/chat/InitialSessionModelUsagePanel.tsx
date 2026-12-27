@@ -3,11 +3,12 @@ import { harnessDisplayNames } from '../../lib/harness-display-name'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatCompactNumber } from '../../hooks/use-thread-usage'
-import type { DailyUsageBucket } from '../../hooks/use-daily-usage'
 import type { ModelUsageState } from '../../hooks/use-model-usage'
 import {
   MODEL_USAGE_BREAKDOWN_COLORS,
-  MODEL_USAGE_COLORS
+  MODEL_USAGE_COLORS,
+  modelUsageBreakdownSummary,
+  modelUsageChartBreakdown
 } from './initial-session-usage-support'
 
 const MODEL_USAGE_PAGE_SIZE = 5
@@ -29,45 +30,6 @@ function formatChartDate(date: string, locale: string): string {
 
 function formatTokenCount(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(Math.max(0, Math.round(value)))
-}
-
-function modelUsageBreakdownSummary(
-  label: string,
-  bucket: Pick<DailyUsageBucket, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheMissTokens' | 'totalTokens'>,
-  t: (key: string, values?: Record<string, unknown>) => string,
-  locale: string
-): string {
-  return t('usageHeatmapModelTooltip', {
-    label,
-    total: formatTokenCount(bucket.totalTokens, locale),
-    input: formatTokenCount(bucket.inputTokens, locale),
-    output: formatTokenCount(bucket.outputTokens, locale),
-    cacheHit: formatTokenCount(bucket.cachedTokens, locale),
-    cacheMiss: formatTokenCount(bucket.cacheMissTokens, locale)
-  })
-}
-
-function modelUsageChartBreakdown(
-  bucket: Pick<DailyUsageBucket, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheMissTokens' | 'totalTokens'>
-): {
-  cachedInput: number
-  uncachedInput: number
-  output: number
-  total: number
-} {
-  const cachedInput = Math.max(0, bucket.cachedTokens)
-  const uncachedInput = Math.max(
-    0,
-    bucket.cacheMissTokens > 0 ? bucket.cacheMissTokens : bucket.inputTokens - cachedInput
-  )
-  const output = Math.max(0, bucket.outputTokens)
-  const total = Math.max(0, bucket.totalTokens, cachedInput + uncachedInput + output)
-  return {
-    cachedInput,
-    uncachedInput,
-    output,
-    total
-  }
 }
 
 export function ModelUsagePanel({

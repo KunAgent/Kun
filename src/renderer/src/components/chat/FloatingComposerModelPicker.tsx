@@ -78,6 +78,8 @@ type Props = {
   /** Categorical failure code for `agent-failed` (agentUpdate.catalogError.*). */
   emptyModelReason?: string
   canChangeModel: boolean
+  /** A live chat may edit the draft's speed while the model route is locked. */
+  canChangeSpeed?: boolean
   /** Transport capability limit, independent of upstream model metadata. */
   allowedReasoningEfforts?: readonly ComposerReasoningEffort[]
   stretch?: boolean
@@ -127,6 +129,7 @@ export function FloatingComposerModelPicker({
   emptyModelState,
   emptyModelReason,
   canChangeModel,
+  canChangeSpeed = canChangeModel,
   allowedReasoningEfforts,
   stretch = false,
   composerReasoningEffort: configuredReasoningEffort,
@@ -197,6 +200,8 @@ export function FloatingComposerModelPicker({
           : emptyModelState === 'unavailable' ? 'composerModelsUnavailableHint' : 'composerAgentDefaultModelHint')
     : accountSettings && providerMenuGroups.length === 0 ? t('planBuildAgentModelsEmpty') : undefined
   const needsProviderSetup = !accountSettings && !emptyModelMessage && shouldShowProviderSetupPrompt(providerMenuGroups)
+  const offersLocalSetup = needsProviderSetup && !taskScoped && agentRail?.controls.discoverLocalAgents &&
+    !agentRail.disabled && Boolean(onConfigureProviders)
   const petModel = needsProviderSetup ? '' : currentModel
   const previousPetModel = useRef({ model: petModel, provider: composerProviderId })
   useEffect(() => {
@@ -219,7 +224,6 @@ export function FloatingComposerModelPicker({
   const fastModeState: ComposerFastModeState = onComposerFastModeChange
     ? composerFastModeState(composerModelGroups, currentModel, composerProviderId)
     : 'hidden'
-  const fastModeEnabled = fastModeState === 'supported' && composerFastMode
   const storedSpeed: ComposerSpeedTier = composerSpeedTier ?? (composerFastMode ? 'priority' : 'standard')
   const currentSpeedOptions = onComposerFastModeChange || onComposerSpeedTierChange
     ? composerCodexSpeedOptions(providerMenuGroups, currentModel, composerProviderId)
@@ -231,6 +235,7 @@ export function FloatingComposerModelPicker({
   }
   const activeSpeedOptions = visibleSpeedOptions(currentSpeedOptions)
   const activeSpeed = activeSpeedOptions?.some((option) => option.id === storedSpeed) ? storedSpeed : 'standard'
+  const fastModeEnabled = activeSpeedOptions ? activeSpeed === 'priority' : fastModeState === 'supported' && composerFastMode
   const currentReasoning = reasoningSelection.current
   const defaultReasoningLabel = t(memoryScoped ? 'composerReasoningDefault' : 'dispatchIntent.reasoningDefault')
   const currentReasoningLabel = taskScoped && composerReasoningEffort === undefined
@@ -240,7 +245,8 @@ export function FloatingComposerModelPicker({
     ? reasoningSelection.availability : undefined
   const reasoningTriggerLabel = reasoningUnavailable === 'unsupported' ? t('dispatchIntent.reasoningUnavailable')
     : reasoningUnavailable === 'unknown' ? defaultReasoningLabel : currentReasoningLabel
-  const canOpen = canChangeModel || Boolean(agentRail && !agentRail.disabled) ||
+  const canOpen = canChangeModel || (canChangeSpeed && Boolean(activeSpeedOptions)) ||
+    Boolean(agentRail && !agentRail.disabled) ||
     (needsProviderSetup && Boolean(onConfigureProviders)) || Boolean(emptyModelMessage && accountSettings)
   const modelLabel = memoryScoped && !currentModel ? t('memoryExtractionChoose') : emptyModelMessage
     ? !emptyModelState ? emptyModelMessage : emptyModelState === 'loading' ? t('composerModelsLoading')
@@ -248,7 +254,7 @@ export function FloatingComposerModelPicker({
       : emptyModelState === 'agent-failed' && (!currentModel || currentModel === 'default') ? t('composerModelsUnavailable')
       : currentModel && currentModel !== 'default' ? fullModelLabel(currentModel, t('autoLabel')) : t('composerAgentDefaultModel')
     : needsProviderSetup
-    ? t('composerNoProvidersShort')
+    ? t(offersLocalSetup ? 'composerLocalAgents.setup' : 'composerNoProvidersShort')
     : selectedProviderGroup?.modelInfo?.[currentModel]?.displayName ?? fullModelLabel(composerModel, t('autoLabel'))
   // A provider-qualified catalog ("OpenCode Zen/Big Pickle") or REST resource id
   // ("models/gemini-4-neon") shows the short name on the pill; the full name stays in the title.
@@ -432,10 +438,10 @@ export function FloatingComposerModelPicker({
         ? visibleSpeedOptions(previewSpeedTarget
           ? composerCodexSpeedOptions(previewGroups, previewSpeedTarget.modelId, previewSpeedTarget.providerId) : undefined)
         : activeSpeedOptions
-    const changeSpeed = (tier: ComposerSpeedTier): void => {
-      if (onComposerSpeedTierChange) onComposerSpeedTierChange(tier)
-      else onComposerFastModeChange?.(tier === 'priority')
-    }
+    const canPickSpeed = canChangeSpeed && (!previewId || canPickPreview)
+    const changeSpeed = onComposerSpeedTierChange ?? (onComposerFastModeChange
+      ? (tier: ComposerSpeedTier) => onComposerFastModeChange(tier === 'priority')
+      : undefined)
     const pickPreviewModel = (modelId: string, providerId?: string): boolean =>
       Boolean(previewId && canPickPreview && (agentRail?.onPickPreview
         ? agentRail.onPickPreview(previewId, previewId === 'kun' ? agentRail.kunModelGroups ?? [] : preview.groups, modelId, providerId)
@@ -450,7 +456,6 @@ export function FloatingComposerModelPicker({
         panelRef={panelRef}
         style={panelStyle}
         locked={previewId ? !canPickPreview : !canChangeModel}
-        modelsLocked={previewId ? !canPickPreview : Boolean(agentRail && !canChangeModel)}
         catalogKey={previewId ?? railControls?.harnessId}
         reasoningEnabled={!previewId && reasoningEnabled}
         reasoningScope={memoryScoped ? undefined : reasoningScope}
@@ -465,12 +470,13 @@ export function FloatingComposerModelPicker({
         onFastModeToggle={() => onComposerFastModeChange?.(!fastModeEnabled)}
         speedOptions={panelSpeedOptions}
         speedTier={storedSpeed}
-        onSpeedTierChange={changeSpeed}
+        onSpeedTierChange={canPickSpeed ? changeSpeed : undefined}
         groups={panelGroups}
         selectedProviderId={previewId ? null : selectedProviderId}
         currentModel={previewId ? '' : currentModel}
-        emptyModelMessage={memoryScoped && !previewId && needsProviderSetup && railControls?.rows.length
-          ? t('memoryExtractionBrowseAgent') : previewId ? previewEmpty : emptyModelMessage}
+        emptyModelMessage={previewId ? previewEmpty
+          : offersLocalSetup ? t('composerLocalAgents.setupHint')
+          : memoryScoped && needsProviderSetup && railControls?.rows.length ? t('memoryExtractionBrowseAgent') : emptyModelMessage}
         needsProviderSetup={previewId ? previewId === 'kun' && !previewGroups.length : needsProviderSetup}
         onConfigureProviders={!previewId || previewId === 'kun' ? onConfigureProviders : undefined}
         accountSettings={previewId ? undefined : accountSettings}
@@ -478,7 +484,7 @@ export function FloatingComposerModelPicker({
           if (previewId) {
             if (!pickPreviewModel(modelId, providerId)) return
           } else {
-            if (agentRail && !canChangeModel) return
+            if (!canChangeModel) return
             onComposerModelChange(modelId, providerId)
           }
           if (!taskScoped) {
@@ -494,7 +500,7 @@ export function FloatingComposerModelPicker({
           </button>
         ) : undefined : renderNotice?.(() => setOpen(false), agentRail && !agentRail.disabled ? browseAgent : undefined)}
         rail={agentRail ? <ComposerAgentRail controls={agentRail.controls} surface={agentRail.surface} disabled={agentRail.disabled}
-          browsedHarnessId={previewId ?? agentRail.controls.harnessId} onBrowse={browseAgent} t={t} /> : undefined}
+          browsedHarnessId={previewId ?? agentRail.controls.harnessId} onBrowse={browseAgent} onClose={closePanel} t={t} /> : undefined}
         engines={engines}
         inlineEffort={splitEffort}
         footer={taskScoped ? <>{customFooter}<div className="flex items-center justify-between gap-3 px-4 py-2 text-[11.5px] text-ds-muted" data-dispatch-model-footer>
@@ -510,7 +516,7 @@ export function FloatingComposerModelPicker({
     return createPortal(panel, portalContainer ?? document.body)
   }
 
-  const triggerIcon = needsProviderSetup && !memoryScoped ? (
+  const triggerIcon = needsProviderSetup && !memoryScoped && !offersLocalSetup ? (
     <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
   ) : selectedProviderGroup ? (
     <ComposerModelSourceIcon
@@ -548,8 +554,9 @@ export function FloatingComposerModelPicker({
         aria-label={`${t('composerModelControls')}: ${controlsTitle}`}
         title={controlsTitle}
         data-composer-model-trigger
+        data-composer-connect={offersLocalSetup ? '' : undefined}
         data-reasoning-effort={reasoningEnabled ? currentReasoning : undefined}
-        className={`ds-composer-model-trigger${open ? ' is-open' : ''}${needsProviderSetup && !memoryScoped ? ' is-setup' : ''}`}
+        className={`ds-composer-model-trigger${open ? ' is-open' : ''}${needsProviderSetup && !memoryScoped && !offersLocalSetup ? ' is-setup' : ''}`}
       >
         {engineBadgeId ? (
           <span className="ds-composer-model-trigger-avatar" data-composer-engine-badge={engineBadgeId}>
@@ -564,7 +571,9 @@ export function FloatingComposerModelPicker({
         {!splitEffort && (reasoningEnabled || reasoningUnavailable) ? (
           <>
             <span className="ds-composer-model-trigger-dot" aria-hidden="true" />
-            <span className={`ds-composer-model-trigger-effort${currentReasoning === 'max' ? ' is-maximum' : ''}`}>
+            <span data-effort-level={reasoningUnavailable ? undefined : currentReasoning}
+              data-effort-look={!reasoningUnavailable && currentReasoning === 'kun-ultra' ? 'ultra' : undefined}
+              className={`ds-composer-model-trigger-effort${currentReasoning === 'max' ? ' is-maximum' : ''}`}>
               {reasoningTriggerLabel}
             </span>
           </>
@@ -572,7 +581,7 @@ export function FloatingComposerModelPicker({
         {activeSpeed === 'ultrafast' ? (
           <span className="ds-composer-model-trigger-effort" data-composer-speed-active="ultrafast">{t('composerSpeedUltrafast')}</span>
         ) : null}
-        {fastModeEnabled && activeSpeed !== 'ultrafast' && (!splitEffort || Boolean(activeSpeedOptions?.length)) ? (
+        {fastModeEnabled && (!splitEffort || Boolean(activeSpeedOptions?.length)) ? (
           <Zap className="ds-composer-model-trigger-fast h-3.5 w-3.5 shrink-0 fill-current" strokeWidth={2} aria-hidden="true" />
         ) : null}
         <ChevronDown className="ds-composer-model-trigger-chevron h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />

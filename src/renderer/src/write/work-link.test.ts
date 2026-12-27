@@ -39,6 +39,19 @@ describe('resolveWorkLinkTarget', () => {
     })
   })
 
+  it('distinguishes GitHub ranges from headings in the current file and other files', () => {
+    expect(resolveWorkLinkTarget('#L1-L2', FILE, ROOT)).toEqual({ kind: 'workspace-file', path: FILE, line: 1, lineEnd: 2 })
+    expect(resolveWorkLinkTarget('b.md#%4C2-L7', FILE, ROOT)).toMatchObject({
+      kind: 'workspace-file', path: '/work/notes/b.md', line: 2, lineEnd: 7
+    })
+    expect(resolveWorkLinkTarget('#l1-l2', FILE, ROOT)).toEqual({ kind: 'anchor', slug: 'l1-l2' })
+    for (const hash of ['L0', 'L0-L2', 'L3-L1', 'L1-L9999999999999999999']) {
+      for (const prefix of ['', 'b.md']) expect(resolveWorkLinkTarget(`${prefix}#${hash}`, FILE, ROOT)).toEqual({
+        kind: 'invalid', reason: 'invalid-line'
+      })
+    }
+  })
+
   it('resolves workspace-relative paths', () => {
     expect(resolveWorkLinkTarget('./b.md', FILE, ROOT)).toEqual({
       kind: 'workspace-file',

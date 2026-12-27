@@ -23,11 +23,12 @@ export function normalizeCompatUsage(input: {
     reasoning >= 0 && reasoning <= completionTokens ? reasoning : undefined
   const promptDetails = recordValue(usage.prompt_tokens_details)
   const inputDetails = recordValue(usage.input_tokens_details)
-  const nativeHit = numberValue(usage.prompt_cache_hit_tokens)
-  const nativeMiss = numberValue(usage.prompt_cache_miss_tokens)
-  const hasNativeCache = nativeHit > 0 || nativeMiss > 0
-  const cachedTokens = numberValue(promptDetails.cached_tokens ?? inputDetails.cached_tokens)
-  const cacheRead = numberValue(usage.cache_read_input_tokens)
+  const nativeHit = tokenCount(usage.prompt_cache_hit_tokens)
+  const nativeMiss = tokenCount(usage.prompt_cache_miss_tokens)
+  const hasNativeCache = nativeHit !== undefined && nativeMiss !== undefined && nativeHit + nativeMiss > 0
+  const cachedTokens = tokenCount(promptDetails.cached_tokens ?? inputDetails.cached_tokens)
+  const reportedRead = tokenCount(usage.cache_read_input_tokens)
+  const cacheRead = reportedRead ?? 0
   const cacheCreation = numberValue(
     usage.cache_creation_input_tokens ??
     usage.cache_write_input_tokens ??
@@ -45,7 +46,12 @@ export function normalizeCompatUsage(input: {
   const promptTokens = anthropicUsage
     ? reportedPromptTokens + cacheRead + cacheCreation
     : reportedPromptTokens
-  const cacheHit = hasNativeCache ? nativeHit : (cachedTokens > 0 ? cachedTokens : cacheRead)
+  // Absence is not a measured zero. OpenAI and Anthropic explicitly report
+  // cache reads as a subset of the normalized input; native counters need
+  // both parts. Preserve the uncached pricing fallback independently.
+  const reads = cachedTokens ?? reportedRead
+  const measured = hasNativeCache || (reads !== undefined && reads <= promptTokens && promptTokens > 0)
+  const cacheHit = hasNativeCache ? nativeHit : measured ? reads! : 0
   const cacheMiss = hasNativeCache ? nativeMiss : Math.max(promptTokens - cacheHit, 0)
   const cacheTotal = cacheHit + cacheMiss
   const totalTokens = anthropicUsage
@@ -85,11 +91,11 @@ export function normalizeCompatUsage(input: {
     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     ...(reasoningTokens ? { requestGenerationTokens: completionTokens - reasoningTokens } : {}),
     totalTokens,
-    cachedTokens: cacheHit || cachedTokens || cacheRead || 0,
-    cacheHitTokens: cacheHit,
-    cacheMissTokens: cacheMiss,
+    cachedTokens: measured ? cacheHit : undefined,
+    cacheHitTokens: measured ? cacheHit : undefined,
+    cacheMissTokens: measured ? cacheMiss : undefined,
     cacheWriteTokens: pricingCacheWrite,
-    cacheHitRate: cacheTotal === 0 ? null : cacheHit / cacheTotal,
+    cacheHitRate: !measured || cacheTotal === 0 ? null : cacheHit / cacheTotal,
     turns: 1,
     actualModelId: model,
     billingKind: subscription ? 'subscription' : 'api',
@@ -106,6 +112,12 @@ export function normalizeCompatUsage(input: {
       valueEstimateCny: estimatedCost.costCny
     } : {})
   }
+}
+
+function tokenCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined
+  const count = Number(value)
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined
 }
 
 function providerCost(value: unknown): number | undefined {

@@ -16,3 +16,15 @@ export function roomMessageLayout(previous: RoomMessage | undefined, current: Ro
     currentTime >= previousTime && currentTime - previousTime <= GROUP_WINDOW_MS)
   return { newDay, continuation }
 }
+
+/** "今天" and "昨天" read faster than a date in a conversation that never ends. */
+export function roomDayLabel(createdAt: string, language: string, now = new Date()): string {
+  const date = new Date(createdAt)
+  const midnight = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate())
+  const days = Math.round((midnight(date) - midnight(now)) / 86_400_000)
+  if (days === 0 || days === -1) {
+    const label = new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(days, 'day')
+    return label.charAt(0).toLocaleUpperCase(language) + label.slice(1)
+  }
+  return date.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
+}

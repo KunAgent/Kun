@@ -28,6 +28,18 @@ const policy = (
 })
 
 describe('tool dispatch policy', () => {
+  it('only adds a fourth default slot for bounded pure reads and respects explicit limits', () => {
+    const read = { ...call('read'), arguments: { path: 'a.ts', limit: 200 } }
+    const base = policy('auto', { read: 'built-in', grep: 'built-in' })
+    const count = (second: ToolCallLike, override?: number) => collectParallelToolDispatchCandidates({
+      calls: [read, second, read, read, read], startIndex: 0, policy: { ...base, maxParallelReadOnly: override }
+    })?.calls.length
+    expect(count(read)).toBe(4)
+    expect(count(read, 2)).toBe(2)
+    expect(count(call('grep'))).toBe(3)
+    expect(count({ ...read, arguments: { path: 'a', limit: 201 } })).toBe(3)
+  })
+
   it('classifies only supported built-in read calls as parallel read-only', () => {
     const builtIn = policy('auto', { read: 'built-in', grep: 'built-in' })
 

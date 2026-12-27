@@ -72,6 +72,7 @@ export function makeWriteFileActionBaseState(): WriteWorkspaceState {
     convertSpreadsheet: async () => null,
     reloadSpreadsheetConflict: () => undefined,
     resolveSpreadsheetConflict: () => undefined,
+    reopenDocumentWithEncoding: async () => false,
     saveDocument: async () => true,
     saveAllDocuments: async () => true,
     setFileContent: () => undefined,

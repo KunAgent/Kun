@@ -1,5 +1,25 @@
 {
   "adeSettings": {
+    "acpRegistryP2": {
+      "title": "官方 ACP Registry",
+      "search": "搜索名称、描述、ID 或包名",
+      "hint": "准备阶段只下载并校验二进制，或生成固定版本的包命令，不运行 Agent。",
+      "failed": "无法获取或验证该版本。请检查网络、来源和摘要，刷新后重试。",
+      "install": "准备安装",
+      "update": "准备更新",
+      "current": "已是当前版本",
+      "installed": "已配置",
+      "conflict": "配置或来源不匹配，不能覆盖",
+      "platform": "不支持当前平台",
+      "digest": "缺少有效的 SHA-256，不支持安装",
+      "source": "不支持该下载来源",
+      "launch": "不支持该命令、参数或环境变量",
+      "format": "不支持该归档格式",
+      "pin": "包未固定到此版本，不支持安装",
+      "warning": "测试会运行第三方代码，可能下载依赖，并使用已绑定的凭据。保存后 Kun 可按配置启动它。请仅在信任来源时继续。",
+      "run": "同意运行并测试",
+      "save": "保存此版本"
+    },
     "collaborationTitle": "协作",
     "collaborationDesc": "这台电脑的协作默认值；保存后用于新任务和后续受控操作。正在执行的轮次沿用已接受的设置。",
     "collaborationAdvanced": "预算与资源管理",

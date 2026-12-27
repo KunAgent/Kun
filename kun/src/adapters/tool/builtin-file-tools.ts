@@ -145,6 +145,11 @@ export function createWriteLocalTool(_options: WriteLocalToolOptions = {}): Loca
       await assertWritePathPhysicalBoundary(absolutePath, context)
       return withFileMutationQueue(absolutePath, async () => {
         const externalTarget = approvedExternalTarget(absolutePath, context)
+        if (context.watchSourceOnly) {
+          // Overwriting an existing file is not a reversible choice. Use anchored edit instead.
+          try { await stat(absolutePath); return { isError: true, output: { error: 'File exists; use edit with exact text' } } }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        }
         const changed = externalTarget ? undefined : await fileWriteChanged(absolutePath, content, context)
         if (externalTarget) {
           const handle = await openVerifiedExternalTarget(externalTarget, 'write', openExternalOp)
@@ -157,7 +162,10 @@ export function createWriteLocalTool(_options: WriteLocalToolOptions = {}): Loca
           await assertWritePathPhysicalBoundary(absolutePath, context)
           await mkdirOp(dirname(absolutePath))
           await assertWritePathPhysicalBoundary(absolutePath, context)
-          await writeFileOp(absolutePath, content)
+          if (context.watchSourceOnly) {
+            const handle = await open(absolutePath, 'wx')
+            try { await handle.writeFile(content) } finally { await handle.close() }
+          } else await writeFileOp(absolutePath, content)
         }
         return {
           output: {

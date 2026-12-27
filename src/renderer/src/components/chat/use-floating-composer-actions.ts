@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent
 } from 'react'
-import type { SlashCommand, SlashCommandId } from './floating-composer-commands'
+import { CANONICAL_SLASH_COMMAND_TEXT, type SlashCommand, type SlashCommandId } from './floating-composer-commands'
 import {
   DOUBLE_ENTER_STEER_WINDOW_MS,
   steerableQueuedMessage
@@ -133,6 +133,13 @@ export function useFloatingComposerActions(
         setInput(command.skillPrompt)
         draft.focusComposer()
       }
+      return
+    }
+    if (commandId === 'swarm') {
+      if (!slashCommands.some((item: SlashCommand) => item.id === 'swarm' && !item.disabled)) return
+      setGoalInputMode(false)
+      setInput(CANONICAL_SLASH_COMMAND_TEXT.swarm)
+      draft.focusComposer()
       return
     }
     if (commandId === 'plan') {

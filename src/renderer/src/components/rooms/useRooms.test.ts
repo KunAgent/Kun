@@ -70,6 +70,29 @@ describe('Rooms view state', () => {
     })
   }
 
+  it('coalesces Kun publications on the next frame and cancels pending work on exit', async () => {
+    vi.stubGlobal('document', { hidden: false })
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(fn, 16))
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+    client.get.mockResolvedValue({ room: { ...room, conversationKind: 'user_agent', members: [{ participantAgentId: 'agent-default-kun' }] } })
+    await mount({ scope: 'rooms', initialSelectedId: room.id })
+    client.messages.mockClear()
+    const publish = () => events.forEach(fn => fn({ roomId: room.id, kind: 'message.created', seq: 4 }))
+    await act(async () => {
+      publish(); vi.advanceTimersByTime(10); publish(); vi.advanceTimersByTime(6)
+    })
+    expect(client.messages).toHaveBeenCalledTimes(1)
+    // A suspended frame must not stall the queue or replay after the fallback.
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(fn, 250))
+    await act(async () => { publish(); await vi.advanceTimersByTimeAsync(150) })
+    expect(client.messages).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(110) })
+    expect(client.messages).toHaveBeenCalledTimes(2)
+    await act(async () => { publish(); renderer.unmount() })
+    vi.advanceTimersByTime(300)
+    expect(client.messages).toHaveBeenCalledTimes(2)
+  })
+
   it('loads private history in the Rooms surface without discarding the selected private room', async () => {
     client.get.mockImplementation(async (id) => ({ room: { ...room, id, conversationKind: 'user_agent' } }))
     await mount({ scope: 'rooms', initialSelectedId: 'private-room' })

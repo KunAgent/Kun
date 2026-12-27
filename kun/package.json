@@ -1,6 +1,6 @@
 {
   "name": "kun",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "description": "Kun local HTTP/SSE agent runtime",
   "engines": {
     "node": ">=22.19.0"
@@ -70,8 +70,11 @@
     "pretest": "node ./scripts/build-windows-startup.mjs",
     "build:tui-app": "vite build -c vite.tui.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:focused": "node --max-old-space-size=2048 ./scripts/typecheck-focused.mjs",
     "test:scripts": "node --test ./scripts/runtime-build-manifest.test.mjs ./scripts/build-runtime-bundles.test.mjs ./scripts/test-execution-plan.test.mjs ./scripts/run-tests.test.mjs ./scripts/patch-babel-glob-interop.test.cjs",
     "test": "npm run test:scripts && node ./scripts/run-tests.mjs",
+    "pretest:focused": "node ./scripts/build-windows-startup.mjs",
+    "test:focused": "node ./scripts/run-tests.mjs",
     "test:memory-growth": "node ./scripts/run-memory-growth-regression.mjs",
     "bench:fast-context": "node ./scripts/fast-context-benchmark.mjs",
     "test:watch": "vitest",
@@ -85,6 +88,8 @@
     "dev": "tsc -p tsconfig.build.json --watch"
   },
   "dependencies": {
+    "ignore": "5.3.2",
+    "quickjs-wasi": "2.2.0",
     "@agentclientprotocol/sdk": "1.4.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.220",
     "@computer-use/nut-js": "^4.2.0",
@@ -93,7 +98,7 @@
     "@emnapi/runtime": "^1.10.0",
     "@kun/extension-api": "file:../packages/extension-api",
     "@kun/provider-catalog": "file:../packages/provider-catalog",
-    "@kun/remote-protocol": "file:../vendor/kun-remote/kun-remote-protocol-0.45.15.tgz",
+    "@kun/remote-protocol": "file:../vendor/kun-remote/kun-remote-protocol-0.45.20.tgz",
     "@modelcontextprotocol/client": "^2.3.1",
     "@opentui/core": "0.6.6",
     "@opentui/solid": "0.6.6",
@@ -106,7 +111,7 @@
     "highlight.js": "^11.11.1",
     "ipaddr.js": "^2.4.0",
     "jimp": "^1.6.0",
-    "parse5": "7.3.0",
+    "parse5": "8.1.1",
     "pdfjs-dist": "5.4.394",
     "proxy-agent": "^8.0.2",
     "safe-regex2": "5.1.1",
@@ -116,6 +121,7 @@
     "typescript": "5.9.3",
     "typescript-language-server": "5.3.0",
     "undici": "^7.30.1",
+    "webxtract": "0.0.6",
     "ws": "8.23.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0",
@@ -149,7 +155,8 @@
     "glob@15.0.0": {
       "minimatch": "11.0.10"
     },
-    "hono": "4.13.18",
+    "hono": "4.13.28",
+    "parse5": "$parse5",
     "ip-address": "10.7.4",
     "proxy-addr": "2.0.8",
     "qs": "6.16.1",

@@ -37,6 +37,46 @@ it('observes asynchronous stream errors and surfaces them from flush instead of 
   await expect(sink.flush()).rejects.toThrow('rejected timeline write')
 })
 
+it('drains preceding native explanations before asking for an approval or input', async () => {
+  const order: string[] = []
+  const gate = new InMemoryUserInputGate()
+  const sink = new KunTimelineTurnSink({
+    emitter: {
+      emitAll: async () => { order.push('received') },
+      flush: async () => { order.push('flushed') }
+    } as never,
+    approve: async () => { order.push('approve'); return 'deny' }, userInputGate: gate,
+    threadId: 'thread', turnId: 'turn', workspace: '/workspace', ids: new SequentialIdGenerator()
+  })
+  void sink.emit([])
+  await sink.requestApproval({ kind: 'command', summary: 'check', detail: { command: 'test', cwd: '/workspace' } })
+  expect(order).toEqual(['received', 'flushed', 'approve'])
+  void sink.emit([])
+  const pending = sink.requestUserInput({ kind: 'input', prompt: 'Which case?' })
+  await vi.waitFor(() => expect(gate.pending('thread')).toHaveLength(1))
+  sink.dispose()
+  await expect(pending).resolves.toEqual({ cancelled: true })
+  expect(order.slice(3)).toEqual(['received', 'flushed'])
+})
+
+it('does not open interactive gates after cancellation during the preceding write', async () => {
+  const controller = new AbortController()
+  const gate = new InMemoryUserInputGate()
+  const approve = vi.fn(async () => 'allow' as const)
+  const sink = new KunTimelineTurnSink({
+    emitter: { emitAll: async () => { controller.abort() } } as never,
+    threadId: 'thread', turnId: 'turn', workspace: '/workspace', ids: new SequentialIdGenerator(),
+    signal: controller.signal, approve, userInputGate: gate
+  })
+  void sink.emit([])
+  const permission = sink.requestApproval({ kind: 'command', summary: 'check', detail: { command: 'test', cwd: '/workspace' } })
+  const question = sink.requestUserInput({ kind: 'input', prompt: 'Which case?' })
+  await expect(permission).resolves.toEqual({ decision: 'decline' })
+  await expect(question).resolves.toEqual({ cancelled: true })
+  expect(approve).not.toHaveBeenCalled()
+  expect(gate.pending('thread')).toEqual([])
+})
+
 it('passes a valid command action to the approval gate and returns its decision', async () => {
   const approve = vi.fn(async (approval: ApprovalRequest) => {
     ApprovalActionEnvelopeSchema.parse(approval.action)

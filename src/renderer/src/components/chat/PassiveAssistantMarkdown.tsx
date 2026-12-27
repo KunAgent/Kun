@@ -2,6 +2,7 @@ import { useEffect, type ReactElement } from 'react'
 import { loadKatexCopyTex } from '../../lib/katex-copy-tex'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
@@ -25,10 +26,12 @@ const components: Components & Record<typeof STREAM_FADE_TAG, typeof StreamFadeC
 export function PassiveAssistantMarkdown({
   text,
   fade = null,
+  revealing = fade !== null,
   className
 }: {
   text: string
   fade?: StreamFadeSnapshot | null
+  revealing?: boolean
   className?: string
 }): ReactElement {
   useEffect(() => {
@@ -36,11 +39,11 @@ export function PassiveAssistantMarkdown({
   }, [])
   const fadePlugins = fade ? [() => rehypeStreamFade({ ...createStreamFadeSource(), current: fade })] : []
   return (
-    <div className={['ds-passive-markdown', className].filter(Boolean).join(' ')}>
+    <div className={['ds-passive-markdown', className].filter(Boolean).join(' ')} aria-busy={revealing || undefined}>
       <ReactMarkdown
         skipHtml
         urlTransform={() => ''}
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+        remarkPlugins={[remarkGfm, remarkCjkFriendly, [remarkMath, { singleDollarTextMath: false }]]}
         rehypePlugins={[[rehypeKatex, {
           trust: false,
           strict: 'ignore',

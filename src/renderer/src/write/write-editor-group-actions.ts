@@ -1,3 +1,6 @@
+import { chooseUnsaved, confirmDialog } from '../lib/confirm-dialog'
+import { snapshotWorkText } from './work-local-history'
+import { nextWriteDocumentEpoch } from './write-document-context'
 import i18n from '../i18n'
 import { saveLatexSession } from './latex/latex-project-store'
 import { releaseLatexSession } from './latex/latex-session-lifecycle'
@@ -32,7 +35,7 @@ import {
   prepareWriteSpreadsheetEditorSave,
   type CoordinatedSpreadsheetSave
 } from './write-spreadsheet-editor-coordinator'
-import { normalizePath, pathsEqual } from './write-workspace-store-helpers'
+import { emptySelection, normalizePath, pathsEqual } from './write-workspace-store-helpers'
 
 type WriteEditorActions = Pick<
   WriteWorkspaceState,
@@ -49,6 +52,7 @@ type WriteEditorActions = Pick<
   | 'setSplitRatio'
   | 'setDocumentContent'
   | 'setSpreadsheetMutations'
+  | 'reopenDocumentWithEncoding'
   | 'saveDocument'
   | 'saveAllDocuments'
 >
@@ -133,33 +137,214 @@ export function createWriteEditorGroupActions(
   const saveDocument = async (
     workspaceRoot: string,
     path: string,
-    options: { resolveExternalConflict?: 'keep-local' } = {},
+    options: { resolveExternalConflict?: 'keep-local'; convertToUtf8?: boolean } = {},
     // Close requests must not save a replacement that appeared while queued.
     expectedEpoch?: number
-  ): Promise<boolean> => enqueueWriteDocumentOperation(workspaceRoot, path, async (path) => {
-    if (get().workspaceRoot && !pathsEqual(get().workspaceRoot, workspaceRoot)) return false
-    const key = writeDocumentKey(path)
-    for (;;) {
-      const rawSnapshot = get()
-      const capturedDocuments = captureFocusedDocument(rawSnapshot)
-      if (capturedDocuments !== rawSnapshot.documentsByPath) set({ documentsByPath: capturedDocuments })
-      const snapshot = { ...rawSnapshot, documentsByPath: capturedDocuments }
-      const document = snapshot.documentsByPath[key]
-      if (!document || (expectedEpoch !== undefined && document.documentEpoch !== expectedEpoch)) return true
-      if (document.kind === 'latex') return saveLatexSession(workspaceRoot, document.path)
-      if (document.kind === 'office' && document.officePreview?.sourceFormat === 'xlsx') {
-        if (document.spreadsheetConflictPreview) return false
-        const isCurrentSpreadsheetSave = (): boolean => {
-          const state = get()
-          const current = state.documentsByPath[key]
-          return pathsEqual(state.workspaceRoot, workspaceRoot) &&
-            current?.documentEpoch === document.documentEpoch && current.kind === 'office'
+  ): Promise<boolean> => {
+    const conversion = options.convertToUtf8 ? get().documentsByPath[writeDocumentKey(path)] : null
+    if (options.convertToUtf8 && conversion?.kind !== 'text') return false
+    // A decision refers to one specific review, never a later watcher event.
+    const approved = options.resolveExternalConflict === 'keep-local'
+      ? captureFocusedDocument(get())[writeDocumentKey(path)]?.pendingAgentReview : null
+    return enqueueWriteDocumentOperation(workspaceRoot, path, async (path) => {
+      if (get().workspaceRoot && !pathsEqual(get().workspaceRoot, workspaceRoot)) return false
+      const key = writeDocumentKey(path)
+      for (;;) {
+        const rawSnapshot = get()
+        const capturedDocuments = captureFocusedDocument(rawSnapshot)
+        if (capturedDocuments !== rawSnapshot.documentsByPath) set({ documentsByPath: capturedDocuments })
+        const snapshot = { ...rawSnapshot, documentsByPath: capturedDocuments }
+        const document = snapshot.documentsByPath[key]
+        if (conversion && document?.documentEpoch !== conversion.documentEpoch) return false
+        if (!document || (expectedEpoch !== undefined && document.documentEpoch !== expectedEpoch)) return true
+        if (document.kind === 'latex') return saveLatexSession(workspaceRoot, document.path)
+        if (document.kind === 'office' && document.officePreview?.sourceFormat === 'xlsx') {
+          if (document.spreadsheetConflictPreview) return false
+          const isCurrentSpreadsheetSave = (): boolean => {
+            const state = get()
+            const current = state.documentsByPath[key]
+            return pathsEqual(state.workspaceRoot, workspaceRoot) &&
+              current?.documentEpoch === document.documentEpoch && current.kind === 'office'
+          }
+          let coordinated: CoordinatedSpreadsheetSave | null = null
+          try {
+            coordinated = await prepareWriteSpreadsheetEditorSave(path, document.documentEpoch)
+          } catch (error) {
+            if (!isCurrentSpreadsheetSave()) return false
+            set((state) => {
+              const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+                ...current,
+                saveStatus: 'error',
+                fileError: error instanceof Error ? error.message : String(error)
+              }))
+              return withProjection(documentsByPath, state.editorLayout)
+            })
+            return false
+          }
+          const latestDocument = get().documentsByPath[key]
+          if (!isCurrentSpreadsheetSave() || !latestDocument || latestDocument.kind !== 'office') {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            return true
+          }
+          if (latestDocument.spreadsheetConflictPreview) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            return false
+          }
+          const mutations = coordinated?.prepared.mutations ?? latestDocument.spreadsheetMutations
+          const unsupportedReason = coordinated?.prepared.unsupportedReason ?? latestDocument.spreadsheetUnsupportedReason
+          if (unsupportedReason) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            if (!isCurrentSpreadsheetSave()) return true
+            set((state) => {
+              const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+                ...current, saveStatus: 'error', fileError: unsupportedReason
+              }))
+              return withProjection(documentsByPath, state.editorLayout)
+            })
+            return false
+          }
+          if (mutations.length === 0) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            if (!isCurrentSpreadsheetSave()) return true
+            set((state) => {
+              const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+                ...current,
+                spreadsheetMutations: [],
+                spreadsheetMutationBaseFingerprints: {},
+                saveStatus: 'saved',
+                fileError: null
+              }))
+              return withProjection(documentsByPath, state.editorLayout)
+            })
+            return true
+          }
+          const revision = latestDocument.contentRevision
+          const expectedSha256 = latestDocument.spreadsheetSourceSha256 || latestDocument.officePreview?.sourceSha256 || ''
+          set((state) => {
+            const documentsByPath = updateDocument(state.documentsByPath, path, (current) => (
+              current.contentRevision === revision
+                ? { ...current, spreadsheetMutations: mutations, saveStatus: 'saving', fileError: null }
+                : current
+            ))
+            return withProjection(documentsByPath, state.editorLayout)
+          })
+          if (!isCurrentSpreadsheetSave()) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            return true
+          }
+          let result: Awaited<ReturnType<typeof window.kunGui.saveWorkspaceSpreadsheet>>
+          try {
+            result = await window.kunGui.saveWorkspaceSpreadsheet({
+              path: document.path,
+              workspaceRoot,
+              expectedSha256,
+              mutations
+            })
+          } catch (error) {
+            result = {
+              ok: false,
+              code: 'mutation_failed',
+              message: error instanceof Error ? error.message : String(error)
+            }
+          }
+          if (!isCurrentSpreadsheetSave()) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            return true
+          }
+          if (!result.ok) {
+            if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+            if (!isCurrentSpreadsheetSave()) return true
+            set((state) => {
+              const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+                ...current,
+                saveStatus: 'error',
+                fileError: result.message,
+                ...(result.code === 'source_changed' && current.officePreview?.sourceSha256 !== expectedSha256
+                  ? { spreadsheetConflictPreview: current.officePreview }
+                  : {})
+              }))
+              return withProjection(documentsByPath, state.editorLayout)
+            })
+            return false
+          }
+          const remaining = coordinated
+            ? commitWriteSpreadsheetEditorSave(
+                path,
+                coordinated.registrationId,
+                coordinated.prepared.token,
+                result.sourceSha256
+              )
+            : null
+          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
+          if (!isCurrentSpreadsheetSave()) return true
+          set((state) => {
+            const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+              ...current,
+              spreadsheetSourceSha256: result.sourceSha256,
+              spreadsheetMutations: remaining?.mutations ?? (
+                current.contentRevision === revision ? [] : current.spreadsheetMutations
+              ),
+              spreadsheetMutationBaseFingerprints: remaining?.baseFingerprints ?? (
+                current.contentRevision === revision ? {} : current.spreadsheetMutationBaseFingerprints
+              ),
+              spreadsheetUnsupportedReason: remaining?.unsupportedReason ?? null,
+              spreadsheetCommitRevision: coordinated
+                ? current.spreadsheetCommitRevision
+                : current.spreadsheetCommitRevision + 1,
+              saveStatus: (remaining?.mutations.length ?? 0) > 0 || current.contentRevision !== revision
+                ? 'dirty'
+                : 'saved',
+              fileSize: result.size,
+              fileError: null
+            }))
+            return withProjection(documentsByPath, state.editorLayout)
+          })
+          return true
         }
-        let coordinated: CoordinatedSpreadsheetSave | null = null
+        if (document.kind !== 'text') return true
+        if (document.fileTruncated) return false
+        const resolveConflict = !!approved && document.pendingAgentReview === approved
+        if (approved && !resolveConflict) return false
+        if (document.reviewActive && !document.pendingAgentReview) return false
+        if (document.pendingAgentReview && !resolveConflict) return false
+        await flushWriteWorkspaceSaveQueue(workspaceRoot, document.path)
+        const latest = get().documentsByPath[key]
+        if (!latest || latest.documentEpoch !== document.documentEpoch) return true
+        if (latest.pendingAgentReview !== document.pendingAgentReview || latest.reviewActive !== document.reviewActive) return false
+        const convertToUtf8 = !!conversion && latest.fileEncoding !== 'utf-8'
+        if (latest.fileContent === latest.persistedContent && !convertToUtf8) {
+          set((state) => {
+            const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
+              ...current,
+              saveStatus: 'saved',
+              ...(resolveConflict ? { pendingAgentReview: null, reviewActive: false, fileError: null } : {})
+            }))
+            return withProjection(documentsByPath, state.editorLayout)
+          })
+          return true
+        }
+        const content = latest.fileContent
+        const revision = latest.contentRevision
+        set((state) => {
+          const documentsByPath = updateDocument(state.documentsByPath, path, (current) =>
+            current.contentRevision === revision ? { ...current, saveStatus: 'saving' } : current
+          )
+          return withProjection(documentsByPath, state.editorLayout)
+        })
+        const isCurrentSave = (): boolean => {
+          const state = get()
+          return pathsEqual(state.workspaceRoot, workspaceRoot) &&
+            state.documentsByPath[key]?.documentEpoch === latest.documentEpoch
+        }
+        let result: Awaited<ReturnType<typeof window.kunGui.writeWorkspaceFile>>
         try {
-          coordinated = await prepareWriteSpreadsheetEditorSave(path, document.documentEpoch)
+          result = await enqueueWriteWorkspaceSave({
+            path: latest.path, workspaceRoot, content, expectedContent: latest.persistedContent,
+            ...(latest.fileEncoding ? { expectedEncoding: latest.fileEncoding } : {}),
+            ...(convertToUtf8 ? { convertToUtf8: true } : {})
+          })
         } catch (error) {
-          if (!isCurrentSpreadsheetSave()) return false
+          if (!isCurrentSave()) return false
           set((state) => {
             const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
               ...current,
@@ -170,199 +355,47 @@ export function createWriteEditorGroupActions(
           })
           return false
         }
-        const latestDocument = get().documentsByPath[key]
-        if (!isCurrentSpreadsheetSave() || !latestDocument || latestDocument.kind !== 'office') {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          return true
-        }
-        if (latestDocument.spreadsheetConflictPreview) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          return false
-        }
-        const mutations = coordinated?.prepared.mutations ?? latestDocument.spreadsheetMutations
-        const unsupportedReason = coordinated?.prepared.unsupportedReason ?? latestDocument.spreadsheetUnsupportedReason
-        if (unsupportedReason) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          if (!isCurrentSpreadsheetSave()) return true
-          set((state) => {
-            const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-              ...current, saveStatus: 'error', fileError: unsupportedReason
-            }))
-            return withProjection(documentsByPath, state.editorLayout)
-          })
-          return false
-        }
-        if (mutations.length === 0) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          if (!isCurrentSpreadsheetSave()) return true
-          set((state) => {
-            const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-              ...current,
-              spreadsheetMutations: [],
-              spreadsheetMutationBaseFingerprints: {},
-              saveStatus: 'saved',
-              fileError: null
-            }))
-            return withProjection(documentsByPath, state.editorLayout)
-          })
-          return true
-        }
-        const revision = latestDocument.contentRevision
-        const expectedSha256 = latestDocument.spreadsheetSourceSha256 || latestDocument.officePreview?.sourceSha256 || ''
-        set((state) => {
-          const documentsByPath = updateDocument(state.documentsByPath, path, (current) => (
-            current.contentRevision === revision
-              ? { ...current, spreadsheetMutations: mutations, saveStatus: 'saving', fileError: null }
-              : current
-          ))
-          return withProjection(documentsByPath, state.editorLayout)
-        })
-        if (!isCurrentSpreadsheetSave()) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          return true
-        }
-        let result: Awaited<ReturnType<typeof window.kunGui.saveWorkspaceSpreadsheet>>
-        try {
-          result = await window.kunGui.saveWorkspaceSpreadsheet({
-            path: document.path,
-            workspaceRoot,
-            expectedSha256,
-            mutations
-          })
-        } catch (error) {
-          result = {
-            ok: false,
-            code: 'mutation_failed',
-            message: error instanceof Error ? error.message : String(error)
-          }
-        }
-        if (!isCurrentSpreadsheetSave()) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          return true
-        }
+        // A replaced session must not receive the old save's completion, but
+        // callers awaiting the old session still need its actual disk result.
+        if (!isCurrentSave()) return result.ok
+        if (get().documentsByPath[key]?.pendingAgentReview !== latest.pendingAgentReview) return false
         if (!result.ok) {
-          if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-          if (!isCurrentSpreadsheetSave()) return true
+          const disk = result.code === 'modified_on_disk'
+            ? await window.kunGui.readWorkspaceFile?.({ workspaceRoot, path }).catch(() => null) : null
+          if (!isCurrentSave() || get().documentsByPath[key]?.pendingAgentReview !== latest.pendingAgentReview) return false
+          const external = disk?.ok && !disk.truncated && disk.content !== latest.persistedContent ? disk.content : null
           set((state) => {
             const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
               ...current,
               saveStatus: 'error',
               fileError: result.message,
-              ...(result.code === 'source_changed' && current.officePreview?.sourceSha256 !== expectedSha256
-                ? { spreadsheetConflictPreview: current.officePreview }
-                : {})
+              ...(external !== null ? {
+                persistedContent: external, reviewActive: true,
+                fileEncoding: disk?.ok ? disk.encoding : undefined,
+                pendingAgentReview: { workspaceRoot, filePath: current.path, documentEpoch: current.documentEpoch, nextContent: external }
+              } : {})
             }))
             return withProjection(documentsByPath, state.editorLayout)
           })
           return false
         }
-        const remaining = coordinated
-          ? commitWriteSpreadsheetEditorSave(
-              path,
-              coordinated.registrationId,
-              coordinated.prepared.token,
-              result.sourceSha256
-            )
-          : null
-        if (coordinated) finishWriteSpreadsheetEditorSave(path, coordinated.registrationId)
-        if (!isCurrentSpreadsheetSave()) return true
+        void snapshotWorkText(workspaceRoot, latest.path, latest.persistedContent, resolveConflict).catch(() => undefined)
         set((state) => {
           const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
             ...current,
-            spreadsheetSourceSha256: result.sourceSha256,
-            spreadsheetMutations: remaining?.mutations ?? (
-              current.contentRevision === revision ? [] : current.spreadsheetMutations
-            ),
-            spreadsheetMutationBaseFingerprints: remaining?.baseFingerprints ?? (
-              current.contentRevision === revision ? {} : current.spreadsheetMutationBaseFingerprints
-            ),
-            spreadsheetUnsupportedReason: remaining?.unsupportedReason ?? null,
-            spreadsheetCommitRevision: coordinated
-              ? current.spreadsheetCommitRevision
-              : current.spreadsheetCommitRevision + 1,
-            saveStatus: (remaining?.mutations.length ?? 0) > 0 || current.contentRevision !== revision
-              ? 'dirty'
-              : 'saved',
-            fileSize: result.size,
-            fileError: null
+            persistedContent: content,
+            ...(convertToUtf8 ? { fileEncoding: 'utf-8' as const } : {}),
+            saveStatus: current.fileContent === content ? 'saved' : 'dirty',
+            fileError: null,
+            ...(resolveConflict ? { pendingAgentReview: null, reviewActive: false } : {})
           }))
           return withProjection(documentsByPath, state.editorLayout)
         })
-        return true
+        const afterSave = get().documentsByPath[key]
+        if (!afterSave || afterSave.fileContent === afterSave.persistedContent) return true
       }
-      if (document.kind !== 'text') return true
-      if (document.fileTruncated) return false
-      const resolveConflict = options.resolveExternalConflict === 'keep-local'
-      if (document.reviewActive && !document.pendingAgentReview) return false
-      if (document.pendingAgentReview && !resolveConflict) return false
-      await flushWriteWorkspaceSaveQueue(workspaceRoot, document.path)
-      const latest = get().documentsByPath[key]
-      if (!latest || latest.documentEpoch !== document.documentEpoch) return true
-      if (latest.fileContent === latest.persistedContent) {
-        set((state) => {
-          const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-            ...current,
-            saveStatus: 'saved',
-            ...(resolveConflict ? { pendingAgentReview: null, reviewActive: false, fileError: null } : {})
-          }))
-          return withProjection(documentsByPath, state.editorLayout)
-        })
-        return true
-      }
-      const content = latest.fileContent
-      const revision = latest.contentRevision
-      set((state) => {
-        const documentsByPath = updateDocument(state.documentsByPath, path, (current) =>
-          current.contentRevision === revision ? { ...current, saveStatus: 'saving' } : current
-        )
-        return withProjection(documentsByPath, state.editorLayout)
-      })
-      const isCurrentSave = (): boolean => {
-        const state = get()
-        return pathsEqual(state.workspaceRoot, workspaceRoot) &&
-          state.documentsByPath[key]?.documentEpoch === latest.documentEpoch
-      }
-      let result: Awaited<ReturnType<typeof window.kunGui.writeWorkspaceFile>>
-      try {
-        result = await enqueueWriteWorkspaceSave({ path: latest.path, workspaceRoot, content })
-      } catch (error) {
-        if (!isCurrentSave()) return false
-        set((state) => {
-          const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-            ...current,
-            saveStatus: 'error',
-            fileError: error instanceof Error ? error.message : String(error)
-          }))
-          return withProjection(documentsByPath, state.editorLayout)
-        })
-        return false
-      }
-      if (!isCurrentSave()) return true
-      if (!result.ok) {
-        set((state) => {
-          const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-            ...current,
-            saveStatus: 'error',
-            fileError: result.message
-          }))
-          return withProjection(documentsByPath, state.editorLayout)
-        })
-        return false
-      }
-      set((state) => {
-        const documentsByPath = updateDocument(state.documentsByPath, path, (current) => ({
-          ...current,
-          persistedContent: content,
-          saveStatus: current.fileContent === content ? 'saved' : 'dirty',
-          fileError: null,
-          ...(resolveConflict ? { pendingAgentReview: null, reviewActive: false } : {})
-        }))
-        return withProjection(documentsByPath, state.editorLayout)
-      })
-      const afterSave = get().documentsByPath[key]
-      if (!afterSave || afterSave.fileContent === afterSave.persistedContent) return true
-    }
-  })
+    })
+  }
 
   return {
     /**
@@ -433,22 +466,30 @@ export function createWriteEditorGroupActions(
         captureActiveCell || document.saveStatus === 'dirty' || document.saveStatus === 'error' ||
         document.saveStatus === 'saving' || document.reviewActive
       )
+      if (!force && lastReference && document?.kind === 'text' && (document.pendingAgentReview || document.reviewActive)) {
+        get().activateTab(groupId, path)
+        return false
+      }
       if (needsDecision && !force) {
         const savable = document.kind === 'text' || document.kind === 'latex' || (
           document.kind === 'office' && document.officePreview?.sourceFormat === 'xlsx'
         )
         if ((snapshot.autoSaveEnabled || captureActiveCell || document.saveStatus === 'saving') && savable) {
-          const saved = await saveDocument(snapshot.workspaceRoot, filePath ?? path, { resolveExternalConflict: 'keep-local' }, document.documentEpoch)
+          const saved = await saveDocument(snapshot.workspaceRoot, filePath ?? path, {}, document.documentEpoch)
           if (!saved) return false
         } else {
-          const saveBeforeClosing = savable && window.confirm(
-            i18n.t('common:writeSaveUnsavedTabConfirm')
-          )
-          if (saveBeforeClosing) {
-            const saved = await saveDocument(snapshot.workspaceRoot, filePath ?? path, { resolveExternalConflict: 'keep-local' }, document.documentEpoch)
+          const unchanged = () => {
+            const live = get()
+            return live.workspaceRoot === rawSnapshot.workspaceRoot && live.fileContent === rawSnapshot.fileContent &&
+              live.documentsByPath[writeDocumentKey(path)] === rawSnapshot.documentsByPath[writeDocumentKey(path)]
+          }
+          const choice = savable ? await chooseUnsaved([path])
+            : await confirmDialog(i18n.t('common:writeCloseUnsavedTabConfirm'), path, i18n.t('common:changesDiscard'),
+              { presentation: 'discard' }) ? 'discard' : 'cancel'
+          if (!unchanged() || choice === 'cancel') return false
+          if (choice === 'save') {
+            const saved = await saveDocument(snapshot.workspaceRoot, filePath ?? path, {}, document.documentEpoch)
             if (!saved) return false
-          } else if (!window.confirm(i18n.t('common:writeCloseUnsavedTabConfirm'))) {
-            return false
           }
         }
       }
@@ -657,6 +698,42 @@ export function createWriteEditorGroupActions(
           }
         })
         return withProjection(documentsByPath, state.editorLayout)
+      })
+    },
+
+    reopenDocumentWithEncoding: async (workspaceRoot, path, encoding) => {
+      const key = writeDocumentKey(path)
+      const original = captureFocusedDocument(get())[key]
+      if (!original || original.kind !== 'text' || original.fileTruncated || original.fileLoading ||
+          original.fileContent !== original.persistedContent || original.saveStatus === 'saving' ||
+          original.reviewActive || original.pendingAgentReview) return false
+      const isCurrent = (): boolean => {
+        const state = get()
+        const doc = captureFocusedDocument(state)[key]
+        return pathsEqual(state.workspaceRoot, workspaceRoot) && doc?.documentEpoch === original.documentEpoch &&
+          doc.contentRevision === original.contentRevision && doc.fileContent === original.fileContent &&
+          doc.persistedContent === original.persistedContent && doc.fileEncoding === original.fileEncoding &&
+          !doc.pendingAgentReview && !doc.reviewActive && !doc.fileTruncated && doc.saveStatus !== 'saving'
+      }
+      return enqueueWriteDocumentOperation(workspaceRoot, path, async (currentPath) => {
+        if (!pathsEqual(path, currentPath) || !isCurrent()) return false
+        const result = await window.kunGui.readWorkspaceFile({ workspaceRoot, path, encoding, rememberEncoding: true })
+          .catch((error: unknown) => ({ ok: false as const, message: error instanceof Error ? error.message : String(error) }))
+        // Do not replace a draft typed while the disk read was outstanding.
+        if (!isCurrent()) return false
+        set((state) => {
+          const documents = updateDocument(state.documentsByPath, path, (doc) => {
+            if (!result.ok) return { ...doc, fileError: result.message }
+            if (result.truncated) return doc
+            return {
+              ...doc, fileEncoding: encoding, fileContent: result.content, persistedContent: result.content,
+              fileSize: result.size, fileError: null, saveStatus: 'saved', selection: emptySelection(),
+              documentEpoch: nextWriteDocumentEpoch(doc.documentEpoch), contentRevision: doc.contentRevision + 1
+            }
+          })
+          return withProjection(documents, state.editorLayout)
+        })
+        return result.ok && !result.truncated
       })
     },
 

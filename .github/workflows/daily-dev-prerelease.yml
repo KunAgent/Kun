@@ -318,6 +318,10 @@ jobs:
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-unpacked/resources
 
+      - name: Smoke final Linux AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -391,6 +395,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           node ./scripts/configure-linux-chrome-sandbox.cjs --resources dist/linux-arm64-unpacked/resources
           npm run smoke:packaged-update-handoff -- --resources dist/linux-arm64-unpacked/resources
+
+      - name: Smoke final Linux ARM64 AppImage desktop Chromium
+        timeout-minutes: 10
+        run: npm run smoke:packaged-extension-appimage
 
       - name: Upload Linux ARM64 artifacts
         uses: actions/upload-artifact@v4

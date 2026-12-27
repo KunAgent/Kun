@@ -7,6 +7,7 @@ import {
 } from './workspace-git.js'
 import type { WorktreeLifecycle } from './worktree-lifecycle.js'
 import { captureIntegrateReviewRevisions } from './review-revision.js'
+import type { ReviewRevision } from '../contracts/review-revision.js'
 import type { TaskWorkspaceStore } from './task-workspace-store.js'
 import {
   type PreservedBranchInfo,
@@ -26,7 +27,13 @@ export type TaskWorkspaceArtifacts = {
   }): Promise<{ meta: { id: string } }>
 }
 
+export type IntegrationBlock = { refusal: 'checks_failed' | 'verdict_required'; userReport: string }
+export type WorkspaceIntegrationGate = (
+  record: TaskWorkspaceRecord, reviewed: ReviewRevision | undefined
+) => Promise<IntegrationBlock | undefined>
+
 export type WorkspaceIntegrationContext = {
+  integrationGate?: WorkspaceIntegrationGate
   store: TaskWorkspaceStore
   lifecycle: WorktreeLifecycle
   artifacts?: TaskWorkspaceArtifacts
@@ -52,6 +59,12 @@ export type TaskWorkspaceIntegrateResult = {
 export class TaskWorkspaceConflictError extends Error {
   constructor(message: string) {
     super(message)
+  }
+}
+
+export class WorkspaceIntegrationBlocked extends TaskWorkspaceConflictError {
+  constructor(readonly block: IntegrationBlock) {
+    super(block.userReport)
   }
 }
 
@@ -189,10 +202,8 @@ export async function integrateTaskWorkspace(
 ): Promise<TaskWorkspaceIntegrateResult> {
   const record = requireRecord(ctx, workspaceId)
   requireWorktree(record)
-  if (!['ready', 'captured', 'conflict'].includes(record.state)) {
-    throw new TaskWorkspaceConflictError(
-      `cannot integrate a task workspace in state ${record.state}`
-    )
+  if (!CAPTURABLE.has(record.state)) {
+    throw new TaskWorkspaceConflictError(`cannot integrate a task workspace in state ${record.state}`)
   }
   const repoRoot = record.repositoryRoot as string
   return ctx.withRepoLock(repoRoot, () =>
@@ -202,11 +213,22 @@ export async function integrateTaskWorkspace(
       if (!CAPTURABLE.has(current.state)) {
         throw new TaskWorkspaceConflictError(`cannot integrate a task workspace in state ${current.state}`)
       }
-      await assertPreviewToken(current, previewToken)
-      const result = mode === 'apply-patch'
-        ? integrateApplyPatch(ctx, current)
-        : integrateMergeBranch(ctx, current)
-      const settled = await result
+      const reviewed = await assertPreviewToken(current, previewToken)
+      // Both manual and manager writes go through this point. Never trust a
+      // preview-time verdict, or stage even the first file before admission.
+      if (current.parallelGroupId !== undefined || current.unitId || current.adeOwnership) {
+        if (!ctx.integrationGate) throw new TaskWorkspaceConflictError('workspace integration quality gate unavailable')
+        const block = await ctx.integrationGate(current, reviewed)
+        if (block) throw new WorkspaceIntegrationBlocked(block)
+        // The repo lock cannot prevent external edits while reading evidence.
+        if (previewToken) await assertPreviewToken(current, previewToken)
+      }
+      if (requireRecord(ctx, workspaceId) !== current) {
+        throw new TaskWorkspaceConflictError('workspace changed during integration review; refresh and retry')
+      }
+      const settled = mode === 'apply-patch'
+        ? await integrateApplyPatch(ctx, current)
+        : await integrateMergeBranch(ctx, current)
       if (settled.record.state === 'integrated') {
         await ctx.onIntegrated?.(settled.record)
       }
@@ -214,7 +236,7 @@ export async function integrateTaskWorkspace(
     }))
 }
 
-async function assertPreviewToken(record: TaskWorkspaceRecord, previewToken?: string): Promise<void> {
+async function assertPreviewToken(record: TaskWorkspaceRecord, previewToken?: string): Promise<ReviewRevision | undefined> {
   if (!previewToken) {
     if ('parallelGroupId' in record && record.parallelGroupId !== undefined) {
       throw new TaskWorkspaceConflictError('parallel workspace integration requires a reviewed preview token')
@@ -225,6 +247,7 @@ async function assertPreviewToken(record: TaskWorkspaceRecord, previewToken?: st
   if (!current.previewToken || current.previewToken !== previewToken) {
     throw new TaskWorkspaceConflictError('integration preview expired; refresh and review both checkouts again')
   }
+  return current.targetRevision
 }
 
 async function integrateApplyPatch(

@@ -75,7 +75,7 @@ describe('renderWorkerUpdates', () => {
 
   it.each(['dispatch_completed', 'review_completed', 'dispatch_failed', 'dispatch_cancelled'] as const)(
     'requires a self-contained answer for %s outside the report data', (kind) => {
-      const rendered = renderWorkerUpdates([notice({ kind }), notice({ noticeId: 'ntc_2' })], 'en')
+      const rendered = renderWorkerUpdates([notice({ kind, dispatchId: 'dsp_9' })], 'en')
       const [data, guidance] = rendered.prompt.split('</kun_worker_updates>')
       expect(data).not.toContain(WORKER_RESULT_GUIDANCE)
       expect(guidance.trim()).toBe(WORKER_RESULT_GUIDANCE)
@@ -83,6 +83,25 @@ describe('renderWorkerUpdates', () => {
       expect(guidance).toContain('what was actually verified and what was not')
       expect(guidance).toContain('do not present partial work as complete')
     })
+
+  it('requires evidence and a current verdict before authorized integration even with a clean review', () => {
+    const { prompt } = renderWorkerUpdates([notice({
+      kind: 'review_completed', workerId: 'wrk_reviewer', dispatchId: 'dsp_9',
+      title: 'Review session expiry', detail: 'No defects found. Browser smoke test skipped.'
+    })], 'en')
+    const [data, guidance] = prompt.split('</kun_worker_updates>')
+    expect(data).toContain('[Review done] Review session expiry dsp_9')
+    expect(guidance).toMatch(/worker_status.*worker_read.*actual diff.*acceptance criteria/)
+    expect(guidance).toMatch(/workspace_run_checks.*approved checks.*current revision/)
+    expect(guidance).toContain('Skipped, stale or unavailable checks are not passes')
+    expect(guidance).toMatch(/workspace_run_checks[\s\S]+worker_verdict[\s\S]+workspace_integrate/)
+    expect(guidance).toContain('Never override a user verdict')
+    expect(guidance).toMatch(/current passed verdict and no failed checks.*workspace_integrate.*existing user authorization/)
+    expect(guidance).toContain('Never integrate research or review-only output')
+    expect(guidance).toContain('never self-approve')
+    expect(guidance).toContain('Only applied or merged means integrated')
+    expect(guidance).toContain('pending_user')
+  })
 
   it.each(['question', 'worker_approval', 'worker_taken_over'] as const)(
     'does not force a result summary for %s alone', (kind) => {

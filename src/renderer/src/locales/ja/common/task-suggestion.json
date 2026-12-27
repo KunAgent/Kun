@@ -2,11 +2,11 @@
   "taskSuggestion": {
     "loading": "提案タスクを読み込み中…",
     "kicker": "提案タスク · 並行実行可",
-    "title": "互いに独立した {{count}} 件のフォローアップタスク",
+    "title": "おすすめのタスク",
     "status": {
       "pending": "未開始 {{count}} 件",
-      "progress": "開始済み {{started}} / {{total}}",
-      "countdown": "{{time}} 以内に応答がなければすべて開始",
+      "progress": "完了 {{done}} / {{total}}",
+      "countdown": "{{time}} 後に {{count}} 件を自動開始",
       "paused": "一時停止中 · 自動では開始しません",
       "settled": "{{count}} 件の提案タスクが終了しました"
     },
@@ -43,14 +43,21 @@
       "startNow": "今すぐ開始",
       "pause": "一時停止",
       "resume": "カウントダウンを再開",
-      "dismiss": "無視",
-      "open": "開く",
+      "dismiss": "すべて無視",
+      "open": "セッションを開く",
       "viewResult": "結果を見る",
       "retry": "再試行",
-      "noWorktree": "ワークツリーなしで",
+      "noWorktree": "ワークツリーなしで再試行",
       "more": "その他の開始方法",
       "details": "概要を表示",
-      "hideDetails": "概要を閉じる"
+      "hideDetails": "概要を閉じる",
+      "changeRoute": "選択したタスクのエージェントとモデルを変更",
+      "apply": "適用",
+      "collapse": "おすすめのタスクを折りたたむ",
+      "pauseToEdit": "一時停止して編集",
+      "select": "タスクを選択",
+      "startOne": "1 件を開始",
+      "startSelected": "{{count}} 件を並行して開始"
     },
     "menu": {
       "session": "新しいセッションで開始",
@@ -67,7 +74,8 @@
       "save": "概要を保存",
       "cancel": "キャンセル",
       "copied": "概要をコピーしました",
-      "listHint": "1 行に 1 項目"
+      "listHint": "1 行に 1 項目",
+      "title": "タスクの概要"
     },
     "options": {
       "worktree": "独立したワークツリー",
@@ -75,10 +83,12 @@
     },
     "meta": {
       "worktreeOn": "タスクごとに独立したワークツリー",
-      "worktreeOff": "タスクは現在のチェックアウトを共有",
-      "hint": "開始した各タスクはこの会話の下のセッションになり、最初のメッセージが概要になります。",
+      "worktreeOff": "現在の作業場所",
+      "hint": "各タスクを個別の子セッションで実行",
       "routeHint": "タスクごとに Agent とモデルを変更できます。変更するとカウントダウンがやり直しになります。",
-      "autoStarted": "応答がなかったため、提案どおり開始しました"
+      "autoStarted": "応答がなかったため、提案どおり開始しました",
+      "mixedWorktrees": "一部は独立ワークツリー",
+      "mixedRoutes": "複数の設定"
     },
     "report": {
       "done": "タスク {{index}} が完了 · {{title}}",

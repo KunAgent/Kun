@@ -152,3 +152,17 @@ describe('closed block splitting', () => {
     expect(html).toContain('data-streamdown="inline-code"')
   })
 })
+
+describe('CJK emphasis', () => {
+  const render = (text: string) => renderToStaticMarkup(createElement(StreamdownAssistant, { text, streaming: false }))
+
+  it('closes bold text that ends with full-width punctuation right before a letter', () => {
+    const html = render('**验证结果：**相关专项测试 145 项通过。')
+    expect(html).not.toContain('**')
+    expect(html).toMatch(/data-streamdown="strong"[^>]*>验证结果：</)
+  })
+
+  it('leaves the same marks alone inside code', () => {
+    expect(render('`**验证结果：**相关`')).toContain('**验证结果：**相关')
+  })
+})

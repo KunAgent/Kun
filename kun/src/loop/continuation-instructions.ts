@@ -1,6 +1,7 @@
 import type { TurnItem } from '../contracts/items.js'
 import type { ThreadGoal, ThreadTodoList } from '../contracts/threads.js'
 import type { ExecutionTaskState } from '../contracts/execution-tasks.js'
+import { hasOpenExecutionTasks } from './execution-task-policy.js'
 import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
 import { GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from '../adapters/tool/goal-tools.js'
 import { EXECUTION_TASK_TOOL_NAMES } from '../adapters/tool/execution-task-tools.js'
@@ -309,25 +310,13 @@ export function isUserDirectedNoToolText(text: string): boolean {
   return USER_DIRECTED_QUESTION_OR_BLOCKER_PATTERNS.some((pattern) => pattern.test(trimmed))
 }
 
-export function todoContinuationInstruction(todos: ThreadTodoList | undefined, tasks?: ExecutionTaskState): string | null {
-  const items = tasks ? tasks.tasks.filter((task) => !['succeeded', 'cancelled'].includes(task.status)).map((task) => ({
-    content: `${task.title} (id=${task.id}, revision=${task.revision}, owner=${task.ownerThreadId})${task.reason ? `: ${task.reason}` : ''}`,
-    status: task.status, source: task.planSource
-  })) : todos?.items ?? []
-  if (items.length === 0) return null
-  const rows = items.slice(0, 50).map((item, index) => {
-    const source = item.source?.kind === 'plan' ? ` source=plan:${item.source.relativePath}` : ''
-    return `${index + 1}. [${item.status}] ${escapeXmlText(item.content)}${source}`
-  })
-  return [
-    'This is a bounded progress projection; task_list and task_get provide canonical execution tasks and revisions.',
-    'Use task_create and task_update for atomic changes. Never replace the whole task list. Preserve owners and dependencies; completion requires evidence.',
-    'Saved plan checkboxes are a projection, not execution authority. Legacy in-progress records require explicit recovery. Task state does not start background work or complete a Goal.',
-    '',
-    '<thread_todos>',
-    ...rows,
-    '</thread_todos>'
-  ].join('\n')
+/** Keep one stable recovery hint, not a new snapshot of every title and
+ * revision on each update. The task tools remain the canonical read path. */
+export function todoContinuationInstruction(
+  todos: ThreadTodoList | undefined, tasks: ExecutionTaskState | undefined, tools: readonly { name: string }[]
+): string | null {
+  if (!tools.some(tool => tool.name === 'task_list') || !hasOpenExecutionTasks(todos, tasks)) return null
+  return 'This thread has unfinished execution tasks. For related work, use task_list for current IDs, owners and revisions. Tasks do not authorize execution or automatic recovery.'
 }
 
 function escapeXmlText(value: string): string {
@@ -366,7 +355,8 @@ export function userInputUnavailableInstruction(): string {
 
 export function allowedToolNamesWithGuiStateTools(
   allowedToolNames: readonly string[] | undefined,
-  activeGoal: boolean
+  activeGoal: boolean,
+  executionTaskToolsRequested: boolean
 ): readonly string[] | undefined {
   if (!allowedToolNames) return allowedToolNames
   const next = new Set(allowedToolNames)
@@ -374,7 +364,9 @@ export function allowedToolNamesWithGuiStateTools(
     next.add(GET_GOAL_TOOL_NAME)
     next.add(UPDATE_GOAL_TOOL_NAME)
   }
-  for (const name of EXECUTION_TASK_TOOL_NAMES) next.add(name)
+  if (executionTaskToolsRequested) {
+    for (const name of EXECUTION_TASK_TOOL_NAMES) next.add(name)
+  }
   return [...next]
 }
 

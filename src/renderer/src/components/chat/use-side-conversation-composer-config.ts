@@ -20,7 +20,7 @@ function seedConfig(parentThreadId: string | null): SideComposerConfig {
     model,
     providerId: useParent ? defaultSideProviderId(state, parentId, model) : state.composerProviderId,
     reasoningEffort: state.composerReasoningEffort || 'auto',
-    fastMode: state.composerFastMode ?? false
+    fastMode: false
   }
 }
 

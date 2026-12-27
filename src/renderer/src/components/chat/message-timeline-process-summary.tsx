@@ -28,11 +28,11 @@ import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { isExternalLocalImagePreviewPath } from '../../lib/workspace-text-preview'
 import {
-  blockHasPendingRuntimeWork,
   isBackgroundShellNoticeBlock,
   isBackgroundSubagentNoticeBlock,
   isWorkerUpdateNoticeBlock
 } from './message-timeline-turns'
+import { isFastContextToolBlock } from './fast-context-card-copy'
 import { formatDuration, isBackgroundShellCommandBlock } from './message-timeline-tools'
 import {
   processSectionHasActiveWork,
@@ -43,7 +43,8 @@ import {
   toolFilePath,
   toolNameForBlock
 } from './message-timeline-process-detail'
-import { summarizeToolLiveAction, xGrokActionKey } from './message-timeline-tool-action'
+import { readChildMeta } from './subagent-call-card-support'
+import { xGrokActionKey } from './message-timeline-tool-action'
 
 export function ProcessGlyph({
   Icon,
@@ -66,7 +67,7 @@ export function describeProcessSection(
 ): string {
   if (section.kind === 'reasoning') {
     if (opts.processing && processSectionHasActiveWork(section, true)) {
-      return t('thinkingNow')
+      return t('thinkingLabel')
     }
     if (
       opts.singleReasoningSection &&
@@ -84,22 +85,9 @@ export function describeProcessSection(
     return t('processTextLabel')
   }
 
+  // The turn's bottom status row owns the live phase; the header only recaps.
   if (opts.processing && processSectionHasActiveWork(section, true)) {
-    const activeBlock = [...section.blocks].reverse().find(
-      (block) =>
-        block.id === 'live-reasoning' ||
-        block.id === 'live-assistant' ||
-        blockHasPendingRuntimeWork(block)
-    )
-    const phase = activeBlock
-      ? activeBlock.kind === 'reasoning'
-        ? t('thinkingNow')
-        : activeBlock.kind === 'tool'
-          ? t('workingToolAction', { action: summarizeToolLiveAction(activeBlock, t) })
-          : describeProcessBlock(activeBlock, t)
-      : t('processing')
-    const workSummary = summarizeProcessWork(section.blocks, t)
-    return workSummary ? `${phase} · ${workSummary}` : phase
+    return summarizeProcessWork(section.blocks, t) || t('processSteps', { count: section.blocks.length })
   }
 
   if (section.blocks.length === 1) {
@@ -109,24 +97,37 @@ export function describeProcessSection(
   return summarizeProcessWork(section.blocks, t) || t('processSteps', { count: section.blocks.length })
 }
 
-/** Keep the source visible even when the entire turn is folded. */
-export function xLookupSummary(blocks: ChatBlock[], t: (key: string, opts?: Record<string, unknown>) => string): string {
-  const tools = blocks.filter((block): block is ToolBlock => block.kind === 'tool' && Boolean(xGrokActionKey(block)))
-  if (tools.length !== 1) return tools.length ? summarizeProcessWork(tools, t) : ''
-  const tool = tools[0]
-  const label = t(xGrokActionKey(tool)!)
-  if (tool.meta?.toolCallSuppressed) return `${label} · ${t('toolStateNotRun')}`
-  const state = readToolPresentation(tool).state
-  if (state === 'failed') return `${label} · ${t('toolStateFailed')}`
-  if (state === 'canceled') return `${label} · ${t('toolStateCanceled')}`
-  return state === 'completed' ? label : ''
+type TranslateSummary = (key: string, opts?: Record<string, unknown>) => string
+
+export type TurnWorkSummary = {
+  activity: string
+  outcomes: string[]
 }
 
-/** A compact, activity-based recap for a collapsed process phase. */
-export function summarizeProcessWork(
-  blocks: ChatBlock[],
-  t: (key: string, opts?: Record<string, unknown>) => string
-): string {
+/** Section headers do not truncate. Always put step outcomes first there, too. */
+export function summarizeProcessWork(blocks: ChatBlock[], t: TranslateSummary): string {
+  const { activity, outcomes } = turnWorkSummary(blocks, t)
+  return [...outcomes, activity].filter(Boolean).join(' · ')
+}
+
+/** Keep the outcome of individual calls separate from both activity and the final turn state. */
+export function turnWorkSummary(blocks: ChatBlock[], t: TranslateSummary): TurnWorkSummary {
+  // A single native lookup has its own source and outcome labels in Rooms.
+  // Never derive them from a raw title, query or result.
+  const tools = blocks.filter((block): block is ToolBlock => block.kind === 'tool')
+  if (tools.length === 1) {
+    const [tool] = tools
+    const key = xGrokActionKey(tool)
+    if (key) {
+      const activity = t(key)
+      if (tool.meta?.toolCallSuppressed) return { activity, outcomes: [t('toolStateNotRun')] }
+      const state = readToolPresentation(tool).state
+      if (state === 'failed') return { activity, outcomes: [t('toolStateFailed')] }
+      if (state === 'canceled') return { activity, outcomes: [t('toolStateCanceled')] }
+      if (state === 'completed') return { activity, outcomes: [] }
+    }
+  }
+
   const readFiles = new Set<string>()
   let searchCount = 0
   const xActions = new Map<string, number>()
@@ -139,6 +140,7 @@ export function summarizeProcessWork(
   let approvalCount = 0
   let failedCount = 0
   let canceledCount = 0
+  let recoveredCount = 0
 
   for (const block of blocks) {
     if (block.kind === 'approval' || block.kind === 'approval_review') {
@@ -146,13 +148,22 @@ export function summarizeProcessWork(
       continue
     }
     if (block.kind !== 'tool') continue
-    const presentation = readToolPresentation(block)
     if (block.meta?.toolCallSuppressed) {
       notRunCount += 1
       continue
     }
+    const presentation = readToolPresentation(block)
+    // A later success with the same tool name is not evidence of a retry.
+    if (presentation.state === 'completed' && block.meta?.child) {
+      const child = readChildMeta(block)
+      if (child.childStatus === 'completed' && (child.proactiveRetry?.count ?? 0) > 0) recoveredCount += 1
+    }
     if (presentation.state === 'failed') failedCount += 1
     if (presentation.state === 'canceled') canceledCount += 1
+    if (isFastContextToolBlock(block)) {
+      searchCount += 1
+      continue
+    }
     const xAction = xGrokActionKey(block)
     if (xAction) {
       // Live work already has a phase label. Only recap settled lookups.
@@ -172,6 +183,9 @@ export function summarizeProcessWork(
     if (block.toolKind === 'file_change' || ['edit', 'write', 'delete', 'move'].includes(presentation.kind)) {
       fileKeys.forEach((path) => editedFiles.add(path))
     } else if (block.toolKind === 'command_execution' || presentation.kind === 'shell' || presentation.kind === 'execute') {
+      // The live phase already describes the current command. The past-tense
+      // recap must not count it, or calls still waiting for dispatch, as run.
+      if (presentation.state === 'running' || presentation.state === 'pending') continue
       if (isBackgroundShellCommandBlock(block)) {
         backgroundCommandCount += 1
       } else {
@@ -221,16 +235,18 @@ export function summarizeProcessWork(
     parts.push(toolCount === 1 ? t('groupUsedTool') : t('groupUsedTools', { count: toolCount }))
   }
   if (fetchedPages.size > 0) parts.push(t('toolSummaryFetched', { count: fetchedPages.size }))
-  if (notRunCount > 0) parts.push(t('toolSummaryNotRun', { count: notRunCount }))
-  if (failedCount > 0) parts.push(t('toolSummaryFailed', { count: failedCount }))
-  if (canceledCount > 0) parts.push(t('toolSummaryCanceled', { count: canceledCount }))
   if (approvalCount > 0) {
     parts.push(
       approvalCount === 1 ? t('groupApproval') : t('groupApprovals', { count: approvalCount })
     )
   }
 
-  return parts.join(' · ')
+  const outcomes: string[] = []
+  if (failedCount) outcomes.push(t('toolSummaryFailed', { count: failedCount }))
+  if (canceledCount) outcomes.push(t('toolSummaryCanceled', { count: canceledCount }))
+  if (notRunCount) outcomes.push(t('toolSummaryNotRun', { count: notRunCount }))
+  if (recoveredCount) outcomes.push(t('toolSummaryRecovered', { count: recoveredCount }))
+  return { activity: parts.join(' · '), outcomes }
 }
 
 export function isReadToolBlock(block: ToolBlock): boolean {

@@ -4,6 +4,7 @@ import { CANVAS_LABEL_TYPES, canvasBindingId, canvasFrameName, canvasRecord, isC
 export type StoredElement = Record<string, unknown> & { id: string; type: string }
 
 export type StoredBoard = {
+  animation?: import('../shared/canvas-animation').CanvasAnimation
   boardId: string
   title: string
   revision: number

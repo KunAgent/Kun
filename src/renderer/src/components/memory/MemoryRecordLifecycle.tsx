@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { CoreMemoryRecordJson } from '../../agent/kun-contract'
 import { applyMemoryLifecycle, loadMemoryHistory, type MemoryLifecycleAction } from '../../agent/kun-runtime-memory-lifecycle'
 import { MemoryEvidence } from './MemoryEvidence'
+import { canUseTimeline, MemoryTimeline } from './MemoryTimeline'
 import { MemoryHistory } from './MemoryHistory'
 import { MemoryDestructiveConfirmation } from './MemoryDestructiveConfirmation'
 import '../rooms/agents.css'
@@ -21,14 +22,16 @@ export function MemoryRecordLifecycle({ record, onChanged }: { record: CoreMemor
   }
   return <section className="agent-memory-entry" aria-label={t('memoryHistory')}>
     <p className="rooms-run-note">{t('memoryRevision', { revision: record.revision ?? 1 })}{record.projectIdentity ? ' · ' + record.projectIdentity : ''}</p>
-    <MemoryEvidence sources={record.sources} consolidation={record.consolidation} />
-    <MemoryHistory content={record.content} history={record.history} busy={busy} loadHistory={() => loadMemoryHistory(record)}
-      onRollback={!record.deletedAt && !record.supersededAt ? (targetRevision) => mutate({ action: 'rollback', targetRevision }) : undefined} />
-    <details><summary>{t('memoryAdvancedActions')}</summary>
+    {record.timelineBodyUnavailable ? <p className="rooms-run-note" role="status">{t('mtBodyUnavailableHint')}</p>
+      : <MemoryEvidence sources={record.sources} consolidation={record.consolidation} />}
+    {canUseTimeline(record) ? <MemoryTimeline record={record} busy={busy || !!confirmation} onChanged={onChanged} /> : null}
+    {!record.timelineBodyUnavailable ? <MemoryHistory content={record.content} history={record.history} busy={busy} loadHistory={() => loadMemoryHistory(record)}
+      onRollback={!record.timelineManaged && !record.deletedAt && !record.supersededAt ? (targetRevision) => mutate({ action: 'rollback', targetRevision }) : undefined} /> : null}
+    <details open={record.timelineBodyUnavailable}><summary>{t('memoryAdvancedActions')}</summary>
       <p className="rooms-run-note">{t('memoryDisableHint')}</p>
       <div className="agent-memory-actions">
         {!record.deletedAt ? <>
-          <button type="button" disabled={busy} onClick={() => void mutate({ action: record.disabledAt ? 'restore' : 'disable' })}>{t(record.disabledAt ? 'agentsRestore' : 'agentsDisable')}</button>
+          <button type="button" disabled={busy || (!!record.disabledAt && record.timelineBodyUnavailable)} onClick={() => void mutate({ action: record.disabledAt ? 'restore' : 'disable' })}>{t(record.disabledAt ? 'agentsRestore' : 'agentsDisable')}</button>
           <button type="button" disabled={busy} onClick={() => setConfirmation('forget')}>{t('agentsForget')}</button>
         </> : null}
         <button type="button" disabled={busy} onClick={() => setConfirmation('erase')}>{t('memoryErase')}</button>

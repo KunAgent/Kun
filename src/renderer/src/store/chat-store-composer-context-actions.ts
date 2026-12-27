@@ -2,11 +2,14 @@ import { MAX_COMPOSER_CONTEXT_ATTACHMENTS } from '@kun/extension-api'
 import { workspaceRootScopeKey } from '../lib/workspace-path'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 
-function activeWorkspaceRoot(state: ChatState): string {
-  const threadWorkspace = state.activeThreadId
-    ? state.threads.find((thread) => thread.id === state.activeThreadId)?.workspace
-    : undefined
-  return threadWorkspace?.trim() || state.workspaceRoot?.trim() || ''
+export function composerThread(state: ChatState, threadId: string) {
+  return state.threads.find(thread => thread.id === threadId) ??
+    state.adeThreads?.find(thread => thread.id === threadId)
+}
+
+export function composerWorkspaceRoot(state: ChatState, threadId = state.activeThreadId): string {
+  const thread = threadId ? composerThread(state, threadId) : undefined
+  return thread?.workspace?.trim() || state.workspaceRoot?.trim() || ''
 }
 
 function eventMatchesCurrentComposer(
@@ -15,7 +18,7 @@ function eventMatchesCurrentComposer(
   threadId?: string
 ): boolean {
   if (state.route !== 'chat' && state.route !== 'ade') return false
-  if (workspaceRootScopeKey(workspaceRoot) !== workspaceRootScopeKey(activeWorkspaceRoot(state))) {
+  if (workspaceRootScopeKey(workspaceRoot) !== workspaceRootScopeKey(composerWorkspaceRoot(state))) {
     return false
   }
   return !threadId || threadId === state.activeThreadId

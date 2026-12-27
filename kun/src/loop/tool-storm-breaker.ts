@@ -21,7 +21,7 @@ const INTERACTIVE_TOOL_NAMES = new Set(['request_user_input', 'user_input'])
  * State is turn-scoped, not context-window-scoped.
  */
 export class ToolStormBreaker {
-  private readonly failures = new Map<string, { count: number; notePath?: string; lastError?: string }>()
+  private readonly failures = new Map<string, { count: number; notePath?: string; lastError?: string; retrievalTimeout?: boolean }>()
   private readonly interactiveThreshold: number
   private readonly browserDuplicateThreshold: number
   private interactiveCount = 0
@@ -41,6 +41,9 @@ export class ToolStormBreaker {
 
   inspect(call: ToolCallLike): { suppress: boolean; reason?: string } {
     const failure = this.failures.get(toolCallFingerprint(call))
+    if (failure?.retrievalTimeout) {
+      return { suppress: true, reason: 'This exact Fast Context request timed out. Use available local read, grep, LSP or repo_map tools for a scoped fallback, or narrow the question.' }
+    }
     if (failure && failure.count >= FAILED_CALL_THRESHOLD) {
       const lastError = failure.lastError ? ` Last error: ${failure.lastError}` : ''
       return {
@@ -85,7 +88,11 @@ export class ToolStormBreaker {
     if (item.isError) {
       const previous = this.failures.get(fingerprint)
       if (!previous && this.failures.size >= MAX_FAILED_CALLS) return
+      const retrieval = item.output as { launcher?: string; status?: string; failure?: { category?: string } } | null
+      const retrievalTimeout = call.toolName === 'fast_context' && item.toolName === call.toolName &&
+        retrieval?.launcher === 'fast_context' && retrieval.status === 'failed' && retrieval.failure?.category === 'timeout'
       this.failures.set(fingerprint, {
+        ...(retrievalTimeout ? { retrievalTimeout: true } : {}),
         count: Math.min(FAILED_CALL_THRESHOLD, (previous?.count ?? 0) + 1),
         lastError: summarizeToolError(item.output),
         ...(call.toolName === 'notes_read_file' && typeof call.arguments.path === 'string'

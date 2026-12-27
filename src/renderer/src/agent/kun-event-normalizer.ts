@@ -1,3 +1,4 @@
+import { userInputReceipt } from './user-input-receipt'
 import type { AdeHarnessSessionState } from '@shared/ade-harnesses'
 import type { CoreChildRuntimeMetadataJson, CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
 import type {
@@ -197,16 +198,22 @@ function normalizeKunRuntimeEventPayload(
     }
     case 'user_input_resolved': {
       const answers = deps.userInputAnswers(event.answers)
-      const status = event.status === 'cancelled'
+      const receipt = userInputReceipt(event.status, event.answeredBy, event.timestamp)
+      const questions = (receipt.answeredBy === 'mobile' || receipt.answeredBy === 'remote') &&
+        (event.inputId || event.itemId) ? deps.userInputRequest(event).questions : []
+      const status = event.status === 'cancelled' || event.status === 'aborted'
         ? 'cancelled'
         : event.status === 'timeout'
           ? 'timeout'
-          : 'submitted'
+          : event.status === 'failed' || event.status === 'error' ? 'error' : 'submitted'
       return [{
         type: 'user_input_status_changed',
         payload: {
           itemId: event.itemId ?? event.inputId ?? `input_${event.seq ?? 'unknown'}`,
+          ...(event.inputId ? { requestId: event.inputId } : {}),
           status,
+          ...receipt,
+          ...(questions.length ? { questions, turnId: event.turnId } : {}),
           ...(answers ? { answers } : {})
         }
       }]

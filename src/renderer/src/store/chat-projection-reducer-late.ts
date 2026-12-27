@@ -1,3 +1,5 @@
+import { withoutAwaitingUserInput } from './awaiting-user-input-registry'
+import { hasLivePendingUserInput } from './chat-store-runtime-helpers'
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
 import { restoredLiveProjection } from './chat-store-live-projection'
 import {
@@ -472,6 +474,10 @@ export function reduceLateChatProjection(
       return {
         ...(snapshotTurnIsCurrent ? { lastContextSnapshot: restoredThreadContextSnapshot(snapshot.threadId, snapshot.contextSnapshot, state.lastContextSnapshot) } : {}),
         blocks: reconciledBlocksResult.blocks,
+        ...(snapshotTurnIsCurrent && state.awaitingUserInputThreadIds?.[snapshot.threadId] &&
+          !hasLivePendingUserInput(reconciledBlocksResult.blocks)
+          ? { awaitingUserInputThreadIds: withoutAwaitingUserInput(state.awaitingUserInputThreadIds, snapshot.threadId) }
+          : {}),
         ...reconciledBlocksResult.historyPatch,
         // A tagged detail fetch can observe a newer stream high-water while
         // still being merged only into its older turn. Advancing the cursor in
@@ -484,6 +490,7 @@ export function reduceLateChatProjection(
           ? {
               busy: false,
               busyUnconfirmed: false,
+              turnStop: null,
               currentTurnId: null,
               currentTurnOrchestration: null,
               currentTurnUserId: null
@@ -556,6 +563,7 @@ export function reduceLateChatProjection(
         ...finalizeTurnTimingAt(state, context.now),
         error: null,
         currentTurnId: null,
+        turnStop: null,
         lastSettledTurnId: settledId ? `${threadId ?? ''}:${settledId}` : state.lastSettledTurnId ?? null,
         currentTurnStartedAtMs: null,
         currentTurnOrchestration: null,
@@ -585,15 +593,24 @@ export function reduceLateChatProjection(
       const detail = context.runtimeErrorDetail(error)
       const terminal = options?.terminal === true
       const conversationScoped = options?.scope === 'conversation'
+      // Transport cancellation (e.g. "request aborted") is not a turn terminal.
+      // Retain the legacy explicit turn-abort signal outside a pending stop.
       const interrupted = context.isInterruptSettledError(error, message)
-      const shouldSettle = terminal || !state.busy || interrupted
+      const legacyAbort = !state.turnStop && /^turn (aborted|cancelled|canceled|interrupted)$/i.test(message)
+      if (state.busy && !terminal && !legacyAbort) {
+        return {
+          busyUnconfirmed: true,
+          error: conversationScoped ? null : message,
+          runtimeErrorDetail: conversationScoped ? null : detail || null
+        }
+      }
       const settledCurrentTurn = state.busy || Boolean(state.currentTurnId)
       const patch = flushLiveProjection(state, context.now, {
         ...finalizeTurnTimingAt(state, context.now),
         error: interrupted || conversationScoped ? null : message,
         runtimeErrorDetail: interrupted || conversationScoped ? null : detail || null
       })
-      if (!shouldSettle) return patch
+      patch.turnStop = null
       if (settledCurrentTurn) patch.usageRefreshKey = state.usageRefreshKey + 1
       const failedSettledId = turnId ?? state.currentTurnId
       patch.busy = false

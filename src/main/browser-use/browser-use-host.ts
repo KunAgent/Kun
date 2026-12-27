@@ -14,6 +14,7 @@ import {
 import { expandHomePath } from '../settings-store'
 import { appendBrowserUseAuditLine } from './browser-use-audit-log'
 import { BrowserUseBridgeService, type BrowserUseBridgeLaunch } from './browser-use-bridge-service'
+import { CanvasBrowserHost } from './canvas-browser-host'
 import { BrowserUseManager } from './browser-use-manager'
 
 type BrowserUseHostOptions = {
@@ -31,6 +32,10 @@ let lifecycleQueue: Promise<void> = Promise.resolve()
 let hostShuttingDown = false
 let lastIssuedBinding: BrowserUseBridgeLaunch | undefined
 
+export const canvasBrowserHost = new CanvasBrowserHost(
+  () => currentSettings ?? disabledSettings(), queueAuditWrite
+)
+
 export function configureBrowserUseHost(options: BrowserUseHostOptions): BrowserUseManager {
   hostShuttingDown = false
   lastIssuedBinding = undefined
@@ -43,7 +48,7 @@ export function configureBrowserUseHost(options: BrowserUseHostOptions): Browser
       onState: publishUnboundState,
       onAudit: queueAuditWrite
     })
-    bridge = new BrowserUseBridgeService(manager)
+    bridge = new BrowserUseBridgeService(manager, undefined, canvasBrowserHost)
   }
   return manager
 }
@@ -54,6 +59,7 @@ export function updateBrowserUseHostSettings(settings: AppSettingsV1): void {
     currentSettings,
     nextSettings
   )
+  if (JSON.stringify(currentSettings) !== JSON.stringify(nextSettings)) canvasBrowserHost.revokeAll('policy_changed')
   currentSettings = nextSettings
   currentAuditPath = browserUseAuditPath(settings)
   if (resetSessions && bridge) {
@@ -121,6 +127,7 @@ export async function reconcileBrowserUseHostForRuntime(
       currentSettings,
       nextSettings
     )
+    if (JSON.stringify(currentSettings) !== JSON.stringify(nextSettings)) canvasBrowserHost.revokeAll('policy_changed')
     currentSettings = nextSettings
     currentAuditPath = browserUseAuditPath(settings)
     if (resetSessions) await bridge?.stop()
@@ -143,6 +150,7 @@ export function beginBrowserUseHostShutdown(): BrowserUseBridgeLaunch | undefine
   const owner = lastIssuedBinding
   if (hostShuttingDown) return owner
   hostShuttingDown = true
+  canvasBrowserHost.guests.closeAll()
   void queueLifecycle(async () => {
     await bridge?.stop()
   })

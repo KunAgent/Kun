@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PAPER_RESEARCH_VALUES, paperProjectSchema } from '../../../shared/paper/paper-meta-v2'
 import {
   MAX_PATH_LENGTH,
   trimmedString
@@ -24,6 +25,10 @@ const metaPatchSchema = z
     doi: z.string().max(200).nullable().optional(),
     tags: z.array(z.string().max(40)).max(32).optional(),
     status: z.enum(['unread', 'reading', 'read']).optional(),
+    projectChange: z.object({ name: paperProjectSchema, add: z.boolean() }).strict().optional(),
+    researchValue: z.enum(PAPER_RESEARCH_VALUES).optional(),
+    researchNote: z.string().max(1000).nullable().optional(),
+    usedInWriting: z.boolean().optional(),
     rating: z.number().int().min(1).max(5).nullable().optional(),
     pdfFile: z.string().max(MAX_PATH_LENGTH).nullable().optional(),
     needsReview: z.boolean().optional()
@@ -76,7 +81,10 @@ export const paperTrashUnitPayloadSchema = z
 export const paperDownloadPdfPayloadSchema = z
   .object({
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
-    unitDir: unitDirSchema
+    unitDir: unitDirSchema,
+    expectedImportedAt: z.string().max(80).optional(),
+    pdfUrl: z.string().max(2_000).regex(/^https:\/\/\S+$/i).optional(),
+    doi: z.string().max(300).regex(/^10\.\d{4,9}\/\S+$/).optional()
   })
   .strict()
 
@@ -90,6 +98,7 @@ export const paperLocalStateWritePayloadSchema = z
     unitRelDir: z.string().trim().min(1).max(MAX_PATH_LENGTH),
     patch: z
       .object({
+        favoriteFor: z.string().max(80).nullable().optional(),
         lastOpenedAt: z.string().max(80).optional(),
         lastPage: z.number().int().min(1).max(100_000).nullable().optional(),
         pageCount: z.number().int().min(1).max(100_000).nullable().optional()

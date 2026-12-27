@@ -69,7 +69,7 @@ export interface AgentSdkRuntimeFactoryDeps {
    * cached providerConfig.apiKey material is never a fallback because another
    * Runtime may have installed a durable replacement fence.
    */
-  resolveCredentialSource?: (sourceId: string) => Promise<{ apiKey: string } | null>
+  resolveCredentialSource?: (sourceId: string, expectedAccountId?: string) => Promise<{ apiKey: string } | null>
   /** Resolves a turn's image attachments so they can be forwarded to the model. */
   attachmentStore?: AttachmentStore
   /** Skill engine — injects the available-skills catalog + activated skills per turn. */

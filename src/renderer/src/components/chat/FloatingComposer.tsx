@@ -48,7 +48,8 @@ import {
   parseGoalCommand,
   parseNewCommand,
   parseResearchCommand,
-  parseReviewCommand
+  parseReviewCommand,
+  swarmCommandHint
 } from './floating-composer-commands'
 import {
   formatCompactNumber,
@@ -97,6 +98,7 @@ import { canAcceptComposerFileDrop, routeComposerFileDrop } from './composer-fil
 import { useComposerSendKeySetting } from '../../lib/composer-send-key-settings'
 import { isComposerSendHotkey } from '@shared/app-settings'
 import { selectGraphPlanningCorrectionDraft, useGraphStore } from '../../graph/graph-store'
+import { isAgentTreeGoal } from '../../../../../kun/src/shared/ultra-routing'
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_CONTEXT_CHIPS,
@@ -118,6 +120,7 @@ import { useGoalElapsedLabel } from './use-goal-elapsed'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import { FloatingComposerApprovalPanel } from './FloatingComposerApprovalPanel'
 import { FloatingComposerStackView } from './FloatingComposerStackView'
+import { ThreadAgentRecovery } from './ThreadAgentRecovery'
 import { useComposerInterrupt } from './use-composer-interrupt'
 import { FloatingComposerTaskProfile } from './FloatingComposerTaskProfile'
 import { FloatingComposerTaskSurfacePicker } from './FloatingComposerTaskSurfacePicker'
@@ -367,9 +370,13 @@ export function FloatingComposer({
   const canEditComposer = !disabled && !hydratingActiveThread && (route === 'claw' ? clawHasInboundConversation : true)
   const canCompose = !disabled && !hydratingActiveThread && runtimeReady &&
     (route === 'claw' ? clawHasInboundConversation : (hasActiveThread || !!effectiveWorkspaceRoot))
-  // Code's split controls configure the next submission. The active turn has
-  // already captured its model and reasoning effort, so busy must not lock them.
-  const canChangeModel = canCompose && (side ? !busy : modelControlVariant === 'split' || !busy)
+  // In a live main chat only the footer may stage a route change. Direct picks
+  // must not bypass terminal confirmation or change the route under a queue.
+  const liveChat = route === 'chat' && activeThreadIdOverride === undefined && !!activeThreadId && !side
+  const canChangeModel = canCompose && (liveChat ? !busy && !queuedMessages.length
+    : !busy || (!side && modelControlVariant === 'split'))
+  // Speed is captured at submission; changing it cannot retarget running or queued turns.
+  const canChangeSpeed = liveChat ? canCompose : canChangeModel
   const canSend = canCompose && (
     input.trim().length > 0 ||
     (attachmentUploadEnabled && attachments.length > 0) ||
@@ -406,6 +413,12 @@ export function FloatingComposer({
   )
   const runningGraphTurn = showCodeExecutionControls && graphEnabled && busy &&
     currentTurnOrchestration === 'graph' && !graphPlanningNeedsCorrection
+  const graphTurnId = useChatStore((s) => runningGraphTurn && !side ? s.currentTurnId : null)
+  const swarmPhase = useGraphStore((state) => {
+    if (!graphTurnId) return null
+    const draft = state.drafts.find(({ draft }) => draft.threadId === activeThreadId && draft.sourceTurnId === graphTurnId)?.draft
+    return draft && isAgentTreeGoal(draft.goal) ? draft.status : null
+  })
   const canCreateNewThread = runtimeReady && route !== 'claw' && Boolean(effectiveWorkspaceRoot) && Boolean(onNewCommand)
   const showGoalMenuOption = showCodeExecutionControls && route !== 'claw' && route !== 'write' && route !== 'papers', canOpenGoalPanel = canCompose && showGoalMenuOption
   const canRunReview = adeComposer.harnessId === 'kun' && canCompose && route !== 'claw' && Boolean(onReviewCommand)
@@ -503,6 +516,8 @@ export function FloatingComposer({
     canCreateNewThread,
     workspaceRoot: effectiveWorkspaceRoot,
     hasPlanCommand: showPlanMenuOption,
+    swarmHint: showCodeExecutionControls && taskSurface === 'code' && !side && onOrchestrationChange
+      ? swarmCommandHint(graphEnabled, mode) : undefined,
     hasBtwCommand: Boolean(onBtwCommand),
     hideBtwCommand,
     hasReviewCommand: adeComposer.harnessId === 'kun' && Boolean(onReviewCommand),
@@ -748,7 +763,7 @@ export function FloatingComposer({
     PauseCircle, Pencil, PlayCircle, Plus, Puzzle, Send, Share2, Sparkles,
     Square, Target, Trash2, TypeIcon, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread,
     activeThreadGoal, activeThreadId, activeThreadTodos, adeComposer, adeComposerEnabled, attachmentUploadBusy, attachmentUploadEnabled, attachmentUploadError, attachments, busy, canChangeModel,
-    canCompose, canEditComposer, canOpenComposerMenu, canOpenGoalPanel, canPickAttachment, canPickDesignReference, canPickFileReference,
+    canChangeSpeed, canCompose, canEditComposer, canOpenComposerMenu, canOpenGoalPanel, canPickAttachment, canPickDesignReference, canPickFileReference,
     canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode, composerSpeedTier,
     composerMenuButtonRef, composerMenuOpen, composerMenuPanelRef, composerShellRef, composerModel, composerModelGroups: adeComposer.modelGroups ?? composerModelGroups, composerPickList: adeComposer.pickList ?? composerPickList, composerProviderId: adeComposer.modelGroupId ?? composerProviderId, composerReasoningEffort,
     ...collaboration,
@@ -781,7 +796,7 @@ export function FloatingComposer({
     onRemoveQueuedMessage, onToggleWorktreeMode, onWorktreeBranchChange, openSettings, orchestration, pendingUserInputBlock, placeholder, primaryActionDisabled,
     primaryActionLabel, primaryActionLoading, promptEnhance, queuedMessages,
     pendingApprovals,
-    route, runningGraphTurn, runtimeReady, setActiveThreadGoalStatus, setGoalInputMode, setGoalPanelOpen, setInput, showComposerMenuButton,
+    route, runningGraphTurn, swarmPhase, runtimeReady, setActiveThreadGoalStatus, setGoalInputMode, setGoalPanelOpen, setInput, showComposerMenuButton,
     showAutoPlanBuildMenuOption, showCodeExecutionControls, showExecutionSettingsPicker, showGoalFloater, showGoalMenuOption, showGraphMenuOption, showGraphProgress, showPlanMenuOption, showProviderInModelLabel, showTodoProgress, showToolbarStartControls, showUsageHistoryFooter,
     showVoiceDictation, showWorkspaceControls, side, slashCommandMenu, slashQuery, stretchModelPicker, t, threadUsage: displayThreadUsage, primaryActionKind,
     taskSurface, taskSurfaceLocked, emptyTaskLayout, onTaskSurfaceChange, onNewRequirement, agentSwitcher, threadUsageState, timingThreadUsage, useWorktreePool, userInput, worktreeBranch
@@ -796,6 +811,11 @@ export function FloatingComposer({
         ? 'ds-floating-composer ds-no-drag pointer-events-auto w-full pb-0 pt-0'
         : 'ds-floating-composer ds-no-drag ds-chat-column-inset ds-chat-content-max-width pointer-events-auto w-full pb-3 pt-0'}
     >
+      {!side && (route === 'chat' || route === 'ade') && canCompose && !busy && !activeThreadArchived &&
+        !input.trim() && !composerInterrupt && activeThread && !activeThread.executionUnit && !activeThread.roomContext &&
+        !activeThread.workbenchOrigin && (activeThread.latestTurnStatus === 'failed' ||
+          (activeThread.harnessId ?? adeComposer.harnessId) !== 'kun') &&
+        <ThreadAgentRecovery key={`${activeThread.id}:${activeThread.updatedAt}:${activeThread.latestTurnId}`} threadId={activeThread.id} />}
       <div className="relative" data-composer-stack>
         <FloatingComposerStackView context={renderContext} />
       </div>

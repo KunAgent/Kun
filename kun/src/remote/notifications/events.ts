@@ -6,7 +6,9 @@ import type { Room, RoomMessage } from '../../contracts/rooms.js'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import type { RoomStoreEvent } from '../../rooms/room-store.js'
+import { latestExecutedTurn } from '../../domain/queue-execution-state.js'
 import { isRemoteCodeAllowed } from '../code/access.js'
+import { hasCodeContinuation } from '../code/continuation.js'
 export type MobileNotificationEvent = { eventId: string; resourceKind: 'agent' | 'code'; resourceId: string;
   kind: 'completed' | 'failed' | 'approval' | 'input'; title?: string }
 const ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -20,12 +22,18 @@ export function sanitizeNotificationTitle(raw?: string | null): string | undefin
     ? `${chars.slice(0, MAX_NOTIFICATION_TITLE_CHARS - 1).join('').trimEnd()}…`
     : cleaned
 }
+function notificationId(resourceKind: string, resourceId: string, kind: string, identity: string[]) {
+  return createHash('sha256').update(JSON.stringify([resourceKind, resourceId, kind, ...identity])).digest('hex')
+}
+export function codeInputEventId(threadId: string, inputId: string) {
+  return notificationId('code', threadId, 'input', [inputId])
+}
 function projected(resourceKind: 'agent' | 'code', resourceId: string, kind: MobileNotificationEvent['kind'],
   identity: string[], rawTitle?: string | null): MobileNotificationEvent | null {
   if (!ID.test(resourceId)) return null
   const title = sanitizeNotificationTitle(rawTitle)
   return { resourceKind, resourceId, kind,
-    eventId: createHash('sha256').update(JSON.stringify([resourceKind, resourceId, kind, ...identity])).digest('hex'),
+    eventId: notificationId(resourceKind, resourceId, kind, identity),
     ...(title ? { title } : {}) }
 }
 async function agentForRoom(runtime: ServerRuntime, roomId: string, participantId?: string) {
@@ -48,14 +56,16 @@ export async function codeNotification(runtime: ServerRuntime, event: RuntimeEve
   }
   if (event.kind === 'user_input_requested') {
     if (event.status !== 'pending' || !runtime.userInputGate.pending(thread.id).some((gate) => gate.id === event.inputId)) return null
-    return projected('code', thread.id, 'input', [event.inputId], thread.title)
+    return projected('code', thread.id, 'input', [event.inputId])
   }
+  // Child lifecycle echoes can carry their parent's turn ID.
+  if (event.child) return null
   const turn = thread.turns.find((turn) => turn.id === event.turnId)
   const kind = event.kind === 'turn_completed' ? 'completed' : 'failed'
   if (!turn || turn.status !== kind || !turn.finishedAt || !Number.isFinite(Date.parse(turn.finishedAt)) ||
     Date.now() - Date.parse(turn.finishedAt) > 3600000) return null
-  // Goal continuations are real turns, but completion of one is not completion of the active goal.
-  if (kind === 'completed' && thread.goal?.status === 'active') return null
+  if (kind === 'completed' && (latestExecutedTurn(thread)?.id !== turn.id ||
+    await hasCodeContinuation(runtime, thread, turn.id))) return null
   return projected('code', thread.id, kind, [turn.id], thread.title)
 }
 /** Personal Agent finality comes from the durable request transaction after publication. */

@@ -129,6 +129,7 @@ describe('FastContextCallCard query tooltip and copy feedback', () => {
       }))
     })
 
+    await act(async () => { (host.querySelector('[data-testid="fast-context-card-toggle"]') as HTMLButtonElement).click() })
     const detailsToggle = host.querySelector('[data-testid="fast-context-footer-toggle"]') as HTMLButtonElement
     await act(async () => { detailsToggle.click() })
     const copyBtn = host.querySelector('[data-testid="fast-context-copy-conclusion"]') as HTMLButtonElement

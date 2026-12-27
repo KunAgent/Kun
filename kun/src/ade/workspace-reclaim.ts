@@ -46,8 +46,15 @@ export function createAdeReclaimOccupancyProbe(deps: {
   jobs: (workspacePath: string) => Promise<'idle' | 'in-use' | 'unknown'>
 }): TaskWorkspaceReclaimOccupancyProbe {
   const readThread = (id: string) => deps.threads.getMetadata?.(id) ?? deps.threads.get(id)
-  return async (record) => {
+  return async (record, automatic) => {
     try {
+      // Top-level task threads remain resumable after integration. A quiet,
+      // unarchived conversation is not a release of its checkout.
+      if (automatic && !record.adeOwnership) {
+        const owner = await readThread(record.ownerThreadId)
+        if (!owner || owner.taskWorkspaceId !== record.workspaceId) return 'unknown'
+        if (owner.status !== 'archived' || owner.pinned || owner.turns.some((turn) => ACTIVE_TURN.has(turn.status))) return 'in-use'
+      }
       const [teams, terminals, children, jobs] = await Promise.all([
         deps.teams.list(true), deps.terminals.list(true), deps.childRuns.list(undefined, true), deps.jobs(record.path)
       ])

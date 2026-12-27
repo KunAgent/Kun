@@ -52,7 +52,7 @@ describe('Claude Code executable for the Agent SDK', () => {
     await executable(join(dir, 'w', 'claude.cmd'))
     expect(installedClaudeCode({ HOME: dir, PATH: join(dir, 'w') }, 'win32')).toBeUndefined()
     const exe = await executable(join(dir, 'w', 'claude.exe'))
-    expect(installedClaudeCode({ HOME: dir, PATH: join(dir, 'w') }, 'win32')).toBe(exe)
+    expect(installedClaudeCode({ HOME: dir, Path: `"${join(dir, 'missing')}";"${join(dir, 'w')}"` }, 'win32')).toBe(exe)
   })
 
   it('detects the same Claude Code the SDK will launch', async () => {

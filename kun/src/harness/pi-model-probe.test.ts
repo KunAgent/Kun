@@ -30,3 +30,37 @@ it('does not expose a model list from failed protocol checks', async () => {
   expect(await f.value.probe(f.definition)).toEqual([])
   expect(f.value.peek(f.definition)).toBeUndefined()
 })
+
+it('shares one Pi handshake while allowing a single picker to disconnect', async () => {
+  const f = await setup()
+  let finish!: () => void
+  f.probe.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve })
+    return { ok: true, supported: true, models: ['one'] }
+  })
+  const controller = new AbortController()
+  const first = f.value.probe(f.definition, controller.signal)
+  const second = f.value.probe(f.definition)
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  controller.abort()
+  expect(f.probe.mock.calls[0]?.[2]?.signal?.aborted).toBe(false)
+  finish()
+  expect(await first).toEqual([])
+  expect(await second).toEqual(['one'])
+  expect(f.probe).toHaveBeenCalledOnce()
+})
+
+it('stops a Pi probe with no waiters and allows an immediate retry', async () => {
+  const f = await setup()
+  f.probe.mockImplementationOnce((_def, _cmd, opts) => new Promise(resolve => {
+    opts?.signal?.addEventListener('abort', () => resolve({ ok: true, supported: true, models: ['late'] }))
+  }))
+  const controller = new AbortController()
+  const first = f.value.probe(f.definition, controller.signal)
+  await vi.waitFor(() => expect(f.probe).toHaveBeenCalledOnce())
+  controller.abort()
+  expect(await first).toEqual([])
+  expect(f.probe.mock.calls[0]?.[2]?.signal?.aborted).toBe(true)
+  expect(f.value.peek(f.definition)).toBeUndefined()
+  expect(await f.value.probe(f.definition)).toEqual(['anthropic/claude-test'])
+})

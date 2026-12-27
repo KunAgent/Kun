@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileText,
   Loader2,
+  Maximize2,
   Presentation,
   Save,
   Search,
@@ -17,6 +18,7 @@ import type { WriteExportFormat } from '@shared/write-export'
 import type { WriteSaveStatus } from '../../write/write-workspace-store'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { WriteFontSizeControl } from './WriteFontSizeControl'
+import { WorkReadAppearance } from './WorkReadingModes'
 import { ExportMenu, ExportMenuItem, ExportMenuSeparator, formatHints } from '../export-menu'
 import { sendWorkFileToBot } from '../rooms/workbench-bridge-actions'
 import {
@@ -39,6 +41,9 @@ type Props = {
   activeFilePath: string
   /** Rich-surface format bar shown at the leading edge (markdown only). */
   formatToolbar?: ReactNode
+  readingModes?: ReactNode
+  reading?: boolean
+  onEnterFocus?: () => void
   onOpenFind?: (() => void) | null
   inlineCompletionEnabled: boolean
   exportInFlight: boolean
@@ -81,6 +86,9 @@ export function WriteWorkspaceToolbar({
   activeFileName,
   activeFilePath,
   formatToolbar,
+  readingModes,
+  reading,
+  onEnterFocus,
   onOpenFind,
   inlineCompletionEnabled,
   exportInFlight,
@@ -155,11 +163,18 @@ export function WriteWorkspaceToolbar({
             </div>
 
             <div className="write-pdf-topbar-actions">
+              {activeFileIsPdf && onEnterFocus && (
+                <button type="button" className={toolbarIconButtonClass()} onClick={onEnterFocus}
+                  aria-label={t('workImmersiveReading')} title={`${t('workImmersiveReading')} · ${t('writeFocusModeShortcut')}`}
+                  aria-keyshortcuts="Meta+Shift+F Control+Shift+F">
+                  <Maximize2 size={16} strokeWidth={1.9} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void sendWorkFileToBot(activeFilePath)}
                 disabled={!activeFilePath}
-                className={`${toolbarIconButtonClass} disabled:cursor-default disabled:opacity-45`}
+                className={`${toolbarIconButtonClass()} disabled:cursor-default disabled:opacity-45`}
                 title={t('roomsWorkbenchSendToBot')}
                 aria-label={t('roomsWorkbenchSendToBot')}
               >
@@ -170,7 +185,7 @@ export function WriteWorkspaceToolbar({
                   type="button"
                   onClick={onSave}
                   disabled={saveStatus === 'saved' || saveStatus === 'saving'}
-                  className={`${toolbarIconButtonClass} disabled:cursor-default disabled:opacity-45`}
+                  className={`${toolbarIconButtonClass()} disabled:cursor-default disabled:opacity-45`}
                   title={saveLabel}
                   aria-label={saveLabel}
                 >
@@ -187,7 +202,7 @@ export function WriteWorkspaceToolbar({
   }
 
   return (
-    <div className="shrink-0">
+    <div className="work-document-chrome shrink-0">
       <header className="write-format-bar">
         <div className="flex min-w-0 flex-1 items-center">
           {formatToolbar ?? (
@@ -195,7 +210,16 @@ export function WriteWorkspaceToolbar({
           )}
         </div>
         <div className="write-format-bar-trailing">
-          {activeFileIsText ? <WriteFontSizeControl /> : null}
+          {readingModes}
+          {reading && !surfacePlain ? <WorkReadAppearance /> : activeFileIsText ? <WriteFontSizeControl /> : null}
+          {reading && !surfacePlain && onEnterFocus && (
+            <button type="button" className="write-format-toolbar-button" onClick={onEnterFocus}
+              aria-label={t('workImmersiveReading')} title={`${t('workImmersiveReading')} · ${t('writeFocusModeShortcut')}`}
+              aria-keyshortcuts="Meta+Shift+F Control+Shift+F">
+              <Maximize2 aria-hidden size={16} />
+            </button>
+          )}
+          {!reading && <>
           <button
             type="button"
             onClick={onToggleInlineCompletion}
@@ -236,6 +260,7 @@ export function WriteWorkspaceToolbar({
               ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.9} />
               : <Presentation className="h-4 w-4" strokeWidth={1.9} />}
           </button>
+          </>}
           <div ref={exportMenuRef} className="relative">
             <button
               type="button"
@@ -293,7 +318,7 @@ export function WriteWorkspaceToolbar({
                     </>
                   }
                 ]}
-                afterGroups={activeFileIsText && isMarkdown ? (
+                afterGroups={!readingModes && activeFileIsText && isMarkdown ? (
                   <>
                     <ExportMenuSeparator />
                     <ExportMenuItem icon={<FileCode2 size={16} />} onClick={() => {

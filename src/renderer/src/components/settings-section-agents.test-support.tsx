@@ -180,7 +180,7 @@ const labels: Record<string, string> = {
   modelProviderEndpointFormat: 'Endpoint format',
   modelProviderRetrySection: 'Failure retry',
   modelProviderRetryMaxAttempts: 'Retry attempts',
-  modelProviderRetryMaxAttemptsHint: 'Applies to eligible transport failures and the HTTP statuses listed below. Excludes the initial request; default 5, maximum 10.',
+  modelProviderRetryMaxAttemptsHint: 'Applies to eligible transport failures and the HTTP statuses listed below. Excludes the initial request; default 10, maximum 10.',
   modelProviderRetryInitialDelayMs: 'Initial retry delay (ms)',
   modelProviderRetryStatusCodes: 'Retry HTTP status codes',
   modelProviderRetryStatusCodesHint: 'Separate multiple status codes with commas. Current defaults: 429,500,502,503,504.',

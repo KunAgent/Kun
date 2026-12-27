@@ -62,6 +62,9 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   useChatStore.setState({
     activeThreadId: 'thr_1',
+    turnStop: null,
+    busy: false,
+    currentTurnId: null,
     activeThreadGoal: null,
     activeThreadTodos: null,
     route: 'chat',
@@ -108,6 +111,22 @@ describe('FloatingComposer interrupt slot', () => {
       expect(editor.props.inert).toBe(true)
       expect(editor.props['aria-hidden']).toBe(true)
       expect(editor.findByType('textarea').props.value).toBe('Keep this draft')
+      const recoverActiveTurn = vi.fn(async () => true)
+      const stop = { threadId: 'thr_1', turnId: 'run', userId: 'u1' }
+      const original = useChatStore.getState().recoverActiveTurn
+      try {
+        await act(async () => useChatStore.setState({
+          busy: true, currentTurnId: 'run', turnStop: { ...stop, phase: 'stopping' }, recoverActiveTurn
+        }))
+        expect(renderer.root.findByProps({ 'data-turn-phase': 'stopping' })).toBeTruthy()
+        await act(async () => useChatStore.setState({ turnStop: { ...stop, phase: 'unconfirmed' } }))
+        const warning = renderer.root.findByProps({ 'data-turn-phase': 'unconfirmed' })
+        warning.findAllByType('button')[0].props.onClick()
+        expect(recoverActiveTurn).toHaveBeenCalledWith({ reason: 'manual_retry', forceTimeline: true })
+        expect(editor.findByType('textarea').props.value).toBe('Keep this draft')
+      } finally {
+        await act(async () => useChatStore.setState({ recoverActiveTurn: original }))
+      }
     } finally {
       if (renderer) await act(async () => renderer.unmount())
       vi.unstubAllGlobals()
@@ -140,13 +159,17 @@ describe('FloatingComposer send / queue / stop', () => {
     const html = renderComposer()
     expect(html).toContain('data-primary-action="queue"')
     expect(html).toContain('aria-label="Queue message"')
-    expect(html).toContain('lucide-arrow-up')
+    expect(html).toContain('lucide-list-plus')
+    expect(html).toContain('title="Stop this turn and keep the draft"')
+    expect(html).not.toContain('aria-keyshortcuts="Escape"')
+    expect(html.match(/data-primary-action="[^"]+"/g)).toEqual(['data-primary-action="queue"', 'data-primary-action="interrupt"'])
     expect(html).toContain('Enter to queue')
   })
 
   it('keeps the idle send button', () => {
     const html = renderComposer({ busy: false })
     expect(html).toContain('data-primary-action="submit"')
+    expect(html).not.toContain('data-primary-action="interrupt"')
     expect(html).not.toContain('Enter to queue')
   })
 })

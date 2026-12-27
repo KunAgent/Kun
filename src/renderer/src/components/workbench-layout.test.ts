@@ -231,6 +231,49 @@ function newLayoutWindow() {
   }
 }
 
+describe('temporary workbench folding', () => {
+  it('restores both preferred widths and the active tool after a narrow round trip', () => {
+    const viewport = newLayoutWindow()
+    viewport.localStorage.setItem('kun.layout.leftSidebarWidth', '364')
+    vi.stubGlobal('window', viewport)
+    const harness = renderWorkbenchLayoutHarness()
+    try {
+      harness.rerender()
+      const resize = (width: number) => act(() => {
+        viewport.innerWidth = width
+        viewport.addEventListener.mock.calls.find(([name]) => name === 'resize')![1]()
+      })
+      act(() => harness.lastRenderResult()?.openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.changes))
+      const originalWidth = harness.rightSidebarWidth()
+      resize(1250)
+      expect(harness.lastRenderResult()?.leftSidebarWidth).toBeLessThan(364)
+      expect(harness.rightSidebarWidth()).toBeLessThan(originalWidth)
+      resize(800)
+      expect(harness.lastRenderResult()?.codeRightTabs).toMatchObject({ expanded: false, activeId: BUILTIN_RIGHT_PANEL_IDS.changes })
+      expect(harness.lastRenderResult()?.responsiveLayout.showRail).toBe(true)
+      resize(390)
+      act(() => harness.lastRenderResult()?.toggleLeftSidebar())
+      expect(harness.lastRenderResult()?.leftSidebarCollapsed).toBe(false)
+      act(() => harness.lastRenderResult()?.toggleLeftSidebar())
+      expect(viewport.localStorage.getItem('kun.layout.leftSidebarCollapsed')).toBe('0')
+      expect(viewport.localStorage.getItem('kun.layout.leftSidebarWidth')).toBe('364')
+      resize(1600)
+      expect(harness.lastRenderResult()).toMatchObject({
+        leftSidebarWidth: 364, rightSidebarWidth: originalWidth, leftSidebarCollapsed: false,
+        rightPanelVisible: true, rightPanelMode: BUILTIN_RIGHT_PANEL_IDS.changes
+      })
+      act(() => harness.lastRenderResult()?.toggleLeftSidebar())
+      resize(800)
+      expect(harness.lastRenderResult()?.responsiveLayout.showRail).toBe(false)
+      resize(1600)
+      expect(harness.lastRenderResult()?.leftSidebarCollapsed).toBe(true)
+    } finally {
+      harness.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('focused whiteboard presentation', () => {
   it('ignores canvas requests from a different conversation but preserves manual opens', () => {
     const listeners = new Map<string, Set<(event: Event) => void>>()

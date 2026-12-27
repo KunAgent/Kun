@@ -252,11 +252,13 @@ describe('CLI install service on Windows', () => {
 
 describe('terminal command prompt copy', () => {
   it('explains that enabling the command does not install the bundled TUI', () => {
-    expect(terminalCommandPromptOptions()).toMatchObject({
-      title: 'Enable Kun terminal command',
-      message: 'Enable the `kun` command?',
-      detail: expect.stringContaining('TUI is already included'),
-      buttons: ['Enable', 'Later']
+    expect(terminalCommandPromptOptions(false)).toMatchObject({
+      title: 'Enable the kun command?',
+      description: expect.stringContaining('TUI is already included'),
+      confirmLabel: 'Enable command', cancelLabel: 'Later'
+    })
+    expect(terminalCommandPromptOptions(true)).toMatchObject({
+      description: expect.stringContaining('已内置'), confirmLabel: '启用命令', cancelLabel: '以后再说'
     })
   })
 })

@@ -6,6 +6,7 @@ import {
   type CanvasDocument,
   type CanvasShape
 } from '../../../design/canvas/canvas-types'
+import { embeddedArtifactFile } from '../../../design/canvas/embedded-artifact-file'
 import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
 import { useCanvasShapeStore } from '../../../design/canvas/canvas-shape-store'
 import { useCanvasViewportStore } from '../../../design/canvas/canvas-viewport-store'
@@ -153,7 +154,8 @@ function SvgArtifactFrame({
   const lastTickRef = useRef<number | null>(null)
   const lastUiTickRef = useRef(0)
   const controllerRef = useRef<SvgAnimationPreviewController | null>(null)
-  const preview = useSvgArtifactPreview(workspaceRoot, artifact?.relativePath ?? '', background)
+  const path = artifact && embeddedArtifactFile(shape, [artifact])?.path
+  const preview = useSvgArtifactPreview(workspaceRoot, path ?? '', background)
   const hasAnimations = preview.animationCount + cssTimeline.animationCount > 0
   const durationMs = hasAnimations
     ? Math.max(1, preview.animationCount > 0 ? preview.durationMs : 0, cssTimeline.durationMs)
@@ -313,7 +315,7 @@ function SvgArtifactFrame({
   }, [designMotionOpen])
 
   useEffect(() => {
-    if (!artifact) return
+    if (!artifact || path !== artifact.relativePath) return
     if (preview.status === 'ready' && preview.visualElementCount > 0) {
       useDesignWorkspaceStore.getState().setArtifactPreviewStatus(artifact.id, 'ready')
     } else if (preview.status === 'invalid') {
@@ -321,7 +323,7 @@ function SvgArtifactFrame({
     } else if (preview.status === 'missing' && artifact.previewStatus !== 'pending') {
       useDesignWorkspaceStore.getState().setArtifactPreviewStatus(artifact.id, 'error')
     }
-  }, [artifact, preview.status, preview.visualElementCount])
+  }, [artifact, path, preview.status, preview.visualElementCount])
 
   if (!artifact || !reference) return null
   const diagnostics = preview.diagnostics.length
@@ -363,7 +365,7 @@ function SvgArtifactFrame({
       >
         {preview.status === 'ready' ? (
           <iframe
-            key={`${artifact.relativePath}:${preview.revision}`}
+            key={`${path}:${preview.revision}`}
             ref={iframeRef}
             sandbox="allow-same-origin"
             srcDoc={preview.srcDoc}

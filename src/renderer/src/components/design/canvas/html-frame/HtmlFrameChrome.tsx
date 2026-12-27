@@ -41,6 +41,7 @@ type HtmlFrameChromeProps = {
   workspaceRoot: string
   onToggleInteractive?: (shapeId: string) => void
   readOnly?: boolean
+  is3d?: boolean
   /** Outer-to-inner path of the hovered or selected element. */
   crumbs?: { id: number; label: string; current: boolean }[]
   onSelectCrumb?: (id: number) => void
@@ -62,6 +63,7 @@ export function HtmlFrameChrome({
   shapeName,
   workspaceRoot,
   readOnly,
+  is3d,
   crumbs = [],
   onSelectCrumb,
   onToggleInteractive
@@ -123,6 +125,16 @@ export function HtmlFrameChrome({
       >
         {shapeName}
       </button>
+      {is3d && ready && !interactive && screenWidth >= 210 ? (
+        <button
+          type="button"
+          className="pointer-events-auto shrink-0 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent hover:underline"
+          onPointerDown={stop}
+          onClick={(event) => { stop(event); expandBoard() }}
+        >
+          {t('designModelView')}
+        </button>
+      ) : null}
       {showCrumbs ? (
         <nav
           aria-label={shapeName}
@@ -178,7 +190,7 @@ export function HtmlFrameChrome({
               )}
             </button>
           ) : null}
-          {readOnly || level === 'expand' || level === 'none' ? null : (
+          {is3d || readOnly || level === 'expand' || level === 'none' ? null : (
             <button
               type="button"
               onPointerDown={stop}
@@ -211,7 +223,7 @@ export function HtmlFrameChrome({
               <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.9} />
             </button>
           ) : null}
-          {ready && artifact && level === 'full' ? (
+          {ready && !is3d && artifact && level === 'full' ? (
             <BoardDownloadMenu artifact={artifact} workspaceRoot={workspaceRoot} buttonClassName={actionButton} />
           ) : null}
         </div>

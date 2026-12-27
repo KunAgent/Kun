@@ -106,6 +106,37 @@ describe('startMemoryPressureMonitor', () => {
     memoryUsage.mockRestore()
   })
 
+  it('throttles on V8 pressure below the RSS warning and restores only after both recover', async () => {
+    vi.useFakeTimers()
+    const usage = vi.spyOn(process, 'memoryUsage')
+    const setAdmissionParallelLimit = vi.fn()
+    const deps = makeDeps({ heapLimitBytes: () => 100, setAdmissionParallelLimit, log: vi.fn() })
+    const list = vi.spyOn(deps.threadStore, 'list')
+    const monitor = startMemoryPressureMonitor(deps)
+    const poll = async (heapUsed: number, rss = 98) => {
+      usage.mockReturnValue({ rss, heapUsed } as NodeJS.MemoryUsage)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    try {
+      await poll(75)
+      await poll(91)
+      await poll(86)
+      await poll(70, 110)
+      expect(setAdmissionParallelLimit.mock.calls).toEqual([[2], [1], [2]])
+      expect(list).not.toHaveBeenCalled()
+      expect(deps.turnService.compact).not.toHaveBeenCalled()
+      await poll(60, 90)
+      expect(setAdmissionParallelLimit).toHaveBeenLastCalledWith(2)
+      await poll(60, 80)
+      expect(setAdmissionParallelLimit).toHaveBeenLastCalledWith(undefined)
+      expect(deps.requestShutdown).not.toHaveBeenCalled()
+    } finally {
+      monitor.stop()
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
   it('derives safer defaults from a smaller host memory budget', async () => {
     vi.spyOn(process, 'memoryUsage').mockReturnValue({ rss: 700 * 1024 ** 2 } as never)
     const setAdmissionParallelLimit = vi.fn()

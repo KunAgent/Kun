@@ -1,3 +1,4 @@
+import { AbortableSemaphore } from '../shared/abortable-semaphore.js'
 import { createHash } from 'node:crypto'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { TurnService } from '../services/turn-service.js'
@@ -26,7 +27,8 @@ type RunTurn = (threadId: string, turnId: string) => Promise<unknown>
 export class DetachedChildHandoffCoordinator {
   /** Keyed by parent thread. */
   private readonly retryTimers = new Map<string, NodeJS.Timeout>()
-  private readonly mergeWindows = new Map<string, Promise<void>>()
+  private readonly mergeWindows = new Map<string, { done: Promise<void>; cancel: () => void }>()
+  private readonly replaySlots = new AbortableSemaphore(4, 'Handoff replay')
   private readonly deliveries = new Map<string, Promise<void>>()
 
   constructor(private readonly options: {
@@ -39,6 +41,10 @@ export class DetachedChildHandoffCoordinator {
     /** Wait after a child settles so near-simultaneous siblings share one parent turn; 0 delivers at once. */
     mergeWindowMs?: number
   }) {}
+
+  hasPendingHandoff(parentThreadId: string): boolean {
+    return this.mergeWindows.has(parentThreadId) || this.deliveries.has(parentThreadId) || this.retryTimers.has(parentThreadId)
+  }
 
   async prepare(record: ChildRunRecord): Promise<DetachedChildHandoff | undefined> {
     if (!shouldNotify(record)) return undefined
@@ -67,27 +73,37 @@ export class DetachedChildHandoffCoordinator {
     if (!pending) return
     const windowMs = this.options.mergeWindowMs ?? 0
     if (windowMs <= 0) return this.deliverParent(record.parentThreadId)
-    const open = this.mergeWindows.get(record.parentThreadId)
-    if (open) return open
-    const window = new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, windowMs)
+    const { parentThreadId } = record
+    const open = this.mergeWindows.get(parentThreadId)
+    if (open) return open.done
+    let cancel!: () => void
+    const done = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.mergeWindows.delete(parentThreadId)
+        this.deliverParent(parentThreadId).then(resolve, reject)
+      }, windowMs)
       timer.unref?.()
-    }).then(() => {
-      this.mergeWindows.delete(record.parentThreadId)
-      return this.deliverParent(record.parentThreadId)
+      cancel = () => {
+        clearTimeout(timer)
+        this.mergeWindows.delete(parentThreadId)
+        resolve()
+      }
     })
-    this.mergeWindows.set(record.parentThreadId, window)
-    return window
+    this.mergeWindows.set(parentThreadId, { done, cancel })
+    return done
   }
 
   async replayPending(): Promise<number> {
     const pending = await this.options.store.list()
     const parents = [...new Set(pending.map((handoff) => handoff.parentThreadId))]
-    await Promise.all(parents.map((parentThreadId) => this.deliverParent(parentThreadId)))
+    // Bound recovery I/O across parents without delaying live notices.
+    const signal = new AbortController().signal
+    await Promise.all(parents.map(id => this.replaySlots.run(signal, () => this.deliverParent(id))))
     return pending.length
   }
 
   async cleanupParent(parentThreadId: string): Promise<void> {
+    this.mergeWindows.get(parentThreadId)?.cancel()
     this.clearRetry(parentThreadId)
     await this.options.store.cleanupParent(parentThreadId)
   }

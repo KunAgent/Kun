@@ -74,6 +74,17 @@ export class ModelRequestTraceStore {
     this.maxCachedThreads = normalizeCachedThreadLimit(options.maxCachedThreads)
   }
 
+  memoryStats() {
+    let cachedRecords = 0
+    let pendingRecords = 0
+    for (const page of this.recent.values()) cachedRecords += page.records.length
+    for (const records of this.pendingRecent.values()) pendingRecords += records.length
+    return {
+      cachedThreads: this.recent.size, cachedRecords, pendingRecords,
+      loadingThreads: this.recentLoads.size, writingThreads: this.writes.size
+    }
+  }
+
   /** Bounded maintenance pass serialized with other sweeps via per-file locks. */
   runMaintenance(): Promise<void> {
     const retention = this.retention
@@ -124,7 +135,10 @@ export class ModelRequestTraceStore {
     const limit = normalizePageSize(options.limit)
     if (!options.cursor) {
       await this.ensureRecent(threadId)
-      const recent = this.recent.get(threadId) ?? { records: [], hasMore: false }
+      const recent = this.recent.get(threadId)
+      // A trim or LRU eviction can race the scan. Re-read the durable page
+      // once rather than returning an empty history or re-caching stale data.
+      if (!recent) return this.scan(threadId, { limit })
       const records = recent.records.slice(0, limit)
       const hasMore = recent.hasMore || recent.records.length > limit
       return {
@@ -182,14 +196,18 @@ export class ModelRequestTraceStore {
   async deleteThread(threadId: string): Promise<void> {
     await this.flushThread(threadId)
     this.invalidateThreadRecentCache(threadId)
-    try {
-      await Promise.all(
-        this.pathsForThread(threadId).map((path) =>
-          this.withPathLock(path, () => rm(path, { force: true }))
-        )
+    const removals = await Promise.allSettled(
+      this.pathsForThread(threadId).map((path) =>
+        this.withPathLock(path, () => rm(path, { force: true }))
       )
-    } catch (error) {
-      this.rememberWarning(`trace deletion failed: ${safeError(error)}`)
+    )
+    // A reader can open the old file while either removal waits for a lock.
+    // Retire that page and any in-flight scan after both paths have settled.
+    this.invalidateThreadRecentCache(threadId)
+    for (const removal of removals) {
+      if (removal.status === 'rejected') {
+        this.rememberWarning(`trace deletion failed: ${safeError(removal.reason)}`)
+      }
     }
   }
 
@@ -253,12 +271,17 @@ export class ModelRequestTraceStore {
   }
 
   private async ensureRecent(threadId: string): Promise<void> {
-    this.touchCacheThread(threadId)
-    if (this.recent.has(threadId)) return
+    if (this.recent.has(threadId)) {
+      this.touchCacheThread(threadId)
+      return
+    }
     let load = this.recentLoads.get(threadId)
     if (!load) {
       load = this.scan(threadId, { limit: MAX_MODEL_REQUEST_TRACE_PAGE_SIZE })
         .then((page) => {
+          // A deletion or retention trim can invalidate this scan while it
+          // waits on I/O. Never reinstall its stale page or take a new overlay.
+          if (this.recentLoads.get(threadId) !== load) return
           const pending = this.pendingRecent.get(threadId) ?? []
           const byId = new Map(page.records.map((record) => [record.id, record]))
           for (const record of pending) byId.set(record.id, record)
@@ -274,7 +297,10 @@ export class ModelRequestTraceStore {
           this.pendingRecent.delete(threadId)
         })
         .finally(() => {
-          if (this.recentLoads.get(threadId) === load) this.recentLoads.delete(threadId)
+          if (this.recentLoads.get(threadId) === load) {
+            this.recentLoads.delete(threadId)
+            this.pendingRecent.delete(threadId)
+          }
         })
       this.recentLoads.set(threadId, load)
     }
@@ -282,15 +308,18 @@ export class ModelRequestTraceStore {
   }
 
   private rememberRecent(threadId: string, record: ModelRequestTraceRecord): void {
-    this.touchCacheThread(threadId)
     const recent = this.recent.get(threadId)
     if (!recent) {
+      // The append is durable. A future first read scans the log anyway;
+      // only writes racing an in-progress scan need a temporary overlay.
+      if (!this.recentLoads.has(threadId)) return
       const pending = this.pendingRecent.get(threadId) ?? []
       pending.push(record)
       if (pending.length > MAX_MODEL_REQUEST_TRACE_PAGE_SIZE + 1) pending.shift()
       this.pendingRecent.set(threadId, pending)
       return
     }
+    this.touchCacheThread(threadId)
     const records = [record, ...recent.records.filter((candidate) => candidate.id !== record.id)]
       .sort((left, right) => compareTraceKey(traceKey(right), traceKey(left)))
     const overflow = records.length > MAX_MODEL_REQUEST_TRACE_PAGE_SIZE
@@ -327,6 +356,7 @@ export class ModelRequestTraceStore {
 
   private invalidateRecentCaches(): void {
     this.recent.clear()
+    this.recentLoads.clear()
     this.pendingRecent.clear()
     this.cacheLru.clear()
   }

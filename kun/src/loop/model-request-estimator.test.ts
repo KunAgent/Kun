@@ -1,5 +1,8 @@
+import { snapshotTool } from '../cache/tool-catalog-fingerprint.js'
+import { compactToolSpec } from './token-economy.js'
 import { describe, expect, it } from 'vitest'
 import {
+  estimateRequestOverheadTokens,
   estimateModelRequestInputTokenBreakdown,
   estimateModelRequestInputTokens
 } from './model-request-estimator.js'
@@ -7,6 +10,21 @@ import { makeModelContextItem, makeUserItem } from '../domain/item.js'
 import type { ModelRequest } from '../ports/model-client.js'
 
 describe('estimateModelRequestInputTokens', () => {
+  it('reuses owned tool snapshots but observes edits to shallow-frozen providers', () => {
+    const schema = { properties: { query: { description: 'input' } } }
+    const live = Object.freeze({ name: 'search', description: 'search', inputSchema: schema })
+    const frozen = snapshotTool(live)
+    const count = (tool: typeof live) => estimateRequestOverheadTokens({ tools: [tool] })
+    const before = count(frozen)
+    expect(count(live)).toBe(before)
+    expect(compactToolSpec(frozen)).toBe(compactToolSpec(frozen))
+    const initial = compactToolSpec(live)
+    schema.properties.query.description = '查询'.repeat(500)
+    expect(compactToolSpec(live).inputSchema).not.toEqual(initial.inputSchema)
+    expect(count(live)).toBeGreaterThan(before + 500)
+    expect(count(frozen)).toBe(before)
+  })
+
   it('includes document and image attachment payloads', () => {
     const request: ModelRequest = {
       threadId: 'thr_estimate',

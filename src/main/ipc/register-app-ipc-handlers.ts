@@ -21,6 +21,7 @@ import { registerAppWorkspaceIpcHandlers } from './register-app-workspace-ipc-ha
 import { configureRuntimeModelExecutor } from '../services/runtime-model-requests'
 import { registerAgentIntegrationIpcHandlers } from './register-agent-integration-ipc-handlers'
 import { registerKunAccountIpc } from './register-kun-account-ipc'
+import { registerSystemResourcesIpc } from './register-system-resources-ipc'
 import { registerAppSandboxIpcHandlers } from '../app-sandbox/app-sandbox-host'
 import { registerAppColabIpcHandlers } from './register-app-colab-ipc-handlers'
 
@@ -32,7 +33,7 @@ const UI_PLUGIN_CHANNELS = [
   'ui-plugin:theme:activate', 'ui-plugin:theme:deactivate'
 ] as const
 const GIT_COMMIT_CHANNELS = [
-  'git:working-state', 'git:branch-comparison', 'git:file-diff', 'git:stage',
+  'git:writing-version', 'git:working-state', 'git:branch-comparison', 'git:file-diff', 'git:stage',
   'git:unstage', 'git:discard', 'git:commit', 'git:push', 'git:commit-message'
 ] as const
 const GIT_TURN_UNDO_CHANNELS = [
@@ -43,7 +44,8 @@ const STORAGE_CLEANUP_CHANNELS = [
   'storage-cleanup:update-config', 'storage-cleanup:preview', 'storage-cleanup:run',
   'storage-cleanup:clear-caches', 'storage-cleanup:remove-migration-backups',
   'storage-cleanup:skip-pending', 'storage-cleanup:history', 'storage-cleanup:restore-trash-run',
-  'storage-cleanup:empty-trash', 'storage-cleanup:reveal'
+  'storage-cleanup:empty-trash', 'storage-cleanup:reveal',
+  'storage-cleanup:preview-workspaces', 'storage-cleanup:save-workspaces', 'storage-cleanup:run-workspaces'
 ] as const
 const LATEX_CHANNELS = [
   'latex:toolchain-status', 'latex:install-tools', 'latex:cancel-tool-install',
@@ -155,6 +157,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   scheduleStorageCleanupAutostart({
     ensureLoaded: () => storageCleanupGroup.ensureLoaded()
   })
+  registerSystemResourcesIpc(options.getMainWindow)
   registerAppFileIpcHandlers(options)
   registerLazyIpcGroup({
     ipcMain,

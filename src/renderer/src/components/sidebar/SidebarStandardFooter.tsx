@@ -1,17 +1,19 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import {
+  KubaiListTodo as ListTodo,
   KubaiMoon as Moon,
   KubaiSettings as Settings,
   KubaiSun as Sun
 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { SidebarCommandRow, SidebarIconButton } from './SidebarPrimitives'
-import { SidebarFocusModeControl } from './SidebarFocusModeControl'
-import { SidebarFocusModeSwitch, SidebarKunStatus, useSidebarSceneFooter } from './SidebarKunFooter'
+import { SidebarKunStatus, useSidebarSceneFooter } from './SidebarKunFooter'
 import { SidebarGuiUpdate } from './SidebarGuiUpdate'
 import { SidebarControlPackageUpdate } from './SidebarControlPackageUpdate'
 import { GuidedToursButton } from '../guided-tour/GuidedToursButton'
 import { KunAccountControl, kunAccountAvailable } from '../account/KunAccountControl'
+import { triggerDailyNotesEntry, useDailyNotesDockState } from '../../daily-notes/dock-state'
+import { useToastStore } from '../../toast/toast-store'
 import { KundiveLauncher } from '../../kundive/KundiveLauncher'
 import '../account/kun-account-dock.css'
 
@@ -29,15 +31,32 @@ function useDocumentDarkMode(): boolean {
   return dark
 }
 
+function SidebarDailyNotesButton({ scene = false }: { scene?: boolean }): ReactElement {
+  const { t } = useTranslation('common')
+  const { open } = useDailyNotesDockState()
+  const label = t('dailyNotes.title')
+  const icon = <ListTodo className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+  const onClick = () => void triggerDailyNotesEntry(open ? 'toggle' : 'open').catch(() => useToastStore.getState().publish({
+    id: 'daily-notes-open', tone: 'error', title: t('dailyNotes.openFailed')
+  }))
+  if (scene) return <SidebarCommandRow icon={icon} label={label} active={open} onClick={onClick} variant="footer" />
+  return (
+    <button type="button" className="kun-account-dock-todo" data-cursor-spotlight-target
+      aria-label={label} title={open ? t('dailyNotes.closeDocked') : label}
+      aria-expanded={open} aria-controls={open ? 'daily-notes-dock' : undefined} onClick={onClick}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  )
+}
+
 /** Code and Work share the dock. Scene themes and the remote client keep their own footers. */
 export function SidebarStandardFooter({
-  focusModeEnabled,
-  onFocusModeChange,
+  showDailyNotes = true,
   onOpenSettings,
   onToggleTheme
 }: {
-  focusModeEnabled: boolean
-  onFocusModeChange: (enabled: boolean) => void
+  showDailyNotes?: boolean
   onOpenSettings: () => void
   onToggleTheme?: () => void
 }): ReactElement {
@@ -45,6 +64,7 @@ export function SidebarStandardFooter({
   const sceneFooter = useSidebarSceneFooter()
   const isDarkMode = useDocumentDarkMode()
   const account = kunAccountAvailable()
+  const dailyNotes = showDailyNotes && !window.kunGui?.isRemoteWeb && typeof window.kunGui?.openDailyNotes === 'function'
   const settingsButton = (
     <SidebarIconButton title={t('settings')} ariaLabel={t('settings')} onClick={onOpenSettings}>
       <Settings className="h-4 w-4" strokeWidth={1.75} />
@@ -64,18 +84,17 @@ export function SidebarStandardFooter({
       ) : null}
     </>
   )
-  if (account && !sceneFooter) {
-    // One persistent control row keeps both the pointer target and keyboard focus during the fold.
+  if (!sceneFooter && (account || dailyNotes)) {
     return (
-      <div className="kun-account-dock" data-kun-account-dock data-focus={focusModeEnabled || undefined}>
+      <div className="kun-account-dock" data-kun-account-dock>
         <div className="ds-sidebar-footer-bar kun-account-updates relative flex items-center gap-1">
           <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />
           <SidebarGuiUpdate />
           <SidebarControlPackageUpdate />
         </div>
         <div className="kun-account-dock-surface">
-          <KunAccountControl variant={focusModeEnabled ? 'mini' : 'card'} onOpenSettings={onOpenSettings} />
-          <SidebarFocusModeSwitch dock enabled={focusModeEnabled} onChange={onFocusModeChange} />
+          {account && <KunAccountControl variant="mini" onOpenSettings={onOpenSettings} />}
+          {dailyNotes && <SidebarDailyNotesButton />}
           <div className="kun-account-dock-tools">
             <KundiveLauncher />
             {tools}
@@ -87,12 +106,10 @@ export function SidebarStandardFooter({
   }
   return (
     <div className="space-y-1">
+      {dailyNotes && <SidebarDailyNotesButton scene />}
       {sceneFooter ? (
-        <>
-          <SidebarFocusModeControl enabled={focusModeEnabled} onChange={onFocusModeChange} />
-          {account && !focusModeEnabled ? <KunAccountControl variant="compact" /> : null}
-        </>
-      ) : !focusModeEnabled && window.kunGui?.isRemoteWeb ? (
+        account ? <KunAccountControl variant="compact" /> : null
+      ) : window.kunGui?.isRemoteWeb ? (
         <div className="border-b border-[var(--ds-sidebar-divider)] pb-1">
           <SidebarKunStatus />
         </div>
@@ -111,13 +128,8 @@ export function SidebarStandardFooter({
         ) : <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />}
         <SidebarGuiUpdate />
         <SidebarControlPackageUpdate />
-        {!sceneFooter ? (
-          <>
-            <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
-            <KundiveLauncher />
-            {settingsButton}
-          </>
-        ) : <KundiveLauncher />}
+        <KundiveLauncher />
+        {!sceneFooter ? settingsButton : null}
         {tools}
       </div>
     </div>

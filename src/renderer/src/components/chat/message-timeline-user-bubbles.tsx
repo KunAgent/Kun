@@ -4,6 +4,7 @@ import { useChatFindStore } from './chat-find'
 import './user-message-fold.css'
 import { useTranslation } from 'react-i18next'
 import {
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -337,6 +338,47 @@ export function WorkerUpdateNoticeBubble({
             </div>
           ) : null}
         </div>
+      </div>
+    </div>
+  )
+}
+
+export function WatchFollowUpBubble({ block, action }: {
+  block: Extract<ChatBlock, { kind: 'user' }>
+  action: NonNullable<RuntimeDisclosureMetadata['watchAction']>
+}): ReactElement {
+  const { t } = useTranslation('common')
+  const contentId = useId()
+  const [expanded, setExpanded] = useState(false)
+  const threadId = useChatStore((state) => state.activeThreadId)
+  const findNonce = useChatFindStore(({ jump }) =>
+    jump?.blockId === block.id && jump.threadId === threadId ? jump.nonce : null
+  )
+  useLayoutEffect(() => {
+    if (findNonce !== null) setExpanded(true)
+  }, [findNonce])
+
+  const summary = block.meta?.displayText?.trim() || t(`watch.timelineActions.${action}`)
+  const Arrow = expanded ? ChevronDown : ChevronRight
+  return (
+    <div data-timeline-block-id={block.id} data-watch-action={action}
+      className="w-fit min-w-0 max-w-full self-start rounded-xl border border-accent/20 bg-accent/5">
+      <button type="button" aria-expanded={expanded} aria-controls={contentId}
+        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] hover:bg-accent/5 focus-visible:outline-accent"
+        onClick={(event) => {
+          event.currentTarget.dispatchEvent(new CustomEvent('kun:timeline-manual-resize', { bubbles: true }))
+          setExpanded(!expanded)
+        }}>
+        <Bot aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="font-medium text-accent">{t('watch.timelineIdentity')}</span>
+          <span className="line-clamp-2 text-ds-muted [overflow-wrap:anywhere]">{summary}</span>
+        </span>
+        <Arrow aria-hidden="true" className="ml-auto h-4 w-4 shrink-0 text-ds-muted" />
+      </button>
+      <div id={contentId} hidden={!expanded}
+        className="border-t border-accent/15 px-3 py-2 text-[13px] leading-5 whitespace-pre-wrap text-ds-ink [overflow-wrap:anywhere]">
+        {expanded ? block.text : null}
       </div>
     </div>
   )

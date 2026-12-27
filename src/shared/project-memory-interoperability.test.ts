@@ -14,7 +14,7 @@ describe('explicit project knowledge snapshots', () => {
     expect(() => validateProjectKnowledgeExport(buildProjectKnowledgeMarkdown(preview), { project, approvedIds: [] })).toThrow('non-empty')
   })
   it('excludes personal, other-project, disabled and directive memories even if selected', () => {
-    for (const extra of [{ scope: 'user' as const }, { project: '/other' }, { disabledAt: 'now' }, { authority: 'directive' as const }]) {
+    for (const extra of [{ scope: 'user' as const }, { project: '/other' }, { disabledAt: 'now' }, { timelineUnresolved: true as const }, { authority: 'directive' as const }]) {
       expect(() => previewProjectKnowledgeExport([{ ...record, ...extra }], selection)).toThrow('explicitly selected')
     }
   })

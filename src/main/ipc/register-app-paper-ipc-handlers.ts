@@ -17,7 +17,7 @@ import {
   normalizeWritePapersDir,
   normalizeWritePaperReadingSettings
 } from '../../shared/app-settings-write'
-import { normalizeWritePaperModeSettings } from '../../shared/app-settings-paper-mode'
+import { paperOaCredentials } from '../services/paper/paper-oa-import'
 import { resolveModelProviderProxyUrl } from '../../shared/app-settings-provider-core'
 import {
   PAPER_CACHE_DIR_NAME,
@@ -117,9 +117,6 @@ export function registerAppPaperIpcHandlers(options: RegisterAppIpcHandlersOptio
 
   const loadPaperSettings = async () => {
     const settings = await store.load()
-    const paperMode = normalizeWritePaperModeSettings(
-      (settings.write as { paperMode?: unknown } | undefined)?.paperMode as never
-    )
     return {
       settings,
       paperReading: normalizeWritePaperReadingSettings(
@@ -127,16 +124,7 @@ export function registerAppPaperIpcHandlers(options: RegisterAppIpcHandlersOptio
       ),
       proxyUrl: resolveModelProviderProxyUrl(settings),
       // OA-PDF resolver credentials (Unpaywall / CORE / OpenAlex polite pool).
-      searchCredentials: {
-        semanticScholarApiKey:
-          paperMode.search.semanticScholarApiKey ||
-          paperMode.scholar.semanticScholarApiKey ||
-          process.env.KUN_SEMANTIC_SCHOLAR_API_KEY?.trim() ||
-          undefined,
-        coreApiKey: paperMode.search.coreApiKey || process.env.KUN_CORE_API_KEY?.trim() || undefined,
-        openAlexMailto: paperMode.search.openAlexMailto || paperMode.scholar.crossrefMailto || undefined,
-        unpaywallEmail: paperMode.search.unpaywallEmail || process.env.KUN_UNPAYWALL_EMAIL?.trim() || undefined
-      }
+      searchCredentials: paperOaCredentials(settings)
     }
   }
 
@@ -157,7 +145,9 @@ export function registerAppPaperIpcHandlers(options: RegisterAppIpcHandlersOptio
       const localPdfPath = request.localPdfPath?.trim()
         ? resolvePath(request.localPdfPath)
         : undefined
-      const resolution = resolvePaperImportSource({ input: request.input, localPdfPath })
+      const resolution = request.metadataOnly
+        ? { kind: 'metadata' as const }
+        : resolvePaperImportSource({ input: request.input, localPdfPath })
       if (!resolution) {
         return { ok: false, code: 'invalid-input', message: 'Unrecognized paper input.' }
       }

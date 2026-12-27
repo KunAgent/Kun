@@ -8,6 +8,8 @@ import type { DirectTransfers } from './direct-transfers'
 import type { LinkDependencies } from './service-dependencies'
 
 export type DirectConnectionDependencies = {
+  ice(id: string): Promise<unknown>
+  viaBridge?: boolean
   registry: DirectRegistry; owner: string; link: LinkDependencies; transfers: DirectTransfers
   current(): boolean; totalBudget: RequestBudget; admitted(connection: DirectHostConnection): void
 }
@@ -28,7 +30,7 @@ export class DirectHostConnection {
   private count = 0
   private window = Date.now()
   private nonce = randomBytes(32).toString('hex')
-  constructor(private socket: WebSocket, private deps: DirectConnectionDependencies) {
+  constructor(private socket: WebSocket | import('./phone-bridge').PhoneStream, private deps: DirectConnectionDependencies) {
     this.sender = new Sender({ send: (data: string) => this.packet({ type: 'frame', data }),
       get bufferedAmount() { return socket.bufferedAmount } } as any, () => this.close())
     this.subscriptions = new MobileSubscriptions({ lease: deps.link.lease, fetch: deps.link.fetch,
@@ -36,9 +38,10 @@ export class DirectHostConnection {
     this.helloTimer = setTimeout(() => this.close(4403), 8000)
     socket.on('error', () => this.close())
     socket.on('close', () => this.close())
-    socket.on('message', data => { void this.receive(String(data)).catch(() => this.close(4403)) })
+    socket.on('message', (data: unknown) => { void this.receive(String(data)).catch(() => this.close(4403)) })
     socket.send(JSON.stringify({ type: 'challenge', v: 1, hostId: deps.registry.hostId, nonce: this.nonce }))
   }
+  get bridged() { return this.deps.viaBridge === true }
   current = () => !this.closed && this.deps.current() && Boolean(this.grant && this.deps.registry.valid(this.grant)) && Date.now() < this.leaseUntil
   private extend() {
     this.leaseUntil = Math.min(Date.now() + 60000, this.grant!.expiresAt)
@@ -78,7 +81,7 @@ export class DirectHostConnection {
     if (!this.grant) {
       if (this.authenticating || message.type !== 'authenticate' || typeof message.id !== 'string' || typeof message.pairing !== 'boolean') throw Error('DIRECT_AUTH_FAILED')
       this.authenticating = true
-      const credential = this.deps.registry.credential(message.id, message.pairing)
+      const credential = this.deps.registry.credential(message.id, message.pairing, this.deps.viaBridge)
       if (!credential) throw Error('DIRECT_AUTH_FAILED')
       if (!/^[a-f0-9]{64}$/.test(message.nonce)) throw Error('DIRECT_AUTH_FAILED')
       this.cipher = directCipher(credential.secret, this.nonce + message.nonce, this.deps.registry.hostId, 'host')
@@ -129,7 +132,7 @@ export class DirectHostConnection {
       else if (value.path === '/devices' && value.method === 'GET') result = { devices: [this.device(), { id: this.grant!.deviceId, name: this.grant!.name, role: 'controller', platform: 'ios', enabled: true, online: true, version: 1 }] }
       else if (value.path === '/grants' && value.method === 'GET') result = { grants: [{ id: this.grant!.id, hostId: this.deps.registry.hostId, controllerId: this.grant!.deviceId }] }
       else if (value.path === '/desktop/ice' && value.method === 'POST' && this.grant!.scopes.includes('desktop.view'))
-        result = { schemaVersion: 1, iceServers: this.deps.registry.settings.iceServers, expiresAt: Date.now() + 3600000 }
+        result = await this.deps.ice(this.grant!.id)
       else if (value.path === '/grants/' + this.grant!.id && value.method === 'DELETE') { revoke = true; result = { ok: true } }
       else if (value.path.startsWith('/transfers')) result = await this.deps.transfers.request(this.grant!.deviceId, 'phone', value.path, value.method, value.body)
       else throw Error('UNSUPPORTED_OPERATION')

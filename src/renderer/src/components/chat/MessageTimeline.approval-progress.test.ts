@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { AgentRose } from './AgentRose'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { setDockedApprovalIds } from './approval-dock-registry'
 import { MessageBubble } from './message-timeline-bubbles'
 
@@ -43,8 +43,8 @@ describe('timeline approval and question progress', () => {
 
   function expectProgress(block: ChatBlock, state: 'waiting' | 'working') {
     const root = render(block)
-    expect(root.findByType(AgentRose).props).toMatchObject({ state, motionKey: turnId })
-    expect(root.findByType('canvas').props['aria-hidden']).toBe('true')
+    expect(root.findByType(TurnStatusIcon).props.state).toBe(state)
+    expect(root.findAllByType('canvas')).toHaveLength(0)
     const status = root.findByProps({ role: 'status' })
     expect(status.props['aria-live']).toBe('polite')
     expect(status.children).toEqual([expect.any(String)])
@@ -53,7 +53,7 @@ describe('timeline approval and question progress', () => {
 
   function expectStatic(block: ChatBlock, allowThreadActions = true) {
     const root = render(block, allowThreadActions)
-    expect(root.findAllByType(AgentRose)).toHaveLength(0)
+    expect(root.findAllByType(TurnStatusIcon)).toHaveLength(0)
     expect(root.findAllByProps({ 'aria-live': 'polite' })).toHaveLength(0)
   }
 
@@ -76,7 +76,7 @@ describe('timeline approval and question progress', () => {
   })
 
   it.each(['denied', 'aborted', 'approved', 'failed-closed', 'timed-out'] as const)(
-    'ends automatic review motion on %s', (status) => {
+    'ends the automatic review indicator on %s', (status) => {
       expectProgress(review, 'working')
       expectStatic({ ...review, status })
     }

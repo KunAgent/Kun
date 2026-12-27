@@ -262,7 +262,9 @@ async function runChild(
   onUpdate: ((update: ToolExecutionUpdate) => Promise<void> | void) | undefined,
   selection: { profile?: string; inlineProfile?: InlineProfile; routing?: ChildRoutingMetadata; engineRoute?: HarnessRoute }
 ): Promise<{ output: Record<string, unknown>; isError: boolean }> {
-  const readOnlyTask = subagentTaskRequiresReadOnly(common.prompt)
+  // The call id is reserved by ModelRoundEngine, not selected by a role or model.
+  const ultraInvestigation = context.activeToolCallId?.startsWith('call_kun_ultra_') === true
+  const readOnlyTask = ultraInvestigation || subagentTaskRequiresReadOnly(common.prompt)
   const engine = selection.engineRoute
   // A role bound to another engine runs there; a read-only role (or task) runs
   // that engine in its read-only sandbox, since Kun's tool filter cannot reach it.
@@ -282,6 +284,7 @@ async function runChild(
     parentThreadId: context.threadId,
     parentTurnId: context.turnId,
     launcher: 'delegate_task',
+    ...(ultraInvestigation ? { ultraInvestigation: true, queueTimeoutMs: 4 * 60_000 } : {}),
     prompt: common.prompt,
     workspace: common.workspace,
     ...(common.label ? { label: common.label } : {}),
@@ -325,6 +328,7 @@ async function runChild(
           output: {
             childId,
             status: 'running',
+            ...(metadata?.attemptStartedAt ? { attemptStartedAt: metadata.attemptStartedAt } : {}),
             detached: false,
             ...(profile ? { profile } : {}),
             ...(metadata?.profileName ? { profileName: metadata.profileName } : {}),

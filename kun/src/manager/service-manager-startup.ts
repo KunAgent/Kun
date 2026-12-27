@@ -36,7 +36,7 @@ import { ManagerFollowUpWriteArbitration } from './followup-arbitration.js'
 import { registerInProcessManager } from './in-process-manager-transport.js'
 import { createInProcessManagerEndpoint } from './service-manager-in-process.js'
 
-export const MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS = 2_000
+export { MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS } from './service-manager-state-write-queue.js'
 export const MANAGER_MEMORY_SWEEP_INTERVAL_MS = 30_000
 export const MANAGER_CACHE_IDLE_TTL_MS = 120_000
 export const DEFAULT_MANAGER_SOFT_RECLAIM_RSS_BYTES = 384 * 1024 * 1024
@@ -139,30 +139,9 @@ async function startServiceManagerInScope(input: {
     ...(input.stateWriteRetry ? { retry: input.stateWriteRetry } : {}),
     onPermanentFailure: () => deferShutdown()
   })
-  state.onMutation(() => {
-    stateQueue.enqueue(() => state.durableSnapshot())
-  })
-  const flushState = async () => {
-    await stateQueue.flush()
-  }
-  // A renewal only extends an existing, validated fence. During a recoverable
-  // outage the sole Manager retains ownership, refuses new grants and keeps
-  // the latest deadlines queued. Never apply this exception to acquisition.
-  const flushStateForRenewal = async (ttlMs: number) => {
-    if (stateQueue.recovering) return
-    const safeWindow = Math.max(0, ttlMs - MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS)
-    try {
-      if (Date.now() - stateQueue.lastDurableFlushAt >= safeWindow) {
-        await flushState()
-      } else {
-        await Promise.race([flushState(), new Promise<void>((resolve) => {
-          setTimeout(resolve, 25).unref?.()
-        })])
-      }
-    } catch (error) {
-      if (!stateQueue.recovering) throw error
-    }
-  }
+  stateQueue.observe(state)
+  const flushState = () => stateQueue.flush()
+  const flushStateForRenewal = (ttlMs: number) => stateQueue.flushForRenewal(ttlMs)
   const statePersistence = () => {
     const stats = stateQueue.stats()
     return { degraded: stats.degraded, durableLag: stats.durableLag, stats }

@@ -1,10 +1,11 @@
 import { GitHubToolCard, githubToolThread } from './github-tool-card'
 import { useResultPresented } from '../../product-analytics/presentation'
+import { useAgentPaint } from './use-agent-paint'
 import { useWorkPresentation } from '../../product-analytics/work-presentation'
-import { AgentRose } from './AgentRose'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { useLiveApprovalTurn } from './timeline-approval-record'
 import { TimelineApprovalCard } from './TimelineApprovalCard'
-import { memo, useEffect, useState, type ReactElement, type RefObject } from 'react'
+import { memo, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Check,
@@ -38,6 +39,7 @@ import {
   BackgroundShellNoticeBubble,
   BackgroundSubagentNoticeBubble,
   UserMessageBubble,
+  WatchFollowUpBubble,
   WorkerUpdateNoticeBubble
 } from './message-timeline-user-bubbles'
 import {
@@ -48,13 +50,13 @@ import {
 } from './message-timeline-bubble-support'
 import { UserInputRecord } from './timeline-user-input-record'
 import { AssistantSpeakButton } from './AssistantSpeakButton'
-import { AssistantSpeakTrackButton } from './AssistantSpeakTrackButton'
 import { useSpeakStore } from '../../stores/speak-store'
 import type { TurnUsageSummary } from '../../hooks/use-turn-usage'
 import { ToolAttachmentPreviews } from './message-timeline-media-views'
 import { LiveAssistantStreamingProvider } from './live-assistant-streaming'
 import { metaString } from './message-timeline-bubble-meta'
 import { HandoffEntry } from './message-timeline-handoff-entry'
+import { AnswerTranslation } from './translation/AnswerTranslation'
 import { useTimelineSurface } from './timeline-surface'
 import { useMobileMessageActionsStore } from '../../stores/mobile-message-actions'
 
@@ -63,14 +65,11 @@ export { generatedMediaScrollAvailability } from './message-timeline-media-logic
 
 export const MessageBubble = memo(MessageBubbleImpl)
 
-/**
- * The answer action row is hover-only, which would hide the Speak control that
- * doubles as stop. While an answer is speaking its row stays on screen.
- */
+/** Keep the controls visible during playback so the user can stop it. */
 export function assistantActionRowClass(speaking: boolean): string {
   return [
     'mt-1 flex min-h-5 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11.5px] text-ds-faint',
-    'transition duration-150 group-hover/message:opacity-100 focus-within:opacity-100',
+    'motion-safe:transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100',
     speaking ? 'opacity-100' : 'opacity-0'
   ].join(' ')
 }
@@ -116,6 +115,7 @@ export function turnMetricsLabel(
 
 function MessageBubbleImpl({
   block,
+  answerContent,
   nested = false,
   forkAction,
   rollbackAction,
@@ -124,6 +124,7 @@ function MessageBubbleImpl({
   allowThreadActions = true
 }: {
   block: ChatBlock
+  answerContent?: ReactElement
   nested?: boolean
   forkAction?: {
     busy: boolean
@@ -149,9 +150,14 @@ function MessageBubbleImpl({
   const catchingUpThread = useChatStore((s) =>
     Boolean(s.activeThreadId && s.threadLoadingId === s.activeThreadId)
   )
-  const speakingBlockId = useSpeakStore((s) => s.activeBlockId)
+  const speaking = useSpeakStore((s) => s.activeBlockId === block.id)
   const surface = useTimelineSurface()
+  const proseRef = useRef<HTMLDivElement>(null)
+  useAgentPaint(block, proseRef)
   const openMobileMessageActions = useMobileMessageActionsStore((s) => s.open)
+  if (block.kind === 'user' && block.meta?.watchAction) {
+    return <WatchFollowUpBubble key={block.id} block={block} action={block.meta.watchAction} />
+  }
   if (block.kind === 'user' && isBackgroundShellNoticeBlock(block)) {
     return <BackgroundShellNoticeBubble block={block} nested={nested} />
   }
@@ -192,11 +198,11 @@ function MessageBubbleImpl({
     return (
       <LiveAssistantStreamingProvider streaming={effectiveStreaming}>
         <div ref={workAnalytics.ref} className="group/message flex min-w-0 max-w-full flex-col" data-timeline-block-id={block.id}>
-          <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink" aria-busy={effectiveStreaming || undefined}>
-            <AssistantMarkdown plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={block.text} streaming={effectiveStreaming} />
+          <div ref={proseRef} className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink" aria-busy={effectiveStreaming || undefined}>
+            {answerContent ?? <AssistantMarkdown plainText={block.renderMode === 'plain-text'} safeMarkdown={block.renderMode === 'safe-markdown'} text={block.text} streaming={effectiveStreaming} />}
           </div>
         {!streaming ? (
-          <div className={assistantActionRowClass(speakingBlockId === block.id)} data-assistant-action-row>
+          <div className={assistantActionRowClass(speaking)} data-assistant-action-row>
             <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1" data-assistant-action-meta>
               <span className="truncate">{createdAtLabel ?? ''}</span>
               {turnMetrics ? (
@@ -208,40 +214,46 @@ function MessageBubbleImpl({
                 </span>
               ) : null}
             </span>
-            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 whitespace-nowrap [&>*]:shrink-0" data-assistant-action-buttons>
+            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 whitespace-nowrap [&>*]:max-w-full [&>*]:shrink-0 [&>button>svg]:shrink-0" data-assistant-action-buttons>
               {rollbackAction ? (
                 <button
                   type="button"
-                  onClick={() => rollbackAction.onRollback()}
-                  disabled={rollbackAction.busy}
-                  className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition hover:bg-ds-hover hover:text-ds-muted disabled:cursor-not-allowed disabled:opacity-60"
-                  title={t('turnUndoMessageActionTitle')}
-                  aria-label={t('turnUndoMessageActionTitle')}
+                  onClick={() => { if (!rollbackAction.busy) rollbackAction.onRollback() }}
+                  aria-disabled={rollbackAction.busy}
+                  aria-busy={rollbackAction.busy}
+                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-ds-hover hover:text-ds-muted aria-disabled:cursor-wait aria-disabled:opacity-60"
+                  title={t(rollbackAction.busy ? 'turnUndoWorking' : 'turnUndoMessageActionTitle')}
+                  aria-description={t(rollbackAction.busy ? 'turnUndoWorking' : 'turnUndoMessageActionTitle')}
                   data-assistant-action="rollback"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  <span>{rollbackAction.busy ? t('turnUndoWorking') : t('turnUndoMessageAction')}</span>
+                  {rollbackAction.busy ? <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
+                    : <RotateCcw aria-hidden className="size-3.5" strokeWidth={1.8} />}
+                  <span className="whitespace-normal [overflow-wrap:anywhere]">{t('turnUndoMessageAction')}</span>
                 </button>
               ) : null}
               {forkAction ? (
                 <button
                   type="button"
-                  onClick={() => forkAction.onFork()}
-                  disabled={forkAction.busy}
-                  className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition hover:bg-ds-hover hover:text-ds-muted disabled:cursor-not-allowed disabled:opacity-60"
-                  title={t('forkFromAssistantResponse')}
-                  aria-label={t('forkFromAssistantResponse')}
+                  onClick={() => { if (!forkAction.busy) forkAction.onFork() }}
+                  aria-disabled={forkAction.busy}
+                  aria-busy={forkAction.busy}
+                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-ds-hover hover:text-ds-muted aria-disabled:cursor-wait aria-disabled:opacity-60"
+                  title={t(forkAction.busy ? 'forkingThread' : 'forkFromAssistantResponse')}
+                  aria-description={t(forkAction.busy ? 'forkingThread' : 'forkFromAssistantResponse')}
                   data-assistant-action="fork"
                 >
-                  <GitFork className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  <span>{forkAction.busy ? t('forkingThread') : t('forkResponse')}</span>
+                  {forkAction.busy ? <Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />
+                    : <GitFork aria-hidden className="size-3.5" strokeWidth={1.8} />}
+                  <span className="whitespace-normal [overflow-wrap:anywhere]">{t('forkResponse')}</span>
                 </button>
               ) : null}
+              {surface === 'desktop' && !nested && block.renderMode !== 'plain-text' && (
+                <AnswerTranslation root={proseRef} blockId={block.id} turnId={allowThreadActions ? block.turnId ?? '' : ''} source={block.text} />
+              )}
               <AssistantSpeakButton blockId={block.id} text={block.text} />
-              <AssistantSpeakTrackButton text={block.text} createdAt={block.createdAt} />
-              <AssistantExportButton text={block.text} createdAt={block.createdAt} renderMode={block.renderMode}
+              <AssistantExportButton text={block.text} createdAt={block.createdAt} renderMode={block.renderMode} includeAudio={surface === 'desktop'}
                 onExportStarted={() => workAnalytics.captureAction('export')} />
-              <CopyFeedbackButton text={block.text} onCopyStarted={() => workAnalytics.captureAction('copy')} />
+              <CopyFeedbackButton text={block.text} iconOnly={surface === 'mobile'} onCopyStarted={() => workAnalytics.captureAction('copy')} />
               {surface === 'mobile' ? (
                 <button
                   type="button"
@@ -331,7 +343,7 @@ function MessageBubbleImpl({
       >
         <div className="flex items-center gap-2 font-semibold text-ds-ink">
           {reviewing ? (
-            <AgentRose state="working" motionKey={block.turnId} />
+            <TurnStatusIcon state="working" />
           ) : (
             <StatusIcon className={`h-4 w-4 shrink-0 ${statusIconTone}`} aria-hidden="true" />
           )}

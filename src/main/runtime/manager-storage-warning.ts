@@ -1,5 +1,7 @@
 import { statfs } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { WORKSPACE_CRITICAL_BYTES } from '../../shared/workspace-cleanup'
 import type { ManagerDiscoveryRecord } from '../../../kun/src/manager/manager-discovery'
 
 const GiB = 1024 ** 3
@@ -16,7 +18,7 @@ export function storageWarning(
   }
   if (!persistence && previous && previous !== 'low') return previous
   if (free === undefined) return previous === 'low' ? previous : undefined
-  return free < (previous ? 3 : 2) * GiB ? 'low' : undefined
+  return free < (previous ? 3 * GiB : WORKSPACE_CRITICAL_BYTES) ? 'low' : undefined
 }
 
 export function storageWarningText(kind: Warning, zh: boolean, free?: number): string {
@@ -55,7 +57,7 @@ export function monitorManagerStorage(
     if (!manager || busy || stopped) return
     busy = true
     try {
-      const paths = [manager.dataDir, dirname(manager.logPath ?? manager.settingsPath)]
+      const paths = [manager.dataDir, dirname(manager.logPath ?? manager.settingsPath), join(homedir(), '.kun', 'worktrees', 'tasks')]
       const [health, ...volumes] = await Promise.all([
         probe(manager).catch(() => undefined),
         ...paths.map(path => statfs(path).then(s => s.bavail * s.bsize).catch(() => Infinity))

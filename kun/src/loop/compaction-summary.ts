@@ -1,7 +1,9 @@
 import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
-import type { ModelClient } from '../ports/model-client.js'
+import type { ModelClient, ModelRequest } from '../ports/model-client.js'
+import { projectCompatMessages } from '../adapters/model/compat-message-projector.js'
+import { wrapUntrustedContent } from '../security/untrusted-content.js'
 import { trimTrailingToolCalls } from './context-compactor.js'
 import type { ContextCompactionConfig } from './model-context-profile.js'
 import { repairModelHistoryItemsForModel } from '../domain/model-history-repair.js'
@@ -162,6 +164,56 @@ export function resolveCompactionModel(input: {
 }
 
 /**
+ * The limit applies to the UTF-8 message array, not the size of persisted
+ * TurnItems. Count the system prompt, continuation (including pins), encoded
+ * tool arguments/results and image data after the same projection as transport.
+ */
+function boundedSummaryRequest(
+  request: ModelRequest, maxBytes: number | undefined, heuristicSummary: string
+): ModelRequest | undefined {
+  if (maxBytes === undefined) return request
+  const fits = (candidate: ModelRequest) => {
+    const messages = projectCompatMessages(candidate, { thinkingMode: false, supportsImages: true })
+    return Buffer.byteLength(JSON.stringify(messages)) <= maxBytes
+  }
+  if (fits(request)) return request
+
+  // Cover the entire folded history with the existing local outline, then
+  // keep as much recent verbatim evidence as fits. Never split a tool round,
+  // truncate pins, or rewrite the canonical conversation to fit this request.
+  const continuation = request.history.at(-1)
+  if (continuation?.kind !== 'user_message' || !heuristicSummary.trim()) return undefined
+  const outline: TurnItem = {
+    ...continuation,
+    id: `${continuation.id}_outline`,
+    text: 'Local outline of the folded history (reference only; recent excerpts may follow):\n' +
+      wrapUntrustedContent({ content: heuristicSummary, source: { kind: 'conversation-outline' } })
+  }
+  let best: ModelRequest = { ...request, history: [outline, continuation] }
+  if (!fits(best)) return undefined
+  const starts: number[] = []
+  for (let i = 1; i < request.history.length - 1; i++) {
+    const item = request.history[i]
+    if (item.kind === 'user_message' || item.kind === 'assistant_text' ||
+        (item.kind === 'tool_call' && request.history[i - 1].kind !== 'tool_call')) starts.push(i)
+  }
+  let low = 0
+  let high = starts.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    const tail = repairModelHistoryItemsForModel(request.history.slice(starts[mid]))
+    const candidate = { ...request, history: [outline, ...tail] }
+    if (fits(candidate)) {
+      best = candidate
+      high = mid
+    } else {
+      low = mid + 1
+    }
+  }
+  return best
+}
+
+/**
  * Run the dedicated compaction-mode turn. The real conversation `items` are
  * fed to the model as messages (mirroring opencode's compaction agent),
  * followed by a free-form continuation prompt; the model returns a natural
@@ -184,6 +236,8 @@ export async function summarizeCompactionWithModel(input: {
   pinnedSkillPins?: readonly string[]
   heuristicSummary: string
   signal: AbortSignal
+  reserveModelRequest?: () => Promise<{ allowed: boolean; reason?: string }>
+  onRequest?: () => void
   recordUsage?: (usage: UsageSnapshot) => Promise<void> | void
   recordFallback?: (message: string) => Promise<void> | void
 }): Promise<string | undefined> {
@@ -215,12 +269,7 @@ export async function summarizeCompactionWithModel(input: {
     }, timeoutMs)
     idleTimeout.unref?.()
   }
-  resetIdleTimeout()
-  const hardTimeout = setTimeout(() => {
-    timedOutAfterMs = hardTimeoutMs
-    controller.abort()
-  }, hardTimeoutMs)
-  hardTimeout.unref?.()
+  let hardTimeout: ReturnType<typeof setTimeout> | undefined
   input.signal.addEventListener('abort', onAbort, { once: true })
   try {
     // Feed the real conversation as model messages (compaction mode), not a
@@ -232,6 +281,10 @@ export async function summarizeCompactionWithModel(input: {
       { maxCumulativeToolResultTokens: 96_000, keepRecentToolResults: 4 }
     )
     const conversation = trimTrailingToolCalls(hygienized)
+    if (!conversation.length) {
+      await recordFallback('Model compaction summary skipped because no folded source items were available; using heuristic summary.')
+      return undefined
+    }
     const continuationItem: TurnItem = {
       id: `item_${input.turnId}_compaction_continuation`,
       turnId: input.turnId,
@@ -243,8 +296,7 @@ export async function summarizeCompactionWithModel(input: {
       kind: 'user_message' as const,
       text: buildCompactionContinuationMessage(input.prefix.pinnedConstraints, input.pinnedSkillPins)
     }
-    let text = ''
-    for await (const chunk of input.modelClient.stream({
+    const request = boundedSummaryRequest({
       threadId: input.threadId,
       turnId: input.turnId,
       model: input.model,
@@ -265,7 +317,29 @@ export async function summarizeCompactionWithModel(input: {
       temperature: 0,
       reasoningEffort: 'off',
       abortSignal: controller.signal
-    })) {
+    }, input.contextCompaction?.summaryInputMaxBytes, input.heuristicSummary)
+    if (!request) {
+      await recordFallback('Model compaction input cannot fit summaryInputMaxBytes; using heuristic summary.')
+      return undefined
+    }
+    // A local fallback is not an extension model request.
+    const reservation = await input.reserveModelRequest?.()
+    if (input.signal.aborted) return undefined
+    if (reservation && !reservation.allowed) {
+      await recordFallback(reservation.reason
+        ? `${reservation.reason} Model compaction summary was not sent; using heuristic summary.`
+        : 'Model compaction summary skipped because its model-request budget is exhausted; using heuristic summary.')
+      return undefined
+    }
+    resetIdleTimeout()
+    hardTimeout = setTimeout(() => {
+      timedOutAfterMs = hardTimeoutMs
+      controller.abort()
+    }, hardTimeoutMs)
+    hardTimeout.unref?.()
+    input.onRequest?.()
+    let text = ''
+    for await (const chunk of input.modelClient.stream(request)) {
       if (input.signal.aborted) return undefined
       if (controller.signal.aborted) {
         await recordFallback(

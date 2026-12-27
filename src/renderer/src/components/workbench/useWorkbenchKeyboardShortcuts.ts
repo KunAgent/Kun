@@ -222,8 +222,12 @@ export function useWorkbenchKeyboardShortcuts({
       })
       if (!commandId) return
       // Keys typed into the terminal belong to the shell (Ctrl+K, Ctrl+R, ...);
-      // only the terminal toggle stays global there.
-      if (commandId !== 'toggle-terminal' && event.target instanceof Element && event.target.closest('[data-terminal-dock]')) return
+      // only the dock's own toggle stays global inside the dock. Canvas PTYs
+      // aren't part of that dock and must also keep the toggle chord.
+      if (event.target instanceof Element) {
+        if (event.target.closest('.canvas-terminal')) return
+        if (commandId !== 'toggle-terminal' && event.target.closest('[data-terminal-dock]')) return
+      }
 
       if (commandId === 'command-palette') {
         // Only consume the chord when there is a palette to open, so a build

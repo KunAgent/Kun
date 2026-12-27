@@ -191,6 +191,21 @@ describe('chat-store navigation workspace selection', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([null, 'code-original'])('returns from canvas to the original Code selection (%s), not a new card', async (id) => {
+    const harness = buildHarness()
+    const workspace = '/project'
+    const created = thread({ id: 'canvas-task', workspace, agentSurface: 'code' })
+    const original = id ? [thread({ id, workspace, agentSurface: 'code' })] : []
+    harness.set({ route: 'canvas', workspaceRoot: workspace, threads: [created, ...original],
+      activeThreadId: id, lastCodeThreadId: id })
+
+    await harness.actions.openCode()
+
+    expect(harness.state.route).toBe('chat')
+    expect(harness.state.activeThreadId).toBe(id)
+    expect(harness.selectThread).not.toHaveBeenCalled()
+  })
+
   it('restores the remembered Code task before classifying fallback threads', async () => {
     const harness = buildHarness()
     const workspace = '/Users/zxy/project'

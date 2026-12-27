@@ -7,7 +7,8 @@ import {
   type KunSubagentProfileV1
 } from '@shared/app-settings'
 import { SubagentSettingsEditor } from './SubagentSettingsEditor'
-import { workspaceProfileToKun } from './subagent-settings-support'
+import { compatibleCategoryAgents, workspaceProfileToKun, type CatalogAgent } from './subagent-settings-support'
+import { ProfileDialog } from './SubagentProfileDialog'
 
 const loadComposerModels = vi.fn(async () => undefined)
 let mockRoute = 'chat'
@@ -72,10 +73,6 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('../../lib/confirm-dialog', () => ({
   confirmDialog: vi.fn(async () => true)
-}))
-
-vi.mock('./AgentKun', () => ({
-  AgentKun: ({ id }: { id: string }) => createElement('span', { 'data-agent-id': id })
 }))
 
 function customProfile(patch: Partial<KunSubagentProfileV1> = {}): KunSubagentProfileV1 {
@@ -237,9 +234,17 @@ describe('SubagentSettingsEditor', () => {
       && node.props.className.includes('touch-pan-y')
       && node.props.className.includes('overflow-y-auto'))).toHaveLength(1)
 
-    const baseChip = buttonWithText(renderer, 'Base agents')
-    expect(baseChip).toBeDefined()
-    expect(baseChip!.findAllByType('span').some((span) => span.children.includes('8'))).toBe(true)
+    const filter = renderer.root.findByType('select')
+    expect(filter.props.value).toBe('base')
+    expect(filter.findAllByType('option').find((item) => item.props.value === 'base')?.children.join('')).toContain('8')
+    const development = renderer.root.findByProps({ 'data-agent-category': 'development' })
+    const toggle = development.findAllByType('button')[0]!
+    expect(toggle.props['aria-expanded']).toBe(true)
+    await act(async () => toggle.props.onClick())
+    expect(toggle.props['aria-expanded']).toBe(false)
+    expect(development.findAllByProps({ 'data-testid': 'subagent-category-configuration' })).toHaveLength(0)
+    await act(async () => toggle.props.onClick())
+    expect(toggle.props['aria-expanded']).toBe(true)
 
     const modes = renderer.root.findAllByProps({ role: 'radio' })
     expect(modes.map((mode) => mode.props['aria-checked'])).toEqual([true, false])
@@ -267,13 +272,75 @@ describe('SubagentSettingsEditor', () => {
       .every((profile) => profile.surfaces?.join() === 'design')).toBe(true)
     expect(extensionProfiles.some((profile) => profile.id === 'general')).toBe(false)
 
-    const customChip = buttonWithText(renderer, 'Custom')
-    expect(customChip).toBeDefined()
-    await act(async () => {
-      customChip!.props.onClick()
-    })
+    await act(async () => filter.props.onChange({ target: { value: 'custom' } }))
     text = JSON.stringify(renderer.toJSON())
     expect(text).toContain('Researcher')
+  })
+
+  it('keeps the draft on error and reveals the saved read-only role on the current surface only after success', async () => {
+    mockRoute = 'write'
+    const kun = { ...defaultKunRuntimeSettings(), subagents: { enabled: true, profiles: [] } }
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const onPatch = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('Save failed')).mockReturnValue(pending)
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(SubagentSettingsEditor, { variant: 'panel', kun, onPatch }))
+    })
+    const search = renderer.root.findByProps({ type: 'search' })
+    await act(async () => search.props.onChange({ target: { value: 'no-match' } }))
+    const createRole = renderer.root.findAllByType('button').find((button) => button.children.includes('New subagent'))!
+    await act(async () => createRole.props.onClick())
+    const dialog = renderer.root.findByType(ProfileDialog)
+    expect(dialog.props.profile).toMatchObject({ surfaces: ['write'], toolPolicy: 'readOnly' })
+    const profile = { ...dialog.props.profile, name: 'New role' }
+    await act(async () => {
+      await expect(dialog.props.onSave(profile)).rejects.toThrow('Save failed')
+    })
+    expect(renderer.root.findByType(ProfileDialog)).toBe(dialog)
+    let saving!: Promise<void>
+    await act(async () => { saving = dialog.props.onSave(profile) })
+    expect(renderer.root.findByType(ProfileDialog)).toBe(dialog)
+    await act(async () => {
+      renderer.update(createElement(SubagentSettingsEditor, {
+        variant: 'panel', kun: { ...kun, subagents: { enabled: true, profiles: [profile] } }, onPatch
+      }))
+      finish()
+      await saving
+    })
+    expect(renderer.root.findAllByType(ProfileDialog)).toHaveLength(0)
+    expect(search.props.value).toBe('')
+    expect(renderer.root.findByType('select').props.value).toBe('custom')
+    expect(buttonWithText(renderer, 'New role')?.props['aria-expanded']).toBe(true)
+  })
+
+  it('skips workspace overlays, gateway aliases and inconsistent account routes in category batches', () => {
+    const row = (patch: Partial<KunSubagentProfileV1>, source: CatalogAgent['source'] = 'configured'): CatalogAgent => ({
+      profile: customProfile(patch), source, name: '', desc: '', searchText: '', category: 'custom', builtin: false, baseAgent: false
+    })
+    const ordinary = row({ id: 'ordinary' })
+    const account = row({ id: 'managed', harnessId: 'cursor', credentialMode: 'provider', providerId: 'team' })
+    const other = row({ ...account.profile, id: 'other', providerId: 'personal' })
+    const locked = row({ id: 'overlay' }, 'workspace')
+    const gateway = row({ id: 'alias', credentialMode: 'kun-gateway' })
+    expect(compatibleCategoryAgents([locked, account, gateway, ordinary])).toEqual([ordinary])
+    expect(compatibleCategoryAgents([account, other])).toEqual([account])
+    expect(compatibleCategoryAgents([locked, gateway])).toEqual([])
+  })
+
+  it('preserves managed account bindings when resetting category defaults', async () => {
+    const profile = customProfile({ harnessId: 'cursor', credentialMode: 'provider', providerId: 'team', model: 'old', reasoningEffort: 'high' })
+    const onPatch = vi.fn()
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(SubagentSettingsEditor, {
+        variant: 'panel', onPatch, kun: { ...defaultKunRuntimeSettings(), subagents: { enabled: true, profiles: [profile] } }
+      }))
+    })
+    await act(async () => renderer.root.findByType('select').props.onChange({ target: { value: 'custom' } }))
+    const reset = renderer.root.findAllByType('button').find((button) => button.children.includes('Reset defaults'))!
+    await act(async () => reset.props.onClick())
+    expect(onPatch.mock.calls.at(-1)?.[0].subagents.profiles).toEqual([{ ...profile, model: undefined, reasoningEffort: undefined }])
   })
 
   it('persists proactive retry enablement and the bounded attempt count', async () => {
@@ -507,9 +574,8 @@ describe('SubagentSettingsEditor', () => {
         variant: 'panel'
       }))
     })
-    const allChip = buttonWithText(renderer, 'All')
-    expect(allChip).toBeDefined()
-    await act(async () => allChip!.props.onClick())
+    const filter = renderer.root.findByType('select')
+    await act(async () => filter.props.onChange({ target: { value: 'all' } }))
     const search = renderer.root.findAllByType('input').find((input) => input.props.type === 'search')
     await act(async () => search!.props.onChange({ target: { value: 'screen design' } }))
     expect(JSON.stringify(renderer.toJSON())).toContain('Screen Designer')

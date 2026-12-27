@@ -26,6 +26,7 @@ import { TurnAttachmentService } from './turn-attachment-service.js'
 import { ToolExecutionService } from './tool-execution-service.js'
 import { ToolCallDispatcher } from './tool-call-dispatcher.js'
 import { RoundOutcomeCoordinator } from './round-outcome-coordinator.js'
+import { storeMemoryPolicy } from '../ports/memory-tool-policy.js'
 import { createToolExecutionContext } from './tool-context-factory.js'
 import { applyRoomToolPolicy } from './room-turn-policy.js'
 import {
@@ -61,6 +62,7 @@ const PIPELINE_STAGE_LABELS: Record<PipelineStage, string> = {
 export abstract class AgentLoopBase {
   protected readonly opts: AgentLoopOptions
   protected readonly modelRouting: ModelRoutingService
+  protected readonly codeModeRuns = new Map<string, number>()
   protected readonly toolStormBreakers = new Map<string, ToolStormBreaker>()
   protected readonly telemetry: LoopTelemetry
   protected readonly threadItems: ThreadItemProjectionService
@@ -71,6 +73,7 @@ export abstract class AgentLoopBase {
   protected readonly threadTitle: ThreadTitleService
   protected readonly budgetGate: TurnBudgetGate
   protected readonly turnAttachments: TurnAttachmentService
+  protected readonly canvasBrowserRequests = new Map<string, string>()
   protected readonly turnContextResolver: TurnContextResolver
   protected readonly interactiveToolBridge: InteractiveToolBridge
   protected readonly toolExecution: ToolExecutionService
@@ -222,6 +225,7 @@ export abstract class AgentLoopBase {
     })
     this.toolCallDispatcher = new ToolCallDispatcher(this.toolExecution)
     this.roundOutcome = new RoundOutcomeCoordinator({
+      steering: opts.steering,
       sessionStore: opts.sessionStore,
       turns: opts.turns,
       events: opts.events,
@@ -234,6 +238,7 @@ export abstract class AgentLoopBase {
       ...(opts.receipts ? { receipts: opts.receipts } : {})
     })
     this.turnContextResolver = new TurnContextResolver({
+      threadStore: opts.threadStore,
       taskWorkspaces: opts.taskWorkspaces,
       toolHost: opts.toolHost,
       resolveAttachments: (input) => this.turnAttachments.resolveTurnAttachments(input),
@@ -273,6 +278,7 @@ export abstract class AgentLoopBase {
       get toolArgumentRepair() { return opts.toolArgumentRepair },
       get turnLimits() { return opts.turnLimits },
       get finalAnswerOnlyStep() { return opts.finalAnswerOnlyStep },
+      fastContextTasks: opts.fastContextTasks,
       readOnlyChild: opts.readOnlyChild,
       get graphHarnessSummary() { return opts.graphHarnessSummary },
       get adeManagerContext() { return opts.adeManagerContext },
@@ -424,8 +430,10 @@ export abstract class AgentLoopBase {
       ...input, workspace: thread.workspace, approvalPolicy: thread.approvalPolicy,
       approvalReviewer: thread.approvalReviewer, sandboxMode: thread.sandboxMode
     } : input
+    const memoryPolicy = storeMemoryPolicy(this.opts.memoryStore)
     const executionContext = createToolExecutionContext(turn ? { ...guardedInput, attachmentAliases: turn.attachmentAliases } : guardedInput, {
-      memoryEnabled: Boolean(this.opts.memoryStore),
+      memoryEnabled: memoryPolicy.enabled,
+      memoryScopes: memoryPolicy.scopes,
       ...(this.opts.allowedModelProviderIds
         ? { allowedModelProviderIds: this.opts.allowedModelProviderIds }
         : {}),
@@ -446,6 +454,14 @@ export abstract class AgentLoopBase {
       ...(this.opts.fastContextTaskCount ? { fastContextTaskCount: this.opts.fastContextTaskCount } : {}),
       interactiveToolBridge: this.interactiveToolBridge
     })
+    const canvas = this.canvasBrowserRequests.get(input.turnId)
+    if (canvas || turn?.clientRequestId?.startsWith('canvas-browser:')) {
+      if (!canvas || turn?.clientRequestId !== canvas || thread?.roomContext || input.threadMode === 'plan' ||
+          !this.opts.canvasBrowserController?.()?.readiness().available) {
+        throw new Error('Canvas turn identity or access changed. Stop; no browser fallback is allowed.')
+      }
+      executionContext.canvasBrowserRequestId = canvas
+    }
     const context = thread ? applyRoomToolPolicy(executionContext, thread) : executionContext
     if (turn?.paperContext) {
       await this.toolCallDispatcher.suppressAll(input, 'Frozen paper reading has no tools or context expansion')
@@ -469,6 +485,16 @@ export abstract class AgentLoopBase {
         message
       )
       return 'budget_exhausted'
+    }
+    const breaker = this.toolStormBreakers.get(input.turnId)
+    if (input.codeModeMethods?.length && input.calls.some(c => c.toolName === 'code_mode') && breaker &&
+      thread && !thread.extensionBudget && !thread.ownerExtensionId && !thread.executionUnit && !thread.roomContext &&
+      !revision && !turn?.messageSource && thread.workspace === context.workspace &&
+      thread.approvalPolicy === context.approvalPolicy && thread.sandboxMode === context.sandboxMode) {
+      const usedRuns = this.codeModeRuns.get(input.turnId) ?? 0
+      const remaining = Math.min(2 - usedRuns, input.calls.filter(c => c.toolName === 'code_mode').length)
+      this.codeModeRuns.set(input.turnId, usedRuns + remaining)
+      context.codeModeGrant = { methods: input.codeModeMethods, remaining, breaker }
     }
     let executed = 0
     const callsById = new Map(input.calls.map((call) => [call.callId, call]))

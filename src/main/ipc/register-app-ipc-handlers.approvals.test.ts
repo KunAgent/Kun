@@ -4,6 +4,7 @@ import { cleanupAppIpcHandlerTestState, createGate, getAppIpcElectronMock, handl
 import { registerAppIpcHandlers } from './register-app-ipc-handlers'
 import { ApprovalConsentVerifier, KUN_APPROVAL_CONSENT_HEADER } from '../../../kun/src/server/approval-consent.js'
 import { RemoteClientSender, remoteInvokeEvent } from '../remote/remote-sender'
+import { dailyConsentSubject } from '../../../kun/src/contracts/kun-daily'
 
 vi.mock('../main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html' }))
 vi.mock('./register-kun-art-ipc', () => ({ registerKunArtIpc: vi.fn() }))
@@ -185,6 +186,34 @@ describe('approval policy boundaries', () => {
     expect(writes(f)).toHaveLength(1)
     await expect(decide(f.event, { ...payload, source: 'policy', decision: 'deny', presentation: 'room' })).rejects.toThrow('requires a user decision')
     expect(electron.showProtectedDialog).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('scopes the daily grant to the workspace displayed in the native dialog: %s', async (confirmed) => {
+    const f = fixture()
+    const input = { roomId: 'kun', mode: 'repair' as const, scope: 'a'.repeat(64), revision: 3 }
+    f.leaseRequest.mockResolvedValue({ ok: true, status: 200, body: JSON.stringify({
+      ...input, mode: 'observe', workspace: '/local/checked', canRepair: true
+    }) })
+    registerAppIpcHandlers(f.options)
+    const set = handlers.get('room:daily:policy')!
+    const remote = new RemoteClientSender('remote-client', () => undefined)
+    await expect(set(remoteInvokeEvent(remote), input)).rejects.toThrow('Desktop confirmation required')
+    await expect(set(f.event, { ...input, workspace: '/another' })).rejects.toThrow()
+    expect(f.acquireRuntimeRequestLease).not.toHaveBeenCalled()
+    await expect(set(f.event, { ...input, revision: 1 })).rejects.toThrow('changed')
+    expect(electron.showProtectedDialog).not.toHaveBeenCalled()
+    electron.showProtectedDialog.mockResolvedValueOnce(confirmed)
+    expect(await set(f.event, input)).toEqual({ confirmed })
+    expect(electron.showProtectedDialog).toHaveBeenCalledWith(f.parent, expect.objectContaining({ workspace: '/local/checked' }))
+    const updates = f.leaseRequest.mock.calls.filter(call => call[1] === 'PUT')
+    expect(updates).toHaveLength(confirmed ? 1 : 0)
+    if (!confirmed) return
+    const [path, , body, headers] = updates[0]!
+    expect(path).toBe('/v1/rooms/kun/direct/daily')
+    expect(JSON.parse(body!)).toEqual(input)
+    const verifier = new ApprovalConsentVerifier('resolved-runtime-secret')
+    const token = headers![KUN_APPROVAL_CONSENT_HEADER]
+    expect(verifier.verifyAndConsume({ token, approvalId: dailyConsentSubject(input), decision: 'allow' })).toBe(true)
   })
 
   it.each([false, true])('still requires native confirmation for room permission changes: %s', async (confirmed) => {

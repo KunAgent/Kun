@@ -7,7 +7,7 @@ import { usePaperPdfFingerprint } from '../../../paper/use-paper-pdf-fingerprint
 import { captureAnnotationAnchor, revealAnnotation, type AnnotationView } from '../../../write/annotations/document-anchors'
 import { annotationDocumentKey, registerAnnotationSelection } from '../../../write/annotations/selection-target'
 import {
-  createWorkAnnotation, reanchorWorkAnnotation, replyWorkAnnotation, resolveWorkAnnotation,
+  createWorkAnnotation, highlightWorkSelection, reanchorWorkAnnotation, replyWorkAnnotation, resolveWorkAnnotation,
   retryWorkAnnotation, useWorkAnnotationLoadError, useWorkAnnotations
 } from '../../../write/work-annotations'
 import { WorkAnnotationLayer, type WorkAnnotationView } from './WorkAnnotationLayer'
@@ -63,13 +63,15 @@ export function WorkAnnotationHost({ workspaceRoot, filePath, kind, markdown, so
     })
   }, [pane, view])
 
-  useLayoutEffect(() => registerAnnotationSelection(key, (selection) => {
+  useLayoutEffect(() => registerAnnotationSelection(key, (selection, action) => {
     const doc = view()
     if (!doc || review.visible || (kind !== 'markdown' && !version)) return false
     const anchor = captureAnnotationAnchor(doc, kind, selection)
     if (!anchor) return false
     setError('')
-    if (reattachId) {
+    if (action === 'highlight') {
+      void highlightWorkSelection(scope, anchor).catch(report)
+    } else if (reattachId) {
       const id = reattachId
       void reanchorWorkAnnotation(scope, id, anchor).then(() => {
         setReattachId(null)
@@ -99,7 +101,7 @@ export function WorkAnnotationHost({ workspaceRoot, filePath, kind, markdown, so
   const views: WorkAnnotationView[] = annotations.map((item) => {
     const failed = item.messages.filter((m) => m.status === 'failed').at(-1)
     return {
-      id: item.id, quote: item.anchor.quote, resolved: item.resolved,
+      id: item.id, quote: item.anchor.quote, resolved: item.resolved, highlight: item.highlight,
       detached: layout.detached[item.id], busy: item.messages.some((m) => m.status === 'pending'),
       error: failed?.error, canPreview: !readOnly && kind === 'markdown',
       messages: item.messages.map((m) => ({ id: m.id, author: m.role === 'assistant' ? 'kun' : 'user',

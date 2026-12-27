@@ -178,6 +178,20 @@ describe('getThread replay snapshot boundary (#1087)', () => {
 })
 
 describe('getThreadState', () => {
+  it('keeps turn settlement separate from later thread metadata writes', async () => {
+    const record = createThreadRecord({ id: 'thr_old', title: 'Renamed', workspace: '/tmp', model: 'test' })
+    record.updatedAt = '2026-12-23T00:00:00.000Z'
+    const finishedAt = '2026-12-15T00:00:00.000Z'
+    record.turns = [{
+      ...createTurnRecord({ id: 'old', threadId: record.id, prompt: 'task', status: 'failed' }),
+      finishedAt
+    }]
+    const response = await getThreadState({ getMetadata: async () => record } as unknown as ThreadService, record.id)
+    expect(JSON.parse(response.body)).toMatchObject({
+      updatedAt: record.updatedAt, latestTurn: { id: 'old', status: 'failed', finishedAt }
+    })
+  })
+
   it('returns only metadata and never loads session item history', async () => {
     const record = createThreadRecord({
       id: 'thr_state', title: 'State', workspace: '/tmp', model: 'deepseek-chat', status: 'running'

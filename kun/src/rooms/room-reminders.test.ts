@@ -109,7 +109,7 @@ describe('room reminder scheduling', () => {
       chainDepth: 0, createdByRunId: 'run' })).rejects.toThrow('private agent conversations')
   })
 
-  it('enforces the scheduled cap and the rolling 24-hour fire budget', async () => {
+  it('enforces the scheduled cap but allows saving while the wake budget is full', async () => {
     const f = await fixture()
     const later = new Date(Date.now() + 2 * 86400_000).toISOString()
     for (let index = 0; index < ROOM_REMINDER_LIMITS.maxScheduledPerAgent; index += 1) {
@@ -118,8 +118,7 @@ describe('room reminder scheduling', () => {
     await expect(f.reminder({ fireAt: later }, 'overflow-count')).rejects.toThrow('scheduled reminder limit')
     expect((await listRoomReminders(f.store, f.room.id, { status: 'all' })))
       .toHaveLength(ROOM_REMINDER_LIMITS.maxScheduledPerAgent)
-    // The 24-hour budget counts upcoming fires plus reminders that already
-    // fired inside the window, so an agent cannot churn through re-schedules.
+    // Actual wakes are deferred at execution, not rejected at creation.
     const g = await fixture()
     const firedAt = new Date().toISOString()
     for (let index = 0; index < ROOM_REMINDER_LIMITS.maxFiresPer24h; index += 1) {
@@ -132,7 +131,7 @@ describe('room reminder scheduling', () => {
         puts: [{ kind: 'room_reminder', id: value.reminderId, roomId: g.room.id, value }] })
     }
     const soon = new Date(Date.now() + 3600_000).toISOString()
-    await expect(g.reminder({ fireAt: soon }, 'overflow-window')).rejects.toThrow('24 hour')
+    await expect(g.reminder({ fireAt: soon }, 'overflow-window')).resolves.toMatchObject({ status: 'scheduled' })
     // Outside the window the budget does not apply.
     await g.reminder({ fireAt: later }, 'outside-window')
   })

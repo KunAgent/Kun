@@ -9,7 +9,9 @@ export const evidenceInput = 'w-full rounded-lg border border-ds-border-muted bg
 export const evidenceButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border-muted px-2.5 py-1.5 text-xs font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40'
 export const evidencePrimaryButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-xs font-medium text-control-foreground transition hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40'
 
-export function PaperEvidencePane({ workspaceRoot, unitDir }: { workspaceRoot: string; unitDir?: string }): ReactElement {
+export function PaperEvidencePane({ workspaceRoot, unitDir, onSource }: {
+  workspaceRoot: string; unitDir?: string; onSource?: (evidence: PaperEvidence) => Promise<void>
+}): ReactElement {
   const { t } = useTranslation('common')
   const [items, setItems] = useState<PaperEvidence[]>([])
   const [revision, setRevision] = useState(0)
@@ -55,7 +57,7 @@ export function PaperEvidencePane({ workspaceRoot, unitDir }: { workspaceRoot: s
       if (activeScope.current !== scope) return
       setRevision(result.revision)
       setItems(unitDir ? result.items.filter((entry) => entry.unitDir === unitDir) : result.items)
-    }} onSource={() => inspectPaperEvidence(workspaceRoot, item)} />)}
+    }} onSource={() => onSource ? onSource(item) : inspectPaperEvidence(workspaceRoot, item)} />)}
   </section>
 }
 

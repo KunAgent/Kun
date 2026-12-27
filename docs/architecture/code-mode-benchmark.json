@@ -1,0 +1,183 @@
+{
+  "node": "v25.2.1",
+  "rounds": 20,
+  "answers": {
+    "single": "@kun/extension-api",
+    "grep-one": [
+      ">=20"
+    ],
+    "grep-five": [
+      ">=20",
+      ">=20",
+      ">=20",
+      ">=20",
+      ">=22.19.0"
+    ],
+    "read-five": [
+      ">=20",
+      ">=20",
+      ">=20",
+      ">=20",
+      ">=22.19.0"
+    ],
+    "locale-audit": [
+      [
+        "en",
+        279,
+        0
+      ],
+      [
+        "hi",
+        143,
+        136
+      ],
+      [
+        "ja",
+        143,
+        136
+      ],
+      [
+        "ko",
+        143,
+        136
+      ],
+      [
+        "ru",
+        143,
+        136
+      ],
+      [
+        "th",
+        143,
+        136
+      ],
+      [
+        "zh",
+        279,
+        0
+      ]
+    ]
+  },
+  "rows": [
+    {
+      "task": "single",
+      "arm": "native",
+      "calls": 1,
+      "bytes": 1592,
+      "input": 20,
+      "output": 398,
+      "schema": 0,
+      "total": 418,
+      "p50": 0.98,
+      "p95": 1.54
+    },
+    {
+      "task": "single",
+      "arm": "code",
+      "calls": 1,
+      "bytes": 81,
+      "input": 36,
+      "output": 21,
+      "schema": 225,
+      "total": 282,
+      "p50": 69.98,
+      "p95": 85.41
+    },
+    {
+      "task": "grep-one",
+      "arm": "native",
+      "calls": 1,
+      "bytes": 627,
+      "input": 25,
+      "output": 157,
+      "schema": 0,
+      "total": 182,
+      "p50": 13.3,
+      "p95": 15.47
+    },
+    {
+      "task": "grep-one",
+      "arm": "code",
+      "calls": 1,
+      "bytes": 69,
+      "input": 48,
+      "output": 18,
+      "schema": 225,
+      "total": 291,
+      "p50": 65.25,
+      "p95": 72.41
+    },
+    {
+      "task": "grep-five",
+      "arm": "native",
+      "calls": 1,
+      "bytes": 1421,
+      "input": 25,
+      "output": 356,
+      "schema": 0,
+      "total": 381,
+      "p50": 17.9,
+      "p95": 21.83
+    },
+    {
+      "task": "grep-five",
+      "arm": "code",
+      "calls": 1,
+      "bytes": 102,
+      "input": 49,
+      "output": 26,
+      "schema": 225,
+      "total": 300,
+      "p50": 84.47,
+      "p95": 115.26
+    },
+    {
+      "task": "read-five",
+      "arm": "native",
+      "calls": 6,
+      "bytes": 8217,
+      "input": 123,
+      "output": 2055,
+      "schema": 0,
+      "total": 2178,
+      "p50": 26.47,
+      "p95": 59.19
+    },
+    {
+      "task": "read-five",
+      "arm": "code",
+      "calls": 1,
+      "bytes": 102,
+      "input": 81,
+      "output": 26,
+      "schema": 225,
+      "total": 332,
+      "p50": 103.77,
+      "p95": 259.81
+    },
+    {
+      "task": "locale-audit",
+      "arm": "native",
+      "calls": 7,
+      "bytes": 146576,
+      "input": 182,
+      "output": 46086,
+      "schema": 0,
+      "total": 46268,
+      "p50": 5.48,
+      "p95": 6.84
+    },
+    {
+      "task": "locale-audit",
+      "arm": "code",
+      "calls": 1,
+      "bytes": 163,
+      "input": 107,
+      "output": 41,
+      "schema": 225,
+      "total": 373,
+      "p50": 79.3,
+      "p95": 86.06
+    }
+  ]
+}

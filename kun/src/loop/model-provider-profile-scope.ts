@@ -1,3 +1,4 @@
+import { providerPresetScopeMatches } from '@kun/provider-catalog'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import { MODEL_METADATA_FIELDS, metadataEvidence } from '../contracts/model-metadata-evidence.js'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, type ProviderModelCapabilityInput } from './model-context-profile-types.js'
@@ -22,11 +23,18 @@ export function providerOwnsBuiltInModel(input: ProviderModelCapabilityInput): b
 export function scopeBuiltInModelCapability(input: ProviderModelCapabilityInput,
   capability: ModelCapabilityMetadata, hasBuiltInProfile: boolean): ModelCapabilityMetadata {
   if (!hasBuiltInProfile || providerOwnsBuiltInModel(input)) return capability
+  // GUI preset observations and implicit built-ins both use the adapter source.
+  // Only the exact plan declaration can supply vision on these endpoints.
+  const visionPlan = input.model === 'deepseek-v4.1-flash' && input.presetMode === 'token-plan' &&
+    (input.presetSource === 'baidu-qianfan' || input.presetSource === 'huaweicloud-maas') &&
+    providerPresetScopeMatches({ ...input, id: input.providerId })
   const kept: Record<string, unknown> = {}
   const evidence = metadataEvidence({}, 'adapter')
   for (const field of MODEL_METADATA_FIELDS) {
     const fact = capability.evidence?.[field]
-    if (fact && fact.status !== 'unknown' && fact.source !== 'adapter' &&
+    const presetVision = visionPlan && (field === 'inputModalities' || field === 'messageParts') &&
+      fact?.sourceId === 'preset' && fact.match === 'exact' && !fact.stale
+    if (fact && fact.status !== 'unknown' && (fact.source !== 'adapter' || presetVision) &&
         !(fact.source === 'catalog' && fact.match && fact.match !== 'exact')) {
       kept[field] = capability[field]
       evidence[field] = fact

@@ -413,7 +413,7 @@ export function MemoryRecordDialog({
           ) : memory ? (
             <div className="space-y-3">
               <div className="whitespace-pre-wrap break-words rounded-lg border border-ds-border-muted bg-ds-surface-subtle px-3 py-3 text-[13px] leading-6 text-ds-ink">
-                {memory.content}
+                {memory.timelineBodyUnavailable ? t('mtBodyUnavailable') : memory.timelineUnresolved ? t('mtUnresolved') : memory.content}
               </div>
               <div className="grid grid-cols-2 gap-2 text-[11px] text-ds-faint sm:grid-cols-4">
                 <div>{t('memoryType')}: <span className="text-ds-ink">{memory.type ?? 'fact'}</span></div>
@@ -422,7 +422,7 @@ export function MemoryRecordDialog({
                 <div>{t('memoryImportance')}: <span className="font-mono text-ds-ink">{(memory.importance ?? 0.5).toFixed(2)}</span></div>
               </div>
               {onLifecycleChanged ? <MemoryRecordLifecycle key={memory.id + ':' + memory.revision} record={memory} onChanged={onLifecycleChanged} /> : <MemoryEvidence sources={memory.sources} consolidation={memory.consolidation} />}
-              {!memory.deletedAt ? <MemoryRelationsPanel key={memory.id + ':' + memory.revision} memory={memory} t={t} /> : null}
+              {!memory.deletedAt && !memory.timelineBodyUnavailable ? <MemoryRelationsPanel key={memory.id + ':' + memory.revision} memory={memory} t={t} /> : null}
             </div>
           ) : null}
         </div>
@@ -449,7 +449,7 @@ export function MemoryRecordDialog({
             </button>
           ) : memory ? (
             <>
-              {!memory.disabledAt && !memory.deletedAt && !memory.supersededAt ? (
+              {!memory.timelineManaged && !memory.disabledAt && !memory.deletedAt && !memory.supersededAt ? (
                 <>
                   {feedbackEnabled ? (
                     <button className={settingsButtonClass()}
@@ -469,14 +469,14 @@ export function MemoryRecordDialog({
                   </button>
                 </>
               ) : null}
-              <button
+              {!memory.timelineManaged ? <button
                 type="button"
                 onClick={() => onBeginEdit(memory)}
                 className={settingsButtonClass({ variant: 'primary' })}
               >
                 <Pencil className="h-3.5 w-3.5" strokeWidth={1.8} />
                 {t('memoryEdit')}
-              </button>
+              </button> : null}
             </>
           ) : null}
         </div>

@@ -22,6 +22,8 @@ vi.mock('pdfjs-dist/build/pdf.mjs', () => ({
   getDocument: (...args: unknown[]) => getDocument(...args)
 }))
 vi.mock('pdfjs-dist/build/pdf.worker.mjs?url', () => ({ default: 'pdf-worker-url' }))
+// This suite exercises the non-Work viewer, not bookmark storage or app i18n.
+vi.mock('../../write/work-reading-position', () => ({ readingPosition: vi.fn(), readingRecorder: vi.fn() }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))

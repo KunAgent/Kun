@@ -8,6 +8,7 @@ export type SaveGuiSkillPackageInput = {
   skillName: string
   content: string
   manifestContent?: string
+  createOnly?: boolean
 }
 
 export async function saveGuiSkillPackage(input: SaveGuiSkillPackageInput): Promise<{ path: string }> {
@@ -17,6 +18,12 @@ export async function saveGuiSkillPackage(input: SaveGuiSkillPackageInput): Prom
   const skillDir = join(rootPath, skillName)
   const entryPath = join(skillDir, 'SKILL.md')
   try {
+    if (input.createOnly) {
+      await mkdir(rootPath, { recursive: true })
+      await mkdir(skillDir)
+      await writeFile(entryPath, input.content, { encoding: 'utf8', flag: 'wx' })
+      return { path: entryPath }
+    }
     await mkdir(skillDir, { recursive: true })
     if (input.manifestContent?.trim()) {
       await writeFile(join(skillDir, 'skill.json'), input.manifestContent, 'utf8')

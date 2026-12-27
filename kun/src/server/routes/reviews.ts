@@ -69,9 +69,14 @@ export async function updateReviewCommentResponse(
   if (!parsed.success) {
     return ERRORS.validation('invalid review comment update', parsed.error.issues)
   }
-  const comment = await reviews.update(workspaceId, commentId, parsed.data, workspace)
-  if (!comment) return ERRORS.notFound('review comment not found')
-  return jsonResponse({ comment })
+  try {
+    const comment = await reviews.update(workspaceId, commentId, parsed.data, workspace)
+    if (!comment) return ERRORS.notFound('review comment not found')
+    return jsonResponse({ comment })
+  } catch (error) {
+    if (error instanceof ReviewRangeMismatch) return ERRORS.conflict(error.message)
+    throw error
+  }
 }
 
 export type ReviewSendDeps = {

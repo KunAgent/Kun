@@ -33,6 +33,7 @@ import {
   goalContextKey
 } from '../../loop/continuation-instructions.js'
 import {
+  blenderInstructions,
   DESIGN_MODE_INSTRUCTION,
   SVG_ARTIFACT_MODE_INSTRUCTION
 } from '../../loop/design-mode.js'
@@ -243,7 +244,8 @@ export function createAgentSdkTurnRuntimeDeps(
       // Gateway turns skip this entirely — the gateway token is the credential.
       let token: string | undefined
       if (!gatewayEnv) {
-        if (explicitRouteProviderId && providerCfg?.kind !== 'agent-sdk') throw new AgentSdkCredentialUnavailableError()
+        if (explicitRouteProviderId && (providerCfg?.kind !== 'agent-sdk' ||
+          (accountId && providerCfg.accountId && accountId !== providerCfg.accountId))) throw new AgentSdkCredentialUnavailableError()
         // The apiKey/credentialSource fallback belongs to the single-engine
         // deployment where `default` IS the agent-sdk subscription route. On a
         // mixed runtime it holds an unrelated HTTP provider key — a harness-
@@ -261,7 +263,11 @@ export function createAgentSdkTurnRuntimeDeps(
             ? deps.defaultToken
             : undefined
         if (credentialSourceId) {
-          const resolved = await deps.resolveCredentialSource?.(credentialSourceId).catch(() => null)
+          const accountId = providerCfg?.accountId
+          const lookup = accountId === undefined
+            ? deps.resolveCredentialSource?.(credentialSourceId)
+            : deps.resolveCredentialSource?.(credentialSourceId, accountId)
+          const resolved = await lookup?.catch(() => null)
           rawToken = resolved?.apiKey ?? ''
           if (!rawToken.trim()) throw new AgentSdkCredentialUnavailableError()
         }
@@ -320,7 +326,7 @@ export function createAgentSdkTurnRuntimeDeps(
       const memoryBlocks = memoryContext.referenceBlocks
       const memoryIds = memoryContext.memories.map((memory) => memory.id)
 
-      const todoInstruction = planMode ? null : todoContinuationInstruction(thread.todos, thread.executionTasks)
+      const todoInstruction = planMode ? null : todoContinuationInstruction(thread.todos, thread.executionTasks, bridgedTools)
       if (instructionResolution || memoryContext.memories.length > 0 || memoryContext.directives.length > 0) {
         await deps.turns.updateTurnMetadata(threadId, turnId, {
           ...memoryInjectionMetadata({
@@ -351,6 +357,7 @@ export function createAgentSdkTurnRuntimeDeps(
         ...(graphPolicy ? [graphPolicy.instruction] : []),
         ...(graphHarnessInstruction ? [graphHarnessInstruction] : []),
         ...(planMode ? [PLAN_MODE_INSTRUCTION] : []),
+        ...blenderInstructions(turn, planMode || !!thread.roomContext),
         ...(turn?.guiDesignArtifact?.kind === 'svg'
           ? [SVG_ARTIFACT_MODE_INSTRUCTION]
           : turn?.guiDesignMode
@@ -422,7 +429,7 @@ export function createAgentSdkTurnRuntimeDeps(
                 graphPolicy || thread.roomContext || hasWorkbenchCapabilityConstraints(thread.workbenchOrigin?.capabilityCeiling) || planMode || turn?.guiDesignArtifact?.kind === 'svg'
                   ? false
                   : deps.allowSdkBuiltins ?? true,
-              capabilities: agentSdkCapabilities(),
+              capabilities: agentSdkCapabilities(typeof deps.turns.openDelegatedSteering === 'function'),
               tools: bridgedTools.map((tool) => ({
                 name: tool.name,
                 description: tool.description,

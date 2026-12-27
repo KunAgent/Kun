@@ -221,7 +221,6 @@ async function main() {
     let workbench = await findWorkbenchWindow(electronApplication, timeoutMs)
     await workbench.evaluate(() => {
       localStorage.setItem('kun.layout.leftSidebarCollapsed', '0')
-      localStorage.setItem('kun.focusMode', '0')
     })
     // On macOS the OS may clamp an initial 1800px BrowserWindow to the work
     // area while Electron still accepts later renderer surface resizes. Prime
@@ -237,7 +236,6 @@ async function main() {
         localStorage.setItem('kun.uiMode', id)
         localStorage.setItem('kun.ikunMode', id === 'ikun' ? '1' : '0')
         localStorage.setItem('kun.layout.leftSidebarCollapsed', '0')
-        localStorage.setItem('kun.focusMode', '0')
       }, plugin.id)
       await workbench.reload({ waitUntil: 'domcontentloaded' })
       workbench = await findWorkbenchWindow(electronApplication, timeoutMs)

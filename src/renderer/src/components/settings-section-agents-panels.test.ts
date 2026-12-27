@@ -47,7 +47,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     expect(html).not.toContain('<details open')
   })
 
-  it('defaults to measuring ChatGPT traffic and allows opting in or returning to HTTP', () => {
+  it('defaults to automatic ChatGPT transport and allows explicit modes', () => {
     const updateKun = vi.fn()
     let renderer!: ReactTestRenderer
     act(() => {
@@ -56,8 +56,8 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       }))
     })
     const select = renderer.root.findByProps({ 'aria-label': 'kunCodexTransport' })
-    expect(select.props.value).toBe('observe')
-    for (const value of ['websocket', 'http', 'observe']) {
+    expect(select.props.value).toBe('auto')
+    for (const value of ['websocket', 'http', 'observe', 'auto']) {
       act(() => select.props.onChange({ target: { value } }))
       expect(updateKun).toHaveBeenLastCalledWith({
         runtimeTuning: expect.objectContaining({ codexTransport: value })
@@ -189,7 +189,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         ctx: {
           ...baseCtx(),
           t: (key: string) => key === 'labAutoPlanBuildTitle' ? 'Automatic plan and build'
-            : key === 'labCodexReferenceBranchesTitle' ? 'Codex history branches' : t(key)
+            : key === 'labCodexReferenceBranchesTitle' ? 'Local agent sessions' : t(key)
         }
       }))
     })
@@ -207,13 +207,42 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     expect(features.map((feature) => feature.props['aria-label'])).toEqual([
       'Context compression',
       'Session display optimization',
-      'Codex history branches',
+      'Local agent sessions',
       'Automatic plan and build',
       'Graph mode',
+      'labCodeModeTitle',
       'Project board',
       'labAssistantMailboxTitle',
       'Computer control'
     ])
+  })
+
+  it('keeps local project history off by default and grants access per source', () => {
+    const updateKun = vi.fn()
+    let renderer!: ReactTestRenderer
+    act(() => {
+      renderer = createRenderer(createElement(LaboratorySettingsSection, {
+        ctx: { ...baseCtx(), kun: defaultKunRuntimeSettings(), updateKun, t: (key: string) => key }
+      }))
+    })
+    try {
+      const history = renderer.root.findByProps({ 'aria-label': 'labCodexReferenceBranchesTitle' })
+      const switches = history.findAllByProps({ role: 'switch' })
+      expect(switches.map(toggle => toggle.props['aria-label'])).toEqual([
+        'labCodexReferenceBranchesEnabled', 'labClaudeCodeReferenceBranchesEnabled', 'labOpenCodeReferenceBranchesEnabled'
+      ])
+      for (const toggle of switches) {
+        expect(toggle.props['aria-checked']).toBe(false)
+        act(() => toggle.props.onClick())
+      }
+      expect(updateKun.mock.calls).toEqual([
+        [{ lab: { codexReferenceBranches: { enabled: true } } }],
+        [{ lab: { claudeCodeReferenceBranches: { enabled: true } } }],
+        [{ lab: { opencodeReferenceBranches: { enabled: true } } }]
+      ])
+    } finally {
+      act(() => renderer.unmount())
+    }
   })
 
   it('shows the PPT skill on the regular Skills page without an experimental master switch', () => {
@@ -244,13 +273,14 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     try {
       for (const kunGui of [{ platform: 'win32', isRemoteWeb: true }, { platform: 'linux' }, { platform: 'darwin', isRemoteWeb: true }]) {
         vi.stubGlobal('window', { kunGui })
-        expect(renderCount(false)).toContain('0/8')
+        expect(renderCount(false)).toContain('role="status">1/9</p>')
+        expect(renderCount(true)).toContain('role="status">1/9</p>')
         expect(renderCount(true)).not.toContain('labKundiveTitle')
       }
       for (const platform of ['win32', 'darwin']) {
         vi.stubGlobal('window', { kunGui: { platform } })
-        expect(renderCount(true)).toContain('1/9')
-        expect(renderCount(false, false)).toContain('0/9')
+        expect(renderCount(true)).toContain('role="status">2/10</p>')
+        expect(renderCount(false, false)).toContain('role="status">1/10</p>')
         expect(renderCount(false, false)).toContain('labKundiveTitle')
         if (platform === 'win32') {
           expect(renderCount(true)).toContain('labKundiveWindowsType')

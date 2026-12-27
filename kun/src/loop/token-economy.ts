@@ -1,3 +1,4 @@
+import { isToolSnapshot, snapshotTool } from '../cache/tool-catalog-fingerprint.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { ModelRequest, ModelToolSpec } from '../ports/model-client.js'
 import type { RequestHistoryHygieneOptions } from './request-history-hygiene.js'
@@ -54,6 +55,7 @@ const ESC = String.fromCharCode(27)
 const PROTECTED_SEGMENT_PREFIX = '__KUN_PROTECTED_SEGMENT_'
 const PROTECTED_SEGMENT_SUFFIX = '__'
 
+const FAILURE_LINE_RE = /\b(?:error|fail(?:ed|ure)?|fatal|panic|exception|traceback|assertionerror|typeerror|syntaxerror)\b|失败|错误|异常/i
 const SIGNAL_LINE_RE =
   /\b(error|failed?|fatal|panic|exception|traceback|warning|warn|denied|timeout|timed out|not found|cannot|invalid)\b/i
 const ANSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g')
@@ -100,7 +102,9 @@ export function applyTokenEconomyToRequest(
 }
 
 const compactedToolSpecs = new WeakMap<ModelToolSpec, ModelToolSpec>()
-const compactedHistoryItems = new WeakMap<TurnItem, TurnItem>()
+// Items can be patched in place. Cache only a pure string transform, not
+// a whole projected item with possibly stale status, arguments or output.
+const compactedText = new WeakMap<TurnItem, { source: string; output: string }>()
 
 export function compactToolSpec(tool: ModelToolSpec): ModelToolSpec {
   const cached = compactedToolSpecs.get(tool)
@@ -110,28 +114,32 @@ export function compactToolSpec(tool: ModelToolSpec): ModelToolSpec {
     description: compressProse(tool.description),
     inputSchema: compactSchemaDescriptions(tool.inputSchema) as Record<string, unknown>
   }
-  compactedToolSpecs.set(tool, compacted)
-  return compacted
+  if (!isToolSnapshot(tool)) return compacted
+  const frozen = snapshotTool(compacted)
+  compactedToolSpecs.set(tool, frozen)
+  return frozen
 }
 
 export function compactHistoryItem(item: TurnItem): TurnItem {
-  const cached = compactedHistoryItems.get(item)
-  if (cached) return cached
-  let compacted: TurnItem
   switch (item.kind) {
     case 'tool_call': {
       const summary = item.summary ? compressProse(item.summary) : item.summary
-      compacted = summary === item.summary ? item : { ...item, summary }
-      break
+      return summary === item.summary ? item : { ...item, summary }
     }
-    case 'tool_result':
-      compacted = {
-        ...item,
-        output: compactToolOutput(item.toolName, item.output)
+    case 'tool_result': {
+      const source = item.output
+      if (typeof source !== 'string') {
+        compactedText.delete(item)
+        const output = compactToolOutput(item.toolName, source)
+        return output === source ? item : { ...item, output }
       }
-      break
+      const previous = compactedText.get(item)
+      const output = previous?.source === source ? previous.output : compactGenericText(source)
+      if (previous?.source !== source) compactedText.set(item, { source, output })
+      return output === source ? item : { ...item, output }
+    }
     case 'user_input':
-      compacted = {
+      return {
         ...item,
         questions: item.questions.map((question) => ({
           ...question,
@@ -142,12 +150,9 @@ export function compactHistoryItem(item: TurnItem): TurnItem {
           }))
         }))
       }
-      break
     default:
-      compacted = item
+      return item
   }
-  compactedHistoryItems.set(item, compacted)
-  return compacted
 }
 
 export function compressProse(text: string): string {
@@ -392,9 +397,6 @@ function compactSchemaDescriptions(value: unknown): unknown {
 }
 
 function compactToolOutput(toolName: string, output: unknown): unknown {
-  if (typeof output === 'string') {
-    return compactGenericText(output)
-  }
   if (!isRecord(output)) return output
   // Model-visible images (read/computer_use screenshots) are forwarded to
   // the model as real image parts and capped to the most recent few by the
@@ -516,16 +518,35 @@ function compactCommandOutput(text: string, hasFullOutputPath: boolean): string 
   const normalized = normalizeTextBlock(text)
   if (fitsTextBudget(normalized, MAX_COMMAND_LINES, MAX_COMMAND_BYTES)) return normalized
   const lines = splitLines(normalized)
-  const indexes = new Set<number>()
-  const headCount = Math.min(24, Math.floor(MAX_COMMAND_LINES * 0.15))
-  const tailCount = Math.min(96, Math.floor(MAX_COMMAND_LINES * 0.55))
-  for (let index = 0; index < Math.min(headCount, lines.length); index += 1) indexes.add(index)
-  for (let index = Math.max(0, lines.length - tailCount); index < lines.length; index += 1) indexes.add(index)
-  for (let index = 0; index < lines.length && indexes.size < MAX_COMMAND_LINES; index += 1) {
-    if (SIGNAL_LINE_RE.test(lines[index] ?? '')) indexes.add(index)
+  // Allocate bytes by diagnostic value, then restore source order. Sorting
+  // first and truncating by bytes could discard the one failure after a
+  // screenful of long warnings, even with room in the line budget.
+  const selected = new Map<number, string>()
+  let remaining = MAX_COMMAND_BYTES
+  const take = (index: number): void => {
+    if (index < 0 || index >= lines.length || selected.has(index) ||
+        selected.size >= MAX_COMMAND_LINES || remaining <= 0) return
+    const line = compactLine(lines[index])
+    const size = Buffer.byteLength(line) + Number(selected.size > 0)
+    if (size > remaining) return
+    remaining -= size
+    selected.set(index, line)
   }
-  const selected = [...indexes].sort((a, b) => a - b).map((index) => compactLine(lines[index] ?? ''))
-  const fitted = fitLinesToBudget(selected, MAX_COMMAND_LINES, MAX_COMMAND_BYTES)
+  take(0)
+  take(lines.length - 1)
+  const failures: number[] = []
+  const signals: number[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (FAILURE_LINE_RE.test(lines[i])) {
+      if (failures.length < MAX_COMMAND_LINES) failures.push(i)
+    } else if (signals.length < MAX_COMMAND_LINES && SIGNAL_LINE_RE.test(lines[i])) signals.push(i)
+  }
+  for (const index of failures) take(index)
+  for (const index of failures) { take(index + 1); take(index + 2) }
+  for (let i = 1; i <= 24; i++) { take(lines.length - 1 - i); take(i) }
+  for (const index of signals) take(index)
+  for (let i = 25; i < 96; i++) take(lines.length - 1 - i)
+  const fitted = [...selected].sort(([a], [b]) => a - b).map(([, line]) => line)
   const suffix = hasFullOutputPath
     ? 'full_output_path retained'
     : 'run a narrower command or inspect with read/grep'

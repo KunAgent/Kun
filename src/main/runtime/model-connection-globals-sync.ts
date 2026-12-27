@@ -1,6 +1,6 @@
-import { getModelProviderSettings, type AppSettingsV1 } from '../../shared/app-settings'
+import { getModelProviderSettings, projectFailoverGroupsForRuntime, type AppSettingsV1 } from '../../shared/app-settings'
 import { getRuntimeBaseUrlForSettings, runtimeAuthHeaders } from './kun-adapter'
-import { localModelGatewayConfigForRuntime, providerFailoverConfigForRuntime } from './kun-runtime-model-config'
+import { localModelGatewayConfigForRuntime } from './kun-runtime-model-config'
 import { logInfo, logWarn } from '../logger'
 
 const REQUEST_TIMEOUT_MS = 10_000
@@ -20,8 +20,8 @@ export function desiredModelConnectionGlobals(settings: AppSettingsV1) {
   return {
     proxy: provider.proxy ?? { enabled: false, url: '' },
     routePools: provider.routePools ?? [],
-    failover: providerFailoverConfigForRuntime(settings),
-    localModelGateway: localModelGatewayConfigForRuntime(settings)
+    failover: projectFailoverGroupsForRuntime(provider),
+    localModelGateway: localModelGatewayConfigForRuntime(provider)
   }
 }
 

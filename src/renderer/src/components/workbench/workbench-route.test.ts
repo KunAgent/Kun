@@ -23,6 +23,11 @@ describe('normalizeWorkbenchRoute', () => {
     expect(normalizeWorkbenchRoute('wardrobe', true)).toBe('wardrobe')
   })
 
+  it('keeps desktop infinite canvas separate from design, whiteboards and remote clients', () => {
+    expect(normalizeWorkbenchRoute('canvas', false)).toBe('canvas')
+    expect(normalizeWorkbenchRoute('canvas', true)).toBe('chat')
+  })
+
   it('falls back to chat for an unknown persisted route', () => {
     expect(normalizeWorkbenchRoute('removed-surface')).toBe('chat')
   })

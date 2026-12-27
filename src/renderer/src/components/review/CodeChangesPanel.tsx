@@ -15,6 +15,10 @@ import { GitBranchView } from './commit/GitBranchView'
 import { GitChangesView } from './commit/GitChangesView'
 import { conversationFileCount, isConversationSource, isGitSource, lastTurnBlocks } from './commit/change-source'
 import { useGitWorkingState } from './commit/use-git-working-state'
+import {
+  OPEN_TASK_WORKSPACE_REVIEW_EVENT,
+  type OpenTaskWorkspaceReviewDetail
+} from '../../topic-brief/topic-brief-types'
 
 const DRAFT_CHOICE = ':new-task'
 
@@ -61,6 +65,18 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
     setLoadedThreadId(null)
     setBoundId(null)
     setError(null)
+  }, [threadId])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const openReview = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenTaskWorkspaceReviewDetail>).detail ?? {}
+      if (detail.threadId && threadId && detail.threadId !== threadId) return
+      if (!detail.workspaceId) return
+      setChoices((current) => ({ ...current, [threadId ?? DRAFT_CHOICE]: detail.workspaceId! }))
+    }
+    window.addEventListener(OPEN_TASK_WORKSPACE_REVIEW_EVENT, openReview)
+    return () => window.removeEventListener(OPEN_TASK_WORKSPACE_REVIEW_EVENT, openReview)
   }, [threadId])
 
   useEffect(() => {
@@ -146,10 +162,19 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
     }] : [])
   ]
 
+  const picker = (
+    <ChangeSourcePicker
+      label={t('changesSourceLabel')}
+      groups={groups}
+      value={selectedId}
+      heading={Boolean(selected)}
+      onChange={(value) => setChoices((current) => ({ ...current, [choiceKey]: value }))}
+    />
+  )
   const content = (): ReactElement | null => {
     if (!active) return null
     if (selected) {
-      return <ReviewPanel key={selected.workspaceId} workspace={selected} threadId={selected.unitId ?? selected.ownerThreadId} className="h-full" />
+      return <ReviewPanel key={selected.workspaceId} workspace={selected} threadId={selected.unitId ?? selected.ownerThreadId} sourcePicker={picker} className="h-full" />
     }
     if (pathUnavailable) return <p className="px-4 py-6 text-[12px] text-ds-muted">{t('workspaceReclaimHistory')}</p>
     if (selectedId === 'conversation' || selectedId === 'last-turn') {
@@ -174,14 +199,9 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
 
   return (
     <div className={`flex h-full min-h-0 flex-col ${className ?? ''}`} data-code-changes-panel>
-      <div className="flex shrink-0 flex-col gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2">
+      {!selected ? <div className="flex shrink-0 flex-col gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2">
         <div className="flex items-center gap-1">
-          <ChangeSourcePicker
-            label={t('changesSourceLabel')}
-            groups={groups}
-            value={selectedId}
-            onChange={(value) => setChoices((current) => ({ ...current, [choiceKey]: value }))}
-          />
+          {picker}
           {gitState && onWorkingTree ? (
             <button
               type="button"
@@ -195,7 +215,7 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
           ) : null}
         </div>
         {gitState && onWorkingTree ? <GitBranchStatus state={gitState} /> : null}
-      </div>
+      </div> : null}
       {error ? <p role="status" className="shrink-0 px-3 py-2 text-[12px] text-ds-muted">{error}</p> : null}
       <div className="min-h-0 flex-1">{content()}</div>
       {active && gitState && onWorkingTree && workspaceRoot ? (

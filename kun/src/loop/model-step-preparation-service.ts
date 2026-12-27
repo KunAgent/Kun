@@ -1,3 +1,7 @@
+import { presentCodeMode } from '../codemode/policy.js'
+import { canLoadToolGroups, presentToolGroups } from './tool-groups.js'
+import { codeDeliveryStyle, codeDirectAnswerStyle, prefersCodeExplanation } from './code-learning.js'
+import { presentAgentTools } from './agent-tool-profile.js'
 import { executableHistory } from './executable-history.js'
 import type { ModelToolSpec } from '../ports/model-client.js'
 import type { TurnItem } from '../contracts/items.js'
@@ -20,6 +24,7 @@ import {
 } from '../prompt/kun-prompt-context.js'
 import { projectTurnDynamicContext } from '../prompt/turn-persona-context.js'
 import { buildDesignTaskProfileInstruction } from '../prompt/design-task-profile.js'
+import { WINDOW_INIT_ITEM_PREFIX } from './context-window-instructions.js'
 import { effectiveHistoryAfterLatestCompaction } from './compaction-history.js'
 import { resolveCoherentProviderAccount } from './compaction-summary.js'
 import {
@@ -42,10 +47,15 @@ import {
   memoryInjectionMetadata
 } from './model-step-preparation-memory.js'
 import { modelCapabilitiesForModel } from './model-context-profile.js'
+import { decideUltra, ultraRunStatus } from './kun-ultra-workflow.js'
+import { policyTools, turnExecutionPolicy } from './turn-execution-policy.js'
+import { delegationRestriction } from '../shared/ultra-routing.js'
+import { classifyToolDispatchLane } from './tool-dispatch-policy.js'
+import { normalizeTurnLimits } from './turn-limits.js'
 import { highestSupportedModelEffort, kunUltraInstruction } from './kun-ultra.js'
 import {
   resolvePlanModeToolSpecs,
-  turnHasUnverifiedSourceChanges,
+  turnSourceVerification,
   verificationSuggestionInstruction
 } from './plan-mode.js'
 import { initialRuntimeContextInstruction } from './runtime-context.js'
@@ -84,16 +94,18 @@ import {
   workerReportBudget
 } from './model-step-preparation-helpers.js'
 import { failRequiredToolConstraint } from './model-step-failure.js'
+import { FastContextProgress } from './fast-context-progress.js'
 import { recordRetrieved } from '../memory/memory-retrieval-feedback.js'
 export abstract class ModelStepPreparationService {
   protected readonly turnToolCatalogs = new TurnToolCatalogFreezer()
+  private fastContextProgress?: FastContextProgress
   constructor(protected readonly deps: ModelStepServiceDeps) {}
   protected async prepareModelStep(
     threadId: string,
     turnId: string,
     signal: AbortSignal,
     stepIndex: number,
-    options?: { reserveModelRequest?: boolean }
+    options?: { reserveModelRequest?: boolean; maxCalls?: number; investigationOnly?: boolean }
   ) {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.deps.prefix)
@@ -199,7 +211,9 @@ export abstract class ModelStepPreparationService {
     const turnDynamicContext = projectTurnDynamicContext({
       turnId,
       persona: turn.persona,
-      items: historyItems
+      // Window initialization is collected once from the winning post-cut
+      // snapshot, never from the preflight's all-turn host controls.
+      items: historyItems.filter(item => item.kind !== 'runtime_context_source' || !item.id.startsWith(WINDOW_INIT_ITEM_PREFIX))
     })
     // Source records feed context assembly only, never model/router/tool history.
     historyItems = [...turnDynamicContext.historyItems]
@@ -221,7 +235,10 @@ export abstract class ModelStepPreparationService {
         toolResultCount
       })
     }
-    const routingItems = repairModelHistoryItemsForModel(
+    // Routing needs history only for an ambiguous auto route. Share that
+    // projection with the request; a new context capsule invalidates it.
+    let projected: TurnItem[] | undefined
+    const modelHistory = () => projected ??= repairModelHistoryItemsForModel(
       effectiveHistoryAfterLatestCompaction(historyItems)
     )
     const inheritedProviderAccount = resolveCoherentProviderAccount({
@@ -243,7 +260,7 @@ export abstract class ModelStepPreparationService {
           threadId,
           turnId,
           latestRequest: turn?.prompt ?? '',
-          items: routingItems,
+          get items() { return modelHistory() },
           signal,
           ...(routeProviderId ? { providerId: routeProviderId } : {}),
           ...(routeAccountId ? { accountId: routeAccountId } : {}),
@@ -298,6 +315,7 @@ export abstract class ModelStepPreparationService {
       modelCapabilities,
       signal,
       mode: modeContext,
+      firstModelStep: stepIndex === 0,
       goalNoToolRecoverySteps: this.deps.roundOutcome.goalNoToolRecoverySteps(turnId)
     })
     const {
@@ -310,6 +328,8 @@ export abstract class ModelStepPreparationService {
       memories,
       memoryDirectives,
       memoryReferenceBlocks,
+      routineMemoryReferenceBlock,
+      projectMemoryIndexBlock,
       memoryRelationContext,
       activeGoalInstruction,
       goalRecoveryInstruction,
@@ -326,7 +346,9 @@ export abstract class ModelStepPreparationService {
       [...liveTools],
       toolCatalogPolicyScope(prepared)
     )
-    const tools = frozenToolCatalog.tools
+    const executionPolicy = turnExecutionPolicy(turn, historyItems)
+    const restricted = executionPolicy && delegationRestriction(executionPolicy)
+    const tools = policyTools(frozenToolCatalog.tools, executionPolicy)
     if (dedicatedSvgTurn) {
       const toolNames = new Set(tools.map((tool) => tool.name))
       const hasMutationTool = toolNames.has(DESIGN_SVG_EDIT_TOOL_NAME) || toolNames.has(DESIGN_SVG_ANIMATE_TOOL_NAME)
@@ -365,6 +387,7 @@ export abstract class ModelStepPreparationService {
       model: modelCapabilities.id,
       activeSkillIds: skillResolution.activeSkillIds,
       allowedToolNames,
+      executionTaskToolsRequested: toolContext.executionTaskToolsRequested,
       userInputDisabled,
       guiDesignCanvas: turn?.guiDesignCanvas === true,
       guiExcalidrawCanvas: turn?.guiExcalidrawCanvas === true,
@@ -439,10 +462,10 @@ export abstract class ModelStepPreparationService {
       toolSpecs.some((tool) => tool.name === GRAPH_DEFINE_PLAN_TOOL_NAME)
         ? GRAPH_DEFINE_PLAN_TOOL_NAME
         : undefined
-    const unverifiedSourceChanges =
-      !planTurnActive &&
-      (kunUltra || toolSpecs.some((tool) => tool.name === VERIFY_CHANGES_TOOL_NAME)) &&
-      turnHasUnverifiedSourceChanges(historyItems, turnId)
+    const verification = !planTurnActive && executionPolicy?.allowTests !== false && executionPolicy?.allowShell !== false &&
+      (kunUltra || toolSpecs.some(tool => tool.name === VERIFY_CHANGES_TOOL_NAME))
+      ? turnSourceVerification(historyItems, turnId, prepared.workspace) : undefined
+    const unverifiedSourceChanges = verification?.state === 'pending' || verification?.state === 'unconfirmed'
     const effectiveToolSpecs = resolvePlanModeToolSpecs(toolSpecs, {
       planTurnActive,
       createPlanSatisfied,
@@ -467,23 +490,59 @@ export abstract class ModelStepPreparationService {
       forceToolSuppressionFinalAnswerRecovery ||
       forcePostToolFailureFinalAnswerRecovery
     const imPublicationRecoveryStep = this.deps.roundOutcome.imPublicationRecoverySteps(turnId)
-    const planningToolSpecs = graphPlanningStepTools(effectiveToolSpecs,
-      turn.orchestration === 'graph' && !graphCreateSatisfied)
+    const stepTools = options?.investigationOnly ? effectiveToolSpecs.filter(tool =>
+      classifyToolDispatchLane({ toolName: tool.name, toolKind: tool.toolKind, arguments: {}, callId: '' },
+        { approvalPolicy, toolProviderKinds }) === 'read_only') : effectiveToolSpecs
+    const planningToolSpecs = graphPlanningStepTools(stepTools,
+      turn.orchestration === 'graph' && !restricted && !graphCreateSatisfied)
     // Only managed read-only workers may trade their last discovery step
     // for a report. A takeover or a mandatory workflow keeps its own rules.
     const reportBudget = this.deps.readOnlyChild && thread.executionUnit?.control === 'manager' &&
       !hardRequiredToolName && !forceFinalAnswerRecovery && turn.orchestration !== 'graph'
       ? workerReportBudget(this.deps.turnLimits, stepIndex, turn.startedAt, this.deps.nowIso())
       : undefined
-    const boundedFinalSynthesis = reportBudget?.final === true ||
-      (toolContext.fastContext === true && stepIndex >= 3) ||
+    const limits = normalizeTurnLimits(this.deps.turnLimits)
+    const remainingSteps = (limits.maxSteps ?? Infinity) - stepIndex
+    const retrieval = toolContext.fastContext
+      ? (this.fastContextProgress ??= new FastContextProgress()).prepare({
+          turnId, step: stepIndex, history: historyItems, remainingSteps,
+          taskCount: toolContext.fastContextTaskCount ?? 1, tasks: this.deps.fastContextTasks
+        })
+      : undefined
+    const boundedFinalSynthesis = reportBudget?.final === true || retrieval?.final === true ||
       stepIndex >= (this.deps.finalAnswerOnlyStep ?? Number.POSITIVE_INFINITY)
     const { delivery, communicationRequired, finalResponseRequired, gate: deliveryGate,
-      requiredToolName: effectiveHardRequiredToolName, requestToolSpecs } = await preparePrivateDelivery({
+      requiredToolName: effectiveHardRequiredToolName, requestToolSpecs: admittedTools } = await preparePrivateDelivery({
         thread, turn, threadStore: this.deps.threadStore, history: historyItems,
-        planningTools: planningToolSpecs, hardRequiredToolName,
+        planningTools: planningToolSpecs,
+        hardRequiredToolName,
         forceFinalAnswerRecovery, boundedFinalSynthesis, nowMs: Date.now()
       })
+    // Keep the full execution catalog intact. The smaller model-facing set
+    // must also feed the context budget, prompt cache key and tool guidance.
+    const toolProfile = !routeSelectionDeferred && !effectiveHardRequiredToolName && !planTurnActive &&
+      !dedicatedSvgTurn && !delivery && !options?.investigationOnly && !toolContext.fastContext &&
+      modelCapabilities.supportsToolCalling ? this.deps.model.agentToolProfile?.({ model, providerId, turnId }) : undefined
+    const grouped = presentToolGroups(admittedTools, liveTools,
+      canLoadToolGroups(toolContext) && !restricted && !boundedFinalSynthesis && !forceFinalAnswerRecovery &&
+      modelCapabilities.supportsToolCalling && !routeSelectionDeferred &&
+      !effectiveHardRequiredToolName && !softRequiredToolName && !planTurnActive && !dedicatedSvgTurn &&
+      !delivery && !options?.investigationOnly && !this.deps.readOnlyChild && !thread.parentThreadId &&
+      !thread.roomContext && !thread.ownerExtensionId && !thread.extensionBudget && !thread.executionUnit &&
+      !turn.paperContext && !turn.interruptedResume && !turn.messageSource && !prepared.activeGoalRevision &&
+      !skillResolution.activeSkillIds.length && !attachments.imageAttachments.length && !attachments.textFallbacks.length
+        ? { turnId, prompt: turn.prompt ?? '', history: historyItems,
+            // Ultra's planner must see already-authorized worker tools before
+            // it decides whether to propose a batch. This never adds a capability.
+            collaboration: kunUltra || toolContext.collaborationEnabled || toolContext.collaborationEverEnabled }
+        : undefined)
+    let requestToolSpecs = presentCodeMode(presentAgentTools(grouped, liveTools, toolProfile), liveTools,
+      modelCapabilities.supportsToolCalling && !effectiveHardRequiredToolName && !planTurnActive &&
+      !boundedFinalSynthesis && !forceFinalAnswerRecovery && !options?.investigationOnly && !delivery &&
+      !this.deps.readOnlyChild && !thread.roomContext && !thread.extensionBudget && !thread.ownerExtensionId &&
+      !thread.executionUnit && !prepared.activeGoalRevision && !turn.paperContext && !turn.messageSource)
+    // Presentation can reintroduce live tools. Never expand the constrained catalog.
+    if (executionPolicy) requestToolSpecs = policyTools(requestToolSpecs, executionPolicy)
     const conversationDeliveryAdvertised = toolContext.roomStepKind === 'conversation' &&
       toolContext.roomAgent === true &&
       requestToolSpecs.some((tool) => tool.name === SEND_IM_MESSAGE_TOOL_NAME)
@@ -516,7 +575,54 @@ export abstract class ModelStepPreparationService {
       workspace: thread.workspace,
       nowIso: this.deps.nowIso
     })
-    const toolPreferenceInstruction = buildToolPreferenceInstruction(requestToolSpecs)
+    // The turn catalog is frozen; a tool can lose admission between steps.
+    const liveNames = new Set(liveTools.map(tool => tool.name))
+    const callableTools = modelCapabilities.supportsToolCalling
+      ? requestToolSpecs.filter(tool => liveNames.has(tool.name))
+      : []
+    const dedicated = turn.orchestration === 'graph' || !!turn.subagentResume
+    const planning = await planningTeamContextBlocks(turn, graphCreateSatisfied,
+      thread, threadId, this.deps.graphHarnessSummary, dedicated ? undefined : this.deps.adeManagerContext,
+      this.deps.taskSuggestionContext, dedicated ? undefined : this.deps.delegationContext,
+      new Set(callableTools.map(tool => tool.name)))
+    const ultraDecision = kunUltra && !this.deps.readOnlyChild ? decideUltra({
+      thread, turn, prepared, tools: callableTools, step: stepIndex, activeInvestigation: options?.investigationOnly,
+      deferDelegation: planning.autopilot || planning.hasPendingWork,
+      remainingSteps, limit: options?.maxCalls ?? limits.maxToolCallsPerStep,
+      nextId: prefix => this.deps.ids.next(prefix),
+      mandatory: !!(effectiveHardRequiredToolName || softRequiredToolName || boundedFinalSynthesis ||
+        forceFinalAnswerRecovery || delivery || options?.reserveModelRequest === false)
+    }) : undefined
+    if (ultraDecision?.requirePlan) {
+      requestToolSpecs = callableTools.filter(tool => tool.name === 'ultra_plan')
+    }
+    if (ultraDecision) {
+      const anchor = historyItems.find(item => item.turnId === turnId && item.kind === 'user_message')
+      const ultra = ultraRunStatus(ultraDecision)
+      if (anchor?.kind === 'user_message' && JSON.stringify(anchor.ultra) !== JSON.stringify(ultra)) {
+        await this.deps.turns.updateItem(threadId, anchor.id, { ultra })
+      }
+    }
+    // A style preference is not part of the required input. Keep it out of
+    // persisted context, tool selection, and both compaction passes.
+    const ordinaryRequest = !planTurnActive && !prepared.activeGoalRevision && !options?.investigationOnly &&
+      !toolContext.fastContext && !hardRequiredToolName && !softRequiredToolName && !forceFinalAnswerRecovery &&
+      !this.deps.readOnlyChild && !planning.autopilot && !planning.hasPendingWork && !ultraDecision?.requirePlan &&
+      !effectiveHardRequiredToolName && !delivery && !postToolFailureRecoveryStep && !emptyPostToolRecoveryStep &&
+      !toolSuppressionRecoveryStep && !boundedFinalSynthesis && turn.orchestration !== 'graph'
+    // Direct questions can finish on the first request without editing a file.
+    // After tools, only suggest a change explanation at the first covered check.
+    let optionalResponseStyle: string | undefined
+    if (ordinaryRequest && prefersCodeExplanation(thread, turn, prepared.clientSurface)) {
+      if (stepIndex === 0 && !unverifiedSourceChanges) optionalResponseStyle = codeDirectAnswerStyle
+      else if (verification?.firstVerifiedNow && toolProviderKinds.get(VERIFY_CHANGES_TOOL_NAME) === 'built-in') {
+        optionalResponseStyle = codeDeliveryStyle
+      }
+    }
+    const toolPreferenceInstruction = buildToolPreferenceInstruction(callableTools, {
+      dedicatedWorkflow: dedicated || planning.autopilot,
+      directLookups: toolProfile?.directLookups
+    })
     const additionalWorkspacesInstruction = buildAdditionalWorkspacesInstruction(prepared.additionalWorkspaces)
     const contextBlocks: KunTurnContextBlock[] = [
       ...historyReferenceContextBlocks(thread),
@@ -527,11 +633,11 @@ export abstract class ModelStepPreparationService {
       ),
       ...tokenEconomyContextBlocks(this.deps.tokenEconomy),
       ...(reportBudget ? [kunContextBlock('worker-report-budget', 'runtime', reportBudget.instruction)] : []),
+      ...(retrieval?.instruction ? [kunContextBlock('fast-context-progress', 'runtime', retrieval.instruction)] : []),
       ...(runtimeContextInstruction
         ? [kunContextBlock('runtime-context', 'runtime', runtimeContextInstruction)]
         : []),
-      ...await planningTeamContextBlocks(turn, graphCreateSatisfied,
-        thread, threadId, this.deps.graphHarnessSummary, this.deps.adeManagerContext, this.deps.taskSuggestionContext, this.deps.delegationContext),
+      ...planning.blocks,
       ...turnDynamicContext.blocks.filter((block) => block.authority === 'runtime'),
       ...(workflowGate.subagentResumeInstruction
         ? [kunContextBlock(
@@ -565,7 +671,7 @@ export abstract class ModelStepPreparationService {
       ...(goalRecoveryInstruction && this.deps.roundOutcome.goalNoToolRecoverySteps(turnId) > 0
         ? [kunContextBlock('goal-recovery', 'runtime', goalRecoveryInstruction)]
         : []),
-      ...(activeTodoInstruction
+      ...(activeTodoInstruction && callableTools.some(tool => tool.name === 'task_list')
         ? [kunContextBlock('thread-todos', 'runtime', activeTodoInstruction)]
         : []),
       ...(emptyPostToolRecoveryStep > 0
@@ -635,10 +741,10 @@ export abstract class ModelStepPreparationService {
         ? [kunContextBlock('shell-runtime', 'runtime', shellRuntimeInstruction())]
         : []),
       ...(kunUltra ? [kunContextBlock('kun-ultra', 'runtime', kunUltraInstruction({
-        turnId, history: historyItems, tools: modelCapabilities.supportsToolCalling ? requestToolSpecs : [], unverifiedSourceChanges
+        turnId, history: historyItems, tools: callableTools, unverifiedSourceChanges: verification?.state === 'pending', decision: ultraDecision
       }))] : []),
-      ...(!kunUltra && !forceFinalAnswerRecovery && unverifiedSourceChanges
-        ? [kunContextBlock('verification', 'runtime', verificationSuggestionInstruction())]
+      ...((!kunUltra || verification?.state === 'unconfirmed') && !forceFinalAnswerRecovery && unverifiedSourceChanges
+        ? [kunContextBlock('verification', 'runtime', verificationSuggestionInstruction(verification?.state === 'unconfirmed'))]
         : []),
       ...(toolCatalogDriftMessage
         ? [kunContextBlock('tool-catalog', 'runtime', toolCatalogDriftMessage)]
@@ -656,27 +762,51 @@ export abstract class ModelStepPreparationService {
       thread.roomContext,
       historyItems,
       turnId,
-      { egoBrowserEnabled: requestToolSpecs.some((tool) => tool.name === 'ego_browser') }
+      {
+        egoBrowserEnabled: requestToolSpecs.some((tool) => tool.name === 'ego_browser'),
+        browserUseEnabled: callableTools.some((tool) => tool.name === 'browser_use')
+      }
     )
-    const modelContextUpdate = resolveModelContextUpdate({
+    const contextInput = {
       threadId,
       turnId,
       stepIndex,
       ...(modeInstruction ? { modeInstruction } : {}),
       contextBlocks: contextBlocks.filter((block) =>
         block.kind !== 'persona' && block.kind !== 'host-control'),
-      history: historyItems,
       createdAt: this.deps.nowIso()
-    })
+    }
+    const modelContextUpdate = resolveModelContextUpdate({ ...contextInput, history: historyItems })
     if (modelContextUpdate && !modelContextUpdate.existing) {
       await this.deps.sessionStore.appendItem(threadId, modelContextUpdate.item)
       await this.deps.threadItems.syncFromSession(threadId)
       historyItems = [...historyItems, modelContextUpdate.item]
+      projected = undefined
     }
-    const items = repairModelHistoryItemsForModel(
-      effectiveHistoryAfterLatestCompaction(historyItems)
-    )
+    const items = modelHistory()
+    // A pressure cut can happen *after* this step's delta was persisted.
+    // Reuse the already resolved blocks, not a stale delta or another model call.
+    let freshContext: ReturnType<typeof resolveModelContextUpdate> | undefined
+    const windowContext = () => {
+      if (freshContext === undefined) {
+        freshContext = resolveModelContextUpdate({
+          ...contextInput, history: [], stepIndex: (modelContextUpdate?.item.stepIndex ?? stepIndex) + 1
+        })
+      }
+      return freshContext?.item
+    }
+    const rebuildWindowContext = async () => {
+      const item = windowContext()
+      if (!item) return
+      await this.deps.sessionStore.appendItem(threadId, item)
+      await this.deps.threadItems.syncFromSession(threadId)
+      return item
+    }
+    const requestMemory = [routineMemoryReferenceBlock,
+      requestToolSpecs.some(tool => tool.name === 'memory_read') ? projectMemoryIndexBlock : undefined
+    ].filter((block): block is string => Boolean(block))
     return {
+      windowContext, rebuildWindowContext,
       recordMemoryRetrieved: () => void recordRetrieved({ feedback: this.deps.memoryFeedback, selectedIds: memories.map((memory) => memory.id), threadId, turnId, occurredAt: turn.createdAt }),
       thread,
       turn,
@@ -702,15 +832,18 @@ export abstract class ModelStepPreparationService {
       streamToolMetadata,
       toolProviderKinds,
       toolKinds,
-      hardRequiredToolName: effectiveHardRequiredToolName,
+      hardRequiredToolName: ultraDecision?.requirePlan ? 'ultra_plan' : effectiveHardRequiredToolName,
       softRequiredToolName,
       forceToolSuppressionFinalAnswerRecovery,
       boundedFinalSynthesis,
       requestToolSpecs,
+      callableTools,
+      ultraDecision, remainingSteps,
       promptCachePhase,
       svgCompletion,
-      contextInstructions: turnDynamicContext.instructions,
-      redactedRequestValues: turnDynamicContext.privateValues,
+      contextInstructions: [...turnDynamicContext.instructions, ...requestMemory],
+      optionalResponseStyle,
+      redactedRequestValues: [...turnDynamicContext.privateValues, ...requestMemory],
       skillContextInstructions: [],
       modeInstruction: undefined
     }

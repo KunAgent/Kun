@@ -16,6 +16,7 @@ import { HtmlFrameChrome, htmlFrameChromeOffset } from './HtmlFrameChrome'
 import { HtmlFrameElementPickBar } from './HtmlFrameElementPickBar'
 import { HtmlFrameLayerMenu } from './HtmlFrameLayerMenu'
 import { HtmlFramePickOutline } from './HtmlFramePickOutline'
+import { HtmlFrameReviewLocation } from './HtmlFrameReviewLocation'
 import { useCanvasViewportStore } from '../../../../design/canvas/canvas-viewport-store'
 import { useHtmlFramePassivePick } from './use-html-frame-passive-pick'
 import { focusActiveDesignComposer } from '../../useDesignComposerContextState'
@@ -87,17 +88,19 @@ function ScreenOverlayInner({
   const [localPreviewError, setLocalPreviewError] = useState('')
   const previewAsyncEpochRef = useRef<HtmlFramePreviewAsyncEpoch | null>(null)
   const artifact = useDesignWorkspaceStore((s) =>
-    s.artifacts.find((a) => a.id === shape.htmlArtifactId)
+    s.artifacts.find((a) => a.id === embeddedArtifactOf(shape)?.id)
   )
   const artifactVersionId = embeddedArtifactOf(shape)?.versionId
   const artifactVersion = artifactVersionId
     ? artifact?.versions.find((version) => version.id === artifactVersionId)
     : undefined
-  const artifactRelativePath = artifactVersion?.relativePath ?? artifact?.relativePath
+  const missingVersion = Boolean(artifactVersionId && !artifactVersion &&
+    (artifact?.versions.length || artifactVersionId !== `${artifact?.id}-current`))
+  const artifactRelativePath = missingVersion ? undefined : artifactVersion?.relativePath ?? artifact?.relativePath
   const renderedArtifact = artifact && artifactRelativePath && artifactRelativePath !== artifact.relativePath
     ? { ...artifact, relativePath: artifactRelativePath }
     : artifact
-  const isHistoricalVersion = Boolean(
+  const isHistoricalVersion = missingVersion || Boolean(
     artifactVersionId && artifactVersion?.relativePath && artifactVersion.relativePath !== artifact?.relativePath
   )
   const artifactKind = renderedArtifact?.kind
@@ -143,6 +146,7 @@ function ScreenOverlayInner({
     relativePath: artifactKind === 'html' ? artifactRelativePath : undefined,
     enabled: Boolean(workspaceRoot && artifactKind === 'html' && artifactRelativePath),
     partition: htmlFrameWebviewPartition(shape.id),
+    allow3d: true,
     zoom: 1,
     // Canvas frames paint their own brush-sketch overlay while generating, so
     // the skeleton HTML file must never mount (it centered a small card and
@@ -157,7 +161,9 @@ function ScreenOverlayInner({
     webview,
     webviewUrl: preview.webviewUrl,
     ready: preview.ready && preview.renderState === 'renderable' && !drawingActive,
-    enabled: Boolean(captureKey),
+    // 3D boards capture their own pixels. A queued Cycles render can outlive
+    // the webview's deadline and must not lose its slot to a null capture.
+    enabled: Boolean(captureKey) && !preview.is3d,
     onCapture
   })
   const previewAsyncEpoch = useMemo<HtmlFramePreviewAsyncEpoch | null>(() => {
@@ -186,7 +192,7 @@ function ScreenOverlayInner({
     artifact: renderedArtifact,
     artifactKind,
     foundationRole,
-    autoResizeEnabled: autoResizeEnabled && !captureOnly,
+    autoResizeEnabled: autoResizeEnabled && !captureOnly && !preview.is3d,
     drawingActive,
     previewWebviewUrl: preview.webviewUrl,
     previewRevision: preview.revision,
@@ -214,7 +220,7 @@ function ScreenOverlayInner({
   const { t } = useTranslation('common')
   // Hovering and clicking elements only needs the select tool.
   const activeTool = useCanvasViewportStore((s) => s.activeTool)
-  const pickAvailable = !captureOnly && zoom >= HTML_FRAME_OVERVIEW_ZOOM && !isHistoricalVersion && !canvasReadOnly && !panning && !drawingActive && !interactive
+  const pickAvailable = !preview.is3d && !captureOnly && zoom >= HTML_FRAME_OVERVIEW_ZOOM && !isHistoricalVersion && !canvasReadOnly && !panning && !drawingActive && !interactive
   const pickEnabled = pickAvailable && activeTool === 'select'
   const pickBodyRef = useRef<HTMLDivElement | null>(null)
   const {
@@ -393,6 +399,10 @@ function ScreenOverlayInner({
   const motionStyle = useCanvasMotionPortalStyle(shape, zoom)
   if (screenWidth < 20 || screenHeight < 20) return <></>
 
+  if (missingVersion) return <div className="absolute grid place-items-center overflow-hidden bg-ds-elevated text-xs text-ds-muted"
+    style={{ left: screenX, top: screenY, width: screenWidth, height: screenHeight, zIndex, pointerEvents: 'none' }}>
+    {t('canvasNavMissingVersion')}
+  </div>
   const drawingLabel = parallelState?.status === 'queued' ? 'AI 排队中…' : 'AI 正在绘制…'
   const failedMessage = parallelState?.status === 'failed'
     ? parallelState.error || '生成失败'
@@ -444,6 +454,7 @@ function ScreenOverlayInner({
           failedMessage={failedMessage}
           interactive={interactive}
           previewWebviewUrl={preview.webviewUrl}
+          is3d={preview.is3d}
           screenWidth={screenWidth}
           shapeId={shape.id}
           shapeName={shape.name}
@@ -475,6 +486,8 @@ function ScreenOverlayInner({
               // shadow iframe (flex:1 1 auto, no height) fills the host. See
               // htmlFrameWebviewCanvasStyle.
               className: 'border-0',
+              interactive3d: interactive && !panning,
+              onModelThumbnail: captureKey && onCapture ? (image) => onCapture(shape.id, captureKey, image) : undefined,
               style: htmlFrameWebviewCanvasStyle({
                 canvasWidth,
                 // The page always fills the drawn frame: its viewport is the
@@ -482,7 +495,7 @@ function ScreenOverlayInner({
                 // it instead of revealing a cropped strip.
                 visualCanvasHeight: canvasHeight,
                 zoom,
-                interactive
+                interactive: interactive && !(preview.is3d && panning)
               })
             })
           ) : htmlFrameShouldShowGeneratingCanvas({
@@ -530,6 +543,12 @@ function ScreenOverlayInner({
             <div className="pointer-events-none absolute inset-x-3 top-3 rounded-md border border-red-300/70 bg-white/92 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 shadow-sm dark:border-red-400/35 dark:bg-red-950/85 dark:text-red-200">
               {failedMessage}
             </div>
+          ) : null}
+          {active && !canvasReadOnly && !captureOnly && !drawingActive && preview.webviewUrl && !preview.is3d ? (
+            <HtmlFrameReviewLocation
+              workspaceRoot={workspaceRoot} shape={shape} zoom={zoom} state={preview}
+              webviewMountNonce={webviewMountNonce} executeScript={executeScript}
+            />
           ) : null}
           {preview.webviewUrl && pickEnabled ? (
             <HtmlFramePickOutline

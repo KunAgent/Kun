@@ -38,7 +38,7 @@ describe('history reference routes', () => {
     expect((await request('GET', '/v1/history-sources/claude-code/sessions?limit=10')).status).toBe(200)
     expect(history.discover).toHaveBeenCalledWith({ limit: 10, includeArchived: false }, 'claude-code')
     expect((await request('POST', '/v1/history-sources/claude-code/preview', { path: '/claude/session.jsonl' })).status).toBe(200)
-    expect(history.preview).toHaveBeenCalledWith({ path: '/claude/session.jsonl' }, 'claude-code')
+    expect(history.preview).toHaveBeenCalledWith({ path: '/claude/session.jsonl' }, 'claude-code', expect.any(AbortSignal))
     expect((await request('GET', '/v1/history-sources/ref-1')).status).toBe(200)
   })
 

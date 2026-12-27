@@ -1,4 +1,6 @@
+import { isRuntimeTokenAuthorized } from '../auth.js'
 import { memoryHistory, memoryLifecycle } from './memory-lifecycle.js'
+import { memoryTimeline } from './memory-timeline.js'
 import { memoryRelations } from './memory-relations.js'
 import { previewMemoryWorkingContext } from './memory-working-context.js'
 import type { Router } from '../router.js'
@@ -14,6 +16,7 @@ import {
 } from './attachments.js'
 import {
   createMemory,
+  assessMemory,
   confirmMemory,
   correctMemory,
   deleteMemory,
@@ -107,6 +110,10 @@ export function registerResourceRoutes(router: Router, runtime: ServerRuntime): 
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return memoryDiagnostics(runtime.memoryStore, runtime.memoryFeedback)
   })
+  router.add('POST', '/v1/memory/:id/assess', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return assessMemory(runtime.memoryStore, runtime.memoryFeedback, ctx.params.id, request)
+  })
   router.add('POST', '/v1/memory/:id/confirm', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return confirmMemory(runtime.memoryFeedback, ctx.params.id, request)
@@ -134,6 +141,10 @@ export function registerResourceRoutes(router: Router, runtime: ServerRuntime): 
   router.add('POST', '/v1/memory/:id/lifecycle', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     return memoryLifecycle(runtime.memoryStore, ctx.params.id, request)
+  })
+  router.add('POST', '/v1/memory/:id/timeline', async (request, ctx) => {
+    if (!isRuntimeTokenAuthorized(request.headers, runtime.runtimeToken)) return ERRORS.unauthorized()
+    return memoryTimeline(runtime.memoryStore, ctx.params.id, request)
   })
   router.add('PATCH', '/v1/memory/:id', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

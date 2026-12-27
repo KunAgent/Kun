@@ -10,7 +10,15 @@ export const WorkPaperHost = lazySection(() =>
   import('../write/WorkPaperHost').then((module) => ({ default: module.WorkPaperHost }))
 )
 
-export function preloadWorkbenchMode(mode: 'write' | 'chats'): void {
+export const InfiniteCanvas = lazySection(() =>
+  import('../infinite-canvas/InfiniteCanvas').then((module) => ({ default: module.InfiniteCanvas }))
+)
+
+export function preloadWorkbenchMode(mode: 'write' | 'chats' | 'canvas'): void {
+  if (mode === 'canvas') {
+    InfiniteCanvas.preload()
+    return
+  }
   if (mode === 'chats') {
     AgentChatStage.preload()
     return

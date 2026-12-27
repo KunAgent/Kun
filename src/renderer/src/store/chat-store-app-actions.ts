@@ -26,12 +26,12 @@ import {
   useTaskWorkspaceStore
 } from './task-workspace-store'
 import type { ComposerPlanMode } from './chat-store-helpers'
+import { rememberThreadComposerSpeed } from './thread-composer-speed'
 import {
   composerReasoningEffortForSelection,
   isNativeAgentRoute,
   rememberThreadComposerReasoning,
   persistComposerIsolation,
-  persistComposerSpeedTier,
   persistComposerPersonaId,
   persistComposerProviderId,
   providerIdForComposerModel,
@@ -53,7 +53,7 @@ import { isRemoteWeb } from '../lib/remote-mobile'
  * conversations.
  */
 function activeAppRoute<R extends AppRoute>(route: R): R | 'chat' | 'agent-chat' {
-  if (route === 'design' || (route === 'wardrobe' && !isRemoteWeb())) return 'chat'
+  if (route === 'design' || (route === 'wardrobe' && !isRemoteWeb()) || (route === 'canvas' && isRemoteWeb())) return 'chat'
   if (route === 'rooms') return 'agent-chat'
   return route
 }
@@ -77,7 +77,6 @@ type CreateAppActionsOptions = {
     providerId: string,
     effort: TurnReasoningEffort
   ) => void
-  persistComposerFastMode: (enabled: boolean) => void
   rememberThreadComposerMode: (threadId: string, mode: ComposerPlanMode) => void
   readStoredComposerModel: (allowedIds: readonly string[]) => string
   mergeComposerPickList: (upstreamOk: boolean, upstreamIds: string[]) => string[]
@@ -142,7 +141,6 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
     persistComposerModel,
     persistComposerMode,
     persistComposerReasoningEffort,
-    persistComposerFastMode,
     rememberThreadComposerMode,
     readStoredComposerModel,
     mergeComposerPickList,
@@ -165,6 +163,9 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
   // flight. Keep one follow-up read so the composer does not retain the
   // stale provider list returned by that earlier request.
   let queuedComposerModelReload: Promise<void> | null = null
+  const setComposerSpeedTier: ChatState['setComposerSpeedTier'] = (tier) => {
+    set(rememberThreadComposerSpeed(get().activeThreadId, tier))
+  }
 
   return {
     setError: (message) => set({ error: message }),
@@ -365,16 +366,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       set({ composerReasoningEffort: effort })
     },
 
-    setComposerFastMode: (enabled) => {
-      persistComposerFastMode(enabled)
-      set({ composerFastMode: enabled, composerSpeedTier: enabled ? 'priority' : 'standard' })
-    },
-
-    setComposerSpeedTier: (tier) => {
-      if (tier === 'ultrafast') persistComposerSpeedTier('ultrafast')
-      else persistComposerFastMode(tier === 'priority')
-      set({ composerSpeedTier: tier, composerFastMode: tier === 'priority' })
-    },
+    setComposerFastMode: (enabled) => setComposerSpeedTier(enabled ? 'priority' : 'standard'),
+    setComposerSpeedTier,
 
     setComposerAgentId: (agentId) => {
       set({ composerAgentId: agentId.trim() })

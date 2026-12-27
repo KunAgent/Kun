@@ -24,6 +24,12 @@ export class ThreadEventStreamRegistry {
     }
   }
 
+  get streamCount(): number {
+    let count = 0
+    for (const closers of this.closersByThread.values()) count += closers.size
+    return count
+  }
+
   closeThread(threadId: string): void {
     const closers = this.closersByThread.get(threadId)
     if (!closers) return

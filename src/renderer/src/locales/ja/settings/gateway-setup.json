@@ -78,6 +78,7 @@
     "createKey": "キーを作成",
     "rotateKey": "再発行",
     "revokeKey": "失効",
-    "confirmRevokeKey": "共有キーを失効させますか？このキーを使うツールからのリクエストは拒否されます。"
+    "confirmRevokeKey": "「{{name}}」の共有キーを失効させますか？",
+    "revokeKeyDetail": "このキーを使うリクエストは拒否されます。再接続には新しいキーの設定が必要です。"
   }
 }

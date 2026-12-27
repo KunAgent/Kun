@@ -543,6 +543,16 @@ export class LlmDebugRecorder implements LlmDebugSink {
     this.totalRetainedBytes = 0
   }
 
+  memoryStats() {
+    return {
+      activeCaptures: this.activeCaptureCountValue,
+      activeThreads: this.activeByThread.size,
+      retainedRounds: this.rounds.length,
+      retainedJsonBytes: this.totalRetainedBytes,
+      traceCache: this.store?.memoryStats()
+    }
+  }
+
   get activeCaptureCount(): number {
     return this.activeCaptureCountValue
   }

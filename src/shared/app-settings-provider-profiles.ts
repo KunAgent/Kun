@@ -273,18 +273,15 @@ export function normalizeModelRequestRetrySettings(
   const httpStatusCodes = normalizeRetryHttpStatusCodes(input?.httpStatusCodes, defaults.httpStatusCodes)
   const defaultsVersion = boundedNonNegativeInteger(input?.defaultsVersion, 0, 1_000)
   const maxAttempts = boundedNonNegativeInteger(input?.maxAttempts, defaults.maxAttempts, 10)
-  const inheritedLegacyZeroRetryBudget =
-    defaultsVersion < MODEL_REQUEST_RETRY_DEFAULTS_VERSION && maxAttempts === 0
+  // Keep each migration tied to its original version: v2+ zero is an opt-out,
+  // and v3+ five is a user choice, not the old materialized default.
+  const upgradeAttempts =
+    (defaultsVersion < 2 && maxAttempts === 0) ||
+    (defaultsVersion < 3 && maxAttempts === 5 && defaultMaxAttempts === undefined)
   const inheritedLegacyStatusList =
-    defaultsVersion < MODEL_REQUEST_RETRY_DEFAULTS_VERSION &&
-    sameRetryHttpStatusCodes(httpStatusCodes, [429, 503])
+    defaultsVersion < 2 && sameRetryHttpStatusCodes(httpStatusCodes, [429, 503])
   return {
-    // Retry settings originally shipped with a zero default. Re-enable the
-    // current five-retry default once for pre-v2 profiles; v2+ zero remains
-    // the user's explicit opt-out.
-    maxAttempts: inheritedLegacyZeroRetryBudget
-      ? DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS
-      : maxAttempts,
+    maxAttempts: upgradeAttempts ? defaults.maxAttempts : maxAttempts,
     initialDelayMs: boundedNonNegativeInteger(input?.initialDelayMs, defaults.initialDelayMs, 600_000),
     httpStatusCodes: inheritedLegacyStatusList ? [...defaults.httpStatusCodes] : httpStatusCodes,
     defaultsVersion: Math.max(defaultsVersion, MODEL_REQUEST_RETRY_DEFAULTS_VERSION)

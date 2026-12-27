@@ -6,6 +6,7 @@ import { publishTaskSuggestion, taskSuggestionCache, taskSuggestionClient } from
 export function useTaskSuggestion(intentId: string, initial?: TaskSuggestionView) {
   const card = useSyncExternalStore(taskSuggestionCache.subscribe, () => taskSuggestionCache.get(intentId) ?? initial)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const refresh = useCallback(async () => {
@@ -23,18 +24,20 @@ export function useTaskSuggestion(intentId: string, initial?: TaskSuggestionView
     if (!card || busyRef.current) return undefined
     busyRef.current = true
     setBusy(true)
-    setError('')
+    setActionError('')
     try {
       const next = await taskSuggestionClient.act(card, action, input)
       publishTaskSuggestion(next)
+      setError('')
       return next
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      // A successful recovery read must not hide a failed edit or start.
+      setActionError(cause instanceof Error ? cause.message : String(cause))
       await refresh()
       return undefined
     } finally { busyRef.current = false; setBusy(false) }
   }, [card, refresh])
-  return { card, error, busy, act, refresh }
+  return { card, error: actionError || error, busy, act, refresh }
 }
 
 /** Every card the conversation owns, loaded once per thread and kept live by events. */

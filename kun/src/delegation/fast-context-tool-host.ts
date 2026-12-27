@@ -11,9 +11,11 @@ import type {
   ToolHostContext,
   ToolHostResult
 } from '../ports/tool-host.js'
+import { FAST_CONTEXT_READ_MAX_CONTENT_BYTES, FAST_CONTEXT_SEARCH_MAX_OUTPUT_BYTES } from '../adapters/tool/builtin-tool-types.js'
 import { normalizeToolPath } from '../adapters/tool/builtin-tool-utils.js'
 import { fastContextQueryTerms } from '../adapters/tool/fast-context-ranking.js'
 import type { FastContextTask } from './fast-context-evidence.js'
+import { normalizeFastContextTaskIndexes } from './fast-context-task-indexes.js'
 
 const SOURCE_TOOL_NAMES = new Set(['grep', 'glob', 'read'])
 const MAX_PRIOR_DISCOVERIES = 16
@@ -110,9 +112,8 @@ export function createFastContextToolHost(
       if (!SOURCE_TOOL_NAMES.has(call.toolName)) {
         return forbiddenToolResult(call, context)
       }
-      const taskIndexes = call.arguments.task_indexes
-      if (!areTaskIndexes(taskIndexes, taskCount)) return invalidTaskIndexesResult(call, context, taskCount)
-      const sortedTaskIndexes = [...taskIndexes].sort((left, right) => left - right)
+      const sortedTaskIndexes = normalizeFastContextTaskIndexes(call.arguments.task_indexes, taskCount)
+      if (!sortedTaskIndexes) return invalidTaskIndexesResult(call, context, taskCount)
       const { task_indexes: _taskIndexes, ...argumentsWithoutTaskIndexes } = call.arguments
       const argsKey = stableStringify(argumentsWithoutTaskIndexes)
       const readScopeKey = stableStringify(context.allowedReadPaths ?? null)
@@ -133,9 +134,13 @@ export function createFastContextToolHost(
       const priorKey = evidenceSnapshot
         ? `:${sortedTaskIndexes.join(',')}:${evidenceSnapshot.priorDiscoveries.map((entry) => entry.id).join(',')}:${evidenceSnapshot.seenReadPaths.size}:${evidenceSnapshot.priorReads?.length ?? 0}`
         : ''
-      // Identical source calls in one run (common when several tasks share a
-      // lookup) reuse the first successful result instead of rescanning.
-      const key = `${call.toolName}\u0000${argsKey}\u0000${context.sourceResultBudgetTokens ?? ''}\u0000${readScopeKey}${priorKey}`
+      // The remaining window shrinks each round. Above the source tool's
+      // byte ceiling (3 bytes/token), that cannot change the returned page.
+      // Keep smaller budgets distinct so cached pages cannot exceed them.
+      const maxBytes = call.toolName === 'read' ? FAST_CONTEXT_READ_MAX_CONTENT_BYTES : FAST_CONTEXT_SEARCH_MAX_OUTPUT_BYTES
+      const budget = context.sourceResultBudgetTokens === undefined
+        ? '' : Math.min(context.sourceResultBudgetTokens, Math.ceil(maxBytes / 3))
+      const key = `${call.toolName}\u0000${argsKey}\u0000${budget}\u0000${readScopeKey}${priorKey}`
       const registerBatchState = (discoveryId: number | undefined, rescore: ShortlistRescoreFn | undefined) => {
         if (discoveryId !== undefined) setBounded(callDiscoveryIds, callKey, discoveryId, MAX_PENDING_SHORTLISTS)
         if (call.toolName === 'grep' && rescore) {
@@ -164,7 +169,7 @@ export function createFastContextToolHost(
             ...context,
             fastContextRun: run,
             ...(call.toolName === 'grep' && options.tasks ? {
-              fastContextEvidenceTerms: fastContextQueryTerms(taskIndexes.flatMap((index) => {
+              fastContextEvidenceTerms: fastContextQueryTerms(sortedTaskIndexes.flatMap((index) => {
                 const task = options.tasks?.[index - 1]
                 return task ? [task.title, task.query] : []
               }))
@@ -390,14 +395,6 @@ function invalidTaskIndexesResult(
     }),
     approved: false
   }
-}
-
-function areTaskIndexes(value: unknown, taskCount: number): value is number[] {
-  return Array.isArray(value) &&
-    value.length >= 1 &&
-    value.length <= taskCount &&
-    value.every((entry) => typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= taskCount) &&
-    new Set(value).size === value.length
 }
 
 function record(value: unknown): Record<string, unknown> {

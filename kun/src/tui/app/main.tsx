@@ -88,16 +88,24 @@ function App(props: { app: AppContextValue; composer: ComposerBinding }): JSX.El
     setAnsiTheme(app.theme())
     app.renderer.setBackgroundColor(app.theme().bg)
   })
-  // Dragging over text selects it; releasing copies it, like OpenCode.
+  // OpenTUI sets isDragging even for a stationary click on selectable text.
+  // Only a real drag can authorize copying, not a row toggle or a reflow.
+  let dragged = false
   const copySelection = (event: MouseEvent): void => {
-    if (!event.isDragging) return
-    const text = app.renderer.getSelection()?.getSelectedText()
+    const selection = dragged && event.isDragging ? app.renderer.getSelection() : null
+    dragged = false
+    const text = selection?.getSelectedText()
     if (text) void session.copySelection(text)
   }
   const handlers = props.composer.handlers
   return (
     <AppContext.Provider value={app}>
-      <box width="100%" height="100%" flexDirection="column" backgroundColor={app.theme().bg} onMouseUp={copySelection}>
+      <box
+        width="100%" height="100%" flexDirection="column" backgroundColor={app.theme().bg}
+        onMouseDown={() => { dragged = false }}
+        onMouseDrag={(event) => { dragged = event.isDragging === true }}
+        onMouseUp={copySelection}
+      >
         <Show
           when={home()}
           fallback={<SessionView onTextarea={handlers.onTextarea} onSubmit={handlers.onSubmit} onChange={handlers.onChange} dock={dock()} />}

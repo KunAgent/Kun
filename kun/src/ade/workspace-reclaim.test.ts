@@ -42,6 +42,21 @@ function fixture() {
 }
 
 describe('ADE reclaim occupancy', () => {
+  it('requires an archived, unpinned, matching owner for automatic top-level cleanup only', async () => {
+    const { probe } = fixture()
+    const task = { ...record, adeOwnership: undefined, unitId: undefined, ownerThreadId: 'task' }
+    expect(await probe(task, true)).toBe('unknown')
+    const owner = workerThread({ id: 'task', workspace: task.path, taskWorkspaceId: task.workspaceId })
+    await stores.threads.upsert(owner)
+    expect(await probe(task, true)).toBe('in-use')
+    expect(await probe(task, false)).toBe('idle')
+    await stores.threads.upsert({ ...owner, status: 'archived', pinned: true })
+    expect(await probe(task, true)).toBe('in-use')
+    await stores.threads.upsert({ ...owner, status: 'archived' })
+    expect(await probe(task, true)).toBe('idle')
+    expect(await probe({ ...task, workspaceId: 'another' }, true)).toBe('unknown')
+  })
+
   it('distinguishes positively idle from failed and incomplete inventories', async () => {
     const { probe, jobs, listPage } = fixture()
     expect(await probe(record)).toBe('idle')
@@ -69,6 +84,7 @@ describe('ADE reclaim occupancy', () => {
     const evaluate = vi.fn(async () => ({ classification: 'safe' as const, reason: 'fixture', fingerprint: 'fixture' }))
     const execute = vi.fn(async () => ({ branchKept: false }))
     const service = new TaskWorkspaceReclamationService({
+      worktreeRoot: stores.dataDir,
       store, git: { evaluate, execute }, nowIso: () => NOW, emit: () => undefined,
       withGitWrite: async (_repo, operation) => operation()
     })

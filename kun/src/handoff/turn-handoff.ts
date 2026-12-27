@@ -7,9 +7,11 @@ import { isSameAgentRebase, needsHandoff } from './handoff-plan.js'
 import { priorItemsForDelegatedTurn } from '../runtime/delegated-session-binding.js'
 import { buildHandoffBrief, type HandoffBriefResult } from './handoff-brief.js'
 import { extractWorkState } from './work-state.js'
+import { handoffBudgets, type HandoffContext } from './handoff-budget.js'
 import type {
   HandoffBudgets,
   HandoffReason,
+  HandoffStats,
   WorkState
 } from './handoff-types.js'
 
@@ -39,13 +41,7 @@ export type TurnHandoffEvent = {
   from: { harnessName: string; model?: string }
   to: { harnessName: string; model?: string }
   workspace?: { path: string; branch?: string }
-  stats: {
-    recentTurns: number
-    digestLines: number
-    files: number
-    commands: number
-    bytes: number
-  }
+  stats: HandoffStats
   briefDigest: string
 }
 
@@ -72,6 +68,7 @@ export type BuildTurnHandoffInput = {
   /** Task-workspace record merged into extracted work state when present. */
   taskWorkspace?: { changedFiles: readonly string[]; branch?: string }
   budgets?: Partial<HandoffBudgets>
+  context?: HandoffContext
   /** Display name of the receiving Agent (e.g. "Devin"); defaults to the transport label. */
   harnessName?: string
 }
@@ -120,7 +117,8 @@ function handoffSource(
  * native session normally or there is no conversational history to hand over.
  */
 export function buildTurnHandoff(input: BuildTurnHandoffInput): TurnHandoff | null {
-  const priorItems = priorItemsForDelegatedTurn(input.items, input.currentTurnId)
+  const items = input.items.filter(item => item.threadId === input.preparation.threadId)
+  const priorItems = priorItemsForDelegatedTurn(items, input.currentTurnId)
   const plan = needsHandoff(input.preparation, priorItems)
   if (!plan) return null
   const reason: HandoffReason =
@@ -149,7 +147,10 @@ export function buildTurnHandoff(input: BuildTurnHandoffInput): TurnHandoff | nu
     workState:
       input.workState ??
       extractWorkState(priorItems, input.taskWorkspace),
-    ...(input.budgets ? { budgets: input.budgets } : {})
+    budgets: handoffBudgets({
+      contextWindowTokens: input.preparation.targetWindowTokens,
+      ...input.context
+    }, items, input.currentTurnId, input.budgets, input.preparation.pendingUserMessages)
   })
   return {
     brief,
@@ -194,6 +195,7 @@ export function resolveTurnHandoff(input: {
   ownerThreadId: string
   workspacePath: string | undefined
   taskWorkspaces?: TaskWorkspaceLister
+  context?: HandoffContext
   harnessName?: string
 }): TurnHandoff | undefined {
   if (!input.enabled || !input.preparation) return undefined
@@ -205,6 +207,7 @@ export function resolveTurnHandoff(input: {
     items: input.items,
     currentTurnId: input.currentTurnId,
     preparation: input.preparation,
+    context: input.context,
     ...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
     ...(taskWorkspace?.branch ? { workspaceBranch: taskWorkspace.branch } : {}),
     ...(taskWorkspace ? { taskWorkspace } : {}),

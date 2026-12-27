@@ -1,5 +1,13 @@
 import type { GraphPlanningLifecycle } from '../contracts/turns.js'
-import type { TurnServiceDeps } from './turn-service-core.js'
+import { graphAdmissionConflict } from '../shared/ultra-routing.js'
+import { TurnConflictError, type TurnServiceDeps } from './turn-service-core.js'
+
+/** Evaluate after idempotent replay, before persisting a queue entry or reserving a draft. */
+export function graphAdmissionError(request: Parameters<typeof graphAdmissionConflict>[0]) {
+  const reason = graphAdmissionConflict(request)
+  if (!reason) return
+  return new TurnConflictError(`Graph delegation disabled (${reason}). Use direct orchestration for this request.`)
+}
 
 /** Runs under the admission/promotion thread lock, before running is published. */
 export async function initializeGraphPlanning(

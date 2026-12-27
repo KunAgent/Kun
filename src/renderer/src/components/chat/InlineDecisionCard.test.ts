@@ -103,7 +103,7 @@ afterEach(async () => {
 })
 
 describe('InlineDecisionCard', () => {
-  it('groups only structured items matching sourceTurnId while preserving order', () => {
+  it('groups structured items matching sourceTurnId while preserving order', () => {
     const groups = groupTurnDecisionItems([
       ...sampleItems,
       {
@@ -123,9 +123,31 @@ describe('InlineDecisionCard', () => {
       }
     ], 'turn_research_1')
 
-    expect(groups).toHaveLength(1)
+    expect(groups).toHaveLength(2)
     expect(groups[0]?.groupId).toBe('grp_research_1')
     expect(groups[0]?.items.map((item) => item.id)).toEqual(['w_1', 'w_2'])
+    expect(groups[1]?.items.map((item) => item.id)).toEqual(['w_plain'])
+  })
+
+  it('surfaces unmatched pending items on the latest turn', () => {
+    const groups = groupTurnDecisionItems([
+      {
+        id: 'w_plain',
+        title: 'Review tws_abc123 in Task Workspaces',
+        detail: '请在任务工作区中选择并预览并行结果',
+        createdAt: '2026-10-01T00:00:00.000Z'
+      },
+      {
+        id: 'w_other_turn',
+        title: 'Other turn choice',
+        detail: '',
+        sourceTurnId: 'turn_other',
+        options: [{ id: 'a', label: 'A' }],
+        createdAt: '2026-10-01T00:00:00.000Z'
+      }
+    ], 'turn_latest', { latestTurn: true })
+
+    expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([['w_plain']])
   })
 
   it('supports pick-recommended, multi-select toggling, and batched confirmation submit', async () => {
@@ -215,5 +237,63 @@ describe('InlineDecisionCard', () => {
     const card = renderer!.root.findByProps({ 'data-inline-decision-card': 'grp_research_1' })
     expect(card.props['data-inline-decision-state']).toBe('confirmed')
     expect(renderer!.root.findAllByProps({ 'data-inline-decision-submit': true })).toHaveLength(0)
+  })
+
+  it('requires a real answer to a worker question and keeps the draft after a failed send', async () => {
+    mockState.briefByThreadId.thr_1 = sampleBrief([{
+      id: 'ask', title: 'Which task workspace?', detail: '', questionId: 'question-1',
+      inputKind: 'text', createdAt: '2026-10-01T00:00:00.000Z'
+    }])
+    mockState.answerWaitingItems.mockResolvedValueOnce(null)
+    await act(async () => {
+      renderer = create(createElement(TurnInlineDecisionCards, {
+        threadId: 'thr_1', turnId: 'turn_latest', turnBusy: false, latestTurn: true
+      }))
+    })
+    expect(renderer!.root.findAllByProps({ 'data-inline-waiting-handled': 'ask' })).toHaveLength(0)
+    const submit = renderer!.root.findByProps({ 'data-inline-decision-submit': true })
+    expect(submit.props.disabled).toBe(true)
+    const input = renderer!.root.findByType('textarea')
+    await act(async () => input.props.onChange({ target: { value: '  First one  ' } }))
+    expect(submit.props.disabled).toBe(false)
+    await act(async () => submit.props.onClick())
+    expect(mockState.answerWaitingItems).toHaveBeenCalledWith('thr_1', [{ id: 'ask', answer: 'First one' }])
+    expect(input.props.value).toBe('  First one  ')
+  })
+
+  it('keeps review and handled actions on the source turn without duplicating them on the latest turn', async () => {
+    mockState.briefByThreadId.thr_1 = sampleBrief([{
+      id: 'w_review',
+      title: '主提示词与工具指导',
+      detail: '请在任务工作区中选择并预览并行结果，再手动确认是否合入 tws_prompt1。',
+      workspaceId: 'tws_prompt1',
+      sourceTurnId: 'turn_old',
+      createdAt: '2026-10-01T00:00:00.000Z'
+    }])
+
+    await act(async () => {
+      renderer = create(createElement(TurnInlineDecisionCards, {
+        threadId: 'thr_1',
+        turnId: 'turn_latest',
+        turnBusy: false,
+        latestTurn: true
+      }))
+    })
+
+    expect(renderer!.toJSON()).toBeNull()
+    await act(async () => {
+      renderer!.update(createElement(TurnInlineDecisionCards, {
+        threadId: 'thr_1', turnId: 'turn_old', turnBusy: false
+      }))
+    })
+    expect(renderer!.root.findAllByType('textarea')).toHaveLength(0)
+    expect(renderer!.root.findByProps({ 'data-inline-waiting-open-review': 'w_review' })).toBeTruthy()
+    const handled = renderer!.root.findByProps({ 'data-inline-waiting-handled': 'w_review' })
+    await act(async () => {
+      await handled.props.onClick()
+    })
+    expect(mockState.answerWaitingItems).toHaveBeenCalledWith('thr_1', [
+      { id: 'w_review', handled: true }
+    ])
   })
 })

@@ -6,6 +6,8 @@ import { defaultDesignArtifactNode, createDesignArtifactId } from './design-type
 import { writeDesignWorkspaceFile } from './design-persistence-coordinator'
 import { normalizeDesignWorkspaceRoot } from './design-workspace-lifecycle'
 import { useDesignWorkspaceStore } from './design-workspace-store'
+import { useChatStore } from '../store/chat-store'
+import { activateThreadWhiteboard, writableThreadBoard } from './thread-whiteboard-runtime'
 
 export type ConversationHtmlCanvasImportSource = {
   status: string
@@ -50,19 +52,6 @@ function clampViewport(source: ConversationHtmlCanvasImportSource): { width: num
   }
 }
 
-function ensurePersistentDocument(): string {
-  const state = useDesignWorkspaceStore.getState()
-  if (state.activeDocumentId && state.documents.some((document) => document.id === state.activeDocumentId)) {
-    return state.activeDocumentId
-  }
-  if (state.documents.length > 0) {
-    const documentId = state.documents[0].id
-    state.switchActiveDocument(documentId)
-    return documentId
-  }
-  return state.createDocument()
-}
-
 /** Imports authorized conversation HTML as a durable Design artifact. */
 export async function importConversationHtmlToDesignCanvas(
   options: ConversationHtmlCanvasImportOptions
@@ -70,54 +59,42 @@ export async function importConversationHtmlToDesignCanvas(
   const workspaceRoot = options.workspaceRoot.trim()
   const sourcePath = safeConversationHtmlPath(options.source.relativePath, options.allowedPath)
   if (!workspaceRoot || !sourcePath || options.source.status !== 'completed') return null
-  if (typeof window.kunGui?.readWorkspaceFile !== 'function') return null
+  const threadId = useChatStore.getState().activeThreadId
+  if (!threadId || typeof window.kunGui?.readWorkspaceFile !== 'function') return null
+  const current = () => useChatStore.getState().activeThreadId === threadId
 
   // Read before changing the active Design workspace. Missing or unauthorized
   // conversation output must not create documents or switch workspace state.
   const read = await window.kunGui
     .readWorkspaceFile({ path: sourcePath, workspaceRoot })
     .catch(() => null)
-  if (!read?.ok || !read.content) return null
+  if (!read?.ok || read.truncated || !read.content || !current()) return null
 
-  const store = useDesignWorkspaceStore.getState()
-  if (!sameWorkspaceRoot(store.workspaceRoot, workspaceRoot)) {
-    store.setWorkspaceRoot(workspaceRoot)
-    useDesignWorkspaceStore.setState({ settingsLoaded: false })
-  }
-  try {
-    await useDesignWorkspaceStore.getState().loadDesignSettings()
-  } catch {
-    // Explicit workspace root remains authoritative when settings are unavailable.
-  }
-  const afterSettings = useDesignWorkspaceStore.getState()
-  if (!sameWorkspaceRoot(afterSettings.workspaceRoot, workspaceRoot)) afterSettings.setWorkspaceRoot(workspaceRoot)
-  await useDesignWorkspaceStore.getState().rehydrateArtifacts().catch(() => undefined)
-
-  const hydrated = useDesignWorkspaceStore.getState()
-  for (const document of hydrated.documents) {
-    const existing = document.artifacts.find((artifact) => artifact.importedFromPath === sourcePath)
-    if (!existing) continue
-    if (document.id !== hydrated.activeDocumentId) hydrated.switchActiveDocument(document.id)
-    useDesignWorkspaceStore.getState().setActiveArtifact(existing.id)
-    return {
-      artifactId: existing.id,
-      relativePath: existing.relativePath,
-      documentId: document.id,
-      reused: true
-    }
+  // A source path may appear in multiple conversations. Only deduplicate in
+  // the originating thread's document, never select a workspace sibling.
+  const target = writableThreadBoard(workspaceRoot, threadId)
+  const { documentId } = target
+  if (!await activateThreadWhiteboard(target, current)) return null
+  const store = useDesignWorkspaceStore.getState
+  const active = () => current() && sameWorkspaceRoot(store().workspaceRoot, workspaceRoot) &&
+    store().activeDocumentId === documentId
+  if (!active()) return null
+  const existing = store().artifacts.find((artifact) => artifact.importedFromPath === sourcePath)
+  if (existing) {
+    store().setActiveArtifact(existing.id)
+    return { artifactId: existing.id, relativePath: existing.relativePath, documentId, reused: true }
   }
 
-  const documentId = ensurePersistentDocument()
   const artifactId = createDesignArtifactId()
   const relativePath = `${artifactDirPath(documentId, artifactId)}/v1.html`
   const designMdPath = artifactDesignMdPath(documentId, artifactId)
   const write = await writeDesignWorkspaceFile({ path: relativePath, workspaceRoot, content: read.content })
-  if (!write.ok) return null
+  if (!write.ok || !active()) return null
 
   const createdAt = new Date().toISOString()
   const size = clampViewport(options.source)
-  const index = useDesignWorkspaceStore.getState().artifacts.length
-  useDesignWorkspaceStore.getState().upsertArtifact({
+  const index = store().artifacts.filter((artifact) => artifact.kind !== 'canvas').length
+  store().upsertArtifact({
     id: artifactId,
     kind: 'html',
     title: options.source.title,
@@ -135,6 +112,6 @@ export async function importConversationHtmlToDesignCanvas(
     },
     importedFromPath: sourcePath
   })
-  useDesignWorkspaceStore.getState().setActiveArtifact(artifactId)
+  store().setActiveArtifact(artifactId)
   return { artifactId, relativePath, documentId, reused: false }
 }

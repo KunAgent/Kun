@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { Excalidraw, exportToBlob, exportToSvg } from '@excalidraw/excalidraw'
 import type { App } from '@modelcontextprotocol/ext-apps'
+import { CanvasPlayer } from './CanvasPlayer'
 import { canvasRecord } from '../shared/canvas-element-input'
 import { describeElements, prepareScene, sceneSignature, type StoredBoard } from './canvas-scene'
 
@@ -53,6 +54,9 @@ export function CanvasEditor({
   const text = STRINGS[locale]
   const [status, setStatus] = useState<Status>('idle')
   const [title, setTitle] = useState('')
+  const [animation, setAnimation] = useState<StoredBoard['animation']>()
+  const [presenting, setPresenting] = useState(false)
+  const [hasContent, setHasContent] = useState(false)
   const [selectedCount, setSelectedCount] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   const boardRef = useRef<{ boardId: string; revision: number; title: string } | null>(null)
@@ -135,6 +139,7 @@ export function CanvasEditor({
       const isCurrent = (): boolean => active && loadSequence === sequence
       loading = true
       clearSaveTimer()
+      setPresenting(false)
       setStatus('loading')
       try {
         // Wait for the previous write so its revision is visible to canvas_get.
@@ -177,6 +182,8 @@ export function CanvasEditor({
         if (fit && elements.some((element) => !element.isDeleted)) editor.scrollToContent(undefined, { fitToContent: true, animate: false })
         savedSignature = normalized ? '' : sceneSignature(editor.getSceneElementsIncludingDeleted())
         boardRef.current = { boardId: board.boardId, revision: board.revision, title: board.title }
+        setAnimation(board.animation)
+        setHasContent(elements.some(element => !element.isDeleted))
         setTitle(board.title)
         setStatus(loadedStatus)
       } catch (error) {
@@ -215,6 +222,7 @@ export function CanvasEditor({
   }, [api, app, subscribeToolResult])
 
   const onChange = useCallback((elements: readonly { id: string; version: number; isDeleted?: boolean }[], appState: { selectedElementIds?: Record<string, boolean> }) => {
+    setHasContent(elements.some(element => !element.isDeleted))
     setSelectedCount(Object.values(appState.selectedElementIds ?? {}).filter(Boolean).length)
     scheduleSaveRef.current?.(sceneSignature(elements))
   }, [])
@@ -240,32 +248,41 @@ export function CanvasEditor({
   const exportImage = async (format: 'png' | 'svg'): Promise<void> => {
     if (!api) return
     const input = { elements: api.getSceneElements(), appState: { ...api.getAppState(), exportBackground: true }, files: api.getFiles() }
-    const name = `${(boardRef.current?.title || 'canvas').replace(/[\\/:*?"<>|]+/g, '-')}.${format}`
     const blob = format === 'png'
       ? await exportToBlob({ ...input, mimeType: 'image/png' })
       : new Blob([new XMLSerializer().serializeToString(await exportToSvg(input))], { type: 'image/svg+xml' })
+    await download(blob, format).catch(() => setNotice(locale === 'zh' ? '导出未完成' : 'Export not completed'))
+  }
+
+  const download = async (blob: Blob, format: string): Promise<void> => {
+    const name = `${(boardRef.current?.title || 'canvas').replace(/[\\/:*?"<>|]+/g, '-')}.${format}`
     const data = bytesToBase64(new Uint8Array(await blob.arrayBuffer()))
-    await app.downloadFile({
+    const result = await app.downloadFile({
       contents: [{ type: 'resource', resource: { uri: `file:///${encodeURIComponent(name)}`, mimeType: blob.type, blob: data } }]
-    }).catch(() => undefined)
+    }).catch(() => ({ isError: true }))
+    if (result.isError) throw new Error('Download failed')
   }
 
   const statusText = status === 'idle' ? '' : text[status]
   const boardActionsDisabled = !boardRef.current || status === 'loading'
   return (
     <div className="kun-canvas-shell" data-theme={theme}>
-      <header className="kun-canvas-toolbar">
+      <header className="kun-canvas-toolbar" inert={presenting}>
         <span className="kun-canvas-title">{title || 'Canvas'}</span>
         <span className="kun-canvas-status" role="status">{notice ?? statusText}</span>
+        <button type="button" className="kc-present" disabled={boardActionsDisabled || !hasContent} onClick={() => setPresenting(true)}>
+          ▶ {locale === 'zh' ? '演示' : 'Present'}
+        </button>
         <button type="button" disabled={boardActionsDisabled} onClick={() => void reference()}>
           {selectedCount > 0 ? `${text.reference} (${selectedCount})` : text.referenceAll}
         </button>
         <button type="button" disabled={boardActionsDisabled} onClick={() => void exportImage('png')}>{text.png}</button>
         <button type="button" disabled={boardActionsDisabled} onClick={() => void exportImage('svg')}>{text.svg}</button>
       </header>
-      <div className="kun-canvas-stage">
+      <div className="kun-canvas-stage" inert={presenting}>
         <Excalidraw
           excalidrawAPI={setApi}
+          viewModeEnabled={presenting ? true : undefined}
           theme={theme}
           langCode={locale === 'zh' ? 'zh-CN' : 'en'}
           onChange={onChange}
@@ -273,6 +290,8 @@ export function CanvasEditor({
         />
         {status === 'idle' ? <div className="kun-canvas-empty">{text.empty}</div> : null}
       </div>
+      {presenting && api && <CanvasPlayer api={api} animation={animation} locale={locale} title={title}
+        close={() => setPresenting(false)} download={download} />}
     </div>
   )
 }

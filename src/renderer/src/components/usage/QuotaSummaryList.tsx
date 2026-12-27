@@ -5,12 +5,13 @@ import type { ProviderQuotaEntry, ProviderQuotaMetric } from '@shared/provider-q
 import { quotaResetReminders } from '@shared/provider-quota-reminders'
 import { ProviderIcon } from '../provider-icon'
 import { QuotaBoard, type QuotaBoardProps } from './QuotaBoard'
+import { quotaBalanceFigure, quotaEntryKey, quotaPercentFigure } from './QuotaNumber'
 import { quotaResetDuration, quotaResetText, quotaValueText, quotaWindowLabel } from './QuotaMeter'
 import {
   LocalCostLine, QuotaDetailRow, QuotaProblemList, QuotaSectionHead, QuotaUnsupportedNote
 } from './QuotaSections'
 import {
-  classifyQuotaEntries, formatPercent, formatQuotaAmount, isMeterMetric, parseGroupedMetricLabel,
+  classifyQuotaEntries, isMeterMetric, parseGroupedMetricLabel,
   primaryBalance, quotaAccountLabel, quotaFillPercent, quotaPlanLabel, quotaSeverity,
   quotaUsedPercent, type QuotaDisplayMode
 } from './quota-view-model'
@@ -52,7 +53,7 @@ function SummaryMeter({ metric, now, mode, toggle }: Display & { metric: Provide
         type="button" className="kq-meter-value" onClick={toggle}
         aria-label={`${label} · ${value.share}. ${hint}`} title={`${description}\n${hint}`}
       >
-        {formatPercent(fill)}
+        {quotaPercentFigure(metric, mode, fill)}
       </button>
     </div>
   )
@@ -104,7 +105,7 @@ function SummaryProvider({ entry, display, onOpenDashboard }: {
         {balance?.remaining !== undefined ? (
           <span className="kq-summary-balance" data-quota-metric={balance.id} title={balance.label}>
             <small>{t('usagePanelBalances')}</small>
-            <strong>{formatQuotaAmount(balance.remaining, balance.unit, locale)}</strong>
+            <strong>{quotaBalanceFigure(balance, locale)}</strong>
           </span>
         ) : null}
       </div>
@@ -149,7 +150,7 @@ export function QuotaSummaryList({ now, ...props }: QuotaSummaryListProps): Reac
       ) : null}
       {[...allowances, ...balances].map((entry) => (
         <SummaryProvider
-          key={entry.providerId} entry={entry} display={display} onOpenDashboard={props.onOpenDashboard}
+          key={quotaEntryKey(entry)} entry={entry} display={display} onOpenDashboard={props.onOpenDashboard}
         />
       ))}
       {problems.length ? (

@@ -1,5 +1,25 @@
 {
   "adeSettings": {
+    "acpRegistryP2": {
+      "title": "Official ACP Registry",
+      "search": "Search by name, description, ID or package",
+      "hint": "Preparation only downloads and verifies a binary or builds a pinned package command. No Agent runs.",
+      "failed": "Could not fetch or verify this release. Check the network, source and digest, then refresh.",
+      "install": "Prepare install",
+      "update": "Prepare update",
+      "current": "Up to date",
+      "installed": "Configured",
+      "conflict": "Settings or source mismatch. Cannot overwrite.",
+      "platform": "Unsupported platform",
+      "digest": "Unsupported: missing valid SHA-256",
+      "source": "Unsupported download source",
+      "launch": "Unsupported command, arguments or environment",
+      "format": "Unsupported archive format",
+      "pin": "Unsupported: package not pinned to this version",
+      "warning": "Testing runs third-party code and may download dependencies and use bound credentials. Saving lets Kun launch it as configured. Continue only if you trust the source.",
+      "run": "Allow execution and test",
+      "save": "Save this version"
+    },
     "collaborationTitle": "Collaboration",
     "collaborationDesc": "Defaults on this computer for new tasks and future controlled operations. Accepted turns keep their own settings.",
     "collaborationAdvanced": "Budget and resource management",

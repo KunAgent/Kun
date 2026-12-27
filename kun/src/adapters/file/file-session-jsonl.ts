@@ -433,6 +433,8 @@ export async function readLatestItemsFromJsonl(
   options: {
     maxRecordBytes?: number
     rejectMalformed?: boolean
+    /** Count replaced rows in source bytes for background item compaction. */
+    measureSupersededBytes?: boolean
     /** Read size; tests shrink it to make records span many reads. */
     chunkBytes?: number
   } = {}
@@ -441,13 +443,16 @@ export async function readLatestItemsFromJsonl(
   rawCount: number
   malformedCount: number
   incompleteTrailingRecord: boolean
+  supersededBytes?: number
 }> {
   const maxRecordBytes = Math.max(
     1,
     Math.floor(options.maxRecordBytes ?? DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES)
   )
-  const latestById = new Map<string, TurnItem>()
-  const firstSeenIds: string[] = []
+  const positionById = new Map<string, number>()
+  const items: TurnItem[] = []
+  const rowBytes: number[] | undefined = options.measureSupersededBytes ? [] : undefined
+  let supersededBytes = 0
   let rawCount = 0
   let malformedCount = 0
   let incompleteTrailingRecord = false
@@ -464,8 +469,12 @@ export async function readLatestItemsFromJsonl(
         return
       }
       rawCount += 1
-      if (!latestById.has(item.id)) firstSeenIds.push(item.id)
-      latestById.set(item.id, item)
+      const position = positionById.get(item.id) ?? items.length
+      if (position === items.length) positionById.set(item.id, position)
+      else if (rowBytes) supersededBytes += rowBytes[position]!
+      // The scanner counts UTF-8 bytes including any CR, excluding the LF.
+      if (rowBytes) rowBytes[position] = bytes + (trailing ? 0 : 1)
+      items[position] = item
     } catch {
       if (trailing) incompleteTrailingRecord = true
       else malformedCount += 1
@@ -494,7 +503,8 @@ export async function readLatestItemsFromJsonl(
     throw new Error(`item history contains ${rejectedRecords} malformed record(s)`)
   }
   return {
-    items: firstSeenIds.map((id) => latestById.get(id)!),
+    items,
+    ...(rowBytes ? { supersededBytes } : {}),
     rawCount,
     malformedCount,
     incompleteTrailingRecord

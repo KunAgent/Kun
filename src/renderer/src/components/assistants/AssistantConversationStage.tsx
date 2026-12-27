@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BellRing, ListTodo, MoreHorizontal, PanelLeft, RefreshCw, Trash2, X } from 'lucide-react'
@@ -104,8 +105,8 @@ export function AssistantConversationStage({ selection, onToggleLeftSidebar }: {
     ? [product, assistant.lastSeenAt ? t('assistantMailboxLastSeen', { time: relativeTime(assistant.lastSeenAt, language) }) : t('assistantMailboxNeverSeen'), t('assistantE2E'), t(assistant.reportedVersion ? 'assistantProgramVersion' : 'assistantProgramLegacy', { version: assistant.reportedVersion ?? assistant.agentVersion }), assistant.updateError ? t(assistant.updateError === 'update_available' ? 'assistantProgramUpdateAvailable' : 'assistantProgramUpdateFailed') : '']
     : enrollment ? [product, expired ? t('assistantCodeExpiredShort') : t('assistantCodeExpires', { time: relativeTime(enrollment.expiresAt, language) })] : []
 
-  const remove = (): void => {
-    if (assistant && window.confirm(t('assistantMailboxRemoveConfirm', { name: assistant.name }))) {
+  const remove = async (): Promise<void> => {
+    if (assistant && await confirmDialog(t('assistantMailboxRemoveConfirm', { name: assistant.name }), undefined, t('assistantRemove'), { presentation: 'delete' })) {
       void assistantMailbox.revoke(assistant.id).then((result) => { if (result) closeAssistantConversation() })
     }
   }
@@ -121,8 +122,8 @@ export function AssistantConversationStage({ selection, onToggleLeftSidebar }: {
     return true
   }
   const reply = (task: AssistantTaskView): void => { setReplyTo(task); setFocusSignal((value) => value + 1) }
-  const cancelTask = (task: AssistantTaskView): void => {
-    if (window.confirm(t('assistantCancelTaskConfirm', { title: task.title || task.body.slice(0, 40) }))) void assistantMailbox.cancelTask(task.id)
+  const cancelTask = async (task: AssistantTaskView): Promise<void> => {
+    if (await confirmDialog(t('assistantCancelTaskConfirm', { title: task.title || task.body.slice(0, 40) }), undefined, t('assistantMailboxCancelTask'))) void assistantMailbox.cancelTask(task.id)
   }
 
   const mine = Boolean(history.tasks.length || history.notes.length)
@@ -167,7 +168,7 @@ export function AssistantConversationStage({ selection, onToggleLeftSidebar }: {
         className="h-8 rounded-lg border border-ds-border-muted bg-ds-card px-3 text-[12.5px] text-ds-muted transition hover:text-ds-danger">{t('assistantCancelEnrollment')}</button> : null}
     </header>
     {status?.error ? <div role="status" className="border-b border-ds-border px-4 py-2 text-[12.5px] text-ds-muted">{status.error.includes('assistant_history_expired') ? t('assistantHistoryExpired') : t('assistantMailboxError', { message: status.error })}
-      {assistant && status.error.includes('assistant_history_expired') ? <button type="button" className="ml-3 text-accent" onClick={() => { if (window.confirm(t('assistantRecoverHistoryConfirm'))) void assistantMailbox.recoverHistory(assistant.id) }}>{t('assistantRecoverHistory')}</button> : null}
+      {assistant && status.error.includes('assistant_history_expired') ? <button type="button" className="ml-3 text-accent" onClick={async () => { if (await confirmDialog(t('assistantRecoverHistoryConfirm'), undefined, t('assistantRecoverHistory'))) void assistantMailbox.recoverHistory(assistant.id) }}>{t('assistantRecoverHistory')}</button> : null}
     </div> : null}
     {error ? <div role="alert" className="flex items-center gap-2 border-b border-ds-border px-4 py-2 text-[12.5px] text-ds-danger">
       <span className="min-w-0 flex-1 break-words">{error.includes('vip_personal_assistant_required') ? t('assistantVipRequired') : t('assistantMailboxError', { message: error })}</span>

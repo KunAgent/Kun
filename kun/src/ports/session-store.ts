@@ -1,4 +1,5 @@
 import type { AgentSession } from '../domain/session.js'
+import type { BoundedCacheStats } from '../shared/bounded-collection.js'
 import type { ContextSnapshotEvent } from '../contracts/context-snapshot.js'
 import type { HarnessSessionStateEvent } from '../contracts/harness-session-state.js'
 import type { RuntimeEvent, UsageEvent } from '../contracts/events.js'
@@ -166,6 +167,8 @@ export type ItemTextSearchOptions = {
  * JSONL and keep a small in-memory window for fast access.
  */
 export interface SessionStore {
+  /** In-process cache estimates only; remote stores need not poll their owner. */
+  memoryStats?(): { items: BoundedCacheStats; itemIndexViews: BoundedCacheStats }
   /** Stable across appends; changes when canonical history is replaced or deleted. */
   itemHistoryVersion?(threadId: string): Promise<string>
   /**

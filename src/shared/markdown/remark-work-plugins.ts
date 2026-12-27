@@ -26,7 +26,7 @@ type LooseParent = {
   calloutType?: string
   calloutTypeRaw?: string
   title?: string
-  position?: { start?: { offset?: number } }
+  position?: { start?: { offset?: number }; end?: { offset?: number } }
 }
 
 const CALLOUT_MARKER_RE = /^\[!([A-Za-z0-9_-]+)\](?:[ \t]+(.*?))?[ \t]*$/
@@ -50,46 +50,42 @@ function calloutFromBlockquote(node: LooseParent, source: string): LooseParent |
   ) {
     return null
   }
-  // `\[!note]` is an escaped bracket, not a marker.
-  const sourceOffset = firstText.position?.start?.offset
-  if (sourceOffset !== undefined && source.slice(sourceOffset, sourceOffset + 2) === '\\[') {
-    return null
-  }
-
-  const newline = firstText.value.indexOf('\n')
-  const header = newline < 0 ? firstText.value : firstText.value.slice(0, newline)
+  // Read the literal header, not just its first text node. This excludes
+  // escaped markers and keeps titles containing links, code or emphasis.
+  const start = firstText.position?.start?.offset
+  const end = firstParagraph.position?.end?.offset
+  if (start === undefined || end === undefined || !source.startsWith('[!', start)) return null
+  const newline = source.indexOf('\n', start)
+  const split = newline >= 0 && newline < end
+  // Exclude the Markdown hard-break marker (backslash or two spaces).
+  const hardBreak = firstParagraph.children?.find((child) =>
+    child.type === 'break' && child.position?.end?.offset === newline + 1)
+  const headerEnd = hardBreak?.position?.start?.offset ?? (split ? newline : end)
+  const header = source.slice(start, headerEnd).replace(/\r$/, '')
   const marker = parseCalloutMarker(header)
   if (!marker) return null
 
   const body = [...(node.children ?? [])]
-  if (newline < 0) {
-    const paragraphChildren = firstParagraph.children ?? []
-    if (paragraphChildren.length === 1) {
-      body.shift()
-    } else if (paragraphChildren[1]?.type === 'break') {
-      const bodyChildren = paragraphChildren.slice(2)
-      if (bodyChildren.length) {
-        body[0] = { ...firstParagraph, children: bodyChildren }
+  const children: LooseParent[] = []
+  if (split) {
+    for (const child of firstParagraph.children ?? []) {
+      const from = child.position?.start?.offset
+      const to = child.position?.end?.offset
+      if (from === undefined || to === undefined) return null
+      if (to <= newline || child === hardBreak) continue
+      if (from > newline) {
+        children.push(child)
+      } else if (child.type === 'text' && child.value?.includes('\n')) {
+        const value = child.value.slice(child.value.indexOf('\n') + 1)
+        if (value) children.push({ ...child, value })
       } else {
-        body.shift()
+        // An inline construct spans the boundary. Don't discard body data.
+        return null
       }
-    } else {
-      return null
-    }
-  } else {
-    const bodyPrefix = firstText.value.slice(newline + 1)
-    const paragraphChildren = [...(firstParagraph.children ?? [])]
-    if (bodyPrefix) {
-      paragraphChildren[0] = { ...firstText, value: bodyPrefix }
-    } else {
-      paragraphChildren.shift()
-    }
-    if (paragraphChildren.length) {
-      body[0] = { ...firstParagraph, children: paragraphChildren }
-    } else {
-      body.shift()
     }
   }
+  if (children.length) body[0] = { ...firstParagraph, children }
+  else body.shift()
 
   return {
     type: 'callout',
@@ -104,10 +100,9 @@ function calloutFromBlockquote(node: LooseParent, source: string): LooseParent |
 function transformChildren(node: LooseParent, transform: (child: LooseParent) => LooseParent | null): void {
   if (!node.children) return
   node.children = node.children.map((child) => {
-    const replacement = transform(child)
-    if (replacement) return replacement
-    transformChildren(child, transform)
-    return child
+    const result = transform(child) ?? child
+    transformChildren(result, transform)
+    return result
   })
 }
 

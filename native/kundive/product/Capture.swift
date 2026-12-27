@@ -5,7 +5,7 @@ import Vision
 import Carbon.HIToolbox
 
 // Only the serial worker waits. Late callbacks never deliver a second result.
-private final class Once<T>: @unchecked Sendable {
+final class Once<T>: @unchecked Sendable {
     private let signal = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var result: Result<T, Failure>?

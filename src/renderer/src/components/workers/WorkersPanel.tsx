@@ -2,10 +2,11 @@ import { useCallback, useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, RefreshCw } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
+import { collaborationLabel } from './collaboration-label'
 import { summarizeWorkerRows, type WorkerRowData } from './worker-row-data'
 import { formatWorkerTokens, groupWorkerRows, workerIsLive, type WorkerTone } from './worker-presentation'
 import { WorkerRow } from './WorkerRow'
-import { WorkerAvatar } from './WorkerParts'
+import { CollaborationAvatar } from './WorkerParts'
 import { CollaborationIcon } from './CollaborationIcon'
 import { openWorkerSession } from './worker-view-store'
 import { useTeamWorkers } from './use-team-workers'
@@ -13,6 +14,7 @@ import { busyActionFor, useWorkerActions } from './use-worker-actions'
 import { useWorkerClock } from './use-worker-clock'
 import { WorkerActionError } from './WorkerActionError'
 import { DispatchPreferenceCard } from './DispatchPreferenceCard'
+import { ExecutionTimeline } from './ExecutionTimeline'
 import { ParallelResults } from './ParallelResults'
 import './workers-panel.css'
 
@@ -51,6 +53,8 @@ export function WorkersPanel({
 
   if (!active) return <div className={className} data-workers-panel data-workers-inactive />
 
+  const summaryHasDelegates = rows.some((row) => row.origin === 'subagent')
+  const summaryHasWorkers = rows.some((row) => row.origin === 'team')
   const usage = overview?.usage
   const segments: Array<{ tone: WorkerTone; count: number }> = [
     { tone: 'success', count: summary.done },
@@ -58,6 +62,32 @@ export function WorkersPanel({
     { tone: 'warning', count: summary.waiting },
     { tone: 'danger', count: summary.failed }
   ]
+
+  const renderGroup = (group: (typeof groups)[number]) => (
+    <section
+      key={group.section}
+      data-workers-section={group.section}
+      className={group.section === 'needs-you' ? 'ds-worker-section-alert mx-1 mb-1.5 rounded-2xl px-1 pb-1' : undefined}
+    >
+      <h3 className="px-2.5 pb-1.5 pt-3.5 text-[11.5px] font-semibold text-ds-faint">
+        {t(`workersSection.${group.section}`)} · {group.rows.length}
+      </h3>
+      {group.rows.map((row) => (
+        <WorkerRow
+          key={row.workerId}
+          row={row}
+          now={now}
+          busyAction={busyActionFor(busy, row)}
+          onOpen={row.origin === 'subagent' ? onFullOpen : onOpen}
+          onFullOpen={onFullOpen}
+          mixed={summaryHasDelegates && summaryHasWorkers}
+          onAnswer={answer}
+          onStop={stop}
+          onDetach={detach}
+        />
+      ))}
+    </section>
+  )
 
   return (
     <div className={`ds-no-drag flex h-full min-h-0 min-w-0 flex-col ${className ?? ''}`} data-workers-panel>
@@ -71,11 +101,11 @@ export function WorkersPanel({
                   className={index ? '-ml-1.5' : ''}
                   style={{ borderRadius: 6, boxShadow: '0 0 0 2px var(--ds-surface-card)' }}
                 >
-                  <WorkerAvatar workerId={row.workerId} size={24} />
+                  <CollaborationAvatar row={row} size={24} />
                 </span>
               ))}
             </div>
-            <span className="min-w-0 flex-1 text-[14px] font-semibold text-ds-ink">{t('workersHeader.members', { n: rows.length })}</span>
+            <span className="min-w-0 flex-1 text-[14px] font-semibold text-ds-ink">{collaborationLabel(rows.map(row => row.origin ?? 'unknown'), t)}</span>
             {usage && usage.totalTokens > 0 ? (
               <span
                 data-workers-usage
@@ -104,33 +134,13 @@ export function WorkersPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-0.5" data-workers-scroll>
         {error ? <div className="px-0.5 pt-2"><WorkerActionError message={error} onDismiss={dismissError} /></div> : null}
+        {groups.filter(group => group.section === 'needs-you').map(renderGroup)}
+        {managerThreadId ? <ExecutionTimeline key={managerThreadId} managerId={managerThreadId}
+          overview={overview} rows={rows} loaded={loaded} failed={loadFailed} /> : null}
         {overview && overview.team.managerThreadId === managerThreadId && overview.dispatches.length > 0 ? (
           <ParallelResults key={JSON.stringify([managerThreadId, overview.team.teamId])} overview={overview} reload={reload} failed={loadFailed} />
         ) : null}
-        {groups.map((group) => (
-          <section
-            key={group.section}
-            data-workers-section={group.section}
-            className={group.section === 'needs-you' ? 'ds-worker-section-alert mx-1 mb-1.5 rounded-2xl px-1 pb-1' : undefined}
-          >
-            <h3 className="px-2.5 pb-1.5 pt-3.5 text-[11.5px] font-semibold text-ds-faint">
-              {t(`workersSection.${group.section}`)} · {group.rows.length}
-            </h3>
-            {group.rows.map((row) => (
-              <WorkerRow
-                key={row.workerId}
-                row={row}
-                now={now}
-                busyAction={busyActionFor(busy, row)}
-                onOpen={onOpen}
-                onFullOpen={onFullOpen}
-                onAnswer={answer}
-                onStop={stop}
-                onDetach={detach}
-              />
-            ))}
-          </section>
-        ))}
+        {groups.filter(group => group.section !== 'needs-you').map(renderGroup)}
         {loaded && rows.length === 0 && !loadFailed ? (
           <PanelNotice icon={<CollaborationIcon className="h-5 w-5" strokeWidth={1.8} />} title={t('workersEmptyTitle')} body={t('workersEmpty')} data-workers-empty />
         ) : null}

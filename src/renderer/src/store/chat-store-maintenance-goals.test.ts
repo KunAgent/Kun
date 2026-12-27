@@ -193,7 +193,7 @@ describe('chat-store-maintenance-actions goal actions', () => {
     })
   })
 
-  it('settles local runtime work before the backend interrupt resolves', async () => {
+  it('settles local runtime work only after the backend interrupt resolves', async () => {
     const { actions, provider, recoverActiveTurn, refreshThreads, state } = buildHarness()
     const blocks: ChatBlock[] = [
       { kind: 'user', id: 'user-1', text: 'run command' },
@@ -244,7 +244,8 @@ describe('chat-store-maintenance-actions goal actions', () => {
     await actions.interrupt()
 
     expect(provider.interruptTurn).toHaveBeenCalledWith('thr_existing', 'turn-1', { discard: false })
-    expect(busyWhenBackendCalled).toBe(false)
+    expect(busyWhenBackendCalled).toBe(true)
+    expect(state.lastSettledTurnId).toBe('thr_existing:turn-1')
     expect(state.busy).toBe(false)
     expect(state.currentTurnId).toBeNull()
     expect(state.currentTurnOrchestration).toBeNull()
@@ -267,7 +268,7 @@ describe('chat-store-maintenance-actions goal actions', () => {
     expect(recoverActiveTurn).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the turn settled when the backend interrupt fails', async () => {
+  it('keeps the turn active when the backend interrupt fails', async () => {
     ;(globalThis as { window?: unknown }).window = {
       kunGui: {
         logError: vi.fn(async () => undefined)
@@ -292,10 +293,11 @@ describe('chat-store-maintenance-actions goal actions', () => {
 
       await actions.interrupt()
 
-      expect(state.busy).toBe(false)
-      expect(state.currentTurnId).toBeNull()
+      expect(state.busy).toBe(true)
+      expect(state.currentTurnId).toBe('turn-1')
+      expect(state.turnStop?.phase).toBe('unconfirmed')
       expect(state.error).toBe('runtime timeout')
-      expect(recoverActiveTurn).toHaveBeenCalledTimes(1)
+      expect(recoverActiveTurn).not.toHaveBeenCalled()
     } finally {
       delete (globalThis as { window?: unknown }).window
     }

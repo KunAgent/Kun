@@ -16,6 +16,19 @@ const quotaResponse = (used = 30) => Response.json({ plan_type: 'plus',
   five_hour: { utilization: used, resets_at: '2030-03-17T17:46:40.000Z' } })
 
 describe('composer scoped subscription quota', () => {
+  it.each(['codex', 'devin'] as const)('resolves native %s without loading unrelated providers', async (harnessId) => {
+    const loadSource = vi.fn(async () => ({ profiles: [] }))
+    const service = new ProviderQuotaService({ loadSource, fetcher: async () => quotaResponse() })
+    const resolve = vi.fn(async () => harnessId === 'codex' ? codex('native:codex') : undefined)
+    const query = { harnessId, providerId: 'default', credentialMode: 'native-login' } as const
+    const result = await service.subscription(query, resolve)
+    expect(resolve).toHaveBeenCalledTimes(harnessId === 'codex' ? 2 : 1)
+    if (harnessId === 'codex') expect(result.entry?.providerId).toBe('native:codex')
+    expect((await service.subscription({ ...query, accountId: 'other' }, resolve)).entry).toBeNull()
+    expect((await service.subscription({ ...query, providerId: 'other' }, resolve)).entry).toBeNull()
+    expect(loadSource).not.toHaveBeenCalled()
+  })
+
   it('uses an exact named provider/account instead of the first matching preset', async () => {
     const fetcher = vi.fn<ProviderQuotaFetch>(async () => quotaResponse())
     const service = new ProviderQuotaService({ loadSource: async () => ({ profiles: [codex('codex-a'), codex('codex-b', 'fake-b')] }), fetcher })
@@ -308,5 +321,53 @@ describe('composer scoped subscription quota', () => {
       { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-missing' },
       native
     )).entry).toMatchObject({ providerId: 'cursor-missing', status: 'missing_credentials', metrics: [] })
+  })
+
+  it('reads Grok Build native login quota from the official credits API', async () => {
+    const grokProfile: ProviderQuotaProbeProfile = {
+      id: 'native:grok',
+      name: 'Grok Build',
+      presetId: 'grok-subscription',
+      kind: 'http',
+      authType: 'oauth',
+      baseUrl: 'https://cli-chat-proxy.grok.com/v1',
+      apiKey: JSON.stringify({
+        kind: 'grok-oauth',
+        accessToken: 'fake-grok-access',
+        refreshToken: 'fake-grok-refresh',
+        expiresAt: Date.now() + 3_600_000,
+        userId: 'user-grok'
+      }),
+      configured: true
+    }
+    const resolve = vi.fn(async (harnessId: string) => harnessId === 'grok' ? grokProfile : undefined)
+    const fetcher = vi.fn<ProviderQuotaFetch>(async (url, init) => {
+      expect(String(url)).toBe('https://cli-chat-proxy.grok.com/v1/billing?format=credits')
+      const headers = new Headers(init?.headers)
+      expect(headers.get('authorization')).toBe('Bearer fake-grok-access')
+      expect(headers.get('x-userid')).toBe('user-grok')
+      return Response.json({
+        config: {
+          creditUsagePercent: 27,
+          currentPeriod: {
+            start: '2030-03-10T17:46:40.000Z',
+            end: '2030-03-17T17:46:40.000Z'
+          },
+          prepaidBalance: { val: 500 }
+        }
+      })
+    })
+    const service = new ProviderQuotaService({ loadSource: async () => ({ profiles: [] }), fetcher })
+    const result = await service.subscription(
+      { harnessId: 'grok', credentialMode: 'native-login', providerId: 'default' },
+      resolve
+    )
+    expect(result.entry).toMatchObject({
+      providerId: 'native:grok',
+      status: 'available',
+      metrics: [expect.objectContaining({ id: 'credits', usedPercent: 27, windowSeconds: 604_800 })]
+    })
+    expect(resolve).toHaveBeenCalledWith('grok')
+    expect(JSON.stringify(result)).not.toContain('fake-grok-access')
   })
 })

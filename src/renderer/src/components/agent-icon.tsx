@@ -22,6 +22,8 @@ import mimoUrl from '../assets/agent-icons/xiaomimimo.svg?url'
 import qoderUrl from '../assets/agent-icons/qoder.svg?url'
 import zedUrl from '../assets/agent-icons/zed.svg?url'
 import grokUrl from '../assets/provider-icons/grok.svg?url'
+import geminiUrl from '../assets/provider-icons/gemini.svg?url'
+import kiloUrl from '../assets/provider-icons/kilo.svg?url'
 import huaweiUrl from '../assets/provider-icons/huaweicloud.svg?url'
 import kimiUrl from '../assets/provider-icons/kimi.svg?url'
 import minimaxUrl from '../assets/provider-icons/minimax.svg?url'
@@ -48,6 +50,9 @@ const AGENT_ASSETS: Readonly<Record<string, string>> = {
   kimi: kimiUrl,
   'minimax-code': minimaxUrl,
   grok: grokUrl,
+  gemini: geminiUrl,
+  'gemini-cli': geminiUrl,
+  'kilo-code': kiloUrl,
   goose: gooseUrl,
   copilot: copilotUrl,
   hermes: hermesUrl,
@@ -73,6 +78,9 @@ const AGENT_MONOGRAMS: Readonly<Record<string, string>> = {
   crush: 'C',
   morph: 'MM',
   muse: 'M',
+  'qwen-code': 'Q',
+  kiro: 'Ki',
+  auggie: 'Au',
   empryo: 'E',
   atomcode: 'AC',
   openchamber: 'OC',

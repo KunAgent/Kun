@@ -13,6 +13,8 @@ const { createKundiveNative } = require('../../src/main/kundive/native')
 const { windowsSpeechLanguages } = require('../../src/main/kundive/windows-speech')
 const { APP_LOCALES } = require('../../src/shared/app-locales')
 
+const expectWrite = process.env.KUNDIVE_QA_EXPECT_WRITE === '1'
+
 function launch(args) {
   const worker = spawnKundiveHelper(args)
   assert.equal(worker.spawnfile, join(process.resourcesPath, 'native', 'kundive-helper.exe'))
@@ -59,7 +61,7 @@ async function boundary() {
     assert.equal(await contents.executeJavaScript('typeof window.kunGui'), 'undefined')
     const access = await contents.executeJavaScript('window.kundivePanel.permissions()')
     assert.equal(typeof access.accessibility, 'boolean')
-    assert.equal(access.input, false, 'ordinary smoke builds must not enable desktop operations')
+    assert.equal(access.input, expectWrite, 'unexpected helper capability or unavailable interactive desktop')
     return access
   } finally {
     native.stop()
@@ -85,7 +87,8 @@ async function run() {
   if (speech.status === 'skipped') assert(['no-matching-voice', 'no-recognizer'].includes(speech.reason))
   let windowTest = 'skipped'
   if (access.accessibility) {
-    assert.deepEqual(await probe('--fixture-test'), { status: 'passed' })
+    const expected = expectWrite ? { status: 'passed', verifiedText: true } : { status: 'passed' }
+    assert.deepEqual(await probe('--fixture-test'), expected)
     windowTest = 'passed'
   }
 

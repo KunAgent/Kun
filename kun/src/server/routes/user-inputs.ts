@@ -35,13 +35,42 @@ async function resolveUserInputLocked(input: {
   if (!parsed.success) {
     return ERRORS.validation('invalid user input body', parsed.error.issues)
   }
+  return settleInput(input, parsed.data)
+}
+
+/** Trusted host path. Both callers share the same validation, lock and durable claim. */
+export function submitWatchAnswer(input: {
+  inputId: string; gate: UserInputGate; events: RuntimeEventRecorder; answer: UserInputAnswer
+  source: 'kun_watch' | 'watch_user'; check: () => Promise<void>
+}) {
+  return serializeResolution(input.inputId, async () => {
+    await input.check()
+    return settleInput(input, { answers: [input.answer] })
+  })
+}
+
+/** Only the authenticated host adapter supplies the source. Never accept it from an HTTP answer body. */
+export function submitRemoteAnswer(input: {
+  inputId: string; gate: UserInputGate; events: RuntimeEventRecorder; answers: UserInputAnswer[]
+  source: 'mobile' | 'remote'; check: () => Promise<void>
+}) {
+  return serializeResolution(input.inputId, async () => {
+    await input.check()
+    return settleInput(input, { answers: input.answers })
+  })
+}
+
+async function settleInput(input: { inputId: string; gate: UserInputGate; events: RuntimeEventRecorder;
+  source?: 'kun_watch' | 'watch_user' | 'mobile' | 'remote' }, data: z.infer<typeof UserInputResolveRequest>) {
   const pending = input.gate.get(input.inputId)
   if (!pending) {
     return ERRORS.notFound(`user input not found: ${input.inputId}`)
   }
-  const resolution = parsed.data.cancelled
+  if ((input.source === 'kun_watch' || input.source === 'watch_user') && !pending.nativeQuestion) return ERRORS.conflict('request requires direct user interaction')
+  if (input.source && pending.deadlineAtMs !== undefined && pending.deadlineAtMs <= Date.now()) return ERRORS.conflict('input expired')
+  const resolution = data.cancelled
     ? { status: 'cancelled' as const }
-    : { status: 'submitted' as const, answers: parsed.data.answers ?? [] }
+    : { status: 'submitted' as const, answers: data.answers ?? [], ...(input.source ? { answeredBy: input.source } : {}) }
   if (resolution.status === 'submitted') {
     const validation = validateAnswers(pending.questions, resolution.answers)
     if (validation) return ERRORS.validation(validation)
@@ -53,6 +82,7 @@ async function resolveUserInputLocked(input: {
   try {
     await input.events.record({
       kind: 'user_input_resolved',
+      ...(input.source ? { answeredBy: input.source } : {}),
       threadId: claim.request.threadId,
       turnId: claim.request.turnId,
       itemId: claim.request.itemId,

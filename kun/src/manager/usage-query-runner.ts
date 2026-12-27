@@ -1,4 +1,6 @@
 import Database, { type Database as BetterSqliteDatabase } from 'better-sqlite3'
+import { dirname } from 'node:path'
+import { assertLegacyIndex } from '../shared/native-store-boundary.js'
 import {
   SessionUsageAggregateQuerySchema,
   SessionUsageAggregateResponseSchema,
@@ -29,6 +31,7 @@ export function runUsageAggregateQuery(
 ): SessionUsageAggregateResponse {
   const query = SessionUsageAggregateQuerySchema.parse(input.query)
   const liveRecords = SessionUsageRecordSchema.array().parse(input.liveRecords ?? [])
+  assertLegacyIndex(dirname(input.sqlitePath), input.sqlitePath)
   const db = new Database(input.sqlitePath, { readonly: true, fileMustExist: true })
   try {
     db.pragma('cache_size = -1024')

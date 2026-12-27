@@ -360,10 +360,14 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
     meta.parallelBatchId = parallelBatchId
   }
   const payload = payloadFor(item)
+  if (item.toolName === 'worker_create_batch' && typeof payload.parentOwned === 'number' && Number.isInteger(payload.parentOwned) && payload.parentOwned > 0 && payload.parentOwned <= 6) meta.ultraParentOwned = payload.parentOwned
   if (typeof payload.dispatchIntentId === 'string') meta.dispatchIntentId = payload.dispatchIntentId
   if (payload.dispatchIntent && typeof payload.dispatchIntent === 'object') meta.dispatchIntent = payload.dispatchIntent
-  if (typeof payload.taskSuggestionId === 'string') meta.taskSuggestionId = payload.taskSuggestionId
-  if (payload.taskSuggestion && typeof payload.taskSuggestion === 'object') meta.taskSuggestion = payload.taskSuggestion
+  // Status lookups reference an existing card; only the proposal result owns it.
+  if (item.toolName === 'suggest_tasks' && item.kind === 'tool_result' && item.status === 'completed' && !item.isError) {
+    if (typeof payload.taskSuggestionId === 'string') meta.taskSuggestionId = payload.taskSuggestionId
+    if (payload.taskSuggestion && typeof payload.taskSuggestion === 'object') meta.taskSuggestion = payload.taskSuggestion
+  }
   const paperSearch = paperSearchMetaFromToolItem(item)
   if (paperSearch) meta.paperSearch = paperSearch
   const paperDetails = paperDetailsFromToolItem(item)

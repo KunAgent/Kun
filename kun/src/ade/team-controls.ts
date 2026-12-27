@@ -70,6 +70,7 @@ export class TeamControls {
   /** `GET /v1/teams/by-manager/:threadId`: roster + recent work + races. */
   async teamOverview(managerThreadId: string, dispatchIds?: readonly string[]): Promise<{
     team: TeamRecord
+    integratedDispatchIds?: string[]
     dispatches: DispatchRecord[]
     questions: QuestionRecord[]
     races: RaceRecord[]
@@ -80,8 +81,16 @@ export class TeamControls {
     if (!team) return null
     const dispatches = await this.deps.dispatches.list(team.teamId)
     const wanted = dispatchIds === undefined ? undefined : new Set(dispatchIds)
+    const integratedDispatchIds = wanted ? dispatches.filter(d => {
+      if (!wanted.has(d.dispatchId) || !d.dispatchIntentId || d.state !== 'completed' || d.verdict?.status !== 'passed') return false
+      const id = team.workers.find(w => w.workerId === d.workerId)?.taskWorkspaceId
+      const workspace = id && this.deps.taskWorkspaces?.get(id)
+      return workspace && workspace.state === 'integrated' && workspace.ownerThreadId === managerThreadId &&
+        workspace.unitId === d.workerId && workspace.parallelGroupId === d.dispatchIntentId
+    }).map(d => d.dispatchId) : []
     return {
       team,
+      ...(integratedDispatchIds.length ? { integratedDispatchIds } : {}),
       dispatches: wanted ? dispatches.filter((entry) => wanted.has(entry.dispatchId)) : dispatches.slice(-50),
       questions: (await this.deps.questions.list(managerThreadId)).slice(-50),
       races: this.deps.races ? (await this.deps.races.list(managerThreadId)).slice(-50) : [],

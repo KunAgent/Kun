@@ -582,3 +582,7 @@
   cursor: pointer;
 }
 .write-doc-status-review:hover { text-decoration: underline; }
+
+::highlight(work-quote) {
+  background-color: rgba(246, 189, 45, 0.52);
+}

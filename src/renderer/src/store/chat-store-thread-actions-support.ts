@@ -3,11 +3,13 @@ import i18n from '../i18n'
 import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { isDeterministicKunRejection } from '@shared/runtime-error'
 import { workspaceRootScopeKey } from '../lib/workspace-path'
+import { composerWorkspaceRoot } from './chat-store-composer-context-actions'
 import type {
   ChatState,
   ChatStoreGet,
   ChatStoreSet,
   QueuedUserMessage,
+  SendMessageOverrides,
   WriteAssistantMessageContext
 } from './chat-store-types'
 import { copyLiveProjection, type LiveProjectionState } from './chat-store-live-projection'
@@ -68,19 +70,41 @@ export const threadActionSharedState = {
 }
 
 type RuntimeAdmissionWaiter = {
+  validate?: SendMessageOverrides['beforeRuntimeAdmission']
   promise: Promise<boolean>
   settle: (accepted: boolean) => void
 }
 
 const runtimeAdmissionWaiters = new Map<string, RuntimeAdmissionWaiter>()
 
-export function waitForRuntimeTurnAdmission(clientRequestId: string): Promise<boolean> {
+export function waitForRuntimeTurnAdmission(
+  clientRequestId: string, validate?: RuntimeAdmissionWaiter['validate']
+): Promise<boolean> {
   const existing = runtimeAdmissionWaiters.get(clientRequestId)
   if (existing) return existing.promise
   let settle!: (accepted: boolean) => void
   const promise = new Promise<boolean>((resolve) => { settle = resolve })
-  runtimeAdmissionWaiters.set(clientRequestId, { promise, settle })
+  runtimeAdmissionWaiters.set(clientRequestId, { promise, settle, validate })
   return promise
+}
+
+// Local preparation failed before the POST. Unlike transport errors it must
+// never start ambiguous-admission recovery (which retries the same payload).
+class AdmissionValidationError extends Error {}
+
+export async function validateRuntimeTurnAdmission(
+  clientRequestId: string, message: QueuedUserMessage, workspace?: string
+): Promise<void> {
+  const waiter = runtimeAdmissionWaiters.get(clientRequestId)
+  if (!waiter) throw new AdmissionValidationError('The queued request is no longer active.')
+  try {
+    await waiter.validate?.(message, workspace)
+  } catch (error) {
+    throw new AdmissionValidationError(error instanceof Error ? error.message : String(error))
+  }
+  if (runtimeAdmissionWaiters.get(clientRequestId) !== waiter) {
+    throw new AdmissionValidationError('The queued request was cancelled.')
+  }
 }
 
 export function hasRuntimeTurnAdmissionWaiter(clientRequestId: string | undefined): boolean {
@@ -116,9 +140,10 @@ export function createClientTurnRequestId(): string {
  */
 export function executionSnapshotOverrides(message: Pick<
   QueuedUserMessage,
-  'approvalPolicy' | 'sandboxMode' | 'approvalReviewer'
+  'approvalPolicy' | 'sandboxMode' | 'approvalReviewer' | 'guiCodeLearning'
 >) {
   return {
+    ...(message.guiCodeLearning !== undefined ? { guiCodeLearning: message.guiCodeLearning } : {}),
     ...(message.approvalPolicy ? { approvalPolicy: message.approvalPolicy } : {}),
     ...(message.sandboxMode ? { sandboxMode: message.sandboxMode } : {}),
     ...(message.approvalReviewer ? { approvalReviewer: message.approvalReviewer } : {})
@@ -215,6 +240,7 @@ export function resetQueuedSubmission(
 }
 
 export function turnAdmissionOutcomeMayBeUnknown(error: unknown): boolean {
+  if (error instanceof AdmissionValidationError) return false
   const code = getRuntimeErrorCode(error)
   if (code) {
     // Deterministic client rejections have a known outcome: retrying the
@@ -286,7 +312,7 @@ export function activeChatWorkspaceRoot(state: ChatState): string {
 
 export function pendingComposerContexts(state: ChatState): ComposerContextAttachment[] {
   if (state.route !== 'chat' && state.route !== 'ade') return []
-  const workspaceRoot = activeChatWorkspaceRoot(state)
+  const workspaceRoot = composerWorkspaceRoot(state)
   return state.extensionComposerContexts
     .filter((event) =>
       workspaceRootScopeKey(event.workspaceRoot) === workspaceRootScopeKey(workspaceRoot) &&
@@ -295,21 +321,25 @@ export function pendingComposerContexts(state: ChatState): ComposerContextAttach
     .map((event) => event.attachment)
 }
 
-export function withoutConsumedComposerContexts(
+export function consumedComposerContextPatch(
   state: ChatState,
-  consumed: readonly ComposerContextAttachment[]
-): ChatState['extensionComposerContexts'] {
-  if (consumed.length === 0) return state.extensionComposerContexts
+  consumed: readonly ComposerContextAttachment[],
+  overrides: SendMessageOverrides | undefined
+): Partial<Pick<ChatState, 'extensionComposerContexts'>> {
+  // Frozen queue rows and isolated sends never own the current draft, even on an exact revision match.
+  if (overrides?.queued || overrides?.isolatedComposerContexts || !consumed.length) return {}
   const consumedRevisions = new Set(consumed.map((attachment) => [
     attachment.attachmentId,
     attachment.revision,
     attachment.generation
   ].join(':')))
-  return state.extensionComposerContexts.filter((event) => !consumedRevisions.has([
-    event.attachment.attachmentId,
-    event.attachment.revision,
-    event.attachment.generation
-  ].join(':')))
+  return {
+    extensionComposerContexts: state.extensionComposerContexts.filter((event) => !consumedRevisions.has([
+      event.attachment.attachmentId,
+      event.attachment.revision,
+      event.attachment.generation
+    ].join(':')))
+  }
 }
 
 export function activeWriteMessageContextMatches(context: WriteAssistantMessageContext): boolean {

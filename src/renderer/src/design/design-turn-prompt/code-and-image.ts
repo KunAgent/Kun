@@ -46,6 +46,7 @@ export function buildCodeCanvasTurnPrompt(options: {
     base,
     '',
     'Code-mode whiteboard override:',
+    '- This conversation has one whiteboard. Design screens and editable shapes share it. Revise the existing shapes by id, keep unrelated objects, and add only missing content. Never start a second canvas.',
     '- This is the Code sidebar whiteboard, not Design mode. `design_create_screen` / `add-screen` creates plain editable frame shapes here; it does NOT trigger follow-up HTML screen generation.',
     '- For architecture maps, flows, notes, diagrams, image slots, and UI sketches, prefer `design_update_shapes` with normal frame/rect/text/arrow/image ops.',
     '- Build architecture diagrams from editable rounded rect/frame nodes (usually 12-16px radius), short text labels, and arrow connectors. Use a restrained palette, consistent 2px strokes, clear hierarchy, and generous spacing; avoid stacking loose text over unlabeled boxes.',

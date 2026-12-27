@@ -43,3 +43,17 @@ describe('shared HTML frame thumbnail cache', () => {
     expect(changed).toHaveBeenCalledTimes(1)
   })
 })
+
+it('separates responsive sizes and revisions for the same file, invalidating them together', () => {
+  const mobile = { width: 390, height: 844, versionId: 'v1' }
+  const wide = { ...mobile, width: 1280 }
+  const other = 'data:image/png;base64,AAAA'
+  shareHtmlFrameThumbnail(workspace, path(1), png, mobile)
+  shareHtmlFrameThumbnail(workspace, path(1), other, wide)
+  expect(getHtmlFrameThumbnail(workspace, path(1), mobile)).toBe(png)
+  expect(getHtmlFrameThumbnail(workspace, path(1), wide)).toBe(other)
+  expect(getHtmlFrameThumbnail(workspace, path(1), { ...mobile, versionId: 'v2' })).toBeUndefined()
+  invalidateSharedHtmlFrameThumbnail(workspace, path(1))
+  expect(getHtmlFrameThumbnail(workspace, path(1), wide)).toBeUndefined()
+  expect(getHtmlFrameThumbnail(workspace, path(1), mobile)).toBeUndefined()
+})

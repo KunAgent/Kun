@@ -11,6 +11,7 @@ import {
   defaultTerminalSettings, defaultRemoteAccessSettings,
   type AppSettingsV1
 } from '@shared/app-settings'
+import { confirmQueueAdmission } from '../store/queue-admission-recovery'
 import { KunRuntimeProvider } from './kun-runtime'
 import { rendererRuntimeClient } from './runtime-client'
 
@@ -104,6 +105,61 @@ describe('KunRuntimeProvider', () => {
     expect(result.userMessageItemId).toBe('item_user_real')
   })
 
+  it('snapshots the Code preference for each send without transmitting a device session id', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    installDsGui({ runtimeRequest: async (_url, _method, body) => {
+      bodies.push(JSON.parse(String(body)))
+      return { ok: true, status: 202, body: JSON.stringify({ threadId: 'thr_1', turnId: 'turn_abc' }) }
+    } })
+    const getItem = vi.fn().mockReturnValue(null)
+    vi.stubGlobal('localStorage', { getItem })
+    const provider = new KunRuntimeProvider()
+    await provider.sendUserMessage('thr_1', 'fix')
+    getItem.mockReturnValue('off')
+    await provider.sendUserMessage('thr_1', 'fix', { agentSurface: 'code' })
+    getItem.mockReturnValue('on:private-id')
+    await provider.sendUserMessage('thr_1', 'fix', { enqueueIfBusy: true })
+    await provider.sendUserMessage('thr_1', 'write', { agentSurface: 'write' })
+    await provider.sendUserMessage('thr_1', 'plan', { mode: 'plan' })
+    getItem.mockImplementation(() => { throw new Error('storage denied') })
+    await provider.sendUserMessage('thr_1', 'fix')
+    expect(bodies.map(body => body.guiCodeLearning)).toEqual([true, undefined, true, undefined, undefined, undefined])
+    expect(JSON.stringify(bodies)).not.toContain('private-id')
+  })
+
+  it.each([
+    { busy: false, enabled: true }, { busy: false, enabled: false },
+    { busy: true, enabled: true }, { busy: true, enabled: false }
+  ])('reuses the first Code preference across lost responses (busy=$busy, initially on=$enabled)', async ({ busy, enabled }) => {
+    let on = enabled
+    const requests: string[] = []
+    vi.stubGlobal('localStorage', { getItem: () => on ? 'on:private-id' : 'off' })
+    installDsGui({ runtimeRequest: async (_url, _method, body) => {
+      requests.push(String(body))
+      if (requests.length === 1) throw new Error('Connection lost')
+      return { ok: true, status: 202, body: JSON.stringify({ threadId: 'thr_1', turnId: 'turn_1' }) }
+    } })
+    const threadId = 'thr_1'
+    const clientRequestId = `request-${busy}-${enabled}`
+    const provider = new KunRuntimeProvider()
+    const send = () => provider.sendUserMessage(threadId, 'fix', { clientRequestId, enqueueIfBusy: busy })
+    if (busy) {
+      vi.spyOn(provider, 'getQueuedTurns').mockResolvedValue({ queuedTurns: [] })
+      await confirmQueueAdmission({ provider, threadId, clientRequestId, send, wait: async () => { on = !enabled } })
+    } else {
+      await expect(send()).rejects.toThrow('Connection lost')
+      on = !enabled
+      await send()
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toBe(requests[0])
+    expect(JSON.parse(requests[0]).guiCodeLearning).toBe(enabled || undefined)
+    await provider.sendUserMessage(threadId, 'new', { clientRequestId: `${clientRequestId}-new` })
+    await provider.sendUserMessage('thr_2', 'other', { clientRequestId })
+    for (const body of requests.slice(2)) expect(JSON.parse(body).guiCodeLearning).toBe(!enabled || undefined)
+    expect(requests.join('')).not.toContain('private-id')
+  })
+
   it('prefers queued per-turn execution settings over the global runtime settings', async () => {
     const runtimeRequest = vi.fn(async () => ({
       ok: true,
@@ -131,6 +187,36 @@ describe('KunRuntimeProvider', () => {
         approvalReviewer: 'agent'
       })
     )
+  })
+
+  it('checks recovery ownership after asynchronous preparation, immediately before IPC', async () => {
+    const runtimeRequest = vi.fn(async () => ({ ok: true, status: 202, body: '{}' }))
+    let current = true
+    installDsGui({ runtimeRequest, getSettings: async () => { current = false; return settings() } })
+    await expect(new KunRuntimeProvider().sendUserMessage('destination', 'reviewed', {
+      expectedLatestTurnId: null, submissionGuard: () => current
+    })).rejects.toThrow(/conflict/)
+    expect(runtimeRequest).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 'failed-turn'])('sends the recovery condition %s, never the guard or local preferences', async expectedLatestTurnId => {
+    const bodies: Record<string, unknown>[] = []
+    installDsGui({ runtimeRequest: async (_url, _method, body) => {
+      bodies.push(JSON.parse(String(body)))
+      return { ok: true, status: 202, body: JSON.stringify({ threadId: 't', turnId: 'accepted' }) }
+    } })
+    await new KunRuntimeProvider().sendUserMessage('t', 'reviewed', {
+      expectedLatestTurnId, submissionGuard: () => true, inheritHarnessPreferences: false,
+      harnessId: 'claude-code', providerId: 'team', credentialMode: 'native-login', accountId: 'owner'
+    })
+    expect(bodies).toEqual([{ prompt: 'reviewed', expectedLatestTurnId, clientSurface: 'gui', ...DEFAULT_EXECUTION_SETTINGS,
+      harnessId: 'claude-code', providerId: 'team', credentialMode: 'native-login', accountId: 'owner' }])
+  })
+
+  it('does not treat an incomplete success response as proof of quota admission', async () => {
+    installDsGui({ runtimeRequest: async () => ({ ok: true, status: 202, body: '{}' }) })
+    await expect(new KunRuntimeProvider().sendUserMessage('t', 'reviewed', { expectedLatestTurnId: null }))
+      .rejects.toThrow(/invalid turn response/)
   })
 
   it('forwards a client request id for retry-safe turn admission', async () => {
@@ -646,11 +732,21 @@ describe('KunRuntimeProvider', () => {
     )
   })
 
+  it.each([
+    {},
+    { threadId: 'thr_1', turnId: 'old', status: 'aborted' },
+    { threadId: 'other', turnId: 'turn_1', status: 'aborted' },
+    { threadId: 'thr_1', turnId: 'turn_1', status: 'completed' }
+  ])('requires a matching aborted interrupt receipt: %j', async (receipt) => {
+    installDsGui({ runtimeRequest: vi.fn(async () => ({ ok: true, status: 200, body: JSON.stringify(receipt) })) })
+    await expect(new KunRuntimeProvider().interruptTurn('thr_1', 'turn_1')).rejects.toThrow(/confirm/)
+  })
+
   it('posts interrupt requests with the discard option when requested', async () => {
     const runtimeRequest = vi.fn(async () => ({
       ok: true,
       status: 200,
-      body: '{}'
+      body: JSON.stringify({ threadId: 'thr_1', turnId: 'turn_1', status: 'aborted' })
     }))
     installDsGui({ runtimeRequest })
     const provider = new KunRuntimeProvider()

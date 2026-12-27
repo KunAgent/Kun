@@ -1,5 +1,6 @@
 import { recoverStartupManager } from './runtime/kun-startup-manager-recovery'
 import { ManagedRuntimeOperationCoordinator } from './runtime/managed-runtime-operation-coordinator'
+import { ManagerRecoveryBudget } from './kun-runtime-supervisor'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { ServiceManagerUnavailableError } from '../../kun/src/manager/manager-resolution-error.js'
 import { AppSessionConflictError } from '../../kun/src/manager/app-session-reservation.js'
@@ -81,6 +82,8 @@ const harness = vi.hoisted(() => {
     isHostLivenessPaused: vi.fn(() => false),
     latestOr: <Settings>(fallback: Settings): Settings => (latest ?? fallback) as Settings,
     noteLatest: vi.fn((settings: unknown) => { latest = settings }),
+    managerRecoveryBudget: null as ManagerRecoveryBudget | null,
+    publish: vi.fn(),
     setManagedRuntimeExpected: vi.fn(),
     restart: vi.fn(async (operation: () => Promise<void>) => operation()),
     replace: vi.fn(async (operation: () => Promise<void>) => operation()),
@@ -277,6 +280,8 @@ beforeEach(() => {
   harness.runtimeSupervisor.waitForIdle.mockClear()
   harness.runtimeSupervisor.ensure.mockClear()
   harness.runtimeSupervisor.ensure.mockImplementation(async (_fingerprint: string, operation: () => Promise<unknown>) => operation())
+  harness.runtimeSupervisor.managerRecoveryBudget = new ManagerRecoveryBudget()
+  harness.runtimeSupervisor.publish.mockClear()
   harness.runtimeSupervisor.setManagedRuntimeExpected.mockClear()
 })
 
@@ -389,6 +394,160 @@ describe('GUI Runtime startup preparation', () => {
       expect(harness.ensureRunning).not.toHaveBeenCalled()
       expect(harness.runtimeSupervisor.setManagedRuntimeExpected).not.toHaveBeenCalledWith(true)
     } finally { vi.useRealTimers() }
+  })
+
+  it('bounds settings-only Manager retries across timer windows and leaves no retry scheduled', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = settings()
+      current.agents.kun.autoStart = false
+      harness.mainState.settledRuntimeSettings = current
+      vi.mocked(desktopProcessStack.recoverManager).mockRejectedValue(new Error('ENOMEM'))
+      await expect(recoverDesktopManagerAfterExit()).rejects.toThrow('ENOMEM')
+      for (const [count, delay] of [[1, 30_000], [2, 60_000]] as const) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(count)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(count + 1)
+      }
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(3)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(harness.mainState.managerRecoveryPending).toBe(true)
+      expect(harness.runtimeSupervisor.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+        state: 'failed', source: 'manager-recovery', attempt: 3, maxAttempts: 3,
+        message: expect.stringMatching(/paused.*retry/i)
+      }))
+      expect(harness.runtimeSupervisor.setManagedRuntimeExpected).not.toHaveBeenCalledWith(true)
+      expect(harness.ensureRunning).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('counts rapid exits of rebound Managers but replenishes after stable service', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = settings()
+      current.agents.kun.autoStart = false
+      harness.mainState.settledRuntimeSettings = current
+      vi.mocked(desktopProcessStack.recoverManager).mockResolvedValue(harness.activeServiceManager as never)
+      await recoverDesktopManagerAfterExit()
+      await vi.advanceTimersByTimeAsync(61_000)
+      await recoverDesktopManagerAfterExit()
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(2)
+      for (const [count, delay] of [[2, 1_000], [3, 3_000]] as const) {
+        await recoverDesktopManagerAfterExit()
+        await recoverDesktopManagerAfterExit()
+        await expect(ensureRuntime(current)).rejects.toThrow(/recovering/)
+        await expect(ensureKunRuntime(current)).rejects.toThrow(/recovering/)
+        expect(vi.getTimerCount()).toBe(1)
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(count)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(count + 1)
+      }
+      await recoverDesktopManagerAfterExit()
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(4)
+      expect(harness.mainState.managerRecoveryPending).toBe(true)
+      expect(harness.runtimeSupervisor.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+        state: 'failed', source: 'manager-recovery', attempt: 3, maxAttempts: 3
+      }))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['stop', 'restart', 'relaunch'])('supersedes a pending Manager backoff on %s', async (action) => {
+    vi.useFakeTimers()
+    try {
+      const current = settings()
+      harness.mainState.settledRuntimeSettings = current
+      vi.mocked(desktopProcessStack.recoverManager).mockResolvedValue(harness.activeServiceManager as never)
+      await recoverDesktopManagerAfterExit()
+      await recoverDesktopManagerAfterExit()
+      expect(vi.getTimerCount()).toBe(1)
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledOnce()
+      if (action === 'stop') vi.mocked(desktopProcessStack.isStopping).mockReturnValue(true)
+      if (action === 'restart') await restartRuntime(current)
+      if (action === 'relaunch') await prepareGuiRuntimeForStartupRetry()
+      if (action !== 'stop') expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(action === 'restart' ? 2 : 1)
+      expect(harness.mainState.managerRecoveryPending).toBe(action !== 'restart')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not mistake a retry timer for a new exit during a slow manual rebind', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = settings()
+      harness.mainState.settledRuntimeSettings = current
+      const lane = new ManagedRuntimeOperationCoordinator<unknown>()
+      vi.mocked(desktopProcessStack.recoverManager).mockResolvedValue(harness.activeServiceManager as never)
+      await recoverDesktopManagerAfterExit()
+      await recoverDesktopManagerAfterExit()
+      harness.runtimeSupervisor.restart.mockImplementationOnce((operation) => lane.restart(operation))
+      harness.runtimeSupervisor.replace.mockImplementationOnce((operation) => lane.replace(operation, 'manager-recovery'))
+      harness.mainState.resumeDesktopServicesForManagerRecovery.mockImplementationOnce(async () => {
+        await vi.advanceTimersByTimeAsync(2_000)
+      })
+      await restartRuntime(current)
+      await lane.waitForIdle()
+      expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(2)
+      expect(harness.mainState.managerRecoveryPending).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not lose a replacement exit while the final watchdog retry is rebinding services', async () => {
+    const current = settings()
+    harness.mainState.settledRuntimeSettings = current
+    const lane = new ManagedRuntimeOperationCoordinator<unknown>()
+    harness.runtimeSupervisor.ensure.mockImplementation((key, operation) => lane.ensure(key, operation))
+    vi.mocked(desktopProcessStack.recoverManager).mockRejectedValueOnce(new Error('ENOMEM'))
+      .mockRejectedValueOnce(new Error('ENOMEM')).mockResolvedValue(harness.activeServiceManager as never)
+    await expect(recoverDesktopManagerAfterExit()).rejects.toThrow('ENOMEM')
+    await expect(ensureRuntime(current)).rejects.toThrow('ENOMEM')
+    let replacementExit: Promise<void> | undefined
+    harness.runtimeSupervisor.replace.mockImplementationOnce((operation) => lane.replace(operation, 'manager-recovery'))
+    harness.mainState.resumeDesktopServicesForManagerRecovery.mockImplementationOnce(async () => {
+      replacementExit = recoverDesktopManagerAfterExit()
+    })
+    await expect(ensureRuntime(current)).rejects.toThrow(/superseded/)
+    await replacementExit
+    expect(harness.ensureRunning).not.toHaveBeenCalled()
+    expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(3)
+    expect(harness.mainState.managerRecoveryPending).toBe(true)
+    expect(harness.runtimeSupervisor.publish).toHaveBeenCalledTimes(1)
+    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shares the Manager limit with watchdog ensures and allows a later explicit repair', async () => {
+    const current = settings()
+    harness.mainState.settledRuntimeSettings = current
+    vi.mocked(desktopProcessStack.recoverManager).mockRejectedValue(new Error('ENOMEM'))
+    await expect(recoverDesktopManagerAfterExit()).rejects.toThrow('ENOMEM')
+    await expect(ensureRuntime(current)).rejects.toThrow('ENOMEM')
+    await expect(ensureRuntime(current)).rejects.toThrow('ENOMEM')
+    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).toHaveBeenLastCalledWith(false)
+    expect(harness.runtimeSupervisor.publish).toHaveBeenLastCalledWith(expect.objectContaining({
+      state: 'failed', source: 'manager-recovery', attempt: 3, maxAttempts: 3
+    }))
+    await expect(ensureRuntime(current)).rejects.toThrow(/paused/)
+    await expect(ensureKunRuntime(current)).rejects.toThrow(/paused/)
+    expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(3)
+    expect(harness.runtimeSupervisor.setManagedRuntimeExpected).toHaveBeenLastCalledWith(false)
+    vi.mocked(desktopProcessStack.recoverManager).mockResolvedValue(harness.activeServiceManager as never)
+    harness.setChildRunning(true)
+    harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce('unavailable')
+    await expect(restartRuntime(current)).rejects.toMatchObject({ code: 'runtime_activity_unavailable' })
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(3)
+    harness.setChildRunning(false)
+    await restartRuntime(current)
+    expect(desktopProcessStack.recoverManager).toHaveBeenCalledTimes(4)
+    expect(harness.noteRuntimeHealthy).toHaveBeenCalledWith('restart', current)
+    expect(harness.mainState.managerRecoveryPending).toBe(false)
+    expect(harness.mainState.resumeDesktopServicesForManagerRecovery).toHaveBeenCalledOnce()
   })
 
   it('fences the watchdog and stops the owned stack before Retry relaunch', async () => {
@@ -659,7 +818,9 @@ describe('startup Kun serve restart', () => {
   it.each(['timeout', 'unavailable'] as const)('preserves a live child when activity is %s', async (idle) => {
     const current = unresponsiveChild()
     harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce(idle)
-    await expect(ensureKunRuntime(current)).rejects.toMatchObject({ code: 'runtime_busy' })
+    await expect(ensureKunRuntime(current)).rejects.toMatchObject({
+      code: idle === 'timeout' ? 'runtime_busy' : 'runtime_activity_unavailable'
+    })
     expect(harness.waitForRuntimeTurnsIdle).toHaveBeenCalledWith({ settings: current, timeoutMs: 0 })
     expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
     expect(harness.ensureRunning).not.toHaveBeenCalled()
@@ -667,6 +828,7 @@ describe('startup Kun serve restart', () => {
 
   it('reuses a child that recovered while checking for work', async () => {
     const current = unresponsiveChild()
+    harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce('unavailable')
     harness.probeOnce.mockResolvedValueOnce({ healthy: true })
     await expect(ensureKunRuntime(current)).resolves.toBe(current)
     expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
@@ -701,12 +863,14 @@ describe('startup Kun serve restart', () => {
     expect(harness.ensureRunning).toHaveBeenCalledOnce()
   })
 
-  it('defers an ordinary restart without stopping an active runtime', async () => {
+  it.each(['timeout', 'unavailable'] as const)('defers ordinary restart when activity is %s', async (idle) => {
     const current = settings()
     harness.setChildRunning(true)
-    harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce('timeout')
+    harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce(idle)
 
-    await expect(restartRuntime(current)).rejects.toMatchObject({ code: 'runtime_busy' })
+    await expect(restartRuntime(current)).rejects.toMatchObject({
+      code: idle === 'timeout' ? 'runtime_busy' : 'runtime_activity_unavailable'
+    })
 
     expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
     expect(harness.ensureRunning).not.toHaveBeenCalled()

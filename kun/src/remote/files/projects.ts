@@ -94,6 +94,31 @@ export class RemoteProjectFiles {
       fileRevision(await stat(await realpath(handle.path))) !== handle.entry.revision) throw new Error('FILE_NOT_ALLOWED')
     return handle
   }
+  /** Host-only reverse lookup for a PTY cwd. Match registered roots, never an arbitrary parent. */
+  async terminalFolder(scope: RemoteScope, cwd: string) {
+    const path = await realpath(cwd)
+    const roots = [...await projects(this.runtime), ...await workSpaces(this.runtime)]
+    const project = roots.filter(root => inside(root.path, path)).sort((a, b) => b.path.length - a.path.length)[0]
+    if (!project || !await this.permitted(project.path, path)) throw Error('FILE_NOT_ALLOWED')
+    const projectId = project.id
+    if (path === project.path) return { projectId }
+    const handle = await this.issue({ scope: scopeKey(scope), projectId, root: project.path,
+      rootVersion: rootRevision(await stat(project.path)) }, path)
+    if (handle?.entry.kind !== 'directory') throw Error('FILE_NOT_ALLOWED')
+    return { projectId, parentRef: handle.entry.fileRef }
+  }
+  /** Re-resolve a scoped directory immediately before PTY creation. Never return the unverified handle path. */
+  async terminalDirectory(scope: RemoteScope, projectId: string, parentRef?: string) {
+    const base = parentRef ? await this.validate(scope, projectId, parentRef) : undefined
+    const { root, rootVersion } = await this.root(projectId)
+    if (base && (base.entry.kind !== 'directory' || base.root !== root || base.rootVersion !== rootVersion))
+      throw Error('FILE_NOT_ALLOWED')
+    const cwd = await realpath(base?.path ?? root)
+    const info = await stat(cwd)
+    if (!info.isDirectory() || !await this.permitted(root, cwd) ||
+        (base && fileRevision(info) !== base.entry.revision)) throw Error('FILE_NOT_ALLOWED')
+    return cwd
+  }
   async preview(scope: RemoteScope, p: { projectId: string; fileRef: string; expectedRevision: string }) {
     const handle = await this.validate(scope, p.projectId, p.fileRef, p.expectedRevision)
     if (handle.entry.kind !== 'file') throw new Error('FILE_NOT_ALLOWED')

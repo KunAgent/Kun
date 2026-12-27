@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
+import { useActiveComposerDraft, useDraftField } from '../../store/composer-draft-store'
 import type { CoreRuntimeInfoJson } from '../../agent/kun-contract'
 import type { AttachmentReference, NormalizedThread, RuntimeConnectionStatus } from '../../agent/types'
 import type { CanvasDocument } from '../../design/canvas/canvas-types'
@@ -11,7 +12,6 @@ import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useCanvasImageAutoAttachment } from '../design/useCanvasImageAutoAttachment'
 import {
   composerAttachmentScopeForSurface,
-  createEmptyComposerAttachmentsByScope,
   removeComposerAttachmentsById,
   updateComposerAttachmentsByScope,
   type ComposerAttachmentScope,
@@ -59,11 +59,10 @@ export function useWorkbenchAttachmentRuntime({
   workspaceRoot,
   onFallbackToFileReference
 }: WorkbenchAttachmentRuntimeOptions) {
-  const [composerAttachmentsByScope, setComposerAttachmentsByScope] = useState(
-    createEmptyComposerAttachmentsByScope
-  )
-  const [attachmentUploadBusy, setAttachmentUploadBusy] = useState(false)
-  const [attachmentUploadError, setAttachmentUploadError] = useState<string | null>(null)
+  const draft = useActiveComposerDraft()
+  const [composerAttachmentsByScope, setComposerAttachmentsByScope] = useDraftField(draft, 'attachments')
+  const [attachmentUploadBusy, setAttachmentUploadBusy] = useDraftField(draft, 'uploadBusy')
+  const [attachmentUploadError, setAttachmentUploadError] = useDraftField(draft, 'uploadError')
   const composerAttachmentScope = composerAttachmentScopeForSurface(route, rightPanelMode)
   const composerAttachmentScopeRef = useRef<ComposerAttachmentScope>(composerAttachmentScope)
 
@@ -77,7 +76,7 @@ export function useWorkbenchAttachmentRuntime({
     updater: ComposerAttachmentUpdater
   ): void => {
     setComposerAttachmentsByScope((current) => updateComposerAttachmentsByScope(current, scope, updater))
-  }, [])
+  }, [setComposerAttachmentsByScope])
   const setComposerAttachments = useCallback((updater: ComposerAttachmentUpdater): void => {
     setComposerAttachmentsForScope(composerAttachmentScopeRef.current, updater)
   }, [setComposerAttachmentsForScope])
@@ -98,11 +97,11 @@ export function useWorkbenchAttachmentRuntime({
       if (composerAttachments.length === 0 || selectedModelSupportsImageInput) return null
       return prev
     })
-  }, [composerAttachments.length, modelUnsupportedMessage, selectedModelSupportsImageInput])
+  }, [composerAttachments.length, modelUnsupportedMessage, selectedModelSupportsImageInput, setAttachmentUploadError])
 
   useEffect(() => {
     setAttachmentUploadError(null)
-  }, [composerAttachmentScope])
+  }, [composerAttachmentScope, setAttachmentUploadError])
 
   const activeComposerWorkspace = useCallback((): string | undefined => {
     const sddDraft = useSddDraftStore.getState().activeDraft
@@ -193,6 +192,8 @@ export function useWorkbenchAttachmentRuntime({
     activeComposerWorkspace,
     attachmentUploadEnabled,
     selectedModelSupportsImageInput,
+    setAttachmentUploadBusy,
+    setAttachmentUploadError,
     setComposerAttachmentsForScope
   ])
 

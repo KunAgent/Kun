@@ -15,6 +15,8 @@ import { useCanvasViewportStore } from './canvas-viewport-store'
 import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type CanvasDesignDocumentTarget = {
+  /** Accept untargeted tool calls only on this thread’s writable document. */
+  acceptThreadTurns?: boolean
   documentId: string
   boardArtifactId: string
 }
@@ -89,6 +91,10 @@ export function designImagePlacementTargetFromUserBlock(
   }
 }
 
+function matchesBoard(submitted: CanvasDesignDocumentTarget | null, target: CanvasDesignDocumentTarget): boolean {
+  return submitted ? sameDesignTarget(submitted, target) : target.acceptThreadTurns === true
+}
+
 function sameDesignTarget(
   left: CanvasDesignDocumentTarget,
   right: CanvasDesignDocumentTarget
@@ -96,7 +102,7 @@ function sameDesignTarget(
   return left.documentId === right.documentId && left.boardArtifactId === right.boardArtifactId
 }
 
-function activeUserBlock(state: Pick<CanvasTurnReplayState, 'currentTurnUserId' | 'blocks'>): ChatBlock | undefined {
+export function activeUserBlock(state: Pick<CanvasTurnReplayState, 'currentTurnUserId' | 'blocks'>): ChatBlock | undefined {
   if (state.currentTurnUserId) {
     const current = state.blocks.find((block) => block.id === state.currentTurnUserId)
     if (current?.kind === 'user') return current
@@ -123,7 +129,7 @@ export function activeCanvasTurnMatchesDesignTarget(
 ): boolean {
   const submittedTarget = designTargetFromUserBlock(activeUserBlock(state))
   if (!target) return unboundTargetPolicy === 'any' || !submittedTarget
-  return Boolean(submittedTarget && sameDesignTarget(submittedTarget, target))
+  return matchesBoard(submittedTarget, target)
 }
 
 export function activeCanvasTurnMatchesThread(
@@ -188,7 +194,7 @@ export function toolBlockMatchesDesignTarget(
     const block = blocks[cursor]
     if (block.kind !== 'user') continue
     const submittedTarget = designTargetFromUserBlock(block)
-    return Boolean(submittedTarget && sameDesignTarget(submittedTarget, target))
+    return matchesBoard(submittedTarget, target)
   }
   return false
 }
@@ -203,7 +209,7 @@ export function durableDesignCanvasTurns(
     const user = blocks[index]
     if (user.kind !== 'user') continue
     const submittedTarget = designTargetFromUserBlock(user)
-    if (!submittedTarget || !sameDesignTarget(submittedTarget, target)) continue
+    if (!matchesBoard(submittedTarget, target)) continue
     let end = index + 1
     while (end < blocks.length && blocks[end].kind !== 'user') end += 1
     const turnBlocks = blocks.slice(index, end)
@@ -315,7 +321,9 @@ export function designCanvasReplayContextForActiveTurn(
   const user = activeUserBlock(state)
   if (!user || user.kind !== 'user') return null
   const submittedTarget = designTargetFromUserBlock(user)
-  if (!submittedTarget || !sameDesignTarget(submittedTarget, target)) return null
+  if (!matchesBoard(submittedTarget, target)) return null
+  // Existing receipts survive the move from .kun-canvas; never re-add these objects.
+  if (!submittedTarget) return codeCanvasReplayContextForActiveTurn(state, threadId, source)
   const start = state.blocks.indexOf(user)
   if (start < 0) return null
   let end = start + 1
@@ -341,9 +349,7 @@ export function codeCanvasReplayContextForActiveTurn(
   if (!threadId) return null
   const user = activeUserBlock(state)
   if (!user || user.kind !== 'user') return null
-  // A turn with an immutable Design document target belongs exclusively to
-  // that full Design host. Giving it a Code replay key would let a transient
-  // lightweight canvas consume the result while the Design surface hydrates.
+  // Explicitly targeted results always use the submitted board key.
   if (designTargetFromUserBlock(user)) return null
   const start = state.blocks.indexOf(user)
   if (start < 0) return null
@@ -374,7 +380,7 @@ export function replayDurableDesignCanvasTurns(options: {
   blocks: readonly ChatBlock[]
   target: CanvasDesignDocumentTarget
   onTurnStart: () => void
-  onAssistantText: (text: string, replayKey: string) => void
+  onAssistantText: (text: string, replayKey: string, blocks: readonly ChatBlock[]) => void
   onToolBlock: (
     block: ToolBlock,
     turnBlocks: readonly ChatBlock[],
@@ -391,22 +397,39 @@ export function replayDurableDesignCanvasTurns(options: {
     ? durableTurns.findIndex((turn) => turn.turnId === watermark)
     : -1
   const turns = watermarkIndex >= 0 ? durableTurns.slice(watermarkIndex + 1) : durableTurns
+  // Before receipts, the operation journal was the only migration boundary.
+  // Do not reconstruct a nonempty pre-journal graph from an entire transcript.
+  const doc = useCanvasShapeStore.getState().document
+  let legacyBoundary = -1
+  if (options.target.acceptThreadTurns && !watermark && doc.objects[doc.rootId]?.children.length) {
+    const labels = new Set(doc.operationJournal?.map((entry) => entry.label))
+    options.blocks.forEach((block, index) => {
+      if (block.kind === 'tool' && labels.has(`tool:${block.id}:0`)) legacyBoundary = index
+    })
+    if (legacyBoundary < 0 && Object.values(doc.objects).some((shape) =>
+      shape.parentId === doc.rootId && !shape.embeddedArtifact && !shape.htmlArtifactId)) {
+      const latest = turns.filter((turn) => !userBlockHasDesignDocumentTarget(turn.blocks[0])).at(-1)
+      if (latest) legacyBoundary = options.blocks.indexOf(latest.blocks[0]) - 1
+    }
+  }
   for (const turn of turns) {
+    const legacy = legacyBoundary >= 0 && !userBlockHasDesignDocumentTarget(turn.blocks[0])
+    if (legacy && options.blocks.indexOf(turn.blocks[turn.blocks.length - 1]) <= legacyBoundary) continue
     const outcome = options.resolveTurnOutcome?.(turn.turnId) ?? 'unknown'
     options.onTurnStart()
-    const key = (source: string) => designCanvasReplayKey({
-      threadId: options.threadId,
-      turnId: turn.turnId,
-      target: options.target,
-      source
-    })
+    const key = (source: string) => {
+      const identity = { threadId: options.threadId, turnId: turn.turnId, source }
+      return userBlockHasDesignDocumentTarget(turn.blocks[0])
+        ? designCanvasReplayKey({ ...identity, target: options.target })
+        : codeCanvasReplayKey(identity)
+    }
     const assistantText = turn.blocks
       .filter((block) => block.kind === 'assistant')
       .map((block) => block.text)
       .join('\n')
-    if (assistantText) options.onAssistantText(assistantText, key('assistant'))
+    if (assistantText && !legacy) options.onAssistantText(assistantText, key('assistant'), turn.blocks)
     for (const block of turn.blocks) {
-      if (block.kind === 'tool') {
+      if (block.kind === 'tool' && (!legacy || options.blocks.indexOf(block) > legacyBoundary)) {
         options.onToolBlock(block, turn.blocks, key(`tool:${block.id}`), turn.turnId, outcome)
       }
     }
@@ -425,7 +448,7 @@ export function materializeHistoricalGeneratedImages(options: {
 }): string[] {
   const placedIds: string[] = []
   const claimedExistingIds = new Set<string>()
-  for (const turn of durableDesignCanvasTurns(options.blocks, options.target)) {
+  for (const turn of durableDesignCanvasTurns(options.blocks, { ...options.target, acceptThreadTurns: false })) {
     const placementTarget = designImagePlacementTargetFromUserBlock(
       turn.blocks.find((block) => block.kind === 'user')
     )

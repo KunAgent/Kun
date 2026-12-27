@@ -1,3 +1,6 @@
+import * as canonical from './memory-canonical-files.js'
+import { resolveMemoryTurnContext } from './memory-turn-context.js'
+import { MemoryCapabilityConfig } from '../contracts/capabilities.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -17,6 +20,27 @@ afterEach(async () => {
 })
 
 describe('FileMemoryStore', () => {
+  it('reads one fresh turn snapshot for both channels, never reusing forgotten or hidden data', async () => {
+    const rootDir = await makeTempDir()
+    const store = new FileMemoryStore({ rootDir, config: MemoryCapabilityConfig.parse({ enabled: true }) })
+    await store.createWithId('mem_rule', { content: 'Reply in English', scope: 'user', authority: 'directive' })
+    await store.createWithId('mem_db', { content: 'Project database Postgres', scope: 'user' })
+    await store.createWithId('mem_hidden', { content: 'Project database Oracle', scope: 'workspace', workspace: '/other' })
+    const input = { query: 'Project database', workspace: rootDir }
+    const scan = vi.spyOn(canonical, 'readCanonicalMemoryDirectory')
+    try {
+      const first = await resolveMemoryTurnContext(store, input)
+      expect(scan).toHaveBeenCalledTimes(1)
+      expect(first.memories.map(m => m.id)).toEqual(['mem_db'])
+      expect(first.directives.map(m => m.id)).toEqual(['mem_rule'])
+      await store.delete('mem_db')
+      const next = await resolveMemoryTurnContext(store, input)
+      expect(next.memories).toEqual([])
+      expect(next.directives).toEqual(first.directives)
+      expect((await resolveMemoryTurnContext(store, { ...input, preview: true })).directives).toEqual([])
+    } finally { scan.mockRestore() }
+  })
+
   it('creates portable imports with exact expiry and disabled lifecycle state', async () => {
     const store = new FileMemoryStore({
       rootDir: await makeTempDir(),

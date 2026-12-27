@@ -32,6 +32,34 @@ describe('createBatchedStoreAccess', () => {
     expect(store.state()).toEqual({ value: 2, flag: false })
   })
 
+  it('evaluates each streaming patch once against an unchanged store', async () => {
+    const store = makeStore()
+    const batch = createBatchedStoreAccess(store.set, store.get)
+    const increment = vi.fn((s: MiniState) => ({ value: s.value + 1 }))
+
+    await batch.run(async () => {
+      for (let i = 0; i < 64; i++) batch.set(increment)
+      expect(batch.get().value).toBe(64)
+    })
+    expect(store.state().value).toBe(64)
+    expect(store.set).toHaveBeenCalledOnce()
+    expect(increment).toHaveBeenCalledTimes(64)
+  })
+
+  it('recomputes functional patches against a replacement base at commit', async () => {
+    const store = makeStore()
+    const batch = createBatchedStoreAccess(store.set, store.get)
+    const increment = vi.fn((s: MiniState) => ({ value: s.value + 1 }))
+
+    await batch.run(async () => {
+      batch.set(increment)
+      store.set({ value: 10, flag: true })
+      await batch.run(async () => { batch.set(increment) })
+    })
+    expect(store.state()).toEqual({ value: 12, flag: true })
+    expect(increment).toHaveBeenCalledTimes(4)
+  })
+
   it('keeps external writes made mid-batch', async () => {
     const store = makeStore()
     const batch = createBatchedStoreAccess(store.set, store.get)

@@ -1,8 +1,14 @@
+import { SessionWatchHost } from './rooms/SessionWatchHost'
+import { SwarmProvider } from './swarm/SwarmProvider'
+import { BUILTIN_RIGHT_PANEL_IDS } from '../extensions/contribution-ids'
 import { useCodeWorkspaceIntent } from './workbench/use-code-workspace-intent'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../store/chat-store'
+import { effectiveHarnessId } from '../lib/ade-composer-harness'
+import { swarmCommandHint } from './chat/floating-composer-commands'
+import { draftReference } from '../term-learning/term-reference'
 import { useWorkbenchComposerCapabilities } from './workbench/useWorkbenchComposerCapabilities'
 import { useWorkbenchFileTreeController } from './workbench/useWorkbenchFileTreeController'
 import { useWorkbenchSddThreadController } from './workbench/useWorkbenchSddThreadController'
@@ -76,6 +82,11 @@ export function Workbench(): ReactElement {
     clearActiveThreadSelection, spawnSideConversation, openSideConversationDraft, selectSideConversation, setSidePanelOpen,
     sideConversations, sidePanel
   } = useWorkbenchChatStoreState()
+  const composerHarnessId = useChatStore((state) => state.composerHarnessId)
+  const paletteHarness = effectiveHarnessId(
+    composerHarnessId ?? '', threads.find((thread) => thread.id === activeThreadId)?.harnessId,
+    composerModelGroups.find((group) => group.providerId === composerProviderId)?.kind
+  )
   const {
     graphChildReturnTarget, graphRuns, graphChildRuns, graphChildNow
   } = useWorkbenchGraphRuntimeState(activeThreadId)
@@ -125,8 +136,7 @@ export function Workbench(): ReactElement {
     runtimeConnection
   })
   const designDocuments = useDesignWorkspaceStore((s) => s.documents)
-  const { focusModeEnabled, runtimeLogPath, toggleTheme, uiModeCameosEnabled, updateFocusMode } =
-    useWorkbenchUiRuntime()
+  const { runtimeLogPath, toggleTheme } = useWorkbenchUiRuntime()
   const {
     composerExecutionSettings,
     composerExecutionApplying,
@@ -204,7 +214,7 @@ export function Workbench(): ReactElement {
     activateRightPanelTab, beginLeftResize, beginRightResize, beginTerminalResize,
     closeRightPanelTab, codeRightTabs, collapseRightPanel, expandRightPanel,
     filePreviewTarget,
-    leftSidebarCollapsed, leftSidebarWidth, openDevPreview, rightPanelMode, rightPanelVisible,
+    leftSidebarCollapsed, leftSidebarWidth, responsiveLayout, openDevPreview, rightPanelMode, rightPanelVisible,
     openRightPanelTab, rightSidebarWidth, setFilePreviewTarget, setRightPanelMode,
     setRightSidebarWidth, shellRef, terminalHeight, terminalOpen, toggleLeftSidebar, toggleTerminal,
     canvasFocusMode: layoutCanvasFocusMode,
@@ -484,11 +494,12 @@ export function Workbench(): ReactElement {
   })
   const handleSend = useCallback((schedule?: import('./chat/ScheduledSendPopover').ScheduledSendSelection): void => {
     if (!schedule && route === 'chat' && !activeSddDraft && taskSurface === 'design') {
-      void sendDesignPrompt(readComposerDraft())
+      const text = readComposerDraft()
+      void sendDesignPrompt(text, draftReference(taskActiveSkillWorkspace, activeThreadId, text))
       return
     }
     handleCodeSend(schedule)
-  }, [activeSddDraft, handleCodeSend, route, sendDesignPrompt, taskSurface])
+  }, [activeSddDraft, activeThreadId, handleCodeSend, route, sendDesignPrompt, taskActiveSkillWorkspace, taskSurface])
 
   const {
     closeRightPanel, exploreSddRequirementInDesign, openCodeMode, openAdeMode, openPluginsView, openExtensionsView, openBoardView, openScheduleView,
@@ -583,12 +594,16 @@ export function Workbench(): ReactElement {
   })
   return <>
     {autoPlanBuildDialog}
+    <SessionWatchHost runtimeReady={runtimeConnection === 'ready'} onOpenThread={openThread} />
+    <SwarmProvider enabled={graphEnabled && runtimeConnection === 'ready'} threads={codeThreads}
+      inChat={route === 'chat'} graphVisible={rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.graph}
+      openThread={openThread} openTab={openRightPanelTab}>
     <WorkbenchContent context={{
-    shellRef, extensionHostContextMenus, activeExtensionCenterView, route, setWorkspaceContextMenu,
+    shellRef, responsiveLayout, extensionHostContextMenus, activeExtensionCenterView, route, setWorkspaceContextMenu,
     leftSidebarCollapsed, leftSidebarWidth, codeThreads, adeThreads, activeThreadId, adeDraftOpen, sidebarView,
     connectPhoneSidebarOpen, connectPhoneInitialTarget, activeExtensionLeftSidebar, extensionWorkspaceRoot,
-    selectExtensionSurface, runtimeConnection, threadSearch, showArchivedThreads, focusModeEnabled,
-    updateFocusMode, setThreadSearch, openThread, renameThread, pinThread, archiveThread,
+    selectExtensionSurface, runtimeConnection, threadSearch, showArchivedThreads,
+    setThreadSearch, openThread, renameThread, pinThread, archiveThread,
     deleteThread, deleteDrawing, startNewChat, startNewAdeChat, startNewAdeOneOnOne, startNewChatInWorkspace,
     openSettings, openPluginsView, openExtensionsView, toggleTheme, toggleConnectPhone,
     openConnectWeixin: () => { setConnectPhoneInitialTarget('weixin'); openClaw(); setConnectPhoneSidebarOpen(true) },
@@ -602,7 +617,7 @@ export function Workbench(): ReactElement {
     removeDesignContextChip, rightPanel, writeRuntimeBanner, writeAssistantStageProps, setInput, sendWritePrompt,
     conversationRuntimeBanner, activeSddDraft, rightPanelMode, toggleSddAssistantPanel,
     quoteToSddAssistant, sendSddPrototypeTurn, exploreSddRequirementInDesign, handleSddNextStep,
-    dismissActiveSddDraft, sddDraftOperationStatus, stageInsetClass, uiModeCameosEnabled,
+    dismissActiveSddDraft, sddDraftOperationStatus, stageInsetClass,
     timelineBlocks, error, guiPlanSaveStatus,
     graphEnabled, latestDevPreviewUrl, threads, activeThreadParentId,
     activeThreadRelation, graphChildContext, chatComposerProps, activeSkillWorkspace,
@@ -619,6 +634,7 @@ export function Workbench(): ReactElement {
     focusedCanvasWorkspace, openGeneratedDocuments, openGeneratedDocumentPreview,
     onOpenCommandPalette: openWorkbenchCommandPalette
   }} />
+    </SwarmProvider>
     <WorkbenchCommandPaletteRuntime
       sources={{ route, workspaceRoot: activeSkillWorkspace, threads: codeThreads, codeWorkspaceRoots,
         runtimeReady: runtimeConnection === 'ready', busy, activeThreadId,
@@ -626,6 +642,8 @@ export function Workbench(): ReactElement {
         canOpenGoalPanel: runtimeConnection === 'ready' && route !== 'claw',
         canCreateNewThread: runtimeConnection === 'ready' && route !== 'claw' && Boolean(activeSkillWorkspace),
         hasPlanCommand: route !== 'claw', hasBtwCommand: route !== 'claw', hideBtwCommand: false,
+        swarmHint: taskSurface === 'code' && !activeSddDraft && paletteHarness === 'kun'
+          ? swarmCommandHint(graphEnabled, composerMode) : undefined,
         hasReviewCommand: route !== 'claw', skillCommands: runtimeSkills, disabledSkillIds,
         extensionRightRailItems, composerModel, composerModelGroups,
         activeThreadPinned: threads.find((item) => item.id === activeThreadId)?.pinned === true,
@@ -633,7 +651,7 @@ export function Workbench(): ReactElement {
       shortcutContext={{ composerMode, setComposerMode, handleGuiPlanCommand, createThread,
         chooseWorkspace, toggleTerminal, openSettings, useWorktreePool, setUseWorktreePool,
         worktreeBranch, navigationLocked: designDrawingCreationSubmitting }}
-      actions={{ routes: { chat: openCodeMode, 'agent-chat': () => { leaveCodeEntry(); setRoute('agent-chat') }, ade: openAdeMode, write: openWriteMode, papers: () => setRoute('papers'), design: openDesignMode, rooms: () => setRoute('rooms'),
+      actions={{ routes: { canvas: () => setRoute('canvas'), chat: openCodeMode, 'agent-chat': () => { leaveCodeEntry(); setRoute('agent-chat') }, ade: openAdeMode, write: openWriteMode, papers: () => setRoute('papers'), design: openDesignMode, rooms: () => setRoute('rooms'),
         settings: openSettings, plugins: openPluginsView, extensions: openExtensionsView,
         claw: openClaw, board: openBoardView, schedule: openScheduleView, workflow: openWorkflowView, wardrobe: () => setRoute('wardrobe'), artifacts: () => setRoute('artifacts'), colab: () => setRoute('colab') },
         openSettings, openThread, selectWorkspaceRoot, selectExtension: selectRightRailExtension,

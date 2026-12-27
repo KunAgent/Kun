@@ -26,16 +26,13 @@
       "moreInput_other": "さらに {{count}} 件の引数"
     },
     "option": {
-      "allow": "許可",
       "allowAlways": "常に許可",
       "deny": "拒否",
       "denyAlways": "常に拒否",
-      "once": "今回だけ",
-      "denyOnce": "今回だけ拒否",
-      "alwaysSession": "このセッション中は再確認しない",
-      "alwaysScoped": "このセッション中は {{scope}} について再確認しない",
-      "alwaysScopedEdit": "このセッション中は {{scope}} 内の編集について再確認しない",
-      "denyAlwaysSession": "このセッション中は同種の操作をすべて拒否"
+      "once": "今回だけ許可",
+      "alwaysEdit": "編集を常に許可",
+      "sessionAllow": "このセッション中は許可",
+      "sessionEdit": "このセッション中は編集を許可"
     },
     "feedbackPlaceholder": "Kun に代わりの方法を伝えてください。拒否と一緒に送信されます…",
     "feedbackEmailPlaceholder": "Kun に変更内容を伝えてください。拒否と一緒に送信されます…",

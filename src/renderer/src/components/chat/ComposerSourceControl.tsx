@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { useChatStore } from '../../store/chat-store'
+import { QuotaRecovery } from './QuotaRecovery'
 import { ComposerSourcePicker } from './ComposerSourcePicker'
-import { useComposerSources } from './use-composer-sources'
+import { canSelectComposerSource, useComposerSources } from './use-composer-sources'
+import { beginSourceSwitch, handoffWorkspace, idleChat, routeSnapshot, sourceRevision, switchChatSource, taskSummary } from './composer-handoff'
 import { sourceChange } from './composer-source-picker-logic'
-import type { ComposerSource } from './composer-source-types'
+import type { ComposerSourcePickerProps } from './composer-source-types'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 
 type UndoSelection = {
@@ -15,14 +17,6 @@ type UndoSelection = {
   route: string
   context: string
   submission: number
-}
-
-function routeSnapshot(state: ReturnType<typeof useChatStore.getState>): string {
-  return JSON.stringify([
-    state.route, state.activeThreadId, state.workspaceRoot, state.adeDraftRevision,
-    state.composerHarnessId, state.composerCredentialMode, state.composerProviderId,
-    state.composerModel, state.composerGatewayBinding
-  ])
 }
 
 function preserveEditorSelection(editor: RefObject<HTMLTextAreaElement | null>): () => void {
@@ -40,24 +34,27 @@ export function ComposerSourceControl({ context }: { context: FloatingComposerRe
   const [open, setOpen] = useState(false)
   const [undo, setUndo] = useState<UndoSelection | null>(null)
   const route = useChatStore(routeSnapshot)
+  const active = useChatStore(state => !!state.activeThreadId)
+  const canIsolate = useChatStore(state => idleChat(state) && Boolean(handoffWorkspace(state)))
+  const running = useChatStore(state => state.route === 'chat' && !!state.activeThreadId && (state.busy || !!state.currentTurnId))
   const { sources, currentId, select } = useComposerSources({ context, open })
   const model: string = context.composerModel ?? ''
-  const disabled = !context.canChangeModel || Boolean(context.composerInterrupt) || context.draft.composing
+  const disabled = running || !context.canChangeModel || Boolean(context.composerInterrupt) || context.draft.composing
   const submission = context.sourceSubmitRevision.current as number
   const editorScope = (surface = context.taskSurface): string =>
     JSON.stringify([surface, context.effectiveWorkspaceRoot, context.composerPersonaId, context.compact])
   const undoContext = editorScope()
   const pickerKey = JSON.stringify([route, model, context.rawProviderId, context.adeComposer?.harnessId, undoContext, disabled])
   const mounted = useRef(false)
-  const live = useRef({ pickerKey, sources, currentId, model, disabled, select })
+  const live = useRef({ pickerKey, sources, currentId, model, disabled, select, context })
   const openedRoute = useRef<string | null>(null)
   const confirming = useRef<string | null>(null)
   const focusFrame = useRef<number | null>(null)
   const onConfirmingChange = context.onSourceConfirmingChange as (confirming: boolean) => void
 
   useLayoutEffect(() => {
-    live.current = { pickerKey, sources, currentId, model, disabled, select }
-  }, [pickerKey, sources, currentId, model, disabled, select])
+    live.current = { pickerKey, sources, currentId, model, disabled, select, context }
+  }, [pickerKey, sources, currentId, model, disabled, select, context])
 
   useLayoutEffect(() => {
     mounted.current = true
@@ -94,16 +91,26 @@ export function ComposerSourceControl({ context }: { context: FloatingComposerRe
       if (mounted.current && !live.current.disabled && routeSnapshot(useChatStore.getState()) === nextRoute) restore()
     })
   }
-  const selectSource = (requested: ComposerSource, requestedModel: string): boolean => {
-    if (!isCurrent() || live.current.disabled || openedRoute.current !== route) return false
+  const selectSource: ComposerSourcePickerProps['onSelect'] = (requested, requestedModel, transfer) => {
+    if (!isCurrent() || live.current.disabled || openedRoute.current !== route || !canPickNow()) return false
     const latest = live.current
     const source = latest.sources.find((entry) => entry.id === requested.id)
     if (!source || source.disabledReason || !source.models.includes(requestedModel) ||
       source.harnessId !== requested.harnessId || source.groupId !== requested.groupId ||
       source.presetId !== requested.presetId || (source.id === latest.currentId && requestedModel === latest.model)) return false
     const previous = latest.sources.find((entry) => entry.id === latest.currentId)
+    const change = sourceChange(previous, latest.model, source, requestedModel)
     if ((confirming.current !== null && confirming.current !== latest.currentId) ||
-      (sourceChange(previous, latest.model, source, requestedModel).confirm && confirming.current === null)) return false
+      (change.confirm && confirming.current === null) || sourceRevision(source) !== sourceRevision(requested)) return false
+    if (change.isolated && useChatStore.getState().activeThreadId) {
+      if (!transfer || !canIsolate) return false
+      const valid = () => !transfer.signal.aborted && mounted.current && live.current.sources.some(item =>
+        sourceRevision(item) === sourceRevision(source) && canSelectComposerSource(live.current.context, item, requestedModel))
+      return switchChatSource(useChatStore.getState, source, requestedModel, transfer.summary, () =>
+        isCurrent() && openedRoute.current === route && confirming.current === latest.currentId &&
+        context.sourceSubmitRevision.current === submission, valid)
+    }
+    beginSourceSwitch(useChatStore.getState)
     const restore = preserveEditorSelection(context.draft.textareaRef)
     if (!latest.select(source, requestedModel)) return false
     const nextRoute = routeSnapshot(useChatStore.getState())
@@ -117,21 +124,29 @@ export function ComposerSourceControl({ context }: { context: FloatingComposerRe
     restoreEditor(restore)
     return true
   }
+  function canPickNow() {
+    const state = useChatStore.getState()
+    return state.route !== 'chat' || !state.activeThreadId || idleChat(state)
+  }
   const restoreSource = (entry: UndoSelection): void => {
-    if (!isCurrent() || live.current.disabled || context.sourceSubmitRevision.current !== entry.submission) return
+    if (!isCurrent() || live.current.disabled || !canPickNow() || context.sourceSubmitRevision.current !== entry.submission) return
     const latest = live.current
     if (latest.currentId !== entry.selectedId || latest.model !== entry.selectedModel) return
     const previous = latest.sources.find((source) => source.id === entry.previousId)
     if (!previous || previous.disabledReason || !previous.models.includes(entry.previousModel)) return
     const restore = preserveEditorSelection(context.draft.textareaRef)
+    beginSourceSwitch(useChatStore.getState)
     if (!latest.select(previous, entry.previousModel)) return
     setUndo(null)
     restoreEditor(restore)
   }
 
   return (
-    <div className="min-w-0 max-w-full shrink-0" data-composer-source-control>
+    <div data-composer-source-control>
+      {context.route === 'chat' && <QuotaRecovery sources={sources} currentId={currentId} model={model} />}
       <ComposerSourcePicker
+        allowQuotaOrder={context.route === 'chat'}
+        handoffSummary={!active ? undefined : canIsolate ? (zh) => taskSummary(useChatStore.getState(), zh) : null}
         key={pickerKey}
         sources={sources}
         currentId={currentId}

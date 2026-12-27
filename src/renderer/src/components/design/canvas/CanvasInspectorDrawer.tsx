@@ -13,6 +13,7 @@ import { isDesignCanvasSurface } from '../../../design/canvas/canvas-surface'
 import type { DesignArtifact } from '../../../design/design-types'
 import { PropertiesPanel } from './PropertiesPanel'
 import { CanvasLayersPanel } from './CanvasLayersPanel'
+import { CanvasReviewPanel } from './CanvasReviewPanel'
 import { CanvasCodePanel } from './CanvasCodePanel'
 import { CanvasTweaksPanel } from './CanvasTweaksPanel'
 import { CanvasStickyNotesPanel } from './CanvasStickyNotesPanel'
@@ -21,6 +22,7 @@ const TAB_LABEL_KEYS: Record<CanvasInspectorTab, string> = {
   properties: 'canvasInspectorTabProperties',
   outline: 'canvasInspectorTabOutline',
   code: 'canvasInspectorTabCode',
+  review: 'canvasInspectorTabReview',
   tweaks: 'canvasInspectorTabTweaks',
   notes: 'canvasInspectorTabNotes'
 }
@@ -155,7 +157,8 @@ function CanvasInspectorDrawerInner({
       >
         {tab === 'properties' ? <PropertiesPanel surface={surface} /> : null}
         {tab === 'outline' ? <CanvasLayersPanel /> : null}
-        {tab === 'code' ? <CanvasCodePanel workspaceRoot={workspaceRoot} /> : null}
+        {tab === 'code' ? <CanvasCodePanel workspaceRoot={workspaceRoot} reviewResponsive={isDesignCanvasSurface(surface)} /> : null}
+        {tab === 'review' ? <CanvasReviewPanel workspaceRoot={workspaceRoot} onRequestModify={onRequestModify} /> : null}
         {tab === 'notes' ? <CanvasStickyNotesPanel /> : null}
         {tab === 'tweaks' ? (
           <CanvasTweaksPanel

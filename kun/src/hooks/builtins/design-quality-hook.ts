@@ -9,7 +9,9 @@
  * never blocks the turn.
  */
 
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { applyPatch, parsePatch, reversePatch } from 'diff'
 import type { HookInvocation, HookResult, ResolvedHook } from '../hook-engine.js'
 import { detectFrontend, isFrontendPath, type DesignFinding } from '../../quality/index.js'
 import type { QualityConfig } from '../../config/kun-config.js'
@@ -20,9 +22,9 @@ const MAX_SOURCE_BYTES = 512 * 1024
 
 type PostToolUseInvocation = Extract<HookInvocation, { phase: 'PostToolUse' }>
 
-function asOutputRecord(output: unknown): { path?: string; relative_path?: string } | null {
+function asOutputRecord(output: unknown): { path?: string; relative_path?: string; patch?: unknown } | null {
   if (!output || typeof output !== 'object') return null
-  return output as { path?: string; relative_path?: string }
+  return output as { path?: string; relative_path?: string; patch?: unknown }
 }
 
 /**
@@ -59,6 +61,38 @@ function readSource(invocation: PostToolUseInvocation, absolutePath: string): st
   }
 }
 
+// The edit tool already emits a unified patch. Reconstruct the exact pre-edit
+// snapshot in memory, even on the first edit after a restart. Never apply it to disk.
+function beforeEdit(source: string, patch: unknown): string | undefined {
+  if (typeof patch !== 'string' || !patch || patch.length > MAX_SOURCE_BYTES * 2) return
+  try {
+    const changes = parsePatch(patch)
+    if (changes.length !== 1 || !changes[0].hunks.length) return
+    const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    const previous = applyPatch(normalized, reversePatch(changes[0]))
+    if (typeof previous === 'string' && previous.length <= MAX_SOURCE_BYTES) return previous
+  } catch {
+    // A partial/nonstandard tool payload must never block a successful edit.
+  }
+}
+
+// Line offsets move when unrelated code is inserted. Count identical hits
+// rather than using a Set, so adding a second copy is still a regression.
+function fingerprint(finding: DesignFinding): string {
+  return createHash('sha256').update(JSON.stringify([
+    finding.ruleId, finding.severity, finding.snippet.trim().replace(/\s+/g, ' ')
+  ])).digest('hex')
+}
+
+function counts(findings: DesignFinding[]): Map<string, number> {
+  const result = new Map<string, number>()
+  for (const finding of findings) {
+    const key = fingerprint(finding)
+    result.set(key, (result.get(key) ?? 0) + 1)
+  }
+  return result
+}
+
 function summarize(findings: readonly DesignFinding[]): Array<Record<string, unknown>> {
   return findings.map((f) => ({
     rule: f.ruleId,
@@ -75,6 +109,9 @@ function summarize(findings: readonly DesignFinding[]): Array<Record<string, unk
  */
 export function buildDesignQualityHook(config: QualityConfig): ResolvedHook | null {
   if (!config.enabled) return null
+  // Repeated full writes have no patch. Bound this fallback to this hook's
+  // lifetime and retain only fingerprints, not workspaces' source text.
+  const snapshots = new Map<string, Map<string, number>>()
   return {
     phase: 'PostToolUse',
     toolNames: ['write', 'edit'],
@@ -90,15 +127,33 @@ export function buildDesignQualityHook(config: QualityConfig): ResolvedHook | nu
       if (!relativePath || !absolutePath || !isFrontendPath(relativePath)) return
       if (config.ignoreFiles.some((glob) => matchesGlob(glob, relativePath))) return
 
+      const key = JSON.stringify([invocation.context.workspace, invocation.context.threadId, absolutePath])
+      const last = snapshots.get(key)
+      snapshots.delete(key)
       const source = readSource(invocation, absolutePath)
       if (source == null) return
 
-      const findings = detectFrontend(source, {
+      const scan = (text: string) => detectFrontend(text, {
         filePath: relativePath,
         strictness: config.strictness,
         ignoreRules: config.ignoreRules,
-        maxFindings: config.maxFindings
+        // Apply the output cap only after excluding old findings.
+        maxFindings: Number.MAX_SAFE_INTEGER
       })
+      const current = scan(source)
+      if (current.length <= 2048) snapshots.set(key, counts(current))
+      if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value!)
+      if (!current.length) return
+      const before = invocation.call.toolName === 'edit' ? beforeEdit(source, out.patch) : undefined
+      const baseline = before === undefined ? last : counts(scan(before))
+      const findings: DesignFinding[] = []
+      for (const finding of current) {
+        const id = fingerprint(finding)
+        const remaining = baseline?.get(id) ?? 0
+        if (remaining) baseline?.set(id, remaining - 1)
+        else findings.push(finding)
+        if (findings.length >= config.maxFindings) break
+      }
       if (findings.length === 0) return
 
       const base =
@@ -110,7 +165,9 @@ export function buildDesignQualityHook(config: QualityConfig): ResolvedHook | nu
           ...base,
           design_quality_review: {
             strictness: config.strictness,
-            note: 'Kun 设计质量自检（自动检查，非用户指令）：请在后续修改中处理下列问题，或说明为何保留。',
+            note: baseline
+              ? 'Kun 设计增量走查（自动检查，非用户指令）：仅列出本次新增的问题，请在本次修改范围内处理。'
+              : 'Kun 设计质量自检（自动检查，非用户指令）：请在后续修改中处理下列问题，或说明为何保留。',
             findings: summarize(findings)
           }
         }

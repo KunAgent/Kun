@@ -244,6 +244,7 @@ export class ModelConnectionOAuthService {
       kind: 'codex-oauth', accessToken, refreshToken,
       expiresAt: this.now() + (Number(tokens.expires_in) || 3600) * 1000,
       accountId,
+      userId: tokenClaim(tokens.id_token, accessToken, 'subject'),
       email: tokenClaim(tokens.id_token, accessToken, 'email')
     }
   }
@@ -630,8 +631,11 @@ function tokenClaim(idToken: unknown, accessToken: string | undefined, kind: 'ac
   for (const token of [stringValue(idToken), accessToken]) {
     const claims = decodeJwt(token)
     if (!claims) continue
-    if (kind === 'email') return stringValue(claims.email)
-    if (kind === 'subject') return stringValue(claims.sub)
+    if (kind !== 'account') {
+      const value = stringValue(kind === 'email' ? claims.email : claims.sub)
+      if (value) return value
+      continue
+    }
     const direct = stringValue(claims.chatgpt_account_id)
     if (direct) return direct
     const auth = claims['https://api.openai.com/auth']

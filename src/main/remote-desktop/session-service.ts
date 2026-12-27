@@ -18,6 +18,8 @@ export type DesktopUnlockPort = {
 }
 export type DesktopEngineDependencies = Omit<BaseDesktopEngineDependencies, 'diagnostic'> & {
   indicator?: NonNullable<BaseDesktopEngineDependencies['indicator']> & { releasePower?(): void }
+  windowPreference?: { restricted(): boolean; set(restricted: boolean): void }
+  windowGuardDisplay?(): number
   unlockSupported?(): boolean
   unlockPreference?: { allowed(): boolean; set(enabled: boolean): void }
   lockState?(): Promise<DesktopHostLockState>

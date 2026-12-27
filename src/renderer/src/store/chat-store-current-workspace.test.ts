@@ -56,7 +56,6 @@ function buildReloadHarness(initial?: Partial<ChatState>): {
     persistComposerModel: vi.fn(),
     persistComposerMode: vi.fn(),
     persistComposerReasoningEffort: vi.fn(),
-    persistComposerFastMode: vi.fn(),
     rememberThreadComposerMode: vi.fn(),
     readStoredComposerModel: vi.fn(() => ''),
     mergeComposerPickList: vi.fn(() => []),

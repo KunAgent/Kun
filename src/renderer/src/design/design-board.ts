@@ -3,6 +3,7 @@ import {
   embeddedArtifactOf,
   isArtifactFrame,
   isHtmlFrame,
+  shapeGeometry,
   type CanvasDocument,
   type CanvasShape,
   type Rect
@@ -10,6 +11,7 @@ import {
 import {
   BOARD_HTML_FRAME_MIN_HEIGHT,
   BOARD_HTML_FRAME_MIN_WIDTH,
+  CANVAS_SCREEN_GAP,
   layoutRectsInViewport,
   placeRectInViewportAvoiding,
   rectsAlmostEqual
@@ -21,6 +23,7 @@ import {
   defaultPreviewNodeSizeForDesignTarget,
   type DesignTarget
 } from './design-context'
+import { activePageIdOf } from './canvas/canvas-pages'
 import { useCanvasViewportStore } from './canvas/canvas-viewport-store'
 import {
   currentDesignArtifactVersion,
@@ -64,6 +67,7 @@ export function buildHtmlArtifactSyncKey(
           currentDesignArtifactVersion(artifact)?.id ?? '',
           currentDesignArtifactVersion(artifact)?.relativePath ?? artifact.relativePath,
           artifact.title,
+          artifact.boardSection ?? '',
           artifact.previewStatus ?? '',
           inferDesignArtifactFoundationRole(artifact) ?? '',
           node?.x ?? '',
@@ -148,6 +152,35 @@ function htmlArtifactVersions(artifact: DesignArtifact): DesignArtifactVersion[]
 
 function htmlFrameKey(artifactId: string, versionId: string): string {
   return `${artifactId}:${versionId}`
+}
+
+// Resolve within one artifact. A mounted snapshot may have been moved to a
+// different page; only walk past missing links (e.g. a tombstoned version).
+function inheritedHtmlPages(
+  doc: CanvasDocument,
+  artifact: DesignArtifact,
+  frames: ReadonlyMap<string, CanvasShape>
+): Map<string, string> {
+  const inherited = new Map<string, string>()
+  if (!doc.pages?.length) return inherited
+  const parents = new Map(artifact.versions.map((v) => [v.id, v.baseVersionId]))
+  for (const version of artifact.versions) {
+    if (!version.baseVersionId || frames.has(htmlFrameKey(artifact.id, version.id))) continue
+    const path = new Set<string>()
+    let id: string | undefined = version.id
+    while (id && parents.has(id) && !frames.has(htmlFrameKey(artifact.id, id))) {
+      path.add(id)
+      const parent = parents.get(id)
+      parents.delete(id) // Resolve each link once, including malformed cycles.
+      id = parent
+    }
+    if (!id) continue
+    const pageId = inherited.get(id) ?? frames.get(htmlFrameKey(artifact.id, id))?.pageId
+    if (pageId && doc.pages.some((page) => page.id === pageId)) {
+      for (const child of path) inherited.set(child, pageId)
+    }
+  }
+  return inherited
 }
 
 function effectiveHtmlFrameVersionId(
@@ -421,23 +454,35 @@ export function syncHtmlArtifactsToBoardDocument(
     removedFrameIds.push(shape.id)
   }
 
+  if (next?.pageHidden) {
+    const objects = next.objects
+    next.pageHidden = next.pageHidden.filter((id) => objects[id])
+    if (!next.pageHidden.length) delete next.pageHidden
+  }
   const workingDoc = next ?? doc
   const root = workingDoc.objects[workingDoc.rootId]
   if (!root) return { document: workingDoc, addedFrameIds, updatedFrameIds, removedFrameIds }
 
   const designTarget = useDesignWorkspaceStore.getState().designContext.designTarget
   const framesByVersion = linkedHtmlFrames(workingDoc, htmlArtifacts)
+  const activePage = activePageIdOf(workingDoc)
   const frameSpecs = htmlArtifacts.flatMap((artifact, index) => {
     const currentVersionId = currentHtmlVersionId(artifact)
-    return htmlArtifactVersions(artifact).map((version) => ({
-      artifact,
-      version,
-      index,
-      isCurrent: version.id === currentVersionId
-    }))
+    const inherited = inheritedHtmlPages(workingDoc, artifact, framesByVersion)
+    return htmlArtifactVersions(artifact).map((version) => {
+      const pageId = inherited.get(version.id)
+      return {
+        artifact,
+        version,
+        index,
+        isCurrent: version.id === currentVersionId,
+        pageId,
+        offPage: !!pageId && pageId !== activePage
+      }
+    })
   })
-  const autoPlaceArtifacts = frameSpecs.filter(({ artifact, version, isCurrent, index }) =>
-    !artifact.node?.boardHidden &&
+  const autoPlaceArtifacts = frameSpecs.filter(({ artifact, version, isCurrent, index, offPage }) =>
+    !offPage && !artifact.node?.boardHidden &&
     !framesByVersion.has(htmlFrameKey(artifact.id, version.id)) &&
     (isCurrent ? !shouldUseArtifactNodeForFrame(artifact, index) : true)
   )
@@ -455,10 +500,15 @@ export function syncHtmlArtifactsToBoardDocument(
       width: shape.width,
       height: shape.height
     }))
+  // A freshly linked design may be joining an existing freeform board.
+  // Reserve those objects too, without rearranging anything already mounted.
+  const drawings = root.children.map((id) => workingDoc.objects[id])
+    .filter((shape) => shape?.visible && !isArtifactFrame(shape))
+    .map((shape) => shapeGeometry(shape).selrect)
   const placedAutoRects: Rect[] = []
   let autoIndex = 0
 
-  frameSpecs.forEach(({ artifact, version, index, isCurrent }) => {
+  frameSpecs.forEach(({ artifact, version, index, isCurrent, pageId, offPage }) => {
     const existing = framesByVersion.get(htmlFrameKey(artifact.id, version.id))
     const customNode = isCurrent && shouldUseArtifactNodeForFrame(artifact, index) ? artifact.node : null
     const autoNode = isCurrent ? autoArtifactNode(artifact, index) : null
@@ -563,17 +613,25 @@ export function syncHtmlArtifactsToBoardDocument(
     const nextRoot = next.objects[next.rootId]
     if (!nextRoot) return
 
-    const rect = customNode
+    let rect = customNode
       ? frameRectFromNode(customNode, artifact, designTarget)
-      : autoNode
-        ? { x: autoNode.x, y: autoNode.y, ...defaultFrameSize }
-      : occupiedAutoRects.length === 0
+      : autoNode ? { x: autoNode.x, y: autoNode.y, ...defaultFrameSize } : null
+    if (offPage) {
+      // The active page's obstacles omit the source and earlier branches on its page.
+      rect = placeRectInViewportAvoiding(
+        rect ?? defaultFrameSize,
+        rect ?? useCanvasViewportStore.getState().vbox,
+        Object.values(next.objects).filter((shape) => shape.pageId === pageId && isArtifactFrame(shape))
+      )
+    } else if (!rect) {
+      rect = occupiedAutoRects.length === 0
         ? autoRects[autoIndex++] ?? { x: 0, y: 0, ...defaultFrameSize }
         : placeRectInViewportAvoiding(
             defaultFrameSize,
             useCanvasViewportStore.getState().vbox,
             [...occupiedAutoRects, ...placedAutoRects]
           )
+    }
     const frame = createHtmlFrameShape(
       htmlFrameName(artifact, version, isCurrent),
       rect.x,
@@ -584,10 +642,34 @@ export function syncHtmlArtifactsToBoardDocument(
     )
     frame.width = rect.width
     frame.height = rect.height
+    // The first prompt can precede the viewport's first sync. Both projections
+    // need the same address for that screen. Existing ids always win above.
+    if (customNode?.sizeMode === 'manual-width-auto-height' && version.id === `${artifact.id}-v1`) {
+      const stableId = `s_html_${artifact.id}_v1`
+      if (!next.objects[stableId]) frame.id = stableId
+      const obstacles = [...drawings, ...occupiedAutoRects, ...placedAutoRects]
+      for (const other of obstacles.sort((a, b) => a.y - b.y)) {
+        if (frame.x < other.x + other.width && frame.x + frame.width > other.x &&
+            frame.y < other.y + other.height && frame.y + frame.height > other.y) {
+          frame.y = other.y + other.height + CANVAS_SCREEN_GAP
+        }
+      }
+    }
+    // A branch inherits its visual direction, never that direction’s verdict.
+    if (version.baseVersionId) {
+      frame.reviewStatus = 'active'
+      frame.reviewVersions = [{ id: version.id, status: 'active' }]
+    }
     frame.name = htmlFrameName(artifact, version, isCurrent)
     frame.parentId = next.rootId
-    if (customNode) occupiedAutoRects.push({ x: frame.x, y: frame.y, width: frame.width, height: frame.height })
-    else placedAutoRects.push({ x: frame.x, y: frame.y, width: frame.width, height: frame.height })
+    if (pageId) frame.pageId = pageId
+    if (offPage) {
+      frame.visible = false
+      next.pageHidden = [...(next.pageHidden ?? []), frame.id]
+    } else {
+      const occupied = customNode ? occupiedAutoRects : placedAutoRects
+      occupied.push({ x: frame.x, y: frame.y, width: frame.width, height: frame.height })
+    }
 
     next.objects[frame.id] = frame
     next.objects[next.rootId] = {

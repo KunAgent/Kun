@@ -145,6 +145,11 @@ describe('design_component tool', () => {
     expect(String(prompts[0]?.prompt)).toContain('Required output path: prototype.html')
     expect(String(prompts[0]?.prompt)).toContain('Do not launch Chrome, Chromium, Playwright')
     expect(tool!.description).toContain('in-app canvas or component preview')
+    for (const contract of [tool!.description, String(prompts[0]?.prompt)]) {
+      expect(contract).toContain('content-based breakpoints')
+      expect(contract).toContain('@container')
+      expect(contract).toContain('usable without hover')
+    }
     expect(String(prompts[0]?.prompt)).toContain('<DatePicker mode="range" />')
     expect(String(prompts[0]?.prompt)).toContain('export function DatePicker')
     const html = await readFile(join(workspace, String(prototype.relativePath)), 'utf8')

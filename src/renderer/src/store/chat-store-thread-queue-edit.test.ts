@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { queuedMessagesForThread, reconcileQueuedMessages, isPendingQueuedMessage } from './queued-message-persistence'
+import { queuedMessagesForThread, reconcileQueuedMessages, isPendingQueuedMessage, saveQueuedMessagesForThread } from './queued-message-persistence'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { createThreadQueueActions } from './chat-store-thread-queue-actions'
 import type {
@@ -154,6 +154,122 @@ describe('chat store queued message edit', () => {
     )
     expect(cancelQueuedTurn).toHaveBeenCalledWith('thr-1', 'turn-1')
     expect(harness.get().queuedMessages).toEqual([])
+  })
+
+  const admitted = {
+    id: 'q-recovery', text: 'revise this', deliveryState: 'in_flight' as const,
+    deliveryTurnId: 'turn-old', deliveryUserMessageItemId: 'item-old', clientRequestId: 'req-old'
+  }
+  const failedReceipt = {
+    turnId: 'turn-old', clientRequestId: 'req-old', status: 'failed', terminalCode: 'owner_lease_expired'
+  }
+
+  it.each(['in_flight', 'cancelling'] as const)('edits a failed turn after restart without cancelling it (%s)', async (state) => {
+    const cancelQueuedTurn = vi.fn().mockRejectedValue(new Error('turn is not queued: turn-old'))
+    registryMock.getProvider.mockReturnValue({ cancelQueuedTurn })
+    const row = state === 'cancelling'
+      ? { ...admitted, deliveryState: 'paused' as const, editIntent: 'cancelling' as const }
+      : admitted
+    const runtime = { busy: true, turnId: 'turn-new' }
+    const recovered = reconcileQueuedMessages([row], runtime, [failedReceipt])
+    expect(recovered[0]).toMatchObject({ errorCode: 'owner_lease_expired', clientRequestId: 'req-old' })
+    expect(recovered[0]?.deliveryState).toBe(state === 'cancelling' ? 'paused' : 'failed')
+    expect(recovered[0]?.editIntent).toBe(state === 'cancelling' ? 'restoring' : undefined)
+    expect(recovered[0]?.deliveryTurnId).toBeUndefined()
+    expect(isPendingQueuedMessage(recovered[0]!)).toBe(false)
+    saveQueuedMessagesForThread('thr-1', recovered)
+    const harness = makeHarness(recovered, { busy: true, currentTurnId: 'turn-new' })
+    const actions = makeActions(harness)
+    await expect(actions.restoreQueuedMessage(row.id, () => false)).resolves.toBeNull()
+    const saved = queuedMessagesForThread('thr-1')
+    expect(saved[0]).toMatchObject({ text: row.text, editIntent: 'restoring' })
+    harness.set({ queuedMessages: reconcileQueuedMessages(saved, runtime, [failedReceipt]) })
+    const accept = vi.fn(() => true)
+    await expect(actions.restoreQueuedMessage(row.id, accept)).resolves.toMatchObject({ text: row.text })
+    expect(accept).toHaveBeenCalledOnce()
+    expect(cancelQueuedTurn).not.toHaveBeenCalled()
+    expect(queuedMessagesForThread('thr-1')).toEqual([])
+    expect(harness.get()).toMatchObject({ busy: true, currentTurnId: 'turn-new', queuedMessages: [] })
+  })
+
+  it('removes only the local failed draft, leaving the live queue intact', async () => {
+    const cancelQueuedTurn = vi.fn().mockRejectedValue(new Error('turn is not queued: turn-old'))
+    registryMock.getProvider.mockReturnValue({ cancelQueuedTurn })
+    const other = { id: 'other', text: 'keep', deliveryState: 'in_flight' as const, deliveryTurnId: 'turn-other' }
+    const harness = makeHarness(reconcileQueuedMessages([admitted, other], { busy: true }, [failedReceipt, { turnId: 'turn-other' }]))
+    await makeActions(harness).removeQueuedMessage(admitted.id)
+    expect(cancelQueuedTurn).not.toHaveBeenCalled()
+    expect(harness.get().queuedMessages).toEqual([other])
+  })
+
+  it.each([failedReceipt, { ...failedReceipt, status: 'aborted', terminalCode: 'queue_cancelled' }])(
+    'finishes the edit when cancellation races with a confirmed $terminalCode receipt', async (receipt) => {
+      const getQueuedTurns = vi.fn(async () => ({ queuedTurns: [], settledTurns: [receipt] }))
+      registryMock.getProvider.mockReturnValue({ getQueuedTurns,
+        cancelQueuedTurn: vi.fn().mockRejectedValue(new Error('turn is not queued: turn-old')) })
+      const harness = makeHarness([admitted])
+      const accept = vi.fn(() => true)
+      await expect(makeActions(harness).restoreQueuedMessage(admitted.id, accept)).resolves.toMatchObject({ text: admitted.text })
+      expect(getQueuedTurns).toHaveBeenCalledWith('thr-1')
+      expect(accept).toHaveBeenCalledOnce()
+      expect(harness.get().queuedMessages).toEqual([])
+      expect(queuedMessagesForThread('thr-1')).toEqual([])
+    }
+  )
+
+  it.each(['running', 'completed', 'aborted'])('retires a stale queue entry without copying the %s turn back into the composer', async (status) => {
+    registryMock.getProvider.mockReturnValue({
+      cancelQueuedTurn: vi.fn().mockRejectedValue(new Error('turn is not queued: turn-old')),
+      getQueuedTurns: async () => ({ queuedTurns: [], settledTurns: [{ turnId: 'turn-old', status }] })
+    })
+    const other = { id: 'other', text: 'keep', deliveryState: 'pending' as const }
+    const harness = makeHarness([admitted, other])
+    const accept = vi.fn(() => true)
+    await expect(makeActions(harness).restoreQueuedMessage(admitted.id, accept)).resolves.toBeNull()
+    expect(accept).not.toHaveBeenCalled()
+    expect(harness.get().queuedMessages).toEqual([other])
+    expect(queuedMessagesForThread('thr-1')).toEqual([other])
+    expect(harness.get().error).not.toContain('turn-old')
+  })
+
+  it('does not infer withdrawal from a conflict or a different failed turn', async () => {
+    registryMock.getProvider.mockReturnValue({
+      cancelQueuedTurn: vi.fn().mockRejectedValue(new Error('turn is not queued: turn-old')),
+      getQueuedTurns: async () => ({ queuedTurns: [], settledTurns: [{ ...failedReceipt, turnId: 'wrong' }] })
+    })
+    const harness = makeHarness([admitted])
+    const accept = vi.fn(() => true)
+    await expect(makeActions(harness).restoreQueuedMessage(admitted.id, accept)).resolves.toBeNull()
+    expect(accept).not.toHaveBeenCalled()
+    expect(queuedMessagesForThread('thr-1')[0]).toMatchObject({ text: admitted.text, editIntent: 'cancelling' })
+    expect(harness.get().error).not.toContain('turn-old')
+  })
+
+  it('keeps an unconfirmed draft offline and lets the next edit finish the withdrawal', async () => {
+    const cancelQueuedTurn = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined)
+    registryMock.getProvider.mockReturnValue({ cancelQueuedTurn, getQueuedTurns: vi.fn().mockRejectedValue(new Error('offline')) })
+    const harness = makeHarness([admitted])
+    const accept = vi.fn(() => true)
+    const actions = makeActions(harness)
+    await expect(actions.restoreQueuedMessage(admitted.id, accept)).resolves.toBeNull()
+    expect(accept).not.toHaveBeenCalled()
+    const saved = queuedMessagesForThread('thr-1')
+    expect(saved[0]).toMatchObject({ deliveryTurnId: admitted.deliveryTurnId, text: admitted.text, editIntent: 'cancelling' })
+    expect(isPendingQueuedMessage(saved[0]!)).toBe(false)
+    harness.set({ queuedMessages: saved })
+    await expect(actions.restoreQueuedMessage(admitted.id, accept)).resolves.toMatchObject({ text: admitted.text })
+    expect(accept).toHaveBeenCalledOnce()
+    expect(queuedMessagesForThread('thr-1')).toEqual([])
+  })
+
+  it('requires withdrawal if a locally failed submission was actually admitted', async () => {
+    const cancelQueuedTurn = vi.fn(async () => undefined)
+    registryMock.getProvider.mockReturnValue({ cancelQueuedTurn })
+    const local = { id: admitted.id, text: admitted.text, clientRequestId: 'req-old', deliveryState: 'failed' as const }
+    const recovered = reconcileQueuedMessages([local], { busy: true }, [{ turnId: 'turn-old', clientRequestId: 'req-old' }])
+    const harness = makeHarness(recovered)
+    await makeActions(harness).restoreQueuedMessage(local.id, () => true)
+    expect(cancelQueuedTurn).toHaveBeenCalledWith('thr-1', 'turn-old')
   })
 
   it('does not restore a message whose runtime cancellation was not confirmed', async () => {

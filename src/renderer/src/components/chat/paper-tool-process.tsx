@@ -1,3 +1,4 @@
+import { PaperAbstract } from '../paper/reader/PaperAbstract'
 import { createContext, useContext, useState, type ReactElement } from 'react'
 import { AlertCircle, ChevronDown, ChevronUp, Quote } from 'lucide-react'
 import { KubaiFileText as FileText } from '../icons/kubai-main-icons'
@@ -105,6 +106,7 @@ export function paperToolProcessDetail(block: ToolBlock, name: PaperToolName): P
 }
 
 function PaperRow({ paper, t }: { paper: RendererPaperCard; t: Translate }): ReactElement {
+  const [preview, setPreview] = useState(false)
   const url = paperCardUrl(paper)
   const meta = [paper.year ? String(paper.year) : '', paper.venue ?? ''].filter(Boolean).join(' · ')
   return (
@@ -130,9 +132,11 @@ function PaperRow({ paper, t }: { paper: RendererPaperCard; t: Translate }): Rea
           {typeof paper.citations === 'number' ? (
             <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"><Quote className="h-2.5 w-2.5" />{paper.citations}</span>
           ) : null}
+          {paper.abstract && <button type="button" aria-expanded={preview} className="shrink-0 text-accent hover:underline" onClick={() => setPreview(!preview)}>{t(preview ? 'writePaperDiscoverShowLess' : 'writePaperMetaAbstract')}</button>}
           {paper.pdfUrl ? <FileText className="h-3 w-3 shrink-0" strokeWidth={1.8} aria-label="PDF" /> : null}
           {paper.sources.length > 1 ? <span className="shrink-0">{t('paperToolSourceCount', { count: paper.sources.length })}</span> : null}
         </span>
+        {preview && paper.abstract && <PaperAbstract text={paper.abstract} expanded />}
       </div>
     </li>
   )

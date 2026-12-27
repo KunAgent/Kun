@@ -8,8 +8,9 @@ import '../chat/sidebar-code-nav.css'
 import './work-sidebar.css'
 
 /** Primary actions in Code's shape: a session button and a document icon. */
-export function WorkSidebarPrimaryActions({ runtimeReady, onNewSession, onNewDocument }: {
+export function WorkSidebarPrimaryActions({ runtimeReady, newMenuOpen, onNewSession, onNewDocument }: {
   runtimeReady: boolean
+  newMenuOpen: boolean
   onNewSession: () => void
   onNewDocument: () => void
 }): ReactElement {
@@ -23,6 +24,7 @@ export function WorkSidebarPrimaryActions({ runtimeReady, onNewSession, onNewDoc
         <span>{t('workSidebarNewSession')}</span>
       </button>
       <button type="button" className="sidebar-new-chat" data-cursor-spotlight-target
+        aria-haspopup="menu" aria-expanded={newMenuOpen}
         aria-label={t('workSidebarNewDocument')} title={t('workSidebarNewDocument')} onClick={onNewDocument}>
         <FilePlus2 size={16} strokeWidth={1.8} aria-hidden="true" />
       </button>

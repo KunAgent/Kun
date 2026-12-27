@@ -1,4 +1,5 @@
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
+import { checkWorktreeCapacity } from '../shared/worktree-admission.js'
 import { existingTaskWorkspaceOwner } from './task-workspace-owner.js'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -17,7 +18,8 @@ import {
   preservedBranchesForRepo,
   type TaskWorkspaceArtifacts,
   type TaskWorkspaceIntegrateResult,
-  type WorkspaceIntegrationContext
+  type WorkspaceIntegrationContext,
+  type WorkspaceIntegrationGate
 } from './task-workspace-integration.js'
 import {
   captureReclaimGitEnvironment, captureReclaimGitIdentity, collectDeliveryEvidence,
@@ -53,6 +55,8 @@ export type TaskWorkspaceServiceOptions = {
   events?: { record(draft: RuntimeEventDraft): Promise<unknown> | unknown }
   /** Root under which task worktrees live; defaults to ~/.kun/worktrees/tasks. */
   worktreeRoot?: string
+  /** GUI supplies consent, disk pressure and live editor guards instead of a timer. */
+  pressureOnly?: boolean
   fetchTimeoutMs?: number
   nowIso?: () => string
   newId?: () => string
@@ -102,6 +106,7 @@ export class TaskWorkspaceService {
   private readonly worktreeRoot: string
   private readonly reclamation: TaskWorkspaceReclamationService
   private readonly reclaimGit: ReclaimGit
+  private integrationGate?: WorkspaceIntegrationGate
   private readonly repoLocks = new Map<string, Promise<void>>()
   private readonly provisionedHere = new Set<string>()
   private readonly controllers = new Map<string, AbortController>()
@@ -128,10 +133,14 @@ export class TaskWorkspaceService {
         }
         return evaluateReclaimGit(record, { worktreeRoot: await realpath(this.worktreeRoot), mode })
       },
-      execute: async (record, evaluation, mode) => executeReclaimGit(record, evaluation, { worktreeRoot: await realpath(this.worktreeRoot), mode })
+      execute: async (record, evaluation, mode, deleteMergedBranch) => executeReclaimGit(record, evaluation, {
+        worktreeRoot: await realpath(this.worktreeRoot), mode, deleteMergedBranch
+      })
     }
     this.reclamation = new TaskWorkspaceReclamationService({
+      worktreeRoot: this.worktreeRoot,
       store: options.store,
+      pressureOnly: options.pressureOnly,
       git: this.reclaimGit,
       nowIso: this.nowIso,
       emit: (workspaceId) => this.emit(workspaceId),
@@ -216,7 +225,10 @@ export class TaskWorkspaceService {
         return
       }
       if (this.get(workspaceId) !== record) return
-      this.options.store.update(workspaceId, { deliveryEvidence: proof, updatedAt: this.nowIso() })
+      // A post-quarantine proof is maintenance, not new activity. Preserve the
+      // existing closed-task clock; a fresh preview still has to pass every gate.
+      this.options.store.update(workspaceId, { deliveryEvidence: proof,
+        updatedAt: record.adeOwnership?.closedAt ? record.updatedAt : this.nowIso() })
       try {
         await this.options.store.flush()
       } catch (error) {
@@ -237,6 +249,33 @@ export class TaskWorkspaceService {
 
   withReclaimUse<T>(workspaceId: string, operation: () => T | Promise<T>): Promise<T> {
     return this.reclamation.withUse(workspaceId, operation)
+  }
+
+  storageInventory() { return this.reclamation.storageInventory() }
+
+  previewStorage(id: string) { return this.reclamation.previewStorage(id) }
+
+  async quarantineResidue(id: string, version: string) {
+    const moved = await this.reclamation.quarantine(id, version)
+    // A fresh no-change proof can become possible once ignored output is gone.
+    // Never remove an additional checkout on the original residue grant.
+    if (moved) {
+      await this.recordReclaimClosureEvidence(id).catch(() => undefined)
+      await this.previewPressure(id).catch(() => null)
+    }
+    return moved
+  }
+
+  pressureCandidates() {
+    return this.reclamation.pressureCandidates()
+  }
+
+  async previewPressure(workspaceId: string) {
+    return (await this.reclamation.previewStorage(workspaceId, false)).preview
+  }
+
+  reclaimPressure(workspaceId: string, version: string, deleteMergedBranch = false) {
+    return this.reclamation.reclaimPressure(workspaceId, version, deleteMergedBranch)
   }
 
   previewReclaim(workspaceId: string): Promise<TaskWorkspaceReclaimPreview> {
@@ -276,6 +315,15 @@ export class TaskWorkspaceService {
     return record
   }
 
+  assertWorktreeCapacity(requested = 1): void {
+    const pending = this.options.store.list().filter(item => item.isolation === 'worktree' && item.state === 'creating')
+    try {
+      checkWorktreeCapacity(this.worktreeRoot, pending.map(item => item.workspaceId), requested)
+    } catch (error) {
+      throw new TaskWorkspaceError('conflict', boundedError(error))
+    }
+  }
+
   async resolveParallelStart(sourceRoot: string, selector: CreateTaskWorkspaceRequest['startFrom'], signal: AbortSignal) {
     const repo = await this.detectRepository(sourceRoot)
     if (!repo) throw new Error('Parallel workers require a Git repository.')
@@ -309,6 +357,7 @@ export class TaskWorkspaceService {
       this.provisionedHere.delete(existing.workspaceId)
       return existing
     }
+    if (input.isolation === 'worktree') this.assertWorktreeCapacity()
     const now = this.nowIso()
     const record = this.options.store.insert({
       workspaceId: this.newId(),
@@ -510,6 +559,11 @@ export class TaskWorkspaceService {
     })
   }
 
+  /** Installed by the manager composition once the ADE stores are available. */
+  setIntegrationGate(gate: WorkspaceIntegrationGate): void {
+    this.integrationGate = gate
+  }
+
   /** Integrate into the source repository; serialized per repo. */
   async integrate(
     workspaceId: string,
@@ -548,6 +602,7 @@ export class TaskWorkspaceService {
       withRepoLock: (repoRoot, operation) => this.withRepoLock(repoRoot, operation),
       withWriteContext: (operation) => this.withWriteContext(operation),
       emit: (workspaceId) => this.emit(workspaceId),
+      integrationGate: this.integrationGate,
       collectDelivery: this.reclaimGit.collect,
       onIntegrated: (record) => this.reclamation.integrated(record)
     }
@@ -621,6 +676,9 @@ export class TaskWorkspaceService {
       const targetBranch = existing?.parallelGroupId ? existing.targetBranch
         : await this.resolveTargetBranch(repo.root, input.startFrom, start, signal)
       await this.withRepoLock(repo.root, () => this.withWriteContext(async () => {
+        // The creating record already reserves this slot. Re-check the physical
+        // volume inside the write fence, including retries and other runtimes.
+        this.assertWorktreeCapacity(0)
         await this.options.lifecycle.create({ repositoryRoot: repo.root, path, startRevision: start.sha, branch })
         const allocated = this.options.store.update(workspaceId, {
           repositoryRoot: repo.root, path, baseRevision: start.sha, branch,

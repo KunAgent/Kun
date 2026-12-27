@@ -1,10 +1,10 @@
 import { GMAIL_CONVERSATION_RECIPIENT } from '../../contracts/gmail.js'
 import { modelRequestCapacityFailure } from './model-request-capacity.js'
 import { codexPreGenerationRefusal } from './codex-socket.js'
-import { isCodexAgentRequest } from './codex-transport.js'
+import { isCodexAgentRequest, isCodexSubscription } from './codex-transport.js'
 import { serialToolStream } from './serial-tool-stream.js'
 import { observeModelAttempts } from './model-attempt-observer.js'
-import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { AgentToolProfile, AgentToolRoute, GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
 import { goalContextTexts } from '../../contracts/items.js'
 import { startLlmDebugRoundIfEnabled, type LlmDebugRound } from '../../services/llm-debug-recorder.js'
 import { exponentialRetryDelayMs, normalizeModelRequestRetryConfig, sleepWithAbort } from './compat-retry-policy.js'
@@ -46,6 +46,16 @@ export type { CompatModelClientConfig } from './compat-model-types.js'
 
 /** Multi-provider HTTP model client with compatible endpoint formats. */
 export class CompatModelClient extends CompatModelStreamingClient implements ModelClient {
+  agentToolProfile({ model }: AgentToolRoute): AgentToolProfile | undefined {
+    if (!this.codexSessionId || this.config.fetchImpl ||
+        (this.config.customEndpointProtocol && this.config.customEndpointProtocol !== 'responses')) return
+    const format = this.endpointFormatForModel(model)
+    const url = this.config.customEndpointProtocol ? this.config.baseUrl
+      : buildModelEndpointUrl(this.baseUrlForFormat(format), format)
+    if (!isCodexSubscription(this.config, url)) return
+    return { directLookups: true, mcpSchemaThreshold: this.config.codexMcpSchemaThreshold ?? 24 }
+  }
+
   paperReadOnlyDispatchGuard(): () => void { return () => undefined }
 
   googleWorkspaceDispatchGuard(_request: Pick<ModelRequest, 'model' | 'providerId'>): GoogleWorkspaceModelFence {
@@ -253,7 +263,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       beforeWireDispatch: request.beforeWireDispatch,
       onWireDispatch: request.onWireDispatch
     })
-    const maxWebSocketRetries = Math.min(5, maxRetryAttempts)
+    // A refused auto upgrade should not pay the explicit WebSocket mode's
+    // backoff ladder. A replay after dispatch still requires a retry budget
+    // and the existing no-output / no-hosted-tools checks.
+    const autoTransport = (this.config.codexTransport ?? 'auto') === 'auto'
+    const maxWebSocketRetries = Math.min(autoTransport ? 2 : 5, maxRetryAttempts)
     // Allow fast reconnects, but do not spend five more long uploads on a
     // broken socket path before trying HTTP. Never cut off a live response.
     const reconnectUntil = Math.min(startedAt + 120_000, codexWait?.headersUntil ?? Infinity)
@@ -271,7 +285,8 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           } }
         }
         const delayMs = Math.min(5_000, exponentialRetryDelayMs(retry.initialDelayMs, webSocketRetries))
-        if (!refusal.retryWebSocket || webSocketRetries >= maxWebSocketRetries || Date.now() + delayMs >= reconnectUntil) {
+        const mayReconnect = refusal.retryWebSocket && (!autoTransport || afterStreamInterruption)
+        if (!mayReconnect || webSocketRetries >= maxWebSocketRetries || Date.now() + delayMs >= reconnectUntil) {
           if (afterStreamInterruption) {
             yield { kind: 'retrying', attempt: 1, maxAttempts: 1, delayMs: 0, reason: 'stream_transport',
               failureSummary: 'ChatGPT WebSocket unavailable; retrying once over HTTP.' }
@@ -320,7 +335,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         result = retried.result
         codexHttpFallback = retried.viaHttp
       }
-    } else if (canReplayCodex && maxWebSocketRetries > 0 && result.codexTransportInterrupted) {
+    } else if (canReplayCodex && maxRetryAttempts > 0 && result.codexTransportInterrupted) {
       const retried = yield* retryCodex(codexInterruption, true)
       if (!retried) return
       result = retried.result
@@ -344,13 +359,17 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           transportRetryAttempt >= failoverCap
         ) break
         const nextAttempt = transportRetryAttempt + 1
-        const delayMs = Math.min(
+        // One dropped ChatGPT connection is usually transient. Replace it
+        // quickly and only surface the failure if the second attempt fails too.
+        const quiet = !!codexWait && transportRetryAttempt === 0
+        const delayMs = quiet ? Math.min(200, retry.initialDelayMs) : Math.min(
           (request.failover?.alternatives ?? 0) > 0 ? 3_000 : Number.MAX_SAFE_INTEGER,
-          exponentialRetryDelayMs(retry.initialDelayMs, transportRetryAttempt)
+          exponentialRetryDelayMs(retry.initialDelayMs, transportRetryAttempt - (codexWait ? 1 : 0))
         )
         if (codexWait && Date.now() + delayMs >= codexWait.headersUntil) break
         const failureSummary = summarizeModelRetryFailure(result.message, [credentials.apiKey])
-        yield {
+        if (quiet) console.warn('[kun:model] retrying ChatGPT request after a connection failure', failureSummary)
+        else yield {
           kind: 'retrying',
           attempt: nextAttempt,
           maxAttempts: maxRetryAttempts,

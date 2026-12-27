@@ -364,17 +364,34 @@ function normalizeBrowserUseSigningKey(value: string): string | undefined {
 export const BrowserUseKunApprovalMode = z.enum(['user', 'agent', 'full-access'])
 export type BrowserUseKunApprovalMode = z.infer<typeof BrowserUseKunApprovalMode>
 
+// Transport-only metadata. Intentionally not part of BrowserUseActionInput.
+export const CanvasBrowserRoute = z.object({
+  phase: z.enum(['bind', 'action', 'release']),
+  clientRequestId: z.string().regex(/^canvas-browser:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
+  workspace: z.string().min(1).max(4096),
+  callId: z.string().min(1).max(256).optional()
+}).strict()
+export type CanvasBrowserRoute = z.infer<typeof CanvasBrowserRoute>
+
 const BrowserUseBridgeRequestBase = z.object({
   contractVersion: z.literal(BROWSER_USE_BRIDGE_CONTRACT_VERSION),
   requestId: z.string().uuid(),
   threadId: z.string().min(1).max(256),
   turnId: z.string().min(1).max(256),
   action: BrowserUseActionInput,
+  canvas: CanvasBrowserRoute.optional(),
   kunApprovalMode: BrowserUseKunApprovalMode.optional(),
   kunApprovalGrant: BrowserUseKunApprovalGrant.optional()
 }).strict()
 
 export const BrowserUseBridgeRequest = BrowserUseBridgeRequestBase.superRefine((value, context) => {
+  const route = value.canvas
+  if (route && (route.phase === 'action'
+    ? !route.callId || !['click', 'snapshot', 'scroll'].includes(value.action.action) ||
+      (value.kunApprovalGrant && route.callId !== value.kunApprovalGrant.callId)
+    : route.callId !== undefined || value.action.action !== 'snapshot')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['canvas'], message: 'Invalid canvas turn routing' })
+  }
   const approvalBoundary = isBrowserUseApprovalBoundaryAction(value.action)
   if (approvalBoundary && !value.kunApprovalGrant) {
     context.addIssue({

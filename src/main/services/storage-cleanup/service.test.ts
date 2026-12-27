@@ -226,3 +226,41 @@ describe('storage cleanup scheduler', () => {
     expect((await service.status()).config.lastRunAt).toBeDefined()
   })
 })
+
+describe('native storage handoff', () => {
+  it('stops before the first slim if ownership changes while preview is running', async () => {
+    const { service, paths, runtime, applied } = await setup(100_000)
+    runtime.preview = async ids => {
+      await writeFile(join(paths.dataDir, '.kun-native-store'), '')
+      return ids.map(threadId => ({ threadId, eligible: true }))
+    }
+    await expect(service.run(30, ['threadSlim:t1'])).rejects.toThrow(/native storage/i)
+    expect(applied).toEqual([])
+    expect(await service.history()).toEqual([])
+  })
+
+  it('blocks manual maintenance and restore without hiding the trash manifest', async () => {
+    const { service, paths } = await setup(100_000)
+    const backup = join(paths.dataDir, 'data.bak')
+    await writeFile(backup, 'legacy')
+    await utimes(backup, OLD, OLD)
+    const { runId, movedToTrash } = await service.removeMigrationBackups()
+    expect(movedToTrash).toBe(1)
+    await writeFile(join(paths.dataDir, 'core.sqlite3-wal'), 'recover')
+    await expect(service.restoreTrashRun(runId)).rejects.toThrow(/native storage/i)
+    await expect(service.clearCaches()).rejects.toThrow(/native storage/i)
+    await expect(service.removeMigrationBackups()).rejects.toThrow(/native storage/i)
+    await expect(stat(backup)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await service.status()).trash.entries).toBe(1)
+  })
+
+  it('preserves a candidate whose name looks like an old migration backup', async () => {
+    const { service, paths } = await setup(100_000)
+    const backup = join(paths.kunHome, 'data.bak-previous')
+    await mkdir(backup)
+    await writeFile(join(backup, '.kun-native-store'), 'recover')
+    await utimes(backup, OLD, OLD)
+    expect((await service.removeMigrationBackups()).movedToTrash).toBe(0)
+    expect(await readFile(join(backup, '.kun-native-store'), 'utf8')).toBe('recover')
+  })
+})

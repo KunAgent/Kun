@@ -1,8 +1,11 @@
+import { projectTurnContext } from '../rooms/room-projects.js'
 import { privateRequestCanRun, contextGeneration } from './agent-lifecycle-state.js'
 import { directCancellationTarget } from './agent-direct-cancellation.js'
 import { resumeStalledPrivateQueue } from './agent-direct-queue.js'
 import { freezeConversationBridge, acknowledgeConversationBridge } from './agent-conversation-history.js'
 import { AGENT_COMMITMENT_TOOLS, AGENT_ARTIFACT_TOOLS, AGENT_HISTORY_TOOLS } from '../contracts/agent-work-tools.js'
+import { settleReminderCheck } from '../rooms/room-patrol-check.js'
+import { retryRoomInteraction } from '../rooms/room-interaction-store.js'
 import { settleRoomResultInbox } from '../rooms/room-result-inbox.js'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -37,7 +40,7 @@ import { publishExternalAgentReply } from './agent-external-publication.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 import { classifyRecoverableUsageLimit } from '../workbench-bridge/usage-limit-wait.js'
 import { clearDirectMailHold, isBackgroundPrivateRequest, readDirectMailHold, setDirectMailHold } from './agent-direct-mail-hold.js'
-import { LOOK_AROUND_ALLOWED_TOOLS, LOOK_AROUND_SYSTEM_ADDENDUM, lookAroundWakeInput } from './agent-look-around.js'
+import { LOOK_AROUND_ALLOWED_TOOLS, LOOK_AROUND_SYSTEM_ADDENDUM, QUIET_LOOK_AROUND, lookAroundWakeInput } from './agent-look-around.js'
 
 export function agentWorkspace(dataDir: string, agentId: string) { return join(dataDir, 'agents', 'workspaces', agentId) }
 export class AgentDirectRunner {
@@ -112,7 +115,7 @@ export class AgentDirectRunner {
       const workbench = external ? resolveWorkbenchPolicy(member.workbenchPolicy, 'external') : resolveWorkbenchPolicy(agent?.workbench)
       const fingerprint = JSON.stringify([request.roomId, request.roomSnapshot.privateEpoch ?? 0, canonical,
         ...(contextGeneration(request.roomSnapshot) ? ['context-generation', contextGeneration(request.roomSnapshot)] : []),
-        ...(request.privateLookAround ? ['look-around-v1'] : []),
+        ...(request.privateLookAround ? [request.privateLookAround.onlyChanges ? 'look-around-quiet-v1' : 'look-around-v1'] : []),
         main.providerId, main.accountId, request.roomSnapshot.privateExecutionPolicy, member.presetId, member.agentInstructions,
         profile, member.capabilityOverrides, agent?.setup?.status ?? 'completed', workbench,
         // Pre-upgrade threads denied all Work reads. The same-room history bridge carries
@@ -132,7 +135,7 @@ export class AgentDirectRunner {
         ? lookAroundWakeInput(request.privateLookAround) + (reminderInput ? '\n\n' + reminderInput : '')
         : reminderInput ?? triggerWake
       const input = agentPrivateTurnInput({
-        history: '',
+        history: await projectTurnContext(this.deps, request),
         replyQuote: reply?.roomId === request.roomId ? 'The user explicitly replied to this earlier message (reference only): ' + reply.value.body.slice(0, 4000) : '',
         wakeInput,
         userBody: request.message.body,
@@ -173,7 +176,7 @@ export class AgentDirectRunner {
         agentSurface: 'code',
         ...(request.roomSnapshot.privateExecutionPolicy ?? {}),
         sandboxMode: lookAround ? 'read-only' : policy.sandboxMode ?? (profile?.toolPolicy === 'readOnly' ? 'read-only' : request.roomSnapshot.privateExecutionPolicy?.sandboxMode ?? 'workspace-write'),
-        systemPrompt: lookAround ? `${baseSystemPrompt}\n\n${LOOK_AROUND_SYSTEM_ADDENDUM}` : baseSystemPrompt
+        systemPrompt: lookAround ? `${baseSystemPrompt}\n\n${request.privateLookAround?.onlyChanges ? QUIET_LOOK_AROUND : LOOK_AROUND_SYSTEM_ADDENDUM}` : baseSystemPrompt
       }, { id: request.threadId, relation: 'side', roomContext: { roomId: request.roomId, memberId: member.id,
         participantAgentId: member.participantAgentId, agentRevision: member.agentRevision, kind: 'conversation',
         allowedToolNames: lookAroundAllowed ?? (policy.allowed ? [...policy.allowed, ...(agentSetupPending(agent) ? [] : ['read_room_playbook', 'propose_room_action', ...ROOM_REMINDER_TOOL_NAMES, ...ROOM_APP_TOOL_NAMES, ...AGENT_COLLABORATION_TOOLS, ...AGENT_COMMITMENT_TOOLS, ...AGENT_ARTIFACT_TOOLS, ...AGENT_HISTORY_TOOLS, ...DAILY_NOTES_TOOL_NAMES, ...workbenchNames])] : undefined),
@@ -464,5 +467,6 @@ export class AgentDirectRunner {
     }
     if (['failed', 'cancelled'].includes(value.status)) await settleTerminalRoomRuns(this.deps, value.id)
     await settleRoomResultInbox(this.deps.store, value)
+    if (value.privateReminder) await retryRoomInteraction(() => settleReminderCheck(this.deps.store, value))
   }
 }

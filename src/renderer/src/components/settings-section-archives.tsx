@@ -148,7 +148,7 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
     const displayTitle = archivedThreadDisplayTitle(thread, workAssistantLabel)
     const ok = await confirmDialog(
       t('archivesDeleteConfirmTitle', { title: displayTitle }),
-      t('archivesDeleteConfirmDesc')
+      t('archivesDeleteConfirmDesc'), t('archivesDelete'), { presentation: 'delete' }
     )
     if (!ok) return
     threadExits.hold(thread.id)

@@ -3,7 +3,6 @@ import type { AdeActivityNotificationCategory } from '@shared/kun-gui-notificati
 import i18n from '../i18n'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useActivityStore } from './activity-store'
-import { appBadgeInputFromChatState, syncAppBadgeCount } from './app-badge'
 import { useChatStore } from './chat-store'
 import type { ChatState } from './chat-store-types'
 
@@ -140,9 +139,9 @@ let unsubscribe: (() => void) | null = null
 
 /**
  * Subscribe to ActivityStore row changes and emit OS notifications on
- * transitions to waiting/failed/done/stalled. Badge count
- * is synced on every change so the Dock number always matches the sidebar
- * "needs you" list. Idempotent: a second start is a no-op.
+ * transitions to waiting/failed/done/stalled. AppShell owns badge updates:
+ * it combines these rows with the sidebar's runtime attention snapshot.
+ * Idempotent: a second start is a no-op.
  */
 export function startActivityNotifications(deps: ActivityNotificationDeps = defaultDeps()): void {
   if (unsubscribe) return
@@ -155,7 +154,6 @@ export function startActivityNotifications(deps: ActivityNotificationDeps = defa
       if (row !== prev) void maybeNotifyTransition(row, prev, deps)
     }
     prevRows = nextRows
-    syncAppBadgeCount(appBadgeInputFromChatState(useChatStore.getState(), nextRows))
   })
 }
 

@@ -1,3 +1,4 @@
+import { assertLegacyIndex } from '../../../kun/src/shared/native-store-boundary.js'
 import { createHash } from 'node:crypto'
 import {
   constants,
@@ -312,6 +313,7 @@ export async function createDirectoryLink(
 
 export function validateRuntimeSqlite(dataDir: string): void {
   const path = join(dataDir, 'index.sqlite3')
+  assertLegacyIndex(dataDir, path)
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {

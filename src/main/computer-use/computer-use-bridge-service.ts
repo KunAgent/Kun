@@ -14,6 +14,7 @@ import {
   type AnyComputerUseBridgeRequest as ComputerUseBridgeRequestValue
 } from '../../../kun/src/contracts/computer-use-bridge.js'
 import type { HostControlController } from '../../../kun/src/adapters/computer-use/host-control.js'
+import { ComputerFrameError } from './computer-frame-registry'
 import { desktopInputArbiter } from '../remote-desktop/input-arbiter'
 
 const MAX_REQUEST_BYTES = 64 * 1024
@@ -40,10 +41,12 @@ export class ComputerUseBridgeService {
   private launch?: ComputerUseBridgeLaunch
   private activeRequest = false
   private legacySessionId = ''
+  private observation?: { sessionId: string; frameId: string; generation: number; expires: number }
   private readonly requestJournal = new Map<string, RequestJournalEntry>()
   private readonly abortControllers = new Set<AbortController>()
 
-  constructor(private readonly controller: HostControlController) {}
+  constructor(private readonly controller: HostControlController,
+    private readonly inspectControls?: HostControlController['inspectControls']) {}
 
   async start(): Promise<ComputerUseBridgeLaunch> {
     if (this.launch) return this.launch
@@ -88,6 +91,7 @@ export class ComputerUseBridgeService {
     this.abortControllers.clear()
     this.activeRequest = false
     this.legacySessionId = ''
+    this.observation = undefined
     this.requestJournal.clear()
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -149,6 +153,11 @@ export class ComputerUseBridgeService {
           return
         }
         if (journaled.state === 'completed') {
+          // A retry must not redisclose a screenshot from the other side of a takeover.
+          if (parsed.data.operation === 'capture') {
+            const shot = journaled.response as { frame?: { frameId: string; sessionId: string } }
+            this.requireObservation(shot.frame?.sessionId, shot.frame?.frameId)
+          }
           this.writeBridgeSuccess(response, parsed.data, journaled.response)
           return
         }
@@ -187,8 +196,25 @@ export class ComputerUseBridgeService {
     request: ComputerUseBridgeRequestValue,
     signal: AbortSignal
   ): Promise<unknown> {
-    const endInput = ['move_to', 'click', 'drag', 'scroll', 'type_text', 'press_hotkey'].includes(request.operation) ? desktopInputArbiter.beginAi() : undefined
-    try { return await this.executeAction(request, signal) } finally { endInput?.() }
+    if (!['move_to', 'click', 'drag', 'scroll', 'type_text', 'press_hotkey'].includes(request.operation)) {
+      return this.executeAction(request, signal)
+    }
+    // Check and take the lease synchronously. Even an implicit click, key or text action
+    // depends on the observed focus. Never infer a fresh frame from the driver's cache.
+    const legacy = request.contractVersion === LEGACY_COMPUTER_USE_BRIDGE_CONTRACT_VERSION
+    this.requireObservation(legacy ? this.legacySessionId : 'sessionId' in request ? request.sessionId : undefined,
+      !legacy && 'frameId' in request ? request.frameId : undefined)
+    const endInput = desktopInputArbiter.beginAi(true)
+    this.observation = undefined
+    try { return await this.executeAction(request, signal) } finally { endInput() }
+  }
+
+  private requireObservation(sessionId?: string, frameId?: string) {
+    const seen = this.observation
+    if (!seen || seen.sessionId !== sessionId || (frameId !== undefined && frameId !== seen.frameId) ||
+      seen.expires <= performance.now() || desktopInputArbiter.idleGeneration() !== seen.generation) {
+      throw new ComputerFrameError('The desktop changed. Take a new screenshot before acting.')
+    }
   }
   private async executeAction(request: ComputerUseBridgeRequestValue, signal: AbortSignal): Promise<unknown> {
     const sessionId = 'sessionId' in request ? request.sessionId : undefined
@@ -199,8 +225,20 @@ export class ComputerUseBridgeService {
     switch (request.operation) {
       case 'ready':
         return this.controller.ensureReady()
-      case 'capture':
-        return this.controller.capture(context)
+      case 'capture': {
+        this.observation = undefined
+        const generation = desktopInputArbiter.idleGeneration()
+        const expires = performance.now() + 30_000
+        const shot = await this.controller.capture(context)
+        if (signal.aborted || generation !== desktopInputArbiter.idleGeneration() || performance.now() >= expires)
+          throw new ComputerFrameError('Capture was interrupted. Take a new screenshot before acting.')
+        if (shot.frame?.frameId && context.sessionId && context.sessionId === shot.frame.sessionId)
+          this.observation = { sessionId: context.sessionId, frameId: shot.frame.frameId, generation, expires }
+        return shot
+      }
+      case 'inspect_controls':
+        if (!this.inspectControls) throw Error('controls_unavailable')
+        return this.inspectControls(request.app, request.title, context)
       case 'screen_size':
         return this.controller.screenSize(context)
       case 'cursor_position':

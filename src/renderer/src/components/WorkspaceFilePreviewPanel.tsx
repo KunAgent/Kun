@@ -17,6 +17,7 @@ import {
   type WheelEvent as ReactWheelEvent
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import { protectPreviewFiles } from '../lib/workspace-cleanup-protection'
 import { formatFilePathForDisplay } from '../lib/diff-stats'
 import { openWorkspacePathInEditor, revealWorkspacePathInFileManager } from '../lib/open-workspace-path'
 import { relativeWorkspacePath } from '../lib/composer-file-references'
@@ -107,6 +108,7 @@ export function WorkspaceFilePreviewPanel({
   hostTabs
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  useEffect(() => protectPreviewFiles(openTargets, workspaceRoot ?? ''), [openTargets, workspaceRoot])
   // Preview IPC schemas are strict; the edit request is renderer-only.
   const target = useMemo(() => {
     if (!requestedTarget?.editRequest) return requestedTarget

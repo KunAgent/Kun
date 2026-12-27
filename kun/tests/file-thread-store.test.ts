@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FileThreadStore } from '../src/adapters/file/file-thread-store.js'
 import { atomicWriteFile } from '../src/adapters/file/atomic-write.js'
+import { ThreadSchemaReadable } from '../src/contracts/threads.js'
 import { createThreadRecord } from '../src/domain/thread.js'
 
 const cleanup: string[] = []
@@ -26,6 +27,52 @@ async function writeThread(dataDir: string, thread: ReturnType<typeof createThre
 }
 
 describe('FileThreadStore recovery', () => {
+  it('reuses validation only for unchanged canonical JSON and never shares mutable records', async () => {
+    const dataDir = await tempDir('kun-file-thread-reread-')
+    const store = new FileThreadStore({ dataDir })
+    const saved = await store.upsert(createThreadRecord({ id: 'thr_hot', title: 'Alpha', workspace: dataDir, model: 'test' }))
+    const path = join(dataDir, 'threads', saved.id, 'thread.json')
+    const parse = vi.spyOn(ThreadSchemaReadable, 'safeParse')
+    const first = await store.get(saved.id)
+    first!.title = 'mutated'
+    const next = await store.get(saved.id)
+    expect(next).toEqual(saved)
+    expect(next!.turns).not.toBe(first!.turns)
+    expect(parse).toHaveBeenCalledTimes(1)
+    // Same-size external write, same revision. Neither mtime nor size is a key.
+    await writeThread(dataDir, { ...saved, title: 'Bravo' })
+    expect((await store.get(saved.id))?.title).toBe('Bravo')
+    expect(parse).toHaveBeenCalledTimes(2)
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      await chmod(path, 0o000)
+      try { await expect(store.get(saved.id)).rejects.toMatchObject({ code: 'EACCES' }) }
+      finally { await chmod(path, 0o600) }
+    }
+    await writeFile(path, JSON.stringify({ ...saved, title: 1 }))
+    await expect(store.get(saved.id)).rejects.toThrow('parse thread')
+    await rm(path)
+    expect(await store.get(saved.id)).toBeNull()
+  })
+
+  it('continues normalizing legacy data and validating oversized records on every read', async () => {
+    const dataDir = await tempDir('kun-file-thread-legacy-')
+    const store = new FileThreadStore({ dataDir })
+    const thread = createThreadRecord({ id: 'thr_old', title: 'test', model: 'test', workspace: dataDir })
+    const path = join(dataDir, 'threads', thread.id, 'thread.json')
+    await writeThread(dataDir, thread)
+    await writeFile(path, JSON.stringify({ ...thread, turns: undefined, extra: true }))
+    for (let i = 0; i < 2; i++) {
+      const value = await store.get(thread.id)
+      expect(value?.turns).toEqual([])
+      expect(value).not.toHaveProperty('extra')
+    }
+    await writeThread(dataDir, { ...thread, summary: 'x'.repeat(600_000) })
+    const parse = vi.spyOn(ThreadSchemaReadable, 'safeParse')
+    await store.get(thread.id)
+    await store.get(thread.id)
+    expect(parse).toHaveBeenCalledTimes(2)
+  })
+
   it('rebuilds a missing index from thread directories', async () => {
     const dataDir = await tempDir('kun-file-thread-rebuild-')
     const first = createThreadRecord({ id: 'thr_first', title: 'First', workspace: '/tmp/a', model: 'test' })

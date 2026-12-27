@@ -1,84 +1,6 @@
-@keyframes ds-runtime-wake-flow {
-  0% {
-    transform: translateX(-100%);
-  }
-
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-@keyframes ds-runtime-wake-core {
-  0%,
-  100% {
-    transform: translate(-50%, -50%);
-  }
-
-  50% {
-    transform: translate(-50%, calc(-50% - 5px));
-  }
-}
-
-@keyframes ds-runtime-wake-breathe {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: scale(0.96);
-  }
-
-  50% {
-    opacity: 0.86;
-    transform: scale(1.06);
-  }
-}
-
-@keyframes ds-runtime-wake-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @container (max-width: 640px) {
   .ds-runtime-wake-hero {
     min-height: min(520px, calc(100vh - 210px));
-  }
-
-  .ds-runtime-wake-stage {
-    height: 212px;
-  }
-
-  .ds-runtime-wake-shell {
-    border-radius: 24px;
-    height: 186px;
-    width: min(440px, calc(100vw - 44px));
-  }
-
-  .ds-runtime-wake-nav {
-    width: 92px;
-  }
-
-  .ds-runtime-wake-shell::after {
-    left: 96px;
-  }
-
-  .ds-runtime-wake-composer {
-    left: 110px;
-    right: 20px;
-  }
-
-  .ds-runtime-wake-thread.is-one {
-    left: 42px;
-    width: 132px;
-  }
-
-  .ds-runtime-wake-thread.is-two {
-    left: 72px;
-    width: 150px;
-  }
-
-  .ds-runtime-wake-thread.is-three {
-    left: 44px;
-    width: 108px;
   }
 
   .ds-empty-hero {
@@ -124,45 +46,6 @@
 }
 
 @container (max-width: 440px) {
-  .ds-runtime-wake-stage {
-    height: 188px;
-  }
-
-  .ds-runtime-wake-shell {
-    height: 166px;
-  }
-
-  .ds-runtime-wake-core {
-    border-radius: 21px;
-    height: 64px;
-    width: 64px;
-  }
-
-  .ds-runtime-wake-nav {
-    width: 74px;
-  }
-
-  .ds-runtime-wake-nav span {
-    width: 44px;
-  }
-
-  .ds-runtime-wake-shell::after {
-    inset: 38px 0 0 78px;
-  }
-
-  .ds-runtime-wake-composer {
-    left: 86px;
-  }
-
-  .ds-runtime-wake-composer span:last-child {
-    width: 78px;
-  }
-
-  .ds-runtime-wake-flow {
-    left: 96px;
-    right: 42px;
-  }
-
   .ds-empty-hero-title {
     font-size: 34px;
   }
@@ -172,36 +55,6 @@
     font-size: 14px;
     line-height: 1.55;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ds-runtime-wake-shell::before,
-  .ds-runtime-wake-nav .is-active,
-  .ds-runtime-wake-thread,
-  .ds-runtime-wake-flow::after,
-  .ds-runtime-wake-core,
-  .ds-runtime-wake-core::before,
-  .ds-runtime-wake-ring,
-  .ds-runtime-wake-kun-bob,
-  .ds-runtime-wake-zzz i,
-  .ds-runtime-wake-sonar,
-  .ds-runtime-wake-bubbles i,
-  .ds-runtime-wake-caret,
-  .is-waking .ds-runtime-wake-composer span:first-child {
-    animation: none;
-  }
-}
-
-/* Focus mode removes decorative Kun / iKun mascots and subagent avatars without hiding essential loading indicators. */
-[data-focus-mode='on'] .ds-ikun-cameo-layer,
-[data-focus-mode='on'] .ds-kun-celebration-layer,
-[data-focus-mode='on'] .ds-kun-state,
-[data-focus-mode='on'] .ds-runtime-wake-zzz,
-[data-focus-mode='on'] .ds-work-logo,
-[data-focus-mode='on'] .ds-work-logo-slot:has(.ds-work-logo),
-[data-focus-mode='on'] .ds-subagent-focus-decoration,
-[data-focus-mode='on'] .ds-ikun-toggle-figure {
-  display: none !important;
 }
 
 /* Composer model control: one "model · effort" trigger and its panel. */
@@ -235,6 +88,11 @@
 .ds-composer-model-trigger:disabled {
   cursor: not-allowed;
   color: var(--ds-text-faint);
+}
+
+.ds-composer-model-trigger[data-composer-connect] {
+  color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
 }
 
 .ds-composer-model-trigger.is-setup {

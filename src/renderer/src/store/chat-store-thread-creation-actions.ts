@@ -1,3 +1,4 @@
+import { currentStop, mainRun } from './turn-stop'
 import { markThreadWorkspacePreparing } from './task-workspace-store'
 import { mergePaginatedHistoryBlocks } from './chat-projection-history-merge'
 import { startNewTaskTiming } from './new-task-timing'
@@ -21,6 +22,7 @@ import { getKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
 import type { ChatState } from './chat-store-types'
 import {
   fetchRuntimeQueuedTurnsBestEffort,
+  pauseQueuedMessagesForInterrupt,
   reconcileQueuedMessages,
   saveQueuedMessagesForThread
 } from './queued-message-persistence'
@@ -47,6 +49,8 @@ import {
   trackThreadCreation
 } from './thread-creation-intent'
 import { reuseEmptySessionForNewTask } from './chat-store-new-session-reuse'
+import { adoptBlankComposerDraft } from './composer-drafts'
+import { bindDraftComposerSpeed, composerSpeedState } from './thread-composer-speed'
 import { restoredLiveProjection } from './chat-store-live-projection'
 import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
@@ -96,7 +100,10 @@ export function createThreadCreationActions(
         : null
       const isAdeThread = options.workspaceMode === 'ade'
       const requestedAgentSurface = options.conversation ? 'code' : options.agentSurface ?? 'code'
-      const pickedAgentId = options.agentId?.trim() || get().composerAgentId?.trim() || ''
+      // The history picker names its target explicitly. Do not silently attach a
+      // different agent's persona, model or instructions from the blank composer.
+      const pickedAgentId = options.agentId?.trim() || (!options.historySelection && get().composerAgentId?.trim()) || ''
+      const nativeHistory = options.historySelection && options.credentialMode === 'native-login'
       const personaProfile = pickedAgentId
         ? settings.agents?.kun?.subagents?.profiles?.find(
           (profile) => profile.id === pickedAgentId &&
@@ -106,10 +113,10 @@ export function createThreadCreationActions(
       // explicit pins (harness defaults via the one-to-one pickers)
       // outrank the persona/global defaults for the new thread's route.
       const initialModel = options.model?.trim() ||
-        personaProfile?.model?.trim() || runtime.model.trim()
+        personaProfile?.model?.trim() || (nativeHistory ? '' : runtime.model.trim())
       const initialProviderId = options.providerId?.trim() ||
         personaProfile?.providerId?.trim() ||
-        ((personaProfile?.model?.trim() || options.model?.trim())
+        ((nativeHistory || personaProfile?.model?.trim() || options.model?.trim())
           ? '' : runtime.providerId.trim())
       const initialSelectionSource =
         personaProfile || options.model?.trim() ? 'user' as const : 'default' as const
@@ -150,7 +157,7 @@ export function createThreadCreationActions(
         }
         const activate = activationAllowed()
         set((s) => ({
-          ...(activate ? { activeThreadId: t.id } : {}),
+          ...(activate ? { activeThreadId: t.id, ...composerSpeedState() } : {}),
           ...(pickedAgentId && !options.agentId ? { composerAgentId: '' } : {}),
           threads: s.threads.some((thread) => thread.id === t.id) ? s.threads : [t, ...s.threads]
         }))
@@ -202,6 +209,8 @@ export function createThreadCreationActions(
       const projectExtraRoots = projectPrimary
         ? extraRootsForPrimary(projectPrimary, creationState.codeWorkspaceFolderSets)
         : []
+      if ((options.handoffId || options.resumeNativeHistory) &&
+          (!activationAllowed() || projectExtraRoots.length || workspaceIntent?.isolation === 'worktree')) return null
       // A worktree only isolates the main repository. Never hand a worktree
       // conversation write access to extra source repositories implicitly:
       // the user must explicitly choose local folders or a single repository.
@@ -242,6 +251,9 @@ export function createThreadCreationActions(
       const t = await p.createThread({
         workspace: workspaceRoot,
         ...workspaceIntent?.createFields,
+        ...(options.historySelection || options.handoffId ? { routeIntent: 'explicit' as const } : {}),
+        // Prevent a late change in saved folder sets from expanding a reviewed handoff.
+        ...(options.handoffId ? { additionalWorkspaces: [] } : {}),
         ...(projectExtraRoots.length > 0
           ? { additionalWorkspaces: additionalWorkspacesForThread(workspaceRoot, projectExtraRoots) }
           : {}),
@@ -251,6 +263,8 @@ export function createThreadCreationActions(
         ...(isAdeThread ? { workspaceMode: 'ade' as const } : {}),
         ...(options.harnessId?.trim() ? { harnessId: options.harnessId.trim() } : {}),
         ...(options.credentialMode ? { credentialMode: options.credentialMode } : {}),
+        ...(options.accountId ? { accountId: options.accountId } : {}),
+        ...(options.gatewayBinding ? { gatewayBinding: options.gatewayBinding } : {}),
         ...(initialProviderId ? { providerId: initialProviderId } : {}),
         ...(initialModel ? { model: initialModel } : {}),
         ...(personaProfile ? {
@@ -264,15 +278,21 @@ export function createThreadCreationActions(
           t.id,
           initialModel,
           initialProviderId,
-          initialSelectionSource
+          initialSelectionSource,
+          (options.handoffId || options.historySelection) && options.harnessId ? { harnessId: options.harnessId, credentialMode: options.credentialMode ?? '',
+            gatewayBinding: options.gatewayBinding } : undefined
         )
       }
       // Register + activate optimistically before refreshing. A freshly created
       // Kun thread may not be listed until the first message is written.
       // Setting it active first lets refreshThreads preserve it in the sidebar.
       const activate = activationAllowed()
+      const separateDraft = Boolean(options.separateDraft || options.historySelection || options.handoffId)
+      const speed = activate && !separateDraft ? bindDraftComposerSpeed(t.id, get()) : undefined
+      if (activate && !separateDraft) adoptBlankComposerDraft(get(), t.id)
       set((s) => ({
-        ...(activate ? { activeThreadId: t.id } : {}),
+        // For handoffs, let selectThread park the original projection before committing the new ID.
+        ...(activate && !separateDraft ? { activeThreadId: t.id, ...speed } : {}),
         ...(pickedAgentId && !options.agentId ? { composerAgentId: '' } : {}),
         ...(isAdeThread
           ? {
@@ -292,7 +312,9 @@ export function createThreadCreationActions(
       // The thread has no history yet: an empty seeded page lets selectThread
       // skip its timeline round trips and enable the composer at once.
       if (activate) seedEmptyThreadSnapshot(t)
-      if (activate) await get().selectThread(t.id)
+      if (activate && separateDraft) {
+        await get().selectThread(t.id, { selectionGuard: () => get().activeThreadId === t.id || activationAllowed() })
+      } else if (activate) await get().selectThread(t.id)
       timing.step('select')
       if (workspaceIntent?.isolation === 'worktree') {
         await get().requestAdeThreadWorkspace(t.id, workspaceIntent.startFrom)
@@ -352,6 +374,9 @@ export function createThreadCreationActions(
   recoverActiveTurn: async (options) => {
     const state = get()
     if (!state.activeThreadId) return false
+    const stop = currentStop(mainRun(state))
+    // A pre-admission idle snapshot cannot prove a pending start was cancelled.
+    if (stop && !state.currentTurnId) return true
     const { activeThreadId } = state
     return runThreadRecovery(
       activeThreadId,
@@ -363,14 +388,15 @@ export function createThreadCreationActions(
     const recoveryGeneration = ++runtime.threadSelectionGeneration
     const recoveryStillCurrent = (): boolean =>
       recoveryGeneration === runtime.threadSelectionGeneration &&
-      get().activeThreadId === activeThreadId
+      get().activeThreadId === activeThreadId && get().currentTurnId === state.currentTurnId &&
+      get().busy === state.busy
     const p = getProvider()
     sseAbortRef.current?.abort()
     sseAbortRef.current = null
     clearBusyWatchdog()
-    set({ error: runtimeStreamRecoveringMessage() })
+    set({ error: runtimeStreamRecoveringMessage(), ...(state.busy ? { busyUnconfirmed: true } : {}) })
     try {
-      const forceTimeline = options?.forceTimeline === true ||
+      const forceTimeline = Boolean(stop) || options?.forceTimeline === true ||
         consumeThreadTimelineHydration(activeThreadId)
       if (!forceTimeline && state.blocks.length > 0 && state.lastSeq >= 0) {
         try {
@@ -473,12 +499,19 @@ export function createThreadCreationActions(
       // currentTurnId from a previous recovery attempt must not win over it.
       const currentTurnId = activeTurn !== undefined
         ? activeTurn?.id ?? null : busy ? latestTurnId ?? state.currentTurnId ?? null : null
+      if (stop && !busy && activeTurn !== null && !(latestTurnId === state.currentTurnId &&
+        ['completed', 'failed', 'aborted'].includes(latestTurnStatus ?? ''))) {
+        throw new Error('Runtime did not confirm the turn status')
+      }
       const runtimeQueue = await fetchRuntimeQueuedTurnsBestEffort(p, activeThreadId)
       if (!recoveryStillCurrent()) return get().busy
-      const queuedMessages = reconcileQueuedMessages(
+      const reconciled = reconcileQueuedMessages(
         get().queuedMessages,
         { busy, turnId: currentTurnId, blocks }, runtimeQueue
       )
+      const completedNaturally = latestTurnId === state.currentTurnId && latestTurnStatus === 'completed'
+      const queuedMessages = stop && !busy && !completedNaturally
+        ? pauseQueuedMessagesForInterrupt(reconciled) : reconciled
 
       const before = get()
       set((snapshot) => {
@@ -510,6 +543,10 @@ export function createThreadCreationActions(
           ...restoredLiveProjection(latestSeq, busy ? liveProjection : undefined),
           error: busy ? runtimeStreamRecoveringMessage() : null,
           busy,
+          ...(!busy || currentTurnId !== state.currentTurnId ||
+            (stop?.phase === 'unconfirmed' && stop === snapshot.turnStop) ? { turnStop: null } : {}),
+          ...(stop && !busy && state.currentTurnId
+            ? { lastSettledTurnId: `${activeThreadId}:${state.currentTurnId}` } : {}),
           // Recovery re-read a persisted snapshot; its running claim stays
           // unconfirmed until the live stream proves the turn is alive.
           busyUnconfirmed: busy,

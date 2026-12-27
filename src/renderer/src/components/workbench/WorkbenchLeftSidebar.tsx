@@ -8,7 +8,7 @@ import type { RegisteredContribution } from '../../extensions/contribution-regis
 import { ExtensionViewOutlet } from '../../extensions/ControlledContributionSurfaces'
 import { normalizeWorkbenchRoute } from './workbench-route'
 import { workbenchDividerClassName } from './workbench-divider'
-import { useRemoteMobileLayout } from '../../lib/remote-mobile'
+import { useDialogFocus } from '../use-dialog-focus'
 import { useWardrobeRoute } from '../wardrobe/wardrobe-route'
 import { useArtifactLibraryStore } from '../../artifacts/artifact-library-store'
 
@@ -16,6 +16,8 @@ type CodeSidebarProps = ComponentProps<typeof Sidebar>
 
 export type WorkbenchLeftSidebarProps = {
   collapsed: boolean
+  drawer?: boolean
+  remoteMobile?: boolean
   width: number
   route: string
   codeThreads: CodeSidebarProps['threads']
@@ -32,8 +34,6 @@ export type WorkbenchLeftSidebarProps = {
   runtimeReady: boolean
   threadSearch: string
   showArchivedThreads: boolean
-  focusModeEnabled: boolean
-  onFocusModeChange: CodeSidebarProps['onFocusModeChange']
   onThreadSearchChange: CodeSidebarProps['onThreadSearchChange']
   onSelectThread: CodeSidebarProps['onSelectThread']
   onRenameThread: CodeSidebarProps['onRenameThread']
@@ -65,7 +65,7 @@ export type WorkbenchLeftSidebarProps = {
   onWorkflowOpen: CodeSidebarProps['onWorkflowOpen']
   onNewConversation: CodeSidebarProps['onNewConversation']
   onBeginResize: PointerEventHandler<HTMLDivElement>
-  /** Remote-mobile drawer: backdrop tap or navigation action closes the drawer. */
+  /** Responsive drawer: backdrop tap or navigation action closes the drawer. */
   onBackdropClose?: () => void
   /** Windows fused 52px topbar renders the top bar and mode tabs above the sidebar. */
   windowsFusedTopBar?: boolean
@@ -77,6 +77,8 @@ function SidebarFallback(): ReactElement {
 
 export function WorkbenchLeftSidebar({
   collapsed,
+  drawer = false,
+  remoteMobile = false,
   width,
   route,
   codeThreads,
@@ -91,8 +93,6 @@ export function WorkbenchLeftSidebar({
   runtimeReady,
   threadSearch,
   showArchivedThreads,
-  focusModeEnabled,
-  onFocusModeChange,
   onThreadSearchChange,
   onSelectThread,
   onRenameThread,
@@ -118,7 +118,7 @@ export function WorkbenchLeftSidebar({
   windowsFusedTopBar = false
 }: WorkbenchLeftSidebarProps): ReactElement | null {
   const { t } = useTranslation('common')
-  const remoteMobile = useRemoteMobileLayout()
+  const dialog = useDialogFocus(onBackdropClose, drawer && !collapsed)
   // The wardrobe page keeps the sidebar of the mode it was opened from.
   const wardrobeFromWork = useWardrobeRoute((state) => state.returnRoute === 'write')
   // The artifact library opened from Work keeps Work's sidebar and space switcher.
@@ -126,18 +126,18 @@ export function WorkbenchLeftSidebar({
   if (collapsed) return null
   const normalizedRoute = normalizeWorkbenchRoute(route)
   const wardrobe = normalizedRoute === 'wardrobe'
-  // On a phone the sidebar is an overlay drawer: navigation actions and the
+  // On narrow surfaces the sidebar is an overlay: navigation actions and the
   // backdrop both collapse it again (onBackdropClose toggles collapsed state).
   const close = (): void => { onBackdropClose?.() }
   const wrapClose = <A extends unknown[], R>(fn: (...args: A) => R) =>
-    remoteMobile ? (...args: A): R => { const result = fn(...args); close(); return result } : fn
+    drawer ? (...args: A): R => { const result = fn(...args); close(); return result } : fn
   const wrapCloseOpt = <A extends unknown[], R>(fn?: (...args: A) => R) =>
-    remoteMobile && fn ? (...args: A): R => { const result = fn(...args); close(); return result } : fn
+    drawer && fn ? (...args: A): R => { const result = fn(...args); close(); return result } : fn
   const content = (
     <div
       data-workbench-left-sidebar
-      className={remoteMobile ? 'h-full min-h-0 w-full' : 'min-h-0 shrink-0'}
-      style={remoteMobile ? undefined : { width }}
+      className={drawer ? 'h-full min-h-0 w-full' : 'min-h-0 shrink-0'}
+      style={drawer ? undefined : { width }}
     >
       {extensionView ? (
         <ExtensionViewOutlet
@@ -153,14 +153,12 @@ export function WorkbenchLeftSidebar({
           <WriteSidebar
             activeView="write"
             connectPhoneSidebarOpen={connectPhoneSidebarOpen}
-            focusModeEnabled={focusModeEnabled}
             onCodeOpen={wrapClose(onCodeOpen)}
             onWriteOpen={wrapClose(onWriteOpen)}
-            onFocusModeChange={onFocusModeChange}
             onOpenSettings={wrapClose(onOpenSettings)}
             onToggleConnectPhone={onToggleConnectPhone}
             onToggleTheme={onToggleTheme}
-            windowsFusedTopBar={windowsFusedTopBar && !remoteMobile}
+            windowsFusedTopBar={windowsFusedTopBar && !drawer}
           />
         </Suspense>
       ) : (
@@ -188,8 +186,6 @@ export function WorkbenchLeftSidebar({
           onOpenPlugins={wrapClose(onOpenPlugins)}
           onOpenExtensions={wrapClose(onOpenExtensions)}
           onToggleTheme={onToggleTheme}
-          focusModeEnabled={focusModeEnabled}
-          onFocusModeChange={onFocusModeChange}
           onToggleConnectPhone={onToggleConnectPhone}
           onCodeOpen={wrapClose(onCodeOpen)}
           onWriteOpen={wrapClose(onWriteOpen)}
@@ -197,21 +193,21 @@ export function WorkbenchLeftSidebar({
           onBoardOpen={wrapCloseOpt(onBoardOpen)}
           onWorkflowOpen={wrapClose(onWorkflowOpen)}
           onNewConversation={wrapClose(onNewConversation)}
-          windowsFusedTopBar={windowsFusedTopBar && !remoteMobile}
+          windowsFusedTopBar={windowsFusedTopBar && !drawer}
         />
       )}
     </div>
   )
-  if (remoteMobile) {
+  if (drawer) {
     return (
-      <div className="ds-no-drag fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={t('paletteSectionNavigation')}>
+      <div {...dialog} className="ds-nav-drawer ds-no-drag fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={t('paletteSectionNavigation')}>
         <button
           type="button"
           className="absolute inset-0 bg-black/45"
           onClick={close}
           aria-label={t('sidebarCollapse')}
         />
-        <div className="ds-sidebar-surface absolute inset-y-0 left-0 flex w-[min(85vw,320px)] min-w-0 flex-col shadow-2xl">
+        <div className="ds-sidebar-surface absolute inset-y-0 left-0 flex w-[min(88%,320px)] min-w-0 flex-col shadow-2xl">
           {content}
         </div>
       </div>

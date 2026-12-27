@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { ChevronDown, Compass, Newspaper, Rss, Trophy } from 'lucide-react'
+import { ChevronDown, Newspaper, Rss, Sparkles, Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WritePaperViewId } from '../../../write/write-workspace-store-types'
 import { openPaperView, startWorkPaperSearch } from '../../../write/work-session-actions'
@@ -18,14 +18,13 @@ const FEEDS: Array<{ id: WritePaperViewId; labelKey: string; Icon: typeof Rss }>
 export function PaperLibraryFeedsMenu(): ReactElement {
   const { t } = useTranslation('common')
   return (
-    <div className="flex items-center gap-1.5">
+    <>
       <button type="button" data-testid="paper-library-find" onClick={() => void startWorkPaperSearch()}
-        className="inline-flex h-[34px] items-center gap-1.5 rounded-full bg-accent/10 px-3.5 text-[12.5px] font-semibold text-accent transition hover:bg-accent/15">
-        <Compass className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
-        {t('workPaperSearchChip')}
+        title={t('writePaperSearchAgentHint')} className="papers-button is-quiet">
+        <Sparkles size={16} aria-hidden />{t('writePaperSearchTabAgent')}
       </button>
       <RoomPopover label={t('paperLibraryFeeds')} align="end" width={200}
-        className="inline-flex h-[34px] items-center gap-1 rounded-full bg-ds-hover px-3 text-[12.5px] text-ds-ink transition hover:brightness-[0.97]"
+        className="papers-button is-quiet"
         trigger={<><Rss className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />{t('paperLibraryFeeds')}<ChevronDown className="h-3 w-3 text-ds-faint" strokeWidth={2} aria-hidden="true" /></>}>
         {(close) => (
           <div className="rooms-menu-list">
@@ -37,6 +36,6 @@ export function PaperLibraryFeedsMenu(): ReactElement {
           </div>
         )}
       </RoomPopover>
-    </div>
+    </>
   )
 }

@@ -1,10 +1,19 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { WriteAssistantPanel } from './WriteAssistantPanel'
+
+// Server rendering normally reads Zustand's startup snapshot rather than the
+// composer state set in each test. Select from the live store as the client does.
+vi.mock('../../store/chat-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../store/chat-store')>()
+  const store = actual.useChatStore
+  const select = (selector: (state: ReturnType<typeof store.getState>) => unknown) => selector(store.getState())
+  return { ...actual, useChatStore: Object.assign(select, store) }
+})
 
 describe('WriteAssistantPanel', () => {
   it('forwards enabled runtime Skills to the compact composer', () => {
@@ -131,6 +140,7 @@ describe('WriteAssistantPanel', () => {
 
   it('shows the model, reasoning and Fast state in one composer control', () => {
     useChatStore.setState({
+      composerSpeedTier: 'priority',
       activeThreadId: 'thr_write',
       activeThreadGoal: null,
       route: 'write',

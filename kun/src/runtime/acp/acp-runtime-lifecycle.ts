@@ -110,12 +110,9 @@ export async function acquireAcpConnection(
       identity: input.identity,
       debug: deps.debug
     })
-    host.attach(conn)
-    if (input.signal.aborted) {
-      await conn.close().catch(() => undefined)
-      throw new AcpError('request_aborted', 'turn aborted before initialize')
-    }
     try {
+      host.attach(conn)
+      if (input.signal.aborted) throw new AcpError('request_aborted', 'turn aborted before initialize')
       await conn.initialize({ fileWrites: input.definition.acpClientWrites !== false })
     } catch (error) {
       await conn.close().catch(() => undefined)

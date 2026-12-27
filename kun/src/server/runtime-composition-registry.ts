@@ -1,3 +1,5 @@
+import { toolGroupProvider } from '../adapters/tool/tool-group-provider.js'
+import { codeModeProvider } from '../adapters/tool/code-mode-tool-provider.js'
 import { nativeAgentNetworkEnv } from '../harness/native-agent-network.js'
 import { acpSessionCatalog } from '../harness/acp-model-catalog.js'
 import {
@@ -444,6 +446,8 @@ export function createRuntimeRegistry(
       () => core.activeOptions.lab?.conversationVisualization,
       delegationRuntime
     ),
+    toolGroupProvider(),
+    codeModeProvider(() => core.activeOptions.lab?.codeMode?.enabled),
     ...buildConversationVisualizationToolProvider(
       () => core.activeOptions.lab?.conversationVisualization
     ),

@@ -11,6 +11,7 @@
   background: var(--ds-surface-subtle);
   color: var(--ds-text);
 }
+.ds-worker-avatar[data-size='20'] { border-radius: 5px; }
 .ds-worker-avatar[data-size='24'] { border-radius: 6px; }
 
 /* The "needs you" group reads as one tinted block above the working and finished rows. */

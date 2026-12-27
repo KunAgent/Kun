@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatBlock, NormalizedThread } from '../agent/types'
 import { buildThreadEventSink } from './chat-store-runtime'
+import { dispatchKunRuntimeEvents } from '../agent/kun-mapper-events'
+import { subscribeQuotaFailures, type QuotaTurn } from './quota-handoff-events'
 import type { ChatState, ChatStoreSet } from './chat-store-types'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { LIVE_OFFICE_PREVIEW_EVENT } from '../lib/live-office-preview'
@@ -434,6 +436,29 @@ describe('thread event sink binding', () => {
     expect(getState().unreadThreadIds).toEqual({})
     expect(showTurnCompleteNotification).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+
+  it('signals a local quota failure once after settlement, even with a message-less terminal event', async () => {
+    vi.stubGlobal('window', { kunGui: {} })
+    const identity = { threadId: 'thread-current', turnId: 'turn-current' }
+    const turn: QuotaTurn = { ...identity, mode: 'agent', harnessId: 'kun', model: 'm', providerId: 'p',
+      accountId: 'a', credentialMode: '', execution: {} }
+    const { get, set } = makeSinkHarness({ route: 'chat', sideConversations: {}, sidePanel: { open: false, activeSideId: null } })
+    const received = vi.fn((event: QuotaTurn) => [event, get().busy, get().lastSettledTurnId])
+    const off = subscribeQuotaFailures(received)
+    try {
+      const sink = buildThreadEventSink(set, get, { threadId: identity.threadId, quotaTurn: turn,
+        getThreadDetail: vi.fn(async () => ({ blocks: [], latestSeq: 0 })) })
+      const failure = { kind: 'error', ...identity, seq: 1, message: 'Provider returned 429',
+        modelRequestFailure: { requestState: 'provider_responded', model: 'm', providerId: 'p', reason: 'quota' } } as const
+      await dispatchKunRuntimeEvents([failure], sink, vi.fn())
+      expect(received).not.toHaveBeenCalled()
+      const terminal = { kind: 'turn_failed', ...identity, seq: 2 }
+      await dispatchKunRuntimeEvents([terminal], sink, vi.fn())
+      await dispatchKunRuntimeEvents([{ ...terminal, seq: 3 }], sink, vi.fn())
+      expect(received).toHaveBeenCalledTimes(1)
+      expect(received.mock.results[0].value).toEqual([turn, false, 'thread-current:turn-current'])
+    } finally { off(); vi.unstubAllGlobals() }
   })
 
   it('marks a hidden terminal runtime failure as failed attention', () => {

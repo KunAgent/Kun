@@ -49,7 +49,8 @@ export type CompatModelClientConfig = {
   /** Optional proxy URL used only for model HTTP requests. */
   modelProxyUrl?: string
   authType?: 'api-key' | 'oauth' | 'subscription' | 'none'
-  codexTransport?: 'http' | 'observe' | 'websocket'
+  codexTransport?: 'auto' | 'http' | 'observe' | 'websocket'
+  codexMcpSchemaThreshold?: number | false
   /** Maximum number of messages to send. Defaults to the entire history. */
   historyLimit?: number
   /** When true, the client requests a non-streaming response. */

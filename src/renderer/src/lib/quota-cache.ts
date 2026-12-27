@@ -57,7 +57,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 
 export class QuotaCache<T> implements Staleable {
   private readonly entries = new Map<string, QuotaCacheEntry<T>>()
-  private readonly inflight = new Map<string, { promise: Promise<T>; force: boolean }>()
+  private readonly inflight = new Map<string, { promise: Promise<T>; force: boolean; preview?: QuotaCacheEntry<T> }>()
   private readonly listeners = new Set<() => void>()
 
   private readonly readStates = new Map<string, QuotaReadState>()
@@ -88,6 +88,9 @@ export class QuotaCache<T> implements Staleable {
     return entry && this.now() - entry.fetchedAt <= QUOTA_MAX_STALE_MS ? entry : undefined
   }
 
+  /** A partial answer belongs only to its live request. It never satisfies load() or renews the TTL. */
+  preview = (key: string): QuotaCacheEntry<T> | undefined => this.inflight.get(key)?.preview
+
   isFresh(entry: QuotaCacheEntry<T>): boolean {
     return !entry.stale && this.now() - entry.fetchedAt < QUOTA_FRESH_MS
   }
@@ -97,7 +100,7 @@ export class QuotaCache<T> implements Staleable {
    * for the same key share one request. Normally a forced read replaces a plain
    * one, unless the caller opts to wait for the existing request.
    */
-  load(key: string, fetcher: () => Promise<T>, force = false, joinPending = false): Promise<T> {
+  load(key: string, fetcher: (publishPreview: (value: T) => void) => Promise<T>, force = false, joinPending = false): Promise<T> {
     const held = this.peek(key)
     if (!force && held && this.isFresh(held)) return Promise.resolve(held.value)
     const pending = this.inflight.get(key)
@@ -111,7 +114,13 @@ export class QuotaCache<T> implements Staleable {
       this.setReadState(key, { fetching: false, manual: false, order: writeOrder, manualAt, failedAt })
       return true
     }
-    const promise: Promise<T> = (async () => fetcher())().then((value) => {
+    const publishPreview = (value: T): void => {
+      const request = this.inflight.get(key)
+      if (!request || request.promise !== promise) return
+      request.preview = { value, fetchedAt: this.now(), writeOrder, stale: true }
+      this.notify()
+    }
+    const promise: Promise<T> = (async () => fetcher(publishPreview))().then((value) => {
       if (settle()) this.write(key, value, force, writeOrder)
       return value
     }, (error: unknown) => {

@@ -9,7 +9,8 @@ const { accessMock, existsSyncMock, spawnMock } = vi.hoisted(() => ({
   spawnMock: vi.fn()
 }))
 
-vi.mock('node:child_process', () => ({
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
   spawn: spawnMock
 }))
 vi.mock('../../process/owned-process.js', () => ({
@@ -47,7 +48,7 @@ import { resolveServerCommand } from './lsp-servers.js'
 type MockProcess = EventEmitter & {
   stdout: EventEmitter
   stderr: EventEmitter
-  stdin: { write: ReturnType<typeof vi.fn> }
+  stdin: EventEmitter & { write: ReturnType<typeof vi.fn> }
   kill: ReturnType<typeof vi.fn>
 }
 
@@ -58,12 +59,12 @@ function createMockProcess(
   proc.stdout = new EventEmitter()
   proc.stderr = new EventEmitter()
   proc.kill = vi.fn()
-  proc.stdin = {
+  proc.stdin = Object.assign(new EventEmitter(), {
     write: vi.fn((chunk: string) => {
       onWrite?.(chunk, proc)
       return true
     })
-  }
+  })
   return proc
 }
 
@@ -229,6 +230,42 @@ describe('LSP session cooldown', () => {
 })
 
 describe('LSP shutdown', () => {
+  it.each(['stdin', 'stdout', 'stderr'] as const)('isolates %s errors and releases pending requests once', async (stream) => {
+    existsSyncMock.mockReturnValue(true)
+    const proc = createMockProcess()
+    spawnMock.mockReturnValue(proc)
+    const acquiring = acquireLspSession(`/workspace/error-${stream}`, 'typescript')
+    await vi.waitFor(() => expect(proc.stdin.write).toHaveBeenCalled())
+    proc[stream].emit('error', new Error('EPIPE'))
+    proc[stream].emit('error', new Error('EIO'))
+    await expect(acquiring).rejects.toThrow('LSP session closed')
+    expect(proc.kill).toHaveBeenCalledOnce()
+  })
+
+  it.each(['X'.repeat(16_385), 'Content-Length: 9999999999\r\n\r\n'])('rejects oversized frames before buffering the payload', async (header) => {
+    existsSyncMock.mockReturnValue(true)
+    const proc = createMockProcess()
+    spawnMock.mockReturnValue(proc)
+    const acquiring = acquireLspSession(`/workspace/size-${header.length}`, 'typescript')
+    await vi.waitFor(() => expect(proc.stdin.write).toHaveBeenCalled())
+    proc.stdout.emit('data', Buffer.from(header))
+    await expect(acquiring).rejects.toThrow('LSP session closed')
+    expect(proc.kill).toHaveBeenCalledOnce()
+  })
+
+  it('accepts a UTF-8 initialization reply split at every byte', async () => {
+    existsSyncMock.mockReturnValue(true)
+    const proc = createMockProcess()
+    spawnMock.mockReturnValue(proc)
+    const acquiring = acquireLspSession('/workspace/split', 'typescript')
+    await vi.waitFor(() => expect(proc.stdin.write).toHaveBeenCalled())
+    const body = JSON.stringify({ jsonrpc: '2.0', id: '1', result: { name: '测试' } })
+    for (const byte of Buffer.from(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)) {
+      proc.stdout.emit('data', Buffer.from([byte]))
+    }
+    await expect(acquiring).resolves.toMatchObject({ initialized: true })
+  })
+
   it('terminates a language server even while initialization is pending', async () => {
     accessMock.mockRejectedValue(new Error('missing local install'))
     vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')

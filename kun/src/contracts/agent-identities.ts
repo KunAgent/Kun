@@ -19,7 +19,9 @@ export const AgentCapabilityOverrides = z.object({
   skillsEnabled: z.boolean().optional()
 }).strict()
 export const AgentMemorySettings = z.object({
-  readEnabled: z.boolean().default(true), captureEnabled: z.boolean().default(true)
+  readEnabled: z.boolean().default(true), captureEnabled: z.boolean().default(true),
+  /** Opt-in: a bounded review using the Agent's configured model while idle. */
+  idleReviewEnabled: z.boolean().optional()
 }).strict()
 export const AgentSetupStateSchema = z.object({
   status: z.enum(['pending', 'completed', 'skipped']),

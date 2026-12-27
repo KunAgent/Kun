@@ -40,6 +40,7 @@ vi.mock('electron', () => ({
 }))
 
 import { ClipboardItem, clipboard, dialog, nativeImage } from 'electron'
+import { WorkspaceEncodingHints } from './workspace-encoding-hints'
 
 import {
   createWorkspaceDirectory,
@@ -162,6 +163,106 @@ describe('workspace-service boundary checks', () => {
       })
       expect(result.entries[1].mtimeMs).toBeTypeOf('number')
     }
+  })
+
+  it.each([
+    ['utf-8', '中文', '中文稿', 'efbbbfe4b8ade69687', 'efbbbfe4b8ade69687e7a8bf'],
+    ['utf-16le', '中文', '中文稿', 'fffe2d4e8765', 'fffe2d4e87653f7a'],
+    ['utf-16be', '中文', '中文稿', 'feff4e2d6587', 'feff4e2d65877a3f'],
+    ['utf-16le', 'test', 'test!', '7400650073007400', '74006500730074002100'],
+    ['utf-16be', 'test', 'test!', '0074006500730074', '00740065007300740021'],
+    ['gb18030', '中文', '中文😀', 'd6d0cec4', 'd6d0cec49439fc36'],
+    ['windows-1252', 'café\n', 'café €\n', '636166e90a', '636166e920800a']
+  ])('checks and saves %s with the original byte order and BOM (%s)', async (encoding, text, content, before, after) => {
+    const path = join(workspaceRoot, 'encoded.md')
+    await writeFile(path, Buffer.from(before, 'hex'))
+    const read = await readWorkspaceFile({ workspaceRoot, path })
+    expect(read).toMatchObject({ ok: true, encoding, content: text, truncated: false })
+    if (!read.ok) return
+    const request = { workspaceRoot, path, expectedContent: read.content, expectedEncoding: read.encoding, content }
+    expect(await writeWorkspaceFile(request)).toMatchObject({ ok: true })
+    expect((await readFile(path)).toString('hex')).toBe(after)
+    expect(await readWorkspaceFile({ workspaceRoot, path })).toMatchObject({ ok: true, encoding, content })
+    expect(await writeWorkspaceFile(request)).toMatchObject({ ok: false, code: 'modified_on_disk' })
+    expect((await readFile(path)).toString('hex')).toBe(after)
+  })
+
+  it.each([
+    ['utf-16le', '7400650073007400', 'Hi', '48006900'],
+    ['utf-16le', '7400650073007400', '中文', '2d4e8765'],
+    ['utf-16be', '0074006500730074', '中文', '4e2d6587'],
+    ['windows-1252', '636166e90a', 'éé', 'e9e9'],
+    ['gb18030', 'd6d0cec4', 'abc', '616263']
+  ])('reopens an ambiguous %s revision after a restart (%s → %s)', async (encoding, before, content, after) => {
+    const path = join(workspaceRoot, 'short.md')
+    const cache = join(rootDir, 'profile', 'hints.json')
+    const hints = new WorkspaceEncodingHints(cache)
+    const file = { workspaceRoot, path }
+    await writeFile(path, Buffer.from(before, 'hex'))
+    const read = await readWorkspaceFile(file, hints)
+    if (!read.ok) throw new Error(read.message)
+    expect(read.encoding).toBe(encoding)
+    expect(await writeWorkspaceFile({ ...file, expectedContent: read.content, expectedEncoding: read.encoding, content }, hints)).toMatchObject({ ok: true })
+    expect((await readFile(path)).toString('hex')).toBe(after)
+    const restarted = new WorkspaceEncodingHints(cache)
+    expect(await readWorkspaceFile(file, restarted)).toMatchObject({ ok: true, encoding, content })
+    expect(await readFile(cache, 'utf8')).not.toContain(path)
+    expect(await writeWorkspaceFile({ ...file, expectedContent: content, content: '', convertToUtf8: true }, restarted)).toMatchObject({ ok: true })
+    expect(await readWorkspaceFile(file, new WorkspaceEncodingHints(cache))).toMatchObject({ ok: true, encoding: 'utf-8', content: '' })
+    await writeFile(path, '外部更新')
+    expect(await readWorkspaceFile(file, restarted)).toMatchObject({ ok: true, encoding: 'utf-8', content: '外部更新' })
+    await writeFile(path, Buffer.from([0, 0, 0, 0]))
+    expect(await readWorkspaceFile(file, restarted)).toMatchObject({ ok: false, code: 'binary' })
+  })
+
+  it('reopens only a lossless complete revision and checks the baseline before converting it to UTF-8', async () => {
+    const file = { workspaceRoot, path: join(workspaceRoot, 'legacy.md') }
+    await writeFile(file.path, Buffer.from([0xe9, 0xe9]))
+    expect(await readWorkspaceFile({ ...file, encoding: 'windows-1252', rememberEncoding: true })).toMatchObject({ ok: true, content: 'éé' })
+    expect(await readWorkspaceFile({ ...file, encoding: 'utf-8', rememberEncoding: true })).toMatchObject({ ok: false })
+    expect(await readWorkspaceFile(file)).toMatchObject({ ok: true, content: 'éé', encoding: 'windows-1252' })
+    const convert = { ...file, convertToUtf8: true, content: 'éé 草稿' }
+    expect(await writeWorkspaceFile(convert)).toMatchObject({ ok: false })
+    expect(await writeWorkspaceFile({ ...convert, expectedContent: 'wrong' })).toMatchObject({ ok: false, code: 'modified_on_disk' })
+    expect(await readFile(file.path)).toEqual(Buffer.from([0xe9, 0xe9]))
+    expect(await writeWorkspaceFile({ ...convert, expectedContent: 'éé' })).toMatchObject({ ok: true })
+    expect(await readFile(file.path, 'utf8')).toBe(convert.content)
+    expect(await readWorkspaceFile(file)).toMatchObject({ ok: true, content: convert.content, encoding: 'utf-8' })
+  })
+
+  it('keeps the original bytes for unencodable edits and lossy previews', async () => {
+    const path = join(workspaceRoot, 'lossy.md')
+    for (const bytes of [Buffer.from('636166e90a', 'hex'), Buffer.from('fffe4100ab', 'hex')]) {
+      await writeFile(path, bytes)
+      const read = await readWorkspaceFile({ workspaceRoot, path })
+      if (!read.ok) throw new Error(read.message)
+      const result = await writeWorkspaceFile({ workspaceRoot, path, expectedContent: read.content, content: '中文' })
+      expect(result).toMatchObject({ ok: false, code: 'encoding_error' })
+      expect(await readFile(path)).toEqual(bytes)
+    }
+  })
+
+  it('detects a checked legacy baseline without a hint and preserves the encoding across ASCII edits', async () => {
+    const path = join(workspaceRoot, 'legacy.md')
+    await writeFile(path, Buffer.from('d6d0cec4', 'hex'))
+    expect(await writeWorkspaceFile({ workspaceRoot, path, expectedContent: '中文', content: 'abc' })).toMatchObject({ ok: true })
+    expect(await writeWorkspaceFile({ workspaceRoot, path, expectedContent: 'abc', expectedEncoding: 'gb18030', content: '中文' })).toMatchObject({ ok: true })
+    expect((await readFile(path)).toString('hex')).toBe('d6d0cec4')
+  })
+
+  it('protects a Markdown baseline against external changes, concurrent writers and deletion', async () => {
+    const path = join(workspaceRoot, 'chapter.md')
+    const save = (content: string) => writeWorkspaceFile({ path, workspaceRoot, expectedContent: 'first', content })
+    await writeFile(path, 'other')
+    expect(await save('local')).toMatchObject({ ok: false, code: 'modified_on_disk' })
+    expect(await readFile(path, 'utf8')).toBe('other')
+    await writeFile(path, '\ufefffirst')
+    const results = await Promise.all([save('second'), save('third')])
+    expect(results.filter((r) => r.ok)).toHaveLength(1)
+    expect(await readFile(path, 'utf8')).toMatch(/^\ufeff(second|third)$/)
+    await rm(path)
+    expect(await save('local')).toMatchObject({ ok: false, code: 'modified_on_disk' })
+    await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('creates and saves files within the selected workspace', async () => {
@@ -562,6 +663,15 @@ describe('workspace-service boundary checks', () => {
     expect(result.dataBase64).toBe(pdfBytes.toString('base64'))
     expect(result.size).toBe(pdfBytes.length)
     expect(result.mtimeMs).toBeGreaterThan(0)
+  })
+
+  it('refuses a PDF above the thumbnail budget but still allows an explicit open', async () => {
+    const path = join(workspaceRoot, 'thumb.pdf')
+    await writeFile(path, '%PDF-1.4\n%%EOF')
+    const preview = await readWorkspacePdf({ path, workspaceRoot, maxBytes: 4 })
+    expect(preview).toMatchObject({ ok: false, message: expect.stringContaining('too large') })
+    expect(preview).not.toHaveProperty('dataBase64')
+    expect((await readWorkspacePdf({ path, workspaceRoot })).ok).toBe(true)
   })
 
   it('rejects non-PDF files from the PDF reader', async () => {

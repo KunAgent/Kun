@@ -7,6 +7,8 @@ import { makeUserItem, makeAssistantTextItem } from '../../domain/item.js'
 import { delegatedHistoryDigest } from '../../runtime/delegated-session-binding.js'
 import { FileSessionStore } from './file-session-store.js'
 import { ItemsCache } from './file-session-items-cache.js'
+import { FileSessionItemIndex } from './file-session-item-index.js'
+import * as jsonl from './file-session-jsonl.js'
 import { replayLiveItemDeltas } from './file-session-live-items.js'
 
 const roots: string[] = []
@@ -19,6 +21,38 @@ afterEach(async () => {
 const user = makeUserItem({ id: 'user', threadId: 'thread', turnId: 'one', text: 'hi' })
 const live = makeAssistantTextItem({ id: 'live', threadId: 'thread', turnId: 'one', text: 'live', status: 'running' })
 const other = makeUserItem({ id: 'other', threadId: 'thread', turnId: 'two', text: 'next' })
+
+test('full, snapshot and fallback page hits do not size the history again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kun-cache-hit-')); roots.push(root)
+  const s = new FileSessionStore({ dataDir: root }); stores.push(s)
+  await s.appendItem('thread', user)
+  await s.loadItems('thread')
+  await s.checkpointLiveItem('thread', live, 1)
+  const size = vi.spyOn(jsonl, 'serializedArrayBytesUpTo')
+  vi.spyOn(FileSessionItemIndex.prototype, 'loadPage').mockResolvedValueOnce(null)
+  const copy = await s.loadItems('thread')
+  copy.length = 0
+  expect((await s.loadItemSnapshot('thread')).items).toEqual([user, live])
+  expect((await s.loadItemPage('thread', { turnId: 'one', maxItems: 10, maxBytes: 4096 })).items)
+    .toEqual([user, live])
+  expect(size).not.toHaveBeenCalled()
+  await s.appendItem('thread', other)
+  expect(await s.loadItems('thread')).toEqual([user, other, live])
+  expect(s.itemCacheStats().bytes).toBe(Buffer.byteLength(JSON.stringify([user, other, live])))
+})
+
+test('a committed append fences stale snapshots even if live cleanup fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kun-cleanup-cas-')); roots.push(root)
+  const s = new FileSessionStore({ dataDir: root }); stores.push(s)
+  await s.checkpointLiveItem('thread', live, 1)
+  const before = await s.loadItemSnapshot('thread')
+  vi.spyOn(s.liveItems, 'remove').mockRejectedValueOnce(new Error('cleanup failed'))
+  const completed = makeAssistantTextItem({ id: live.id, threadId: 'thread', turnId: 'one', text: 'live', status: 'completed' })
+  await expect(s.finalizeLiveItem('thread', completed)).rejects.toThrow('cleanup failed')
+  await expect(s.rewriteItemsIfRevision('thread', before.revision, []))
+    .resolves.toMatchObject({ applied: false, reason: 'conflict' })
+  expect(await s.loadItems('thread')).toMatchObject([{ id: live.id, status: 'completed' }])
+})
 
 test('cache hits preserve the live boundary and exact byte count', () => {
   const c = new ItemsCache(4, 4096)

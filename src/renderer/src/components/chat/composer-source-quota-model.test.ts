@@ -52,6 +52,33 @@ describe('formatSourceQuota', () => {
     expect(show(q, 'unknown-model')).toMatchObject({ text: 'Quota not reported', metrics: [] })
   })
 
+  it('separates Codex primary and secondary from Spark, matching whole model tokens', () => {
+    const q = entry([
+      meter('primary', '5h usage', 100), meter('secondary', '7d usage', 60),
+      meter('additional-0-primary', 'Spark - 5h usage', 10), meter('additional-0-secondary', 'Spark - 7d usage', 20)
+    ], { presetId: 'codex' })
+    expect(show(q, 'vendor/GPT-5.3-Codex-Spark')).toMatchObject({ text: '80% left', metrics: [{ percent: 90 }, { percent: 80 }] })
+    expect(show(q, 'gpt-5.3-codex-sparkle').metrics.map((m) => m.percent)).toEqual([0, 40])
+    expect(show({ ...q, metrics: q.metrics.slice(0, 2) }, 'codex-spark').metrics).toEqual([])
+  })
+
+  it('keeps shared Claude windows alongside the selected family only', () => {
+    const q = entry([
+      meter('five-hour', '5h usage', 50), meter('seven-day-sonnet', 'Sonnet', 10),
+      meter('seven-day-opus', 'Opus', 90), meter('seven-day-oauth-apps', 'OAuth apps', 100)
+    ], { presetId: 'claude-subscription' })
+    expect(show(q, 'claude-sonnet-4').text).toBe('50% left')
+    expect(show(q, 'claude-opus-4').text).toBe('10% left')
+  })
+
+  it('explains unverifiable Go ownership even for unsupported or previously cached readings', () => {
+    expect(show(entry([], { presetId: 'opencode-go', status: 'unsupported' }), '', 'zh-CN')).toMatchObject({
+      text: '无法验证额度归属', note: expect.stringContaining('是否属于此账号'), tone: 'muted', metrics: []
+    })
+    const old = entry([meter('weekly', 'Weekly', 99)], { source: 'OpenCode Go subscription usage' })
+    expect(show(old)).toMatchObject({ text: 'Quota ownership unverified', note: expect.stringContaining('cannot verify'), metrics: [] })
+  })
+
   it('does not mix differently named Gemini and MiniMax model buckets', () => {
     const q = entry([
       meter('model-gemini-2.5-flash', 'Gemini 2.5 Flash', 95),
@@ -63,6 +90,22 @@ describe('formatSourceQuota', () => {
     expect(show(q, 'MiniMax-M2.7').metrics.map(({ percent }) => percent)).toEqual([65])
   })
 
+  it('combines shared MiniMax windows with limits specific to the selected chat model', () => {
+    const q = entry([
+      meter('interval-0', 'general interval quota', 15),
+      meter('weekly-0', 'General weekly quota', 40),
+      meter('interval-1', 'MiniMax-M4 interval quota', 60),
+      meter('weekly-2', 'MiniMax-M2.5 weekly quota', 99),
+      meter('interval-3', 'video interval quota', 100)
+    ], { presetId: 'minimax' })
+    expect(show(q, 'MiniMax-M4')).toMatchObject({
+      text: '40% left', metrics: [{ percent: 85 }, { percent: 60 }, { percent: 40 }]
+    })
+    expect(show(q, 'DeepSeek-Flash', 'zh-CN')).toMatchObject({
+      text: '剩余 60%', metrics: [{ label: '区间额度', percent: 85 }, { label: '7天', percent: 60 }]
+    })
+  })
+
   it('prefers a reported total and never sums balances or treats local usage as quota', () => {
     const quota = entry([
       { id: 'paid-balance', label: 'Paid balance', unit: 'USD', remaining: 10 },
@@ -72,7 +115,7 @@ describe('formatSourceQuota', () => {
     ])
     expect(show(quota)).toMatchObject({ text: '$0.00 left', tone: 'normal' })
     expect(show(entry(quota.metrics.slice(0, 2))).text).toBe('Paid balance: $10.00 left')
-    expect(show({ ...quota, presetId: 'opencode-go' })).toMatchObject({ metrics: [], note: 'Local usage is not a provider balance.' })
+    expect(show({ ...quota, source: 'Local usage estimate' })).toMatchObject({ metrics: [], note: 'Local usage is not a provider balance.' })
     expect(show(entry([{ id: 'used', label: 'Used', unit: 'USD', used: 10 }, meter('bad', 'Bad', NaN)])).metrics).toEqual([])
   })
 })

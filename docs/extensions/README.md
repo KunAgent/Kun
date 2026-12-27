@@ -14,6 +14,7 @@ Kun 始终只有一个 Agent runtime：`kun serve`。扩展调用 Agent，或 Ku
 | --- | --- | --- | --- |
 | 工作台应用、后台服务、Agent 流程、完整模型 Provider | Kun Extension（本套文档） | 可以，按入口和权限披露 | Extension Host / Webview |
 | 只改变形象、图标或视觉资源 | UI 外观包 | 否 | 现有 UI Plugin 流程 |
+| 使用已有的 Orca 原包 | [Orca 兼容层](./orca.md) | 取决于执行等级，Worker 需要单独信任 | 桌面扩展中心 → Orca |
 | 向 Agent 暴露外部工具服务 | MCP Server | 由 MCP 服务执行 | 现有 MCP 流程 |
 | 提供提示、说明和可复用工作方法 | Skill | 通常不执行插件代码 | 现有 Skill 流程 |
 

@@ -1,5 +1,6 @@
+import { confirmDialog } from '../../../../lib/confirm-dialog'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { Check, ChevronDown, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   activePageIdOf,
@@ -22,7 +23,7 @@ import {
 } from './canvas-chrome-primitives'
 
 /** Left-most toolbar control: the open page, with a menu to switch and manage pages. */
-export function CanvasPageSwitcher({ compact }: { compact: boolean }): ReactElement {
+export function CanvasPageSwitcher({ compact, iconOnly }: { compact: boolean; iconOnly?: boolean }): ReactElement {
   const { t } = useTranslation('common')
   const doc = useCanvasShapeStore((s) => s.document)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -42,9 +43,9 @@ export function CanvasPageSwitcher({ compact }: { compact: boolean }): ReactElem
   const activeIndex = Math.max(0, pages.findIndex((page) => page.id === activeId))
   const label = t('canvasPageMenu')
 
-  const remove = (pageId: string, index: number): void => {
+  const remove = async (pageId: string, index: number): Promise<void> => {
     const count = pageShapeCount(doc, pageId)
-    if (count > 0 && !window.confirm(t('canvasPageDeleteConfirm', { name: labelOf(index), count }))) return
+    if (count > 0 && !await confirmDialog(t('canvasPageDeleteConfirm', { name: labelOf(index), count }), undefined, t('canvasPageDelete'))) return
     deletePage(pageId)
   }
 
@@ -52,15 +53,18 @@ export function CanvasPageSwitcher({ compact }: { compact: boolean }): ReactElem
     <div ref={rootRef} className="relative flex items-center" data-canvas-page-switcher="true">
       <button
         type="button"
-        className={`${canvasChromeButtonClass(open, compact)} w-auto max-w-[160px] gap-1 px-2 text-[12.5px] font-medium`}
+        className={iconOnly ? canvasChromeButtonClass(open, compact)
+          : `${canvasChromeButtonClass(open, compact)} w-auto max-w-[160px] gap-1 px-2 text-[12.5px] font-medium`}
         onClick={() => setOpen((current) => !current)}
-        title={label}
+        title={iconOnly ? `${label} · ${labelOf(activeIndex)}` : label}
         aria-label={label}
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        <span className="truncate">{labelOf(activeIndex)}</span>
-        <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
+        {iconOnly ? <Layers size={16} /> : <>
+          <span className="truncate">{labelOf(activeIndex)}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
+        </>}
       </button>
       {open ? (
         <div role="menu" aria-label={label} className={`${CANVAS_CHROME_MENU} left-0 top-full mt-2 w-64`}>

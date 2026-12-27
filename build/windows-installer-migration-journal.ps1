@@ -397,7 +397,7 @@ function Read-Journal {
   if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) {
     return $null
   }
-  $journal = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+  $journal = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json
   $schemaVersion = if ($null -eq $journal.PSObject.Properties['SchemaVersion']) {
     0
   } else {
@@ -436,7 +436,7 @@ function Clear-StaleEmptyJournalForPrepare {
   if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) {
     return
   }
-  $raw = Get-Content -LiteralPath $journalPath -Raw
+  $raw = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8
   if ([string]::IsNullOrWhiteSpace($raw)) {
     return
   }

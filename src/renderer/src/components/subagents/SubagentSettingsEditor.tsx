@@ -10,7 +10,6 @@ import type {
 } from '@shared/app-settings'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { useChatStore } from '../../store/chat-store'
-import { AgentKun } from './AgentKun'
 import { BUILTIN_AGENT_CATALOG } from '../../../../../kun/src/delegation/builtin-agent-catalog'
 
 export type { SubagentSettingsEditorProps } from './subagent-settings-support'
@@ -19,6 +18,7 @@ import {
   BUILTIN_AGENT_BY_ID,
   BUILTIN_AGENTS,
   BUILTIN_IDS,
+  categoryRoute,
   EMPTY_SUBAGENTS,
   loadWorkspaceAgentCatalog,
   profileAvailableOnSurface,
@@ -35,7 +35,6 @@ import {
   type SurfaceTab,
   type WorkspaceAgentJson
 } from './subagent-settings-support'
-import { SubagentPanelHeader } from './SubagentProfileControls'
 export { SubagentPanelHeader } from './SubagentProfileControls'
 import { SubagentSettingsContent } from './SubagentSettingsContent'
 import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
@@ -53,16 +52,23 @@ export function SubagentSettingsEditor({
   const loadComposerModels = useChatStore((s) => s.loadComposerModels)
   const [dialog, setDialog] = useState<{ profile: KunSubagentProfileV1; isNew: boolean } | null>(null)
   const [settingsTab, setSettingsTab] = useState<SubagentSettingsTab>('policy')
-  const [catalogQuery, setCatalogQuery] = useState('')
+  const [catalogQuery, setQuery] = useState('')
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const [collapsedSearch, setCollapsedSearch] = useState<Set<AgentCategory>>(new Set())
+  const setCatalogQuery = (query: string): void => {
+    setQuery(query)
+    setCollapsedSearch(new Set())
+  }
   const [categoryFilter, setCategoryFilter] = useState<AgentCategoryFilter>(variant === 'panel' ? 'base' : 'all')
   const [selectedSurface, setSelectedSurface] = useState<SurfaceTab>('shared')
   const [catalogPage, setCatalogPage] = useState(1)
-  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null)
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>()
   const [collapsedCategories, setCollapsedCategories] = useState<Set<AgentCategory>>(
-    () => new Set(AGENT_CATEGORY_ORDER.slice(1))
+    () => new Set(variant === 'panel' ? [] : AGENT_CATEGORY_ORDER.slice(1))
   )
   const [systemRolesOpen, setSystemRolesOpen] = useState(false)
   const [workspaceAgents, setWorkspaceAgents] = useState<WorkspaceAgentJson[]>([])
+  const workspaceIds = useMemo(() => new Set(workspaceAgents.map(({ id }) => id)), [workspaceAgents])
   const agentExits = useListExitMotion<CatalogAgent>(
     (agent) => agent.profile.id,
     variant === 'settings' ? LIST_EXIT_CLEAR_CLEANUP_MS : undefined
@@ -116,64 +122,75 @@ export function SubagentSettingsEditor({
     }
   }, [variant, workspaceRoot])
 
+  // Immediate controls report failures through the host's error banner. Dialog
+  // saves use the original promise so the draft survives a failed write.
+  const patchImmediately = useCallback((patch: Parameters<typeof onPatch>[0]): void => {
+    void onPatch(patch)?.catch(() => undefined)
+  }, [onPatch])
+
   const patchSubagents = useCallback((patch: Partial<KunSubagentsSettingsV1>): void => {
-    void onPatch({
+    patchImmediately({
       subagents: {
         ...subagents,
         ...patch,
         profiles: patch.profiles ?? subagents.profiles
       }
     })
-  }, [onPatch, subagents])
+  }, [patchImmediately, subagents])
 
-  const persistProfiles = useCallback((profiles: KunSubagentProfileV1[]): void => {
+  const profilePatch = useCallback((profiles: KunSubagentProfileV1[]): KunSubagentsSettingsV1 => {
     const defaultProfile = subagents.defaultProfile
-    patchSubagents({
+    return {
+      ...subagents,
       profiles,
       ...(defaultProfile && !profiles.some((profile) => profile.enabled && profile.id === defaultProfile)
         ? { defaultProfile: '' }
         : {})
-    })
-  }, [patchSubagents, subagents.defaultProfile])
+    }
+  }, [subagents])
+
+  const persistProfiles = useCallback((profiles: KunSubagentProfileV1[]): void => {
+    patchImmediately({ subagents: profilePatch(profiles) })
+  }, [patchImmediately, profilePatch])
 
   // Built-ins may not be in settings yet — upsert so configuring one persists it for the first time.
   const upsertProfile = useCallback((id: string, patch: Partial<KunSubagentProfileV1>): void => {
     const baseline = subagents.profiles.find((p) => p.id === id) ?? BUILTIN_AGENTS.find((p) => p.id === id)
-    if (!baseline) return
+    if (!baseline || workspaceIds.has(id)) return
     const next = { ...baseline, ...patch }
     const exists = subagents.profiles.some((p) => p.id === id)
     persistProfiles(exists ? subagents.profiles.map((p) => (p.id === id ? next : p)) : [...subagents.profiles, next])
-  }, [subagents.profiles, persistProfiles])
+  }, [subagents.profiles, persistProfiles, workspaceIds])
 
   const setProfileModel = useCallback((id: string, model: string, providerId: string): void => {
     const previous = subagents.profiles.find((profile) => profile.id === id)
+    if (previous && categoryRoute(previous) === null) return
     upsertProfile(id, {
-      ...(model ? { model } : { model: undefined }),
+      model: model || undefined,
       providerId: !model && managedAccountForRoute(previous?.harnessId, previous?.credentialMode) ? previous?.providerId : providerId || undefined
     })
   }, [subagents.profiles, upsertProfile])
 
-  // Batch-apply one model pair to every id in a single persistProfiles write so
-  // sequential upserts cannot clobber each other.
-  const setCategoryModels = useCallback((ids: string[], model: string, providerId: string): void => {
-    if (ids.length === 0) return
-    const modelPatch: Pick<KunSubagentProfileV1, 'model' | 'providerId'> = {
-      model: model || undefined,
-      providerId: providerId || undefined
-    }
-    let next = [...subagents.profiles]
+  // Guard the persisted rows as well as the picker: one compatible route per write.
+  const patchCategory = useCallback((ids: string[], patch: Pick<KunSubagentProfileV1, 'model' | 'providerId' | 'reasoningEffort'>): void => {
+    const profiles = new Map(subagents.profiles.map((profile) => [profile.id, profile]))
+    let route: string | undefined
     for (const id of ids) {
-      const existingIdx = next.findIndex((profile) => profile.id === id)
-      const baseline = (existingIdx >= 0 ? next[existingIdx] : undefined)
-        ?? BUILTIN_AGENTS.find((profile) => profile.id === id)
-      if (!baseline) continue
-      const patched = { ...baseline, ...modelPatch,
-        providerId: !model && managedAccountForRoute(baseline.harnessId, baseline.credentialMode) ? baseline.providerId : modelPatch.providerId }
-      if (existingIdx >= 0) next[existingIdx] = patched
-      else next.push(patched)
+      const baseline = profiles.get(id) ?? BUILTIN_AGENTS.find((p) => p.id === id)
+      if (!baseline || workspaceIds.has(id)) continue
+      const candidate = categoryRoute(baseline)
+      if (candidate === null || (route && route !== candidate)) continue
+      const account = managedAccountForRoute(baseline.harnessId, baseline.credentialMode)
+      if (account && patch.model && (patch.providerId ?? '') !== (baseline.providerId ?? '')) continue
+      route = candidate
+      profiles.set(id, { ...baseline, ...patch, ...(account ? { providerId: baseline.providerId } : {}) })
     }
-    persistProfiles(next)
-  }, [subagents.profiles, persistProfiles])
+    if (route) persistProfiles([...profiles.values()])
+  }, [subagents.profiles, persistProfiles, workspaceIds])
+
+  const setCategoryModels = (ids: string[], model: string, providerId: string): void => {
+    patchCategory(ids, { model: model || undefined, providerId: providerId || undefined })
+  }
 
   // Per-profile reasoning depth. 'off' is the default → store undefined so the
   // round-trip omits it (mergeKunRuntimeSettings strips 'off'/invalid).
@@ -181,41 +198,13 @@ export function SubagentSettingsEditor({
     upsertProfile(id, { reasoningEffort: effort === 'off' ? undefined : effort })
   }, [upsertProfile])
 
-  const setCategoryReasoning = useCallback((ids: string[], effort: ModelReasoningEffort): void => {
-    if (ids.length === 0) return
-    const reasoningEffort = effort === 'off' ? undefined : effort
-    let next = [...subagents.profiles]
-    for (const id of ids) {
-      const existingIdx = next.findIndex((profile) => profile.id === id)
-      const baseline = (existingIdx >= 0 ? next[existingIdx] : undefined)
-        ?? BUILTIN_AGENTS.find((profile) => profile.id === id)
-      if (!baseline) continue
-      const patched = { ...baseline, reasoningEffort }
-      if (existingIdx >= 0) next[existingIdx] = patched
-      else next.push(patched)
-    }
-    persistProfiles(next)
-  }, [subagents.profiles, persistProfiles])
+  const setCategoryReasoning = (ids: string[], effort: ModelReasoningEffort): void => {
+    patchCategory(ids, { reasoningEffort: effort === 'off' ? undefined : effort })
+  }
 
-  const resetCategoryConfiguration = useCallback((ids: string[]): void => {
-    if (ids.length === 0) return
-    let next = [...subagents.profiles]
-    for (const id of ids) {
-      const existingIdx = next.findIndex((profile) => profile.id === id)
-      const baseline = (existingIdx >= 0 ? next[existingIdx] : undefined)
-        ?? BUILTIN_AGENTS.find((profile) => profile.id === id)
-      if (!baseline) continue
-      const reset = {
-        ...baseline,
-        model: undefined,
-        providerId: undefined,
-        reasoningEffort: undefined
-      }
-      if (existingIdx >= 0) next[existingIdx] = reset
-      else next.push(reset)
-    }
-    persistProfiles(next)
-  }, [subagents.profiles, persistProfiles])
+  const resetCategoryConfiguration = (ids: string[]): void => {
+    patchCategory(ids, { model: undefined, providerId: undefined, reasoningEffort: undefined })
+  }
 
   const toggleEnabled = useCallback((id: string): void => {
     const cur = subagents.profiles.find((p) => p.id === id) ?? BUILTIN_AGENTS.find((p) => p.id === id)
@@ -223,6 +212,7 @@ export function SubagentSettingsEditor({
   }, [subagents.profiles, upsertProfile])
 
   const removeProfile = useCallback(async (id: string): Promise<void> => {
+    if (workspaceIds.has(id) || BUILTIN_IDS.has(id)) return
     const p = subagents.profiles.find((x) => x.id === id)
     if (!(await confirmDialog(t('agentsView.deleteConfirm', 'Delete this agent?'), p?.name ?? id))) return
     const nextProfiles = subagents.profiles.filter((x) => x.id !== id)
@@ -239,26 +229,32 @@ export function SubagentSettingsEditor({
         }
       })
       agentExits.commit(id)
-    } catch (error) {
+    } catch {
       agentExits.cancel(id)
-      throw error
     }
-  }, [agentExits, onPatch, subagents, t])
+  }, [agentExits, onPatch, subagents, t, workspaceIds])
 
-  const saveDialog = useCallback((profile: KunSubagentProfileV1): void => {
-    const exists = subagents.profiles.some((p) => p.id === profile.id)
-    persistProfiles(exists
+  const saveDialog = async (profile: KunSubagentProfileV1): Promise<void> => {
+    if (workspaceIds.has(profile.id)) throw new Error(t('subagentsPanel.workspaceReadOnly', 'Edit this role in .kun/agents/*.md'))
+    const profiles = subagents.profiles.some((p) => p.id === profile.id)
       ? subagents.profiles.map((p) => (p.id === profile.id ? profile : p))
-      : [...subagents.profiles, profile])
+      : [...subagents.profiles, profile]
+    await onPatch({ subagents: profilePatch(profiles) })
+    if (dialog?.isNew) {
+      setCatalogQuery('')
+      selectCategory('custom')
+      setSelectedProfileId(profile.id)
+      setCreatedId(profile.id)
+    }
     setDialog(null)
-  }, [subagents.profiles, persistProfiles])
+  }
 
   // Compaction model override is nested under contextCompaction (not a flat
   // kun.* key), so it needs its own patch. Empty string clears it → compaction
   // falls back to the main conversation model.
   const persistCompactionSlot = useCallback((model: string, providerId: string): void => {
-    void onPatch({ contextCompaction: { summaryModel: model, summaryProviderId: providerId } })
-  }, [onPatch])
+    patchImmediately({ contextCompaction: { summaryModel: model, summaryProviderId: providerId } })
+  }, [patchImmediately])
 
   // Each role slot patches its own agents.kun.* override fields. The model/
   // provider keys are typed pairs on KunRuntimeSettingsV1; empty string clears
@@ -270,9 +266,9 @@ export function SubagentSettingsEditor({
       model: string,
       providerId: string
     ): void => {
-      void onPatch({ [modelKey]: model, [providerKey]: providerId })
+      patchImmediately({ [modelKey]: model, [providerKey]: providerId })
     },
-    [onPatch]
+    [patchImmediately]
   )
 
   // Persist a role-level reasoning slot to agents.kun.*. 'off' is the default;
@@ -282,9 +278,9 @@ export function SubagentSettingsEditor({
       key: 'titleReasoningEffort' | 'summaryReasoningEffort' | 'codeReviewReasoningEffort',
       effort: ModelReasoningEffort
     ): void => {
-      void onPatch({ [key]: effort })
+      patchImmediately({ [key]: effort })
     },
-    [onPatch]
+    [patchImmediately]
   )
 
   const isBuiltin = (id: string): boolean => BUILTIN_IDS.has(id)
@@ -303,9 +299,9 @@ export function SubagentSettingsEditor({
 
   const extensionAgentIds = useMemo(() => new Set(
     BUILTIN_AGENT_CATALOG
-      .filter((agent) => agent.family !== 'base')
+      .filter((agent) => agent.family !== 'base' && !workspaceIds.has(agent.id))
       .map((agent) => agent.id)
-  ), [])
+  ), [workspaceIds])
   const enabledExtensionAgentCount = delegatable.filter((profile) =>
     extensionAgentIds.has(profile.id) && profileSurfaces(profile).length > 0
   ).length
@@ -345,7 +341,7 @@ export function SubagentSettingsEditor({
     upsertProfile(id, { surfaces: next })
   }, [delegatable, upsertProfile])
 
-  const catalogAgents = useMemo<CatalogAgent[]>(() => {
+  const allAgents = useMemo<CatalogAgent[]>(() => {
     const workspaceById = new Map(workspaceAgents.map((entry) => [entry.id, entry]))
     const seen = new Set<string>()
     const rows: CatalogAgent[] = []
@@ -359,7 +355,7 @@ export function SubagentSettingsEditor({
           ...workspaceProfileToKun(workspace),
           // Keep any GUI surface/model overrides when the same id exists in settings,
           // but the role body still comes from the workspace markdown overlay.
-          ...(profile.surfaces !== undefined ? { surfaces: profile.surfaces } : {}),
+          ...(subagents.profiles.find((p) => p.id === profile.id)?.surfaces ? { surfaces: profile.surfaces } : {}),
           ...(profile.model ? { model: profile.model } : {}),
           ...(profile.providerId ? { providerId: profile.providerId } : {}),
           ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {})
@@ -435,7 +431,7 @@ export function SubagentSettingsEditor({
       const categoryDelta = AGENT_CATEGORY_ORDER.indexOf(left.category) - AGENT_CATEGORY_ORDER.indexOf(right.category)
       return categoryDelta || left.name.localeCompare(right.name)
     })
-  }, [delegatable, t, workspaceAgents])
+  }, [delegatable, subagents.profiles, t, workspaceAgents])
 
   const panelSurface: Exclude<SurfaceTab, 'shared'> = activeRoute === 'write'
     ? 'write'
@@ -443,13 +439,15 @@ export function SubagentSettingsEditor({
       ? 'design'
       : 'code'
 
+  const catalogAgents = useMemo(() => variant === 'settings' ? allAgents
+    : allAgents.filter(({ profile }) => profileAvailableOnSurface(profile, panelSurface)), [allAgents, panelSurface, variant])
+  const delegatableCount = catalogAgents.filter(({ profile }) => profile.enabled && profile.mode !== 'primary').length
   const normalizedQuery = catalogQuery.trim().toLocaleLowerCase()
   const filteredCatalogAgents = useMemo(() => catalogAgents.filter((agent) => {
-    if (variant === 'panel' && !profileAvailableOnSurface(agent.profile, panelSurface)) return false
     if (categoryFilter === 'base' && !agent.baseAgent) return false
     if (categoryFilter !== 'all' && categoryFilter !== 'base' && agent.category !== categoryFilter) return false
     return !normalizedQuery || agent.searchText.includes(normalizedQuery)
-  }), [catalogAgents, categoryFilter, normalizedQuery, panelSurface, variant])
+  }), [catalogAgents, categoryFilter, normalizedQuery])
 
   const pageCount = Math.max(1, Math.ceil(filteredCatalogAgents.length / SETTINGS_PAGE_SIZE))
   const visibleCatalogAgents = variant === 'settings'
@@ -468,7 +466,18 @@ export function SubagentSettingsEditor({
     if (catalogPage > pageCount) setCatalogPage(pageCount)
   }, [catalogPage, pageCount])
 
-  const exitScopePrefix = variant === 'settings' ? 'settings:' : 'panel:'
+  // Wait for the host to return the saved roster, including its normalized
+  // name/order, before revealing the row (which can be on a later page).
+  useEffect(() => {
+    if (!createdId) return
+    const index = filteredCatalogAgents.findIndex(({ profile }) => profile.id === createdId)
+    if (index < 0) return
+    const page = Math.floor(index / SETTINGS_PAGE_SIZE) + 1
+    if (variant === 'settings' && catalogPage !== page) setCatalogPage(page)
+    else setCreatedId(null)
+  }, [catalogPage, createdId, filteredCatalogAgents, variant])
+
+  const exitScopePrefix = variant === 'settings' ? 'settings:' : `panel:${panelSurface}:`
   const groupedCatalogAgents = AGENT_CATEGORY_ORDER
     .map((category) => {
       const agents = visibleCatalogAgents.filter((agent) => agent.category === category)
@@ -485,48 +494,54 @@ export function SubagentSettingsEditor({
     ])
   ]), [catalogAgents])
 
-  const selectedCatalogAgent = visibleCatalogAgents.find((agent) => agent.profile.id === selectedProfileId)
-    ?? visibleCatalogAgents[0]
-    ?? null
+  const selectedCatalogAgent = variant === 'panel' && selectedProfileId === null ? null
+    : visibleCatalogAgents.find((agent) => agent.profile.id === selectedProfileId) ?? visibleCatalogAgents[0] ?? null
   const configuredCount = catalogAgents.filter(({ profile }) => Boolean(
     profile.model || profile.providerId || profile.reasoningEffort
   )).length
 
   const toggleCategory = useCallback((category: AgentCategory): void => {
-    setCollapsedCategories((current) => {
+    const update = normalizedQuery ? setCollapsedSearch : setCollapsedCategories
+    update((current) => {
       const next = new Set(current)
       if (next.has(category)) next.delete(category)
       else next.add(category)
       return next
     })
-  }, [])
+  }, [normalizedQuery])
 
   const selectCategory = useCallback((category: AgentCategoryFilter): void => {
     setCategoryFilter(category)
-    if (category === 'all' || category === 'base') return
+    setCollapsedSearch(new Set())
+    if (category === 'all') return
+    // Base is a filter spanning several categories, not itself a category.
+    // Open those groups on selection, then leave each toggle independent.
+    const targets = category === 'base'
+      ? catalogAgents.filter((agent) => agent.baseAgent).map((agent) => agent.category)
+      : [category]
     setCollapsedCategories((current) => {
-      if (!current.has(category)) return current
       const next = new Set(current)
-      next.delete(category)
-      return next
+      for (const target of targets) next.delete(target)
+      return next.size === current.size ? current : next
     })
-  }, [])
+  }, [catalogAgents])
 
   const selectCatalogAgent = useCallback((agent: CatalogAgent): void => {
-    setSelectedProfileId(agent.profile.id)
+    setSelectedProfileId(variant === 'panel' && selectedCatalogAgent === agent ? null : agent.profile.id)
     setCollapsedCategories((current) => {
       if (!current.has(agent.category)) return current
       const next = new Set(current)
       next.delete(agent.category)
       return next
     })
-  }, [])
+  }, [variant, selectedCatalogAgent])
 
   return <SubagentSettingsContent context={{
     variant, className, t, tSettings, settingsTab, setSettingsTab, subagents, patchSubagents,
     dialog, setDialog, selectedSurface, setSelectedSurface, catalogQuery, setCatalogQuery,
     categoryFilter, catalogAgents, selectCategory, categoryCounts, groupedCatalogAgents,
-    normalizedQuery, collapsedCategories, toggleCategory, composerModelGroups, setCategoryModels,
+    createdId, delegatableCount, collapsedCategories: normalizedQuery ? collapsedSearch : collapsedCategories,
+    toggleCategory, composerModelGroups, setCategoryModels,
     setCategoryReasoning, resetCategoryConfiguration, selectedCatalogAgent, selectCatalogAgent,
     filteredCatalogAgents, catalogPage, pageCount, setCatalogPage, setProfileModel,
     setProfileReasoning, toggleSurface, toggleEnabled, removeProfile, compactionSlot,

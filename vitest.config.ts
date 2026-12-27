@@ -2,6 +2,7 @@ import { availableParallelism } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { designModelViewerPlugin } from './scripts/lib/design-model-viewer-plugin'
 import { classifyGuiTestFiles, lucideDirectImportPlugin } from './scripts/lib/vitest-gui-helpers.mjs'
 
 const configDir = dirname(fileURLToPath(import.meta.url))
@@ -37,7 +38,7 @@ const tiers =
       )
 
 const sharedViteBase = {
-  plugins: enableLucideDirect ? [lucideDirectImportPlugin(configDir)] : [],
+  plugins: [designModelViewerPlugin(configDir), ...(enableLucideDirect ? [lucideDirectImportPlugin(configDir)] : [])],
   resolve: {
     alias: {
       '@renderer': resolve(configDir, 'src/renderer/src'),

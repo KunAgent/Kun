@@ -37,6 +37,19 @@ export function registerGenUiRoutes(router: Router, runtime: ServerRuntime): voi
     return jsonResponse({ entries: await store.readState(threadId) })
   })
 
+  // The learning preview needs exactly one shareable snapshot. Do not return
+  // the sandbox's private restore data or the states of sibling widgets.
+  router.add('GET', '/v1/threads/:threadId/gen-ui/state/:widgetId', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const store = runtime.genUi?.store
+    if (!store) return unavailable()
+    const { threadId = '', widgetId = '' } = ctx.params
+    if (!isGenUiWidgetId(widgetId)) return ERRORS.validation('invalid widget id')
+    if (runtime.threadStore && !(await runtime.threadStore.get(threadId))) return ERRORS.notFound('thread not found')
+    const entry = (await store.readState(threadId)).find(item => item.widgetId === widgetId)
+    return jsonResponse({ widgetId, modelContent: entry?.state.modelContent ?? null, updatedAt: entry?.updatedAt ?? null })
+  })
+
   router.add('PUT', '/v1/threads/:threadId/gen-ui/state/:widgetId', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     const store = runtime.genUi?.store

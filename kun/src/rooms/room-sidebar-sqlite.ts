@@ -110,6 +110,7 @@ export function queryRoomSidebar(db: DatabaseSync, raw: RoomSidebarQuery): RoomS
     const workbenchTasks = row.room_id ? workbenchByRoom.get(row.room_id) : undefined
     return { id: row.stable_id, agentId: row.agent_id ?? undefined, roomId: row.room_id ?? undefined,
       name: row.name, title: row.title, notificationsMuted: preference?.success ? roomNotificationsMuted(preference.data) : false,
+      ...(room?.project ? { projectPriority: room.project.priority } : {}),
       ...(agent?.archivedAt ? { agentArchived: true } : {}),
       avatar: agent?.avatar ?? (row.conversation_kind === 'user_agent' ? undefined : room?.avatar),
       kind: row.conversation_kind, members: room ? presentMembers(room.members, memberAgents) : [],

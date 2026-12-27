@@ -1,3 +1,4 @@
+import { desktopInputArbiter } from '../remote-desktop/input-arbiter'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { RemoteHostController } from '../../../kun/src/adapters/computer-use/remote-host-control.js'
@@ -83,14 +84,14 @@ describe('ComputerUseBridgeService', () => {
     try {
       await expect(remote.ensureReady()).resolves.toEqual({ available: true })
       await expect(remote.screenSize()).resolves.toEqual({ width: 1280, height: 720 })
-      await expect(remote.capture()).resolves.toMatchObject({
+      await expect(remote.capture({ sessionId: 'session-a' })).resolves.toMatchObject({
         mimeType: 'image/png',
         width: 1280,
         height: 720
       })
       await remote.click(32, 48, 'right', 2, ['Shift'], {
         sessionId: 'session-a',
-        frameId: 'frame-a'
+        frameId: 'frame-1'
       })
       expect(controller.click).toHaveBeenCalledWith(
         32,
@@ -98,7 +99,7 @@ describe('ComputerUseBridgeService', () => {
         'right',
         2,
         ['Shift'],
-        expect.objectContaining({ sessionId: 'session-a', frameId: 'frame-a' })
+        expect.objectContaining({ sessionId: 'session-a', frameId: 'frame-1' })
       )
     } finally {
       await service.stop()
@@ -181,6 +182,7 @@ describe('ComputerUseBridgeService', () => {
       })
     })
     try {
+      await new RemoteHostController(launch.url, launch.token).capture({ sessionId: 'session-a' })
       expect((await call()).status).toBe(200)
       expect((await call()).status).toBe(200)
       expect(controller.typeText).toHaveBeenCalledTimes(1)
@@ -213,5 +215,54 @@ describe('ComputerUseBridgeService', () => {
     } finally {
       await service.stop()
     }
+  })
+})
+
+
+describe('computer input after a remote human takeover', () => {
+  const ctx = { sessionId: 'turn-a' }
+  const stale = { code: 'stale_frame', needsFreshFrame: true }
+  const takeover = () => { desktopInputArbiter.acquire('phone'); desktopInputArbiter.release('phone') }
+  it('requires a fresh, matching, single-use observation even for implicit clicks, keys and text', async () => {
+    const controller = fakeController()
+    const bridge = new ComputerUseBridgeService(controller)
+    const launch = await bridge.start()
+    const remote = new RemoteHostController(launch.url, launch.token)
+    try {
+      const shot = await remote.capture(ctx)
+      const frame = { ...ctx, frameId: shot.frame!.frameId }
+      await expect(remote.moveTo(1, 2, { ...ctx, frameId: 'other' })).rejects.toMatchObject(stale)
+      await expect(remote.typeText('test', { sessionId: 'other' })).rejects.toMatchObject(stale)
+      takeover()
+      await expect(remote.click(20, 10, 'left', 1, [], frame)).rejects.toMatchObject(stale)
+      await expect(remote.click(undefined, undefined, 'left', 1, [], ctx)).rejects.toMatchObject(stale)
+      await expect(remote.pressHotkey('Return', ctx)).rejects.toMatchObject(stale)
+      await expect(remote.typeText('test', ctx)).rejects.toMatchObject(stale)
+      expect(controller.click).not.toHaveBeenCalled()
+      expect(controller.typeText).not.toHaveBeenCalled()
+      expect(controller.pressHotkey).not.toHaveBeenCalled()
+      await remote.capture(ctx)
+      await remote.click(20, 10, 'left', 1, [], ctx)
+      await expect(remote.typeText('test', ctx)).rejects.toMatchObject(stale)
+      expect(controller.click).toHaveBeenCalledTimes(1)
+    } finally { await bridge.stop() }
+  })
+
+  it('refuses a capture spanning takeover and never restores the previous observation', async () => {
+    const controller = fakeController()
+    const capture = controller.capture
+    const bridge = new ComputerUseBridgeService(controller)
+    const launch = await bridge.start()
+    const remote = new RemoteHostController(launch.url, launch.token)
+    try {
+      await remote.capture(ctx)
+      controller.capture = async context => { const result = await capture(context); takeover(); return result }
+      await expect(remote.capture(ctx)).rejects.toMatchObject(stale)
+      await expect(remote.moveTo(1, 2, ctx)).rejects.toMatchObject(stale)
+      desktopInputArbiter.acquire('phone')
+      await expect(remote.capture(ctx)).rejects.toThrow()
+      expect(capture).toHaveBeenCalledTimes(2)
+      expect(controller.moveTo).not.toHaveBeenCalled()
+    } finally { desktopInputArbiter.release('phone'); await bridge.stop() }
   })
 })

@@ -1,3 +1,4 @@
+import type { TerminalDirectory } from '@kun/remote-protocol'
 import type { ProtectedRuntimeRequestLease } from '../ipc/app-ipc-handler-options'
 
 /**
@@ -71,5 +72,40 @@ function parseAnswer(body: unknown): { kind?: unknown; id?: unknown; cwd?: unkno
     return value as { kind?: unknown; id?: unknown; cwd?: unknown }
   } catch {
     return null
+  }
+}
+
+/** File handles are bound to the current runtime lease, not the reconnectable terminal grant. */
+async function directoryRequest(options: RuntimeOriginWorkspaceOptions,
+  authority: OriginAuthority & { runtimeAuthorizationId?: string }, route: string, params: object) {
+  if (!authority.current() || !authority.runtimeAuthorizationId) throw Error('TERMINAL_AUTHORITY_CHANGED')
+  const lease = await options.acquireRuntimeRequestLease()
+  if (!authority.current()) throw Error('TERMINAL_AUTHORITY_CHANGED')
+  const result = await lease.request(route, 'POST', JSON.stringify({
+    accountId: authority.accountId, deviceId: authority.deviceId, authorizationId: authority.runtimeAuthorizationId,
+    scopes: [...authority.scopes], ...params
+  }))
+  if (!authority.current()) throw Error('TERMINAL_AUTHORITY_CHANGED')
+  return result.ok ? parseAnswer(result.body) as Record<string, unknown> | null : null
+}
+
+export function createRuntimeTerminalDirectory(options: RuntimeOriginWorkspaceOptions) {
+  return async (dir: TerminalDirectory, authority: OriginAuthority & { runtimeAuthorizationId?: string }) => {
+    const answer = await directoryRequest(options, authority, '/v1/remote/terminal-directory', {
+      projectId: dir.projectId, parentRef: dir.parentRef
+    })
+    if (!answer || answer.projectId !== dir.projectId || answer.parentRef !== dir.parentRef || typeof answer.cwd !== 'string')
+      throw Error('TERMINAL_ORIGIN_UNAVAILABLE')
+    return answer.cwd
+  }
+}
+
+export function createRuntimeTerminalFolder(options: RuntimeOriginWorkspaceOptions) {
+  const id = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value)
+  return async (cwd: string, authority: OriginAuthority & { runtimeAuthorizationId?: string }): Promise<TerminalDirectory | undefined> => {
+    const result = await directoryRequest(options, authority, '/v1/remote/terminal-folder', { cwd })
+    if (!result || !id(result.projectId)) return
+    if (result.parentRef === undefined) return { projectId: result.projectId }
+    if (id(result.parentRef)) return { projectId: result.projectId, parentRef: result.parentRef }
   }
 }

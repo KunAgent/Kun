@@ -126,9 +126,20 @@ enum Policy {
         for (line, confidence) in lines {
             guard confidence >= 0.5, !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   safeWindow(line), !sensitive(previous + " " + line),
-                  line.range(of: #"(?<!\d)\d{4,8}(?!\d)"#, options: .regularExpression) == nil else { throw Failure.unsafe }
+                  !containsCode(line) else { throw Failure.unsafe }
             previous = line
         }
+    }
+
+    static func containsCode(_ label: String) -> Bool {
+        label.precomposedStringWithCompatibilityMapping.range(
+            of: #"(?<!\d)\d{4,8}(?!\d)"#, options: .regularExpression) != nil
+    }
+
+    static func dangerousMetadata(_ label: String) -> Bool {
+        // Exact UI names only. Do not relax checks for user-supplied text.
+        let name = label.trimmingCharacters(in: .whitespaces).lowercased()
+        return name != "description" && name != "preset" && dangerous(label)
     }
 
     static func dangerous(_ s: String) -> Bool {
@@ -156,7 +167,7 @@ enum Policy {
     // Generic buttons, links and submit controls are guidance-only. A press needs a
     // low-risk label and a state we can actually read back (not just AX success).
     static func actions(role: String, label: String, enabled: Bool, canFocus: Bool, canWrite: Bool, canPress: Bool) -> [String] {
-        guard enabled, !label.isEmpty, clean(label), !dangerous(label) else { return [] }
+        guard enabled, !label.isEmpty, clean(label), !dangerousMetadata(label) else { return [] }
         if ["AXTextField", "AXTextArea"].contains(role) {
             return (canFocus ? ["focus"] : []) + (canWrite ? ["setText"] : [])
         }

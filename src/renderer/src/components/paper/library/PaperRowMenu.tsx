@@ -82,7 +82,7 @@ export function PaperRowMenu({
       <Item icon={<BookOpen />} label={t('writePaperMenuOpen')} onClick={() => run('open')} />
       <Item icon={<Sparkles />} label={t('paperRowInterpret')} onClick={() => run('interpret')} />
       <Item icon={<PencilLine />} label={t('writePaperEditMeta')} onClick={() => run('edit')} />
-      {!entry.hasPdf ? (
+      {!entry.hasPdf && (entry.meta.arxivId || entry.meta.doi || entry.meta.pdfUrl) ? (
         <Item icon={<Download />} label={t('writePaperDownloadPdf')} onClick={() => run('download-pdf')} />
       ) : null}
       <Item icon={<Copy />} label={t('writePaperCopyBibtex')} onClick={() => run('copy-bibtex')} />

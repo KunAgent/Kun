@@ -16,7 +16,12 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+import { showDraftReference } from '../../term-learning/term-reference'
+import { stubTermReference } from '../../term-learning/term-reference.test-helpers'
 import { useChatStore } from '../../store/chat-store'
+import { activeComposerDraft, readComposerDraft, setComposerDraft } from '../../store/composer-draft-store'
+import { forgetThreadComposerDraft } from '../../store/composer-drafts'
+import { workComposerReferencesFor } from '../../write/work-composer-references'
 import { clearWriteWorkspaceSaveQueueForTests } from '../../write/write-save-coordinator'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useWorkbenchComposerSubmitController } from './useWorkbenchComposerSubmitController'
@@ -49,7 +54,7 @@ function inputHarness(initial: string): {
 describe('useWorkbenchComposerSubmitController', () => {
   beforeEach(() => {
     vi.stubGlobal('window', { kunGui: {} })
-    useChatStore.setState({ route: 'write', runtimeConnection: 'ready' })
+    useChatStore.setState({ route: 'write', runtimeConnection: 'ready', activeThreadId: 'thr_mapped' })
     activateTextFile()
   })
 
@@ -59,8 +64,130 @@ describe('useWorkbenchComposerSubmitController', () => {
     vi.unstubAllGlobals()
   })
 
+  describe('/swarm', () => {
+    const { graphEnabled, composerHarnessId, composerOrchestration } = useChatStore.getState()
+    beforeEach(() => {
+      useChatStore.setState({ route: 'chat', graphEnabled: true, composerHarnessId: 'kun', composerOrchestration: 'direct' })
+    })
+    afterEach(() => { useChatStore.setState({ graphEnabled, composerHarnessId, composerOrchestration }) })
+
+    it('submits one Graph turn with attachments and no sticky switch or canvas dispatch', async () => {
+      const input = '/swarm Review UI and API\nDraw a dependency graph'
+      const params = controllerParams({ route: 'chat', input, composerAttachments: [
+        { id: 'doc', kind: 'document', name: 'notes.txt', mimeType: 'text/plain', documentText: 'project notes' }
+      ] })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.sendMessage).toHaveBeenCalledOnce())
+      expect(params.sendMessage).toHaveBeenCalledWith(expect.stringMatching(/^\/swarm [\s\S]*project notes[\s\S]*Review UI and API\nDraw a dependency graph$/), 'agent',
+        expect.objectContaining({ orchestration: 'graph', displayText: input, expectedThreadId: 'thr_mapped', attachmentIds: ['doc'] }))
+      expect(params.buildCodeCanvasOutboundPrompt).not.toHaveBeenCalled()
+      expect(useChatStore.getState().composerOrchestration).toBe('direct')
+    })
+
+    it.each([
+      ['/swarm  ', 'agent', true, 'kun', 'swarm.missingTask'],
+      ['/swarm build', 'agent', false, 'kun', 'swarm.enableGraph'],
+      ['/swarm build', 'agent', true, 'codex', 'kunAgentRequiredForWorkflow'],
+      ['/swarm build', 'plan', true, 'kun', 'swarm.requireAgent'],
+      ['/swarm build', 'auto', true, 'kun', 'swarm.requireAgent']
+    ] as const)('keeps the draft for %s / %s / graph=%s / %s', (input, composerMode, enabled, harness, error) => {
+      useChatStore.setState({ graphEnabled: enabled, composerHarnessId: harness })
+      const params = controllerParams({ route: 'chat', input, composerMode })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      expect(params.setError).toHaveBeenCalledWith(error)
+      expect(params.sendMessage).not.toHaveBeenCalled()
+      expect(params.sendPlanTurn).not.toHaveBeenCalled()
+      expect(params.setInput).not.toHaveBeenCalled()
+      expect(params.clearComposerAttachments).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      '/swarm 分别检查隐私政策页和帮助页的排版',
+      '/swarm 对比前端和后端逻辑，不要运行测试',
+      '按依赖分阶段执行：先重构接口，验收通过后再迁移客户端',
+      'Execute the dependent stages: update the schema, then migrate clients after approval.'
+    ])('routes just this Ultra turn through Graph without rewriting %s', async input => {
+      const params = controllerParams({ route: 'chat', input, composerReasoningEffort: 'kun-ultra' })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.sendMessage).toHaveBeenCalledOnce())
+      expect(params.sendMessage).toHaveBeenCalledWith(input, 'agent', expect.objectContaining({
+        orchestration: 'graph', reasoningEffort: 'kun-ultra'
+      }))
+      expect(useChatStore.getState().composerOrchestration).toBe('direct')
+    })
+
+    it.each([
+      ['/swarm 检查用户隐私数据', 'swarm.sensitive'],
+      ['/swarm 比较前后端，不要委派', 'swarm.optOut']
+    ])('keeps conflicting requests editable: %s', async (input, message) => {
+      const params = controllerParams({ route: 'chat', input, composerReasoningEffort: 'kun-ultra' })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.setError).toHaveBeenCalledWith(message))
+      expect(params.sendMessage).not.toHaveBeenCalled()
+      expect(params.setInput).not.toHaveBeenCalled()
+      expect(params.clearComposerAttachments).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['按依赖分阶段执行：先迁移，再验收', 'auto', true],
+      ['按依赖分阶段执行：先迁移，再验收', 'kun-ultra', false],
+      ['按依赖分阶段执行：先迁移，再验收。禁止调用代理', 'kun-ultra', true],
+      ['请解释怎么按依赖分阶段执行', 'kun-ultra', true],
+      ['按依赖分阶段执行是什么意思', 'kun-ultra', true],
+      ['按依赖分阶段执行：先给我计划，确认前不执行。', 'kun-ultra', true],
+      ['按依赖分阶段执行：先列计划，等我确认', 'kun-ultra', true],
+      ['按依赖分阶段执行：先重构接口，再迁移客户端，待我批准后开始', 'kun-ultra', true],
+      ['Execute the dependent stages: give me a plan first, pending my approval.', 'kun-ultra', true],
+      ['Compare two dependency graph implementations', 'kun-ultra', true],
+      ['按依赖分阶段执行：更新密钥', 'kun-ultra', true]
+    ] as const)('does not switch orchestration without both scope and authorization: %s / %s / %s', async (input, composerReasoningEffort, enabled) => {
+      useChatStore.setState({ graphEnabled: enabled })
+      const params = controllerParams({ route: 'chat', input, composerReasoningEffort })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.sendMessage).toHaveBeenCalledOnce())
+      // Existing canvas routing can format a graph-related question, but must not dispatch it.
+      expect(params.sendMessage).toHaveBeenCalledWith(expect.any(String), 'agent', expect.not.objectContaining({ orchestration: 'graph' }))
+    })
+
+    it.each(['/swarmup check', 'explain /swarm build'])('does not intercept %s', async input => {
+      const params = controllerParams({ route: 'chat', input })
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.sendMessage).toHaveBeenCalledOnce())
+      expect(params.sendMessage).toHaveBeenCalledWith(input, 'agent', expect.not.objectContaining({ orchestration: 'graph' }))
+    })
+  })
+
+  it('does not clear a new thread draft or send an old whiteboard snapshot after switching chats', async () => {
+    useChatStore.setState({ route: 'chat', activeThreadId: 'thr_mapped', runtimeConnection: 'ready' })
+    const pending = deferred<string>()
+    const params = controllerParams({
+      route: 'chat', input: 'Draw a dependency graph for this module',
+      buildCodeCanvasOutboundPrompt: vi.fn(() => pending.promise)
+    })
+    useWorkbenchComposerSubmitController(params).handleSend()
+    await vi.waitFor(() => expect(params.buildCodeCanvasOutboundPrompt).toHaveBeenCalledOnce())
+    useChatStore.setState({ activeThreadId: 'thr_other' })
+    pending.resolve('old whiteboard snapshot')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(params.sendMessage).not.toHaveBeenCalled()
+    expect(params.setInput).not.toHaveBeenCalled()
+    expect(params.clearComposerAttachments).not.toHaveBeenCalled()
+  })
+
+  it.each(['chat', 'ade'] as const)('passes only a visible %s reference, never rewriting the prompt', async route => {
+    useChatStore.setState({ route, runtimeConnection: 'ready' })
+    const { text, reference } = stubTermReference('/repo')
+    const clear = showDraftReference({ root: '/repo', threadId: 'thr_mapped', text, reference })
+    const params = controllerParams({ route, workspaceRoot: '/repo', input: text })
+    try {
+      useWorkbenchComposerSubmitController(params).handleSend()
+      await vi.waitFor(() => expect(params.sendMessage).toHaveBeenCalledWith(text, 'agent',
+        expect.objectContaining({ termReference: reference })))
+    } finally { clear() }
+  })
+
   it('forwards ADE uploads without consuming Code file references', async () => {
-    useChatStore.setState({ route: 'ade', runtimeConnection: 'ready' })
+    useChatStore.setState({ route: 'ade', activeThreadId: null, runtimeConnection: 'ready' })
     const sendMessage = vi.fn(async (..._args: Parameters<ControllerParams['sendMessage']>) => true)
     const clearComposerFileReferences = vi.fn()
     const attachment = { id: 'ade-image', kind: 'image' as const, name: 'image.png', mimeType: 'image/png' }
@@ -241,6 +368,44 @@ describe('useWorkbenchComposerSubmitController', () => {
     await vi.waitFor(() => expect(restoreComposerAttachments).toHaveBeenCalledWith([attachment], 'chat'))
   })
 
+  it('keeps a rejected Work send and its file references in the original session of the same space', async () => {
+    const sending = deferred<boolean>()
+    const sendMessage = vi.fn((..._args: Parameters<ControllerParams['sendMessage']>) => sending.promise)
+    const remember = (name: string) => {
+      const refs = workComposerReferencesFor(activeComposerDraft())
+      refs.getState().bindSpace('/tmp/write')
+      refs.getState().add({ path: `/tmp/write/${name}`, name, relativePath: name, type: 'file', workspaceRoot: '/tmp/write' })
+      return refs
+    }
+    vi.stubGlobal('window', { kunGui: { readWorkspaceFile: vi.fn(async () => ({ ok: true, content: 'notes', truncated: false })) } })
+    useChatStore.setState({ activeThreadId: 'work-a' })
+    const owner = activeComposerDraft()
+    const refs = remember('a.md')
+    setComposerDraft('  ask about @a.md  ')
+    const controller = useWorkbenchComposerSubmitController(controllerParams({
+      activeThreadId: 'work-a', input: undefined, setInput: setComposerDraft, sendMessage
+    }))
+    try {
+      controller.handleSend()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce())
+      expect(readComposerDraft()).toBe('')
+      refs.getState().remove('a.md')
+      useChatStore.setState({ activeThreadId: 'work-b' })
+      expect(workComposerReferencesFor(activeComposerDraft()).getState().references).toEqual([])
+      const otherRefs = remember('b.md')
+      setComposerDraft('next question')
+      expect(sendMessage.mock.calls[0]?.[2]?.submissionGuard?.()).toBe(false)
+      sending.resolve(false)
+      await vi.waitFor(() => expect(owner.getState().text).toBe('  ask about @a.md  '))
+      expect(readComposerDraft()).toBe('next question')
+      expect(otherRefs.getState().references.map((item) => item.name)).toEqual(['b.md'])
+      expect(refs.getState().references.map((item) => item.name)).toEqual(['a.md'])
+    } finally {
+      forgetThreadComposerDraft('work-a')
+      forgetThreadComposerDraft('work-b')
+    }
+  })
+
   it('restores the Write prompt when the send is rejected', async () => {
     const input = inputHarness('keep this prompt')
     const sendMessage = vi.fn(async () => false)
@@ -273,6 +438,7 @@ describe('useWorkbenchComposerSubmitController', () => {
     await vi.waitFor(() => expect(writeWorkspaceFile).toHaveBeenCalledWith({
       path: '/tmp/write/draft.md',
       workspaceRoot: '/tmp/write',
+      expectedContent: 'saved draft',
       content: 'latest local draft'
     }))
     expect(sendMessage).not.toHaveBeenCalled()
@@ -510,7 +676,25 @@ describe('useWorkbenchComposerSubmitController', () => {
     expect(useWriteWorkspaceStore.getState().quotedSelections).toEqual([newQuote])
   })
 
+  it.each(['agent', 'plan'] as const)('does not submit a previous chat’s Fast %s request after a switch', async (composerMode) => {
+    useChatStore.setState({ route: 'chat', activeThreadId: 'thr_mapped' })
+    const params = controllerParams({
+      route: 'chat', composerMode, input: 'check this', composerFastMode: true,
+      composerModel: 'gpt-5.4', composerProviderId: 'codex', composerModelGroups: [{
+        providerId: 'codex', label: 'ChatGPT', modelIds: ['gpt-5.4'],
+        modelInfo: { 'gpt-5.4': { id: 'gpt-5.4', serviceTiers: [{ id: 'priority' }] } }
+      }]
+    })
+    useWorkbenchComposerSubmitController(params).handleSend()
+    useChatStore.setState({ activeThreadId: 'thr_other' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(params.sendMessage).not.toHaveBeenCalled()
+    expect(params.sendPlanTurn).not.toHaveBeenCalled()
+    expect(params.setInput).not.toHaveBeenCalled()
+  })
+
   it('snapshots the priority service tier for an eligible Codex chat send', async () => {
+    useChatStore.setState({ route: 'chat' })
     const sendMessage = vi.fn(async () => true)
     const modelGroup: ModelProviderModelGroup = {
       providerId: 'codex-2',
@@ -543,11 +727,22 @@ describe('useWorkbenchComposerSubmitController', () => {
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
       'ship it',
       'agent',
-      expect.objectContaining({ serviceTier: 'priority' })
+      expect.objectContaining({ expectedThreadId: 'thr_mapped', serviceTier: 'priority' })
+    ))
+    useChatStore.setState({ activeThreadId: 'other' })
+    const standard = useWorkbenchComposerSubmitController(controllerParams({
+      activeThreadId: 'other', route: 'chat', input: 'check it', composerModel: 'gpt-5.4',
+      composerProviderId: 'codex-2', composerModelGroups: [modelGroup], composerFastMode: false,
+      getAttachmentScope: () => 'chat', sendMessage
+    }))
+    standard.handleSend()
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenLastCalledWith(
+      'check it', 'agent', expect.not.objectContaining({ serviceTier: expect.any(String) })
     ))
   })
 
   it('sends ultrafast only when the selected Codex model catalog offers it', async () => {
+    useChatStore.setState({ route: 'chat' })
     const sendMessage = vi.fn(async () => true)
     const modelGroup: ModelProviderModelGroup = {
       providerId: 'ade-cred:native-login',

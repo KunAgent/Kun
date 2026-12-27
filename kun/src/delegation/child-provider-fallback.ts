@@ -38,6 +38,7 @@ export type ChildExecutionArgs = {
   resolvedReasoningEffort: string | undefined
   resolvedServiceTier: 'priority' | undefined
   returnFormat: ChildReturnFormat
+  ultraInvestigation?: boolean
   fastContext: boolean
   fastContextTasks: readonly import('./fast-context-evidence.js').FastContextTask[] | undefined
   fastContextHintPaths?: readonly string[] | undefined
@@ -100,14 +101,18 @@ export async function executeWithProviderFallback(
         'The previous model provider failed. Continue the same task using the existing conversation and completed tool results. Do not repeat completed actions.'
       ].filter(Boolean).join('\n\n')
     }
+    // Fast Context rebuilds one evidence pack over both turns, so its
+    // execution count already includes the original provider's work.
+    const total = (executed: number | undefined, current: number | undefined) =>
+      executed ?? (error.toolInvocations ?? 0) + (current ?? 0)
     try {
       const result = await executor(continued)
-      return { ...result, toolInvocations: (error.toolInvocations ?? 0) + (result.toolInvocations ?? 0) }
+      return { ...result, toolInvocations: total(result.evidencePack?.callStats?.executedCalls, result.toolInvocations) }
     } catch (fallbackError) {
       if (fallbackError instanceof ChildResultExecutionError) {
         throw new ChildResultExecutionError(fallbackError.message, fallbackError.result, {
           usage: fallbackError.usage ?? error.usage,
-          toolInvocations: (error.toolInvocations ?? 0) + (fallbackError.toolInvocations ?? 0),
+          toolInvocations: total(fallbackError.result.evidencePack?.callStats?.executedCalls, fallbackError.toolInvocations),
           failure: fallbackError.failure
         })
       }

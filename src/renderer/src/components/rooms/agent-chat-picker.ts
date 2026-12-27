@@ -3,7 +3,7 @@ import { useChatStore } from '../../store/chat-store'
 import { useAgentChatNavigationStore } from './agent-chat-navigation'
 
 export type AgentChatDialog = 'picker' | 'profile' | 'directory'
-export type AgentChatPickerOrigin = { route: string; threadId: string | null; roomId: string | null }
+export type AgentChatPickerOrigin = { codeEntry?: boolean; route: string; threadId: string | null; roomId: string | null }
 type AgentChatPickerState = {
   dialog: AgentChatDialog | null
   group: boolean
@@ -21,7 +21,7 @@ export const useAgentChatPicker = create<AgentChatPickerState>(() => ({
 
 function currentOrigin(): AgentChatPickerOrigin {
   const chat = useChatStore.getState()
-  return { route: chat.route, threadId: chat.activeThreadId, roomId: useAgentChatNavigationStore.getState().roomId }
+  return { codeEntry: useAgentChatNavigationStore.getState().codeEntry, route: chat.route, threadId: chat.activeThreadId, roomId: useAgentChatNavigationStore.getState().roomId }
 }
 
 export function openAgentChatDialog(dialog: AgentChatDialog, options: { group?: boolean } = {}): void {
@@ -39,6 +39,7 @@ export function closeAgentChatDialog(serial: number): void {
 export function agentChatOriginIsCurrent(origin: AgentChatPickerOrigin | null): boolean {
   if (!origin) return false
   const chat = useChatStore.getState()
-  return origin.route === chat.route && origin.threadId === chat.activeThreadId &&
+  return Boolean(origin.codeEntry) === Boolean(useAgentChatNavigationStore.getState().codeEntry) &&
+    origin.route === chat.route && origin.threadId === chat.activeThreadId &&
     origin.roomId === useAgentChatNavigationStore.getState().roomId
 }

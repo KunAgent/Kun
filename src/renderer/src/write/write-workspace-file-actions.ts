@@ -422,6 +422,7 @@ export function createWriteFileActions({
             kind: 'code',
             fileContent: result.content,
             persistedContent: result.content,
+            fileEncoding: result.encoding,
             fileSize: result.size,
             fileTruncated: result.truncated,
             documentEpoch: nextWriteDocumentEpoch(state.documentEpoch)
@@ -441,6 +442,7 @@ export function createWriteFileActions({
           kind: 'text',
           fileContent: result.content,
           persistedContent: result.content,
+          fileEncoding: result.encoding,
           fileSize: result.size,
           fileTruncated: result.truncated,
           documentEpoch: nextWriteDocumentEpoch(state.documentEpoch)

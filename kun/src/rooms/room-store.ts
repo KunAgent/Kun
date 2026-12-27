@@ -11,12 +11,12 @@ import type { RoomRepositoryChoice, RoomSearchPage, RoomSearchQuery, RoomRunSumm
 export const RoomDocumentKindSchema = z.enum([
   ...CollaborationDocumentKindSchema.options,
   'agent_lifecycle', 'agent_import', 'shared_attachment', 'shared_block', 'shared_resource', 'shared_receipt', 'shared_actor', 'desktop_schedule_run', 'remote_history', 'remote_receipt', 'remote_html_file_sync', 'remote_attachment_admission', 'agent_im_connection', 'agent_conversation_preparation', 'agent_conversation_cursor', 'room_result_inbox', 'assistant_continuation', 'agent_commitment', 'agent_artifact', 'agent_identity', 'agent_mapping', 'agent_bootstrap', 'agent_features', 'agent_handoff', 'agent_memory_job', 'agent_budget', 'agent_budget_claim',
-  'room', 'message', 'request', 'task', 'dispatch', 'attempt',
+  'room', 'message', 'project_notice', 'kun_daily', 'request', 'task', 'dispatch', 'attempt',
   'workspace', 'delivery', 'review', 'amendment', 'rule', 'artifact',
   'rule_version', 'context', 'summary', 'outcome', 'recovery', 'integration', 'read_state', 'cleanup', 'validation',
   'request_input', 'rule_bundle', 'rule_compression',
   'product_analytics', 'room_engagement', 'room_run', 'room_poll', 'room_reactions', 'room_preference', 'room_avatar', 'room_user_profile', 'room_wardrobe', 'room_wardrobe_account',
-  'room_proposal', 'room_reminder', 'room_reminder_budget', 'room_inbound_trigger', 'workbench_link', 'github_patrol', 'github_patrol_event',
+  'room_proposal', 'room_reminder', 'room_reminder_budget', 'room_inbound_trigger', 'workbench_link', 'session_watch', 'github_patrol', 'github_patrol_event',
   'peer_topic', 'peer_inbox', 'peer_member', 'peer_publication', 'peer_metric', 'peer_cursor'
 ])
 export type RoomDocumentKind = z.infer<typeof RoomDocumentKindSchema>

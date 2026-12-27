@@ -46,7 +46,7 @@ export async function conversationMessageScope(store: RoomStore, request: RoomRe
   if (!origin && epoch(request) !== 0) return null
   if (row.id === request.sourceMessageId && !includeSource) return null
   if (row.seq >= sourceSeq) {
-    const source = origin ? await store.get('message', origin.value.sourceMessageId) : null
+    const source = origin ? await conversationSource(store, origin.value) : null
     if (!source || source.roomId !== request.roomId || source.seq >= sourceSeq) return undefined
   }
   return { origin: origin?.value }
@@ -56,6 +56,13 @@ function reference(row: RoomStoredDocument<RoomMessage>, status?: string): Refer
   const text = boundedRoomText(row.value.body, 1000)
   return { id: row.id, seq: row.seq, author: row.value.authorLabelSnapshot,
     status: status ?? row.value.status ?? 'final', text, truncated: text !== row.value.body }
+}
+
+// Quiet patrols have no public trigger bubble. Their immutable request insertion
+// sequence bounds the same history snapshot as a normal trigger message would.
+export async function conversationSource(store: RoomStore, request: RoomRequestState) {
+  if (request.privateReminder && request.privateLookAround?.onlyChanges) return store.get('request', request.id)
+  return store.get('message', request.sourceMessageId)
 }
 
 /**
@@ -74,7 +81,7 @@ export async function freezeConversationBridge(deps: RoomRuntimeDeps, request: R
       prior.value.epoch !== epoch(request) || prior.value.originalHash !== originalHash) throw new Error('Conversation bridge identity changed')
     return prior.value.prompt
   }
-  const source = await deps.store.get<RoomMessage>('message', request.sourceMessageId)
+  const source = await conversationSource(deps.store, request)
   if (!source || source.roomId !== request.roomId) throw new Error('Conversation source unavailable')
   const cursor = await deps.store.get<ConversationCursor>('agent_conversation_cursor', cursorId(thread.id))
   if (cursor && (cursor.roomId !== request.roomId || cursor.value.epoch !== epoch(request) || cursor.value.threadId !== thread.id)) {

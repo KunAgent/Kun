@@ -9,7 +9,7 @@ import { HarnessGatewayBindingSchema, HarnessGatewayAliasGrantSchema } from './h
 import { z } from 'zod'
 import { MemoryRelationAnnotation, MEMORY_CONTEXT_MAX_RELATIONS } from './memory-working-context.js'
 import { SteeringDeliverySchema } from './steering-delivery.js'
-import { TurnItem, UserFileReferenceSchema, UserMessageSource } from './items.js'
+import { TurnItem, UserFileReferenceSchema, UserMessageSource, WatchAction } from './items.js'
 import { GuiDesignArtifactContextSchema, GuiPlanContextSchema } from './turn-gui-context.js'
 export { GuiDesignArtifactContextSchema, GuiPlanContextSchema, GuiPlanOperationSchema } from './turn-gui-context.js'
 export type { GuiDesignArtifactContextJson, GuiPlanContextJson, GuiPlanOperationJson } from './turn-gui-context.js'
@@ -131,6 +131,11 @@ export const TurnSchema = z.object({
    * legacy turns so restart recovery never mistakes old history for debris.
    */
   admissionPending: z.literal(true).optional(),
+  /** Host-only provenance, never accepted as part of StartTurnRequest. */
+  sessionWatch: z.object({ id: z.string(), parent: z.string(), phase: WatchAction,
+    inheritAccess: z.literal(true).optional(),
+    writePaths: z.array(z.string().min(1).max(1024)).max(24).optional(),
+    verificationPaths: z.array(z.string().min(1).max(1024)).min(1).max(24).optional() }).optional(),
   status: TurnStatus,
   prompt: z.string(),
   paperContext: PaperTurnContextSchema.optional(),
@@ -232,6 +237,10 @@ export const TurnSchema = z.object({
   guiExcalidrawCanvas: z.boolean().optional(),
   /** True only for product Design-mode turns; Code canvas turns leave it unset. */
   guiDesignMode: z.boolean().optional(),
+  /** Client presentation hint, not authority to run a local program. */
+  guiBlender: z.boolean().optional(),
+  /** Desktop preference for a brief explanation in Code delivery, never a tool grant. */
+  guiCodeLearning: z.boolean().optional(),
   /** Product surface that owns this turn. Missing legacy values behave as Code. */
   agentSurface: z.enum(['code', 'write', 'design']).optional(),
   /** Effective immutable Design profile snapshotted at admission. */
@@ -256,6 +265,8 @@ export const TurnSchema = z.object({
   mode: TurnModeSchema.optional(),
   /** Per-turn orchestration strategy. Missing legacy values behave as direct. */
   orchestration: GraphOrchestrationStrategySchema.default('direct'),
+  /** Original Graph admission, retained even when a queue edit returns to direct. */
+  orchestrationSource: z.enum(['swarm', 'ultra', 'explicit']).optional(),
   /**
    * True when no interactive user is attached to this turn (IM bridges,
    * headless runs). Kun hides `user_input`/`request_user_input` and
@@ -279,6 +290,10 @@ export const StartTurnRequest = z.object({
   paperContext: PaperTurnContextSchema.optional(),
   /** Retry-stable client-generated admission key, scoped to this thread. */
   clientRequestId: z.string().trim().min(1).max(256).optional(),
+  /** Quota recovery: null requires a new thread; an id requires that failure to still be latest. */
+  /** Ephemeral routing reservation; not copied onto the stored turn. */
+  quotaLease: z.string().uuid().optional(),
+  expectedLatestTurnId: z.string().trim().min(1).max(256).nullable().optional(),
   /**
    * Opaque one-time host proof for the first turn in a managed plan-build
    * fork. It contributes to the canonical request fingerprint but is never
@@ -375,6 +390,10 @@ export const StartTurnRequest = z.object({
   guiExcalidrawCanvas: z.boolean().optional(),
   /** True only for product Design-mode turns; Code canvas turns leave it unset. */
   guiDesignMode: z.boolean().optional(),
+  /** GUI has a compatible local presentation renderer. */
+  guiBlender: z.boolean().optional(),
+  /** Desktop preference for a brief explanation in Code delivery, never a tool grant. */
+  guiCodeLearning: z.boolean().optional(),
   /** Product surface used to scope subagent discovery and execution. */
   agentSurface: z.enum(['code', 'write', 'design']).optional(),
   /** Candidate profile for the first Design turn, or a matching later-turn snapshot. */

@@ -30,6 +30,8 @@ export const WORKSPACE_TEXT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 export type WorkspaceFileReadPayload = WorkspaceFileTarget & {
   /** Reopen with this encoding instead of detecting one. */
   encoding?: WorkspaceTextEncoding
+  /** Explicit Work reopen: remember the choice only for this exact, complete revision. */
+  rememberEncoding?: boolean
   /** Bytes to read from the start, capped at WORKSPACE_TEXT_PREVIEW_MAX_BYTES. */
   maxBytes?: number
 }
@@ -38,7 +40,7 @@ export type WorkspaceFileReadFailureCode = 'binary' | 'not_found' | 'directory'
 
 /** Every file under a workspace, as relative forward-slash paths, for quick search. */
 export type WorkspaceFileListResult =
-  | { ok: true; root: string; files: string[]; truncated: boolean }
+  | { ok: true; root: string; files: string[]; truncated: boolean; writingScope?: 'git' | 'folder' | 'unverified'; ignored?: string[]; untracked?: string[] }
   | { ok: false; message: string }
 
 export type WorkspaceEntry = {
@@ -59,6 +61,12 @@ export type WorkspaceFileWritePayload = {
   path: string
   workspaceRoot?: string
   content: string
+  /** Work text saves compare against the last observed disk contents, not the latest watcher timestamp. */
+  expectedContent?: string
+  /** Encoding of the checked baseline, including when the current text is ASCII-only. */
+  expectedEncoding?: WorkspaceTextEncoding
+  /** Explicit conversion of a checked text baseline, never an implicit fallback. */
+  convertToUtf8?: boolean
   expectedMtimeMs?: number
   force?: boolean
 }
@@ -103,11 +111,14 @@ export type WorkspaceEntryRenamePayload = {
 export type WorkspaceEntryDeletePayload = {
   path: string
   workspaceRoot: string
+  /** Guard a cleanup against a changed file, directory or symlink. */
+  expectedMtimeMs?: number
 }
 
 export type WorkspaceFileWatchPayload = {
   path: string
   workspaceRoot: string
+  preferredEncoding?: WorkspaceTextEncoding
   /**
    * Content watches return a text/image preview payload. Signal watches only
    * report stable file metadata, which keeps binary Office files out of IPC.
@@ -243,6 +254,9 @@ export type WorkspaceImageReadResult =
 
 export type LocalImagePreviewResult = WorkspaceImageReadResult | { ok: false; canceled: true }
 
+/** A caller may lower, never raise, the main process PDF read limit. */
+export type WorkspacePdfReadTarget = WorkspaceFileTarget & { maxBytes?: number }
+
 export type WorkspacePdfReadResult =
   | {
       ok: true
@@ -333,7 +347,7 @@ export type WorkspaceFileWriteResult =
     }
   | {
       ok: false
-      code?: 'modified_on_disk'
+      code?: 'modified_on_disk' | 'encoding_error'
       message: string
       mtimeMs?: number
     }
@@ -366,6 +380,7 @@ export type WorkspaceFileWatchResult =
       ok: true
       /** Omitted at runtime for legacy content watches. */
       mode?: 'content'
+      encoding?: WorkspaceTextEncoding
       watchId: string
       path: string
       content: string
@@ -402,6 +417,7 @@ export type WorkspaceFileChangePayload =
       ok: true
       /** Omitted at runtime for legacy content watches. */
       mode?: 'content'
+      encoding?: WorkspaceTextEncoding
       watchId: string
       workspaceRoot: string
       path: string

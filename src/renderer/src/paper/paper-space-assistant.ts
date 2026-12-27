@@ -1,5 +1,6 @@
 import i18n from '../i18n'
 import { useChatStore } from '../store/chat-store'
+import { readThreadComposerSpeed } from '../store/thread-composer-speed'
 import { getProvider } from '../agent/registry'
 import type { AttachmentReference } from '../agent/types'
 import { writeJoinPath } from '../write/write-workspace-store-helpers'
@@ -102,7 +103,8 @@ export async function openPaperSpaceAssistant(input: PaperSpaceAssistantInput): 
   const model = ownsProjection ? chat.composerModel : before.model ?? ''
   const providerId = ownsProjection ? chat.composerProviderId : before.providerId ?? ''
   const reasoningEffort = composerReasoningEffortRequestValue(chat.composerReasoningEffort)
-  const serviceTier = serviceTierForComposerSelection(chat.composerFastMode, chat.composerModelGroups, model, providerId)
+  const speed = ownsProjection ? chat.composerFastMode : readThreadComposerSpeed(before.threadId).composerSpeedTier
+  const serviceTier = serviceTierForComposerSelection(speed, chat.composerModelGroups, model, providerId)
   const selection = { model, providerId, reasoningEffort, serviceTier }
   const current = (): boolean => readerIsCurrent(key)
   patchPaperAssistant(key, { sending: true })

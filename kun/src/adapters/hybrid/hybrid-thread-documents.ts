@@ -27,12 +27,14 @@ type FileMark = {
   ino: number | null
   byteOffset: number
   mtimeMs: number
+  ctimeMs: number
 }
 
 type MetadataMirror = FileMark & {
   recovered: Map<string, RecoveredTurnMetadata>
   latest: ThreadRecord | null
   record: ThreadRecord | null
+  oversizedItemsSig?: string
   bytes: number
   lastAccessedAt: number
 }
@@ -146,7 +148,16 @@ export class HybridThreadDocumentRepository {
     const record = hydrateThreadItems(source, await this.loadItems(threadId), {
       preserveExistingItemsWhenNoFileItems: Boolean(legacy)
     })
-    this.cacheRecord(threadId, { metadataSig, itemsSig, record })
+    // Remember a rejected admission only for this exact pair of snapshots.
+    // The hint lives and expires with the existing bounded metadata mirror.
+    const mirror = this.metadataMirrors.get(threadId)
+    if (mirror && metadata && mirror.record === metadata) {
+      if (mirror.oversizedItemsSig === itemsSig) return record
+      mirror.oversizedItemsSig = this.cacheRecord(threadId, { metadataSig, itemsSig, record })
+        ? undefined : itemsSig
+    } else {
+      this.cacheRecord(threadId, { metadataSig, itemsSig, record })
+    }
     return record
   }
 
@@ -171,8 +182,10 @@ export class HybridThreadDocumentRepository {
           foldMetadataLine(threadId, mirror, line)
         })
         finalizeMetadataMirror(mirror)
+        mirror.oversizedItemsSig = undefined
         mirror.byteOffset = endOffset
         mirror.mtimeMs = mark.mtimeMs
+        mirror.ctimeMs = mark.ctimeMs
         this.storeMetadataMirror(threadId, mirror)
         return mirror.record
       }
@@ -254,6 +267,7 @@ export class HybridThreadDocumentRepository {
         })
         mirror.byteOffset = endOffset
         mirror.mtimeMs = mark.mtimeMs
+        mirror.ctimeMs = mark.ctimeMs
         this.storeItemsMirror(threadId, mirror)
         return materializeItems(mirror)
       }
@@ -278,15 +292,13 @@ export class HybridThreadDocumentRepository {
   private cacheRecord(
     threadId: string,
     entry: { metadataSig: string; itemsSig: string; record: ThreadRecord }
-  ): void {
+  ): boolean {
     // Replacing the hydrated record must preserve the incremental JSONL mirrors
     // just read, otherwise oversized threads (>cacheMaxBytes/2) thrash full
     // from-zero reparses on every read.
     this.removeCachedRecord(threadId)
     const bytes = threadRecordBytesUpTo(entry.record, this.cacheMaxBytes / 2)
-    if (bytes > this.cacheMaxBytes / 2 || bytes > this.cacheMaxBytes) {
-      return
-    }
+    if (bytes > this.cacheMaxBytes / 2 || bytes > this.cacheMaxBytes) return false
     this.cache.set(threadId, { ...entry, bytes, lastAccessedAt: this.now() })
     this.cacheBytes += bytes
     while (
@@ -297,6 +309,7 @@ export class HybridThreadDocumentRepository {
       if (oldest === undefined) break
       this.removeCachedRecord(oldest)
     }
+    return true
   }
 
   private removeCachedRecord(threadId: string): void {
@@ -360,10 +373,8 @@ export function threadRecordBytesUpTo(record: ThreadRecord, limit: number): numb
   return bytes
 }
 
-function fileMark(info: { size: number; mtimeMs: number; ino: number }): FileMark {
-  // Some filesystems report ino=0; a missing inode only weakens the rewrite
-  // check, while a same-size same-mtime rewrite stays covered by mtimeMs.
-  return { ino: info.ino > 0 ? info.ino : null, byteOffset: info.size, mtimeMs: info.mtimeMs }
+function fileMark(info: { size: number; mtimeMs: number; ctimeMs: number; ino: number }): FileMark {
+  return { ino: info.ino > 0 ? info.ino : null, byteOffset: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs }
 }
 
 /**
@@ -374,8 +385,9 @@ function fileMark(info: { size: number; mtimeMs: number; ino: number }): FileMar
 function isContinuation(mirror: FileMark, mark: FileMark): boolean {
   if (mirror.ino !== null && mark.ino !== null && mirror.ino !== mark.ino) return false
   if (mark.byteOffset < mirror.byteOffset) return false
-  // Same size with a changed mtime means an in-place rewrite, not an append.
-  if (mark.byteOffset === mirror.byteOffset && mark.mtimeMs !== mirror.mtimeMs) return false
+  // A same-size rewrite can even restore mtime. Check the change time as well.
+  if (mark.byteOffset === mirror.byteOffset &&
+    (mark.mtimeMs !== mirror.mtimeMs || mark.ctimeMs !== mirror.ctimeMs)) return false
   return true
 }
 
@@ -429,6 +441,6 @@ function materializeItems(mirror: ItemsMirror): TurnItem[] {
 async function fileSignature(path: string): Promise<string> {
   try {
     const info = await stat(path)
-    return `${info.size}:${info.mtimeMs}`
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
   } catch { return 'missing' }
 }

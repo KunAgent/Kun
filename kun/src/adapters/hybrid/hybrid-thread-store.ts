@@ -1,3 +1,4 @@
+import { assertLegacyIndex } from '../../shared/native-store-boundary.js'
 import { retainNativeFollowUpRequests } from '../../domain/native-followup-requests.js'
 import { repairLegacySummaryMetadata } from './hybrid-thread-summary-repair.js'
 import { historyReferenceThreadIds, hasThreadHistoryReference } from './hybrid-thread-reference-lookup.js'
@@ -14,6 +15,7 @@ import { filterThreadSummaries } from '../../domain/thread-list-query.js'
 import { assertSafeThreadId, isSafeThreadId } from '../../contracts/thread-id.js'
 import { stripThreadItemBodies, type ThreadMetadataLine } from './hybrid-thread-projection.js'
 import { HybridThreadDocumentRepository } from './hybrid-thread-documents.js'
+import { settledRestartThreadIds } from './hybrid-thread-restart-index.js'
 import { HybridFilesystemSummaryCache } from './hybrid-filesystem-summary-cache.js'
 import { HybridSqliteDegradedState } from './hybrid-sqlite-degraded-state.js'
 import { type ThreadIndexRecord, type ThreadRow } from './hybrid-thread-index-mapping.js'
@@ -106,6 +108,7 @@ export class HybridThreadStore implements ThreadStore {
       fileAccess: this.fileAccess
     })
     this.sqlitePath = resolve(options.sqlitePath ?? join(options.dataDir, 'index.sqlite3'))
+    assertLegacyIndex(options.dataDir, this.sqlitePath)
     this.dirtyIndex = new HybridThreadIndexDirtyTracker(this.sqlitePath, warnSqlite)
     this.usageQueries = new UsageQueryExecutor(this.sqlitePath)
     this.nowIso = options.nowIso ?? (() => new Date().toISOString())
@@ -167,10 +170,12 @@ export class HybridThreadStore implements ThreadStore {
     if (options.workbenchScope === 'work') return (await this.listPage(options)).threads
     await this.ready()
     await this.repairDirtyIndexThreads()
-    // SQLite is only a complete list source once startup backfill has finished.
-    // Until then (or when backfill fails mid-startup), the canonical JSONL scan
-    // answers immediately so the first sidebar request is never blocked on a
-    // full sequential reindex of large histories.
+    // Activity restoration can race the initial directory enumeration, even
+    // on a fully populated index. Reuse the paged reader's index + disk delta
+    // merge during that window. Failed or dirty indexes still use JSONL below.
+    if (this.hasDb() && this.backfill?.progress().status === 'running' && !this.hasDirtyIndexThreads()) {
+      return (await hybridThreadStoreListPage(this, options)).threads
+    }
     if (this.hasDb() && this.isIndexReady() && !this.hasDirtyIndexThreads()) {
       try {
         const summaries = await summariesFromRows(this, this.queryThreadRows(options))
@@ -212,18 +217,29 @@ export class HybridThreadStore implements ThreadStore {
     return this.documents.readMetadata(threadId)
   }
 
+  async settledRestartThreadIds(threadIds: string[]): Promise<string[]> {
+    await this.ready()
+    if (!this.db || !this.hasDb() || !this.isIndexReady() || this.hasDirtyIndexThreads()) return []
+    return settledRestartThreadIds(this.db, this.fileAccess, (id) => this.metadataPath(id), threadIds)
+  }
+
   async touch(threadId: string, updatedAt: string): Promise<boolean> {
     if (!isSafeThreadId(threadId)) return false
     const validatedUpdatedAt = ThreadSchema.shape.updatedAt.parse(updatedAt)
     await this.ready()
+    // The append is a full snapshot: even the no-op check must observe prior queued writes.
+    return this.withMetadataMutation(threadId, () => this.touchMetadata(threadId, validatedUpdatedAt))
+  }
+
+  private async touchMetadata(threadId: string, updatedAt: string): Promise<boolean> {
     const current = await this.documents.readMetadata(threadId)
     if (!current) return false
-    if (current.updatedAt === validatedUpdatedAt) return true
-    const next: ThreadRecord = { ...current, updatedAt: validatedUpdatedAt }
+    if (current.updatedAt === updatedAt) return true
+    const next: ThreadRecord = { ...current, updatedAt }
     // `touch` only advances the activity timestamp after session item writes
     // (which already rely on buffered appends). Structural metadata commits in
     // `upsert` / `upsertIfRevision` retain full fsync durability.
-    await this.appendMetadata(next, { sync: false })
+    await this.appendMetadataNow(next, { sync: false })
     this.invalidateFilesystemCache()
     if (this.db) {
       try {
@@ -247,7 +263,10 @@ export class HybridThreadStore implements ThreadStore {
 
   async upsert(thread: ThreadRecord): Promise<ThreadRecord> {
     assertSafeThreadId(thread.id); await this.ready()
-    return this.withMetadataMutation(thread.id, async () => this.storeRevision(thread, (await this.documents.readMetadata(thread.id))?.revision ?? -1))
+    return this.withMetadataMutation(thread.id, async () => {
+      const current = await this.documents.readMetadata(thread.id)
+      return this.storeRevision(thread, current, current?.revision ?? -1)
+    })
   }
 
   async upsertIfRevision(thread: ThreadRecord, expectedRevision: number): Promise<ThreadStoreConditionalWrite> {
@@ -256,13 +275,13 @@ export class HybridThreadStore implements ThreadStore {
       const current = await this.documents.readMetadata(thread.id)
       const revision = current?.revision ?? 0
       if (!current || revision !== expectedRevision) return { applied: false, revision }
-      const stored = await this.storeRevision(thread, revision)
+      const stored = await this.storeRevision(thread, current, revision)
       return { applied: true, thread: stored, revision: stored.revision ?? revision + 1 }
     })
   }
 
-  private async storeRevision(thread: ThreadRecord, revision: number): Promise<ThreadRecord> {
-    const retained = retainNativeFollowUpRequests(await this.documents.readMetadata(thread.id), thread)
+  private async storeRevision(thread: ThreadRecord, current: ThreadRecord | null, revision: number): Promise<ThreadRecord> {
+    const retained = retainNativeFollowUpRequests(current, thread)
     const stored = ThreadSchema.parse({ ...retained, revision: revision + 1 })
     await this.appendMetadataNow(stored)
     this.invalidateFilesystemCache()
@@ -273,6 +292,10 @@ export class HybridThreadStore implements ThreadStore {
   async delete(threadId: string): Promise<boolean> {
     if (!isSafeThreadId(threadId)) return false
     await this.ready()
+    return this.withMetadataMutation(threadId, () => this.deleteThread(threadId))
+  }
+
+  private async deleteThread(threadId: string): Promise<boolean> {
     const dir = this.threadDir(threadId)
     const existed = await pathExists(dir)
     if (!existed) {
@@ -400,8 +423,13 @@ export class HybridThreadStore implements ThreadStore {
   private async initialize(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true })
     await mkdir(dirname(this.sqlitePath), { recursive: true })
+    const sqlite = await import('better-sqlite3').catch((error) => {
+      warnSqlite('initialize', error)
+      return null
+    })
+    assertLegacyIndex(dirname(this.dataDir), this.sqlitePath)
+    if (!sqlite) return
     try {
-      const sqlite = await import('better-sqlite3')
       const Database = sqlite.default
       this.db = new Database(this.sqlitePath)
       this.db.pragma('journal_mode = WAL')
@@ -549,14 +577,11 @@ export class HybridThreadStore implements ThreadStore {
     this.highWaterBuffer.clearThread(threadId)
   }
 
-  private async appendMetadata(thread: ThreadRecord, options?: { sync?: boolean }): Promise<void> {
-    await this.withMetadataMutation(thread.id, () => this.appendMetadataNow(thread, options))
-  }
-
   private async appendMetadataNow(thread: ThreadRecord, options?: { sync?: boolean }): Promise<void> {
     await appendJsonlLine(this.metadataPath(thread.id), {
       kind: 'thread_metadata', version: 1, timestamp: this.nowIso(), thread: stripThreadItemBodies(thread)
-    }, options); await this.maybeCompactMetadata(thread.id)
+    }, options)
+    await this.maybeCompactMetadata(thread.id)
   }
 
   private async withMetadataMutation<T>(threadId: string, operation: () => Promise<T>): Promise<T> {

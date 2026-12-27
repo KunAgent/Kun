@@ -8,6 +8,7 @@
   background: var(--ds-surface-subtle);
 }
 
+.ds-composer-model-trigger .ds-composer-model-trigger-effort[data-effort-look='ultra'],
 [data-effort-look] .ds-composer-effort-label,
 [data-effort-look] .ds-composer-effort-value {
   color: var(--effort-ink);

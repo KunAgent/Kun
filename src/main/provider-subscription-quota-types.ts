@@ -32,6 +32,7 @@ export type CodexQuotaCredential = {
 export type GrokQuotaCredential = {
   accessToken: string
   email?: string
+  userId?: string
 }
 
 export type CursorQuotaSession = {

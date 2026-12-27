@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "kun-agent-readonly",
+  "defaults": { "reasoningEffort": "high", "timeoutMs": 300000 },
+  "tasks": [
+    {
+      "id": "image-budget",
+      "prompt": "Read kun/src/loop/model-request-composer.ts and kun/src/loop/tool-result-image.ts. Report the exact constant names and numeric values for the inline tool image limit and per-image token estimate. Use the exact format NAME=digits without spaces or separators and cite both paths. Do not modify files.",
+      "expect": {
+        "requiredAnyTools": ["read", "grep", "fast_context"],
+        "requiredOutputs": ["MAX_FORWARDED_TOOL_IMAGES=3", "IMAGE_TOOL_RESULT_TOKEN_ESTIMATE=1200", "model-request-composer.ts", "tool-result-image.ts"]
+      }
+    },
+    {
+      "id": "cache-key",
+      "prompt": "Inspect kun/src/cache/prompt-cache-partition.ts. Name the partition builder function, the two fingerprint fields passed to the final hash, and the function that joins the thread id and partition hash. Cite the file and explain why messages are excluded. Do not modify files.",
+      "expect": {
+        "requiredAnyTools": ["read", "grep", "fast_context"],
+        "requiredOutputs": ["buildPromptCachePartition", "stableInstructionFingerprint", "toolCatalogFingerprint", "promptCacheKey", "prompt-cache-partition.ts"]
+      }
+    }
+  ]
+}

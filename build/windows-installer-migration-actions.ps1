@@ -698,7 +698,8 @@ function Assert-UpdateHealthResult {
   if ($null -eq $transaction) { throw 'The automatic update transaction is unavailable.' }
   $path = Normalize-FullPath ([string]$transaction.HealthResult)
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'The candidate application did not report update health.' }
-  $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  # Electron writes UTF-8 without a BOM. Windows PowerShell otherwise uses the ANSI code page.
+  $result = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
   $messageProperty = $result.PSObject.Properties['message']
   $healthMessage = if ($null -eq $messageProperty) { '' } else { ([string]$messageProperty.Value -replace '[\r\n]+', ' ').Trim() }
   Write-InstallerDiagnostic "HEALTH_RESULT ok=$([bool]$result.ok) version=$([string]$result.version) message=$healthMessage"

@@ -1,6 +1,7 @@
 import type { NormalizedThread } from '../../agent/types'
 import { readBrowserStorageItem, writeBrowserStorageItem } from '../../lib/browser-storage'
 import type { SidebarThreadActivity } from './sidebar-project-selectors'
+import type { SwarmTree, SwarmTone } from '../swarm/swarm-tree'
 
 export type SidebarTaskThreadSplit = {
   /** Threads the project lists render as their own rows. */
@@ -33,12 +34,38 @@ export function splitSidebarTaskThreads(threads: readonly NormalizedThread[], op
 }
 
 const SEVERITY: Record<SidebarThreadActivity, number> = {
-  failed: 5, 'awaiting-input': 4, running: 3, unread: 2, scheduled: 1, read: 0
+  failed: 5, 'awaiting-input': 4, running: 3, scheduled: 2, unread: 1, read: 0
 }
 
 /** The most urgent child activity; a collapsed parent shows it on its count chip. */
 export function strongestTaskActivity(activities: readonly SidebarThreadActivity[]): SidebarThreadActivity {
   return activities.reduce<SidebarThreadActivity>((best, next) => SEVERITY[next] > SEVERITY[best] ? next : best, 'read')
+}
+
+export function agentActivityTone(activity: SidebarThreadActivity): SwarmTone {
+  switch (activity) {
+    case 'failed': return 'failure'
+    case 'awaiting-input': return 'warning'
+    case 'running': return 'active'
+    case 'read': return 'success'
+    default: return 'muted'
+  }
+}
+
+/** Choose the same primary branch for the chip, accessible name and expanded rows.
+ * A settled Graph is still browsable, but cannot outrank fresh work. */
+export function taskGroupOverview(activities: SidebarThreadActivity[], graph?: Pick<SwarmTree, 'finished' | 'tone'>,
+  parentActivity: SidebarThreadActivity = 'read') {
+  // Parent attention affects the badge, not whether a historical tree auto-expands.
+  const othersLive = activities.length > 0 && !taskGroupIsFinished(activities)
+  const other = strongestTaskActivity([...activities, parentActivity])
+  if (!graph || (graph.finished && (othersLive || parentActivity !== 'read'))) {
+    return { activity: other, graphFirst: false, othersLive }
+  }
+  const graphActivity = graph.tone === 'warning' ? 'awaiting-input' : graph.tone === 'failure' ? 'failed'
+    : graph.finished ? 'read' : 'running'
+  const activity = strongestTaskActivity([other, graphActivity])
+  return { activity, graphFirst: activity === graphActivity, othersLive }
 }
 
 /** Only settled groups default closed; an error must not hide a still-running sibling. */

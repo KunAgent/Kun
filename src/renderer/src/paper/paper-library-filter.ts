@@ -4,6 +4,7 @@ import type {
   PaperLibrarySort
 } from '@shared/paper/paper-library-types'
 import type { PaperReadingStatus } from '@shared/paper/paper-meta-v2'
+import { exactPaperId } from '@shared/paper/paper-search'
 
 /** 「最近阅读」 window: entries opened within this many days count as recent. */
 export const PAPER_RECENT_WINDOW_DAYS = 30
@@ -18,22 +19,32 @@ function entryStatus(entry: PaperLibraryEntry): PaperReadingStatus {
   return entry.meta.status ?? 'unread'
 }
 
-function matchesQuery(entry: PaperLibraryEntry, query: string): boolean {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return true
+function searchTerms(query: string): string[] {
+  return query.normalize('NFKC').toLowerCase().trim().split(/\s+/).map((term) => {
+    const id = exactPaperId(term)
+    return id?.arxivId ?? id?.doi ?? term.replace(/^(?:doi|arxiv):/, '')
+  }).filter(Boolean)
+}
+
+function matchesQuery(entry: PaperLibraryEntry, terms: string[]): boolean {
+  if (!terms.length) return true
   const meta = entry.meta
   const haystacks = [
     meta.title,
+    meta.abstract ?? '',
     meta.venue ?? '',
     meta.year ?? '',
     meta.arxivId ?? '',
     meta.doi ?? '',
     meta.citeKey ?? '',
     entry.unitDir,
+    meta.researchNote ?? '',
+    ...(meta.projects ?? []),
     ...meta.authors,
     ...(meta.tags ?? [])
   ]
-  return haystacks.some((value) => value.toLowerCase().includes(needle))
+  const text = haystacks.join('\n').normalize('NFKC').toLowerCase()
+  return terms.every((term) => text.includes(term))
 }
 
 function isRecent(entry: PaperLibraryEntry, now: number): boolean {
@@ -49,8 +60,13 @@ export function filterPaperEntries(
   filter: PaperLibraryFilter,
   now: number = Date.now()
 ): PaperLibraryEntry[] {
+  const terms = searchTerms(filter.query)
   return entries.filter((entry) => {
-    if (!matchesQuery(entry, filter.query)) return false
+    if (filter.project && !entry.meta.projects?.some((name) => name === filter.project || name.startsWith(`${filter.project}/`))) return false
+    if (filter.researchValue && (entry.meta.researchValue ?? 'pending') !== filter.researchValue) return false
+    if (filter.favoritesOnly && !entry.favorite) return false
+    if (filter.pdf && entry.hasPdf !== (filter.pdf === 'ready')) return false
+    if (!matchesQuery(entry, terms)) return false
     if (filter.recent && !isRecent(entry, now)) return false
     if (filter.status && entryStatus(entry) !== filter.status) return false
     if (filter.tag && !(entry.meta.tags ?? []).includes(filter.tag)) return false

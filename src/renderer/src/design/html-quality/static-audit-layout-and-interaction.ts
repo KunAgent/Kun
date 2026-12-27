@@ -1,6 +1,6 @@
 import type { DesignHtmlQualityAuditInput, DesignHtmlQualityFinding } from './types'
 import type { DesignHtmlQualityStaticAuditContext } from './static-audit-types'
-import { deadAnchorTags, genericDialogTitleTags, genericSectionHeadingTags, hasFirstScreenSupportContent, hasFixedDesktopFrame, hasGenericActionCopy, hasInteractionStateAffordance, hasInteractiveControls, hasMissingLayoutReset, hasScriptedInteraction, hasStaticPrimaryAction, hasTopLevelHeading, hasUsefulAnchorTarget, hasWeakTypeHierarchy, hasWeakTypographyConstraints, isGenericPageHeading, isMetaPageHeading, pushFinding, topLevelHeadingTexts, unlabeledFieldTags, weakDestructiveActionSafetyTags, weakDialogAffordanceTags, weakFormAffordanceTags } from './helper-index'
+import { deadAnchorTags, genericDialogTitleTags, genericSectionHeadingTags, hasFirstScreenSupportContent, hasGenericActionCopy, hasInteractionStateAffordance, hasInteractiveControls, hasMissingLayoutReset, hasScriptedInteraction, hasStaticPrimaryAction, hasTopLevelHeading, hasUsefulAnchorTarget, hasWeakTypeHierarchy, isGenericPageHeading, isMetaPageHeading, pushFinding, topLevelHeadingTexts, unlabeledFieldTags, weakDestructiveActionSafetyTags, weakDialogAffordanceTags, weakFormAffordanceTags } from './helper-index'
 
 export function auditLayoutAndInteractionQuality(
   input: DesignHtmlQualityAuditInput,
@@ -8,28 +8,12 @@ export function auditLayoutAndInteractionQuality(
   findings: DesignHtmlQualityFinding[]
 ): void {
   const { normalized, styles, lower, visibleText } = ctx
-    if (hasFixedDesktopFrame(styles)) {
-      pushFinding(findings, {
-        code: 'fixed-desktop-frame',
-        severity: 'warning',
-        message: 'The page appears locked to a fixed desktop canvas.',
-        suggestion: 'Replace hard-coded desktop width/min-width values and height:100vh overflow locks with fluid max-widths, wrapping grids, and responsive section heights.'
-      })
-    }
     if (hasMissingLayoutReset(normalized, styles)) {
       pushFinding(findings, {
         code: 'missing-layout-reset',
         severity: 'warning',
         message: 'The page uses visual media without a resilient layout reset.',
         suggestion: 'Add global box-sizing, fluid media rules, and min-width:0 constraints so images, embeds, and grid/flex children do not overflow responsive previews.'
-      })
-    }
-    if (hasWeakTypographyConstraints(styles)) {
-      pushFinding(findings, {
-        code: 'weak-typography-constraints',
-        severity: 'warning',
-        message: 'The page uses typography constraints that can break across viewport sizes.',
-        suggestion: 'Replace unbounded viewport-based font sizes with bounded type scales and keep letter spacing at 0 or positive values so headings remain readable.'
       })
     }
     if (hasWeakTypeHierarchy(normalized, styles)) {

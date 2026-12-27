@@ -186,6 +186,10 @@ export type ExtensionPlatformRuntime = {
  * file-backed adapters without leaking concrete types into routes.
  */
 export type ServerRuntime = {
+  agentHistory?: {
+    directory: import('../../runtime/acp/acp-session-directory.js').AcpSessionDirectory
+    peek: (threadId: string) => Promise<import('../../runtime/delegated-session-binding.js').DelegatedSessionBinding | null>
+  }
   readAcpToolOutput?: (threadId: string, turnId: string, callId: string) =>
     Promise<import('../../contracts/acp-tool-output.js').AcpToolOutput | null>
   /** Native installed-app Gmail connection; credentials remain in the local encrypted store. */
@@ -402,6 +406,7 @@ export type ServerRuntime = {
   modelConnectionOAuth?: ModelConnectionOAuthService
   officialProviderAuth?: OfficialProviderAuthService
   officialProviderCli?: OfficialProviderCliService
+  quotaCoordinator?: import('../../services/quota-coordinator.js').QuotaCoordinator
   providerQuotaService?: Pick<ProviderQuotaService, 'list'> & Partial<Pick<ProviderQuotaService, 'subscription'>>
   modelGateway?: {
     requiresAdminToken?(): boolean

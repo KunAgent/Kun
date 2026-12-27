@@ -56,6 +56,23 @@ export function indexOpenCodeSnapshot(snapshot: OpenCodeSnapshot, frozen = false
   return index
 }
 
+/** One pass over the same logical prefix as openCodeReference, independent of other
+ * sessions, WAL writes and later turns. Only the rolling digests survive in the index. */
+export function stampOpenCodeTurns(snapshot: OpenCodeSnapshot, index: OpenCodeIndex, sqliteDigests?: Map<string, string>): string {
+  const messages = new Map(snapshot.messages.map(message => [String(message.info.id), message]))
+  let prefix = digest([snapshot.source, index.workspace, Boolean(object(snapshot.info.time).archived)])
+  for (const turn of index.turns) {
+    for (const id of index.messageIds.get(turn.id)!) {
+      const message = messages.get(id)!
+      const content = sqliteDigests ? [sqliteDigests.get(`message:${id}`),
+        message.parts.map(part => [part.id, sqliteDigests.get(`part:${part.id}`)])] : digest(message)
+      prefix = digest([prefix, id, content])
+    }
+    turn.boundary.sha256 = prefix
+  }
+  return digest([prefix, snapshot.info])
+}
+
 export function openCodeReference(snapshot: OpenCodeSnapshot, index: OpenCodeIndex, cutoff: IndexedTurn): OpenCodeHistoryReference {
   const turns = index.turns.slice(0, index.turns.indexOf(cutoff) + 1)
   const ids = new Set(turns.flatMap((t) => [...index.messageIds.get(t.id)!]))
@@ -78,10 +95,15 @@ export async function inspectOpenCode(path: string, sessionId?: string, kind?: O
     title: index.title, workspace: index.workspace, updatedAt: index.updatedAt, archived: Boolean(object(snapshot.info.time).archived) },
     cutoffs, warnings: index.warnings, reference }
 }
-export async function createOpenCodeReference(path: string, sessionId?: string, kind?: OpenCodeSource['kind'], cutoffId?: string) {
+export async function createOpenCodeReference(path: string, sessionId?: string, kind?: OpenCodeSource['kind'], cutoffId?: string, expectedVersion?: string) {
   const source = await resolveOpenCodeSource(path, sessionId, kind)
-  const snapshot = await readOpenCodeSnapshot(source), index = indexOpenCodeSnapshot(snapshot)
+  const hashes = expectedVersion && source.kind === 'sqlite' ? new Map<string, string>() : undefined
+  const snapshot = await readOpenCodeSnapshot(source, undefined, hashes), index = indexOpenCodeSnapshot(snapshot)
   const cutoff = cutoffId ? index.turns.find((t) => t.id === cutoffId && t.complete) : [...index.turns].reverse().find((t) => t.complete)
+  if (expectedVersion) {
+    stampOpenCodeTurns(snapshot, index, hashes)
+    if (cutoff?.boundary.sha256 !== expectedVersion) throw new HistorySourceError('changed', 'The selected history changed. Refresh the preview.')
+  }
   if (!cutoff) throw sourceError('No completed OpenCode turn is available at the selected branch point.')
   const reference = openCodeReference(snapshot, index, cutoff)
   await readOpenCodeSnapshot(source, reference.records)

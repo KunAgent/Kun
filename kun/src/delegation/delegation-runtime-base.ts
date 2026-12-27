@@ -76,7 +76,6 @@ export abstract class DelegationRuntimeBase {
   /** Active executions that currently own, or borrow, child admission. */
   private readonly activeAdmissionOwners = new Map<string, { fastContext: boolean }>()
   protected childSeq = 0
-  protected readonly childSeqById = new Map<string, number>()
   /**
    * Background (detached) child runs keyed by childId, exposing an
    * AbortController so the user can cancel a long-running task from the
@@ -87,7 +86,7 @@ export abstract class DelegationRuntimeBase {
   protected readonly detachedParentThreads = new Map<string, string>()
   /** Completion of each detached execution, including persistence and parent notification. */
   protected readonly detachedSettlements = new Map<string, Promise<void>>()
-  /** Children this process queued; the restart sweep must never fail them. */
+  /** Live queue/execution owners only, not a journal of all completed children. */
   protected readonly ownedChildIds = new Set<string>()
   /**
    * Foreground children are executed through an independently-owned signal
@@ -174,6 +173,7 @@ export abstract class DelegationRuntimeBase {
   /** Acquire a lane plus the shared child ceiling. */
   protected acquireSlot(input: {
     fastContext: boolean
+    background?: boolean
     parentThreadId: string
     signal: AbortSignal
     queueTimeoutMs?: number
@@ -296,21 +296,22 @@ export abstract class DelegationRuntimeBase {
     else await recordEvent()
   }
 
-  protected nextChildSeq(childId: string): number {
-    const existing = this.childSeqById.get(childId)
-    if (existing !== undefined) return existing
-    const next = ++this.childSeq
-    this.childSeqById.set(childId, next)
-    return next
+  // The record, including a resumed legacy record, carries the stable sequence.
+  protected stableChildSeq(record: ChildRunRecord): number {
+    if (record.childSeq === undefined) return ++this.childSeq
+    this.childSeq = Math.max(this.childSeq, record.childSeq)
+    return record.childSeq
   }
 
-  protected stableChildSeq(record: ChildRunRecord): number {
-    if (record.childSeq !== undefined) {
-      this.childSeqById.set(record.id, record.childSeq)
-      this.childSeq = Math.max(this.childSeq, record.childSeq)
-      return record.childSeq
+  protected async persistQueuedChild(record: ChildRunRecord): Promise<void> {
+    this.ownedChildIds.add(record.id)
+    try {
+      await this.options.store.upsert(record)
+      await this.recordChildEvent(record)
+    } catch (error) {
+      this.ownedChildIds.delete(record.id)
+      throw error
     }
-    return this.nextChildSeq(record.id)
   }
 
   protected async recordExternalUsage(
@@ -350,6 +351,16 @@ export abstract class DelegationRuntimeBase {
   }
 
   protected async executeChild(args: ChildExecutionArgs): Promise<ChildRunRecord> {
+    // Follow the actual execution, not the foreground caller: detach returns
+    // early, and admission can abort before a slot is ever acquired.
+    try {
+      return await this.executeQueuedChild(args)
+    } finally {
+      this.ownedChildIds.delete(args.state.record.id)
+    }
+  }
+
+  private async executeQueuedChild(args: ChildExecutionArgs): Promise<ChildRunRecord> {
     let record = args.state.record
     let releaseSlot: SlotLease | undefined
     const parentAdmission = this.activeAdmissionOwners.get(args.parentThreadId)
@@ -357,6 +368,7 @@ export abstract class DelegationRuntimeBase {
     try {
       releaseSlot = await this.acquireSlot({
         fastContext: args.fastContext,
+        background: record.detached === true,
         parentThreadId: args.parentThreadId,
         signal: args.signal,
         queueTimeoutMs: args.queueTimeoutMs,
@@ -451,6 +463,7 @@ export abstract class DelegationRuntimeBase {
           ...(args.resolvedReasoningEffort ? { reasoningEffort: args.resolvedReasoningEffort } : {}),
           ...(args.resolvedServiceTier ? { serviceTier: args.resolvedServiceTier } : {}),
           returnFormat: args.returnFormat,
+          ...(args.ultraInvestigation ? { ultraInvestigation: true } : {}),
           ...(args.fastContext ? { fastContext: true } : {}),
           ...(args.fastContextTasks?.length ? { fastContextTasks: args.fastContextTasks } : {}),
           ...(args.fastContextHintPaths?.length ? { fastContextHintPaths: args.fastContextHintPaths } : {}),

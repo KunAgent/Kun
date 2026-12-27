@@ -1,4 +1,5 @@
 import type { ScheduleTasksBulkInput } from '../shared/schedule-task-bulk'
+import { recurringSchedule, watchUrls } from '../shared/web-reader'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { URL } from 'node:url'
@@ -40,14 +41,19 @@ import {
 } from './schedule-runtime-queue'
 import { boundThreadTasksForStatus } from './schedule-runtime-status'
 import { describeLocalListenError } from './local-listen-error'
+import { reportSchedulerError, WorkflowScheduler } from './workflow-scheduler'
 
 export {
   hasTaskDependencyCycle,
   scheduledThreadTitle
 } from './schedule-runtime-queue'
+function scheduleToolView(task: ScheduledTaskV1): ScheduledTaskV1 {
+  return task.webWatch ? { ...task, webWatch: { urls: task.webWatch.urls } } : task
+}
+
 export class ScheduleRuntime {
   private readonly deps: ScheduleRuntimeDeps
-  private scheduler: ReturnType<typeof setInterval> | null = null
+  private readonly scheduler: WorkflowScheduler
   private server: Server | null = null
   private serverKey = ''
   private readonly queue: ScheduleExecutionQueue
@@ -59,9 +65,15 @@ export class ScheduleRuntime {
 
   constructor(deps: ScheduleRuntimeDeps) {
     this.deps = deps
+    this.scheduler = new WorkflowScheduler({
+      intervalMs: SCHEDULER_INTERVAL_MS,
+      tick: () => this.tick(),
+      onError: (error) => reportSchedulerError(deps.logError, 'schedule', 'poll', error)
+    })
     this.queue = new ScheduleExecutionQueue(deps, (settings) => {
+      if (this.stopped) return
       this.syncPowerSaveBlocker(settings)
-      void this.emitStatus()
+      void this.emitStatus().catch((error) => reportSchedulerError(deps.logError, 'schedule', 'status', error))
     })
     this.powerSaveController =
       deps.powerSaveController ??
@@ -126,18 +138,17 @@ export class ScheduleRuntime {
   sync(settings: AppSettingsV1): void {
     if (this.stopped) return
     this.syncInternalServer(settings)
-    this.startScheduler()
+    this.scheduler.start()
     this.syncPowerSaveBlocker(settings)
-    void this.queue.ensureNextRuns(settings).then(() => this.queue.drainQueue())
+    void this.queue.ensureNextRuns(settings)
+      .then(() => this.queue.drainQueue())
+      .catch((error) => reportSchedulerError(this.deps.logError, 'schedule', 'sync', error))
   }
 
   stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     this.stopped = true
-    if (this.scheduler) {
-      clearInterval(this.scheduler)
-      this.scheduler = null
-    }
+    this.scheduler.stop()
     this.closeInternalServer()
     this.releasePowerSave()
     this.stopPromise = this.queue.stop()
@@ -147,6 +158,7 @@ export class ScheduleRuntime {
   subscribeStatus(listener: (status: ScheduleRuntimeStatus) => void): () => void {
     this.statusListeners.add(listener)
     void this.status().then(listener)
+      .catch((error) => reportSchedulerError(this.deps.logError, 'schedule', 'status', error))
     return () => this.statusListeners.delete(listener)
   }
 
@@ -262,6 +274,7 @@ export class ScheduleRuntime {
     workspaceRoot?: string
     sourcePlanId?: string
     sourceThreadId?: string
+    watchUrls?: string[]
     providerId?: string
     model?: string
     reasoningEffort?: ScheduleReasoningEffort
@@ -285,6 +298,7 @@ export class ScheduleRuntime {
       title: input.title.trim() || 'New scheduled task',
       enabled: input.enabled !== false,
       prompt: input.prompt,
+      ...(input.watchUrls ? { webWatch: { urls: watchUrls.parse(input.watchUrls) } } : {}),
       workspaceRoot:
         input.workspaceRoot?.trim() ||
         (clawChannel ? this.queue.resolveClawChannelWorkspaceRoot(settings, clawChannel) : this.queue.resolveDefaultWorkspaceRoot(settings)),
@@ -315,6 +329,9 @@ export class ScheduleRuntime {
       lastMessage: '',
       lastThreadId: ''
     }
+    if (task.webWatch && (task.harness || !recurringSchedule(task.schedule.kind))) {
+      throw new Error('Web watch requires a recurring Kun task.')
+    }
     const saved = await this.createTask(task)
     await this.queue.ensureNextRuns(await this.loadSettings())
     return saved
@@ -336,6 +353,9 @@ export class ScheduleRuntime {
       schedule: patch.schedule ? { ...task.schedule, ...patch.schedule } : task.schedule,
       ...(shouldRecomputeNextRun ? { nextRunAt: '' } : {}),
       updatedAt: now
+    }
+    if (nextTask.webWatch && (nextTask.harness || !recurringSchedule(nextTask.schedule.kind))) {
+      throw new Error('Web watch requires a recurring Kun task.')
     }
     const saved = await this.deps.store.patch({
       schedule: {
@@ -391,24 +411,20 @@ export class ScheduleRuntime {
     return saved.schedule.tasks.every((item) => item.id !== taskId)
   }
 
-  private startScheduler(): void {
-    if (this.scheduler) return
-    this.scheduler = setInterval(() => {
-      void this.tick()
-    }, SCHEDULER_INTERVAL_MS)
-    this.scheduler.unref?.()
-    void this.tick()
-  }
-
   private async tick(): Promise<void> {
     if (this.stopped) return
     // Deciding what is due needs no credentials. Resolving every provider's
     // registry credentials here re-read (and rewrote) the registry twice per
     // 30 s tick while idle; execution resolves them when a run starts.
     const settings = await this.deps.store.load()
-    if (!settings.schedule.enabled) return
-    await this.queue.ensureNextRuns(settings)
+    if (this.stopped) return
+    if (settings.schedule.enabled) await this.queue.ensureNextRuns(settings)
+    // A previous drain may have timed out. Manual runs can also be queued
+    // when the automatic scheduler is disabled.
+    await this.queue.drainQueue()
+    if (this.stopped || !settings.schedule.enabled) return
     const fresh = await this.deps.store.load()
+    if (this.stopped || !fresh.schedule.enabled) return
     const now = Date.now()
     const dueTasks = fresh.schedule.tasks
       .filter((task) => task.enabled && task.schedule.kind !== 'manual')
@@ -478,7 +494,7 @@ export class ScheduleRuntime {
 
       if (url.pathname === '/schedule/internal/list') {
         const tasks = await this.listTasks()
-        writeJson(res, 200, { ok: true, tasks })
+        writeJson(res, 200, { ok: true, tasks: tasks.map(scheduleToolView) })
         return
       }
 
@@ -503,9 +519,15 @@ export class ScheduleRuntime {
           writeJson(res, 400, { ok: false, message: 'Missing prompt or schedule.kind.' })
           return
         }
+        const watched = input.watchUrls === undefined ? undefined : watchUrls.safeParse(input.watchUrls)
+        if (watched && (!watched.success || !recurringSchedule(kind))) {
+          writeJson(res, 400, { ok: false, message: 'Use 1–5 public HTTP(S) URLs and a daily or interval schedule.' })
+          return
+        }
         const saved = await this.createTaskFromInput({
           title,
           prompt,
+          ...(watched?.success ? { watchUrls: watched.data } : {}),
           workspaceRoot: asString(input.workspaceRoot) || undefined,
           clawChannelId: asString(input.clawChannelId) || undefined,
           providerId: asString(input.providerId) || undefined,
@@ -520,7 +542,7 @@ export class ScheduleRuntime {
             atTime: asString(schedule.atTime)
           }
         })
-        writeJson(res, 200, { ok: true, task: saved })
+        writeJson(res, 200, { ok: true, task: scheduleToolView(saved) })
         return
       }
 
@@ -531,12 +553,27 @@ export class ScheduleRuntime {
           writeJson(res, 400, { ok: false, message: 'Missing taskId.' })
           return
         }
+        // The bridge may select URLs, but cannot supply a stored baseline.
+        delete patch.webWatch
+        if (patch.watchUrls !== undefined) {
+          const raw = patch.watchUrls
+          delete patch.watchUrls
+          if (Array.isArray(raw) && !raw.length) patch.webWatch = undefined
+          else {
+            const watched = watchUrls.safeParse(raw)
+            if (!watched.success) {
+              writeJson(res, 400, { ok: false, message: 'Invalid watch URLs.' })
+              return
+            }
+            patch.webWatch = { urls: watched.data }
+          }
+        }
         const updated = await this.updateTaskById(taskId, patch as Partial<ScheduledTaskV1>)
         if (!updated) {
           writeJson(res, 404, { ok: false, message: 'Task not found.' })
           return
         }
-        writeJson(res, 200, { ok: true, task: updated })
+        writeJson(res, 200, { ok: true, task: scheduleToolView(updated) })
         return
       }
 

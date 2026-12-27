@@ -1,0 +1,16 @@
+---
+license: MIT
+---
+# Responsive Strategy for Kun Design
+
+Make the same screen usable as its frame or an inner panel changes size. Preserve the brief, design tokens, content order, selection, focus and access to actions. Follow the current surface and file scope. For an audit, report evidence and proposed changes; do not edit unless requested. A resize is not a request for extra boards, a redesign or a runtime dependency.
+
+1. **Find the constraint.** Try natural wrapping, `min-inline-size:0` on flex/grid children, `minmax(0,1fr)` and bounded media first. Use real long labels, localized numbers and zoomed text. When the shape must change, add the minimum usable widths, gaps, insets and any borders; switch before the first collision, not at a device preset. Distinguish calculated estimates from measurements.
+2. **Choose the owner.** Use `@media` for page chrome. Give reusable content a named outer wrapper (`container: orders / inline-size`); `@container orders (width >= 34rem)` styles its descendants, never the wrapper itself. Start with a usable narrow fallback. Use complementary ranges, not two inclusive edges at the same value. A split pane can change while the viewport stays fixed.
+3. **Reflow by task.** When columns no longer fit, use labeled rows/cards for individual records; preserve table semantics, sort, labels and actions. For true cross-column comparison keep a locally scrollable, labeled table, not page-wide scrolling. Collapse secondary navigation or actions first; keep the primary action reachable. Return from detail to the same list position. Never just scale, crop or hide the overflow.
+4. **Scale deliberately.** Keep control text and hit areas stable. For display type or gutters use bounded `clamp()` with a `rem` term and `vw` (page) or `cqi` (component). Do not disable zoom. Keep controls usable by keyboard and touch without hover; gate hover enhancements with `(hover: hover) and (pointer: fine)`. Account for safe areas and the keyboard on bottom actions; prefer a scrollable shell with `min-height:100dvh` after a fallback. Reflow immediately on drag; respect reduced motion.
+5. **Check the transitions.** Check a narrow frame (~320 CSS px), both sides and the exact edge of each change, an intermediate split, desktop and 200% text zoom. Look for clipped values, page scroll in two directions, focus loss, duplicate controls, unreachable actions and keyboard occlusion. Use only available Kun preview capabilities for design artifacts. If not observed, label checks as source review or recommended follow-up. Static warnings are leads to verify, not proof or automatic fixes.
+
+When `load_skill_asset` is available, request only the needed example under `design-responsive-strategy`: `references/breakpoints.md` (sizing and checks), `references/layout-patterns.md` (navigation, tables, forms and touch), or `references/fluid-typography.md` (scale math). Otherwise use the rules above. Keep standalone HTML self-contained; do not assume access to the package, a shell or a network at render time.
+
+Adapted from Batuhan Karasakal's [responsive-strategy](https://github.com/batuhankarasakal/Skills/tree/63f63a8ae0d8cafcf26c31509aab0cf95c485395/skills/responsive-strategy). See LICENSE.txt.

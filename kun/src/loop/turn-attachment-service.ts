@@ -1,3 +1,4 @@
+import { detachedText } from '../shared/detached-text.js'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { AttachmentContent, AttachmentStore } from '../attachments/attachment-store.js'
@@ -68,7 +69,8 @@ export class TurnAttachmentService {
       }
       if (attachment.kind === 'document') {
         const fullText = attachment.documentText ?? ''
-        const text = fullText.slice(0, Math.max(0, remainingDocumentChars))
+        const text = fullText.length <= remainingDocumentChars
+          ? fullText : detachedText(fullText.slice(0, Math.max(0, remainingDocumentChars)))
         remainingDocumentChars -= text.length
         documents.push({
           id: attachment.id,
@@ -392,8 +394,8 @@ function buildTextAttachmentFallback(
       ...(fallback.wasCompressed !== undefined ? { wasCompressed: fallback.wasCompressed } : {})
     }
   }
-  const originalBase64 = attachment.data.toString('base64')
-  if (Buffer.byteLength(originalBase64, 'utf8') > maxBase64Bytes) {
+  // Each group of up to three bytes produces four padded ASCII characters.
+  if (4 * Math.ceil(attachment.data.byteLength / 3) > maxBase64Bytes) {
     throw new Error(
       `attachment ${attachment.id} is missing a compressed text fallback and original base64 exceeds ${maxBase64Bytes} byte limit`
     )
@@ -402,7 +404,7 @@ function buildTextAttachmentFallback(
     id: attachment.id,
     name: attachment.name,
     mimeType: attachment.mimeType,
-    dataBase64: originalBase64,
+    dataBase64: attachment.data.toString('base64'),
     byteSize: attachment.byteSize,
     ...(attachment.width ? { width: attachment.width } : {}),
     ...(attachment.height ? { height: attachment.height } : {}),

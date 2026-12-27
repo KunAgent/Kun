@@ -1,5 +1,5 @@
 import { GMAIL_CONVERSATION_RECIPIENT, type GmailModelRecipientBinding, type GmailModelRecipientId } from '../contracts/gmail.js'
-import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../ports/model-client.js'
+import type { AgentToolRoute, GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../ports/model-client.js'
 import type { TurnItem } from '../contracts/items.js'
 import { GoogleWorkspaceModelPolicyError } from '../domain/google-workspace-model-policy.js'
 import { gatewaySafeModelChunk, gatewaySafeThrownError } from '../adapters/model/gateway-model-privacy.js'
@@ -91,6 +91,9 @@ export class GoogleWorkspaceModelClient implements ModelClient, GmailModelDataPo
   gatewayDispatchGuard(): () => void {
     if (!this.inner.gatewayDispatchGuard) throw new Error('Gateway dispatch guard is unavailable')
     return this.inner.gatewayDispatchGuard()
+  }
+  agentToolProfile(route: AgentToolRoute) {
+    return this.inner.agentToolProfile?.(route)
   }
   selectsRouteTargetDuringStream(request: GmailModelSelection): boolean {
     return this.inner.selectsRouteTargetDuringStream?.(request) ?? false

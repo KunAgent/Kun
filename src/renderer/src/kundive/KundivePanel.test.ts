@@ -2,7 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DictationEvent, KundiveConfig, KundivePanelApi, KundiveState } from '@shared/kundive'
+import type { DictationEvent, KundiveConfig, KundiveLiveStatus, KundivePanelApi, KundiveState } from '@shared/kundive'
 import { KundivePanel } from './KundivePanel'
 import { panelCopy } from './panel-copy'
 
@@ -14,6 +14,7 @@ const config: KundiveConfig = {
   models: [{ ...selection, name: 'Test', vision: false }, { ...selection, accountId: 'red', name: 'Test', vision: true }]
 }
 let root: Root
+let reportLive: (status: KundiveLiveStatus) => void
 let emit: (state: KundiveState) => void
 let dictate: (event: DictationEvent) => void
 let reload: () => void
@@ -71,11 +72,15 @@ afterEach(() => {
 async function mount(overrides: Partial<KundiveConfig> = {}, compact = false) {
   const current = { ...config, ...overrides }
   const api = {
+    annotate: vi.fn(async () => {}),
     setLayout: vi.fn(async () => {}),
     config: vi.fn(async () => current), select: vi.fn(async selection => ({ ...current, selection })),
     windows: vi.fn(async () => [{ id: 37, app: 'Fixture', title: 'Notebook' }]),
     permissions: vi.fn(async (_key?: string) => ({ accessibility: true, screen: true, input: true })),
     start: vi.fn(async () => emit({ phase: 'observing', step: 1 })),
+    onLive: (fn: typeof reportLive) => { reportLive = fn; return vi.fn() },
+    startLive: vi.fn(async () => emit({ phase: 'listening', step: 0, live: true })),
+    interruptLive: vi.fn(),
     startDrive: vi.fn(async () => emit({ phase: 'listening', step: 0, drive: { ...drive, ready: false } })),
     pauseDrive: vi.fn(async () => emit({ phase: 'paused', step: 1, drive })),
     stop: vi.fn(async () => emit({ phase: 'stopped', step: 1 })), close: vi.fn(async () => {}),
@@ -100,7 +105,10 @@ it('opens as a capsule, records until stopped, and keeps the editable draft afte
   expect(document.querySelector('time')?.textContent).toBe('00:01')
   await tap('.dive-status button')
   expect(api.transcribe).toHaveBeenCalledOnce()
-  expect(document.querySelector('textarea')!.value).toBe('audio draft')
+  expect(document.querySelector<HTMLTextAreaElement>('.composer textarea')!.value).toBe('audio draft')
+  expect(api.windows).toHaveBeenCalledOnce()
+  expect(button('Notebook')).toBeTruthy()
+  expect(button('Share & start').disabled).toBe(true)
   await tap('.dive-collapse')
   expect(document.querySelector<HTMLInputElement>('.dive-open')?.value).toBe('audio draft')
   expect(api.start).not.toHaveBeenCalled()
@@ -132,19 +140,415 @@ async function key(type: 'keydown' | 'keyup', code = 'Space', el: EventTarget = 
 }
 async function advance(ms: number) { await act(async () => vi.advanceTimersByTimeAsync(ms)) }
 
+describe('ASR Live', () => {
+  const system = { ...config.speech, system: true }
+  const listening: KundiveState = { phase: 'listening', live: true, step: 0, asrLive: 'idle', drive }
+  async function chooseWindow() {
+    await click('List windows')
+    await click('Notebook')
+    await click('Check permissions')
+  }
+
+  it('binds background, wake and snapshot grants to one ASR call and shows only its timing', async () => {
+    const api = await mount({ speech: system, models: [{ ...selection, name: 'Vision', vision: true }] })
+    await click('Live')
+    await chooseWindow()
+    expect(document.body.textContent).not.toContain('Remember window snapshots')
+    check('Window snapshot')
+    check('Remember window snapshots')
+    check('before each local command')
+    check('Keep mic and selected window')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Listen continuously')
+    api.startDrive.mockImplementationOnce(async () => emit({ ...listening, keepListening: true, drive: {
+      ...drive, wakeWord: true, frameCount: 2, latency: { lastMs: 180, meanMs: 230, samples: 3 }
+    } }))
+    await click('Start Live')
+    expect(api.startDrive).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      windowId: 37, selection, rememberFrames: true, image: true, wakeWord: true, keepListening: true
+    }))
+    expect(document.body.textContent).toContain('Background mic')
+    expect(document.body.textContent).toContain('F8')
+    expect(document.body.textContent).toContain('180 ms · avg 230 ms (n=3)')
+    await click('Stop')
+    await chooseWindow()
+    check('Window snapshot')
+    expect(document.body.textContent).not.toContain('180 ms')
+    expect(document.querySelectorAll('.live-consent input:checked')).toHaveLength(1) // speak only
+    expect(button('Start Live').disabled).toBe(true)
+  })
+
+  it('offers a normal model without starting audio and keeps interrupted call words out of the draft', async () => {
+    const api = await mount({ speech: system })
+    type('keep this draft')
+    await click('Live')
+    expect(button('ASR').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Operate').disabled).toBe(true)
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.permissions).not.toHaveBeenCalled()
+    await chooseWindow()
+    expect(document.body.textContent).not.toContain('Window snapshot')
+    check('Redacted controls')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Listen continuously')
+    expect(api.startDrive).not.toHaveBeenCalled()
+    api.startDrive.mockImplementationOnce(async () => emit(listening))
+    await click('Start Live')
+    expect(api.startDrive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, selection, mode: 'guide', revision: 8,
+      controls: true, image: false, language: 'en', asrLive: { microphone: true, speak: true } })
+    act(() => emit({ ...listening, drive: { ...drive, speaking: true, partial: 'private words' } }))
+    expect(document.querySelector('.drive-transcript')?.textContent).toBe('private words')
+    act(() => emit({ ...listening, step: 1, asrLive: 'playing', message: 'local answer' }))
+    expect(document.body.textContent).toContain('local answer')
+    expect(document.body.textContent).not.toContain('Frames sent')
+    api.pauseDrive.mockImplementationOnce(async () => emit(listening))
+    await click('Interrupt')
+    expect(api.pauseDrive).toHaveBeenCalledOnce()
+    expect(api.interruptLive).not.toHaveBeenCalled()
+    expect(api.stop).not.toHaveBeenCalled()
+    act(() => emit({ ...listening, step: 1, asrLive: 'unavailable', message: 'captions only' }))
+    expect(document.body.textContent).toContain('No local voice')
+    expect(document.body.textContent).toContain('captions only')
+    await key('keydown', 'Escape')
+    expect(api.stop).toHaveBeenCalledOnce()
+    expect(document.querySelector('.live-consent:disabled')).not.toBeNull()
+    await act(async () => document.querySelector<HTMLButtonElement>('header button')!.click())
+    expect(document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value).toBe('keep this draft')
+    expect(api.startLive).not.toHaveBeenCalled()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(synth.speak).not.toHaveBeenCalled()
+  })
+
+  it('keeps WebRTC grants separate and requires final ASR text to approve an operation', async () => {
+    const api = await mount({ speech: system, canOperate: true, liveAccounts: [
+      { providerId: 'official', accountId: 'studio', name: 'OpenAI', model: 'gpt-live-1.2' }
+    ] }, true)
+    await click('Live')
+    await click('Request')
+    await click('Notebook')
+    check('Continuous microphone')
+    check('Selected window')
+    await click('ASR')
+    expect(document.querySelector('.live-consent:disabled')).not.toBeNull()
+    await chooseWindow()
+    expect(api.windows.mock.calls).toEqual([['live'], []])
+    check('Redacted controls')
+    check('Listen continuously')
+    await click('Operate')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Redacted controls')
+    check('Read replies aloud')
+    check('Listen continuously')
+    api.startDrive.mockImplementationOnce(async () => emit({ ...listening, asrLive: 'captions' }))
+    await click('Start Live')
+    expect(api.startDrive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, selection, mode: 'operate', revision: 8,
+      controls: true, image: false, language: 'en', asrLive: { microphone: true, speak: false } })
+    const accepted = { ...drive, instruction: 'set title to Report', revision: 1 }
+    const proposal: KundiveState = { ...listening, asrLive: 'captions', phase: 'approval', step: 1, drive: accepted,
+      approvalId: 'once', expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: 'Title', text: 'Report' } }
+    act(() => emit({ ...proposal, drive: { ...accepted, tentative: true } }))
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => emit(proposal))
+    await click('Approve once')
+    await click('Approve once')
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith('once')
+    expect(api.startLive).not.toHaveBeenCalled()
+  })
+
+  it('requires a separate snapshot grant, and allows a vision-only chat without control access', async () => {
+    const api = await mount({ speech: system, selection: config.models[1] }, true)
+    await click('Live')
+    api.permissions.mockResolvedValue({ screen: true, accessibility: false, input: false })
+    await chooseWindow()
+    check('Window snapshot')
+    check('Listen continuously')
+    await click('Start Live')
+    expect(api.startDrive).toHaveBeenCalledWith(expect.objectContaining({ mode: 'guide', controls: false, image: true }))
+    expect(api.startLive).not.toHaveBeenCalled()
+  })
+})
+
+describe('WebRTC Live', () => {
+  const account = { providerId: 'official', accountId: 'studio', name: 'OpenAI', model: 'gpt-live-1.2' as const }
+  async function consent() {
+    await click('Request')
+    await click('Notebook')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Continuous microphone')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Selected window')
+    expect(button('Start Live').disabled).toBe(false)
+  }
+
+  it('does not fall back to the planner, ASR or a microphone when Live is unavailable', async () => {
+    const api = await mount({}, true)
+    await click('Live')
+    expect(document.body.textContent).toContain('direct OpenAI API key')
+    expect(api.permissions).not.toHaveBeenCalled()
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.startLive).not.toHaveBeenCalled()
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('requires two fresh grants, shows only call-local captions, and interrupts without stopping', async () => {
+    const api = await mount({ liveAccounts: [account], models: [] }, true)
+    await click('Live')
+    expect(api.windows).not.toHaveBeenCalled()
+    await consent()
+    expect(api.permissions).toHaveBeenCalledWith('live-screen')
+    expect(api.windows).toHaveBeenCalledWith('live')
+    await click('Notebook')
+    await click('Notebook')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Continuous microphone')
+    check('Selected window')
+    await click('Start Live')
+    expect(api.startLive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, revision: 8,
+      selection: { providerId: 'official', accountId: 'studio', model: 'gpt-live-1.2' }, microphone: true, image: true })
+    expect(button('Interrupt').disabled).toBe(true)
+    act(() => reportLive({ ready: true, interrupted: false, speaking: false, frames: 7, input: 'question', output: 'reply' }))
+    expect(document.body.textContent).toContain('Frames sent 7')
+    expect(document.body.textContent).toContain('question')
+    await click('Interrupt')
+    expect(api.interruptLive).toHaveBeenCalledOnce()
+    expect(api.stop).not.toHaveBeenCalled()
+    await key('keydown', 'Escape')
+    expect(api.stop).toHaveBeenCalledOnce()
+    expect(document.body.textContent).not.toContain('question')
+    expect(document.querySelector('.live-consent:disabled')).not.toBeNull()
+    expect(api.start).not.toHaveBeenCalled()
+    expect(api.startDrive).not.toHaveBeenCalled()
+    expect(api.transcribe).not.toHaveBeenCalled()
+    expect(api.select).not.toHaveBeenCalled()
+  })
+
+  const system = { ...config.speech, system: true }
+  const ready = { ready: true, interrupted: false, speaking: false, frames: 3, input: 'cloud words', output: 'live voice' }
+
+  it('requires separate planner consent for rehearsal and never upgrades a normal build', async () => {
+    const api = await mount({ liveAccounts: [account], speech: system }, true)
+    await click('Live')
+    expect(button('Chat only').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Operate').disabled).toBe(true)
+    await consent()
+    await click('Rehearse')
+    expect(button('Start Live').disabled).toBe(true)
+    expect(document.querySelector('.sharing')?.textContent).toContain('studio / blue / test-model')
+    expect(document.querySelector('.sharing')?.textContent).not.toContain('image')
+    check('Use system speech')
+    await click('Chat only')
+    await click('Rehearse')
+    expect(button('Start Live').disabled).toBe(true)
+    check('Use system speech')
+    await click('Start Live')
+    expect(api.startLive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, revision: 8, microphone: true, image: true,
+      selection: { providerId: 'official', accountId: 'studio', model: 'gpt-live-1.2' },
+      drive: { mode: 'rehearse', selection, language: 'en', controls: true } })
+    act(() => {
+      reportLive(ready)
+      emit({ live: true, drive: { ...drive, instruction: 'rename' }, phase: 'listening', step: 1,
+        action: { kind: 'setText', label: 'Title', text: 'Design' } })
+    })
+    expect(document.querySelector('.action')?.textContent).toContain('Design')
+    expect(document.querySelector('.step button')).toBeNull()
+    expect(api.approve).not.toHaveBeenCalled()
+    expect(api.startDrive).not.toHaveBeenCalled()
+  })
+
+  it.each(['account', 'language', 'speech', 'accessibility', 'input'])('blocks Live control without %s but still allows chat', async missing => {
+    const api = await mount({ liveAccounts: [account], canOperate: true,
+      ...(missing === 'account' && { models: [config.models[1]] }),
+      speech: { ...system, system: missing !== 'speech', ...(missing === 'language' && { languages: [] }) } }, true)
+    api.permissions.mockResolvedValue({ screen: true, input: missing !== 'input', accessibility: missing !== 'accessibility' })
+    await click('Live')
+    await consent()
+    await click('Operate')
+    expect(document.querySelector<HTMLInputElement>('.live-consent input')!.disabled).toBe(true)
+    expect(button('Start Live').disabled).toBe(true)
+    await click('Chat only')
+    await click('Start Live')
+    expect(api.startLive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, revision: 8, microphone: true, image: true,
+      selection: { providerId: 'official', accountId: 'studio', model: 'gpt-live-1.2' } })
+  })
+
+  it('binds Gemini control to one grant, guards approvals and keeps call words out of the draft', async () => {
+    const google = { providerId: 'google', accountId: 'voice', model: 'gemini-live-1' as const }
+    const api = await mount({ liveAccounts: [{ ...google, name: 'Gemini' }], speech: system, canOperate: true })
+    type('keep this draft')
+    await click('Live')
+    await consent()
+    await click('Operate')
+    expect(document.body.textContent).toContain('Google Gemini')
+    check('Use system speech')
+    await click('Start Live')
+    expect(api.startLive).toHaveBeenCalledExactlyOnceWith({ windowId: 37, revision: 8, microphone: true, image: true,
+      selection: google, drive: { mode: 'operate', controls: true, selection, language: 'en' } })
+    const accepted = { ...drive, instruction: 'private command', revision: 1 }
+    const approval: KundiveState = { phase: 'approval', step: 1, live: true, drive: accepted,
+      approvalId: 'once', expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: 'Title', text: 'Report' } }
+    act(() => { reportLive(ready); emit({ ...approval, drive: { ...accepted, tentative: true } }) })
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => { emit(approval); reportLive({ ...ready, speaking: true }) })
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => { reportLive(ready); emit({ ...approval, drive: { ...accepted, speaking: true } }) })
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => emit(approval))
+    expect(document.body.textContent).toContain('private command')
+    expect(document.body.textContent).toContain('cloud words')
+    expect(document.querySelector('.action')?.textContent).toContain('Report')
+    await click('Approve once')
+    await click('Approve once')
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith('once')
+    act(() => emit({ ...approval, approvalId: 'expired', expiresAt: Date.now() + 100 }))
+    await advance(600)
+    expect(document.querySelector<HTMLButtonElement>('.step button')?.disabled).toBe(true)
+    api.pauseDrive.mockImplementationOnce(async () => emit({ live: true, phase: 'paused', step: 1, drive: accepted }))
+    await click('Interrupt')
+    expect(api.interruptLive).toHaveBeenCalledOnce()
+    expect(api.pauseDrive).toHaveBeenCalledOnce()
+    await click('Recheck & resume')
+    expect(api.resume).toHaveBeenCalledOnce()
+    act(() => emit({ live: true, phase: 'listening', step: 1, drive: accepted, verifiedCount: 1, message: 'verified' }))
+    expect(document.querySelector('.step')?.textContent).toContain('verified')
+    await click('Stop')
+    expect(document.body.textContent).not.toMatch(/private command|cloud words/)
+    expect(button('Chat only').getAttribute('aria-pressed')).toBe('true')
+    await act(async () => document.querySelector<HTMLButtonElement>('header button')!.click())
+    expect(document.querySelector<HTMLTextAreaElement>('.composer textarea')?.value).toBe('keep this draft')
+    expect(synth.speak).not.toHaveBeenCalled()
+  })
+
+  it('can stop during setup and retry without a late rejection clearing the new call', async () => {
+    const api = await mount({ liveAccounts: [account] }, true)
+    let reject!: (error: Error) => void
+    api.startLive.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail }))
+    await click('Live')
+    await consent()
+    await click('Start Live')
+    expect(document.body.textContent).toContain('Connecting')
+    await key('keydown', 'Escape')
+    await consent()
+    await click('Start Live')
+    await act(async () => reject(new Error('old attempt')))
+    expect(api.startLive).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('Connecting')
+    act(() => emit({ phase: 'error', code: 'live-timeout', step: 0 }))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('timeout')
+    expect(document.querySelector('.live-consent:disabled')).not.toBeNull()
+  })
+})
+
 describe('isolated kundive panel', () => {
-  it('keeps IME composition and draft preview local until explicit sharing', async () => {
+  it('submits committed text to a local browser approval without a model or a window', async () => {
+    const empty = { providerId: '', accountId: '', model: '' }
+    const api = await mount({ platform: 'darwin', canOperate: true, models: [], selection: empty,
+      catalogUnavailable: true, revision: 0 }, true)
+    const input = document.querySelector<HTMLInputElement>('.dive-open')!
+    type('  帮我打开浏览器  ', input)
+    const enter = async (init: KeyboardEventInit = {}) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }))
+    })
+    expect(document.querySelector('.dive-detail')?.textContent).toContain('Open default browser')
+    expect(document.querySelector('.sharing')).toBeNull()
+    await enter({ isComposing: true }); await enter({ repeat: true })
+    expect(api.start).not.toHaveBeenCalled()
+    await enter()
+    expect(api.start).toHaveBeenCalledExactlyOnceWith({ instruction: '帮我打开浏览器', mode: 'operate',
+      desktop: true, windowId: 0, controls: true, image: false, selection: empty, revision: 0 })
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.setLayout).not.toHaveBeenCalledWith('expanded')
+    const approval = { phase: 'approval' as const, step: 1, approvalId: 'once', expiresAt: Date.now() + 30_000 }
+    act(() => emit({ ...approval, action: { kind: 'press', label: 'Button' } }))
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => emit({ ...approval, action: { kind: 'openBrowser', label: 'Safari' } }))
+    expect(document.body.textContent).toContain('Safari')
+    expect(document.querySelector('[role=alert]')).toBeNull()
+    expect(api.approve).not.toHaveBeenCalled()
+    await click('Approve once'); await click('Approve once')
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith('once')
+  })
+
+  it('shows the desktop recipient before a typed task and keeps screenshots off', async () => {
+    const api = await mount({ platform: 'win32', canOperate: true }, true)
+    type('把草稿标题改成周报', document.querySelector<HTMLInputElement>('.dive-open')!)
+    const scope = document.querySelector('.dive-detail .sharing')?.textContent
+    expect(scope).toContain('App names and window titles')
+    expect(scope).toContain('studio / blue / test-model')
+    expect(api.start).not.toHaveBeenCalled()
+    await act(async () => document.querySelector<HTMLButtonElement>('.dive-send')!.click())
+    expect(api.start).toHaveBeenCalledExactlyOnceWith({ instruction: '把草稿标题改成周报', mode: 'operate',
+      desktop: true, windowId: 0, controls: true, image: false, selection, revision: 8 })
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.approve).not.toHaveBeenCalled()
+  })
+
+  it('explains a blocked build on the bar without silently starting a guide', async () => {
+    const api = await mount({ platform: 'win32', canOperate: false, operationBlock: 'build' }, true)
+    const input = document.querySelector<HTMLInputElement>('.dive-open')!
+    type('帮我打开浏览器', input)
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(document.querySelector('.dive-detail [role=alert]')?.textContent).toContain('This Windows build')
+    expect(document.querySelector<HTMLButtonElement>('.dive-send')?.disabled).toBe(true)
+    expect(api.start).not.toHaveBeenCalled()
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.permissions).not.toHaveBeenCalled()
+  })
+
+  it('opens the window list directly after IME commit without selecting or sharing', async () => {
     const api = await mount({}, true)
     const input = document.querySelector<HTMLInputElement>('.dive-open')!
     type('重命名', input)
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })) })
     expect(document.querySelector('textarea')).toBeNull()
-    await key('keydown', 'Enter', input)
-    expect(document.querySelector('textarea')?.value).toBe('重命名')
-    await click('Preview action')
-    expect(button('Rehearse').getAttribute('aria-pressed')).toBe('true')
     expect(api.windows).not.toHaveBeenCalled()
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(api.setLayout).toHaveBeenLastCalledWith('expanded')
+    expect(document.querySelector('textarea')?.value).toBe('重命名')
+    expect(button('Guide').getAttribute('aria-pressed')).toBe('true')
+    expect(api.windows).toHaveBeenCalledOnce()
+    expect(document.querySelector('#setup-next')?.textContent).toContain('Choose a window')
+    expect(document.querySelector('.setup-windows bdi')).toBeNull()
+    await click('Notebook')
+    expect(document.querySelector('#setup-next')?.textContent).toContain('Check permissions')
+    await click('Check permissions')
+    expect(document.querySelector('#setup-next')?.textContent).toContain('Select what to share')
+    expect(document.querySelector('.scope input:checked')).toBeNull()
     expect(api.start).not.toHaveBeenCalled()
+  })
+  it('allows another list request after failure or an empty result without losing the instruction', async () => {
+    const api = await mount({}, true)
+    api.windows.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+    type('Find title', document.querySelector<HTMLInputElement>('.dive-open')!)
+    await act(async () => document.querySelector<HTMLButtonElement>('.dive-send')!.click())
+    expect(document.querySelector('[role=alert]')?.textContent).toContain('Unavailable')
+    await click('List windows')
+    expect(document.body.textContent).toContain('No available windows')
+    await click('List windows'); await click('Notebook')
+    expect(document.querySelector('textarea')?.value).toBe('Find title')
+    expect(api.start).not.toHaveBeenCalled()
+  })
+  it.each(['ctrlKey', 'metaKey'])('gates %s + Enter on consent, length and completed composition', async modifier => {
+    const api = await mount()
+    await prepare()
+    const enter = async (init: KeyboardEventInit = {}) => act(async () => {
+      document.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', bubbles: true, [modifier]: true, ...init
+      }))
+    })
+    await enter()
+    check('Redacted controls')
+    await enter({ [modifier]: false })
+    await enter({ isComposing: true })
+    await enter({ keyCode: 229 })
+    await enter({ repeat: true })
+    type('  '); await enter()
+    type('名'.repeat(4001)); await enter()
+    expect(api.start).not.toHaveBeenCalled()
+    type('名'.repeat(4000)); await enter()
+    expect(api.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      instruction: '名'.repeat(4000), controls: true, image: false, mode: 'guide', windowId: 37
+    }))
   })
   it('cancels the active approval before returning to edit', async () => {
     const api = await mount({ canOperate: true })
@@ -156,6 +560,22 @@ describe('isolated kundive panel', () => {
     expect(api.stop).toHaveBeenCalledOnce()
     expect(api.approve).not.toHaveBeenCalled()
     expect(document.querySelector('textarea')?.value).toBe('Rename to Report')
+  })
+  it('checks macOS setup on expansion and returns from Settings without opting into sharing', async () => {
+    const api = await mount({ platform: 'darwin', canOperate: true }, true)
+    expect(api.permissions).not.toHaveBeenCalled()
+    api.permissions.mockResolvedValueOnce({ accessibility: false, screen: false, input: false })
+    await act(async () => document.querySelector<HTMLButtonElement>('.dive-setup')!.click())
+    expect(api.permissions).toHaveBeenCalledExactlyOnceWith('setup')
+    expect(button('Request Accessibility')).toBeTruthy()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(document.querySelector<HTMLInputElement>('.scope input')?.disabled).toBe(false)
+    expect(document.querySelector<HTMLInputElement>('.scope input')?.checked).toBe(false)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(api.permissions).toHaveBeenCalledTimes(2)
+    await click('Operate')
+    expect(api.permissions).toHaveBeenLastCalledWith('setup-input')
+    expect(api.start).not.toHaveBeenCalled()
   })
   it('mounts inert, checks only on demand, separates same-name accounts and submits just the permitted snapshot', async () => {
     const api = await mount()
@@ -195,8 +615,13 @@ describe('isolated kundive panel', () => {
     expect(document.body.textContent).not.toContain('Window snapshot')
     await click('Share & start')
     expect(api.start).toHaveBeenCalledWith(expect.objectContaining({ mode: 'rehearse', controls: true, image: false }))
-    act(() => emit({ phase: 'guiding', step: 1, action: { kind: 'setText', label: 'Title', text: 'Report' } }))
-    expect(document.body.textContent).toContain('Title')
+    act(() => emit({ phase: 'guiding', step: 1, action: { kind: 'setText', label: 'Title', text: 'Report' },
+      preview: [{ kind: 'press', label: 'Word wrap', desired: true }] }))
+    const actions = document.querySelectorAll('.step .action')
+    expect(actions).toHaveLength(2)
+    expect(actions[0].textContent).toContain('Title')
+    expect(actions[1].textContent).toContain('Word wrap')
+    expect(document.querySelector('.hud-actions .primary')).toBeNull()
     expect(api.approve).not.toHaveBeenCalled()
   })
   it('requires a new window, new scope and explicit consent to include a previous reply', async () => {
@@ -240,13 +665,17 @@ describe('isolated kundive panel', () => {
     await click('Share & start')
     const step: KundiveState = { phase: 'approval', step: 1, approvalId: 'once', expiresAt: Date.now() + 3000,
       action: { kind: 'setText', label: 'Title', text: 'Report' } }
-    act(() => emit(step))
+    act(() => emit({ ...step, script: { position: 1, total: 2 } }))
+    expect(document.querySelector('.hud-phase .step-number')?.textContent).toBe('1/2')
     expect(api.approve).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('Notebook')
     await click('Approve once')
     await click('Approve once')
     expect(api.approve).toHaveBeenCalledExactlyOnceWith('once')
-    act(() => emit({ ...step, approvalId: 'two', step: 2 }))
+    act(() => emit({ ...step, approvalId: 'two', step: 2, script: { position: 2, total: 2 },
+      action: { kind: 'press', label: 'Word wrap', desired: true } }))
+    expect(document.querySelector('.hud-phase .step-number')?.textContent).toBe('2/2')
+    expect(document.querySelector('.step .action')?.textContent).not.toContain('Report')
     await advance(4000)
     expect(button('Approval expired').disabled).toBe(true)
     act(() => emit({ phase: 'paused', step: 2 }))
@@ -403,6 +832,39 @@ describe('macOS streaming dictation', () => {
   const speech = { system: true, ready: false, recipient: '' }
   const emitSpeech = (event: DictationEvent) => act(() => dictate(event))
   const tap = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+  const hasMarks = Object.keys(import.meta.glob('../../../shared/kundive-annotation.ts')).length > 0
+  it.runIf(hasMarks)('draws locally on Enter without a model or sharing and clears on Escape', async () => {
+    const api = await mount({ models: [] }, true)
+    const input = document.querySelector<HTMLInputElement>('.dive-open')!
+    type('帮我画个圆', input)
+    const enter = (isComposing: boolean) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing }))
+    })
+    await enter(true)
+    expect(api.annotate).not.toHaveBeenCalled()
+    await enter(false)
+    expect(api.annotate).toHaveBeenCalledExactlyOnceWith({ shape: 'circle' })
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.start).not.toHaveBeenCalled()
+    expect(input.value).toBe('')
+    await key('keydown', 'Escape')
+    expect(api.annotate).toHaveBeenLastCalledWith({ shape: 'clear' })
+  })
+  it.runIf(hasMarks)('draws only completed desktop dictation and collapses the panel', async () => {
+    const api = await mount({ speech, models: [], platform: 'darwin' })
+    await click('Full desktop')
+    await tap('.dive-collapse')
+    await tap('.dive-record')
+    emitSpeech({ id: 1, type: 'ready' })
+    emitSpeech({ id: 1, type: 'partial', text: '帮我画个圆' })
+    expect(api.annotate).not.toHaveBeenCalled()
+    await tap('.dive-status button')
+    await act(async () => dictate({ id: 1, type: 'final', text: '帮我画个圆。', finished: true }))
+    expect(api.annotate).toHaveBeenCalledExactlyOnceWith({ shape: 'circle' })
+    expect(api.start).not.toHaveBeenCalled()
+    await tap('.dive-clear')
+    expect(api.annotate).toHaveBeenLastCalledWith({ shape: 'clear' })
+  })
   async function prepareCommand() {
     const api = await mount({ canOperate: true, speech })
     await click('List windows'); await click('Notebook')
@@ -429,6 +891,8 @@ describe('macOS streaming dictation', () => {
     expect(api.dictate).toHaveBeenLastCalledWith({ id: 1, action: 'finish' })
     emitSpeech({ id: 1, type: 'final', text: '标题在哪里？', finished: true })
     expect(document.querySelector('textarea')!.value).toBe('标题在哪里？')
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(document.querySelector('#setup-next')?.textContent).toContain('Set up provider')
     await click('Record again')
     emitSpeech({ id: 2, type: 'ready' })
     emitSpeech({ id: 2, type: 'partial', text: '取消这段' })
@@ -515,6 +979,16 @@ describe('macOS streaming dictation', () => {
     expect(api.start).not.toHaveBeenCalled()
   })
 
+  it.each(['新任务，屏幕标注：' + '示'.repeat(161), '回看十五秒前的截图'])('never auto-sends an unavailable local command #%#', async text => {
+    const api = await prepareCommand()
+    await click('Finish & send now')
+    emitSpeech({ id: 1, type: 'final', text, finished: true })
+    expect(api.start).not.toHaveBeenCalled()
+    expect(api.annotate).not.toHaveBeenCalled()
+    expect(document.querySelector('textarea')!.value).toBe(text)
+    expect(document.querySelector('[role="alert"]')).not.toBeNull()
+  })
+
   it('turns a command interrupted by the time limit into a draft', async () => {
     const api = await prepareCommand()
     await advance(29_000)
@@ -547,7 +1021,7 @@ describe('macOS streaming dictation', () => {
     expect(document.querySelector('textarea')!.value).toBe('First second.')
     await tap('.dive-collapse')
     await tap('.dive-send')
-    await click('Preview action')
+    expect(api.setLayout).toHaveBeenLastCalledWith('expanded')
     expect(button('Operate').getAttribute('aria-pressed')).toBe('true')
     expect(api.start).not.toHaveBeenCalled()
     expect(api.approve).not.toHaveBeenCalled()
@@ -568,6 +1042,23 @@ describe('KunDive Drive', () => {
     await click('Start Drive')
     return api
   }
+
+  it('requires explicit per-window consent for Drive frame history and resets on image changes', async () => {
+    const api = await mount({ speech, selection: { ...selection, accountId: 'red' } })
+    await click('List windows')
+    await click('Notebook')
+    await click('Check permissions')
+    expect(document.body.textContent).not.toContain('Remember window snapshots')
+    check('Window snapshot')
+    check('Remember window snapshots')
+    check('Window snapshot')
+    check('Window snapshot')
+    const label = [...document.querySelectorAll('label')].find(el => el.textContent?.includes('Remember window snapshots'))!
+    expect(label.querySelector('input')!.checked).toBe(false)
+    check('Remember window snapshots')
+    await click('Start Drive')
+    expect(api.startDrive).toHaveBeenCalledWith(expect.objectContaining({ image: true, rememberFrames: true, windowId: 37 }))
+  })
 
   it('requires scope, a blank draft, and no prior reply before sending only the chosen destination', async () => {
     const api = await mount({ speech: { ...speech, ready: true, recipient: 'Alternative ASR' } })
@@ -683,6 +1174,59 @@ describe('Windows system voice', () => {
   const selectValue = (select: HTMLSelectElement, value: string) => act(() => {
     select.value = value
     select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  it.each([['build', 'This Windows build'], ['policy', 'approval policy']] as const)(
+    'explains the Windows %s restriction even with access granted', async (operationBlock, reason) => {
+      const api = await mount({ platform: 'win32', operationBlock })
+      await click('Check access')
+      expect(button('Operate').disabled).toBe(true)
+      expect(document.body.textContent).toContain(reason)
+      expect(api.start).not.toHaveBeenCalled()
+    })
+
+  it('makes desktop sharing opt-in and requires a named target for every Windows approval', async () => {
+    const api = await mount({ platform: 'win32', canOperate: true })
+    expect(button('Single window').getAttribute('aria-pressed')).toBe('true')
+    await click('Operate')
+    await click('Check access')
+    check('Redacted controls')
+    await click('Full desktop')
+    type('把标题改成周报')
+    expect(button('Share & start').disabled).toBe(true)
+    expect(document.body.textContent).toContain('App names and window titles')
+    check('Redacted controls')
+    await click('Share & start')
+    expect(api.windows).not.toHaveBeenCalled()
+    expect(api.start).toHaveBeenCalledExactlyOnceWith({ mode: 'operate', instruction: '把标题改成周报', desktop: true,
+      windowId: 0, controls: true, image: false, selection, revision: 8 })
+    const pending: KundiveState = { phase: 'approval', step: 1, action: { kind: 'setText', label: '标题', text: '周报' },
+      approvalId: 'first', expiresAt: Date.now() + 20000 }
+    act(() => emit(pending))
+    expect(button('Approve once').disabled).toBe(true)
+    act(() => emit({ ...pending, desktopTarget: { app: 'Notepad', title: '草稿' } }))
+    expect(document.body.textContent).toContain('Notepad · 草稿')
+    await click('Approve once')
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith('first')
+    act(() => emit({ ...pending, approvalId: 'second', step: 2, desktopTarget: { app: 'Edge', title: '计划' } }))
+    expect(document.body.textContent).not.toContain('草稿')
+    expect(document.body.textContent).toContain('Edge · 计划')
+    await click('Cancel')
+    expect(button('Single window').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('starts Windows desktop Drive without an old window or a one-shot voice shortcut', async () => {
+    const api = await mount({ platform: 'win32', speech: { ...speech, languages: ['en'] } })
+    await click('Full desktop')
+    await click('Check access')
+    check('Redacted controls')
+    expect(document.querySelectorAll('.drive-choices button')).toHaveLength(1)
+    await click('Start Drive')
+    expect(api.startDrive).toHaveBeenCalledExactlyOnceWith({ mode: 'guide', language: 'en', desktop: true,
+      windowId: 0, controls: true, image: false, selection, revision: 8 })
+    act(() => emit({ phase: 'observing', step: 1, drive, desktopTarget: { app: 'Notepad', title: '草稿' } }))
+    expect(document.querySelector('.drive-target')?.textContent).toContain('Notepad · 草稿')
+    expect(api.windows).not.toHaveBeenCalled()
   })
 
   it('waits for an installed speech language and starts Drive in that language on the selected window', async () => {

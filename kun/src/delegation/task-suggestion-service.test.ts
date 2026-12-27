@@ -64,6 +64,34 @@ describe('TaskSuggestionService', () => {
     expect(published).toHaveLength(1)
   })
 
+  it('changes the model of selected suggestions in one revision without replacing their roles or worktrees', async () => {
+    const { service, published } = setup()
+    const card = await service.propose({ source, workspace: '/repo', route: { agentId: 'kun' },
+      input: { ...input, tasks: [{ ...input.tasks[0]!, profile: 'review' }, ...input.tasks.slice(1)] } })
+    const route = { agentId: 'codex', model: 'gpt-5' }
+    const change = { action: 'update' as const, expectedRevision: card.revision, requestId: 'batch',
+      taskIds: ['t1', 't3'], changes: { route } }
+    const updated = await service.act(card.intentId, change)
+    expect(updated.revision).toBe(card.revision + 1)
+    expect(updated.tasks.map(task => task.route)).toEqual([{ ...route, profileId: 'review' }, { agentId: 'kun' }, route])
+    expect(updated.tasks.map(task => task.worktree)).toEqual([true, true, false])
+    expect((await service.act(card.intentId, change)).revision).toBe(updated.revision)
+    expect(published).toHaveLength(2)
+  })
+
+  it('rejects an invalid batch without editing any row or starting an empty selection', async () => {
+    const { service } = setup()
+    const card = await service.propose({ source, workspace: '/repo', route: { agentId: 'kun' }, input })
+    const intentId = card.intentId
+    await expect(service.act(intentId, { action: 'start', expectedRevision: 1, requestId: 'none', taskIds: [] })).rejects.toThrow()
+    const current = await service.act(intentId, { action: 'ignore', expectedRevision: 1, requestId: 'skip', taskIds: ['t2'] })
+    const change = { action: 'update' as const, expectedRevision: current.revision, requestId: 'batch', changes: { route: { agentId: 'codex' } } }
+    for (const taskIds of [[], ['t1', 'missing'], ['t1', 't2'], ['t1', 't1']]) {
+      await expect(service.act(intentId, { ...change, taskIds })).rejects.toThrow()
+    }
+    expect(await service.get(intentId)).toEqual(current)
+  })
+
   it('rejects a single task: suggestions are for parallel work', async () => {
     const { service } = setup()
     await expect(service.propose({ source, workspace: '/repo', route: { agentId: 'kun' },

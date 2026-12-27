@@ -15,6 +15,7 @@ import {
   antigravityModelContextWindow,
   loadCarriedAntigravityOccupancy
 } from './antigravity-context-snapshot.js'
+import { runAntigravityProcess } from './antigravity-process.js'
 import { AntigravityCliRuntime } from './antigravity-cli-runtime.js'
 
 afterEach(() => setHarnessTimingClock(undefined))
@@ -117,6 +118,30 @@ async function run(
 }
 
 describe('AntigravityCliRuntime stream-json turn', () => {
+  it('delivers fragmented UTF-8 events, including the final line without LF, once and in order', async () => {
+    const first = JSON.stringify({ text: '你好😀'.repeat(800) })
+    const last = JSON.stringify({ result: '完成' })
+    const raw = `${first}\r\n\n${last}`
+    const spawnFn = (() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+      queueMicrotask(() => {
+        const bytes = Buffer.from(raw)
+        for (let i = 0; i < bytes.length; i += 17) child.stdout.write(bytes.subarray(i, i + 17))
+        child.stdout.end()
+        child.stderr.end()
+        child.emit('exit', 0, null)
+      })
+      return child as unknown as ChildProcess
+    }) as typeof spawn
+    const events: string[] = []
+    const result = await runAntigravityProcess({
+      binaryPath: 'fixture', args: [], cwd: process.cwd(), timeoutMs: 5000, spawnFn,
+      signal: new AbortController().signal, onStdoutLine: line => { events.push(line) }
+    })
+    expect(result).toBe(raw)
+    expect(events).toEqual([first, last])
+  })
+
   it('asks the CLI for stream-json', async () => {
     const clock = { value: 0 }
     let seen: readonly string[] = []

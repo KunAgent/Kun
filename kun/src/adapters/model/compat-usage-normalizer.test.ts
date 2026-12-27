@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest'
 import { normalizeCompatUsage } from './compat-usage-normalizer.js'
 
 describe('normalizeCompatUsage', () => {
+  it('distinguishes missing or unusable cache telemetry from explicit zero reads', () => {
+    const normalize = (usage: Record<string, unknown>) => normalizeCompatUsage({
+      usage: { prompt_tokens: 100, ...usage }, model: 'deepseek-chat', providerBaseUrl: 'https://api.deepseek.com'
+    })
+    const zero = normalize({ prompt_tokens_details: { cached_tokens: 0 } })
+    expect(zero).toMatchObject({ cacheHitTokens: 0, cacheMissTokens: 100, cacheHitRate: 0 })
+    for (const input of [{}, { prompt_cache_hit_tokens: 10 }, { prompt_cache_miss_tokens: 20 },
+      ...[null, '', true, -1, 120, 0.5].map(cached_tokens => ({ prompt_tokens_details: { cached_tokens } }))]) {
+      const missing = normalize(input)
+      expect(missing.cacheHitRate).toBeNull()
+      expect(missing.cacheHitTokens).toBeUndefined()
+      expect(missing.cacheMissTokens).toBeUndefined()
+      expect(missing.valueEstimateUsd).toEqual(zero.valueEstimateUsd)
+    }
+    expect(normalize({ prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 }).cacheHitRate).toBe(0)
+  })
+
   it('prefers provider-native cache hit and miss counters', () => {
     expect(normalizeCompatUsage({
       usage: {

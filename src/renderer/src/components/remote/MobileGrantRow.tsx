@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MOBILE_DEFAULT_SCOPES, type MobileLinkScope } from '@shared/mobile-link-scopes'
@@ -57,7 +58,7 @@ export function MobileGrantRow({ link, grant, onDirtyChange }: {
     {saveFailed ? <p role="alert" className="text-[12px] text-ds-danger">{zh ? '权限未保存，请重试；手机仍按原权限连接。' : 'Permissions were not saved. The phone still uses its previous permissions.'}</p> : null}
     {!dirty && saved === serialized ? <p role="status" className="text-[12px] text-ds-muted">{zh ? '权限已保存，手机可重新检查电脑状态。' : 'Permissions saved. Recheck the computer on your phone.'}</p> : null}
     <button type="button" className={`self-start rounded-md py-1 text-[12px] text-ds-danger disabled:opacity-50 ${REMOTE_FOCUS}`}
-      disabled={Boolean(busy)} onClick={() => { if (window.confirm(t('remoteCompact.revokeQuestion'))) revoke(grant.id) }}>{t('remoteCompact.revoke')}</button>
+      disabled={Boolean(busy)} onClick={async () => { if (await confirmDialog(t('remoteCompact.revokeQuestion'), grant.name, t('remoteCompact.revoke'))) revoke(grant.id) }}>{t('remoteCompact.revoke')}</button>
     {dirty ? <div className="sticky bottom-0 -mx-4 -mb-5 mt-2 flex flex-wrap items-center gap-2 border-t border-ds-border-muted bg-ds-sidebar px-4 py-3">
       <span role="status" className="min-w-0 flex-1 text-[12px] text-ds-muted">{t('remoteCompact.dirty')}</span>
       <button type="button" className={REMOTE_BUTTON_CLASS} disabled={Boolean(busy)} onClick={() => change([...approved])}>{t('remoteAccessCancel')}</button>

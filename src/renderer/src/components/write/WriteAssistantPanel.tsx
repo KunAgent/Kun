@@ -33,6 +33,8 @@ import { workWhiteboardThreadIds } from '../../write/work-whiteboard'
 import { useWorkContextStore, workContextKey } from '../../write/work-context-store'
 import { WorkContextChip, type WorkContextDescriptor } from './WorkContextChip'
 import { selectFocusedPresentationView } from '../../write/write-presentation-view-state'
+import { useWorkAnswerActions } from './use-work-answer-actions'
+import { WorkAnswerScope } from './work-answer-scope'
 import { LazyMessageTimeline } from '../chat/LazyMessageTimeline'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import type { FloatingComposerProps } from '../chat/floating-composer-policy'
@@ -65,7 +67,7 @@ import { useChildThreadViewer } from './useChildThreadViewer'
 import { useWorkComposerReferenceProps } from './use-work-composer-references'
 import { WorkSessionFileChips } from './WorkSessionFileChips'
 import { WorkPaperSearchChip } from './WorkPaperSearchChip'
-import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import { activeComposerDraft, useActiveComposerDraft, useDraftField } from '../../store/composer-draft-store'
 import {
   useWorkbenchLiveAssistant,
   useWorkbenchLiveReasoning
@@ -180,9 +182,10 @@ export function WriteAssistantPanel({
   const { t } = useTranslation('common')
   // The shell no longer renders on every keystroke or token, so the panel owns
   // its draft and live-text subscriptions.
-  const draftInput = useComposerDraftText()
+  const draft = useActiveComposerDraft()
+  const [draftInput, setDraftInput] = useDraftField(draft, 'text')
   const input = inputProp ?? draftInput
-  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const setInput: (value: string) => void = setInputProp ?? setDraftInput
   const liveAssistantFromStore = useWorkbenchLiveAssistant()
   const liveReasoningFromStore = useWorkbenchLiveReasoning()
   const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
@@ -213,6 +216,7 @@ export function WriteAssistantPanel({
     }))
   )
   // Nothing open: the panel is the center stage (Code-like home/conversation).
+  const answerActions = useWorkAnswerActions(workspaceRoot, activeThreadId)
   const stage = useWorkConversationStage()
   const swapped = useWorkAssistantSwapped()
   const alone = useWorkAssistantAlone()
@@ -297,7 +301,7 @@ export function WriteAssistantPanel({
   }, [activeFilePath, activeThreadId, activeUnitRel, activeWhiteboard, contextKey, libraryTotal, paperContextLabel,
     paperView, readerPage, researchActive, swapped, t, threadCount, workspaceRoot])
   const presentationView = useWriteWorkspaceStore(selectFocusedPresentationView)
-  const referenceProps = useWorkComposerReferenceProps(workspaceRoot)
+  const referenceProps = useWorkComposerReferenceProps(workspaceRoot, draft)
   const {
     childThreadId,
     childBlocks,
@@ -490,18 +494,20 @@ export function WriteAssistantPanel({
           </>
         ) : hasParentTimeline ? (
           <div className="write-assistant-timeline flex min-h-0 flex-1 flex-col overflow-hidden">
-            <LazyMessageTimeline
-              blocks={blocks}
-              liveReasoning={liveReasoning}
-              live={liveAssistant}
-              activeThreadId={activeThreadId}
-              runtimeConnection={runtimeConnection}
-              onRetryConnection={onRetryConnection}
-              onOpenSettings={onOpenSettings}
-              onSelectSuggestion={(text) => setInput(text)}
-              onOpenChildThread={openChildThread}
-              compactCards={!stage}
-            />
+            <WorkAnswerScope.Provider value={answerActions}>
+              <LazyMessageTimeline
+                blocks={blocks}
+                liveReasoning={liveReasoning}
+                live={liveAssistant}
+                activeThreadId={activeThreadId}
+                runtimeConnection={runtimeConnection}
+                onRetryConnection={onRetryConnection}
+                onOpenSettings={onOpenSettings}
+                onSelectSuggestion={(text) => setInput(text)}
+                onOpenChildThread={openChildThread}
+                compactCards={!stage}
+              />
+            </WorkAnswerScope.Provider>
           </div>
         ) : home ? null : (
           <WriteAssistantEmptyState
@@ -634,7 +640,12 @@ export function WriteAssistantPanel({
             onRemoveAttachment={onRemoveAttachment}
             // A draft or empty home becomes a new session before the turn; the
             // open document or paper travels with it as context, never a dialog.
-            onSend={() => { void prepareWorkSessionForSend().then((ready) => { if (ready) onSend() }) }}
+            onSend={() => {
+              void prepareWorkSessionForSend().then((ready) => {
+                if (ready && useChatStore.getState().route === 'write' && activeComposerDraft() === draft &&
+                  draft.getState().text === draftInput) onSend()
+              })
+            }}
             onInterrupt={onInterrupt}
             onConfigureProviders={onConfigureProviders}
           />

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Power, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, X } from 'lucide-react'
 import type { ModelReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { AgentKun } from './AgentKun'
+import { SubagentIcon } from './SubagentIcon'
+import { SubagentRoleTile } from './SubagentRoleTile'
 import { type EditorVariant } from './subagent-settings-support'
 
 export function SubagentPanelHeader({
@@ -15,6 +16,7 @@ export function SubagentPanelHeader({
   const { t } = useTranslation('common')
   return (
     <div className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3.5">
+      <SubagentIcon aria-hidden size={18} className="text-ds-ink" />
       <b className="text-[15px] font-semibold text-ds-ink">{t('subagents', 'Subagents')}</b>
       <button data-settings-action="ghost" data-settings-size="icon"
         type="button"
@@ -52,14 +54,9 @@ export function Row({
     <div className={`${
       settings
         ? 'grid grid-cols-[42px_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-4 py-4 transition hover:bg-ds-hover/45 sm:flex sm:gap-3'
-        : 'mx-2 flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition hover:bg-ds-hover/60'
+        : 'grid min-w-0 grid-cols-[32px_minmax(0,1fr)] items-center gap-2 rounded-xl px-2.5 py-2.5 transition hover:bg-ds-hover/60'
     } ${disabled ? 'opacity-60' : ''}`}>
-      <span
-        className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full"
-        style={{ background: 'radial-gradient(circle at 50% 36%, #fff 0%, rgba(238,244,251,0.9) 78%)', boxShadow: 'inset 0 0 0 1px rgba(188,214,245,0.7)' }}
-      >
-        <AgentKun id={roleId} disabled={disabled} className="h-9 w-9" />
-      </span>
+      <SubagentRoleTile profileId={roleId} size={settings ? 40 : 32} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[13.5px] font-semibold text-ds-ink">{name}</span>
@@ -79,7 +76,7 @@ export function Row({
       <div className={`${
         settings
           ? 'col-span-2 flex w-full min-w-0 items-center gap-2 sm:ml-auto sm:w-[340px] sm:shrink-0'
-          : 'flex shrink-0 items-center gap-1'
+          : 'col-span-2 min-w-0'
       }`}>{children}</div>
     </div>
   )
@@ -101,24 +98,14 @@ export function RowActions({
   onDelete: () => void
 }): ReactElement {
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
-      {builtin ? null : (
-        <button aria-pressed={enabled} aria-label={enabled ? t('disable', 'Disable') : t('enable', 'Enable')}
-          type="button"
-          onClick={onToggle}
-          title={enabled ? t('disable', 'Disable') : t('enable', 'Enable')}
-          className={`rounded p-1.5 hover:bg-ds-subtle ${enabled ? 'text-accent' : 'text-ds-faint'}`}
-        >
-          <Power className="h-3.5 w-3.5" />
-        </button>
-      )}
-      <button data-settings-action="ghost" data-settings-size="icon" aria-label={t('agentsView.edit', 'Edit')}
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-ds-border-muted pt-2 text-[12px] font-medium">
+      <button
         type="button"
         onClick={onEdit}
-        title={t('agentsView.edit', 'Edit')}
-        className="rounded p-1.5 text-ds-muted hover:bg-ds-subtle hover:text-ds-ink"
+        className="mr-auto inline-flex items-center gap-1.5 rounded-lg px-1 py-1.5 text-accent hover:bg-accent-soft"
       >
-        <Pencil className="h-3.5 w-3.5" />
+        <Pencil aria-hidden className="h-3.5 w-3.5" />
+        {t('subagentsPanel.editRole', 'Edit role')}
       </button>
       {builtin ? null : (
         <button data-settings-action="danger-ghost" data-settings-size="icon" aria-label={t('agentsView.delete', 'Delete')}
@@ -130,6 +117,20 @@ export function RowActions({
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       )}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        disabled={builtin}
+        onClick={onToggle}
+        title={builtin ? t('subagentsPanel.builtinEnabled', 'Built-in roles are always enabled') : undefined}
+        className="inline-flex items-center gap-1.5 rounded-md py-1 text-ds-ink disabled:cursor-not-allowed disabled:opacity-70"
+      >
+        {t('subagentsPanel.enableRole', 'Enable')}
+        <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${enabled ? 'bg-accent' : 'bg-ds-border'}`}>
+          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${enabled ? 'translate-x-4' : ''}`} />
+        </span>
+      </button>
     </div>
   )
 }
@@ -180,17 +181,32 @@ export function ModelSelect({
   const activeGroup = groups.find((g) => g.providerId === picked)
 
   const triggerCls = stretch
-    ? 'flex h-9 w-full items-center justify-between rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] pl-3 pr-2.5 text-sm text-ds-ink disabled:opacity-50'
+    ? 'flex h-9 w-full min-w-0 items-center justify-between rounded-[9px] border border-ds-border bg-[var(--ds-surface-elevated)] pl-3 pr-2.5 text-[12.5px] text-ds-ink disabled:opacity-60'
     : `flex h-8 w-[132px] items-center justify-between gap-1 rounded-[9px] border bg-[var(--ds-surface-elevated)] pl-3 pr-2 text-[12px] font-semibold disabled:opacity-50 ${
         small ? 'border-emerald-200 text-emerald-700 dark:border-emerald-900/60 dark:text-emerald-300' : 'border-ds-border text-accent'
       }`
 
   return (
-    <div className={`relative ${stretch ? 'min-w-0 flex-1' : 'shrink-0'}`} ref={ref}>
+    <div
+      className={`relative ${stretch ? 'min-w-0 flex-1' : 'shrink-0'}`}
+      ref={ref}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return
+        event.stopPropagation()
+        setOpen(false)
+        ref.current?.querySelector('button')?.focus()
+      }}
+    >
       <button
         type="button"
         disabled={disabled}
+        aria-expanded={open}
         aria-label={ariaLabel}
+        aria-description={ariaLabel ? label : undefined}
+        title={label}
         onClick={() => setOpen((o) => !o)}
         className={triggerCls}
         style={{ backgroundColor: 'var(--ds-surface-elevated)' }}
@@ -280,6 +296,7 @@ export function ReasoningEffortPicker({
           <button
             key={opt.id}
             type="button"
+            aria-pressed={on}
             onClick={() => onChange(opt.id)}
             className={`rounded-md px-2 py-1 font-semibold transition ${
               compact ? 'text-[10px]' : 'text-[11px]'

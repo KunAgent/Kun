@@ -38,6 +38,10 @@ export class ManagerRemoteThreadStore implements ThreadStore {
     return ThreadSchemaReadable.nullable().parse(await this.call('getMetadata', { threadId }))
   }
 
+  async settledRestartThreadIds(threadIds: string[]) {
+    return z.string().array().parse(await this.call('settledRestartThreadIds', { threadIds }))
+  }
+
   async touch(threadId: string, updatedAt: string) {
     return z.boolean().parse(await this.call('touch', { threadId, updatedAt }))
   }

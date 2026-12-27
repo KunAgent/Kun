@@ -49,9 +49,10 @@ function parseJsonObject(detail: string | undefined): Record<string, unknown> | 
   }
 }
 
-export function isBridgedFastContextToolName(name: string | undefined | null): boolean {
-  const value = name?.trim() ?? ''
-  return value ? BRIDGED_FAST_CONTEXT_NAME_RE.test(value) : false
+export function isBridgedFastContextToolName(name: unknown, server?: unknown): boolean {
+  if (typeof name !== 'string') return false
+  if (server && (typeof server !== 'string' || !KUN_ACP_SERVER_RE.test(server))) return false
+  return (Boolean(server) && name === 'fast_context') || BRIDGED_FAST_CONTEXT_NAME_RE.test(name.trim())
 }
 
 /** True when `block` is a raw MCP/ACP/Pi transport wrapper for Kun's `/mcp/kun` `fast_context` tool. */
@@ -62,20 +63,8 @@ export function isKunToolsFastContextWrapperBlock(block: ToolBlock): boolean {
   }
   if (toolName.startsWith('acp:')) {
     const presentation = readToolPresentation(block)
-    if (
-      presentation.kind === 'mcp' &&
-      presentation.name === 'fast_context' &&
-      typeof presentation.server === 'string' &&
-      KUN_ACP_SERVER_RE.test(presentation.server)
-    ) {
-      return true
-    }
-    if (presentation.server && !KUN_ACP_SERVER_RE.test(presentation.server)) {
-      return false
-    }
-    if (isBridgedFastContextToolName(presentation.name)) {
-      return true
-    }
+    if (presentation.server && !KUN_ACP_SERVER_RE.test(presentation.server)) return false
+    if (isBridgedFastContextToolName(presentation.name, presentation.kind === 'mcp' ? presentation.server : undefined)) return true
     return BRIDGED_FAST_CONTEXT_TITLE_RE.test((presentation.title ?? '').trim())
   }
   if (toolName === 'fast_context' && block.id.startsWith('pi_tool_')) {
@@ -467,11 +456,6 @@ export function isBareSubagentToolName(text: string | undefined | null): boolean
   )
 }
 
-function readDetailString(detail: string | undefined, key: string): string | undefined {
-  const parsed = parseJsonObject(detail)
-  return parsed ? nonEmptyString(parsed[key]) : undefined
-}
-
 export function isFastContextToolBlock(block: ToolBlock): boolean {
   // Another Agent's `explore` subagent is not Kun's repository explorer.
   if (block.meta?.externalSubagent) return false
@@ -484,10 +468,15 @@ export function isFastContextToolBlock(block: ToolBlock): boolean {
   ) {
     return true
   }
-  if (readDetailString(block.detail, 'profile') === 'explore') return true
+  // An explicit delegation may use the explore role (notably Ultra). Keep it
+  // with its siblings. Only legacy records without provenance need the role hint.
   const child = recordValue(block.meta?.child)
-  if (nonEmptyString(child?.childProfile) === 'explore') return true
-  return false
+  const detail = parseJsonObject(block.detail)
+  const resultChild = recordValue(detail?.child)
+  const launcher = nonEmptyString(child?.childLauncher) ?? nonEmptyString(detail?.launcher) ?? nonEmptyString(resultChild?.launcher)
+  if (launcher) return launcher === 'fast_context' || launcher === 'explore_agent'
+  if (toolName === 'delegate_task' && (block.meta?.ultraStage || child?.childId || detail?.childId || resultChild?.childId)) return false
+  return nonEmptyString(child?.childProfile) === 'explore' || nonEmptyString(detail?.profile) === 'explore'
 }
 
 export function isDegradedAcpFastContext(block: ToolBlock, hasStructuredResult: boolean): boolean {

@@ -447,6 +447,23 @@ describe('KunRuntimeProvider', () => {
     )
   })
 
+  it('keeps the settlement time of the latest turn when a thread is edited later', async () => {
+    const finishedAt = '2026-08-01T00:00:00.000Z'
+    const updatedAt = '2026-08-07T00:00:00.000Z'
+    const runtimeRequest = vi.fn(async () => ({
+      ok: true, status: 200,
+      body: JSON.stringify({
+        id: 'thr_edited', status: 'idle', updatedAt, latestSeq: 92,
+        latestTurn: { id: 'turn_old', status: 'completed', finishedAt, orchestration: 'direct' }
+      })
+    }))
+    installDsGui({ runtimeRequest })
+
+    await expect(new KunRuntimeProvider().getThreadState('thr_edited')).resolves.toMatchObject({
+      updatedAt, latestTurnId: 'turn_old', latestTurnFinishedAt: finishedAt
+    })
+  })
+
   it('maps batch thread states and keeps per-thread failures', async () => {
     const runtimeRequest = vi.fn(async () => ({
       ok: true,

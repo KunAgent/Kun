@@ -37,6 +37,7 @@ function quoteFromReferenceItem(item: unknown): WritePromptDisplayQuote | null {
 
   return {
     sourceTitle,
+    ...(typeof raw.sourceId === 'string' && /^[a-f0-9]{64}$/.test(raw.sourceId) ? { sourceId: raw.sourceId } : {}),
     text,
     ...(sourceKind ? { sourceKind: sourceKind as WriteSelectionSourceKind } : {}),
     ...(sourceFormat ? { sourceFormat: sourceFormat as OfficeDocumentPreviewFormat } : {}),

@@ -115,6 +115,7 @@ export function createClawScheduleMcpServerFromArgv(
         title: z.string().min(1).describe('Short task title shown in the GUI'),
         prompt: z.string().min(1).describe('The prompt/instruction the agent should run at schedule time'),
         schedule_kind: z.enum(['at', 'daily', 'interval']).describe('Schedule type'),
+        watch_urls: z.array(z.string().min(1).max(4096)).min(1).max(5).optional().describe('Explicitly requested public HTTP(S) pages for a recurring change monitor. First read runs the task; unchanged pages skip the model. No credentials.'),
         at_time: z.string().optional().describe('ISO 8601 timestamp with timezone offset, required when schedule_kind is `at`'),
         time_of_day: z.string().optional().describe('24h time like 09:00, required when schedule_kind is `daily`'),
         every_minutes: z.number().int().min(1).max(10080).optional().describe('Interval in minutes, required when schedule_kind is `interval`'),
@@ -132,6 +133,7 @@ export function createClawScheduleMcpServerFromArgv(
           input: {
             title: args.title,
             prompt: args.prompt,
+            watchUrls: args.watch_urls,
             workspaceRoot: args.workspace_root,
             clawChannelId: args.claw_channel_id,
             providerId: args.provider_id,
@@ -169,6 +171,7 @@ export function createClawScheduleMcpServerFromArgv(
         task_id: z.string().min(1).describe('Task id returned by gui_schedule_list or gui_schedule_create'),
         title: z.string().optional(),
         prompt: z.string().optional(),
+        watch_urls: z.array(z.string().min(1).max(4096)).max(5).optional().describe('Replace monitored public URLs on a recurring task. Empty array removes the change condition.'),
         enabled: z.boolean().optional(),
         workspace_root: z.string().optional(),
         claw_channel_id: z.string().optional(),
@@ -186,6 +189,7 @@ export function createClawScheduleMcpServerFromArgv(
         const patch: Record<string, unknown> = {}
         if (args.title !== undefined) patch.title = args.title
         if (args.prompt !== undefined) patch.prompt = args.prompt
+        if (args.watch_urls !== undefined) patch.watchUrls = args.watch_urls
         if (args.enabled !== undefined) patch.enabled = args.enabled
         if (args.workspace_root !== undefined) patch.workspaceRoot = args.workspace_root
         if (args.claw_channel_id !== undefined) patch.clawChannelId = args.claw_channel_id

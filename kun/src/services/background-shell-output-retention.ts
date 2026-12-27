@@ -48,9 +48,10 @@ export function enforceBackgroundShellOutputRetention(
     normalizeOptions(rawOptions)
   ))
   retentionQueues.set(root, queued)
-  void queued.finally(() => {
+  const release = () => {
     if (retentionQueues.get(root) === queued) retentionQueues.delete(root)
-  })
+  }
+  void queued.then(release, release)
   return queued
 }
 

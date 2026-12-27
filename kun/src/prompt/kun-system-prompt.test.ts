@@ -195,6 +195,14 @@ describe('buildToolPreferenceInstruction', () => {
     expect(buildToolPreferenceInstruction([])).toBeNull()
   })
 
+  it('explains token-bound continuation only when memory_read is advertised', () => {
+    const instruction = buildToolPreferenceInstruction([{ name: 'memory_read', description: '' }])
+    expect(instruction).toContain('offset=nextOffset')
+    expect(instruction).toContain('expectedReadToken set to the first readToken')
+    expect(instruction).toContain('restart at offset 0')
+    expect(buildToolPreferenceInstruction([{ name: 'memory_list', description: '' }])).not.toContain('readToken')
+  })
+
   it('derives coding and state guidance only from advertised built-ins', () => {
     const tools = [
       { name: 'verify_changes', description: 'Verify changes' },
@@ -210,11 +218,11 @@ describe('buildToolPreferenceInstruction', () => {
 
     expect(instruction).toContain('Read the target before using `edit` for focused changes')
     expect(instruction).toContain('Prefer file tools over shell rewrites')
-    expect(instruction).toContain('Records do not start or authorize work')
+    expect(instruction).not.toContain('Track multi-step work')
     expect(instruction).toContain('explicitly requested and approved standing rules')
     expect(instruction).toContain('Use `write` only when creating or fully replacing')
     expect(instruction).toContain('`verify_changes`')
-    expect(instruction).toContain('`task_update`')
+    expect(instruction).not.toContain('`task_update`')
     expect(instruction).not.toContain('`todo_write`')
     expect(instruction).toContain('`memory_create`')
     expect(instruction).toContain('`user_input`')
@@ -291,7 +299,7 @@ describe('buildToolPreferenceInstruction', () => {
       { name: 'delegate_task', description: 'Run a standalone child agent' }
     ])
 
-    expect(instruction).toMatch(/specialist work.*independent review.*parallel workstreams/)
+    expect(instruction).toMatch(/bounded analysis or independent review needed this turn/)
     expect(instruction).toContain('trivial or tightly coupled steps yourself')
     expect(instruction).toContain('Integrate and verify child results')
     expect(instruction).toContain('required results in the foreground')
@@ -299,6 +307,15 @@ describe('buildToolPreferenceInstruction', () => {
     expect(instruction).toContain('Report only observed results')
     expect(instruction).toMatch(/proactiveRetry.eligible=true.*same child.*resumeChildId.*expectedResumeCount/)
     expect(instruction).toContain('Never replace it or retry an unchanged blocker')
+  })
+
+  it('names only available Worker routes and leaves dedicated workflows in charge', () => {
+    const tools = [{ name: 'worker_send', description: '' }]
+    expect(buildToolPreferenceInstruction(tools)).toContain('`worker_send`')
+    expect(buildToolPreferenceInstruction(tools)).not.toMatch(/worker_create|delegate_task/)
+    const dedicated = buildToolPreferenceInstruction([...tools, { name: 'delegate_task', description: '' }], { dedicatedWorkflow: true })
+    expect(dedicated).not.toMatch(/Prefer `delegate_task`|Choose Workers/)
+    expect(dedicated).toContain('resumeChildId')
   })
 
   it('omits review scheduling guidance when delegation is unavailable', () => {

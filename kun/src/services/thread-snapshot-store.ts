@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { assertLegacyStoreRoot } from '../shared/native-store-boundary.js'
 import { z } from 'zod'
 
 export const THREAD_SNAPSHOT_SCHEMA_VERSION = 1
@@ -48,6 +49,7 @@ export class ThreadSnapshotStore {
     itemRevision: number
     eventHighWaterSeq: number
   }): Promise<ThreadSnapshotManifest> {
+    assertLegacyStoreRoot(dirname(this.threadsDir))
     const snapshotId = `${this.nowIso().replace(/[^0-9]/g, '').slice(0, 17)}-${input.reason}-${Math.random().toString(36).slice(2, 8)}`
     const threadDir = join(this.threadsDir, input.threadId)
     const stagingDir = join(threadDir, 'snapshots', `${snapshotId}.staging`)
@@ -94,6 +96,7 @@ export class ThreadSnapshotStore {
 
   /** List completed snapshots (staging directories are ignored), newest first. */
   async list(threadId: string): Promise<ThreadSnapshotManifest[]> {
+    assertLegacyStoreRoot(dirname(this.threadsDir))
     const root = join(this.threadsDir, threadId, 'snapshots')
     const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
     const manifests: ThreadSnapshotManifest[] = []
@@ -122,6 +125,7 @@ export class ThreadSnapshotStore {
   }
 
   async get(threadId: string, snapshotId: string): Promise<ThreadSnapshotManifest | null> {
+    assertLegacyStoreRoot(dirname(this.threadsDir))
     const raw = await readFile(
       join(this.threadsDir, threadId, 'snapshots', snapshotId, 'manifest.json'),
       'utf-8'
@@ -167,6 +171,7 @@ export class ThreadSnapshotStore {
         kept += 1
         continue
       }
+      assertLegacyStoreRoot(dirname(this.threadsDir))
       await rm(join(this.threadsDir, input.threadId, 'snapshots', manifest.snapshotId), {
         recursive: true, force: true
       }).catch(() => undefined)

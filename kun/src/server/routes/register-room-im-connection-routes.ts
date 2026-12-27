@@ -1,3 +1,4 @@
+import { projectNotice } from '../../rooms/room-project-briefs.js'
 import { describePersonalImLibrary, queryPersonalImKnowledge } from '../../knowledge/personal-im-knowledge.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -7,7 +8,7 @@ import { ROOM_REMINDER_LIMITS, type RoomReminder } from '../../contracts/room-re
 import type { RoomRunRecord } from '../../contracts/room-runs.js'
 import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import { RoomStoreConflictError } from '../../rooms/room-store.js'
-import { imConnectionCard, activeImConnection, type AgentImConnection } from '../../rooms/room-im-connections.js'
+import { imConnectionCard, activeImConnection, hasRoomImConnectionForCard, type AgentImConnection } from '../../rooms/room-im-connections.js'
 import { dispatchRoomContinuation } from '../../rooms/room-continuation-dispatch.js'
 import { reminderFireRequestId } from '../../rooms/room-reminder-execution.js'
 import { markRoomAppConnectionResumed, setRoomAppConnectionStatus } from '../../rooms/room-app-connections.js'
@@ -26,42 +27,66 @@ const route = '/v1/rooms/:roomId/im-connections/:connectionId'
 /** Host-only integration over the same authenticated local runtime boundary; no public provider webhook. */
 export function registerRoomImConnectionRoutes(add: Add): void {
   add('GET', '/v1/rooms/:roomId/im-cards/:messageId', async (rooms, _request, { params }) => {
-    const card = await imConnectionCard(rooms, params.roomId, RoomIdSchema.parse(params.messageId))
+    const messageId = RoomIdSchema.parse(params.messageId)
+    const card = await imConnectionCard(rooms, params.roomId, messageId)
+    if (card.direct) {
+      if (await isBoundGmailSensitiveRoom(rooms.deps.threadStore, params.roomId)) {
+        throw new RoomStoreConflictError('Use a separate Agent conversation for messaging; this conversation contains Gmail data')
+      }
+      const used = await hasRoomImConnectionForCard(rooms.deps.store, params.roomId, messageId)
+      return { agentId: card.agentId, name: card.member.displayName, provider: card.provider, status: used ? 'connected' : 'requested' }
+    }
     return { agentId: card.agentId, name: card.member.displayName, provider: card.provider,
       status: card.row.value.appConnection!.status }
   })
   add('POST', '/v1/rooms/:roomId/im-cards/:messageId/complete', async (rooms, request, { params }) => {
-    const input = z.object({ connectionId: RoomIdSchema, ownerId: z.string().trim().min(1).max(256) }).strict().parse(await body(request))
+    const messageId = RoomIdSchema.parse(params.messageId)
+    const input = z.object({ connectionId: RoomIdSchema, ownerId: z.string().trim().min(1).max(256),
+      agentId: z.string().min(1).max(128).optional() }).strict().parse(await body(request))
     const resolved = await rooms.exclusive(async () => {
-      const card = await imConnectionCard(rooms, params.roomId, RoomIdSchema.parse(params.messageId))
-      if (await isBoundGmailSensitiveHistory(rooms.deps.threadStore, card.run.value.threadId!)) {
+      const card = await imConnectionCard(rooms, params.roomId, messageId)
+      const gmailSensitive = card.direct
+        ? await isBoundGmailSensitiveRoom(rooms.deps.threadStore, params.roomId)
+        : await isBoundGmailSensitiveHistory(rooms.deps.threadStore, card.run.value.threadId!) ||
+          await isBoundGmailSensitiveRoom(rooms.deps.threadStore, params.roomId)
+      if (gmailSensitive) {
         throw new RoomStoreConflictError('Use a separate Agent conversation for messaging; this conversation contains Gmail data')
       }
+      if (card.direct && input.agentId !== card.agentId) throw new RoomStoreConflictError('IM connection identity changed')
       const current = await rooms.deps.store.get<AgentImConnection>('agent_im_connection', input.connectionId)
       if (current) {
-        if (current.value.cardId !== params.messageId || current.value.ownerId !== input.ownerId ||
-            current.value.roomId !== params.roomId || !current.value.enabled) throw new RoomStoreConflictError('IM connection identity changed')
+        if (current.value.cardId !== messageId || current.value.ownerId !== input.ownerId ||
+            current.value.roomId !== params.roomId || current.value.provider !== card.provider || current.value.agentId !== card.agentId ||
+            !current.value.enabled) throw new RoomStoreConflictError('IM connection identity changed')
       } else {
-        if (card.row.value.appConnection!.status !== 'requested') throw new RoomStoreConflictError('IM card already resolved')
+        if (card.direct) {
+          if (await hasRoomImConnectionForCard(rooms.deps.store, params.roomId, messageId)) {
+            throw new RoomStoreConflictError('IM card already resolved')
+          }
+        } else if (card.row.value.appConnection!.status !== 'requested') {
+          throw new RoomStoreConflictError('IM card already resolved')
+        }
         const value: AgentImConnection = { id: input.connectionId, roomId: params.roomId, agentId: card.agentId,
-          cardId: params.messageId, provider: card.provider, ownerId: input.ownerId, enabled: true, createdAt: new Date().toISOString() }
+          cardId: messageId, provider: card.provider, ownerId: input.ownerId, enabled: true, createdAt: new Date().toISOString() }
         await rooms.deps.store.commit({ requestId: 'im-connect:' + input.connectionId,
           checks: [{ kind: 'agent_im_connection', id: input.connectionId, expectedRevision: null }],
           puts: [{ kind: 'agent_im_connection', id: input.connectionId, roomId: params.roomId, value }],
           events: [{ roomId: params.roomId, kind: 'im.connected', payload: { id: input.connectionId, provider: card.provider } }] })
       }
-      const message = await setRoomAppConnectionStatus(rooms.deps.store, params.roomId, params.messageId, 'connected')
-      return { message, card }
+      if (card.direct) return { direct: true as const }
+      const message = await setRoomAppConnectionStatus(rooms.deps.store, params.roomId, messageId, 'connected')
+      return { direct: false as const, message, card }
     })
+    if (resolved.direct) return { connectionId: input.connectionId }
     // The dispatcher acquires the same queue; never invoke it while holding exclusive.
     let { message } = resolved
     const { card } = resolved
     if (!message.appConnection?.resumed) {
-        const outcome = await dispatchRoomContinuation(rooms.deps.threadStore, {
-          threadId: card.run.value.threadId!, sourceTurnId: card.run.value.turnId!, kind: 'app_connection', key: params.messageId,
-          prompt: `The user connected ${card.provider} to this Agent through official authorization. Only the verified owner can send private messages. The desktop must stay open; approvals and files remain in Kun. Continue the original task without repeating completed actions.` })
-        if (outcome === 'queued') message = await rooms.exclusive(() => markRoomAppConnectionResumed(rooms.deps.store, params.roomId, params.messageId))
-      }
+      const outcome = await dispatchRoomContinuation(rooms.deps.threadStore, {
+        threadId: card.run.value.threadId!, sourceTurnId: card.run.value.turnId!, kind: 'app_connection', key: messageId,
+        prompt: `The user connected ${card.provider} to this Agent through official authorization. Only the verified owner can send private messages. The desktop must stay open; approvals and files remain in Kun. Continue the original task without repeating completed actions.` })
+      if (outcome === 'queued') message = await rooms.exclusive(() => markRoomAppConnectionResumed(rooms.deps.store, params.roomId, messageId))
+    }
     return { message, connectionId: input.connectionId }
   })
   add('POST', route + '/disconnect', async (rooms, _request, { params }) => rooms.exclusive(async () => {
@@ -248,6 +273,8 @@ export function registerRoomImConnectionRoutes(add: Add): void {
       if (item.status === 'needs_input') attention.add('request:' + item.id)
     }
     await assertRoomExportable()
-    return { messages, cursor: rows.at(-1)?.seq ?? cursor, hasMore: rows.length === 100, attention: [...attention] }
+    const notice = query.get('projectProgress') === '1' ? await projectNotice(rooms.deps, connection) : undefined
+    return { messages, cursor: rows.at(-1)?.seq ?? cursor, hasMore: rows.length === 100, attention: [...attention],
+      ...(notice ? { projectNotice: notice } : {}) }
   }))
 }

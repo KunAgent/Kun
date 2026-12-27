@@ -169,7 +169,7 @@ export function useProviderSharedActions(scope: Record<string, any>): Record<str
   const updateModelProviders = (
     providers: ModelProviderProfileV1[],
     kunPatch?: KunRuntimeSettingsPatchV1,
-    additionalPatch?: Pick<AppSettingsPatch, 'write'>,
+    additionalPatch?: Pick<AppSettingsPatch, 'write' | 'design'>,
     failover?: ModelProviderFailoverV1[]
   ): void => {
     const current = sharedProjectionInput.current

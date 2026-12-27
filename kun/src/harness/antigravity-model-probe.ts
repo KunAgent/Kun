@@ -55,9 +55,11 @@ export class AntigravityModelProbe {
     if (cached && cached.expires > this.now()) return cached.catalog
     const inFlight = this.pending.get(key)
     if (inFlight) return inFlight
-    const revision = this.revision
     const task = this.run(definition).then((catalog) => {
-      if (revision === this.revision) this.cache.set(key, { catalog, expires: this.now() + (catalog.models.length ? CACHE_MS : FAILURE_CACHE_MS) })
+      if (key !== this.key(definition)) return EMPTY
+      const seeded = this.cache.get(key)
+      if (seeded && seeded !== cached) return seeded.catalog
+      this.cache.set(key, { catalog, expires: this.now() + (catalog.models.length ? CACHE_MS : FAILURE_CACHE_MS) })
       if (catalog.models.length > 0) this.deps.onCatalog?.(definition, catalog)
       return catalog
     }).catch(() => EMPTY).finally(() => { if (this.pending.get(key) === task) this.pending.delete(key) })

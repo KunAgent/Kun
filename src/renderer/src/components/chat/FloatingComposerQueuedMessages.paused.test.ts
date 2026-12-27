@@ -98,13 +98,21 @@ describe('FloatingComposerQueuedMessages paused queue and row menu', () => {
     expect(resume.title).toBe('queueResumeBusy')
   })
 
-  it('keeps the edit-pending chip and shows no banner for rows being restored', async () => {
+  it.each(['cancelling', 'restoring'] as const)('offers Edit, not a delivery retry, while %s', async (editIntent) => {
+    const onRestoreToComposer = vi.fn(async () => true)
+    const onGuide = vi.fn()
     await render({
-      messages: [message('q-1', { deliveryState: 'paused', editIntent: 'restoring' })],
-      onResume: vi.fn()
+      messages: [message('q-1', { deliveryState: 'paused', editIntent, composerRestoreEligible: true })],
+      running: true, onResume: vi.fn(), onRestoreToComposer, onGuide
     })
     expect(container.querySelector('[data-queue-paused-banner]')).toBeNull()
-    expect(container.textContent).toContain('queuedMessageRestorePending')
+    expect(container.textContent).toContain(editIntent === 'cancelling' ? 'queuedMessageCancelPending' : 'queuedMessageRestorePending')
+    expect(container.querySelector('[data-queued-message-action="guide"]:not([hidden])')).toBeNull()
+    const edit = container.querySelector<HTMLButtonElement>('[data-queued-message-action="edit"]')!
+    expect(edit.disabled).toBe(false)
+    await act(async () => edit.click())
+    expect(onRestoreToComposer).toHaveBeenCalledWith('q-1')
+    expect(onGuide).not.toHaveBeenCalled()
   })
 
   it('moves a later row to the top from its overflow menu', async () => {

@@ -26,16 +26,13 @@
       "moreInput_other": "{{count}} more arguments"
     },
     "option": {
-      "allow": "Allow",
       "allowAlways": "Always allow",
       "deny": "Deny",
       "denyAlways": "Always deny",
-      "once": "Only this time",
-      "denyOnce": "Just this time",
-      "alwaysSession": "Don't ask again this session",
-      "alwaysScoped": "Don't ask again for {{scope}} this session",
-      "alwaysScopedEdit": "Don't ask again for edits in {{scope}} this session",
-      "denyAlwaysSession": "Deny this kind of action for the rest of the session"
+      "once": "Allow just this once",
+      "alwaysEdit": "Always allow edits",
+      "sessionAllow": "Allow for this session",
+      "sessionEdit": "Allow edits for this session"
     },
     "feedbackPlaceholder": "Tell Kun what to do instead — sent with the denial…",
     "feedbackEmailPlaceholder": "Tell Kun what to change — sent with the denial…",

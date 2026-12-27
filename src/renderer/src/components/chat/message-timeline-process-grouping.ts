@@ -2,7 +2,8 @@ import { isOutcomeCardBlock } from './AgentDispatchCard'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { readToolPresentation } from '../../agent/tool-presentation'
 import { blockHasPendingRuntimeWork } from './message-timeline-turns'
-import { isFastContextToolBlock } from './fast-context-card-copy'
+import { isSubagentBlock, isExploreSubagentBlock, sameSubagentGroup } from './subagent-blocks'
+export { isSubagentBlock, isExploreSubagentBlock, subagentParentTurnId } from './subagent-blocks'
 import { describeProcessBlock, getProcessDetail } from './message-timeline-process-detail'
 
 export type ProcessSection = {
@@ -17,25 +18,6 @@ export function keepInteractiveProcessBlock(block: ChatBlock): boolean {
     (block.kind === 'user_input' && block.status === 'pending')
 }
 
-/**
- * Built-in child-agent tools (or any block carrying child runtime metadata)
- * are rendered as "Kun Crew" subagent cards, not generic tool rows.
- */
-export function isSubagentBlock(block: ChatBlock): boolean {
-  if (block.kind !== 'tool') return false
-  if (isFastContextToolBlock(block)) return true
-  const meta = block.meta
-  if (meta?.child && typeof meta.child === 'object') return true
-  const toolName = typeof meta?.toolName === 'string' ? meta.toolName.trim() : ''
-  return (
-    toolName === 'delegate_task' ||
-    toolName === 'generate_subagent' ||
-    toolName === 'fast_context' ||
-    toolName === 'explore_agent' ||
-    toolName === 'ppt_agent'
-  )
-}
-
 export function processBlockHasGeneratedMedia(block: ChatBlock): block is ToolBlock {
   if (block.kind !== 'tool' || block.status !== 'success') return false
   return (
@@ -43,20 +25,6 @@ export function processBlockHasGeneratedMedia(block: ChatBlock): block is ToolBl
   ) || (
     Array.isArray(block.meta?.generatedFiles) && block.meta.generatedFiles.length > 0
   )
-}
-
-export function subagentParentTurnId(block: ChatBlock): string {
-  if (block.kind !== 'tool') return ''
-  const child = block.meta?.child
-  if (child && typeof child === 'object') {
-    const parent = (child as Record<string, unknown>).parentTurnId
-    if (typeof parent === 'string' && parent.trim()) return parent.trim()
-  }
-  return ''
-}
-
-export function isExploreSubagentBlock(block: ChatBlock): boolean {
-  return block.kind === 'tool' && isFastContextToolBlock(block)
 }
 
 export function sectionHasExploreBlock(section: ProcessSection): boolean {
@@ -73,23 +41,9 @@ export function groupProcessSections(blocks: ChatBlock[]): ProcessSection[] {
     }
     if (isSubagentBlock(block)) {
       const last = sections[sections.length - 1]
-      // Coalesce sibling non-explore delegations of one turn (same parentTurnId)
-      // into one swarm section. Explore cards stay independent so they never
-      // land under an "N subagents" swarm shell.
-      // Blocks without a parentTurnId only merge with an adjacent
-      // parentTurnId-less non-explore subagent run.
-      if (
-        last &&
-        last.kind === 'subagent' &&
-        !isExploreSubagentBlock(block) &&
-        !sectionHasExploreBlock(last)
-      ) {
-        const lastParent = subagentParentTurnId(last.blocks[0])
-        const parent = subagentParentTurnId(block)
-        if (lastParent === parent) {
-          last.blocks.push(block)
-          continue
-        }
+      if (last?.kind === 'subagent' && sameSubagentGroup(last.blocks[0], block)) {
+        last.blocks.push(block)
+        continue
       }
       sections.push({ id: `subagent-${block.id}`, kind: 'subagent', blocks: [block] })
       continue

@@ -5,7 +5,9 @@ const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { setTimeout: delay } = require('node:timers/promises')
-const { app, BrowserWindow, systemPreferences } = require('electron')
+const { app, BrowserWindow, systemPreferences, shell, globalShortcut } = require('electron')
+const settingsLinks = []
+shell.openExternal = async url => { settingsLinks.push(url) }
 const background = app.commandLine.hasSwitch('kundive-background-test')
 if (background) app.on('browser-window-created', (_, win) => {
   // Never activate the test app. Keep real isFocused(), visibility and IPC.
@@ -48,6 +50,8 @@ cp.spawn = (file, ...rest) => {
   return child
 }
 const { registerKundive } = require('../../src/main/kundive/host')
+const { CallGuard } = require('../../src/main/kundive/call-guard')
+const { KUNDIVE_STOP_KEY } = require('../../src/shared/kundive')
 const { mergeKunLabSettings } = require('../../src/shared/app-settings-kun-merge')
 const { isProtectedWindowContents } = require('../../src/main/protected-window-contents')
 
@@ -71,6 +75,41 @@ globalThis.fetch = async (url, init) => {
     throw new Error('Unexpected request')
   }
   return Response.json({ schemaVersion: 1, proxyRoutingVersion: 1, revision: 3, metadataRevision: 1, providers: models })
+}
+
+async function checkAsrSetup(run) {
+  // Use the same synthetic, text-only catalog and window as the focus check.
+  // Stop short of starting a call: a background panel must never record audio.
+  const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  const mic = '.live-consent label:last-of-type input'
+  const start = '.live-consent .primary'
+  await until(() => run('!!document.querySelector(".live-entry")'), 'Live entry')
+  await click('.live-entry')
+  await until(() => run('!!document.querySelector(".live-consent:disabled")'), 'ASR setup without a Live account')
+  assert.equal(await run('document.querySelector(".desktop-scope [aria-pressed=true]").textContent'), 'ASR')
+  assert(await run('document.querySelector(".sharing").innerText.includes("account-two / writer")'))
+  await click('.setup-windows')
+  await until(() => run('document.querySelector(".setup-candidates button")?.textContent.includes("Notebook")'), 'ASR target')
+  await click('.setup-candidates button')
+  await click('.scope .link')
+  await until(() => run('!!document.querySelector(".scope input:enabled")'), 'ASR controls permission')
+  assert(await run(`document.querySelector('${mic}').disabled`))
+  await click('.scope input')
+  assert(await run(`!document.querySelector('${mic}').checked && document.querySelector('${start}').disabled`))
+  const backgroundBox = '.live-consent label:nth-last-of-type(2) input'
+  assert(await run(`!document.querySelector('${backgroundBox}').checked && document.querySelector('${backgroundBox}').parentElement.textContent.includes('F8')`))
+  await click(backgroundBox)
+  assert(await run(`document.querySelector('${backgroundBox}').checked && document.querySelector('${start}').disabled`))
+  await click(mic)
+  assert(await run(`!document.querySelector('${start}').disabled`))
+  await click('.desktop-scope button:first-child')
+  await until(() => run('!document.querySelector(".live-consent")'), 'WebRTC without an account')
+  await click('.desktop-scope button:last-child')
+  await until(() => run('!!document.querySelector(".live-consent:disabled")'), 'fresh ASR grant')
+  assert(await run(`!document.querySelector('${mic}').checked && !document.querySelector('${backgroundBox}').checked && !document.querySelector('.setup-windows bdi')`))
+  await click('header button:first-child')
+  await until(() => run('!!document.querySelector(".composer textarea")'), 'leave ASR setup')
+  console.log('PASS: ASR default, ordinary model, separate target and mic consent, reset on channel switch')
 }
 
 async function rejectBackgroundDrive(panel, run) {
@@ -98,9 +137,13 @@ async function rejectBackgroundDrive(panel, run) {
     const { selection, revision } = await run('window.kundivePanel.config()')
     const input = { windowId: target.id, mode: 'guide', controls: true, image: false, language: 'zh', selection, revision }
     await assert.rejects(run(`window.kundivePanel.startDrive(${JSON.stringify(input)})`), /kundive: unavailable/)
+    await assert.rejects(run(`window.kundivePanel.startDrive(${JSON.stringify({ ...input, asrLive: { microphone: true, speak: true } })})`), /kundive: unavailable/)
     assert.deepEqual(commands.filter(op => op !== 'ping'), ['permissions', 'windows'])
     assert.equal(panel.isFocused(), false)
-    console.log('PASS: unfocused Drive rejected before microphone or observation with a valid fixture target')
+    console.log('PASS: unfocused Drive and ASR rejected before microphone or observation with a valid fixture target')
+    await checkAsrSetup(run)
+    assert.equal(panel.isFocused(), false)
+    assert.deepEqual(commands.filter(op => op !== 'ping'), ['permissions', 'windows', 'permissions', 'windows', 'permissions'])
   } finally {
     await run('window.kundivePanel.stop()')
     cp.spawn = spawn
@@ -126,21 +169,35 @@ async function checkDriveHud(panel, run) {
   assert.equal(await run('document.querySelector(".drive-transcript").textContent'), tentative.partial)
   assert.equal(await run('document.querySelector(".drive-instruction bdi").textContent'), tentative.instruction)
   await present('approval', tentative, 'document.querySelector(".approval .primary")?.disabled',
-    { approvalId: 'fixture-only', expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: '标题', text: '日报' } })
-  const confirmed = { instruction: '把标题改成周报', revision: 2 }
+    { approvalId: 'fixture-only', script: { position: 1, total: 2 }, expiresAt: Date.now() + 30_000, action: { kind: 'setText', label: '标题', text: '日报' } })
+  assert.equal(await run('document.querySelector(".approval .step-number").textContent'), '1/2')
+  const confirmed = { instruction: '把标题改成周报', revision: 2, frameCount: 12, taskCount: 3 }
   await present('paused', confirmed, '!!document.querySelector(".paused") && document.querySelector(".drive-hud header button").disabled',
     { code: 'takeover' })
   assert.equal(await run('document.querySelector(".drive-transcript").textContent'), confirmed.instruction)
+  assert(await run('document.querySelector(".drive-context").textContent.includes("截图 12 · 可切回任务 3")'))
   assert(await run('document.querySelector(".drive-hud footer").textContent.includes("接管")'))
   await present('planning', tentative, '!!document.querySelector(".drive-instruction")')
   await run('document.querySelector(".drive-hud header .danger").click()')
   await until(() => run('!document.querySelector(".drive-hud") && document.querySelector(".composer textarea")?.value === "把标题改成周报"'), 'Drive exit restores only confirmed words')
-  assert(await run('document.querySelector(".composer .primary").disabled'))
+  assert(await run('document.querySelector(".setup-confirm .primary").disabled'))
   console.log('PASS: Drive HUD, live words, provisional instruction, disabled approval, pause and stop')
 }
 
 async function test() {
   assert(app.isPackaged, 'This test requires the packaged resources path')
+  // Exercise the real Electron registry without injecting any OS input.
+  const guard = new CallGuard()
+  try {
+    guard.arm(() => guard.release())
+    assert(!guard.active)
+    guard.started()
+    assert(guard.active && globalShortcut.isRegistered(KUNDIVE_STOP_KEY))
+    assert.throws(() => new CallGuard().arm(() => {}), /shortcut/)
+    assert(guard.active)
+  } finally { guard.release() }
+  assert(!globalShortcut.isRegistered(KUNDIVE_STOP_KEY))
+  console.log('PASS: packaged emergency shortcut registered, duplicate denied and released')
   const out = join(app.getAppPath(), 'out')
   const entry = pathToFileURL(join(out, 'renderer/fixture.html')).href
   const errors = []
@@ -176,9 +233,23 @@ async function test() {
     assert.equal(panel.isVisible(), true)
     assert.notEqual(panel.webContents.session, owner.webContents.session)
     const run = code => panel.webContents.executeJavaScript(code)
+    // Catch even a rejected auto-submit before it can reach a planner or target.
+    let starts = 0
+    panel.webContents.ipc.removeHandler('kundive:start')
+    panel.webContents.ipc.handle('kundive:start', () => {
+      starts++
+      throw new Error('Unexpected task submission')
+    })
     await until(() => run('!!document.querySelector(".dive-open") && innerWidth === 320 && innerHeight === 88'), 'compact control bar')
     assert(await run('document.querySelector(".dive-bar").offsetHeight === 42'))
     await until(() => run('document.querySelector(".dive-record")?.title.includes("macOS")'), 'system voice ready')
+    await run('window.kundivePanel.annotate({shape:"text",text:"KunDive 标注 👩‍💻",position:"right"})')
+    const overlay = BrowserWindow.getAllWindows().find(w => w !== owner && w !== panel)
+    assert(overlay?.isVisible() && !overlay.isFocused() && isProtectedWindowContents(overlay.webContents))
+    assert(decodeURIComponent(overlay.webContents.getURL()).includes('👩‍💻</span>'))
+    await run('window.kundivePanel.annotate({shape:"clear"})')
+    assert(overlay.isDestroyed())
+    console.log('PASS: isolated, non-activating caption window opens and clears')
     if (panel.isFocused()) {
       await until(() => run('document.hasFocus() && !document.hidden'), 'panel focused before synthetic speech')
       await run('document.querySelector(".dive-record").click()')
@@ -187,7 +258,7 @@ async function test() {
       await until(() => run('document.querySelector("output")?.textContent === "把标题改成周".repeat(20)'), 'interim text replacement')
       assert(await run('document.querySelector(".dive-time").getBoundingClientRect().bottom <= innerHeight'))
       await run('document.querySelector(".dive-status button").click()')
-      await until(() => run('document.querySelector(".hud-draft textarea")?.value === "把标题改成周报"'), 'final editable transcript')
+      await until(() => run('document.querySelector(".composer textarea")?.value === "把标题改成周报"'), 'final editable transcript')
       assert.deepEqual(dictationCommands, ['start\n', 'finish\n'])
       await run('document.querySelector(".dive-collapse").click()')
       console.log('PASS: synthetic streaming dictation in the foreground panel')
@@ -213,31 +284,46 @@ async function test() {
       el.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
     await until(() => run('!!document.querySelector(".dive-send")'), 'typed instruction')
-    await run('document.querySelector(".dive-send").click()')
-    await until(() => run('innerWidth === 424 && innerHeight === 226 && document.querySelector(".hud-draft textarea")?.value === "Preview this title"'), 'editable draft')
-    assert(await run('document.querySelector(".hud-draft").scrollHeight <= document.querySelector(".hud-draft").clientHeight + 1'))
-    await run('document.querySelector(".hud-primary").click()')
-    await until(() => run('innerWidth === 460 && innerHeight > 88'), 'expanded panel')
-    await until(() => run('document.querySelectorAll(".results button").length === 2'), 'both model options')
+    // In this read-only build the quick bar cannot submit desktop actions.
+    assert(await run('document.querySelector(".dive-send").disabled'))
+    await run('document.querySelector(".dive-setup").click()')
+    await until(() => run('!!document.querySelector("#setup-next")'), 'direct inline setup')
+    await until(() => run('innerWidth === 460 && innerHeight > 88 && !!document.querySelector(".scope .link") && !!document.querySelector(".composer textarea")'), 'expanded permission setup')
+    async function checkUnsent() {
+      assert.equal(await run('document.querySelector(".composer textarea").value'), 'Preview this title')
+      assert(await run(`Array.from(document.querySelectorAll('button.row')).some(button =>
+        button.innerText.includes('目标窗口') && !button.querySelector('bdi'))`), 'window picker has no selected target')
+      assert.equal(await run('document.querySelector(".setup-confirm .primary").disabled'), true, 'submit requires a target and explicit scope')
+      assert.equal(starts, 0, 'setup must not submit an instruction')
+    }
+    await checkUnsent()
+    await until(() => run('document.querySelectorAll(".setup-models button").length === 2'), 'both model options')
     assert.equal(await run('typeof window.kunGui + ":" + typeof window.kundiveLauncher'), 'undefined:undefined')
-    assert.equal(await run('document.querySelector(".segments button:last-child").disabled'), true)
+    assert.equal(await run('document.querySelector(".segments:not(.desktop-scope) button:last-child").disabled'), true)
     await open()
     assert.equal(BrowserWindow.getAllWindows().length, 2)
     assert.equal(getPanel(), panel)
     await workbench('window.kundiveLauncher.onSelection(value => { window.binding = value }); true')
-    await run('document.querySelectorAll(".results button")[1].click()')
+    await run('document.querySelectorAll(".setup-models button")[1].click()')
     await until(() => run('document.querySelector(".sharing")?.innerText.includes("account-two / writer")'), 'selection round trip')
     assert.deepEqual(kun.lab.kundive, { enabled: true, providerId: 'two', accountId: 'account-two', model: 'writer' })
     await until(() => workbench('window.binding?.providerId === "two"'), 'workbench selection notification')
     assert.deepEqual(await workbench('window.binding'), { providerId: 'two', accountId: 'account-two', model: 'writer' })
-    assert.equal(children.length, 0, 'open/select must not start a helper')
+    if (background) assert.equal(children.length, 0, 'background panel must not start a helper')
     panel.setSize(340, 480)
     await until(() => run('window.innerWidth === 340'), 'narrow panel')
     assert(await run('Array.from(document.querySelectorAll("body,main,.card")).every(el => el.scrollWidth <= el.clientWidth + 1)'))
-    await run('document.querySelector(".scope .link").click()') // preflight, never the request buttons
+    const manual = !panel.isFocused() && !children.length
+    if (manual) await run('document.querySelector(".scope .link").click()') // no auto-navigation in background
     await until(() => run('!!document.querySelector(".scope input[type=checkbox]")'), 'native preflight')
     assert.equal(children.length, 1)
+    const missing = await run('!!document.querySelector(".scope .request")')
+    assert.deepEqual(settingsLinks, !manual && missing ? ['x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'] : [])
     assert(!stopped(children[0]))
+    assert.equal(await run('!!document.querySelector(".scope input:checked")'), false, 'preflight must not opt into sharing')
+    if (missing) assert(await run('document.querySelector(".scope input[type=checkbox]").disabled'))
+    await checkUnsent()
+    console.log('PASS: instruction retained without submitting during setup, model selection and permission preflight')
     await run('window.kundivePanel.stop()')
     await until(() => stopped(children[0]), 'helper exit on stop')
     // Present fixture states without a live planner, real approval token or desktop input.
@@ -248,12 +334,28 @@ async function test() {
         const box = el.getBoundingClientRect()
         return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
       })`), state.phase)
+      if (selector === '.hud-review') return
+      const result = selector === '.hud-result'
+      assert(await run(`(() => {
+        const hud = document.querySelector('${selector}')
+        const bounds = hud.getBoundingClientRect()
+        const buttons = [...hud.querySelectorAll('button')]
+        return buttons.some(b => b.textContent.includes('${result ? '查看结果' : '停止'}')) &&
+          ${result ? '!!hud.querySelector("button.close")' : 'true'} &&
+          hud.scrollWidth <= hud.clientWidth + 1 && hud.scrollHeight <= hud.clientHeight + 1 &&
+          buttons.every(button => {
+            const box = button.getBoundingClientRect()
+            return box.width > 0 && box.height > 0 && box.left >= bounds.left && box.right <= bounds.right &&
+              box.top >= bounds.top && box.bottom <= bounds.bottom && button.scrollWidth <= button.clientWidth + 1 &&
+              button.scrollHeight <= button.clientHeight + 1
+          })
+      })()`), state.phase + ': actions must fit inside the HUD')
     }
     await present({ phase: 'planning', step: 1 }, '.hud-progress', 130)
     await present({ phase: 'approval', step: 1, action: { kind: 'setText', label: 'Title', text: 'New title' } }, '.hud-review', 410)
     assert(await run('document.querySelector(".hud-actions .primary").disabled'))
     await present({ phase: 'executing', step: 1 }, '.hud-progress', 130)
-    await present({ phase: 'done', step: 1, message: 'Fixture result' }, '.hud-result', 100)
+    await present({ phase: 'done', step: 1, message: 'Fixture result '.repeat(24) }, '.hud-result', 100)
     await run('document.querySelector(".hud-result .close").click()')
     await until(() => run('innerWidth === 320 && !!document.querySelector(".dive-open")'), 'result collapse')
     assert.equal(await run('typeof window.kundivePanel.startDrive + ":" + typeof window.kundivePanel.pauseDrive'), 'function:function')
@@ -267,6 +369,7 @@ async function test() {
     kun.lab = disabled.agents.kun.lab
     await until(() => !getPanel() && stopped(children[1]), 'panel and helper exit on disable')
     await assert.rejects(open())
+    assert.equal(starts, 0)
     assert.equal(unexpected, 0)
     assert.equal(getPanel(), undefined)
     assert.deepEqual(errors, [])

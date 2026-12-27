@@ -99,6 +99,18 @@ describe('buildComputerUseToolProviders gating', () => {
 })
 
 describe('computer_use execution', () => {
+  it('requires an explicit window and exposes labels as untrusted data, not input commands', async () => {
+    const controls = [{ label: 'Next', role: 'button', enabled: true }]
+    const { tool, calls } = await buildTool({}, { inspectControls: async (app: string, title: string) => {
+      expect([app, title]).toEqual(['Browser', 'Preview']); return controls
+    } })
+    const args = { action: 'inspect_controls', app: 'Browser' }
+    expect(await tool!.execute(args, visionContext(true))).toMatchObject({ isError: true })
+    expect(await tool!.execute({ ...args, title: 'Preview' }, visionContext(true)))
+      .toMatchObject({ output: { kind: 'untrusted_window_controls', controls } })
+    expect(calls).toEqual([])
+  })
+
   it('returns a screenshot image for the screenshot action', async () => {
     const { tool } = await buildTool()
     const out = (await tool!.execute({ action: 'screenshot' }, visionContext(true))) as {

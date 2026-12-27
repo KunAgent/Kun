@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { KubaiFocus as Focus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { kunWardrobeRules } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
@@ -11,12 +10,8 @@ import { useRoomUserProfileSync } from '../rooms/room-user-profile'
 import { useWardrobe, wardrobeShelf } from '../rooms/room-wardrobe'
 import { toggleWardrobePage } from '../wardrobe/wardrobe-route'
 import '../rooms/room-wardrobe.css'
-import './sidebar-focus-switch.css'
 
-/**
- * Theme packs with their own sidebar scene chrome style the original
- * mascot + Focus pill, so they keep that footer.
- */
+/** Scene themes supply their own sidebar chrome. */
 export function useSidebarSceneFooter(): boolean {
   return useUiPluginStore((state) => {
     const runtime = state.activeRuntime
@@ -79,34 +74,6 @@ export function SidebarKunStatus({ onOpen = toggleWardrobePage }: { onOpen?: () 
         </span>
       ) : null}
       {active ? <ChevronRight className="ds-sidebar-kun-open h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" /> : null}
-    </button>
-  )
-}
-
-/** The account dock shortens the label but always keeps the track in place. */
-export function SidebarFocusModeSwitch({ enabled, onChange, dock = false }: {
-  enabled: boolean
-  dock?: boolean
-  onChange: (enabled: boolean) => void
-}): ReactElement {
-  const { t } = useTranslation('common')
-  return (
-    <button
-      type="button"
-      data-cursor-spotlight-target
-      role="switch"
-      aria-checked={enabled}
-      aria-label={t('focusModeToggleLabel')}
-      title={t('focusModeToggleTitle')}
-      onClick={() => onChange(!enabled)}
-      className="ds-focus-mode-switch"
-    >
-      {dock ? <span className="ds-focus-mode-switch-long">{t('whatsNewFocusTag')}</span>
-        : <Focus className="ds-focus-mode-switch-icon" strokeWidth={1.8} aria-hidden="true" />}
-      <span className="ds-focus-mode-switch-label">{t('focusMode')}</span>
-      <span className="ds-focus-mode-switch-track" aria-hidden="true">
-        <span className="ds-focus-mode-switch-thumb" />
-      </span>
     </button>
   )
 }

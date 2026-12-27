@@ -1,3 +1,4 @@
+import { isOpenCodeGoQuota } from '../contracts/provider-quota-model.js'
 import type { ProviderQuotaEntry } from '../contracts/provider-quota.js'
 import { QUOTA_STALE_TTL_MS, type ProviderQuotaService } from './provider-quota-service-core.js'
 
@@ -33,6 +34,7 @@ export function createProviderQuotaRoutingLookup(options: {
     get(providerId: string): ProviderQuotaEntry | undefined {
       const entry = generation === options.generation() ? entries.get(providerId.trim().toLowerCase()) : undefined
       if ((!entry || now() - fetchedAt > 5 * 60_000) && options.providerIds().length) void refresh()
+      if (entry && isOpenCodeGoQuota(entry)) return undefined
       if (entry?.stale) {
         const observed = Date.parse(entry.updatedAt ?? '')
         const current = now()

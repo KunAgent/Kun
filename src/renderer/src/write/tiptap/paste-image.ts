@@ -12,7 +12,7 @@ export type WritePasteImageOptions = {
   onError: (message: string) => void
 }
 
-function clipboardHasImage(event: ClipboardEvent): boolean {
+export function clipboardHasImage(event: ClipboardEvent): boolean {
   const items = event.clipboardData?.items
   if (!items) return false
   return Array.from(items).some((item) => item.kind === 'file' && item.type.startsWith('image/'))

@@ -20,7 +20,6 @@ export type MessageTimelineProps = {
   onRetryConnection: () => void
   onOpenSettings: () => void
   onSelectSuggestion?: (prompt: string) => void
-  focusModeEnabled?: boolean
   devPreviewCard?: ReactElement | null
   planActionsBusy?: boolean
   graphEnabled?: boolean

@@ -1,10 +1,20 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Router } from '../router.js'
+import { createManagerRuntime } from '../runtime-composition-manager.js'
+import { registerTeamsRoutes } from './register-teams-routes.js'
+import { loadKunProjectConfig } from '../../config/project-config.js'
+import { AgentDispatchIntentSchema } from '../../contracts/agent-dispatch-intents.js'
+import { kunToolPermissionModeSettings } from '../../contracts/policy.js'
+import { AgentDispatchService, stableAgentDispatchIntentId } from '../../delegation/agent-dispatch-service.js'
+import { FileAgentDispatchIntentStore } from '../../delegation/agent-dispatch-intent-store.js'
+import { managerCtx, seedDispatch, seedWorker, setupAdeStores } from '../../ade/manager-controls-test-support.js'
+import { workerDispatchIds } from '../../ade/worker-dispatch-ids.js'
+import { captureReviewRevision } from '../../workspace-tasks/review-revision.js'
 import type { JsonResponse } from '../response.js'
 import type { ServerRuntime } from './server-runtime.js'
 import { TaskWorkspaceStore } from '../../workspace-tasks/task-workspace-store.js'
@@ -38,9 +48,9 @@ async function git(cwd: string, args: string[]): Promise<void> {
   await execFileAsync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
 }
 
-async function harness() {
+async function harness(nowIso?: () => string) {
   const dataDir = await tempDir('kun-tws-route-data-')
-  const worktreeRoot = await tempDir('kun-tws-route-wt-')
+  const worktreeRoot = join(await realpath(await tempDir('kun-tws-route-wt-')), 'worktrees', 'tasks')
   const repo = join(await tempDir('kun-tws-route-repo-'), 'repo')
   await mkdir(repo, { recursive: true })
   await git(repo, ['init'])
@@ -65,6 +75,7 @@ async function harness() {
   }
   const service = new TaskWorkspaceService({
     store,
+    ...(nowIso ? { nowIso, pressureOnly: true } : {}),
     lifecycle: createWorktreeLifecycle({
       git: workspaceGit,
       commitGit: workspaceCommitGit,
@@ -144,7 +155,7 @@ async function harness() {
       { params: route.params }
     ) as Promise<JsonResponse>
   }
-  return { service, request, repo, attribution, changeRequests }
+  return { service, request, repo, attribution, changeRequests, router }
 }
 
 async function waitTerminal(
@@ -159,13 +170,143 @@ async function waitTerminal(
   }, { timeout: 15_000, interval: 10 })
 }
 
+async function parallelHarness(ultra = true) {
+  const { service, request, repo, router, attribution } = await harness()
+  const ade = await setupAdeStores()
+  tempDirs.push(ade.dataDir)
+  const teamId = 'thr_mgr'
+  const source = { threadId: teamId, turnId: 'turn_mgr_1', toolCallId: ultra ? 'call_kun_ultra_workers_42' : 'call_batch' }
+  const intentId = stableAgentDispatchIntentId({ kind: 'worker', source })
+  const startRequestId = `${intentId}:start`
+  const { workerId, dispatchId } = workerDispatchIds({ startRequestId, replacementCount: 0 }, 0)
+  const store = new FileAgentDispatchIntentStore(ade.dataDir)
+  const agentDispatchService = new AgentDispatchService({ store, applicationSessionId: 'review' })
+  const nowIso = () => new Date().toISOString()
+  await mkdir(join(repo, '.kun'))
+  const config = join(repo, '.kun/project.json')
+  await writeFile(config, JSON.stringify({ version: 1, worktree: { checks: [{
+    name: 'unit', command: process.execPath, args: ['-e', "require('node:assert').equal(require('node:fs').readFileSync('a.txt','utf8').trim(),'updated')"]
+  }] } }))
+  await git(repo, ['add', '.kun/project.json'])
+  await git(repo, ['commit', '-m', 'declare checks'])
+  const signal = new AbortController().signal
+  const pin = await service.resolveParallelStart(repo, { kind: 'current-head' }, signal)
+  const { workspaceId } = service.create({ ownerThreadId: teamId, unitId: workerId, sourceRoot: repo,
+    isolation: 'worktree', startFrom: { kind: 'commit', sha: pin.sha }
+  }, signal, { parallelGroupId: intentId, targetBranch: pin.targetBranch })
+  await service.registerAdeOwnership(workspaceId, { kind: 'worker', ownerId: workerId })
+  await waitTerminal(service, workspaceId)
+  const record = service.get(workspaceId)!
+  expect(record).toMatchObject({ state: 'ready', parallelGroupId: intentId, unitId: workerId })
+  const approved = await loadKunProjectConfig(record.sourceRoot)
+  if (approved.status !== 'valid') throw new Error('expected a valid worktree config')
+  const approvals = [{ repoRoot: record.sourceRoot, digest: approved.digest, worktree: approved.worktree }]
+  const manager = createManagerRuntime({
+    services: { adeStores: ade, attribution, agentDispatchService, harnesses: { catalog: {}, detector: {} }, workerCallbacks: {} },
+    core: { taskWorkspaces: service, events: { addObserver: vi.fn() }, activeOptions: { ade: { approvedWorktreeConfigs: approvals } } },
+    threads: ade.threads, notices: ade.notices, nowIso, agentRoster: {}, listQuota: vi.fn(), harnessRuntimeMap: {}
+  } as never)
+  registerTeamsRoutes(router, { runtimeToken: 'test-token', insecure: false, ade: { manager } } as unknown as ServerRuntime)
+  await seedWorker(ade, { workerId, taskWorkspaceId: workspaceId, dispatchIntentId: intentId })
+  const intent = AgentDispatchIntentSchema.parse({
+    intentId, startRequestId, kind: 'worker', source: { ...source, applicationSessionId: 'review' },
+    state: 'awaiting_parent', revision: 2, policySnapshot: kunToolPermissionModeSettings('full-access'),
+    recommendation: { title: 'Update', task: 'Update a.txt', agentId: 'kun', agentSelection: 'auto', permissionMode: 'full-access' },
+    payload: { baselines: [pin], ...(ultra ? { ultra: { omitted: [] } } : {}) },
+    target: { workerIds: [workerId], dispatchIds: [dispatchId] }, createdAt: nowIso(), updatedAt: nowIso()
+  })
+  await store.transaction(file => { file.intents.push(intent) })
+  await writeFile(join(record.path, 'a.txt'), 'updated\n')
+  await service.captureForDispatch(workspaceId)
+  const revision = await captureReviewRevision(workspaceId, record.path)
+  const finish = () => seedDispatch(ade, { workerId, dispatchId, dispatchIntentId: intentId, state: 'completed',
+    outcome: 'completed', revision, finishedAt: nowIso() })
+  const base = `/v1/task-workspaces/${workspaceId}`
+  const preview = async () => {
+    const response = await request('GET', `${base}/integrate-preview`)
+    expect(response.status).toBe(200)
+    const { previewToken } = JSON.parse(response.body).preview
+    expect(previewToken).toMatch(/^[a-f0-9]{64}$/)
+    return previewToken as string
+  }
+  return { manager, record, repo, preview, finish, store, approvals, ade, teamId, dispatchId,
+    integrate: (mode: string, previewToken?: string, auth = true) => request('POST', `${base}/integrate`, { mode, previewToken }, auth),
+    checks: () => request('POST', `/v1/teams/workers/${workerId}/run-checks`, {}),
+    verdict: (status: string) => request('POST', `/v1/teams/dispatches/${dispatchId}/verdict`, { status }) }
+}
+
 describe('task workspace routes', () => {
+  it.each(['apply-patch', 'merge-branch'])('requires current Ultra evidence and manual authorization before %s', async mode => {
+    const f = await parallelHarness()
+    const { path, workspaceId } = f.record
+    const token = await f.preview()
+    const head = await workspaceGit(path, ['rev-parse', 'HEAD'])
+    const index = await workspaceGit(path, ['diff', '--cached'])
+    expect((await f.integrate(mode, token, false)).status).toBe(401)
+    expect((await f.integrate(mode)).status).toBe(409)
+    expect((await f.integrate(mode, token)).status).toBe(409) // no dispatch history
+    await f.finish()
+    expect((await f.integrate(mode, token)).status).toBe(409) // missing checks
+    const checks = await f.checks()
+    expect(JSON.parse(checks.body), checks.body).toMatchObject({ ok: true, checks: [{ source: 'host', status: 'passed' }] })
+    expect((await f.integrate(mode, token)).status).toBe(409) // checks alone are not acceptance
+    const passed = await f.verdict('passed')
+    expect(JSON.parse(passed.body), passed.body).toMatchObject({ ok: true })
+    expect(await f.manager.workspaces.integrate(managerCtx({ authority: { interactive: true, kunPermissionMode: 'full-access' } }),
+      { workspaceId, mode })).toMatchObject({ ok: false, refusal: 'pending_user' })
+    // A persisted pass is not sufficient if its host evidence is missing or stale,
+    // even when the preview and the verdict itself still match both checkouts.
+    const verdict = (await f.ade.dispatches.get(f.teamId, f.dispatchId))!.verdict!
+    const host = verdict.checks!.find(check => check.source === 'host')!
+    const stale = { ...host, revision: { ...host.revision!, contentHash: '0'.repeat(64) } }
+    for (const checks of [[], [stale]]) {
+      await f.ade.dispatches.update(f.teamId, f.dispatchId, { verdict: { ...verdict, checks } })
+      expect((await f.integrate(mode, token)).status).toBe(409)
+    }
+    await f.ade.dispatches.update(f.teamId, f.dispatchId, { verdict })
+    const approval = f.approvals.pop()!
+    expect((await f.integrate(mode, token)).status).toBe(409)
+    f.approvals.push(approval)
+    await writeFile(join(path, 'a.txt'), 'unreviewed\n')
+    expect((await f.integrate(mode, token)).status).toBe(409)
+    expect((await f.integrate(mode, await f.preview())).status).toBe(409) // fresh token, stale evidence
+    await writeFile(join(path, 'a.txt'), 'updated\n')
+    expect((await f.verdict('rejected')).status).toBe(200)
+    expect((await f.integrate(mode, token)).status).toBe(409)
+    expect(await readFile(join(f.repo, 'a.txt'), 'utf8')).toBe('a\n')
+    expect(await workspaceGit(path, ['rev-parse', 'HEAD'])).toBe(head)
+    expect(await workspaceGit(path, ['diff', '--cached'])).toBe(index)
+    expect((await f.verdict('passed')).status).toBe(200)
+    const result = await f.integrate(mode, token)
+    expect(result.status, result.body).toBe(200)
+    expect(JSON.parse(result.body)).toMatchObject({ outcome: mode === 'apply-patch' ? 'applied' : 'merged', previewTokenValidated: true })
+    expect(await readFile(join(f.repo, 'a.txt'), 'utf8')).toBe('updated\n')
+  }, 30_000)
+
+  it('refuses missing intent provenance without imposing Ultra checks on a verified ordinary batch', async () => {
+    const f = await parallelHarness(false)
+    await f.finish()
+    const token = await f.preview()
+    const intent = await f.store.transaction(file => file.intents.pop()!)
+    expect((await f.integrate('apply-patch', token)).status).toBe(409)
+    await f.store.transaction(file => { file.intents.push(intent) })
+    expect((await f.integrate('apply-patch', token)).status).toBe(200)
+  }, 15_000)
+
   it('authenticates all reclaim endpoints and validates their payloads', async () => {
     const { service, request, repo } = await harness()
     const workspace = service.create({ ownerThreadId: 'thread-a', sourceRoot: repo, isolation: 'directory',
       startFrom: { kind: 'current-head' } })
     await waitTerminal(service, workspace.workspaceId)
     const route = `/v1/task-workspaces/${workspace.workspaceId}`
+    const pressure = `/v1/storage/workspaces/${workspace.workspaceId}`
+    expect((await request('GET', '/v1/storage/workspaces', undefined, false)).status).toBe(401)
+    expect((await request('GET', `${pressure}/preview`, undefined, false)).status).toBe(401)
+    expect((await request('POST', `${pressure}/reclaim`, { version: '0'.repeat(64) }, false)).status).toBe(401)
+    expect((await request('POST', `${pressure}/reclaim`, {})).status).toBe(400)
+    expect((await request('POST', `${pressure}/quarantine`, { version: '0'.repeat(64) }, false)).status).toBe(401)
+    expect((await request('POST', `${pressure}/quarantine`, { path: repo })).status).toBe(400)
+    expect(JSON.parse((await request('GET', `${pressure}/preview`)).body)).toEqual({ preview: null })
     expect((await request('GET', `${route}/reclaim-preview`, undefined, false)).status).toBe(401)
     expect((await request('POST', `${route}/reclaim`, { version: '0'.repeat(64) }, false)).status).toBe(401)
     expect((await request('POST', `${route}/reclaim-keep`, { keep: true }, false)).status).toBe(401)
@@ -297,7 +438,115 @@ describe('task workspace routes', () => {
     const historical = await request('GET', `${route}/diff/file?path=a.txt`)
     expect(historical.status, historical.body).toBe(200)
     expect(JSON.parse(historical.body)).toMatchObject({ oldText: 'a\n', newText: 'via worktree\n' })
-  })
+  }, 30_000)
+
+  it.each(['cache', 'registration', 'dependencies', 'buildLog'])('quarantines only a proven %s, not the checkout, project or branch', async mode => {
+    let now = new Date().toISOString()
+    const { service, request, repo } = await harness(() => now)
+    await writeFile(join(repo, '.gitignore'), '__pycache__/\nnode_modules/\n*.log\n')
+    await writeFile(join(repo, 'package.json'), '{}')
+    await writeFile(join(repo, 'package-lock.json'), '{}')
+    await writeFile(join(repo, 'a.py'), 'pass')
+    await git(repo, ['add', '.'])
+    await git(repo, ['commit', '-m', 'python'])
+    const { workspaceId: id } = service.create({ ownerThreadId: 'thread-a', unitId: 'unit-1', sourceRoot: repo,
+      isolation: 'worktree', startFrom: { kind: 'current-head' } })
+    await waitTerminal(service, id)
+    const { path, branch } = service.get(id)!
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    const cache = join(path, '__pycache__')
+    const modules = join(path, 'node_modules')
+    if (mode === 'dependencies') {
+      await mkdir(join(modules, '.bin'), { recursive: true })
+      await mkdir(join(modules, 'tool'))
+      await writeFile(join(modules, '.package-lock.json'), '{"lockfileVersion":3}')
+      await writeFile(join(modules, 'tool', 'main.js'), 'test')
+      await symlink('../tool/main.js', join(modules, '.bin', 'tool'))
+    }
+    if (mode === 'buildLog') await writeFile(join(path, 'build-2026-03-01.log'), '> fixture@1.0 build\n> vite build\n')
+    if (mode === 'cache') {
+      await mkdir(cache)
+      await writeFile(join(cache, 'a.cpython-311.pyc'), Buffer.from([167, 13, 13, 10, ...Array(12).fill(0), 227, ...Array(25).fill(0)]))
+    }
+    await service.recordReclaimClosureEvidence(id)
+    await service.noteReclaimClosure(id)
+    if (mode === 'registration') await rm(path, { recursive: true })
+    now = new Date(Date.now() + 10 * 86_400_000).toISOString()
+    const route = `/v1/storage/workspaces/${id}`
+    const check = async () => JSON.parse((await request('GET', `${route}/preview`)).body)
+    if (mode === 'cache') {
+      service.setReclaimOccupancyProbe(() => 'unknown')
+      expect(await check()).toEqual({ preview: null, unavailable: true })
+      service.setReclaimOccupancyProbe(() => 'idle')
+    }
+    const plan = await check()
+    expect(plan).toMatchObject({ preview: null, residue: [{ kind: mode }] })
+    const post = (version: string) => request('POST', `${route}/quarantine`, { version })
+    const token = plan.residue[0].version
+    expect(token).toMatch(/^[a-f0-9]{64}$/)
+    if (mode === 'dependencies') {
+      for (const create of [link, symlink]) {
+        const bad = join(modules, 'shared')
+        await create(join(repo, 'a.py'), bad)
+        const shared = (await check()).residue[0]
+        expect(shared.shared).toBe(true)
+        expect(shared.version).toBeUndefined()
+        expect(JSON.parse((await post(token)).body).quarantined).toBe(false)
+        await rm(bad)
+      }
+    }
+    if (mode === 'cache') {
+      await writeFile(join(cache, 'notes.md'), 'keep me')
+      await post(token)
+      expect(await readFile(join(cache, 'notes.md'), 'utf8')).toBe('keep me')
+      await rm(join(cache, 'notes.md'))
+    }
+    const { residue } = await check()
+    expect(JSON.parse((await post(residue[0].version)).body)).toEqual({ workspaceId: id, quarantined: true })
+    if (mode === 'registration') expect(await check()).toEqual({ preview: null })
+    else {
+      expect(service.get(id)?.deliveryEvidence?.kind).toBe('no-change')
+      expect((await check()).preview).toMatchObject({ workspaceId: id, kind: 'unchanged' })
+    }
+    expect(JSON.parse((await post(residue[0].version)).body)).toEqual({ workspaceId: id, quarantined: false })
+    if (mode === 'cache') expect(await readFile(join(path, 'a.py'), 'utf8')).toBe('pass')
+    await git(repo, ['rev-parse', '--verify', `refs/heads/${branch}`])
+    expect(await readFile(join(repo, 'a.py'), 'utf8')).toBe('pass')
+  }, 30_000)
+
+  it('previews and rechecks a closed desktop worktree over the storage routes', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service, request, repo } = await harness(() => now)
+    const { workspaceId } = service.create({ ownerThreadId: 'thread-a', unitId: 'unit-1', sourceRoot: repo,
+      isolation: 'worktree', startFrom: { kind: 'current-head' } })
+    await waitTerminal(service, workspaceId)
+    const path = service.get(workspaceId)!.path
+    await service.registerAdeOwnership(workspaceId, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    await service.recordReclaimClosureEvidence(workspaceId)
+    await service.noteReclaimClosure(workspaceId)
+    const list = '/v1/storage/workspaces'
+    const route = `${list}/${workspaceId}`
+    expect(JSON.parse((await request('GET', list)).body)).toMatchObject({ candidates: [], blocked: [{ workspaceId, reason: 'retained' }] })
+    now = '2026-01-03T00:00:00.000Z'
+    expect(JSON.parse((await request('GET', list)).body)).toMatchObject({
+      candidates: [{ workspaceId, path, worker: true, kind: 'unchanged', hasCopies: false }]
+    })
+    let probes = 0
+    service.setReclaimOccupancyProbe(() => ++probes === 1 ? 'unknown' : 'idle')
+    expect(JSON.parse((await request('GET', `${route}/preview`)).body)).toEqual({ preview: null, unavailable: true })
+    expect(probes).toBe(1)
+    const { preview } = JSON.parse((await request('GET', `${route}/preview`)).body)
+    expect(preview).toMatchObject({ workspaceId, path, version: expect.stringMatching(/^[0-9a-f]{64}$/) })
+    expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('a\n')
+    expect((await request('POST', `${route}/reclaim`, { version: '0'.repeat(64) })).status).toBe(409)
+    const result = await request('POST', `${route}/reclaim`, { version: preview.version })
+    expect(JSON.parse(result.body)).toEqual({ workspaceId, reclaimed: true })
+    expect(JSON.parse((await request('GET', list)).body)).toEqual({ candidates: [] })
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('a\n')
+  }, 30_000)
 
   it('serves a read-only integrate preview with block reasons', async () => {
     const { service, request, repo } = await harness()

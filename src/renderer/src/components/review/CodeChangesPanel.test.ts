@@ -6,8 +6,8 @@ import type { TaskWorkspaceRecord } from '@shared/task-workspace'
 const provider = vi.hoisted(() => ({ listTaskWorkspaces: vi.fn() }))
 vi.mock('../../agent/registry', () => ({ getProvider: () => provider }))
 vi.mock('../ChangeInspector', () => ({ ChangeInspector: () => createElement('div', { 'data-conversation': true }) }))
-vi.mock('./ReviewPanel', () => ({ ReviewPanel: (props: { workspace: TaskWorkspaceRecord; threadId: string }) =>
-  createElement('div', { 'data-workspace': props.workspace.workspaceId, 'data-thread': props.threadId }) }))
+vi.mock('./ReviewPanel', () => ({ ReviewPanel: (props: { workspace: TaskWorkspaceRecord; threadId: string; sourcePicker: React.ReactElement }) =>
+  createElement('div', { 'data-workspace': props.workspace.workspaceId, 'data-thread': props.threadId }, props.sourcePicker) }))
 vi.mock('./commit/GitChangesView', () => ({ GitChangesView: (props: { side: string }) => createElement('div', { 'data-git-side': props.side }) }))
 vi.mock('./commit/CommitBox', () => ({ CommitBox: () => createElement('div', { 'data-commit-box': true }) }))
 import { CodeChangesPanel } from './CodeChangesPanel'

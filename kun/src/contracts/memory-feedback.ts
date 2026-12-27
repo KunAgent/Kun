@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { MemoryType } from './memory.js'
+import { memoryUseSignals } from './memory-patterns.js'
 
 export const MEMORY_FEEDBACK_SCHEMA_VERSION = 1 as const
 export const MEMORY_FEEDBACK_MAX_ID_CHARS = 256
@@ -20,7 +21,16 @@ const FeedbackEventBase = {
   occurredAt: FeedbackTimestamp
 }
 
+export const MemoryUseSignal = z.enum(memoryUseSignals)
+export type MemoryUseSignal = z.infer<typeof MemoryUseSignal>
+
 export const MemoryFeedbackEvent = z.discriminatedUnion('kind', [
+  z.object({
+    ...FeedbackEventBase,
+    kind: z.literal('assessed'),
+    revision: z.number().int().positive(),
+    signal: MemoryUseSignal
+  }).strict(),
   z.object({
     ...FeedbackEventBase,
     kind: z.literal('retrieved'),
@@ -45,6 +55,8 @@ export const MemoryFeedbackAggregate = z.object({
   retrievalCount: z.number().int().nonnegative(),
   confirmationCount: z.number().int().nonnegative(),
   correctionCount: z.number().int().nonnegative(),
+  signalRevision: z.number().int().positive().optional(),
+  signals: z.partialRecord(MemoryUseSignal, z.number().int().nonnegative()).optional(),
   lastRetrievedAt: FeedbackTimestamp.optional(),
   lastConfirmedAt: FeedbackTimestamp.optional(),
   lastCorrectedAt: FeedbackTimestamp.optional()
@@ -120,6 +132,14 @@ export const MemoryFeedbackAccess = z.object({
   project: z.string().min(1).max(4_096).optional()
 }).strict()
 export type MemoryFeedbackAccess = z.infer<typeof MemoryFeedbackAccess>
+
+export const MemoryAssessment = z.object({
+  memoryId: FeedbackId,
+  access: MemoryFeedbackAccess.default({}),
+  expectedRevision: z.number().int().positive(),
+  timestamp: FeedbackTimestamp,
+  signal: MemoryUseSignal
+}).strict()
 
 export const MemoryConfirmRequest = z.object({
   operationId: FeedbackId,

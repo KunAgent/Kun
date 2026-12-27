@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PROTECTED_DIALOG_TIMEOUT_MS, showProtectedRoomDialog } from './protected-room-dialog'
+import { PROTECTED_DIALOG_TIMEOUT_MS, chooseUnsavedDialog, showProtectedRoomDialog } from './protected-room-dialog'
 
 const electronMock = vi.hoisted(() => ({
   createWindow: vi.fn(),
@@ -36,6 +36,7 @@ class Window extends EventEmitter {
   show = vi.fn()
   setMenu = vi.fn()
   setBounds = vi.fn()
+  getContentSize = () => [560, 640]
   getBounds = () => ({ x: 400, y: 200, width: 1000, height: 700 })
   isDestroyed = () => this.destroyed
   destroy = vi.fn(() => { this.destroyed = true; this.emit('closed') })
@@ -54,14 +55,17 @@ function gate() {
   const promise = new Promise<boolean>((done) => { resolve = done })
   return { promise, resolve }
 }
-function fixture(current?: () => Promise<boolean>, autoLoad = true, variant?: 'notice' | 'confirmation') {
+function fixture(current?: () => Promise<boolean>, autoLoad = true, variant?: 'notice' | 'confirmation', unsaved = false) {
   const parent = new Window()
   parent.webContents.id = 10
   parent.webContents.mainFrame.url = 'file:///app/index.html'
   const view = new Window()
   view.autoLoad = autoLoad
   electronMock.createWindow.mockReturnValue(view)
-  const result = showProtectedRoomDialog(parent as unknown as BrowserWindow, { ...content, variant }, current)
+  const owner = parent as unknown as BrowserWindow
+  const result = unsaved
+    ? chooseUnsavedDialog(owner, { ...content, discardLabel: 'Discard', width: 520 }, current ?? (async () => true))
+    : showProtectedRoomDialog(owner, { ...content, variant }, current)
   const options = electronMock.createWindow.mock.calls.at(-1)![0]
   const nonce = options.webPreferences.partition.replace('kun-protected-', '')
   const decide = (confirmed: boolean, override: Record<string, unknown> = {}, frame = view.webContents.mainFrame) => {
@@ -102,7 +106,7 @@ describe('protected consent window boundary', () => {
     electronMock.getDisplayMatching.mockReturnValueOnce({ workArea: { x: 10, y: 20, width: 420, height: 380 } })
     const f = fixture()
     expect(f.options).toMatchObject({ modal: true, frame: false, width: 388, height: 348,
-      x: 42, y: 52, backgroundColor: '#1a1a1a',
+      x: 42, y: 52, transparent: true, hasShadow: true, backgroundColor: '#00000000',
       webPreferences: { preload: '/preload/protected-room-dialog.cjs', sandbox: true,
         contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false } })
     expect(f.nonce).toMatch(/^[a-f0-9]{48}$/)
@@ -125,6 +129,7 @@ describe('protected consent window boundary', () => {
     const current = vi.fn(async () => true)
     const f = fixture(current)
     f.decide(true, { nonce: '0'.repeat(48) })
+    f.decide(true, { confirmed: 'discard' })
     f.decide(true, {}, { ...f.view.webContents.mainFrame, routingId: 99 })
     f.view.webContents.emit('ipc-message', { sender: { id: 99 }, senderFrame: f.view.webContents.mainFrame },
       'protected-room:confirm', { confirmed: true, nonce: f.nonce })
@@ -139,6 +144,21 @@ describe('protected consent window boundary', () => {
     expect(current).not.toHaveBeenCalled()
     loading.view.emit('closed')
     await expect(loading.result).resolves.toBe(false)
+  })
+
+  it.each([[true, 'save'], [false, 'cancel'], ['discard', 'discard']] as const)(
+    'resolves %s only inside a dedicated unsaved prompt', async (confirmed, expected) => {
+      const f = fixture(undefined, true, 'confirmation', true)
+      expect(f.options.width).toBe(520)
+      f.decide(false, { confirmed })
+      await expect(f.result).resolves.toBe(expected)
+    }
+  )
+
+  it('cancels a stale discard request', async () => {
+    const f = fixture(async () => false, true, 'confirmation', true)
+    f.decide(false, { confirmed: 'discard' })
+    await expect(f.result).resolves.toBe('cancel')
   })
 
   it('checks live approval at confirmation, ignores double clicks and resolves only once', async () => {

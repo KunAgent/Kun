@@ -599,6 +599,7 @@
   "conversationExportDocumentSources": "स्रोत",
   "conversationExportDocumentAttachment": "संलग्नक",
   "copySuccess": "नकल की गई",
+  "copyRetryHint": "कॉपी नहीं हो सका। दोबारा कोशिश करने के लिए फिर दबाएँ।",
   "copyFailed": "प्रतिलिपि विफल",
   "interrupt": "रुकें",
   "toolCancel": "टूल रोकें",

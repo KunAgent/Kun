@@ -181,7 +181,7 @@ export class SdkEventMapper {
   private toolReadyCount = 0
   private final?: SdkTurnFinal
   private readonly budget: SdkStreamResourceBudget
-  private readonly occupancy = new SdkContextOccupancyTracker()
+  private occupancy = new SdkContextOccupancyTracker()
   private readonly subagents?: SdkSubagentRouter
 
   constructor(private readonly ctx: SdkEventMapperContext) {
@@ -191,7 +191,7 @@ export class SdkEventMapper {
         subagents: false, streamLimits: ctx.streamLimits, ...(model ? { model } : {}) }) })
   }
 
-  /** SDK session id captured from the `system/init` message (for resume). */
+  /** Native session of this query, reported by system/init or result. */
   getSessionId(): string | undefined {
     return this.sessionId
   }
@@ -213,9 +213,11 @@ export class SdkEventMapper {
 
   /** Reset query-local result/delta state while retaining turn-wide output budgets. */
   beginQuery(): void {
+    this.sessionId = undefined
+    this.occupancy = new SdkContextOccupancyTracker()
+    this.closeAssistantItems()
+    this.lastText = ''
     this.queryTextAccum.clear()
-    this.currentAssistantTextAccum.clear()
-    this.currentAssistantReasoningAccum.clear()
     this.final = undefined
   }
 
@@ -353,6 +355,7 @@ export class SdkEventMapper {
 
   private mapResult(message: Record<string, unknown>): RuntimeEventDraft[] {
     if (this.final) return []
+    if (typeof message.session_id === 'string' && message.session_id) this.sessionId = message.session_id
     const subtype = String(message.subtype ?? 'success')
     const isError = message.is_error === true || subtype !== 'success'
     const resultText = typeof message.result === 'string' ? message.result : undefined

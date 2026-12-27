@@ -13,7 +13,7 @@ type Capture = {
 }
 
 export function useSystemDictation(api: KundivePanelApi, t: PanelLabels,
-  onText: (text: string, sendFor?: string) => void) {
+  onText: (text: string, sendFor: string | undefined, finished: boolean) => void) {
   const [status, setStatus] = useState<VoiceDictationStatus>('idle')
   const [startedAtMs, setStartedAtMs] = useState(0)
   const [partial, setPartial] = useState('')
@@ -67,7 +67,8 @@ export function useSystemDictation(api: KundivePanelApi, t: PanelLabels,
           const text = event.text.trim()
           if (!text || text.length > 4000) return setError('voiceError')
           // Early recognition end is still useful as a draft, never as a command.
-          latest.current(text, job.finishing && event.finished ? job.sendFor : undefined)
+          const finished = job.finishing && event.finished === true
+          latest.current(text, finished ? job.sendFor : undefined, finished)
         }
       }
     }

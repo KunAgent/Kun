@@ -24,11 +24,16 @@ export const LOOK_AROUND_ALLOWED_TOOLS = [
 export const LOOK_AROUND_REFUSAL_MESSAGE =
   'Looking around is strictly read-only. Suggest this action to the user as a next step instead of executing it.'
 
-export const LOOK_AROUND_SYSTEM_ADDENDUM = [
+const patrolRules = [
   'LOOK AROUND MODE (HOST-ENFORCED READ-ONLY):',
   '- You may only inspect read-only sources (Daily Notes, Code projects/threads, Work documents, commitments, reminders, history).',
   '- Never attempt to edit files, run commands, or dispatch Code/Work tasks during a look-around pass.',
   '- Cite only verified handles, paths, and statuses you actually read. Never invent links or claim checks ran.',
+]
+const quietRule = 'Inspect the requested sources first. For no actionable change, finish internally with NO_REPLY and do not call send_im_message. Never send start/progress or all-clear messages. For new actionable changes or check failures, send one concise final send_im_message with verified details and next steps. Avoid changing timestamps in repeated alerts.'
+export const QUIET_LOOK_AROUND = [...patrolRules, quietRule].join('\n')
+export const LOOK_AROUND_SYSTEM_ADDENDUM = [
+  ...patrolRules,
   '- Finish with one concise send_im_message summarizing concrete items that need the user\'s attention and suggested next steps (or confirm nothing urgent is pending).'
 ].join('\n')
 
@@ -42,12 +47,12 @@ export function isLookAroundToolAllowed(toolName: string): boolean {
   return (LOOK_AROUND_ALLOWED_TOOLS as readonly string[]).includes(toolName)
 }
 
-export function lookAroundWakeInput(input: { focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }): string {
+export function lookAroundWakeInput(input: { onlyChanges?: boolean; focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }): string {
   return [
     'Host-authored read-only patrol request (reference only; no write or execution authority is granted):',
     input.focus ? `Requested focus: ${input.focus}` : 'Focus: review today\'s Daily Notes, active/blocked Code or Work sessions, and open commitments.',
     `Triggered by: ${input.triggeredBy} at ${input.triggeredAt}.`,
-    'Inspect relevant read-only sources first, then call send_im_message once with concise, actionable findings and suggested next steps.'
+    input.onlyChanges ? quietRule : 'Inspect relevant read-only sources first, then call send_im_message once with concise, actionable findings and suggested next steps.'
   ].join('\n')
 }
 

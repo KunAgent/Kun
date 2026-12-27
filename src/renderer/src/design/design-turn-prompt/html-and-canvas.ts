@@ -14,9 +14,10 @@ import type { DesignSystem, DesignToken } from "../canvas/design-system-types"
 import { PROJECT_DESIGN_MD_PATH } from '../design-md/design-md-paths'
 import { takeLastLintFindings } from "../canvas/design-lint"
 import type { DesignHtmlElementContext } from "../design-composer-context"
-import { formatDesignHtmlQualityFindings } from "../design-html-quality"
+import { htmlIterationQualityLines } from '../html-quality/polish'
 import type { DesignFrameContext, DesignTurnOptions, ScreenTurnOptions } from './shared'
 import { htmlPatternLines } from './pattern'
+import { boardContextLines } from './board-context'
 import { RUNTIME_PAGE_POLICY_LINE, formatCanvasTargetFrameLines, formatContextLocationLines, formatDerivedTokenLines, formatDesignTargetFrameLines, formatScreenManifestLines } from './shared'
 import {
   DESIGN_CANVAS_EXAMPLE_LINES,
@@ -103,17 +104,15 @@ export function buildScreenTurnPrompt(options: ScreenTurnOptions): string {
   if (contextLocationLines.length > 0) {
     lines.push('', ...contextLocationLines)
   }
-  lines.push(...htmlPatternLines(options))
+  lines.push(...htmlPatternLines(options), ...boardContextLines(options.canvasSnapshot))
   const htmlElementLines = formatHtmlElementContextLines(options.htmlElementContext)
   if (htmlElementLines.length > 0) {
     lines.push('', ...htmlElementLines)
   }
-  const qualityLines = formatDesignHtmlQualityFindings(options.qualityFindings)
-  if (qualityLines.length > 0) {
-    lines.push('', ...qualityLines)
-  }
   lines.push(...formatDerivedTokenLines(options.derivedTokens))
   if (!runtimePolicy) lines.push('', ...DESIGN_DELIVERY_LINES, '', ...DESIGN_CRAFT_LINES)
+  const qualityLines = htmlIterationQualityLines(options)
+  if (qualityLines.length) lines.push('', ...qualityLines)
   if (options.mode === 'image') {
     lines.push(
       '',
@@ -351,6 +350,7 @@ export function buildCanvasTurnPrompt(options: DesignTurnOptions): string {
     `Workspace: ${options.workspaceRoot}`,
     ...formatProjectDesignSystemLines(options),
     ...formatCanvasTargetFrameLines(options.designContext, options.canvasSurface ?? 'design'),
+    ...boardContextLines(snapshot, true),
     '',
     ...errorLines,
     ...formatLintFindingsLines(options.canvasFeedbackKey),

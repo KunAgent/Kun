@@ -7,6 +7,7 @@ import { trashPaperUnits } from './paper-unit-ops'
 import { usePaperFreshFolders } from './paper-import-fresh'
 import { ensurePaperSpace, paperSpaceReadingSettings } from './paper-space'
 import type { ImportPlan } from './paper-import-plan'
+import { paperKeysOverlap } from './paper-import-selection'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
@@ -69,7 +70,7 @@ export const usePaperImportJobs = create<JobsState>((set) => ({
 /** The item of the latest job in `scope` that is this paper (any identity key). */
 export function findImportItem(job: ImportJob | undefined, keys: readonly string[]): ImportItemState | undefined {
   if (!job) return undefined
-  return job.items.find((item) => item.keys.some((key) => keys.includes(key)))
+  return job.items.find((item) => paperKeysOverlap(item.keys, keys))
 }
 
 const IN_PROGRESS: ReadonlySet<ImportItemStatus> = new Set(['queued', 'importing'])

@@ -91,6 +91,23 @@ if [ "\${ELECTRON_RUN_AS_NODE:-}" = "1" ]; then
   exec "$real_executable" "$@"
 fi
 
+# AppImage mounts have no fixed path for the deb's AppArmor policy. Only probe
+# a restricted host; the installed deb must be allowed to exec its own profile.
+if [ -n "\${APPIMAGE:-}" ] && [ -n "\${APPDIR:-}" ] &&
+   [ "$launcher_dir" = "$APPDIR" ] &&
+   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || :)" = 1 ] &&
+   command -v unshare >/dev/null 2>&1 && ! unshare --user --map-root-user true 2>/dev/null; then
+  message='Kun AppImage cannot start the Chromium sandbox. Install the Kun .deb package with apt on Ubuntu; it includes an AppArmor profile.'
+  case "\${LC_ALL:-\${LC_MESSAGES:-\${LANG:-}}}" in
+    zh*) message='系统限制阻止了 Kun AppImage 启动 Chromium 沙箱。请在 Ubuntu 上通过 apt 安装包含 AppArmor 配置的 Kun .deb 软件包。' ;;
+  esac
+  echo "$message" >&2
+  if [ -n "\${DISPLAY:-}\${WAYLAND_DISPLAY:-}" ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send Kun "$message" 2>/dev/null || :
+  fi
+  exit 78
+fi
+
 exec "$real_executable" ${LINUX_SANDBOX_LAUNCHER_FLAG} "$@"
 `
 }

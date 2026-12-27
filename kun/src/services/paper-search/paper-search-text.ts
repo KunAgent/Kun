@@ -43,6 +43,29 @@ export function normalizeArxivId(raw: string | undefined | null): string | undef
   return legacy ? legacy[1].toLowerCase() : undefined
 }
 
+/** Normalize standalone IDs and pasted links identically for remote and local search. */
+export function exactPaperId(query: string): { doi: string; arxivId?: string } | undefined {
+  const doi = /^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/[^\s?#]+)(?:[?#]\S*)?$/i.exec(query)?.[1]
+    ?.replace(/[.,;]+$/, '').toLowerCase()
+  if (doi && !doi.startsWith('10.48550/arxiv.')) return { doi }
+  const input = doi ? doi.slice('10.48550/arxiv.'.length) : query
+  const arxivId = /^(?:arxiv:\s*|https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?\/?(?:[?#]\S*)?$/i.exec(input)?.[1]
+  return arxivId ? { arxivId, doi: `10.48550/arxiv.${arxivId.toLowerCase()}` } : undefined
+}
+
+/** A title alone must not join distinct papers. A shared strong identifier
+ * still connects a preprint to its publication even if the DOI changed. */
+export function paperIdsConflict(a: readonly string[], b: readonly string[]): boolean {
+  let conflict = false
+  for (const prefix of ['doi:', 'arxiv:', 'cool:']) {
+    const id = a.find((key) => key.startsWith(prefix))
+    if (!id) continue
+    if (b.includes(id)) return false
+    if (b.some((key) => key.startsWith(prefix))) conflict = true
+  }
+  return conflict
+}
+
 /** Title comparison key: letters and digits only, lowercased. */
 export function titleKey(title: string): string {
   return [...title.toLowerCase()].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('')

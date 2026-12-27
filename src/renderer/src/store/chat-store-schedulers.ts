@@ -202,6 +202,12 @@ export function armBusyWatchdog(
       void state.recoverActiveTurn()
       return
     }
+    // Silence is not an idle receipt. Keep admission closed and the queue
+    // intact until the stream or a manual state check confirms the outcome.
+    if (state.activeThreadId || state.turnStop) {
+      set({ busyUnconfirmed: true, error: options.busyTimeoutMessage() })
+      return
+    }
     set((snapshot) => {
       const base: Partial<ChatState> = {
         ...options.finalizeBusyState(snapshot),

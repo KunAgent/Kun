@@ -184,6 +184,7 @@ export type AdeRaceComparison = {
 
 /** GET /v1/teams/by-manager/:threadId */
 export type AdeTeamOverview = {
+  integratedDispatchIds?: string[]
   team: AdeTeamRecord
   dispatches: AdeDispatchRecord[]
   questions: AdeQuestionRecord[]

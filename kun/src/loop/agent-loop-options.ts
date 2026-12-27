@@ -39,6 +39,7 @@ import type { ContextWindowBudget } from './context-window-budget.js'
 import type { ContextWindowStateRestore } from '../services/context-window-state.js'
 
 export type AgentLoopOptions = {
+  canvasBrowserController?: () => import('../ports/browser-controller.js').BrowserController | undefined
   taskWorkspaces?: import('../runtime/workspace-roots.js').WorkspaceIsolationLookup
   threadStore: ThreadStore
   sessionStore: SessionStore
@@ -92,6 +93,8 @@ export type AgentLoopOptions = {
   fastContextScopeId?: string
   /** Grouped Fast Context task count used to require explicit source attribution. */
   fastContextTaskCount?: number
+  /** Local relevance scoring only. Not part of the tool or provider context. */
+  fastContextTasks?: readonly import('../delegation/fast-context-evidence.js').FastContextTask[]
   /**
    * Disable only the wall-clock deadline for this loop. Delegated child
    * agents use this so they run until completion or explicit cancellation;
@@ -209,11 +212,11 @@ export type AgentLoopOptions = {
    * ADE manager turn context: resolved per manager turn after the
    * stable prefix; absent when the ADE manager block is not wired.
    */
-  adeManagerContext?: (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined>
+  adeManagerContext?: import('../ade/manager-context.js').ManagerContextResolver
   /** Suggestion-card state for the owning thread, resolved per turn after the stable prefix. */
   taskSuggestionContext?: (input: { threadId: string }) => Promise<string | undefined>
-  /** Dispatch ladder + role ownership block (agent roster `owns`). */
-  delegationContext?: (input: { threadId: string; workspace?: string; surface?: 'code' | 'write' | 'design' }) => Promise<string | undefined>
+  /** Role ownership hints (agent roster `owns`). */
+  delegationContext?: (input: import('../delegation/delegation-context.js').DelegationContextRequest) => Promise<string | undefined>
   /** Accepted per-turn context-window mode snapshots (frozen at admission). */
   contextWindowModes?: ContextWindowTurnModes
   /** Window transition coordinator backing the new_context tool. */

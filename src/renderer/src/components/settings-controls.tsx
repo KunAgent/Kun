@@ -379,7 +379,7 @@ export function SettingsCard({
             <ChevronDown className="h-4 w-4" strokeWidth={2} />
           </span>
         </summary>
-        <div className="ds-settings-card-body divide-y divide-ds-border-muted px-2">{children}</div>
+        <div className="ds-settings-card-body px-2">{children}</div>
       </details>
     )
   }
@@ -397,7 +397,7 @@ export function SettingsCard({
           {action ?? null}
         </header>
       ) : null}
-      <div className="ds-settings-card-body ds-settings-card-panel divide-y divide-ds-border-muted rounded-[var(--ds-radius-card)] border border-ds-border bg-ds-card px-2">
+      <div className="ds-settings-card-body ds-settings-card-panel rounded-[var(--ds-radius-card)] border border-ds-border bg-ds-card px-2">
         {children}
       </div>
     </section>
@@ -405,11 +405,13 @@ export function SettingsCard({
 }
 
 export function SettingRow({
+  id,
   title,
   description,
   control,
   wideControl = false
 }: {
+  id?: string
   title: string
   description?: string
   control: ReactNode
@@ -429,7 +431,7 @@ export function SettingRow({
       && !node.props['aria-label'] && !node.props['aria-labelledby']) {
       return cloneElement(node, {
         'aria-labelledby': titleId,
-        'aria-describedby': node.props['aria-describedby'] ?? descriptionId
+        'aria-describedby': [descriptionId, node.props['aria-describedby']].filter(Boolean).join(' ') || undefined
       })
     }
     return node.props.children
@@ -451,10 +453,11 @@ export function SettingRow({
 
   return (
     <div
+      id={id}
       role="group"
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
-      className={`ds-setting-row flex gap-3 px-3 py-3.5 ${
+      className={`ds-setting-row flex gap-3 px-3 py-3 ${
         wideControl
           ? 'ds-setting-row--wide flex-col sm:gap-3.5'
           : toggle
@@ -463,9 +466,9 @@ export function SettingRow({
       }`}
     >
       <div className={`min-w-0 ${wideControl ? 'w-full max-w-none shrink-0' : 'flex-1'}`}>
-        <div id={titleId} className="ds-setting-row-label text-[13px] font-medium text-ds-ink">{title}</div>
+        <div id={titleId} className="ds-setting-row-label ds-type-secondary font-medium text-ds-ink">{title}</div>
         {description ? (
-          <p id={descriptionId} className="ds-setting-row-description mt-1 text-[12px] leading-[1.45] text-ds-muted">{description}</p>
+          <p id={descriptionId} className="ds-setting-row-description mt-1 ds-type-caption text-ds-muted">{description}</p>
         ) : null}
       </div>
       <div className={`ds-setting-row-control min-w-0 ${controlClass} ${singleField ? 'ds-setting-row-field' : ''}`}>

@@ -86,7 +86,7 @@ describe('TopicBriefService, Chief role context, and AutopilotPhaseCompactor', (
       harnessSummary: async () => undefined,
       topicBriefs: reloaded
     })
-    const systemContext = await buildContext({ threadId: 'thr_auto' })
+    const { content: systemContext } = await buildContext({ threadId: 'thr_auto' })
     expect(systemContext).toContain('You are the Chief orchestrator of this Autopilot')
     expect(systemContext).toContain('<topic_brief>')
     expect(systemContext).toContain('Ship 3-phase wishing well')
@@ -264,5 +264,35 @@ describe('TopicBriefService, Chief role context, and AutopilotPhaseCompactor', (
     expect(answered.resolvedItems[0]?.answer).toBe('Share into active topic — Fallback to picker if none open')
     expect(answered.resolvedItems[1]?.selectedOptionIds).toEqual(['text', 'image'])
     expect(answered.resolvedItems[1]?.answer).toBe('Plain text & links; Images')
+  })
+
+  it('resolves waiting items that match an integrated workspace', async () => {
+    tempDir = await mkdtemp(join(tmpdir(), 'kun-topic-brief-integrate-'))
+    const threads = new InMemoryThreadStore()
+    await threads.upsert(createThreadRecord({
+      id: 'thr_ws',
+      title: 'Integrate',
+      workspace: '/repo',
+      model: 'deepseek-chat'
+    }))
+    const service = new TopicBriefService({
+      store: new FileTopicBriefStore({ dataDir: tempDir, nowIso: () => NOW }),
+      threadStore: threads,
+      ids,
+      nowIso: () => NOW
+    })
+    await service.patch('thr_ws', {
+      upsertWaiting: [{
+        title: '主提示词与工具指导',
+        detail: '请在任务工作区中审核 tws_prompt1',
+        workspaceId: 'tws_prompt1'
+      }]
+    })
+    const resolved = await service.resolveWaitingForWorkspace('thr_ws', {
+      workspaceId: 'tws_prompt1',
+      label: '主提示词与工具指导'
+    }, 'Integrated 主提示词与工具指导')
+    expect(resolved.resolvedItems).toHaveLength(1)
+    expect(resolved.brief.waitingOnYou[0]?.answeredAt).toBe(NOW)
   })
 })

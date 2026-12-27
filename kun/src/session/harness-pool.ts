@@ -5,8 +5,6 @@
  * `idleReleaseMs`. An unexpected process exit evicts the entry and fires the
  * key's `onExit` listeners so hosted session bindings can be rebased.
  */
-import { raceProbeAbort } from '../harness/probe-abort.js'
-
 export const HARNESS_POOL_IDLE_RELEASE_MS = 10 * 60 * 1_000
 
 export type HarnessPoolAdmission = {
@@ -15,10 +13,60 @@ export type HarnessPoolAdmission = {
   validate?: () => Promise<unknown>
 }
 
-async function validateAdmission(admission: HarnessPoolAdmission): Promise<void> {
-  admission.signal?.throwIfAborted()
-  await admission.validate?.()
-  admission.signal?.throwIfAborted()
+type PoolOptions = {
+  idleReleaseMs?: number
+  /** Includes queueing, both admission checks and connecting. */
+  acquireTimeoutMs?: number
+  factoryTimeoutMs?: number
+  drainTimeoutMs?: number
+  closeTimeoutMs?: number
+}
+
+function duration(ms: number | undefined, fallback: number): number {
+  return ms !== undefined && ms > 0 && ms <= 0x7fffffff ? ms : fallback
+}
+
+type Deadline = { until: number; phase: 'acquire' | 'factory' }
+
+function timeout({ phase }: Deadline): Error {
+  return new Error(`harness pool ${phase} timed out`)
+}
+
+function check(signal: AbortSignal, deadline: Deadline): void {
+  signal.throwIfAborted()
+  // Timers can run late, e.g. after sleep or a blocked event loop.
+  if (Date.now() >= deadline.until) throw timeout(deadline)
+}
+
+/** Observe even a late rejection, but never continue an abandoned acquisition. */
+function waitFor<R>(
+  operation: Promise<R>,
+  signal: AbortSignal,
+  deadline: Deadline,
+  late?: (value: R) => void
+): Promise<R> {
+  return new Promise<R>((resolve, reject) => {
+    let stopped = false
+    const finish = () => {
+      stopped = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+    }
+    const fail = (error: unknown) => {
+      if (stopped) return
+      finish()
+      reject(error)
+    }
+    const abort = () => fail(signal.reason)
+    const timer = setTimeout(() => fail(timeout(deadline)), deadline.until - Date.now())
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    Promise.resolve(operation).then((value) => {
+      if (stopped) return late?.(value)
+      finish()
+      resolve(value)
+    }, fail)
+  })
 }
 
 export type PooledAgentExit = { code: number | null; signal: string | null }
@@ -34,50 +82,58 @@ export type PooledAgent = {
 export type HarnessAgentLease<T extends PooledAgent> = {
   readonly key: string
   readonly agent: T
+  /** Observed under the acquisition lock, independent of native session resume. */
+  readonly poolState: 'new' | 'reused'
   /** Idempotent; hands the reference back to the pool. */
   release(): void
 }
 
 type PoolEntry<T extends PooledAgent> = {
+  key: string
   agent: T
-  refs: number
   activeLeases: Set<HarnessAgentLease<T>>
   unhealthyLeases: Set<HarnessAgentLease<T>>
-  /** An aborted turn failed to settle; do not admit another session here. */
-  unhealthy: boolean
+  /** First quarantine sets a fixed deadline; repeated reports cannot extend it. */
+  drainUntil?: number
   idleTimer?: NodeJS.Timeout
   exitListeners: Set<(exit: PooledAgentExit) => void>
-  /** Pool-initiated close — onExit listeners do not fire for it. */
   closing: boolean
 }
 
 export class HarnessAgentPool<T extends PooledAgent> {
   private readonly entries = new Map<string, PoolEntry<T>>()
-  private readonly pending = new Map<string, Promise<HarnessAgentLease<T>>>()
-  private disposed = false
+  private readonly pending = new Map<string, Promise<void>>()
+  private readonly draining = new Set<PoolEntry<T>>()
+  private readonly owners = new WeakMap<T, PoolEntry<T>>()
+  private readonly closed = new WeakSet<T>()
+  private readonly shutdown = new AbortController()
 
-  constructor(
-    private readonly options: { idleReleaseMs?: number } = {}
-  ) {}
+  constructor(private readonly options: PoolOptions = {}) {}
 
   async acquire(
     key: string,
     factory: () => Promise<T>,
     admission: HarnessPoolAdmission = {}
   ): Promise<HarnessAgentLease<T>> {
-    this.assertNotDisposed()
-    admission.signal?.throwIfAborted()
-    const inFlight = this.pending.get(key)
-    if (inFlight) {
-      // Cancellation must not leave a continuation that acquires/spawns later.
-      await raceProbeAbort(inFlight.catch(() => undefined), admission.signal)
-      return this.acquire(key, factory, admission)
+    const signal = admission.signal
+      ? AbortSignal.any([this.shutdown.signal, admission.signal]) : this.shutdown.signal
+    const deadline: Deadline = {
+      phase: 'acquire', until: Date.now() + duration(this.options.acquireTimeoutMs, 180_000)
     }
-    const task = this.acquireLocked(key, factory, admission).finally(() => {
-      if (this.pending.get(key) === task) this.pending.delete(key)
-    })
-    this.pending.set(key, task)
-    return task
+    check(signal, deadline)
+    for (let lock = this.pending.get(key); lock; lock = this.pending.get(key)) {
+      await waitFor(lock, signal, deadline)
+      check(signal, deadline)
+    }
+    // Install the lock before invoking any caller code, even a synchronous validator.
+    let unlock!: () => void
+    this.pending.set(key, new Promise<void>((resolve) => { unlock = resolve }))
+    try {
+      return await this.acquireLocked(key, factory, admission, signal, deadline)
+    } finally {
+      this.pending.delete(key)
+      unlock()
+    }
   }
 
   /** Only fires on unexpected process exit, not on pool-initiated closes. */
@@ -95,16 +151,17 @@ export class HarnessAgentPool<T extends PooledAgent> {
    * with at most one active lease and otherwise wait until all leases release.
    */
   markUnhealthy(key: string, lease?: HarnessAgentLease<T>): void {
-    const entry = this.entries.get(key)
-    if (!entry || entry.closing) return
-    entry.unhealthy = true
-    if (lease) {
-      if (entry.activeLeases.has(lease)) entry.unhealthyLeases.add(lease)
-      if (entry.refs <= entry.unhealthyLeases.size) void this.closeEntry(key, entry)
-      return
-    }
-    if (entry.refs <= 1 || entry.refs <= entry.unhealthyLeases.size) {
-      void this.closeEntry(key, entry)
+    const entry = lease ? this.owners.get(lease.agent) : this.entries.get(key)
+    if (!entry || entry.key !== key || entry.closing) return
+    if (lease && !entry.activeLeases.has(lease)) return
+    const first = entry.drainUntil === undefined
+    entry.drainUntil ??= Date.now() + duration(this.options.drainTimeoutMs, 30_000)
+    if (lease) entry.unhealthyLeases.add(lease)
+    // A key-only report can belong to an older generation still serving a sibling.
+    const exclusive = !lease && first && entry.activeLeases.size === 1 &&
+      ![...this.draining].some((previous) => previous.key === key)
+    if (exclusive || entry.activeLeases.size === entry.unhealthyLeases.size) {
+      void this.closeEntry(entry)
     }
   }
 
@@ -116,101 +173,100 @@ export class HarnessAgentPool<T extends PooledAgent> {
    * falls back to portable through the session coordinator.
    */
   releaseForUnit(unitId: string): void {
-    for (const [key, entry] of this.entries) {
-      if (entry.refs !== 0 || entry.closing) continue
+    for (const entry of this.entries.values()) {
+      if (entry.activeLeases.size !== 0 || entry.closing) continue
       if (!entry.agent.sessionThreadIds().includes(unitId)) continue
-      void this.closeEntry(key, entry)
+      void this.closeEntry(entry)
     }
   }
 
   /** Retire only idle processes superseded by an executable upgrade. */
   async retireIdlePrefix(prefix: string, keep: string): Promise<void> {
+    const closing: Promise<void>[] = []
     for (const [key, entry] of this.entries) {
-      if (key !== keep && key.startsWith(prefix) && entry.refs === 0 && !entry.closing) await this.closeEntry(key, entry)
+      if (key !== keep && key.startsWith(prefix) && entry.activeLeases.size === 0) {
+        closing.push(this.closeEntry(entry))
+      }
     }
+    await Promise.all(closing)
   }
 
   async dispose(): Promise<void> {
-    this.disposed = true
-    for (const [key, entry] of [...this.entries]) {
-      await this.closeEntry(key, entry)
-    }
-  }
-
-  private assertNotDisposed(): void {
-    if (this.disposed) {
-      throw new Error('harness agent pool has been disposed')
-    }
+    this.shutdown.abort(new Error('harness agent pool has been disposed'))
+    const entries = [...this.entries.values(), ...this.draining]
+    await Promise.all(entries.map((entry) => this.closeEntry(entry)))
   }
 
   private async acquireLocked(
     key: string,
     factory: () => Promise<T>,
-    admission: HarnessPoolAdmission
+    admission: HarnessPoolAdmission,
+    signal: AbortSignal,
+    deadline: Deadline
   ): Promise<HarnessAgentLease<T>> {
-    this.assertNotDisposed()
-    await validateAdmission(admission)
-    this.assertNotDisposed()
+    // Preserve the pre-launch cancellation point even without a validator.
+    await (admission.validate && waitFor(admission.validate(), signal, deadline))
+    check(signal, deadline)
     const existing = this.entries.get(key)
-    if (existing?.unhealthy && existing.refs > 0) {
-      throw new Error(`harness process is draining after an interrupted turn: ${key}`)
+    if (existing && !existing.agent.closed) {
+      if (existing.drainUntil === undefined) {
+        this.clearIdle(existing)
+        return this.lease(existing, 'reused')
+      }
+      if (Date.now() < existing.drainUntil) {
+        throw new Error(`harness process is draining after an interrupted turn: ${key}`)
+      }
+      // Lazy expiry needs no background job. Free the key, not the live siblings.
+      this.entries.delete(key)
+      this.draining.add(existing)
     }
-    if (existing?.unhealthy) {
-      await this.closeEntry(key, existing)
-      this.assertNotDisposed()
-      await validateAdmission(admission)
-      this.assertNotDisposed()
-    }
-    if (existing && !existing.unhealthy && !existing.agent.closed && !existing.closing) {
-      existing.refs += 1
-      this.clearIdle(existing)
-      return this.lease(key, existing)
-    }
-    const agent = await factory()
+    // Leave room for the ACP 60s handshake plus executable and credential setup.
+    const until = Date.now() + duration(this.options.factoryTimeoutMs, 120_000)
+    const connect: Deadline = until < deadline.until ? { phase: 'factory', until } : deadline
+    const agent = await waitFor(factory(), signal, connect, (late) => { void this.closeUnused(late) })
     try {
-      this.assertNotDisposed()
-      await validateAdmission(admission)
-      this.assertNotDisposed()
+      check(signal, connect)
+      if (admission.validate) await waitFor(admission.validate(), signal, deadline)
+      check(signal, deadline)
+      // Another acquisition may have claimed the same object during validation.
+      if (this.owners.has(agent) || this.closed.has(agent)) {
+        throw new Error('harness agent is already owned or retired')
+      }
+      if (agent.closed) throw new Error('harness agent closed during acquisition')
+      const entry: PoolEntry<T> = {
+        key, agent, activeLeases: new Set(), unhealthyLeases: new Set(),
+        exitListeners: new Set(), closing: false
+      }
+      agent.onExit((exit) => this.handleExit(entry, exit))
+      check(signal, deadline)
+      if (entry.closing || agent.closed) throw new Error('harness agent exited during acquisition')
+      this.owners.set(agent, entry)
+      this.entries.set(key, entry)
+      return this.lease(entry, 'new')
     } catch (error) {
-      // This process has no other leases. Never publish a stale or post-dispose connection.
-      await agent.close().catch(() => undefined)
+      void this.closeUnused(agent)
       throw error
     }
-    const entry: PoolEntry<T> = {
-      agent,
-      refs: 1,
-      activeLeases: new Set(),
-      unhealthyLeases: new Set(),
-      unhealthy: false,
-      exitListeners: new Set(),
-      closing: false
-    }
-    this.entries.set(key, entry)
-    agent.onExit((exit) => this.handleExit(key, entry, exit))
-    return this.lease(key, entry)
   }
 
-  private lease(key: string, entry: PoolEntry<T>): HarnessAgentLease<T> {
-    let released = false
-    const pool = this
+  private lease(entry: PoolEntry<T>, poolState: HarnessAgentLease<T>['poolState']): HarnessAgentLease<T> {
     const handle: HarnessAgentLease<T> = {
-      key,
+      key: entry.key,
+      poolState,
       agent: entry.agent,
-      release() {
-        if (released) return
-        released = true
-        entry.activeLeases.delete(handle)
+      release: () => {
+        if (!entry.activeLeases.delete(handle)) return
         entry.unhealthyLeases.delete(handle)
-        entry.refs -= 1
         if (entry.closing) return
-        if (pool.disposed || (entry.unhealthy && entry.refs <= entry.unhealthyLeases.size)) {
-          void pool.closeEntry(key, entry)
+        if (entry.drainUntil !== undefined && entry.activeLeases.size === entry.unhealthyLeases.size) {
+          void this.closeEntry(entry)
           return
         }
-        if (entry.refs > 0) return
+        if (entry.activeLeases.size > 0) return
         entry.idleTimer = setTimeout(() => {
-          void pool.closeEntry(key, entry)
-        }, pool.options.idleReleaseMs ?? HARNESS_POOL_IDLE_RELEASE_MS)
+          void this.closeEntry(entry)
+        }, this.options.idleReleaseMs ?? HARNESS_POOL_IDLE_RELEASE_MS)
+        entry.idleTimer.unref?.()
       }
     }
     entry.activeLeases.add(handle)
@@ -224,20 +280,42 @@ export class HarnessAgentPool<T extends PooledAgent> {
     }
   }
 
-  private handleExit(key: string, entry: PoolEntry<T>, exit: PooledAgentExit): void {
-    if (this.entries.get(key) !== entry || entry.closing) return
-    this.entries.delete(key)
+  private detach(entry: PoolEntry<T>): void {
+    entry.closing = true
     this.clearIdle(entry)
-    for (const listener of [...entry.exitListeners]) {
-      listener(exit)
-    }
+    if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key)
+    this.draining.delete(entry)
+    if (this.owners.get(entry.agent) === entry) this.owners.delete(entry.agent)
   }
 
-  private async closeEntry(key: string, entry: PoolEntry<T>): Promise<void> {
-    if (this.entries.get(key) !== entry) return
-    this.entries.delete(key)
-    this.clearIdle(entry)
-    entry.closing = true
-    await entry.agent.close().catch(() => undefined)
+  private handleExit(entry: PoolEntry<T>, exit: PooledAgentExit): void {
+    if (entry.closing) return
+    this.detach(entry)
+    for (const listener of [...entry.exitListeners]) listener(exit)
+  }
+
+  private async closeEntry(entry: PoolEntry<T>): Promise<void> {
+    if (entry.closing) return
+    this.detach(entry)
+    await this.closeUnused(entry.agent)
+  }
+
+  private async closeUnused(agent: T): Promise<void> {
+    if (!agent || this.owners.has(agent) || this.closed.has(agent)) return
+    this.closed.add(agent)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([
+        agent.close(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, duration(this.options.closeTimeoutMs, 5_000))
+          timer.unref?.()
+        })
+      ])
+    } catch {
+      // Best effort, including synchronous transport errors. Never mask admission failure.
+    } finally {
+      clearTimeout(timer)
+    }
   }
 }

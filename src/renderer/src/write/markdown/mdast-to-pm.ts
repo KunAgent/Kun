@@ -24,6 +24,11 @@ function cellAlign(align: Table['align'], index: number): string | null {
   return value === 'left' || value === 'center' || value === 'right' ? value : null
 }
 
+/** Convert a parsed inline fragment with the same marks as a full document. */
+export function workInlineContent(nodes: PhrasingContent[], body: string): JSONContent[] {
+  return phrasing(nodes, [], { body })
+}
+
 function phrasing(nodes: PhrasingContent[] | undefined, marks: PmMark[], ctx: InlineCtx): JSONContent[] {
   const out: JSONContent[] = []
   for (const node of nodes ?? []) {
@@ -230,7 +235,8 @@ function richBlock(node: RootContent, ctx: BlockCtx): JSONContent {
         calloutTypeRaw: c.calloutTypeRaw ?? c.calloutType,
         title: c.title ?? null
       },
-      content: blocks(c.children, ctx)
+      // Callout requires block+ even when only a marker was present.
+      content: c.children.length ? blocks(c.children, ctx) : [{ type: 'paragraph' }]
     }
   }
   switch (node.type) {
@@ -407,11 +413,10 @@ export function mdastToPm(root: Root, options: MdastToPmOptions): JSONContent {
       ? `raw:${raw}`
       : semanticSignature(child)
     options.sourceMap.register(blockId, raw, signature)
-    options.sourceMap.setStyle(blockId, detectBlockStyle(child, raw))
-
     const node: JSONContent = isRaw
       ? { type: 'rawMarkdownBlock', attrs: { blockId, raw, reason: rawBlockReason(child) } }
       : { ...richBlock(child, ctx) }
+    options.sourceMap.setStyle(blockId, { ...detectBlockStyle(child, raw), blockType: node.type })
     if (!isRaw) node.attrs = { ...(node.attrs ?? {}), blockId }
     content.push(node)
     options.onTopBlock?.(node, child)

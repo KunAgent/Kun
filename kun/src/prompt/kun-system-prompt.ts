@@ -31,7 +31,6 @@ const SOURCE_EXPLORATION_PATTERN =
   /\b(?:code(?:base|graph)?|source|repository|repo|symbol|definition|reference|implementation|dependency|call[ -]?graph|ast)\b/i
 
 const INSPECTION_TOOL_NAMES = ['read', 'grep', 'glob', 'ls', 'repo_map', 'find', 'lsp'] as const
-const TODO_TOOL_NAMES = ['task_create', 'task_update', 'task_get', 'task_list'] as const
 const GOAL_TOOL_NAMES = ['get_goal', 'create_goal', 'update_goal'] as const
 const USER_INPUT_TOOL_NAMES = ['user_input', 'request_user_input'] as const
 const MEMORY_TOOL_NAMES = ['memory_create', 'memory_update', 'memory_delete'] as const
@@ -43,12 +42,12 @@ const MEMORY_READ_TOOL_NAMES = ['memory_search', 'memory_list'] as const
  * instruction carries cross-tool choice and sequencing without reordering them.
  */
 export function buildToolPreferenceInstruction(
-  tools: readonly ToolPreferenceSpec[]
+  tools: readonly ToolPreferenceSpec[],
+  options: { dedicatedWorkflow?: boolean; directLookups?: boolean } = {}
 ): string | null {
   const sortedTools = [...tools].sort((a, b) => a.name.localeCompare(b.name))
   const names = new Set(sortedTools.map((tool) => tool.name))
   const inspectionTools = presentNames(names, INSPECTION_TOOL_NAMES)
-  const todoTools = presentNames(names, TODO_TOOL_NAMES)
   const goalTools = presentNames(names, GOAL_TOOL_NAMES)
   const inputTools = presentNames(names, USER_INPUT_TOOL_NAMES)
   const memoryTools = presentNames(names, MEMORY_TOOL_NAMES)
@@ -57,7 +56,9 @@ export function buildToolPreferenceInstruction(
   const pptToolsAvailable = names.has('ppt_preview') && names.has('ppt_export')
   const bullets: string[] = []
 
-  if (fastContextAvailable) {
+  if (fastContextAvailable && options.directLookups && inspectionTools.length) {
+    bullets.push(`Use ${formatToolNames(inspectionTools)} directly for a known file, symbol or narrow check. Use \`fast_context\` first for broad or unfamiliar repository exploration; pass known \`hintPaths\` and batch 2-4 independent questions. The parent owns edits and verification.`)
+  } else if (fastContextAvailable) {
     bullets.push(
       'Use `fast_context` as the first tool for all repository exploration, including simple lookups and pre-edit research. Pass known `hintPaths`. Batch 2-4 independent questions for complex work; ask dependent questions in a later batch. Retrieval is read-only; the parent owns edits and verification.'
     )
@@ -72,6 +73,12 @@ export function buildToolPreferenceInstruction(
     bullets.push('Scope `bash` commands to the task and workspace.')
   }
 
+  if (names.has('load_tool_groups')) {
+    bullets.push('Use `load_tool_groups` for missing capabilities, not shell substitutes. Never bypass permissions or required workflows; editable PPTX requires the slides skill and `ppt_export`.')
+  }
+  if (options.directLookups && inspectionTools.length > 1 && !options.dedicatedWorkflow) {
+    bullets.push('Batch independent read-only lookups in one response. Keep dependent steps and mutations separate.')
+  }
   if (names.has('edit')) bullets.push('Read the target before using `edit` for focused changes.')
   if (names.has('write')) bullets.push('Use `write` only when creating or fully replacing files, not for scratch work.')
   if (names.has('bash') && (names.has('edit') || names.has('write'))) {
@@ -79,11 +86,6 @@ export function buildToolPreferenceInstruction(
   }
   if (names.has('verify_changes')) bullets.push('Run `verify_changes` after source changes.')
 
-  if (todoTools.length > 0) {
-    bullets.push(
-      `Track multi-step work with ${formatToolNames(todoTools)}. Records do not start or authorize work. Preserve owners and dependencies; record evidence for success or reasons for blockers.`
-    )
-  }
   if (goalTools.length > 0) {
     bullets.push(`Use ${formatToolNames(goalTools)} only for explicit persistent goals. Complete only after verifying the full objective.`)
   }
@@ -91,11 +93,26 @@ export function buildToolPreferenceInstruction(
     bullets.push(`Group essential questions into one round with ${formatToolNames(inputTools)}, then act.`)
   }
 
+  const workerRoutes = [
+    names.has('worker_send') && '`worker_send` for follow-up with an existing Worker',
+    names.has('worker_create') && '`worker_create` for one new Worker',
+    names.has('worker_create_batch') && '`worker_create_batch` for several new Workers'
+  ].filter(Boolean)
+  if (!options.dedicatedWorkflow && (names.has('delegate_task') || workerRoutes.length)) {
+    const routes = ['Do trivial or tightly coupled steps yourself.']
+    if (names.has('delegate_task')) {
+      const retrieval = fastContextAvailable ? ', not repository retrieval' : ''
+      routes.push(`Prefer \`delegate_task\` for bounded analysis or independent review needed this turn${retrieval}.`)
+    }
+    if (workerRoutes.length) {
+      routes.push(`Choose Workers for isolation, independent progress tracking or separate acceptance, not parallelism alone: ${workerRoutes.join('; ')}.`)
+    }
+    bullets.push(`${routes.join(' ')} Reuse pending or completed work; never dispatch the same deliverable twice.`)
+  }
   if (names.has('delegate_task')) {
     const delegateTool = sortedTools.find((tool) => tool.name === 'delegate_task')
-    const retrieval = fastContextAvailable ? ', not repository retrieval' : ''
     bullets.push(
-      `Use \`delegate_task\` for bounded specialist work, independent review or parallel workstreams${retrieval}. Do trivial or tightly coupled steps yourself. Integrate and verify child results.`,
+      'Integrate and verify child results.',
       'Keep required results in the foreground. One reviewer per scope and purpose per turn, including pending detached reviews. Report only observed results.',
       'If proactiveRetry.eligible=true and recovery is plausible, resume the same child with resumeChildId and expectedResumeCount. Never replace it or retry an unchanged blocker.'
     )
@@ -165,7 +182,16 @@ export function buildToolPreferenceInstruction(
   }
 
   if (memoryReadTools.length > 0) {
-    bullets.push(`Recall user or workspace memories with ${formatToolNames(memoryReadTools)} (read-only).`)
+    bullets.push(`Recall in-scope user, workspace or project memories with ${formatToolNames(memoryReadTools)} (read-only).`)
+  }
+  if (names.has('memory_read')) {
+    bullets.push('Continue memory_read with offset=nextOffset and expectedReadToken set to the first readToken. Revision alone is insufficient. On mismatch discard earlier chunks and restart at offset 0.')
+  }
+  if (names.has('memory_as_of')) {
+    bullets.push('Use memory_as_of for dated recall: effectiveAt is when the rule applies; knownAt is the knowledge cutoff. It is not an execution receipt.')
+  }
+  if (names.has('memory_propose_change')) {
+    bullets.push('For scheduled changes, lasting exceptions or corrections to one reference fact, use memory_propose_change, not supersession. Pending proposals are not active. Keep task-only instructions in context.')
   }
   if (memoryTools.length > 0) {
     bullets.push(

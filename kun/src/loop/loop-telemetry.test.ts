@@ -37,6 +37,11 @@ describe('LoopTelemetry', () => {
 
     expect(telemetry.recordToolCatalogFingerprint(base)).toEqual({ kind: 'none' })
     expect(telemetry.recordToolCatalogFingerprint({
+      ...base, executionTaskToolsRequested: true, fingerprint: 'on-demand',
+      toolNames: ['read', 'task_list'], toolHashes: { read: 'hash_read', task_list: 'hash_list' }
+    })).toEqual({ kind: 'none' })
+    expect(telemetry.recordToolCatalogFingerprint(base)).toEqual({ kind: 'none' })
+    expect(telemetry.recordToolCatalogFingerprint({
       ...base,
       fingerprint: 'additive',
       toolNames: ['read', 'grep'],

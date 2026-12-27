@@ -1,3 +1,4 @@
+import { normalizeFastContextTaskIndexes } from '../../../../kun/src/delegation/fast-context-task-indexes'
 import type { CoreTurnItemJson } from './kun-contract'
 
 export type FastContextStep = {
@@ -123,10 +124,16 @@ export function projectFastContextSteps(items: readonly CoreTurnItemJson[]): Fas
     }
   }
 
-  return Array.from(pairs, ([id, { tool, round: stepRound, call, result }]) => {
+  const steps: FastContextStep[] = []
+  for (const [id, { tool, round: stepRound, call, result }] of pairs) {
     const args = record(call?.arguments)
     const output = record(result?.output)
     const errorCode = text(output?.code, 80)
+    // The step list also drives execution and bytes-scanned totals. A cached
+    // page or a request that never reached the tool is not another scan.
+    if (result?.meta?.toolCallSuppressed === true || (result?.isError && result.id === `item_${result.callId}_storm`) ||
+      output?.reused_result === true || errorCode === 'fast_context_task_indexes_required' ||
+      errorCode === 'fast_context_tool_not_allowed') continue
     const status = stepStatus(call, result, errorCode)
     const fullPath = text(output?.path) ?? text(args?.path)
     const path = text(output?.relative_path) ?? text(args?.path) ?? fullPath ?? (args && tool !== 'read' && !args.__timelineTruncated ? '.' : undefined)
@@ -134,9 +141,8 @@ export function projectFastContextSteps(items: readonly CoreTurnItemJson[]): Fas
     const start = Date.parse(call?.createdAt ?? '')
     // The call's terminal timestamp can be delayed by parallel result persistence.
     const end = Date.parse(result?.finishedAt ?? result?.createdAt ?? '')
-    const taskIndexes = Array.isArray(args?.task_indexes)
-      ? [...new Set(args.task_indexes.filter((index): index is number => Number.isInteger(index) && index >= 0 && index < 4))].sort()
-      : []
+    // Calls carry 1-based owners; the view model and evidence pack are 0-based.
+    const taskIndexes = normalizeFastContextTaskIndexes(args?.task_indexes, 4)?.map(index => index - 1) ?? []
     const lineStart = output?.start_line
     const lineEnd = output?.end_line
     const matchCount = status === 'done' ? readMatchCount(tool, output) : undefined
@@ -145,7 +151,7 @@ export function projectFastContextSteps(items: readonly CoreTurnItemJson[]): Fas
       output?.truncated === true || output?.has_more === true || output?.command_output_truncated === true
     )
     const evidenceId = text(output?.evidenceId ?? output?.evidence_id, 64)
-    return {
+    steps.push({
       id, tool, status, round: stepRound, path, fullPath, taskIndexes,
       ...(include ? { include } : {}),
       pattern: tool !== 'read' ? text(args?.pattern) ?? text(output?.pattern) : undefined,
@@ -156,8 +162,9 @@ export function projectFastContextSteps(items: readonly CoreTurnItemJson[]): Fas
       ...(evidenceId ? { evidenceId } : {}),
       durationMs: status === 'done' && Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined,
       errorCode: status === 'failed' && errorCode && /^[\w-]+$/.test(errorCode) ? errorCode : undefined
-    }
-  })
+    })
+  }
+  return steps
 }
 
 function stepStatus(call: CoreTurnItemJson | undefined, result: CoreTurnItemJson | undefined, code: string | undefined): FastContextStep['status'] {

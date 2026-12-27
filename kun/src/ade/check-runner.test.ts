@@ -1,11 +1,15 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ArtifactStore, StoredArtifactMeta } from '../artifacts/artifact-store.js'
 import type { DispatchRecord } from '../contracts/ade.js'
 import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
 import type { TeamRecord } from '../contracts/ade.js'
 import { runWorkspaceChecks, type WorkspaceCheckRunnerDeps } from './check-runner.js'
+import { acquireVerificationSlot } from '../process/verification-queue.js'
+
+// Exercise the real queue independently of host pressure during the test run.
+vi.mock('../process/verification-memory.js', () => ({ verificationMemoryPressure: async () => false }))
 
 function fakeChild(code = 0, out = ''): ChildProcess {
   const child = new EventEmitter() as ChildProcess
@@ -119,6 +123,20 @@ function harness(over: Partial<WorkspaceCheckRunnerDeps> & {
 }
 
 describe('runWorkspaceChecks', () => {
+  it('cancels a queued workspace check before resolving a dispatch or launching a command', async () => {
+    const release = await acquireVerificationSlot(new AbortController().signal)
+    const controller = new AbortController()
+    const { deps, dispatchRows } = harness({ teams: { get: async () => { throw new Error('early access') } } })
+    try {
+      const result = runWorkspaceChecks(deps, { teamId: 'team_1', workerId: 'wrk_1', signal: controller.signal })
+      controller.abort()
+      await expect(result).rejects.toThrow(/aborted while queued/)
+      expect(dispatchRows[0]?.verdict).toBeUndefined()
+    } finally {
+      release()
+    }
+  })
+
   it('runs approved checks in the workspace and merges host results into the verdict', async () => {
     const { deps, dispatchRows, artifacts } = harness()
     const result = await runWorkspaceChecks(deps, {

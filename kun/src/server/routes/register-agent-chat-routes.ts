@@ -12,8 +12,9 @@ import { agentModelOptions, agentFastModel, assertAgentModel, assertExplicitAgen
 import { updateDirectModel } from '../../agents/agent-direct-model.js'
 import { externalAgentBinding } from '../../agents/agent-external.js'
 import { codingAgentCatalog, prepareCodingAgent, resolveCodingAgentExecutor, saveCodingAgent } from '../../agents/agent-coding-agents.js'
-import { directActivity, directFiles, controlDirectRequest, resumeDirectMailHold, updateDirectWorkspace } from '../../agents/agent-direct-service.js'
+import { directActivity, directFiles, controlDirectRequest, resumeDirectMailHold, updateDirectWorkspace, validateDirectWorkspace } from '../../agents/agent-direct-service.js'
 import { triggerDirectLookAround } from '../../agents/agent-look-around.js'
+import { continueDirectChat, DirectRecoveryChoice } from '../../agents/agent-direct-recovery.js'
 
 type Add = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown>) => void
 const Id = z.string().min(1).max(128)
@@ -68,7 +69,8 @@ export function registerAgentChatRoutes(add: Add, runtime: ServerRuntime) {
   add('POST', '/v1/agents/quick-create', async (rooms, request) => {
     const input = await body(request)
     return rooms.exclusive(async () => {
-      const created = await quickCreateAgent(rooms.agents, input, false, (model) => assertExplicitAgentModel(rooms.deps, model))
+      const created = await quickCreateAgent(rooms.agents, input, false, (model) => assertExplicitAgentModel(rooms.deps, model),
+        path => validateDirectWorkspace(rooms.deps.dataDir, path))
       await startAgentSetupTurn({
         service: rooms.service, store: rooms.deps.store, agents: rooms.agents, wake: () => rooms.wake(),
         created, clientRequestId: QuickAgentRequest.parse(input).clientRequestId
@@ -118,6 +120,10 @@ export function registerAgentChatRoutes(add: Add, runtime: ServerRuntime) {
   })
   add('POST', '/v1/rooms/:roomId/direct/resume-hold', async (rooms, _request, { params }) =>
     rooms.exclusive(() => resumeDirectMailHold(rooms, params.roomId)))
+  add('POST', '/v1/rooms/:roomId/direct/recover', async (rooms, request, { params }) => {
+    const choice = DirectRecoveryChoice.parse(await body(request))
+    return rooms.exclusive(() => continueDirectChat(rooms, params.roomId, choice))
+  })
   add('POST', '/v1/rooms/:roomId/direct/:requestId', async (rooms, request, { params }) => {
     const input = z.object({ clientRequestId: Id, expectedRevision: z.number().int().nonnegative(), action: z.enum(['stop', 'retry']) }).strict().parse(await body(request))
     return rooms.exclusive(() => controlDirectRequest(rooms, params.roomId, params.requestId, input))

@@ -137,6 +137,69 @@ describe('forced Runtime recovery reconciliation', () => {
     expect(await readForcedRuntimeRecovery(test.controlDir)).toBeNull()
   })
 
+  it('persists forced expiries before repair and retries only unfinished turns after restart', async () => {
+    const test = await fixture()
+    const current = registration('production', 'lost-runtime', 4101)
+    const state = new ServiceManagerState()
+    state.register(current)
+    const leases = ['first', 'second'].map(threadId => state.acquireLease({
+      threadId, turnId: 'turn', ownerFlavor: current.flavor, ownerInstanceId: current.instanceId
+    }))
+    const record = await recordOwners({
+      controlDir: test.controlDir, groups: [{ dataDir: test.currentDataDir, owners: [current] }]
+    })
+    const input = { controlDir: test.controlDir, dataDir: test.currentDataDir, record }
+    let durable = state.durableSnapshot()
+    const attempts: string[] = []
+    await expect(reconcileVerifiedForcedRuntimeRecovery({
+      ...input, state, flushState: async () => { durable = state.durableSnapshot() },
+      sharedData: {
+        async reconcileExpiredLease(lease) {
+          attempts.push(lease.threadId)
+          expect(durable.leases).toEqual([])
+          expect(durable.pendingExpiredLeases).toContainEqual(lease)
+          if (lease.threadId === 'second') throw new Error('disk full')
+          return true
+        }
+      }
+    })).rejects.toThrow('disk full')
+    expect(attempts).toEqual(['first', 'second'])
+    expect(durable.pendingExpiredLeases).toEqual([leases[1]])
+    expect(await readForcedRuntimeRecovery(test.controlDir)).not.toBeNull()
+
+    const unrelated = { ...leases[0], threadId: 'other', ownerInstanceId: 'unrelated' }
+    const restored = ServiceManagerState.restore({ ...durable, pendingExpiredLeases: [leases[1], unrelated] })
+    const retried: ThreadExecutionLease[] = []
+    await expect(reconcileVerifiedForcedRuntimeRecovery({
+      ...input, state: restored, sharedData: sharedData(retried),
+      flushState: async () => { durable = restored.durableSnapshot() }
+    })).resolves.toBe(1)
+    expect(retried).toEqual([leases[1]])
+    expect(durable.pendingExpiredLeases).toEqual([unrelated])
+    expect(await readForcedRuntimeRecovery(test.controlDir)).toBeNull()
+  })
+
+  it('does not start forced repair if the pending state could not be flushed', async () => {
+    const test = await fixture()
+    const current = registration('production', 'failed-flush', 4101)
+    const state = new ServiceManagerState()
+    state.register(current)
+    const lease = state.acquireLease({
+      threadId: 'thread', turnId: 'turn', ownerFlavor: current.flavor, ownerInstanceId: current.instanceId
+    })
+    const record = await recordOwners({
+      controlDir: test.controlDir, groups: [{ dataDir: test.currentDataDir, owners: [current] }]
+    })
+    const repairs: ThreadExecutionLease[] = []
+    await expect(reconcileVerifiedForcedRuntimeRecovery({
+      controlDir: test.controlDir, dataDir: test.currentDataDir, record, state,
+      sharedData: sharedData(repairs), flushState: async () => { throw new Error('write failed') }
+    })).rejects.toThrow('write failed')
+    expect(repairs).toEqual([])
+    expect(state.durableSnapshot().pendingExpiredLeases).toEqual([lease])
+    expect(await readForcedRuntimeRecovery(test.controlDir)).not.toBeNull()
+  })
+
   it('keeps unrelated and failed recovery evidence instead of consuming it', async () => {
     const test = await fixture()
     const current = registration('production', 'production-current', 4101)

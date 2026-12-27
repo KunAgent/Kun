@@ -36,7 +36,7 @@ import type { ApprovalReviewPort } from '../ports/approval-review.js'
 import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ToolHost } from '../ports/tool-host.js'
-import { findSessionEvent, findTurnLimitStop } from '../adapters/session-event-query.js'
+import { findTurnLimitStop } from '../adapters/session-event-query.js'
 import type { SkillRuntime } from '../skills/skill-runtime.js'
 import type { InstructionRuntime } from '../instructions/instruction-runtime.js'
 import { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
@@ -45,7 +45,6 @@ import { isHostShutdownTurnSuspension, TurnService } from '../services/turn-serv
 import { UsageService } from '../services/usage-service.js'
 import { submittedDesignTaskProfile } from '../domain/design-task-profile.js'
 import type { ChildRunExecutor } from './delegation-runtime.js'
-import { childContinuationEvidence } from './child-agent-result-support.js'
 import {
   ChildResultExecutionError,
   childResultSource,
@@ -56,9 +55,10 @@ import { createFastContextToolHost } from './fast-context-tool-host.js'
 import { resolveChildEpisodeLimits, shouldUseFastContextEpisodeBudget } from './child-episode-limits.js'
 import { withGlobalSubagentTools } from './subagent-global-tool-policy.js'
 import {
-  childResultUsedNoTextSummary,
+  childContinuationEvidence,
   childToolEvidence,
-  FAST_CONTEXT_RECOVERABLE_LOOP_ERROR_CODES
+  fastContextFinalAnswer,
+  findChildFailure
 } from './child-agent-result-support.js'
 
 export type { ChildDelegatedRuntimeFactory } from './child-delegated-runtime-factory.js'
@@ -338,12 +338,14 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
       readOnlyChild: input.toolPolicy === 'readOnly' && !input.fastContext,
       turnLimits: resolveChildEpisodeLimits(
         options.runtime?.turnLimits,
-        shouldUseFastContextEpisodeBudget({ fastContext: input.fastContext })
+        shouldUseFastContextEpisodeBudget({ fastContext: input.fastContext }),
+        input.ultraInvestigation
       ),
       ...(input.fastContext
         ? {
             fastContext: true,
             fastContextScopeId: input.parentThreadId,
+            fastContextTasks: input.fastContextTasks,
             fastContextTaskCount
           }
         : {}),
@@ -501,78 +503,64 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
     // Settlement snapshot for every terminal status: failed and aborted runs
     // must still report the tokens they already burned (issue #1155).
     const childUsage = usage.forThread(thread.id)
-    const toolInvocations = items.filter(
+    const answer = input.fastContext && status === 'completed'
+      ? fastContextFinalAnswer(items, started.turnId) : undefined
+    const evidencePack = input.fastContext && input.fastContextTasks?.length
+      ? buildFastContextEvidencePack({
+          tasks: input.fastContextTasks, items, turnId: started.turnId,
+          includePriorTurns: input.providerFallbackContinuation, summary: answer
+        })
+      : undefined
+    const toolInvocations = evidencePack ? evidencePack.callStats?.executedCalls ?? 0 : items.filter(
       (item) => item.turnId === started.turnId && item.kind === 'tool_call'
     ).length
     const settlement = { usage: childUsage, toolInvocations }
+    const allowPartial = status !== 'aborted' && !input.signal.aborted && executionError === undefined &&
+      !!evidencePack && evidencePack.partialReason !== 'no_source_evidence'
+    const { fatal, partialReason, truncatedCalls } = await findChildFailure(
+      sessionStore, thread.id, started.turnId, allowPartial, input.providerFallbackContinuation
+    )
+    if (evidencePack?.callStats && truncatedCalls) {
+      evidencePack.callStats.requestedCalls += truncatedCalls
+      evidencePack.callStats.suppressedCalls += truncatedCalls
+    }
+    const limit = status === 'failed'
+      ? await findTurnLimitStop(sessionStore, thread.id, started.turnId).catch(() => null)
+      : null
+    // Only a synthesis/step failure can be salvaged. Preserve the failed turn
+    // for diagnostics while returning its usable, explicitly partial product.
+    const reason = limit ? (limit.code === 'turn_step_limit' ? limit.code : undefined) : partialReason
+    if (status === 'failed' && evidencePack && allowPartial && !fatal && !input.signal.aborted && reason) {
+      evidencePack.partialReason = reason
+      evidencePack.uncertainties = [
+        `Partial evidence only: synthesis did not finish (${reason}). Verify the cited sources.`,
+        ...evidencePack.uncertainties
+      ].slice(0, 6)
+      status = 'completed'
+    }
+    if (evidencePack && status !== 'completed') {
+      evidencePack.uncertainties = [`Retrieval child ${status}.`, ...evidencePack.uncertainties].slice(0, 6)
+    }
+    // Select before materialization: a progress message or tool fallback must
+    // not become a child summary, an artifact, or a task conclusion.
+    const content = !evidencePack ? childResultSource(items, started.turnId, status)
+      : status !== 'completed' ? 'Fast Context retrieval incomplete; see evidence pack.'
+        : evidencePack.partialReason === 'no_source_evidence' ? 'Fast Context found no direct source evidence.'
+          : evidencePack.partialReason ? 'Fast Context returned partial evidence; see evidence pack.'
+            : answer!
     const result = await materializeChildResult({
-      content: childResultSource(items, started.turnId, status),
-      childId: thread.id,
-      parentThreadId: input.parentThreadId,
+      content, childId: thread.id, parentThreadId: input.parentThreadId,
       ...(options.artifactStore ? { artifactStore: options.artifactStore } : {})
     })
-    const evidencePack = input.fastContext && input.fastContextTasks?.length
-      ? buildFastContextEvidencePack({
-          tasks: input.fastContextTasks,
-          items: input.providerFallbackContinuation
-            ? items.map((item) => ({ ...item, turnId: started.turnId }))
-            : items,
-          turnId: started.turnId,
-          summary: result.summary,
-          ...(status === 'completed' ? {} : { failure: `Retrieval child ${status}.` })
-        })
-      : undefined
-    // For a Fast Context child the evidence pack is the contract product.
-    // When the model spent its whole budget on retrieval and wrote no final
-    // text, the pack still carries every task conclusion, so never let a
-    // stringified tool_result or duplicated loop error text impersonate the
-    // summary (that produced self-contradictory "failed + status: completed"
-    // cards). The placeholder text tracks the settled terminal status.
-    if (input.fastContext && evidencePack && childResultUsedNoTextSummary(items, started.turnId)) {
-      result.summary = status === 'completed'
-        ? 'Fast Context retrieval completed; see evidence pack.'
-        : 'Fast Context retrieval incomplete; see evidence pack.'
-      result.summaryTruncated = undefined
-    }
     const structuredResult = {
       ...result,
       ...(evidencePack ? { evidencePack } : {})
     }
-    // Only a FATAL error fails the child. Recoverable tool errors — a tool
-    // rejected by the child's read-only policy, or a tool that crashed — are
-    // recorded as `severity: 'warning'` error events but the loop hands the
-    // model an error tool-result it adapts to and the turn still completes.
-    // Treating those as fatal wrongly marked the whole subagent "failed" for a
-    // single denied `bash` call. Genuine failures are caught by the `status`
-    // check below; here we only honor non-warning (fatal) error events.
-    const runtimeError = await findSessionEvent(
-      sessionStore,
-      thread.id,
-      (event) =>
-        (event.kind === 'error' || event.kind === 'turn_failed') &&
-        Boolean(event.message?.trim()) &&
-        event.turnId === started.turnId &&
-        event.severity !== 'warning' &&
-        event.severity !== 'info'
-    )
-    if ((runtimeError?.kind === 'error' || runtimeError?.kind === 'turn_failed') && runtimeError.message) {
-      // A Fast Context child that exhausted its retrieval budget can still
-      // settle `completed` with a fatal-looking loop bookkeeping error (empty
-      // final answer / suppressed repeat tool calls). Only those whitelisted
-      // loop-cleanup codes are outranked by the evidence pack; any other fatal
-      // error (provider crash, sandbox failure, unknown) still fails the run.
-      const fastContextRecovered =
-        input.fastContext === true &&
-        status === 'completed' &&
-        evidencePack !== undefined &&
-        runtimeError.code !== undefined &&
-        FAST_CONTEXT_RECOVERABLE_LOOP_ERROR_CODES.has(runtimeError.code)
-      if (!fastContextRecovered) {
-        throw new ChildResultExecutionError(runtimeError.message, structuredResult, {
-          ...settlement,
-          failure: childFailureFromRuntimeError(runtimeError)
-        })
-      }
+    if ((fatal?.kind === 'error' || fatal?.kind === 'turn_failed') && fatal.message) {
+      throw new ChildResultExecutionError(fatal.message, structuredResult, {
+        ...settlement,
+        failure: childFailureFromRuntimeError(fatal)
+      })
     }
     if (executionError !== undefined) {
       throw new ChildResultExecutionError(childExecutionErrorMessage(executionError), structuredResult, {
@@ -586,9 +574,6 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
         : childToolEvidence(items, started.turnId)
       : undefined
     if (status !== 'completed') {
-      const limit = status === 'failed'
-        ? await findTurnLimitStop(sessionStore, thread.id, started.turnId).catch(() => null)
-        : null
       throw new ChildResultExecutionError(
         limit ? `Child stopped: ${limit.message}` : result.summary || `child agent ${status}`,
         structuredResult,

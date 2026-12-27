@@ -39,6 +39,8 @@ export const DEFAULT_HANDOFF_BUDGETS: HandoffBudgets = {
 
 /** Numbers surfaced by the `handoff_injected` marker event. */
 export type HandoffStats = {
+  /** Replay the adaptive fit without persisting the live prompt or window. */
+  totalCap?: number
   recentTurns: number
   digestLines: number
   files: number

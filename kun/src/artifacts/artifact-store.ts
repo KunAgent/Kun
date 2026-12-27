@@ -13,7 +13,7 @@ import { mkdir, readFile, readdir, rm, stat as fsStat, open as fsOpen } from 'no
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
-import { artifactId, summarizeForModel, type ArtifactSummary } from './artifact-summary.js'
+import { summarizeForModel, type ArtifactSummary } from './artifact-summary.js'
 import { applyPosixMode } from '../security/posix-permissions.js'
 
 export type ArtifactSourceKind = 'mcp' | 'web' | 'bash' | 'attachment' | 'remote-log' | 'tool' | 'other'
@@ -244,9 +244,8 @@ export async function readArtifactBounded(
   return { content, range, truncated, ...(truncated ? { nextOffset: offset + bytesConsumed } : {}) }
 }
 
-function buildMeta(input: PutArtifactInput, id: string, nowIso: () => string): StoredArtifactMeta {
-  const byteSize = Buffer.byteLength(input.content, 'utf8')
-  const lineCount = input.content.length === 0 ? 0 : input.content.split('\n').length
+function buildMeta(input: PutArtifactInput, summary: ArtifactSummary, nowIso: () => string): StoredArtifactMeta {
+  const { artifactId: id, byteSize, lineCount } = summary
   const linkedOwners = normalizeOwners(input.linkedOwners)
   return {
     id,
@@ -324,15 +323,15 @@ export class InMemoryArtifactStore implements ArtifactStore {
   constructor(private readonly nowIso: () => string = () => new Date().toISOString()) {}
 
   async put(input: PutArtifactInput): Promise<PutArtifactResult> {
-    const id = artifactId(input.content)
     const summary = summarizeForModel({
       content: input.content,
       maxInlineChars: input.maxInlineChars ?? DEFAULT_MAX_INLINE
     })
+    const id = summary.artifactId
     const deduped = this.contents.has(id)
     if (!deduped) {
       this.contents.set(id, input.content)
-      this.metas.set(id, buildMeta(input, id, this.nowIso))
+      this.metas.set(id, buildMeta(input, summary, this.nowIso))
     } else {
       const current = this.metas.get(id)!
       const next = mergeMeta(current, input)
@@ -447,11 +446,11 @@ export class FileArtifactStore implements ArtifactStore {
 
   async put(input: PutArtifactInput): Promise<PutArtifactResult> {
     await this.ensureDir()
-    const id = artifactId(input.content)
     const summary = summarizeForModel({
       content: input.content,
       maxInlineChars: input.maxInlineChars ?? DEFAULT_MAX_INLINE
     })
+    const id = summary.artifactId
     return this.enqueueWrite(async () => {
       let deduped = true
       try {
@@ -461,7 +460,7 @@ export class FileArtifactStore implements ArtifactStore {
       }
       let meta: StoredArtifactMeta
       if (!deduped) {
-        meta = buildMeta(input, id, this.nowIso)
+        meta = buildMeta(input, summary, this.nowIso)
         await this.enforceQuota(meta.byteSize)
         await atomicWriteFile(this.contentPath(id), input.content)
         await atomicWriteFile(this.metaPath(id), JSON.stringify(meta))
@@ -483,7 +482,7 @@ export class FileArtifactStore implements ArtifactStore {
             linkedOwners: _linkedOwners,
             originHistoryComplete: _originHistoryComplete,
             ...rebuilt
-          } = buildMeta(input, id, this.nowIso)
+          } = buildMeta(input, summary, this.nowIso)
           meta = rebuilt
           await atomicWriteFile(this.metaPath(id), JSON.stringify(meta))
           this.indexArtifactMeta(meta)

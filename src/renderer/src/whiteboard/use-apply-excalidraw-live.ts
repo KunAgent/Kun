@@ -62,20 +62,22 @@ export function useApplyExcalidrawLive(input: {
   workspaceRoot: string
   identityId: string
   baseDir: string
-  surface?: 'write' | 'code' | 'design'
+  surface?: 'write' | 'code' | 'design' | 'conversation'
 }): void {
   useEffect(() => {
     const threadId = input.threadId?.trim()
     if (!input.enabled || !threadId || !input.workspaceRoot.trim() || !input.identityId.trim()) return
     const process = (state: ReturnType<typeof useChatStore.getState>): void => {
-      if (state.activeThreadId !== threadId) return
+      if (state.activeThreadId !== threadId || state.threadLoadingId === threadId) return
       for (const block of state.blocks) {
         if (block.kind !== 'tool') continue
         const request = excalidrawApplyRequestFromBlock(block, state.currentTurnId)
         if (!request) continue
-        // Surface-stamped requests only belong to hooks on that surface; a
-        // stamped request must never be applied by a stale mount elsewhere.
-        if (request.surface && request.surface !== input.surface) continue
+        // Both Code and Design turns edit the same conversation document.
+        // Work and room requests must still be handled by their own hosts.
+        if (request.surface && (input.surface === 'conversation'
+          ? request.surface !== 'code' && request.surface !== 'design'
+          : request.surface !== input.surface)) continue
         // A boardId-targeted request belongs to exactly that board; the
         // workbench router covers the case where it is not mounted yet.
         if (request.boardId && request.boardId !== input.identityId) continue

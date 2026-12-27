@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, mkdir, readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,9 @@ import type { TurnItem } from '../../contracts/items.js'
 import { AcpClientHost, type AcpClientContext } from './acp-client-host.js'
 import type { AcpConnection } from './acp-connection.js'
 import { ACP_CLIENT_METHODS, AcpError } from './acp-schema.js'
+
+// Exercise the real queue independently of host pressure during the test run.
+vi.mock('../../process/verification-memory.js', () => ({ verificationMemoryPressure: async () => false }))
 
 type Handler = (params: unknown, ctx: { id: number; method: string }) => unknown
 
@@ -44,11 +48,12 @@ async function makeHarness(input: {
   let checkpoints = 0
   let idSeq = 0
   const { conn, handlers } = fakeConn()
-  const host = new AcpClientHost({
+  const client = new AcpClientHost({
     spawnTerminal: input.spawnTerminal,
     stopTerminal: input.stopTerminal
   })
-  host.attach(conn)
+  client.attach(conn)
+  const host = client.forConnection(conn)
   const ctx: AcpClientContext = {
     sessionId: 'sess-1',
     threadId: 'thread_1',
@@ -276,6 +281,29 @@ describe('AcpClientHost', () => {
     expect(spawned).toBe(false)
   })
 
+  test('holds admission until terminal exit and removes queued turns on teardown', async () => {
+    const child = new EventEmitter() as ChildProcess
+    Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter() })
+    const launch = vi.fn(async () => child)
+    const h = await makeHarness({ spawnTerminal: launch, stopTerminal: async () => {} })
+    const terminals = h.host.terminals
+    const request = { sessionId: 'sess-1', command: 'npm', args: ['test'] }
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, request)
+    try {
+      expect(launch).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        env: expect.objectContaining({ VITEST_MAX_WORKERS: '1' })
+      }))
+      const pending = terminals.create({ ...request, cwd: process.cwd(), turnId: 't2' })
+      await terminals.releaseForTurn('t2')
+      await expect(pending).rejects.toMatchObject({ code: 'request_aborted' })
+      expect(launch).toHaveBeenCalledTimes(1)
+    } finally {
+      child.emit('exit', 0, null)
+      child.emit('close', 0, null)
+      await h.host.turnEnded('turn_1')
+    }
+  })
+
   test('terminal create enforces workspace cwd and output limits', async () => {
     const h = await makeHarness({
       approve: async () => 'allow',
@@ -287,6 +315,7 @@ describe('AcpClientHost', () => {
     })
     const snapshots: unknown[] = []
     h.ctx.onTerminalUpdate = (snapshot) => snapshots.push(snapshot)
+    h.host.unregisterContext(h.ctx.sessionId)
     h.host.registerContext(h.ctx)
     const created = await h.call<{ terminalId: string }>(ACP_CLIENT_METHODS.terminalCreate, {
       sessionId: 'sess-1',

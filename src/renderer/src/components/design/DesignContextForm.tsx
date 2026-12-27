@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { useState, type ReactElement } from 'react'
 import { Check, ChevronDown, FileInput, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -89,7 +90,7 @@ export function DesignContextForm({
               setFileError(res.message || t('designImportDesignMdFailed'))
               return
             }
-            if (!window.confirm(t('designMigrateLegacyConfirm', { count: migration.tokenCount }))) return
+            if (!await confirmDialog(t('designMigrateLegacyConfirm', { count: migration.tokenCount }))) return
             const accepted = await acceptLegacyDesignSystemMigration(workspaceRoot, legacy.content)
             if (!accepted) {
               setFileError(t('designMigrateLegacyFailed'))

@@ -1,3 +1,4 @@
+import { PaperAbstract } from '../paper/reader/PaperAbstract'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import {
   BookMarked,
@@ -25,6 +26,7 @@ import { paperResearchStageActive } from '../../paper/paper-view'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { PaperImportAction } from '../paper/import/PaperImportAction'
 import { PaperImportStatus } from '../paper/import/PaperImportStatus'
+import { PaperQuickActions } from '../paper/PaperQuickActions'
 import { PaperMoreMenu } from '../paper/import/PaperMoreMenu'
 import { PaperCheck, PaperPickRow, PRIORITY_TONE } from '../paper/import/PaperPickRow'
 import { PaperListNextSteps } from './PaperListNextSteps'
@@ -90,6 +92,7 @@ export function PaperListCard({ list }: { list: RendererPaperList; workspaceRoot
   const records = usePaperSelectionRecords(scope)
   const job = usePaperImportJobs((s) => s.jobs[scope])
   const composer = usePaperModeStore((s) => s.composerBridge)
+  const [preview, setPreview] = useState<string | null>(null)
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
   const [copied, setCopied] = useState(false)
   const stageActive = useWriteWorkspaceStore((s) => paperResearchStageActive(s))
@@ -261,8 +264,13 @@ export function PaperListCard({ list }: { list: RendererPaperList; workspaceRoot
                         title={entry.title}
                         meta={metaLine(entry)}
                         reason={entry.reason}
+                        open={preview === entry.id}
+                        onOpen={entry.paper?.abstract ? () => setPreview(preview === entry.id ? null : entry.id) : undefined}
                         status={(
                           <>
+                            {entry.paper?.abstract && <button type="button" className="mr-2 shrink-0 text-xs text-accent hover:underline" aria-expanded={preview === entry.id}
+                              onClick={() => setPreview(preview === entry.id ? null : entry.id)}>{t(preview === entry.id ? 'writePaperDiscoverShowLess' : 'writePaperMetaAbstract')}</button>}
+                            <PaperQuickActions target={candidate} disabled={locked} />
                             <PaperImportStatus scope={scope} item={state} owned={candidate.owned} />
                             {!entry.verified && !state && !candidate.owned ? (
                               <span className="text-[11.5px] text-amber-700 dark:text-amber-300" title={t('writePaperReportUnverifiedTip')}>
@@ -287,7 +295,9 @@ export function PaperListCard({ list }: { list: RendererPaperList; workspaceRoot
                             ) : null}
                           </>
                         )}
-                      />
+                      >
+                        {entry.paper?.abstract && <PaperAbstract text={entry.paper.abstract} expanded />}
+                      </PaperPickRow>
                     )
                   })}
                 </ul>

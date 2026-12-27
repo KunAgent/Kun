@@ -44,6 +44,7 @@ describe('write file watch helper', () => {
       watchId: 'watch-1',
       path: '/tmp/app/draft.md',
       content: 'fresh content',
+      encoding: 'gb18030',
       size: 13,
       truncated: false,
       startedAt: '2026-01-01T00:00:00.000Z'
@@ -64,6 +65,7 @@ describe('write file watch helper', () => {
     expect(onTextSnapshot).toHaveBeenCalledWith({
       path: '/tmp/app/draft.md',
       content: 'fresh content',
+      encoding: 'gb18030',
       size: 13,
       truncated: false,
       animate: false,
@@ -129,6 +131,7 @@ describe('write file watch helper', () => {
       workspaceRoot: '/tmp/app',
       path: '/tmp/app/draft.md',
       content: 'changed',
+      encoding: 'utf-16le',
       size: 7,
       truncated: false,
       changedAt: '2026-01-01T00:00:02.000Z'
@@ -146,6 +149,7 @@ describe('write file watch helper', () => {
     expect(onTextSnapshot).toHaveBeenNthCalledWith(1, {
       path: '/tmp/app/draft.md',
       content: 'changed',
+      encoding: 'utf-16le',
       size: 7,
       truncated: false,
       animate: true,

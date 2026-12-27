@@ -1,5 +1,7 @@
 import { createServer, type Server } from 'node:http'
-import { WebSocketServer } from 'ws'
+import { PhoneBridge, phoneRoute, type PhoneStream } from './phone-bridge'
+import { LOCAL_DIRECT_OWNER } from './direct-owner'
+import { WebSocketServer, type WebSocket } from 'ws'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DIRECT_PATH, directAddress, parseDirectPairing, RequestBudget } from '@kun/remote-protocol'
@@ -16,6 +18,7 @@ export type DirectHostDependencies = { link: LinkDependencies; root: string; own
   validate(value: unknown): DirectLinkConfiguration }
 export class DirectHost {
   private server?: Server
+  private bridge?: PhoneBridge
   private ws?: WebSocketServer
   private registry?: DirectRegistry
   private transfers?: DirectTransfers
@@ -79,16 +82,19 @@ export class DirectHost {
     })
     const wss = new WebSocketServer({ noServer: true, maxPayload: 720000, perMessageDeflate: false })
     const current = () => generation === this.generation && this.deps.owner() === owner && this.server === server
-    server.on('upgrade', (req, socket, head) => {
-      if (!current() || req.url !== DIRECT_PATH || wss.clients.size >= 16) { socket.destroy(); return }
-      wss.handleUpgrade(req, socket, head, ws => {
-        const connection = new DirectHostConnection(ws, { registry, owner, transfers, current, link: this.deps.link, totalBudget: this.totalBudget,
+    const attach = (ws: WebSocket | PhoneStream, viaBridge: boolean) => {
+        if (!current() || this.connections.size >= 32) { ws.close(); return }
+        const connection = new DirectHostConnection(ws, { viaBridge, registry, owner, transfers, current, ice: id => this.iceConfiguration(id), link: this.deps.link, totalBudget: this.totalBudget,
           admitted: active => {
             for (const previous of this.connections) if (previous !== active && previous.grant?.deviceId === active.grant?.deviceId) previous.close(4409)
           } })
         this.connections.add(connection)
         ws.once('close', () => this.connections.delete(connection))
-      })
+    }
+    this.bridge = new PhoneBridge(this.deps.link, owner, identity.id, current, ws => attach(ws, true), () => registry.needsBridge())
+    server.on('upgrade', (req, socket, head) => {
+      if (!current() || req.url !== DIRECT_PATH || wss.clients.size >= 16) { socket.destroy(); return }
+      wss.handleUpgrade(req, socket, head, ws => attach(ws, false))
     })
     this.server = server; this.ws = wss
     try {
@@ -99,6 +105,7 @@ export class DirectHost {
       if (this.settings.grants.some(grant => grant.expiresAt > Date.now() && grant.scopes.includes('desktop.view')))
         await this.prepareDesktop(current).catch(() => {})
       if (!current()) { await this.stop(); return }
+      if (registry.needsBridge()) void this.bridge.start().catch(() => {})
       this.error = undefined
     } catch (error) {
       this.error = (error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'DIRECT_PORT_IN_USE' : 'DIRECT_START_FAILED'
@@ -125,7 +132,7 @@ export class DirectHost {
     return { ready: Boolean(this.ownerId && this.ownerId === this.deps.owner()), enabled: this.settings.enabled, running: Boolean(this.server?.listening), bind: this.settings.bind, port: this.settings.port,
       addresses: this.settings.addresses, localAddresses, hasIceServers: this.settings.iceServers.length > 0,
       allowVirtual: this.settings.allowVirtual === true, virtualSupported: this.virtualSupported,
-      hostId: this.registry?.hostId, error: this.error,
+      bridgeOnline: this.bridge?.connected, hostId: this.registry?.hostId, error: this.error,
       grants: this.settings.grants.map(({ secret: _secret, deviceId, ...grant }) => ({ ...grant,
         online: [...this.connections].some(connection => connection.grant?.deviceId === deviceId && connection.current()) })) }
   }
@@ -135,13 +142,19 @@ export class DirectHost {
     if (!ownerId || ownerId !== this.deps.owner() || !this.server?.listening || !grant?.scopes.includes('personal') || !registry?.valid(grant)) return
     return { accountId: ownerId, grantId, authority: grant.id }
   }
-  async pair(scopes?: unknown) {
+  async pair(scopes?: unknown, relay = false) {
     const registry = this.registry, owner = this.ownerId
     if (!registry || !this.server?.listening || owner !== this.deps.owner()) throw Error('DIRECT_NOT_RUNNING')
-    if (this.settings.bind === 'loopback' && !this.settings.addresses.length) throw Error('DIRECT_ADDRESS_REQUIRED')
+    if (relay) {
+      if (!owner || owner === LOCAL_DIRECT_OWNER || !this.bridge) throw Error('LOGIN_REQUIRED')
+      await this.bridge.start()
+      if (registry !== this.registry || owner !== this.deps.owner()) throw Error('ACCOUNT_CHANGED')
+    }
+    if (!relay && this.settings.bind === 'loopback' && !this.settings.addresses.length) throw Error('DIRECT_ADDRESS_REQUIRED')
     const local = this.settings.bind === 'lan' ? this.status().localAddresses : []
     const addresses = [...new Set([...this.settings.addresses, ...local])].slice(0, 6)
-    const link = registry.pair(addresses, scopes)
+    const routes = relay ? [...local.slice(0, 5), phoneRoute(owner!, registry.hostId)] : addresses
+    const link = registry.pair(routes, scopes, relay)
     if (parseDirectPairing(link).expiresAt <= Date.now()) throw Error('DIRECT_PAIRING_EXPIRED')
     if (scopes === undefined || JSON.stringify(scopes).includes('desktop.view')) {
       await this.prepareDesktop(() => this.registry === registry && this.deps.owner() === owner).catch(() => {})
@@ -158,12 +171,23 @@ export class DirectHost {
     const peer = target.deviceId
     if (peer) { this.deps.link.desktop?.authorityChanged(peer); this.deps.link.terminal?.authorityChanged(peer) }
     await registry.revoke(id)
+    if (!registry.needsBridge()) this.bridge?.stop()
     if (peer) await transfers?.prune(peer)
     return this.status()
   }
-  iceServers() { return this.settings.iceServers }
+  async iceConfiguration(id: string) {
+    const connection = [...this.connections].find(c => c.grant?.id === id && c.current())
+    if (!connection?.grant?.scopes.includes('desktop.view')) throw Error('AUTHORIZATION_REJECTED')
+    if (connection.bridged && connection.grant.relay && this.bridge?.connected) {
+      const remote = await this.bridge.ice().catch(() => null)
+      if (!connection.current()) throw Error('AUTHORIZATION_REJECTED')
+      if (remote) return remote
+    }
+    return { schemaVersion: 1, iceServers: this.settings.iceServers, expiresAt: Date.now() + 3600000 }
+  }
   async stop() {
     ++this.generation
+    this.bridge?.stop(); this.bridge = undefined
     const registry = this.registry
     this.registry?.cancelPairing(); this.registry = undefined
     for (const connection of this.connections) connection.close(4401)

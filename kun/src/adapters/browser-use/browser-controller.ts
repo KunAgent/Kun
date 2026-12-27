@@ -80,6 +80,7 @@ export class HostBridgeBrowserController implements BrowserController {
   async execute(input: {
     threadId: string
     turnId: string
+    canvas?: BrowserUseBridgeRequest['canvas']
     action: BrowserUseActionInput
     kunApprovalMode?: BrowserUseKunApprovalMode
     kunApprovalGrant?: BrowserUseKunApprovalGrantDraft
@@ -155,6 +156,7 @@ export class HostBridgeBrowserController implements BrowserController {
         threadId: input.threadId,
         turnId: input.turnId,
         action: input.action,
+        ...(input.canvas ? { canvas: input.canvas } : {}),
         ...(input.kunApprovalMode
           ? { kunApprovalMode: input.kunApprovalMode }
           : {}),

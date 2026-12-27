@@ -8,6 +8,7 @@ import type { DesignSystem } from './design-system-types'
 import type { CanvasShape, ShapeType } from './canvas-types'
 import {
   normalizeDesignPersistenceWorkspaceRoot,
+  pendingDesignFileOperation,
   writeDesignWorkspaceFile
 } from '../design-persistence-coordinator'
 import { isRecord } from '../../../../../kun/src/shared/value-utils'
@@ -183,10 +184,13 @@ export async function loadDesignSystem(
 ): Promise<DesignSystem | null> {
   if (!workspaceRoot || typeof window.kunGui?.readWorkspaceFile !== 'function') return null
   try {
-    const result = await window.kunGui.readWorkspaceFile({
-      path: designSystemPath(baseDir),
-      workspaceRoot
-    })
+    const path = designSystemPath(baseDir)
+    const key = designSystemSaveKey(workspaceRoot, baseDir)
+    const writing = pendingDesignFileOperation(workspaceRoot, path)
+    if (writing && !_pendingSaves.has(key)) await writing
+    const pending = _pendingSaves.get(key)
+    if (pending) return parseDesignSystem(pending.content)
+    const result = await window.kunGui.readWorkspaceFile({ path, workspaceRoot })
     if (!result || !result.ok) return null
     return parseDesignSystem(result.content)
   } catch {

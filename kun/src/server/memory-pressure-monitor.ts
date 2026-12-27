@@ -3,6 +3,7 @@ import type { SessionStore } from '../ports/session-store.js'
 import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
 import type { TurnService } from '../services/turn-service.js'
 import { totalmem } from 'node:os'
+import { getHeapStatistics } from 'node:v8'
 
 /**
  * kun serve memory-pressure monitor.
@@ -45,6 +46,7 @@ export type MemoryPressureMonitorDeps = {
   /** Clamp all root, child, and Graph turn admission while pressure is elevated. */
   setAdmissionParallelLimit?: (limit?: number) => void
   totalMemoryBytes?: () => number
+  heapLimitBytes?: () => number
   log?: (message: string) => void
 }
 
@@ -56,6 +58,8 @@ export const DEFAULT_MEMORY_PRESSURE_SUBAGENT_PARALLEL_LIMIT = 2
 export const DEFAULT_MEMORY_PRESSURE_WARN_HOST_FRACTION = 0.65
 export const DEFAULT_MEMORY_PRESSURE_CRITICAL_HOST_FRACTION = 0.8
 const MEMORY_PRESSURE_RECOVERY_FRACTION = 0.85
+const HEAP_WARNING_FRACTION = 0.75
+const HEAP_HIGH_FRACTION = 0.90
 const MEMORY_HIGH_WATER_LOG_FLOOR_BYTES = 512 * 1024 * 1024
 const MEMORY_HIGH_WATER_LOG_STEP_BYTES = 256 * 1024 * 1024
 
@@ -80,8 +84,7 @@ function toMiB(value: number): number {
   return Number.isFinite(value) ? Math.round(value / (1024 * 1024)) : 0
 }
 
-function memorySnapshot(): MemorySnapshot {
-  const memory = process.memoryUsage()
+function memorySnapshot(memory: NodeJS.MemoryUsage): MemorySnapshot {
   return {
     rssMiB: toMiB(memory.rss),
     heapTotalMiB: toMiB(memory.heapTotal),
@@ -104,6 +107,7 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
     config.pollIntervalMs ??
     envNumber('KUN_MEMORY_POLL_INTERVAL_MS') ??
     DEFAULT_MEMORY_PRESSURE_POLL_INTERVAL_MS
+  const heapLimit = deps.heapLimitBytes?.() ?? getHeapStatistics().heap_size_limit
   const hostBytes = deps.totalMemoryBytes?.() ?? totalmem()
   const relativeWarn = Number.isFinite(hostBytes) && hostBytes > 0
     ? Math.floor(hostBytes * DEFAULT_MEMORY_PRESSURE_WARN_HOST_FRACTION)
@@ -124,6 +128,8 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
 
   let stopped = false
   let currentLevel: 'ok' | 'warn' | 'critical' = 'ok'
+  let heapLevel: 'ok' | 'warn' | 'critical' = 'ok'
+  let admissionLimit: number | undefined
   let sweeping = false
   let warningHandling = false
   let criticalExitRequested = false
@@ -137,20 +143,31 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
   const poll = (): void => {
     if (stopped) return
     try {
-      const rss = process.memoryUsage().rss
+      const usage = process.memoryUsage()
+      const { rss, heapUsed } = usage
       const rssStep = Math.floor(rss / MEMORY_HIGH_WATER_LOG_STEP_BYTES)
       if (rssStep > reportedRssStep) {
         reportedRssStep = rssStep
-        const memory = memorySnapshot()
+        const memory = memorySnapshot(usage)
         log(`memory high-water: rss=${memory.rssMiB}MiB heapUsed=${memory.heapUsedMiB}MiB ` +
-          `heapTotal=${memory.heapTotalMiB}MiB external=${memory.externalMiB}MiB`)
+          `heapTotal=${memory.heapTotalMiB}MiB external=${memory.externalMiB}MiB heapLimit=${toMiB(heapLimit)}MiB`)
       }
-      const nextLevel = memoryPressureLevel({ rss, currentLevel, warnRssBytes, criticalRssBytes })
+      const nextLevel = memoryPressureLevel(rss, currentLevel, warnRssBytes, criticalRssBytes)
       const previous = currentLevel
       currentLevel = nextLevel
-      if (nextLevel !== previous) {
-        const limit = nextLevel === 'ok' ? undefined : nextLevel === 'critical'
-          ? 1 : DEFAULT_MEMORY_PRESSURE_SUBAGENT_PARALLEL_LIMIT
+      // Electron's V8 heap can fill before the RSS warning threshold. Heap
+      // peaks alone should throttle new work, never stop a running turn or
+      // materialize a full history scan while the heap is already strained.
+      const nextHeap = heapLimit > 0 ? memoryPressureLevel(heapUsed, heapLevel,
+        heapLimit * HEAP_WARNING_FRACTION, heapLimit * HEAP_HIGH_FRACTION) : 'ok'
+      if (heapLevel !== nextHeap) {
+        heapLevel = nextHeap
+        log(`heap pressure: ${heapLevel} heapUsed=${toMiB(heapUsed)}MiB heapLimit=${toMiB(heapLimit)}MiB`)
+      }
+      const limit = currentLevel === 'critical' || heapLevel === 'critical' ? 1
+        : currentLevel === 'warn' || heapLevel === 'warn' ? DEFAULT_MEMORY_PRESSURE_SUBAGENT_PARALLEL_LIMIT : undefined
+      if (limit !== admissionLimit) {
+        admissionLimit = limit
         deps.setSubagentParallelLimit?.(limit)
         deps.setAdmissionParallelLimit?.(limit)
       }
@@ -159,7 +176,7 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
         return
       }
 
-      const memory = memorySnapshot()
+      const memory = memorySnapshot(usage)
       if (nextLevel === 'critical') {
         if (!criticalExitRequested) {
           criticalExitRequested = true
@@ -168,6 +185,7 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
         return
       }
 
+      if (heapLevel !== 'ok') return
       // Keep reclaiming a bounded new batch on every warning poll. The
       // handler is single-flight and remembers already attempted threads.
       void handleWarning(memory, previous !== 'warn')
@@ -304,21 +322,10 @@ export function startMemoryPressureMonitor(deps: MemoryPressureMonitorDeps): Mem
   }
 }
 
-function memoryPressureLevel(input: {
-  rss: number
-  currentLevel: 'ok' | 'warn' | 'critical'
-  warnRssBytes: number
-  criticalRssBytes: number
-}): 'ok' | 'warn' | 'critical' {
-  if (input.rss >= input.criticalRssBytes) return 'critical'
-  if (
-    input.currentLevel === 'critical' &&
-    input.rss >= input.criticalRssBytes * MEMORY_PRESSURE_RECOVERY_FRACTION
-  ) return 'critical'
-  if (input.rss >= input.warnRssBytes) return 'warn'
-  if (
-    input.currentLevel !== 'ok' &&
-    input.rss >= input.warnRssBytes * MEMORY_PRESSURE_RECOVERY_FRACTION
-  ) return 'warn'
+function memoryPressureLevel(
+  used: number, current: 'ok' | 'warn' | 'critical', warn: number, critical: number
+): 'ok' | 'warn' | 'critical' {
+  if (used >= critical || (current === 'critical' && used >= critical * MEMORY_PRESSURE_RECOVERY_FRACTION)) return 'critical'
+  if (used >= warn || (current !== 'ok' && used >= warn * MEMORY_PRESSURE_RECOVERY_FRACTION)) return 'warn'
   return 'ok'
 }

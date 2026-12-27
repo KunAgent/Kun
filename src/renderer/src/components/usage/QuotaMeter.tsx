@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import type { ProviderQuotaMetric } from '@shared/provider-quota'
+import { quotaPercentFigure } from './QuotaNumber'
 import {
   formatPercent,
   quotaCountText,
@@ -216,7 +217,7 @@ export function QuotaBarMeter({
           onClick={onToggleMode}
           title={`${valueText}\n${modeToggleTitle(mode, t)}`}
         >
-          {value.share}
+          {quotaPercentFigure(metric, mode, fill, value.share)}
         </button>
       </div>
       <div
@@ -295,7 +296,7 @@ export function QuotaRingMeter({ metric, mode, now, locale, onToggleMode }: Mete
           strokeDasharray={`${(fill / 100) * RING_LENGTH} ${RING_LENGTH}`}
         />
       </svg>
-      <span className="kq-ring-value">{formatPercent(fill)}</span>
+      <span className="kq-ring-value">{quotaPercentFigure(metric, mode, fill)}</span>
       {short.includes(' · ') ? (
         <span className="kq-ring-name is-stacked">
           <span>{short.slice(0, short.lastIndexOf(' · '))}</span>

@@ -48,6 +48,7 @@ export class GraphRecoveryService {
     writes: FileGraphWriteCoordinator
     delegation: () => DelegationRuntime | undefined
     verifyChecks?: GraphSchedulerOptions['verifyChecks']
+    canDelegate?: GraphSchedulerOptions['canDelegate']
     supervision?: () => GraphSupervisionPort | undefined
     nowIso?: () => string
     nextId?: (prefix: string) => string
@@ -124,7 +125,8 @@ export class GraphRecoveryService {
         )
         if (
           currentIterationAttemptCount(recoveredNode) < maxAttempts &&
-          run.status !== 'paused'
+          run.status !== 'paused' &&
+          (!this.options.canDelegate || await this.options.canDelegate(run, 'retry'))
         ) {
           run = await this.transitionNode(run, node.node.id, 'ready', 'recovered for idempotent retry')
           retriedNodes += 1

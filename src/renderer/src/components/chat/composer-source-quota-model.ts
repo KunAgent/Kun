@@ -1,3 +1,4 @@
+import { isOpenCodeGoQuota, miniMaxWindowScope, openCodeGoQuotaNote, quotaMetricsForModel } from '../../../../../kun/src/contracts/provider-quota-model'
 import type { ProviderQuotaEntry, ProviderQuotaMetric } from '@shared/provider-quota'
 import {
   formatPercent,
@@ -6,12 +7,14 @@ import {
   quotaFillPercent,
   quotaUsedPercent,
   quotaWindowName,
-  tightestQuotaMetric
+  tightestQuotaMetric,
+  type QuotaDisplayMode
 } from '../usage/quota-view-model'
 import type { SourceQuotaState, SourceQuotaTarget } from './composer-source-types'
 
 type QuotaMetricDisplay = { label: string; value: string; percent?: number; resetsAt?: string }
 type SourceQuotaDisplay = {
+  percent?: number
   text: string
   tone: 'normal' | 'good' | 'low' | 'danger' | 'muted'
   note?: string
@@ -45,50 +48,17 @@ function finite(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value)
 }
 
-function tokens(model: string): string[] {
-  return (model.toLowerCase().split('/').at(-1) ?? '').split(/[^a-z\d]+/).filter(Boolean)
-}
-
-function matchesScope(model: string[], scope: string): boolean {
-  const key = tokens(scope)
-  // Match complete model tokens in order, not arbitrary substrings (e.g. Spark vs Sparkle).
-  return key.length > 0 && model.some((_, index) => key.every((token, offset) => model[index + offset] === token))
-}
-
-function forModel(entry: ProviderQuotaEntry, selectedModel: string): ProviderQuotaMetric[] {
-  const model = tokens(selectedModel)
-  return entry.metrics.filter((metric) => {
-    const group = parseGroupedMetricLabel(metric.label)
-    if (group) {
-      const scope = group.groupTitle.toLowerCase()
-      if (scope === 'gemini models') return model.includes('gemini')
-      if (scope === 'claude and gpt models') return model.includes('claude') || model.includes('gpt')
-      return matchesScope(model, group.groupTitle.replace(/\s+models?$/i, ''))
-    }
-    if (/\bmodels?\s* · /i.test(metric.label)) return false
-    if (metric.id === 'seven-day-oauth-apps') return false
-    if (metric.id === 'seven-day-sonnet' || metric.id === 'seven-day-opus') {
-      return model.includes(metric.id === 'seven-day-sonnet' ? 'sonnet' : 'opus')
-    }
-    if (metric.id.startsWith('model-')) return matchesScope(model, metric.id.slice(6)) || matchesScope(model, metric.label)
-    if (/^bucket-\d+$/.test(metric.id)) return matchesScope(model, metric.label)
-    if (/^additional-\d+-/.test(metric.id)) {
-      const separator = metric.label.lastIndexOf(' - ')
-      return separator > 0 && matchesScope(model, metric.label.slice(0, separator))
-    }
-    if (entry.presetId === 'claude-subscription' && /^limit-\d+$/.test(metric.id)) return matchesScope(model, metric.label)
-    const miniMax = /^(.*?)\s+(?:interval|weekly) quota$/i.exec(metric.label)
-    if (miniMax && /^(?:interval|weekly)-\d+$/.test(metric.id)) return matchesScope(model, miniMax[1])
-    return true
-  })
-}
-
 function metricLabel(metric: ProviderQuotaMetric, zh: boolean): string {
   const group = parseGroupedMetricLabel(metric.label)
   if (!zh) return group ? group.windowTitle : metric.label
   const { span, scope } = quotaWindowName(metric)
-  if (group) return span ? `${span.count}${span.unit === 'hours' ? '小时' : '天'}` : group.windowTitle
-  if (span) return `${scope ? `${scope} · ` : ''}${span.count}${span.unit === 'hours' ? '小时' : '天'}`
+  const shared = miniMaxWindowScope(metric) === 'general'
+  if (span) {
+    const prefix = !group && !shared && scope ? `${scope} · ` : ''
+    return `${prefix}${span.count}${span.unit === 'hours' ? '小时' : '天'}`
+  }
+  if (group) return group.windowTitle
+  if (shared) return '区间额度'
   if (['total-balance', 'balance', 'available-balance'].includes(metric.id)) return '账户余额'
   return metric.label
 }
@@ -112,7 +82,8 @@ export function formatSourceQuota(
   state: SourceQuotaState,
   target: SourceQuotaTarget,
   model: string,
-  language: string
+  language: string,
+  mode?: QuotaDisplayMode
 ): SourceQuotaDisplay {
   const zh = /^zh(?:[-_]|$)/i.test(language)
   const locale = zh ? 'zh-CN' : 'en'
@@ -127,9 +98,10 @@ export function formatSourceQuota(
   if (target.kind === 'provider' && (entry.providerId !== target.providerId || entry.accountId !== target.accountId)) return muted(copy.unknown)
   if (target.kind === 'subscription' && target.request.accountId && entry.metrics.length &&
     entry.accountId !== target.request.accountId) return muted(copy.unknown)
+  if (isOpenCodeGoQuota(entry)) return muted(zh ? '无法验证额度归属' : 'Quota ownership unverified', openCodeGoQuotaNote(zh))
   if (entry.status === 'unsupported') return muted(copy.unsupported, entry.localCost ? copy.localNote : undefined)
   if (entry.status === 'missing_credentials') return muted(copy.missing_credentials)
-  if (entry.presetId === 'opencode-go' || entry.source?.toLowerCase().includes('local usage estimate')) {
+  if (entry.source?.toLowerCase().includes('local usage estimate')) {
     return muted(copy.local, copy.localNote)
   }
 
@@ -137,13 +109,17 @@ export function formatSourceQuota(
   const stale = state.stale || entry.stale === true || (entry.status === 'error' && entry.metrics.length > 0 && Boolean(updatedAt))
   if (entry.status === 'error' && !stale) return muted(copy.error)
 
-  const selected = forModel(entry, model).flatMap((reported) => {
+  const selected = quotaMetricsForModel(entry, model).flatMap((reported) => {
     const metric = reported.unit === 'percent' && reported.limit === undefined &&
       reported.used === undefined && finite(reported.remaining) ? { ...reported, limit: 100 } : reported
+    // A bad reading must not become a real 0% or 100% badge after clamping.
+    if (mode && ((metric.usedPercent !== undefined && (!finite(metric.usedPercent) || metric.usedPercent < 0 || metric.usedPercent > 100)) ||
+      (reported.unit === 'percent' && reported.remaining !== undefined && (reported.remaining < 0 || reported.remaining > 100)))) return []
     const used = usedPercent(metric)
     const amount = remainingAmount(metric)
-    const percent = used === undefined ? undefined : quotaFillPercent(used, 'left')
-    const value = metric.unit !== 'percent' && finite(amount) ? formatQuotaAmount(amount, metric.unit, locale)
+    const percent = used === undefined ? undefined : quotaFillPercent(used, mode ?? 'left')
+    const value = mode && percent !== undefined ? formatPercent(percent)
+      : metric.unit !== 'percent' && finite(amount) ? formatQuotaAmount(amount, metric.unit, locale)
       : percent !== undefined ? formatPercent(percent) : undefined
     if (value === undefined) return []
     const resetsAt = iso(metric.resetsAt)
@@ -163,14 +139,17 @@ export function formatSourceQuota(
     metric.id === id && metric.unit !== 'percent' && finite(amount) && !metric.windowSeconds && !metric.resetsAt
   )).find(Boolean)
   const tightest = tightestQuotaMetric({ ...entry, metrics: selected.filter(({ used }) => used !== undefined).map(({ metric }) => metric) })
-  const head = total ?? selected.find(({ metric }) => metric === tightest?.metric) ?? selected[0]
+  const governing = selected.find(({ metric }) => metric === tightest?.metric)
+  const head = (mode && governing) || total || governing || selected[0]
   const value = !total && tightest && head.display.percent !== undefined ? formatPercent(head.display.percent) : head.display.value
   // When only components were reported, identify the component rather than imply an overall balance.
-  const text = !total && !tightest && (selected.length > 1 || /balance|credits/i.test(head.metric.id))
+  const text = mode === 'used' && governing ? (zh ? `已用 ${value}` : `${value} used`)
+    : !total && !tightest && (selected.length > 1 || /balance|credits/i.test(head.metric.id))
     ? `${head.display.label}: ${copy.left(value)}` : copy.left(value)
   const tone = stale ? 'muted' : total || !tightest ? 'normal'
     : tightest.severity === 'danger' ? 'danger' : tightest.severity === 'warn' ? 'low' : 'good'
   return {
+    ...(mode && governing ? { percent: governing.display.percent } : {}),
     text, tone, ...(stale ? { note: copy.stale } : {}), ...(updatedAt ? { updatedAt } : {}),
     metrics: selected.map(({ display }) => display)
   }

@@ -1,6 +1,12 @@
+import { QuotaCoordinator } from '../services/quota-coordinator.js'
+import { nativeComposerSubscriptionProfile } from '../services/native-composer-subscription-quota.js'
 import { ProductAnalyticsObserver } from '../analytics/observer.js'
 import { join } from 'node:path'
 import { RoomNotificationObserver } from '../rooms/room-notification-observer.js'
+import { bindRoutineMemory, routineMemoryTurnObserver } from '../agents/routine-memory-runtime.js'
+import { createProjectExplanation } from '../rooms/room-project-actions.js'
+import { createWatchReasoner } from '../workbench-bridge/watch-reasoner.js'
+import { hasManagerWork } from '../ade/worker-open-work.js'
 import { GatewayMiddlewareHost } from './routes/gateway-middleware.js'
 import { bindAgentCommitmentService } from '../agents/agent-commitment-tools.js'
 import { bindAgentArtifactLibrary } from '../agents/agent-artifact-library.js'
@@ -184,8 +190,14 @@ export function createServerRuntimeComposition(
     options: () => config.activeOptions,
     services: { threads: threadService, threadStore: stores.threadStore, eventBus,
       githubPatrolRead: model.githubApp?.service.readPatrol,
+      explainProjectChoice: createProjectExplanation(modelClient),
+      watchReasoner: createWatchReasoner(modelClient),
+      watchEvents: events, watchAutopilot: async (id) => (await topicBriefService.get(id)).autopilot === true,
+      watchWorkerBusy: (id, turnId) => hasManagerWork(services.adeStores, services.agentDispatchService, id, turnId),
       artifacts: artifactStore, modelCapabilities: core.modelCapabilities,
-      memoryStore: services.memoryStore, memoryEnabled: () => config.activeOptions.capabilities?.memory?.enabled !== false,
+      memoryStore: services.memoryStore,
+      routineMemoryPolicy: () => config.activeOptions.capabilities?.memory,
+      routineMemorySignal: () => config.routineMemorySignal,
       turns: turnService, sessions: sessionStore, approvals: approvalGate, inputs: userInputGate,
       runTurn: runAgentTurn,
       workspaceProfile: async (presetId, workspace) => {
@@ -201,6 +213,8 @@ export function createServerRuntimeComposition(
       ...workbenchExecutionControl({ turns: turnService, threads: threadService, sessions: sessionStore,
         backgroundShells: backgroundShellRuntime, executionLeases }) }
   })
+  const unbindRoutineMemory = bindRoutineMemory(roomComposition.rooms, [stores.threadStore, core.threadStore])
+  events.addObserver(routineMemoryTurnObserver(core.threadStore))
   events.addObserver(new RoomNotificationObserver({ threadStore: stores.threadStore, store: roomComposition.rooms.deps.store }))
   // Code task turns roll wardrobe bottles too; Agent conversation turns are counted by their room runs.
   events.addObserver(new CodeWardrobeObserver({ threadStore: stores.threadStore, turns: turnService, store: roomComposition.rooms.deps.store }))
@@ -243,7 +257,16 @@ export function createServerRuntimeComposition(
       probeModels: (definition) => services.harnesses.probeModelsInBackground(definition),
       snapshot: () => modelConnections.snapshot(), accountSnapshot: () => modelConnections.harnessAccounts.snapshot(),
       defaultModel: () => roomComposition.rooms.deps.model() }) })
+  const quotaCoordinator = new QuotaCoordinator(join(config.activeOptions.dataDir, 'quota-monitor.json'),
+    id => threadService.getMetadata(id), (target, workspaceRoot) => providerQuotaService.recoverySource(target, async id => {
+      const definition = services.harnesses.catalog.get(id)
+      if (!definition?.credentialModes.includes('native-login')) return undefined
+      return nativeComposerSubscriptionProfile({ definition, workspaceRoot, resolveSecretEnv: services.harnesses.resolveSecretEnv })
+    }))
+  turnService.setQuotaCoordinator(quotaCoordinator)
+  events.addObserver(quotaCoordinator)
   return {
+    quotaCoordinator,
     readAcpToolOutput: createAcpToolOutputReader(threadService, sessionStore, core.delegatedSessions.store),
     threadService,
     gmail: services.gmail,
@@ -254,6 +277,10 @@ export function createServerRuntimeComposition(
     taskSuggestionService: services.taskSuggestionService,
     agentRoster: agent.agentRoster,
     historyReferences: core.historyReferences,
+    agentHistory: {
+      directory: core.acpSessionManager.directory,
+      peek: async (id: string) => await core.delegatedSessions.store.peek?.(id) ?? null
+    },
     rooms: roomComposition.rooms,
     projectBoardService,
     topicBriefService,
@@ -296,12 +323,14 @@ export function createServerRuntimeComposition(
     setManagerHeartbeatAuthority: (state) => executionLeases?.setRuntimeAuthority(state),
     startBackgroundMaintenance: () => {
       backgroundMaintenance.start()
+      quotaCoordinator.start()
       roomComposition.start()
       void services.agentDispatchService.start().catch((error) => console.warn('[kun] Agent dispatch startup failed:', error))
       void services.taskSuggestionService.start().catch((error) => console.warn('[kun] Task suggestion startup failed:', error))
     },
     prepareForRequests: async () => {
       await prepareUsageCarryover()
+      await quotaCoordinator.restore()
       // Interrupted ask_manager waiters can never resolve after a restart;
       // mark their persisted questions timed out before serving requests.
       await services.workerCallbacks.reconcileAllTeams().catch(() => undefined)
@@ -611,6 +640,9 @@ export function createServerRuntimeComposition(
     shutdown: async () => {
       beginOwnedProcessShutdown()
       await settleCleanupSteps([
+        () => quotaCoordinator.shutdown(),
+        () => core.historyReferences.stopProjectWatch(),
+        () => services.harnesses.acpModels.dispose(),
         async () => {
           await shutdownRuntimeExecutionForHost({
             prepare: async () => {
@@ -619,6 +651,7 @@ export function createServerRuntimeComposition(
               remoteCleanups.clear()
               await services.agentDispatchService.stop()
               services.taskSuggestionService.stop()
+              unbindRoutineMemory()
               await roomComposition.close()
               agent.shuttingDown = true
               await agent.queuedTurnDispatcher.dispose()

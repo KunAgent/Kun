@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  Check,
-  ChevronDown
-} from 'lucide-react'
-import {
-  KubaiBot as Bot,
-  KubaiHand as Hand,
-  KubaiLockKeyholeOpen as LockKeyholeOpen
-} from '../icons/kubai-main-icons'
+import { Bot, Check, ChevronDown, Hand, LockKeyholeOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
   ApprovalPolicy,
@@ -215,9 +207,9 @@ export function FloatingComposerExecutionPicker({
             event,
             () => toggleMenu('approval')
           )}
-          className={`ds-composer-permission-button inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55 ${
+          className={`ds-composer-permission-button inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55 ${
             fullAccess
-              ? 'text-orange-600 hover:text-orange-700 focus-visible:outline-orange-500 dark:text-orange-300 dark:hover:text-orange-200 dark:focus-visible:outline-orange-300'
+              ? 'text-ds-muted hover:text-ds-ink focus-visible:outline-orange-500 dark:focus-visible:outline-orange-300'
               : 'text-ds-muted hover:text-ds-ink focus-visible:outline-accent'
           }`}
           title={`${t(permissionLabelKey(permissionMode))}. ${t(permissionDescriptionKey(permissionMode))}${nativeNote ? ` ${nativeNote}` : ''}`}
@@ -226,7 +218,7 @@ export function FloatingComposerExecutionPicker({
           aria-haspopup="menu"
           aria-label={t('composerPermissionShort')}
         >
-          <PermissionIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <PermissionIcon className={`h-3.5 w-3.5 shrink-0${fullAccess ? ' text-orange-600 dark:text-orange-300' : ''}`} strokeWidth={1.8} />
           {applying ? (
             <span className="ds-composer-permission-label max-w-[120px] truncate">
               {t('composerExecutionApplying')}

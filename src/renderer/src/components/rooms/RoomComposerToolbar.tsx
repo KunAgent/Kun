@@ -1,13 +1,18 @@
 import type { ReactElement, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AtSign, ChevronDown, LoaderCircle, Paperclip, Square } from 'lucide-react'
 import {
-  KubaiArrowUp as ArrowUp,
-  KubaiBarChart as BarChart3,
-  KubaiFolderOpen as FolderOpen,
-  KubaiPlus as Plus
-} from '../icons/kubai-main-icons'
+  ArrowUp,
+  AtSign,
+  BarChart3,
+  ChevronDown,
+  FolderOpen,
+  LoaderCircle,
+  Paperclip,
+  Plus,
+  Square
+} from 'lucide-react'
 import type { Room, RoomTask, SendRoomMessage } from '@shared/rooms-api'
+import { isKunDirect } from './kun-direct'
 import { RoomEmojiPicker } from './RoomEmojiPicker'
 import { RoomPopover } from './RoomPopover'
 
@@ -32,19 +37,19 @@ export function RoomComposerToolbar({ room, tasks, taskId, repositoryId, rootReq
     <div className="rooms-composer-toolbar-start">
     {quickTools ? <div className="rooms-composer-quick-tools">
       <RoomEmojiPicker onChoose={onEmoji} disabled={disabled} />
-      {!privateChat ? <button type="button" aria-label={t('roomsMention')} title={t('roomsMention')} disabled={disabled} onClick={onMention}><AtSign size={17} /></button> : null}
-      <button type="button" aria-label={t('roomsAttach')} title={t('roomsAttach')} disabled={disabled || attachmentLimit} onClick={onAttach}><Paperclip size={17} /></button>
-      {!privateChat ? <button type="button" aria-label={t('roomsCreatePoll')} title={t('roomsCreatePoll')} disabled={disabled} onClick={onPoll}><BarChart3 size={17} /></button> : null}
+      {!privateChat ? <button type="button" aria-label={t('roomsMention')} title={t('roomsMention')} disabled={disabled} onClick={onMention}><AtSign size={16} /></button> : null}
+      <button type="button" aria-label={t('roomsAttach')} title={t('roomsAttach')} disabled={disabled || attachmentLimit} onClick={onAttach}><Paperclip size={16} /></button>
+      {!privateChat ? <button type="button" aria-label={t('roomsCreatePoll')} title={t('roomsCreatePoll')} disabled={disabled} onClick={onPoll}><BarChart3 size={16} /></button> : null}
     </div> : null}
-    <RoomPopover label={t('roomsAddContext')} trigger={<Plus size={quickTools ? 18 : 20} />} side="top"
+    <RoomPopover label={t('roomsAddContext')} trigger={<Plus size={16} />} side="top"
       className="rooms-composer-context-popover" disabled={disabled}>
       {(close) => <div className="rooms-menu-list direct-composer-menu">
-        {!quickTools ? <button type="button" aria-label={t('roomsAttach')} disabled={attachmentLimit} onClick={() => { close(); onAttach() }}><Paperclip size={17} />{t('roomsAttach')}</button> : null}
-        {onConnectProject ? <button type="button" onClick={() => { close(); onConnectProject() }}><FolderOpen size={17} />{t('directConnectProject')}</button> : null}
+        {!quickTools ? <button type="button" aria-label={t('roomsAttach')} disabled={attachmentLimit} onClick={() => { close(); onAttach() }}><Paperclip size={16} />{t('roomsAttach')}</button> : null}
+        {onConnectProject ? <button type="button" onClick={() => { close(); onConnectProject() }}><FolderOpen size={16} />{t('directConnectProject')}</button> : null}
         {references}
-        {!quickTools && !privateChat ? <button type="button" onClick={() => { close(); onMention() }}><AtSign size={17} />{t('roomsMention')}</button> : null}
+        {!quickTools && !privateChat ? <button type="button" onClick={() => { close(); onMention() }}><AtSign size={16} />{t('roomsMention')}</button> : null}
         {!quickTools ? <div className="direct-menu-emoji"><RoomEmojiPicker onChoose={(emoji) => { onEmoji(emoji); close() }} /><span>{t('directEmoji')}</span></div> : null}
-        {!quickTools && !privateChat ? <button type="button" onClick={() => { close(); onPoll() }}><BarChart3 size={17} />{t('roomsCreatePoll')}</button> : null}
+        {!quickTools && !privateChat ? <button type="button" onClick={() => { close(); onPoll() }}><BarChart3 size={16} />{t('roomsCreatePoll')}</button> : null}
         {tasks.length ? <label>{t('roomsTaskReference')}<select aria-label={t('roomsTaskReference')} value={taskId} onChange={(event) => { onTask(event.target.value); close() }}>
           <option value="">{t('roomsNoTask')}</option>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
         </select></label> : null}
@@ -62,7 +67,7 @@ export function RoomComposerToolbar({ room, tasks, taskId, repositoryId, rootReq
         <option value="auto">{t('roomsIntentAutoShort')}</option>
         <option value="discussion">{t('roomsIntentDiscussionShort')}</option>
         <option value="execute">{t('roomsIntentExecuteShort')}</option>
-      </select><ChevronDown size={12} aria-hidden="true" /></label>
+      </select><ChevronDown size={14} aria-hidden="true" /></label>
       <button type="button" className="rooms-composer-recipient" disabled={disabled} onClick={onMention}
         title={recipientLabel} aria-label={t('roomsMention')}><AtSign size={14} /><span>{recipientLabel || t('roomsAllMembers')}</span></button>
     </>}
@@ -72,9 +77,11 @@ export function RoomComposerToolbar({ room, tasks, taskId, repositoryId, rootReq
       {voiceControl}
       {uploading ? <LoaderCircle size={16} className="animate-spin" aria-label={t('roomsUploading')} /> : null}
       {responding && onStop ? <button type="button" className={'rooms-composer-send direct-stop' + (privateChat ? ' has-label' : '')}
-        aria-label={t('directStop')} title={t('directStop')} onClick={onStop}><Square size={privateChat ? 11 : 15} fill="currentColor" />
+        aria-label={t('directStop')} title={t('directStop')} onClick={onStop}><Square size={14} fill="currentColor" />
         {privateChat ? <span aria-hidden="true">{t('directStopShort')}</span> : null}</button> : null}
-      {canSend || !responding ? <button type="submit" className="rooms-composer-send" disabled={disabled || !canSend} aria-label={t('roomsSend')} title={t('directSendShortcut')}><ArrowUp size={19} /></button> : null}
+      {responding && canSend && isKunDirect(room) ? <button type="submit" className="kun-add-details" disabled={disabled}
+        title={t('directSteerPlaceholder')}><ArrowUp size={16} /><span>{t('directAddDetails')}</span></button>
+        : canSend || !responding ? <button type="submit" className="rooms-composer-send" disabled={disabled || !canSend} aria-label={t('roomsSend')} title={t('directSendShortcut')}><ArrowUp size={16} /></button> : null}
     </div>
   </div>
 }

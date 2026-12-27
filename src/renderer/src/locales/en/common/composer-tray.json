@@ -48,6 +48,7 @@
     "runningPlaceholder": "Keep typing to queue follow-up changes…",
     "queueMessage": "Queue message",
     "stopWithShortcut": "Stop (Esc)",
+    "stopKeepDraft": "Stop this turn and keep the draft",
     "enterToQueue": "Enter to queue"
   }
 }

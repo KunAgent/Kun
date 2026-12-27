@@ -1,6 +1,8 @@
 import type { Dirent, Stats } from 'node:fs'
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
+import { contentDigest, retrievalScope } from './local-retrieval-cache.js'
+import { isPathInsideOrEqual, sameFilesystemPath } from './workspace-path.js'
 import type { LocalTool } from './local-tool-host.js'
 import {
   isBinaryBuffer,
@@ -27,6 +29,7 @@ const DEFAULT_REPO_MAP_MAX_SYMBOLS = 12
 const DEFAULT_REPO_MAP_SCAN_LIMIT = 2500
 const REPO_MAP_CACHE_TTL_MS = 30_000
 const REPO_MAP_CACHE_MAX_ENTRIES = 8
+const MAX_INDEX_WEIGHT = 32 * 1024 * 1024
 const MAX_SYMBOL_BYTES = 512 * 1024
 const MAX_GIT_RECENT_FILES = 250
 const INDEX_CONCURRENCY = 12
@@ -74,15 +77,16 @@ type RepoMapFile = {
   size: number
   symbols: RepoMapSymbol[]
   imports: string[]
-  tokens: string[]
+  digest: string
+  frequencies: Map<string, number>
+  tokenCount: number
+  weight: number
 }
 
 type RepoMapIndex = {
-  root: string
-  target: string
+  reusedFiles: number
   scanBackend: 'git' | 'filesystem'
   scannedAt: number
-  gitHead?: string
   files: RepoMapFile[]
   scannedFiles: number
   skippedDirectories: string[]
@@ -91,9 +95,12 @@ type RepoMapIndex = {
 }
 
 type RepoMapCacheEntry = {
-  index: RepoMapIndex
+  files: Map<string, RepoMapFile>
+  weight: number
   expiresAt: number
-  scanLimit: number
+  scannedFiles: number
+  truncated: boolean
+  gitHead?: string
 }
 
 const repoMapCache = new Map<string, RepoMapCacheEntry>()
@@ -102,10 +109,12 @@ function pruneRepoMapCache(now: number): void {
   for (const [key, entry] of repoMapCache) {
     if (entry.expiresAt <= now) repoMapCache.delete(key)
   }
-  while (repoMapCache.size > REPO_MAP_CACHE_MAX_ENTRIES) {
-    const oldest = repoMapCache.keys().next().value
-    if (oldest === undefined) break
-    repoMapCache.delete(oldest)
+  let weight = 0
+  for (const entry of repoMapCache.values()) weight += entry.weight
+  for (const [key, entry] of repoMapCache) {
+    if (repoMapCache.size <= REPO_MAP_CACHE_MAX_ENTRIES && weight <= MAX_INDEX_WEIGHT) break
+    repoMapCache.delete(key)
+    weight -= entry.weight
   }
 }
 
@@ -157,43 +166,36 @@ export function createRepoMapLocalTool(): LocalTool {
       const maxScanFiles = clamp(normalizePositiveInteger(args.maxScanFiles, DEFAULT_REPO_MAP_SCAN_LIMIT), 100, 20_000)
       const refresh = normalizeBoolean(args.refresh)
       const { workspaceRoot, absolutePath, relativePath } = await resolveWorkspacePath(rawPath, context)
-      const cacheKey = `${workspaceRoot}\0${absolutePath}`
-      const gitHead = await gitHeadForWorkspace(workspaceRoot)
-      const now = Date.now()
-      pruneRepoMapCache(now)
-      const cached = repoMapCache.get(cacheKey)
-      const cacheHit = Boolean(
-        cached &&
-        !refresh &&
-        cached.expiresAt > now &&
-        cached.scanLimit >= maxScanFiles &&
-        cached.index.gitHead === gitHead
-      )
-      const index = cacheHit
-        ? cached!.index
-        : await buildRepoMapIndex({
-            workspaceRoot,
-            target: absolutePath,
-            maxScanFiles,
-            gitHead,
-            signal: context.abortSignal
-          })
-      if (!cacheHit) {
-        repoMapCache.delete(cacheKey)
-        repoMapCache.set(cacheKey, {
-          index,
-          expiresAt: now + REPO_MAP_CACHE_TTL_MS,
-          scanLimit: maxScanFiles
-        })
-        pruneRepoMapCache(now)
-      } else {
-        repoMapCache.delete(cacheKey)
-        repoMapCache.set(cacheKey, cached!)
+      const cacheKey = `${retrievalScope(context, workspaceRoot)}\0${absolutePath}`
+      pruneRepoMapCache(Date.now())
+      const cached = refresh ? undefined : repoMapCache.get(cacheKey)
+      // HEAD cannot see dirty edits, untracked files or changes to ignore rules.
+      // Discover and authorize the current candidates even on a warm query.
+      const [gitHead, index] = await Promise.all([
+        gitHeadForWorkspace(workspaceRoot),
+        buildRepoMapIndex({ workspaceRoot, target: absolutePath, maxScanFiles, signal: context.abortSignal }, cached?.files)
+      ])
+      if (context.abortSignal.aborted) throw new Error('repo_map aborted')
+      const cacheHit = Boolean(cached && cached.gitHead === gitHead && cached.truncated === index.truncated &&
+        cached.scannedFiles === index.scannedFiles && cached.files.size === index.files.length &&
+        index.reusedFiles === index.files.length)
+      const files = new Map<string, RepoMapFile>()
+      let weight = 0
+      for (const file of index.files) {
+        if (weight + file.weight > MAX_INDEX_WEIGHT) continue
+        files.set(file.path, file)
+        weight += file.weight
       }
+      repoMapCache.delete(cacheKey)
+      repoMapCache.set(cacheKey, {
+        files, weight, gitHead, scannedFiles: index.scannedFiles, truncated: index.truncated,
+        expiresAt: Date.now() + REPO_MAP_CACHE_TTL_MS
+      })
+      pruneRepoMapCache(Date.now())
 
       const ranked = rankRepoMapFiles(index.files, query, index.recentFiles)
         .slice(0, maxFiles)
-        .map((entry) => formatRepoMapFile(entry.file, entry.score, entry.reasons, maxSymbolsPerFile))
+        .map((entry) => formatRepoMapFile(entry.file, entry.score, entry.reasons, maxSymbolsPerFile, query))
 
       return {
         output: {
@@ -203,9 +205,10 @@ export function createRepoMapLocalTool(): LocalTool {
           query,
           cache: {
             hit: cacheHit,
+            reusedFiles: index.reusedFiles,
             ttlMs: REPO_MAP_CACHE_TTL_MS,
             scannedAt: new Date(index.scannedAt).toISOString(),
-            gitHead: index.gitHead ?? null
+            gitHead: gitHead ?? null
           },
           totals: {
             scanBackend: index.scanBackend,
@@ -229,11 +232,13 @@ type BuildRepoMapIndexInput = {
   workspaceRoot: string
   target: string
   maxScanFiles: number
-  gitHead?: string
   signal?: AbortSignal
 }
 
-async function buildRepoMapIndex(input: BuildRepoMapIndexInput): Promise<RepoMapIndex> {
+async function buildRepoMapIndex(
+  input: BuildRepoMapIndexInput,
+  cached?: Map<string, RepoMapFile>
+): Promise<RepoMapIndex> {
   const startedAt = Date.now()
   const targetStat = await stat(input.target)
   const gitDiscovery = targetStat.isDirectory()
@@ -244,16 +249,14 @@ async function buildRepoMapIndex(input: BuildRepoMapIndexInput): Promise<RepoMap
   const skippedDirectories = discovery.skippedDirectories
   const truncated = discovery.truncated
   const scanBackend = gitDiscovery ? 'git' : 'filesystem'
-  const [files, recentFiles] = await Promise.all([
-    indexRepoFiles(input.workspaceRoot, filePaths, input.signal),
+  const [{ files, reusedFiles }, recentFiles] = await Promise.all([
+    indexRepoFiles(input, filePaths, cached),
     gitRecentFiles(input.workspaceRoot, input.signal)
   ])
   return {
-    root: input.workspaceRoot,
-    target: input.target,
+    reusedFiles,
     scanBackend,
     scannedAt: startedAt,
-    ...(input.gitHead ? { gitHead: input.gitHead } : {}),
     files,
     scannedFiles: filePaths.length,
     skippedDirectories,
@@ -273,17 +276,19 @@ async function discoverGitFiles(input: BuildRepoMapIndexInput): Promise<RepoFile
   try {
     const result = await spawnCapture(
       'git',
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', targetRelative],
+      ['--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', targetRelative],
       { cwd: input.workspaceRoot, signal: input.signal }
     )
     if (result.exitCode !== 0) return null
     const filePaths: string[] = []
-    let truncated = false
-    for (const rawPath of result.stdout.split('\0')) {
-      const relativePath = normalizeToolPath(rawPath.trim())
+    let truncated = result.outputTruncated === true
+    const paths = result.stdout.split('\0')
+    if (truncated) paths.pop() // Last record may be partial.
+    for (const rawPath of paths) {
+      const relativePath = normalizeToolPath(rawPath)
       if (!relativePath || shouldSkipRelativePath(relativePath)) continue
       const absolutePath = join(input.workspaceRoot, relativePath)
-      if (!shouldIndexFile(absolutePath)) continue
+      if (!isPathInsideOrEqual(input.target, absolutePath) || !shouldIndexFile(absolutePath)) continue
       if (filePaths.length >= input.maxScanFiles) {
         truncated = true
         break
@@ -362,50 +367,70 @@ function shouldSkipRelativePath(relativePath: string): boolean {
 }
 
 async function indexRepoFiles(
-  workspaceRoot: string,
+  input: BuildRepoMapIndexInput,
   filePaths: string[],
-  signal?: AbortSignal
-): Promise<RepoMapFile[]> {
+  cached?: Map<string, RepoMapFile>
+): Promise<{ files: RepoMapFile[]; reusedFiles: number }> {
   const files: RepoMapFile[] = []
+  let reusedFiles = 0
+  const physicalTarget = await realpath(input.target)
   for (let start = 0; start < filePaths.length; start += INDEX_CONCURRENCY) {
-    if (signal?.aborted) throw new Error('repo_map aborted')
+    if (input.signal?.aborted) throw new Error('repo_map aborted')
     const indexed = await Promise.all(
-      filePaths.slice(start, start + INDEX_CONCURRENCY).map((filePath) => indexFile(workspaceRoot, filePath))
+      filePaths.slice(start, start + INDEX_CONCURRENCY).map((filePath) => {
+        const expected = join(physicalTarget, relative(input.target, filePath))
+        return indexFile(input.workspaceRoot, filePath, expected, cached?.get(filePath))
+      })
     )
     for (const file of indexed) {
-      if (file) files.push(file)
+      if (!file) continue
+      if (cached?.get(file.path) === file) reusedFiles++
+      files.push(file)
     }
   }
-  return files
+  return { files, reusedFiles }
 }
 
-async function indexFile(workspaceRoot: string, filePath: string): Promise<RepoMapFile | null> {
-  let fileStat: Awaited<ReturnType<typeof stat>>
+async function indexFile(
+  workspaceRoot: string, filePath: string, expected: string, cached?: RepoMapFile
+): Promise<RepoMapFile | null> {
+  let size: number
+  let text = ''
+  let digest = ''
   try {
-    fileStat = await stat(filePath)
+    // git ls-files also lists deleted files and symlinks (including tracked
+    // children of a directory that was replaced by a symlink).
+    const physical = await realpath(filePath)
+    if (!sameFilesystemPath(physical, expected)) return null
+    const fileStat = await stat(physical)
+    if (!fileStat.isFile() || fileStat.size > 5 * 1024 * 1024) return null
+    size = fileStat.size
+    if (size <= MAX_SYMBOL_BYTES) {
+      const buffer = await readFile(physical)
+      if (buffer.length !== size || isBinaryBuffer(buffer)) return null
+      digest = contentDigest(buffer)
+      if (cached?.digest === digest) return cached
+      text = buffer.toString('utf8')
+    } else if (cached?.size === size) {
+      // Above the parsing limit only path, language and size are indexed.
+      return cached
+    }
   } catch {
     return null
-  }
-  if (fileStat.size > 5 * 1024 * 1024) return null
-  let text = ''
-  if (fileStat.size <= MAX_SYMBOL_BYTES) {
-    const buffer = await readFile(filePath)
-    if (isBinaryBuffer(buffer)) return null
-    text = buffer.toString('utf8')
   }
   const relativePath = normalizeToolPath(relative(workspaceRoot, filePath) || basename(filePath))
   const symbols = text ? extractSymbols(relativePath, text) : []
   const imports = text ? extractImports(text) : []
   const language = languageForPath(filePath)
   const tokens = tokenize(`${relativePath} ${language} ${symbols.map((symbol) => symbol.name).join(' ')} ${imports.join(' ')}`)
+  const frequencies = countBy(tokens, (token) => token)
+  // Budget for object overhead, token strings and any source backing store
+  // retained by substring matches. Oversize files are still ranked live.
+  const weight = 512 + 4 * filePath.length + 96 * symbols.length + 64 * imports.length +
+    80 * frequencies.size + (digest ? 2 * size : 0) + tokens.reduce((n, token) => n + 2 * token.length, 0)
   return {
-    path: filePath,
-    relativePath,
-    language,
-    size: fileStat.size,
-    symbols,
-    imports,
-    tokens
+    path: filePath, relativePath, language, size, symbols, imports, digest,
+    frequencies, tokenCount: tokens.length, weight
   }
 }
 
@@ -485,16 +510,19 @@ function rankRepoMapFiles(
   query: string,
   recentFiles: Map<string, number>
 ): Array<{ file: RepoMapFile; score: number; reasons: string[] }> {
-  const queryTokens = tokenize(query)
-  const documentFrequency = documentFrequencyFor(files)
+  const identifier = /^[A-Za-z_$][\w$]*$/.test(query) ? query : null
+  const queryTokens = [...new Set(tokenize(query))]
+  const documentFrequency = documentFrequencyFor(files, queryTokens)
   const averageLength = files.length > 0
-    ? Math.max(1, files.reduce((total, file) => total + file.tokens.length, 0) / files.length)
+    ? Math.max(1, files.reduce((total, file) => total + file.tokenCount, 0) / files.length)
     : 1
   return files
     .map((file) => {
       const reasons: string[] = []
+      const exact = identifier !== null && file.symbols.some((symbol) => symbol.name === identifier)
+      if (exact) reasons.push('exact_symbol')
       const queryScore = queryTokens.length > 0
-        ? bm25(file.tokens, queryTokens, documentFrequency, files.length, averageLength)
+        ? bm25(file, queryTokens, documentFrequency, files.length, averageLength)
         : 0
       const rawPathBoost = importantPathBoost(file.relativePath)
       const pathBoost = queryTokens.length > 0 ? rawPathBoost * 0.25 : rawPathBoost
@@ -505,28 +533,27 @@ function rankRepoMapFiles(
       if (file.symbols.length > 0) reasons.push('symbols')
       return {
         file,
+        exact,
         score: Number((queryScore + pathBoost + recency).toFixed(3)),
         reasons
       }
     })
-    .sort((a, b) => b.score - a.score || a.file.relativePath.localeCompare(b.file.relativePath))
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.file.relativePath.localeCompare(b.file.relativePath))
 }
 
 function bm25(
-  documentTokens: string[],
+  file: RepoMapFile,
   queryTokens: string[],
   documentFrequency: Map<string, number>,
   documentCount: number,
   averageLength: number
 ): number {
-  const tf = new Map<string, number>()
-  for (const token of documentTokens) tf.set(token, (tf.get(token) ?? 0) + 1)
   let score = 0
   const k1 = 1.2
   const b = 0.75
-  const docLength = Math.max(documentTokens.length, 1)
-  for (const token of new Set(queryTokens)) {
-    const frequency = tf.get(token) ?? 0
+  const docLength = Math.max(file.tokenCount, 1)
+  for (const token of queryTokens) {
+    const frequency = file.frequencies.get(token) ?? 0
     if (frequency === 0) continue
     const df = documentFrequency.get(token) ?? 0
     const idf = Math.log(1 + (documentCount - df + 0.5) / (df + 0.5))
@@ -536,11 +563,11 @@ function bm25(
   return score
 }
 
-function documentFrequencyFor(files: RepoMapFile[]): Map<string, number> {
+function documentFrequencyFor(files: RepoMapFile[], queryTokens: string[]): Map<string, number> {
   const out = new Map<string, number>()
   for (const file of files) {
-    for (const token of new Set(file.tokens)) {
-      out.set(token, (out.get(token) ?? 0) + 1)
+    for (const token of queryTokens) {
+      if (file.frequencies.has(token)) out.set(token, (out.get(token) ?? 0) + 1)
     }
   }
   return out
@@ -550,8 +577,12 @@ function formatRepoMapFile(
   file: RepoMapFile,
   score: number,
   reasons: string[],
-  maxSymbolsPerFile: number
+  maxSymbolsPerFile: number,
+  query: string
 ): Record<string, unknown> {
+  const symbols = reasons.includes('exact_symbol')
+    ? [...file.symbols.filter((s) => s.name === query), ...file.symbols.filter((s) => s.name !== query)]
+    : file.symbols
   return {
     path: file.path,
     relative_path: file.relativePath,
@@ -559,7 +590,7 @@ function formatRepoMapFile(
     size: file.size,
     score,
     reasons,
-    symbols: file.symbols.slice(0, maxSymbolsPerFile),
+    symbols: symbols.slice(0, maxSymbolsPerFile).map((symbol) => ({ ...symbol })),
     symbolCount: file.symbols.length,
     imports: file.imports.slice(0, 12)
   }

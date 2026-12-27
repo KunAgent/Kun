@@ -3,6 +3,7 @@ import { hydrateHarnessSessionState } from './harness-store'
 import { getProvider } from '../agent/registry'
 import { formatRuntimeError } from '../lib/format-runtime-error'
 import type { ChatState } from './chat-store-types'
+import { readThreadComposerSpeed } from './thread-composer-speed'
 import type { StoreActionContext, ThreadActionRuntime } from './chat-store-thread-actions-support'
 import { hydrateBlockModelLabels } from './chat-store-helpers'
 import { findLatestUserBlockId, settlePendingRuntimeWorkAfterInterrupt, threadSnapshotLooksRunning } from './chat-store-runtime-helpers'
@@ -44,6 +45,7 @@ export function createLiveThreadSubscription(
     clearBusyWatchdog()
     set({
       activeThreadId: targetThreadId,
+      ...(hydratingTarget ? readThreadComposerSpeed(targetThreadId) : {}),
       threadLoadingId: hydratingTarget ? targetThreadId : prevState.threadLoadingId,
       threadHistoryCursor: keepExistingBlocks ? prevState.threadHistoryCursor : null,
       threadHasMoreHistory: keepExistingBlocks ? prevState.threadHasMoreHistory : false,

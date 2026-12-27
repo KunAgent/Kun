@@ -27,7 +27,6 @@ import {
   normalizeClawComposerModel,
   persistComposerMode,
   persistComposerModel,
-  persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
   readStoredComposerModel
@@ -74,7 +73,7 @@ const sseAbortRef = {
 }
 let composerModelLoadPromise: Promise<void> | null = null
 
-export const useChatStore = create<ChatState>((set, get) => ({
+export const useChatStore = create<ChatState>((set, get, { subscribe }) => ({
   ...createInitialChatStoreState(i18n.t('common:workingDirectory')),
   // Shared high-water mark de-duplicating delta replays across concurrent SSE
   // sinks on long turns (design-rail duplicate-text fix). Not part of develop's
@@ -106,7 +105,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     i18n,
     persistComposerModel,
     persistComposerMode,
-    persistComposerFastMode,
     persistComposerReasoningEffort,
     rememberThreadComposerMode,
     readStoredComposerModel,
@@ -130,6 +128,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   }),
 
   ...createSideActions({
+    subscribe,
     set,
     get,
     getProvider,
@@ -148,7 +147,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   ...createThreadActions({ set, get, sseAbortRef }),
 
-  ...createMaintenanceActions({ set, get, sseAbortRef })
+  ...createMaintenanceActions({ set, get, sseAbortRef, subscribe })
 }))
 
 let sharedRemovalListenerInstalled = false

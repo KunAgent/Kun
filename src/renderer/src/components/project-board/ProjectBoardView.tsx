@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import {
   useCallback,
   useEffect,
@@ -306,8 +307,8 @@ export function ProjectBoardView(props: Props): ReactElement {
       setSelection(EMPTY_PROJECT_BOARD_SELECTION)
     })()
   }, [editOverlay])
-  const deleteCard = useCallback((card: ProjectBoardCard): void => {
-    if (!window.confirm(t('projectBoardDeleteConfirm'))) return
+  const deleteCard = useCallback(async (card: ProjectBoardCard): Promise<void> => {
+    if (!await confirmDialog(t('projectBoardDeleteConfirm'), card.title, t('projectBoardDelete'))) return
     cardExits.hold(card.id)
     void deleteManualCard(card.id).then(
       () => {

@@ -56,7 +56,11 @@ describe('dispatch guidance preference', () => {
     } : undefined)
 
     const blocks = dispatchGuidanceForTools([{ name: 'worker_create' }], 'thr_sdk')
-    expect(blocks.some((block) => block.includes('<kun_autopilot_mode>'))).toBe(true)
+    const chief = blocks.find((block) => block.includes('<kun_autopilot_mode>'))
+    expect(chief).toMatch(/research worker finishes:.*acceptance criteria.*NEVER call `workspace_integrate`.*instead of passing/)
+    expect(chief).toContain('end the turn without polling')
+    expect(chief).toMatch(/checks and review pass.*worker_verdict.*Confirm the verdict before calling `workspace_integrate`.*existing Autopilot authority/)
+    expect(chief).toContain('at most 3 revision rounds')
     expect(blocks.some((block) => block.includes('taskKind: "research"'))).toBe(true)
     expect(blocks.some((block) => block.includes('single_select'))).toBe(true)
     expect(blocks.some((block) => block.includes('parentTaskSeq'))).toBe(true)

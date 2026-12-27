@@ -2,6 +2,7 @@ import type { AgentProvider } from '../agent/types'
 import type { ChatState } from './chat-store-types'
 
 export type ThreadEventSinkBinding = {
+  quotaTurn?: import('./quota-handoff-events').QuotaTurn
   threadId?: string
   signal?: AbortSignal
   /** Cursor already projected; replayed deltas at or below it are duplicates. */

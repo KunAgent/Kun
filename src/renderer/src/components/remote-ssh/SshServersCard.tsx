@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { KeyRound, Plus, Server, Trash2, X } from 'lucide-react'
@@ -48,7 +49,8 @@ export function SshServersCard({ t }: { t: (key: string, options?: Record<string
     try {
       let result = await window.kunGui.connectRemoteSshHost(host.id)
       if (!result.ok && result.reason === 'hostKeyConfirmationRequired') {
-        const accepted = window.confirm(`${t('sshTrustHostKey', { defaultValue: 'Trust this SSH host key?' })}\n\n${host.username}@${host.hostname}:${host.port}\n${result.fingerprint}`)
+        const accepted = await confirmDialog(t('sshTrustHostKey', { defaultValue: 'Trust this SSH host key?' }),
+          `${host.username}@${host.hostname}:${host.port}\n${result.fingerprint}`, t('sshTrust', { defaultValue: 'Trust' }))
         if (accepted) {
           await window.kunGui.confirmRemoteSshHostKey(result)
           result = await window.kunGui.connectRemoteSshHost(host.id)
@@ -59,7 +61,7 @@ export function SshServersCard({ t }: { t: (key: string, options?: Record<string
     finally { setBusy(null) }
   }
   const remove = async (host: RemoteSshHost): Promise<void> => {
-    if (!window.confirm(t('sshDeleteConfirm', { defaultValue: `Delete ${host.label}?`, name: host.label }))) return
+    if (!await confirmDialog(t('sshDeleteConfirm', { defaultValue: `Delete ${host.label}?`, name: host.label }), undefined, t('sshDelete', { defaultValue: 'Delete' }))) return
     await window.kunGui.removeRemoteSshHost(host.id)
     refresh()
   }

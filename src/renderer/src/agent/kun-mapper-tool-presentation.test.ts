@@ -69,6 +69,49 @@ describe('native parallel batch projection', () => {
   })
 })
 
+describe('task suggestion projection', () => {
+  const taskSuggestionId = 'tsg_1'
+  const taskSuggestion = { intentId: taskSuggestionId }
+  const proposal: CoreTurnItemJson = {
+    id: 'item_suggest', turnId: 'turn_1', threadId: 'thr_1', role: 'tool',
+    status: 'completed', createdAt: '2024-01-01T00:00:00.000Z', kind: 'tool_result',
+    callId: 'suggest', toolName: 'suggest_tasks', output: { taskSuggestionId, taskSuggestion }
+  }
+  const lookup: CoreTurnItemJson = {
+    ...proposal, id: 'item_lookup', turnId: 'turn_2', callId: 'lookup', toolName: 'task_suggestion_status',
+    kind: 'tool_call', status: 'running', arguments: { taskSuggestionId }, output: undefined
+  }
+
+  it('does not turn a live status lookup into a suggestion card', () => {
+    const update = runtimeProjectionActionsFromEvent({ kind: 'item_updated', seq: 1, item: lookup })
+      .find(action => action.type === 'tool_updated')
+    expect(update?.payload.meta).toMatchObject({ toolName: 'task_suggestion_status' })
+    expect(update?.payload.meta).not.toHaveProperty('taskSuggestionId')
+  })
+
+  it('keeps only the original card when replaying two lookups of the same suggestion', () => {
+    const queries = ['first', 'second'].flatMap(callId => [
+      chatBlockFromItem({ ...lookup, id: `call_${callId}`, callId, status: 'completed' })!,
+      chatBlockFromItem({ ...proposal, id: `result_${callId}`, callId, turnId: lookup.turnId,
+        toolName: lookup.toolName, output: { taskSuggestion } })!
+    ])
+    const blocks = mergeChatBlocks([chatBlockFromItem(proposal)!, ...queries])
+    expect(blocks).toHaveLength(3)
+    expect(blocks[0]).toMatchObject({ meta: { taskSuggestionId, taskSuggestion } })
+    for (const query of blocks.slice(1)) {
+      expect(query).toMatchObject({ kind: 'tool', status: 'success', meta: { toolName: lookup.toolName } })
+      expect(query).not.toHaveProperty('meta.taskSuggestionId')
+      expect(query).not.toHaveProperty('meta.taskSuggestion')
+    }
+  })
+
+  it('does not create a card from failed results or unrelated tools echoing the same payload', () => {
+    expect(chatBlockFromItem({ ...proposal, isError: true })).not.toHaveProperty('meta.taskSuggestionId')
+    expect(chatBlockFromItem({ ...proposal, status: 'failed' })).not.toHaveProperty('meta.taskSuggestionId')
+    expect(chatBlockFromItem({ ...proposal, toolName: 'echo' })).not.toHaveProperty('meta.taskSuggestionId')
+  })
+})
+
 describe('tool presentation inference', () => {
   it('prefers explicit toolKind from Kun over local heuristics', () => {
     const block = chatBlockFromItem({

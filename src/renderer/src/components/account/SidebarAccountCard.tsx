@@ -25,7 +25,6 @@ export function useKunRuntimeStatus(): { connection: KunRuntimeConnection; label
 }
 
 export type SidebarAccountCardProps = {
-  /** `mini` is the face alone, the account entry of the Focus mode row. */
   variant: 'card' | 'compact' | 'mini'
   state: KunAccountState
   open: boolean
@@ -36,10 +35,7 @@ export type SidebarAccountCardProps = {
   onLogin: () => void
 }
 
-/**
- * Keep the same trigger and portrait while the dock folds. The corner dot tracks
- * Kun's runtime, not the account's sign-in state.
- */
+/** The corner dot tracks Kun's runtime, not the account's sign-in state. */
 export function SidebarAccountCard({ variant, state, open, panelId, cardRef, triggerRef, onToggle, onLogin }: SidebarAccountCardProps): ReactElement {
   const { t } = useTranslation('common')
   const runtime = useKunRuntimeStatus()
@@ -56,7 +52,7 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
   // The one-line form has no room for the sign-in button, so its title says what a click leads to.
   const name = compact && signIn ? t('kunAccountSignInLabel') : copy.title ? t(copy.title) : user?.name || user?.email || ''
   const hint = copy.hint ? t(copy.hint) : user?.email ?? ''
-  const label = [t('kunAccountOpenMenu', { name }), compact ? '' : hint, runtime.label].filter(Boolean).join('. ')
+  const label = [t('kunAccountOpenMenu', { name }), compact || (mini && !copy.hint) ? '' : hint, runtime.label].filter(Boolean).join('. ')
   const Chevron = compact ? ChevronsUpDown : ChevronUp
   return (
     <div
@@ -77,25 +73,24 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={loading ? t('kunAccountLabel') : `${label}. ${t('kunAccountCardOpen')}`}
-        title={user ? `${user.name} · ${user.email}` : undefined}
+        title={mini ? (user ? t('kunAccountCardOpen') : name) : user ? `${user.name} · ${user.email}` : undefined}
         disabled={loading}
         onClick={onToggle}
       >
-        {loading ? (
-          <>
-            <span className="kun-account-card-skeleton is-face" aria-hidden="true" />
-            <span className="kun-account-card-text" aria-hidden="true" style={{ gap: 6 }}>
-              <span className="kun-account-card-skeleton" style={{ width: 64, height: 10 }} />
-              {compact ? null : <span className="kun-account-card-skeleton" style={{ width: 120, height: 8 }} />}
-            </span>
-          </>
+        {loading ? <span className="kun-account-card-skeleton is-face" aria-hidden="true" /> : (
+          <span className="kun-account-card-face" aria-hidden="true">
+            <AccountFace user={user} size={compact ? 22 : mini || !user ? 32 : 48} />
+            <i className="kun-account-presence" data-runtime={runtime.connection} title={runtime.label} />
+          </span>
+        )}
+        {!mini && (loading ? (
+          <span className="kun-account-card-text" aria-hidden="true" style={{ gap: 6 }}>
+            <span className="kun-account-card-skeleton" style={{ width: 64, height: 10 }} />
+            {compact ? null : <span className="kun-account-card-skeleton" style={{ width: 120, height: 8 }} />}
+          </span>
         ) : (
           <>
-            <span className="kun-account-card-face" aria-hidden="true">
-              <AccountFace user={user} size={compact ? 22 : user ? 48 : 32} />
-              <i className="kun-account-presence" data-runtime={runtime.connection} title={runtime.label} />
-            </span>
-            <span className="kun-account-card-text" aria-hidden={mini || undefined}>
+            <span className="kun-account-card-text">
               <span className="kun-account-card-name">{name}</span>
               {compact ? null : <span className="kun-account-card-hint" data-tone={copy.tone}>{hint}</span>}
             </span>
@@ -103,9 +98,9 @@ export function SidebarAccountCard({ variant, state, open, panelId, cardRef, tri
               : signIn && !compact ? null
                 : <Chevron className="kun-account-card-chevron" size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden="true" />}
           </>
-        )}
+        ))}
       </button>
-      {signIn && !compact ? (
+      {signIn && variant === 'card' ? (
         <button type="button" className="kun-account-card-login" data-badge={kunAccountBadge(state) === 'attention' || undefined} onClick={onLogin}>
           <LogIn size={13} aria-hidden="true" />{t('kunAccountSignIn')}
         </button>

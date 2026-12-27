@@ -1,6 +1,9 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
+  Aperture,
   ArrowRight,
+  Box,
+  Boxes,
   ChevronDown,
   Circle,
   Film,
@@ -19,6 +22,7 @@ import {
   Pencil,
   Redo2,
   Shapes,
+  ScanSearch,
   ShieldCheck,
   Smartphone,
   StickyNote,
@@ -31,6 +35,7 @@ import { useTranslation } from 'react-i18next'
 import { lintDesignSystem, setLastLintFindings } from '../../../design/canvas/design-lint'
 import { filterEditableRootShapeIds } from '../../../design/canvas/canvas-editability'
 import { importWorkspaceImageToCanvas } from '../../../design/canvas/canvas-image-import'
+import { useDesignModelImport } from '../../../design/use-design-model-import'
 import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
 import { createSectionFromShapes } from '../../../design/canvas/canvas-sections'
 import { useCanvasShapeStore } from '../../../design/canvas/canvas-shape-store'
@@ -70,6 +75,7 @@ import {
 type Props = {
   workspaceRoot: string
   surface?: CanvasSurface
+  iconOnly?: boolean
   /** Drawing title shown on the menu button when the host has no header of its own. */
   documentTitle?: string
   onRequestCanvasCritique?: (promptSeed: string) => void
@@ -167,7 +173,7 @@ function ToolGroupButton({
   const label = toolLabel(t, current, designSurface)
   const groupLabel = t(slot.labelKey)
   return (
-    <div className="relative flex items-center">
+    <div className="relative flex items-center" data-canvas-tool-group={slot.id}>
       <button
         type="button"
         className={canvasChromeButtonClass(Boolean(activeInGroup), compact)}
@@ -217,6 +223,7 @@ type OpenMenu = 'main' | ToolGroupId | 'agent' | 'resources' | null
 function CanvasToolbarInner({
   workspaceRoot,
   surface = 'design',
+  iconOnly = false,
   documentTitle,
   onRequestCanvasCritique,
   onExportCanvas,
@@ -250,9 +257,17 @@ function CanvasToolbarInner({
   const runAgentAction = useDesignAgentActionRunner(onRequestCanvasCritique)
   const reportError = onError ?? setFileError
   const designSurface = isDesignCanvasSurface(surface)
+  const modelImport = useDesignModelImport(`${surface}\0${workspaceRoot}\0${activeDocumentId}`)
   const slots = useMemo(() => canvasToolbarSlots(designSurface), [designSurface])
   const compact = useCanvasChromeCompact()
   const closeMenus = useCallback(() => setOpenMenu(null), [])
+  const addModel = (starterTitle?: string, presentation = false): void => {
+    if (!activeDocumentId) return
+    void modelImport.run({ workspaceRoot, documentId: activeDocumentId, starterTitle, presentation }, () => {
+      setActiveTool('select')
+      closeMenus()
+    }, reportError)
+  }
   useCanvasChromeDismiss(openMenu !== null, rootRef, closeMenus)
   const toggleMenu = (menu: Exclude<OpenMenu, null>): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
@@ -333,7 +348,7 @@ function CanvasToolbarInner({
     setActiveTool(tool)
     setOpenMenu(null)
   }
-  const openInspector = (tab: 'outline' | 'tweaks'): void => {
+  const openInspector = (tab: 'outline' | 'review' | 'tweaks'): void => {
     openCanvasInspectorTab(tab)
     setOpenMenu(null)
   }
@@ -395,7 +410,7 @@ function CanvasToolbarInner({
         title={documentTitle ?? documents.find(doc => doc.id === activeDocumentId)?.title}
         count={prototypeBoardCount}
         busy={exportBusy}
-        error={exportError}
+        error={exportError || modelImport.error || null}
         onClose={closeMenus}
         exportDesign={onExportPrototype}
         exportCanvas={onExportCanvas}
@@ -422,6 +437,26 @@ function CanvasToolbarInner({
           disabled={imageImportBusy}
           onSelect={importImage}
         />
+        {designSurface && modelImport.available && <>
+          {modelImport.presentationTitle && <CanvasChromeMenuItem
+            icon={icon(Aperture)}
+            label={t('blenderNew')}
+            disabled={modelImport.busy || !workspaceRoot || !activeDocumentId}
+            onSelect={() => addModel(modelImport.presentationTitle, true)}
+          />}
+          {modelImport.starterTitle && <CanvasChromeMenuItem
+            icon={icon(Boxes)}
+            label={t('scultaNew')}
+            disabled={modelImport.busy || !workspaceRoot || !activeDocumentId}
+            onSelect={() => addModel(modelImport.starterTitle)}
+          />}
+          <CanvasChromeMenuItem
+            icon={icon(Box)}
+            label={modelImport.label}
+            disabled={modelImport.busy || !workspaceRoot || !activeDocumentId}
+            onSelect={() => addModel()}
+          />
+        </>}
         <div className={CANVAS_CHROME_MENU_SECTION}>{t('canvasMenuView')}</div>
         <CanvasChromeMenuItem
           icon={icon(ListTree)}
@@ -449,6 +484,11 @@ function CanvasToolbarInner({
               icon={icon(Palette)}
               label={t('designContextLabel')}
               onSelect={() => openInspector('tweaks')}
+            />
+            <CanvasChromeMenuItem
+              icon={icon(ScanSearch)}
+              label={t('canvasInspectorTabReview')}
+              onSelect={() => openInspector('review')}
             />
             <CanvasChromeMenuItem
               icon={icon(ShieldCheck)}
@@ -493,12 +533,14 @@ function CanvasToolbarInner({
       <div
         className={`design-canvas-toolbar ${CANVAS_CHROME_PILL}`}
         role="toolbar"
+        aria-orientation={iconOnly ? 'vertical' : 'horizontal'}
         aria-label={t('canvasToolbarLabel')}
         data-code-canvas-titlebar={documentTitle ? 'true' : undefined}
       >
-        {designSurface ? <CanvasPageSwitcher compact={compact} /> : mainMenu}
+        {designSurface ? <CanvasPageSwitcher compact={compact} iconOnly={iconOnly} /> : mainMenu}
         {designSurface && <CanvasResources
           key={activeDocumentId ?? workspaceRoot}
+          iconOnly={iconOnly}
           compact={compact}
           open={openMenu === 'resources'}
           onToggle={() => toggleMenu('resources')}

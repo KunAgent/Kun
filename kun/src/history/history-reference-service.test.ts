@@ -67,6 +67,67 @@ async function allJson(root: string): Promise<string> {
 }
 
 describe('reference branches', () => {
+  it('cancels preview reads, pages only the selected Codex records, and rejects stale cursors', async () => {
+    const { service, path, root, threadService } = await harness()
+    const controller = new AbortController()
+    controller.abort()
+    await expect(service.preview({ path }, 'codex', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    const latest = await service.preview({ path, limit: 1 })
+    expect(latest.page.turns[0]!.items[0]).toMatchObject({ text: sourceSecret })
+    const cursor = latest.page.nextCursor
+    expect(cursor).toBeTruthy()
+    const earlier = await service.preview({ path, limit: 1, cursor })
+    expect(earlier.page.turns[0]!.items[0]).toMatchObject({ text: 'Test history' })
+    expect(earlier.page.hasMore).toBe(false)
+    expect(JSON.stringify(earlier)).not.toContain(sourceSecret)
+    await writeFile(path, fixture(root).replace(sourceSecret, 'changed source'))
+    await expect(service.preview({ path, cursor })).rejects.toThrow(/cursor/)
+    expect(JSON.stringify(await service.preview({ path }))).toContain('changed source')
+    expect(await threadService.list()).toHaveLength(0)
+  })
+
+  it('pins the exact Claude reply while allowing later turns after the selected prefix', async () => {
+    const h = await harness()
+    const service = new HistoryReferenceService({ ...h.options, enabledFor: () => true })
+    const row = (type: string, uuid: string, parentUuid: string | null, text: string) => JSON.stringify({
+      type, uuid, parentUuid, sessionId: 'demo', cwd: h.root, timestamp: nowIso(),
+      message: { role: type, content: [{ type: 'text', text }], stop_reason: 'end_turn' }
+    }) + '\n'
+    const initial = row('user', 'q', null, 'question') + row('assistant', 'a', 'q', 'first reply')
+    await writeFile(h.path, initial)
+    const pin = (await service.preview({ path: h.path }, 'claude-code')).cutoffs[0]!
+    const input = { path: h.path, sourceProvider: 'claude-code' as const, cutoffTurnId: pin.turnId,
+      cutoffVersion: pin.version, idempotencyKey: 'pin' }
+    await writeFile(h.path, initial + row('assistant', 'retry', 'q', 'replacement reply'))
+    await expect(service.createBranch(input)).rejects.toMatchObject({ code: 'history_source_changed', statusCode: 409 })
+    expect(await h.threadService.list()).toHaveLength(0)
+    expect(await service.store.reservations()).toHaveLength(0)
+    await writeFile(h.path, initial + row('user', 'next', 'a', 'later') + row('assistant', 'b', 'next', 'new reply'))
+    const { reference } = await service.createBranch(input)
+    expect(reference.id).toBe(pin.version)
+  })
+
+  it('bounds long-session options independently from the timeline and can select the oldest turn', async () => {
+    const { service, path, root } = await harness()
+    const first = fixture(root)
+    const rest = first.slice(first.indexOf('\n') + 1)
+    await writeFile(path, first + Array.from({ length: 99 }, (_, i) => rest.replaceAll('turn-test', `turn-${i}`)).join(''))
+    const latest = await service.preview({ path, limit: 12 })
+    expect(latest).toMatchObject({ cutoffStart: 60, cutoffTotal: 100 })
+    expect(latest.cutoffs).toHaveLength(40)
+    const { previewId } = latest
+    const older = await service.preview({ path, previewId, cutoffStart: 0 })
+    expect(older.page.turns).toEqual([])
+    expect(older.cutoffs).toHaveLength(40)
+    expect((await service.preview({ path, previewId, cursor: latest.page.nextCursor })).cutoffs).toEqual([])
+    const pin = older.cutoffs[0]!
+    const { reference } = await service.createBranch({ path, cutoffVersion: pin.version, cutoffTurnId: pin.turnId, idempotencyKey: 'first' })
+    expect(reference.cutoffTurnId).toBe('codex:codex-test:turn-test')
+    await writeFile(path, first.replace(sourceSecret, 'changed'))
+    await expect(service.createBranch({ path, cutoffVersion: pin.version, cutoffTurnId: pin.turnId, idempotencyKey: 'again' }))
+      .rejects.toMatchObject({ code: 'history_source_changed' })
+  })
+
   it('persists and recovers an OpenCode branch with an independent read gate', async () => {
     const h = await harness(), path = join(h.root, 'opencode.json')
     await writeFile(path, JSON.stringify({ info: { id: 'ses_service', directory: h.root, title: 'Source' }, messages: [

@@ -325,6 +325,7 @@ export class AntigravityCliRuntime implements DelegatedTurnRuntime {
     const resolveHandoffFor = (prep: typeof preparation) => resolveTurnHandoff({
       enabled: this.deps.deterministicHandoff !== false,
       preparation: prep,
+      context: { contextWindowTokens: targetWindow, instructionBlocks },
       items,
       currentTurnId: turnId,
       ownerThreadId: threadId,

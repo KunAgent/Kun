@@ -47,8 +47,8 @@ export class FileQuestionStore {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
   }
 
-  async listOpen(teamId: string): Promise<QuestionRecord[]> {
-    const file = await this.readFile(teamId)
+  async listOpen(teamId: string, strict = false): Promise<QuestionRecord[]> {
+    const file = await this.readFile(teamId, strict)
     return file.questions
       .filter((entry) => entry.state === 'open' || entry.state === 'escalated')
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
@@ -95,11 +95,11 @@ export class FileQuestionStore {
     })
   }
 
-  private async readFile(teamId: string): Promise<{ questions: QuestionRecord[] }> {
+  private async readFile(teamId: string, strict = false): Promise<{ questions: QuestionRecord[] }> {
     const file = await readAdeJson(
       adeQuestionsFile(this.dataDir, teamId),
       QuestionFileSchema,
-      () => ({ version: 1 as const, questions: [] as QuestionRecord[] })
+      () => ({ version: 1 as const, questions: [] as QuestionRecord[] }), strict
     )
     return { questions: [...file.questions] }
   }

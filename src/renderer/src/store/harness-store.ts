@@ -147,11 +147,12 @@ let pollWindowStart: number | null = null
 let retryCount = 0
 let pollGeneration = 0
 let catalogGeneration = 0
+let pendingWarmRead = false
 let now = (): number => Date.now()
 
 function anyRowDetecting(rows: AdeHarnessRow[]): boolean {
   return rows.some(
-    (row) => row.status.detecting === true || row.status.installed === 'unknown'
+    (row) => row.readinessRefreshing || row.status.detecting === true || (row.status.installed === 'unknown' && row.status.detecting !== false)
   )
 }
 
@@ -161,7 +162,7 @@ function scheduleHarnessPoll(delayMs: number): void {
   pollTimer = setTimeout(() => {
     pollTimer = null
     if (pollGeneration !== generation) return
-    void loadHarnesses(true)
+    void loadHarnesses(true, { cachedOnly: true })
   }, delayMs)
 }
 
@@ -184,23 +185,33 @@ const lastWarmRequestAt = new Map<string, number>()
  * the next turn. This replaces background refresh-ahead, which re-spawned every
  * enabled Agent CLI every few minutes while the app sat idle.
  */
-export function warmHarnessReadiness(harnessId: string): void {
-  if (harnessId === 'kun' || typeof window === 'undefined' || !window.kunGui?.runtimeRequest) return
+export function warmHarnessReadiness(harnessId: string, selection: {
+  credentialMode: string; providerId?: string; gatewayBinding?: Parameters<typeof harnessProfileKey>[0]['gatewayBinding']
+}): void {
+  if (harnessId === 'kun' || typeof window === 'undefined' || !window.kunGui?.runtimeRequest || window.kunGui.isRemoteWeb) return
   const row = useHarnessStore.getState().rows.find((entry) => entry.definition.id === harnessId)
-  const needsReadyProof = Boolean(row && row.enabled === true && readyHarnessProfiles(row).length === 0)
-  const last = lastWarmRequestAt.get(harnessId) ?? 0
-  if (!needsReadyProof && now() - last < HARNESS_WARM_MIN_INTERVAL_MS) return
-  lastWarmRequestAt.set(harnessId, now())
+  if (!row?.enabled || row.enabledProfiles?.length !== 1 || !harnessRowRunsTurns(row) || row.definition.availability === 'retired') return
+  const profile = row.enabledProfiles[0]
+  if (profile.harnessId !== harnessId || profile.credentialMode !== selection.credentialMode ||
+      harnessProfileKey(profile) !== harnessProfileKey({ ...selection, harnessId, credentialMode: profile.credentialMode })) return
+  const key = harnessProfileKey(profile)
+  const last = lastWarmRequestAt.get(key)
+  if (last !== undefined && now() - last < HARNESS_WARM_MIN_INTERVAL_MS) return
+  lastWarmRequestAt.set(key, now())
   void rendererRuntimeClient.runtimeRequest(kunHarnessWarmPath(harnessId), 'POST', '{}')
-    .then(() => {
+    .then(response => {
+      if (!response.ok) { lastWarmRequestAt.delete(key); return }
       const current = useHarnessStore.getState().rows.find((entry) => entry.definition.id === harnessId)
-      if (current && current.enabled === true && readyHarnessProfiles(current).length === 0) {
-        resetHarnessPolling()
-        void loadHarnesses(true, { waitMs: 3_000 })
-      }
+      if (!current?.enabled || current.enabledProfiles?.length !== 1 || harnessProfileKey(current.enabledProfiles[0]) !== key) return
+      const proof = current.readyProfiles?.find(entry => harnessProfileKey(entry) === key)
+      if (Date.parse(proof?.verifiedUntil ?? '') > now()) return
+      // A display-only proof can survive restart. Pick up the new handshake even if an
+      // older list request is already in flight, without triggering global discovery.
+      if (useHarnessStore.getState().rowsLoading) pendingWarmRead = true
+      else void loadHarnesses(true, { waitMs: 3_000, cachedOnly: true })
     })
     .catch(() => {
-      lastWarmRequestAt.delete(harnessId)
+      lastWarmRequestAt.delete(key)
     })
 }
 
@@ -226,7 +237,7 @@ function shouldInvalidateModelsOnRowChange(
 
 export async function loadHarnesses(
   force = false,
-  options?: { waitMs?: number }
+  options?: { waitMs?: number; cachedOnly?: boolean }
 ): Promise<void> {
   const provider = getProvider()
   if (!provider.listHarnesses) return
@@ -236,7 +247,7 @@ export async function loadHarnesses(
   const requestGeneration = ++catalogGeneration
   useHarnessStore.setState({ rowsLoading: true, rowsError: undefined })
   try {
-    const rows = await provider.listHarnesses({ ...options, includeDisabled: true })
+    const rows = await provider.listHarnesses({ ...(!force ? { cachedOnly: true } : {}), ...options, includeDisabled: true })
     if (requestGeneration !== catalogGeneration) return
     const previous = useHarnessStore.getState()
     const oldRowsById = new Map(previous.rows.map((row) => [row.definition.id, row]))
@@ -286,6 +297,11 @@ export async function loadHarnesses(
       scheduleHarnessPoll(delay)
     } else {
       resetHarnessPolling()
+    }
+  } finally {
+    if (pendingWarmRead && requestGeneration === catalogGeneration) {
+      pendingWarmRead = false
+      void loadHarnesses(true, { waitMs: 3_000, cachedOnly: true })
     }
   }
 }
@@ -674,6 +690,7 @@ export function harnessIdsWithChangedLaunchSettings(before: import('@shared/app-
 export function applyHarnessEnablementSettings(settings: import('@shared/app-settings').KunHarnessSettingsV1,
   invalidateReadiness: boolean | readonly string[] = false): void {
   catalogGeneration += 1
+  pendingWarmRead = false
   const invalidated = (id: string): boolean => invalidateReadiness === true ||
     (Array.isArray(invalidateReadiness) && invalidateReadiness.includes(id))
   useHarnessStore.setState((state) => ({ rowsLoading: false, rowsLoadedAt: undefined, rows: state.rows.map((row) => {
@@ -709,8 +726,8 @@ function scheduleReadinessExpiry(rows: AdeHarnessRow[]): void {
     useHarnessStore.setState((state) => ({ rows: state.rows.map((row) => ({ ...row,
       readyProfiles: (row.readyProfiles ?? []).filter((profile) => Date.parse(profile.expiresAt ?? '') > Date.now()) })) }))
     scheduleReadinessExpiry(useHarnessStore.getState().rows)
-    // Expired proofs must be revalidated even when the catalog's short UI cache is fresh.
-    void loadHarnesses(true)
+    // A timer must not trigger a new handshake for every installed Agent.
+    void loadHarnesses(true, { cachedOnly: true })
   }, Math.max(1, nextReadinessPoll(expirations, Date.now()) - Date.now()))
   // Catalog caches must not keep a non-browser test process alive.
   if (typeof expiryTimer === 'object' && 'unref' in expiryTimer) expiryTimer.unref()

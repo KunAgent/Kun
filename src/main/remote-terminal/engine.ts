@@ -1,6 +1,6 @@
 import { logWarn } from '../logger'
-import { RemoteTerminalService } from './session-service'
-import { spawnRemoteTerminal, terminalSupported } from './pty-host'
+import { RemoteTerminalService, type TerminalServiceDependencies } from './session-service'
+import { spawnRemoteTerminal, terminalSupported, tmuxExecutable } from './pty-host'
 import { createReplayScreens, loadTerminalScreens, type TerminalScreenFactory } from './screen'
 import { TerminalActivityIndicator } from './indicator'
 import { resolveOriginWorkspace, type RuntimeInvoke, type WorkspaceReader } from './origin-workspace'
@@ -9,10 +9,9 @@ import { resolveOriginWorkspace, type RuntimeInvoke, type WorkspaceReader } from
  * Main-process terminal engine for phone sessions.
  *
  * One service per app with real PTY and headless-screen backends behind ports,
- * a bounded sweep timer and an app-quit stop. The origin must be authorized
- * through the existing remote read, and its directory must come from the host's
- * own thread record (`readWorkspace`); a host that cannot supply one advertises
- * nothing and every open fails closed.
+ * a bounded sweep timer and an app-quit stop. A project origin requires the
+ * authorized runtime read and the host's own thread record (`readWorkspace`).
+ * An explicit standalone shell starts in the host user's home instead.
  */
 const SWEEP_MS = 5_000
 const engines = new Set<{ service: RemoteTerminalService; timer: ReturnType<typeof setInterval> }>()
@@ -22,6 +21,8 @@ export type TerminalEnginePorts = {
   invoke: RuntimeInvoke
   /** Host-side lookup of the approved project directory for that origin. */
   readWorkspace: WorkspaceReader
+  readDirectory?: TerminalServiceDependencies['readDirectory']
+  resolveFolder?: TerminalServiceDependencies['resolveFolder']
 }
 
 export function createTerminalEngine(ports: TerminalEnginePorts): RemoteTerminalService {
@@ -46,6 +47,9 @@ export function createTerminalEngine(ports: TerminalEnginePorts): RemoteTerminal
     return pending
   }
   const service = new RemoteTerminalService({
+    readDirectory: ports.readDirectory,
+    resolveFolder: ports.resolveFolder,
+    tmuxAvailable: () => Boolean(tmuxExecutable()),
     resolveOrigin: (authority, origin) => resolveOriginWorkspace(ports.invoke, ports.readWorkspace, authority, origin),
     spawn: async (spec, receive, cancelled) => {
       await ensureBackend()

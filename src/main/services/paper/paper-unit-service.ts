@@ -181,6 +181,7 @@ export function buildPaperNotesShell(
 }
 
 type PaperSourceResolution =
+  | { kind: 'metadata' }
   | { kind: 'arxiv'; arxivId: string; coolId?: string; sourceUrl?: string }
   | { kind: 'venue'; coolId: string; sourceUrl?: string }
   | { kind: 'local'; localPdfPath: string }
@@ -284,6 +285,31 @@ async function importPaperUnitUnlocked(
       if (hit) return hit
     }
     return null
+  }
+
+  // Search results already have display metadata. Saving one must work offline,
+  // even for a title-only hit or when access to the PDF is unavailable.
+  if (resolution.kind === 'metadata') {
+    const hint = options.prefetched
+    const title = hint?.title?.trim()
+    if (!title || !hint) throw new PaperUnitError('invalid-input', 'Missing search result title.')
+    const doi = hint.doi && parseDoiInput(hint.doi) || undefined
+    const arxivId = (hint.arxivId && parseArxivId(hint.arxivId)) || arxivIdFromDoi(doi) || undefined
+    const coolId = hint.coolId?.trim() || undefined
+    const sourceUrl = hint.sourceUrl && /^https?:\/\/\S+$/i.test(hint.sourceUrl) ? hint.sourceUrl : undefined
+    const pdfUrl = hint.pdfUrl && /^https:\/\/\S+$/i.test(hint.pdfUrl) ? hint.pdfUrl : undefined
+    const existing = await findExisting({ arxivId, doi, coolId, sourceUrl, title, year: hint.year })
+    if (existing) return { unitDir: existing.dir, meta: existing.meta, reused: true }
+    fetch.signal?.throwIfAborted()
+    return importPaperUnitFromMeta({
+      parentAbs,
+      slugHint: arxivId ? paperSlugForArxiv(arxivId) : `paper-${paperTitleKey(title).slice(0, 48).replace(/ /g, '-') || 'search'}`,
+      meta: {
+        title, authors: hint.authors ?? [], abstract: hint.abstract, year: hint.year, venue: hint.venue,
+        doi, arxivId, sourceUrl, pdfUrl, source: 'title-search',
+        coolPapers: coolId ? { branch: arxivId ? 'arxiv' : 'venue', id: coolId } : undefined
+      }
+    })
   }
 
   if (resolution.kind === 'local') {
@@ -688,19 +714,24 @@ export async function findPaperUnitByIds(
   const wantArxiv = canonicalArxivKey(match.arxivId, match.doi)
   const wantUrl = paperSourceUrlKey(match.sourceUrl)
   const wantTitle = match.title ? paperTitleKey(match.title) : ''
-  const identified = units.find((unit) => {
-      if (match.originalPath && sameOriginalPath(match.originalPath, unit.meta.originalPath)) return true
-      const unitArxiv = canonicalArxivKey(unit.meta.arxivId, unit.meta.doi)
-      if (wantArxiv && unitArxiv && unitArxiv === wantArxiv) return true
-      if (match.doi && unit.meta.doi?.toLowerCase() === match.doi.toLowerCase()) return true
-      if (match.coolId && unit.meta.coolPapers?.id === match.coolId) return true
-      if (wantUrl && unit.meta.sourceUrl && paperSourceUrlKey(unit.meta.sourceUrl) === wantUrl) return true
-      if (wantTitle && unit.meta.title && paperTitleKey(unit.meta.title) === wantTitle) {
-        if (!match.year || !unit.meta.year || unit.meta.year === match.year) return true
-      }
-      return false
-    })
-  if (identified) return identified
+  // An exact match in a later folder takes precedence over a same-title
+  // record. A shared landing page is not evidence against conflicting IDs.
+  let byUrl: ResolvedPaperUnit | undefined
+  let byTitle: ResolvedPaperUnit | undefined
+  for (const unit of units) {
+    const { meta } = unit
+    if (match.originalPath && sameOriginalPath(match.originalPath, meta.originalPath)) return unit
+    const unitArxiv = canonicalArxivKey(meta.arxivId, meta.doi)
+    if (wantArxiv && unitArxiv === wantArxiv) return unit
+    if (match.doi && meta.doi?.toLowerCase() === match.doi.toLowerCase()) return unit
+    if (match.coolId && meta.coolPapers?.id === match.coolId) return unit
+    if ((wantArxiv && unitArxiv) || (match.doi && meta.doi) || (match.coolId && meta.coolPapers?.id)) continue
+    if (wantUrl && meta.sourceUrl && paperSourceUrlKey(meta.sourceUrl) === wantUrl) byUrl ??= unit
+    if (wantTitle && meta.title && paperTitleKey(meta.title) === wantTitle &&
+        (!match.year || !meta.year || meta.year === match.year)) byTitle ??= unit
+  }
+  if (byUrl) return byUrl
+  if (byTitle) return byTitle
   if (match.originalPath) {
     const digest = await fileSha256(match.originalPath)
     if (digest) for (const unit of units) {

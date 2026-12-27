@@ -1,3 +1,5 @@
+import { CodeXml } from 'lucide-react'
+import { SettingsFeatureCard } from './settings-feature-card'
 import { settingsButtonClass } from './settings-button'
 import type {
   ModelProviderProfileV1
@@ -72,6 +74,7 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
       || lab.opencodeReferenceBranches?.enabled === true,
     lab.autoPlanBuild.enabled,
     graph.enabled,
+    lab.codeMode?.enabled ?? true,
     lab.projectBoard.enabled,
     lab.assistantMailbox?.enabled === true,
     computerUse.enabled,
@@ -128,6 +131,16 @@ export function LaboratorySettingsSection({ ctx }: { ctx: Record<string, any> })
           leadModel={kun.model}
           selectControlClass={selectControlClass}
           onChange={(patch) => updateKun({ graph: patch })}
+        />
+        <SettingsFeatureCard
+          icon={CodeXml}
+          tone="pink"
+          title={t('labCodeModeTitle')}
+          description={t('labCodeModeDescription')}
+          enabled={lab.codeMode?.enabled ?? true}
+          onEnabledChange={(enabled) => updateKun({ lab: { codeMode: { enabled } } })}
+          toggleLabel={t('labCodeModeTitle')}
+          enabledLabel={t('settingsIaFeatureOn')}
         />
         <ProjectBoardSettingsPanel
           t={t}

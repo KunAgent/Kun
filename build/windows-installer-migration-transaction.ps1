@@ -170,7 +170,7 @@ function Get-ShortcutSnapshot([string]$BackupRoot) {
   $index = 0
   foreach ($root in @(Get-ShortcutRoots)) {
     if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-    foreach ($path in @(Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -ErrorAction SilentlyContinue |
+    foreach ($path in @(Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -Force -ErrorAction SilentlyContinue |
         Where-Object { $names -contains $_.Name } | ForEach-Object { $_.FullName })) {
       $backup = Join-Path $BackupRoot ('shortcut-' + $index + '.lnk')
       Copy-Item -LiteralPath $path -Destination $backup -Force
@@ -181,12 +181,34 @@ function Get-ShortcutSnapshot([string]$BackupRoot) {
   return $records
 }
 
-function Remove-TransactionShortcuts {
+function Read-InstallerShortcut([string]$PathValue) {
+  Assert-NoReparsePathComponents $PathValue 'Installer shortcut'
+  # WScript.Shell can lose characters outside the system ANSI code page.
+  # Read the existing ShellLinkObject without resolving, launching or saving it.
+  $folder = (New-Object -ComObject Shell.Application).NameSpace([IO.Path]::GetDirectoryName($PathValue))
+  $item = $folder.ParseName([IO.Path]::GetFileName($PathValue))
+  if (-not $item.IsLink) { throw 'Expected a shell shortcut.' }
+  $link = $item.GetLink
+  return @{ TargetPath = [string]$link.Path; Arguments = [string]$link.Arguments }
+}
+
+function Test-InstallerShortcut([string]$PathValue, [string]$Executable) {
+  try {
+    $link = Read-InstallerShortcut $PathValue
+    return [string]::IsNullOrWhiteSpace($link.Arguments) -and (Test-PathEqual $link.TargetPath $Executable)
+  } catch {
+    # Unknown or user-managed shortcuts are never cleanup candidates.
+    return $false
+  }
+}
+
+function Remove-TransactionShortcuts([string]$Executable) {
   foreach ($root in @(Get-ShortcutRoots)) {
-    if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-    foreach ($path in @(Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -ErrorAction Stop |
-        Where-Object { @('Kun.lnk', 'DeepSeek GUI.lnk') -contains $_.Name })) {
-      Remove-Item -LiteralPath $path.FullName -Force -ErrorAction Stop
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+    foreach ($path in @(Get-ChildItem -LiteralPath $root -Filter 'Kun.lnk' -File -Recurse -ErrorAction SilentlyContinue)) {
+      if (Test-InstallerShortcut $path.FullName $Executable) {
+        Remove-Item -LiteralPath $path.FullName -Force -ErrorAction Stop
+      }
     }
   }
 }
@@ -198,12 +220,15 @@ function Assert-ShortcutPathAuthorized([string]$PathValue) {
   throw "The shortcut recovery path is outside the authorized shell roots: $PathValue"
 }
 
-function Restore-ShortcutSnapshot($Records) {
-  Remove-TransactionShortcuts
+function Restore-ShortcutSnapshot($Records, [string]$Target) {
+  Remove-TransactionShortcuts (Join-Path $Target (Get-ExpectedApplicationExecutable))
   foreach ($record in @($Records)) {
     if (@($record.PSObject.Properties).Count -eq 0) { continue }
     $path = Normalize-FullPath ([string]$record.Path)
     Assert-ShortcutPathAuthorized $path
+    # Never overwrite a shortcut that was changed independently during installation.
+    if (Test-Path -LiteralPath $path) { continue }
+    Assert-NoReparsePathComponents $path 'Shortcut restore destination'
     $backup = Normalize-FullPath ([string]$record.Backup)
     if (-not (Test-Path -LiteralPath $backup -PathType Leaf)) {
       throw "A shortcut recovery file is missing: $backup"
@@ -298,7 +323,7 @@ function Read-TrustedUpdateTransaction {
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
   Assert-UpdateTransactionStorage
   if (Test-ReparsePoint $path) { throw "The update transaction is a reparse point: $path" }
-  $transaction = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  $transaction = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
   if ([int]$transaction.SchemaVersion -ne 4) { throw 'The automatic update transaction schema is unsupported.' }
   if (-not [string]::Equals([string]$transaction.AppGuid, (Get-JournalAppGuid), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'The automatic update transaction application identity does not match.'
@@ -479,8 +504,7 @@ function Assert-PackagedInstallPayloadAt([string]$Root) {
 }
 
 function Test-ShortcutTarget([string]$PathValue, [string]$ExpectedExecutable) {
-  $shell = New-Object -ComObject WScript.Shell
-  $shortcut = $shell.CreateShortcut($PathValue)
+  $shortcut = Read-InstallerShortcut $PathValue
   return Test-PathEqual ([string]$shortcut.TargetPath) $ExpectedExecutable
 }
 
@@ -617,7 +641,7 @@ function Invoke-RollbackUpdateTransaction {
       $hive = Open-TransactionRegistryHive ([string]$record.Hive)
       try { Restore-RegistryTree $hive $record.Snapshot $recordPath } finally { $hive.Dispose() }
     }
-    Restore-ShortcutSnapshot $transaction.Shortcuts
+    Restore-ShortcutSnapshot $transaction.Shortcuts $transaction.Target
     Restore-UserPathSnapshot $transaction.UserPath
     foreach ($path in @(
       ([string]$transaction.StageRoot),
@@ -649,12 +673,28 @@ function Resolve-UpdateHealthToken {
   Write-InstallerResult ([string]$transaction.HealthToken)
 }
 
-function Remove-LegacyTransactionShortcuts {
-  foreach ($root in @(Get-ShortcutRoots)) {
-    if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-    foreach ($path in @(Get-ChildItem -LiteralPath $root -Filter 'DeepSeek GUI.lnk' -File -Recurse -Force)) {
-      Remove-Item -LiteralPath $path.FullName -Force
-    }
+function Get-ShortcutContentHash([string]$PathValue) {
+  # Windows PowerShell may inherit a PowerShell 7 module path without Get-FileHash.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [IO.File]::OpenRead($PathValue)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)) }
+    finally { $stream.Dispose() }
+  } finally { $sha.Dispose() }
+}
+
+function Remove-LegacyTransactionShortcuts($Transaction) {
+  # Do not rescan the desktop: only unchanged links with a recoverable backup qualify.
+  $executable = Join-Path $Transaction.Source 'DeepSeek GUI.exe'
+  foreach ($record in @($Transaction.Shortcuts)) {
+    if ($null -eq $record) { continue }
+    $path = Normalize-FullPath ([string]$record.Path)
+    if ((Split-Path -Leaf $path) -ne 'DeepSeek GUI.lnk') { continue }
+    Assert-ShortcutPathAuthorized $path
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+    if (-not (Test-InstallerShortcut $path $executable)) { continue }
+    if ((Get-ShortcutContentHash $path) -ne (Get-ShortcutContentHash $record.Backup)) { continue }
+    Remove-Item -LiteralPath $path -Force -ErrorAction Stop
   }
 }
 
@@ -666,7 +706,7 @@ function Invoke-CommitUpdateTransaction {
     $transaction = Set-UpdateTransactionPhase $transaction 'cleanup_pending'
     Invoke-InstallerFaultPoint 'commit.after_journal'
   }
-  Remove-LegacyTransactionShortcuts
+  Remove-LegacyTransactionShortcuts $transaction
   # Retain payload, registry/PATH, shortcut and journal recovery artifacts
   # through the first complete application startup. FinalizeUpdateTransaction
   # performs this cleanup only after the runtime health handshake succeeds.

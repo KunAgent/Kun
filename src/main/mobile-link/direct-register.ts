@@ -10,7 +10,7 @@ import { DIRECT_LINK_CHANNELS as channels } from '../../shared/direct-link'
 import { directOwner } from './direct-owner'
 import { createDesktopEngine } from '../remote-desktop/engine'
 import { createTerminalEngine } from '../remote-terminal/engine'
-import { createRuntimeOriginWorkspace } from './terminal-origin'
+import { createRuntimeOriginWorkspace, createRuntimeTerminalDirectory } from './terminal-origin'
 import { createSimulatorEngine } from '../remote-simulator/engine'
 import { logWarn } from '../logger'
 
@@ -26,10 +26,10 @@ export function registerDirectLink(options: RegisterAppIpcHandlersOptions, base:
     if (!response.ok || !authority.current()) throw Error('AUTHORIZATION_REJECTED')
     return JSON.parse(response.body)
   }
-  const desktop = createDesktopEngine(async () => host.iceServers(), async (authority, resource) => {
+  const desktop = createDesktopEngine(async authority => (await host.iceConfiguration(authority.authorizationId)).iceServers, async (authority, resource) => {
     await invoke({ method: `${resource.kind}.history`, params: resource.kind === 'code' ? { threadId: resource.id } : { agentId: resource.id } }, authority)
   })
-  const terminal = createTerminalEngine({ invoke, readWorkspace: createRuntimeOriginWorkspace(options) })
+  const terminal = createTerminalEngine({ invoke, readWorkspace: createRuntimeOriginWorkspace(options), readDirectory: createRuntimeTerminalDirectory(options) })
   const simulatorOrigin = createRuntimeOriginWorkspace(options)
   const simulator = createSimulatorEngine(async (origin, authority) => {
     if (!await simulatorOrigin(origin, authority)) throw Error('SIMULATOR_ORIGIN_UNAVAILABLE')
@@ -57,7 +57,7 @@ export function registerDirectLink(options: RegisterAppIpcHandlersOptions, base:
   ipcMain.handle(channels.status, event => { assertTrustedWorkbenchSender(event, options.getMainWindow); return host.status() })
   ipcMain.handle(channels.retry, async event => { assertTrustedWorkbenchSender(event, options.getMainWindow); await host.restore(); return host.status() })
   ipcMain.handle(channels.configure, (event, value) => { assertTrustedWorkbenchSender(event, options.getMainWindow); return host.configure(value) })
-  ipcMain.handle(channels.pair, (event, scopes) => { assertTrustedWorkbenchSender(event, options.getMainWindow); return host.pair(scopes) })
+  ipcMain.handle(channels.pair, (event, scopes, relay) => { assertTrustedWorkbenchSender(event, options.getMainWindow); return host.pair(scopes, relay === true) })
   ipcMain.handle(channels.revoke, (event, id) => { assertTrustedWorkbenchSender(event, options.getMainWindow); return host.revoke(id) })
   app.once('before-quit', () => { observed = true; release(); ending?.(); owner = null; void host.endSession() })
   return host

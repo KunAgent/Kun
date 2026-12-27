@@ -1,4 +1,5 @@
 import type { ActivityRow } from '@shared/activity-row'
+import { collaborationSource } from './activity-selectors'
 import { displayBucket } from '@shared/activity-display'
 
 /**
@@ -108,7 +109,7 @@ export function selectSessionExecutionSummary(
   }
 
   for (const row of rows) {
-    if (row.visibility === 'archived') continue
+    if (row.visibility === 'archived' || collaborationSource(row) === 'retrieval') continue
     // Restored facts await confirmation, so they must not drive a live spinner.
     if (row.restoredUnconfirmed) {
       counts.unconfirmed += 1

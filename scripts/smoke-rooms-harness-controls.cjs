@@ -21,7 +21,13 @@ async function verifyRoomsHarnessReadiness({ page, poll, runtimeRequest }) {
   assert.equal(result.handshake?.agent?.name, 'Devin offline fixture')
   assert.equal(result.handshake.models, undefined, 'Readiness must not create a session to discover models')
   assert.equal(result.trial, undefined, 'Readiness must not run a model trial')
-  assert.deepEqual((await row()).readyProfiles.map(({ expiresAt: _expiresAt, readiness: _readiness, ...profile }) => profile), [ROOMS_HARNESS_PROFILE])
+  const ready = (await row()).readyProfiles
+  assert.equal(ready.length, 1)
+  const { expiresAt, verifiedUntil, negotiated, readiness, ...profile } = ready[0]
+  assert.deepEqual(profile, ROOMS_HARNESS_PROFILE)
+  assert.equal(readiness?.usable, true)
+  assert.ok(Date.parse(verifiedUntil) > Date.now() && Date.parse(verifiedUntil) <= Date.parse(expiresAt))
+  assert.deepEqual(negotiated, { protocolVersion: 1, nativeResume: true })
   return result
 }
 

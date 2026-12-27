@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeAssistantTextItem, makeToolResultItem, makeUserItem } from '../../domain/item.js'
+import { readItemPageFromJsonl } from './file-session-item-page-scan.js'
 import { FileSessionItemIndex } from './file-session-item-index.js'
 import { ItemIndexView, ItemIndexViewCache } from './file-session-item-index-view.js'
 
@@ -33,6 +34,37 @@ async function harness(threadId = 'thread_cache'): Promise<{
 }
 
 describe('FileSessionItemIndex rebuild', () => {
+  it('scans a captured prefix and rebuilds multi-chunk records without concatenating every prefix', async () => {
+    const h = await harness()
+    const message = (id: string, text: string) => JSON.stringify(makeAssistantTextItem({
+      id, text, threadId: h.threadId, turnId: 'turn', status: 'completed'
+    }))
+    const first = message('a', '界🙂'.repeat(350_000))
+    const tail = message('b', 'next 界🙂')
+    const prefix = `${first}\n\n${tail}`
+    const source = `${prefix}\n${message('c', 'later')}\n`
+    await writeFile(h.sourcePath, source)
+    const options = { maxItems: 4, maxBytes: 64 * 1024 }
+    const scanned = await readItemPageFromJsonl(await open(h.sourcePath, 'r'), Buffer.byteLength(prefix), options)
+    expect(scanned.items.map((item) => item.id)).toEqual(['a', 'b'])
+    const concat = Buffer.concat
+    let copied = 0
+    const spy = vi.spyOn(Buffer, 'concat').mockImplementation((parts, length) => {
+      const result = concat(parts, length)
+      copied += result.length
+      return result
+    })
+    try {
+      expect(await h.index.rebuild(h)).toMatchObject({ rawCount: 3, uniqueCount: 3 })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(copied).toBeLessThan(2 * Buffer.byteLength(source))
+    h.index.clear()
+    const indexed = await h.index.loadPage({ ...h, options: { ...options, before: 'c' } })
+    expect(indexed).toEqual(scanned)
+  })
+
   it('holds the source read lease across scanning and source validation', async () => {
     const h = await harness('thread_1')
     const item = makeToolResultItem({
@@ -261,6 +293,19 @@ describe('ItemIndexViewCache bounds', () => {
     await hydrating
     expect(cache.get('a', identity, 1)).toBeDefined()
     expect(cache.stats()).toMatchObject({ hydrations: 1 })
+  })
+
+  it('does not join or publish an invalidated read when the same source is reopened', async () => {
+    const cache = new ItemIndexViewCache()
+    let release!: (view: ItemIndexView) => void
+    const old = cache.hydrate('a', identity, 1, () => new Promise((resolve) => { release = resolve }))
+    cache.clearSource('a')
+    const fresh = rowView('fresh')
+    const reopened = cache.hydrate('a', identity, 1, async () => fresh)
+    release(rowView('old'))
+    await old
+    expect(await reopened).toBe(fresh)
+    expect(cache.get('a', identity, 1)).toBe(fresh)
   })
 
   it('does not retain a single entry above the byte budget', () => {

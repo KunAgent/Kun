@@ -17,12 +17,15 @@ const definitions = [
     description: 'List canonical execution tasks with filtering and revision-bound pagination. runnable selects dependency-ready work without starting it. Inspect this after resume; interrupted legacy tasks require explicit recovery. Goals and cross-conversation commitments remain separate.' }
 ] as const
 
-export function buildExecutionTaskLocalTools(service: ExecutionTaskService): LocalTool[] {
+export function buildExecutionTaskLocalTools(
+  service: ExecutionTaskService, mode: 'auto' | 'always' = 'auto'
+): LocalTool[] {
   return definitions.map((definition) => {
     const inputSchema = z.toJSONSchema(definition.schema, { io: 'input', target: 'draft-07', reused: 'inline' }) as Record<string, unknown>
     delete inputSchema.$schema
     return LocalToolHost.defineTool({ name: definition.name, description: definition.description, inputSchema,
       policy: 'auto', toolKind: 'tool_call',
+      shouldAdvertise: context => mode === 'always' || context.executionTaskToolsRequested === true,
       ...(['task_get', 'task_list'].includes(definition.name) ? { sideEffect: 'read-only' as const } : {}),
       execute: async (raw, context) => {
         try {

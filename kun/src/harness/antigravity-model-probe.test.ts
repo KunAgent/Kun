@@ -26,6 +26,17 @@ describe('Antigravity model probe', () => {
     expect((await probe.probeCatalog(ANTIGRAVITY_DEFINITION)).models).toEqual(['gemini-3.1-pro'])
     expect(spawn).toHaveBeenCalledOnce()
   })
+  it('does not persist a late listing after invalidation', async () => {
+    const onCatalog = vi.fn()
+    const probe = new AntigravityModelProbe({ onCatalog, resolve: async () => '/bin/agy',
+      spawn: async () => ({ stdout: LIST, stderr: '', exitCode: 0, timedOut: false }) })
+    const old = probe.probe(ANTIGRAVITY_DEFINITION)
+    probe.invalidate()
+    expect(await old).toEqual([])
+    expect(onCatalog).not.toHaveBeenCalled()
+    expect(probe.peek(ANTIGRAVITY_DEFINITION)).toBeUndefined()
+  })
+
   it('reports successful listings only', async () => {
     const onCatalog = vi.fn()
     const listing = new AntigravityModelProbe({ onCatalog, resolve: async () => '/bin/agy',

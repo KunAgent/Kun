@@ -6,9 +6,9 @@ import { z } from 'zod'
 import {
   CanvasBoardError,
   CanvasBoardStore,
+  canvasAnimationSchema,
   summarizeElements,
-  type CanvasBoard,
-  type CanvasOperation
+  type CanvasBoard
 } from './canvas-board-store'
 
 export const CANVAS_RESOURCE_URI = 'ui://kun-canvas/index.html'
@@ -105,6 +105,12 @@ const operationSchema = z.union([
   z.object({ op: z.literal('delete'), id: z.string().min(1).max(64) }).strict()
 ])
 
+const ANIMATION_GUIDE = 'For dynamic architecture diagrams or animated request/data flows, use animation with ordered steps ' +
+  'to trace the flow across stable node and arrow ids, e.g. { steps: [{ targets: ["api", "to_db"], durationMs: 800 }, ' +
+  '{ targets: ["db"], durationMs: 600 }] }. Targets in each step play together; use distinct live ids per step, 120 seconds total max. ' +
+  'Optional animation.particles (boolean) traces each targeted connector from its start to end; animation.autoFocus (boolean) follows each step with the camera. ' +
+  'Use particles: true and autoFocus: true for guided data-flow demos. Users can export MP4, GIF or animated SVG in Present mode. Omit animation for static diagrams.'
+
 const ELEMENT_GUIDE = 'Elements are Excalidraw skeletons: { id?, type: rectangle|ellipse|diamond|text|arrow|line|frame, x, y, width?, height?, ' +
   'text? (text elements), label?: { text } (shapes and arrows), strokeColor?, backgroundColor?, fillStyle?: solid|hachure|cross-hatch, ' +
   'strokeWidth?, strokeStyle?: solid|dashed|dotted, roughness?: 0|1|2, fontSize?, points?: [[x, y], ...] (lines and arrows) }. ' +
@@ -142,10 +148,14 @@ export function createCanvasMcpServer(options: LaunchOptions): McpServer {
 
   server.registerTool('canvas_create', {
     title: 'Create canvas',
-    description: `Create an editable whiteboard canvas that opens in the Kun App panel, where the user can edit it too. ${ELEMENT_GUIDE}`,
-    inputSchema: { title: z.string().min(1).max(120), elements: z.array(skeletonSchema).max(500).optional() },
+    description: `Create an editable whiteboard canvas that opens in the Kun App panel, where the user can edit it too. ${ANIMATION_GUIDE} ${ELEMENT_GUIDE}`,
+    inputSchema: {
+      title: z.string().min(1).max(120),
+      elements: z.array(skeletonSchema).max(500).optional(),
+      animation: canvasAnimationSchema.optional()
+    },
     _meta: uiMeta(['model', 'app'])
-  }, async ({ title, elements }) => guard(async () => boardResult(await store.create(title, elements ?? []), 'Created the canvas.')))
+  }, async ({ title, elements, animation }) => guard(async () => boardResult(await store.create(title, elements, animation), 'Created the canvas.')))
 
   server.registerTool('canvas_open', {
     title: 'Open canvas',
@@ -156,34 +166,36 @@ export function createCanvasMcpServer(options: LaunchOptions): McpServer {
 
   server.registerTool('canvas_read', {
     title: 'Read canvas',
-    description: 'Read the latest revision of a canvas as compact element summaries (the user may have edited it). Optionally limit to elementIds.',
+    description: 'Read the latest revision of a canvas with compact element summaries and any animation. Optional elementIds filters only the elements.',
     inputSchema: { boardId: z.string().min(1).max(64), elementIds: z.array(z.string().max(64)).max(500).optional() },
     annotations: { readOnlyHint: true }
   }, async ({ boardId, elementIds }) => guard(async () => {
     const board = await store.read(boardId)
     const elements = summarizeElements(board.elements, elementIds)
-    return {
-      content: [{ type: 'text' as const, text: JSON.stringify({ boardId, title: board.title, revision: board.revision, elements }) }],
-      structuredContent: { boardId, title: board.title, revision: board.revision, elements }
+    const summary = {
+      boardId, title: board.title, revision: board.revision, elements,
+      ...(board.animation ? { animation: board.animation } : {})
     }
+    return { content: [{ type: 'text' as const, text: JSON.stringify(summary) }], structuredContent: summary }
   }))
 
   server.registerTool('canvas_apply', {
     title: 'Edit canvas',
-    description: `Apply element operations to a canvas by id without redrawing it. Read it first and pass expectedRevision; ` +
-      `reuse operationId when retrying. Operations: { op: "add", element } | { op: "update", id, props } | { op: "delete", id }. ${ELEMENT_GUIDE}`,
+    description: `Edit a canvas by id without redrawing it. Read it first and pass expectedRevision; reuse operationId when retrying. ` +
+      `Provide operations, animation, or both. Animation replaces the sequence using post-edit ids; omit to preserve it or pass { steps: [] } to clear. ` +
+      `${ANIMATION_GUIDE} Operations: { op: "add", element } | { op: "update", id, props } | { op: "delete", id }. ${ELEMENT_GUIDE}`,
     inputSchema: {
       boardId: z.string().min(1).max(64),
       expectedRevision: z.number().int().positive(),
       operationId: z.string().min(1).max(128).optional(),
-      operations: z.array(operationSchema).min(1).max(500)
+      operations: z.array(operationSchema).max(500).optional(),
+      animation: canvasAnimationSchema.optional()
     },
     _meta: uiMeta(['model', 'app'])
-  }, async ({ boardId, expectedRevision, operationId, operations }) => guard(async () => {
-    const { board, replayed } = await store.apply({
-      boardId, expectedRevision, ...(operationId ? { operationId } : {}), operations: operations as CanvasOperation[]
-    })
-    return boardResult(board, replayed ? 'The operation was already applied.' : `Applied ${operations.length} operations.`)
+  }, async (input) => guard(async () => {
+    const { board, replayed } = await store.apply(input)
+    const message = input.operations?.length ? `Applied ${input.operations.length} operations.` : 'Updated canvas animation.'
+    return boardResult(board, replayed ? 'The operation was already applied.' : message)
   }))
 
   server.registerTool('canvas_list', {

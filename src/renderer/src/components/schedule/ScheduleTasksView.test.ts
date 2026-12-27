@@ -94,6 +94,17 @@ describe('ScheduleTasksView helpers', () => {
     }), t, now)).toBeNull()
   })
 
+  it('only accepts bounded web watches for recurring schedules', () => {
+    const watched = task('watch', { schedule: { ...task('base').schedule, kind: 'daily' },
+      webWatch: { urls: [' https://example.org/docs ', ''] } })
+    expect(validateScheduledTaskDraft(watched, t)).toBeNull()
+    for (const urls of [[], ['file:///local'], ['https://name:pass@example.org'], Array(6).fill('https://example.org')]) {
+      expect(validateScheduledTaskDraft({ ...watched, webWatch: { urls } }, t)).toBe('readerWatchInvalid')
+    }
+    watched.schedule.kind = 'manual'
+    expect(validateScheduledTaskDraft(watched, t)).toBe('readerWatchInvalid')
+  })
+
   it('filters and sorts tasks by next run before updated time', () => {
     const tasks = [
       task('older', { updatedAt: '2026-06-01T00:00:00.000Z' }),

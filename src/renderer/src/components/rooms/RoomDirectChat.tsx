@@ -1,43 +1,43 @@
-import { useEffect, useRef, useState } from 'react'
-import { WorkbenchActiveChip } from './WorkbenchActiveChip'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { RoomDirectImConnections } from './RoomDirectImConnections'
 import {
   AlarmClock,
   BookUser,
   Brain,
   ChevronDown,
   CircleAlert,
+  Clock,
   Cpu,
   Eraser,
+  FolderOpen,
+  Folders,
+  IdCard,
+  ListTodo,
   Menu,
   MoreHorizontal,
+  PanelLeft,
+  PanelRight,
+  PanelRightOpen,
   PlugZap,
   Radar,
   RotateCcw,
+  Search,
+  SlidersHorizontal,
   Trash2,
   UserX,
   X,
   type LucideIcon
 } from 'lucide-react'
-import {
-  KubaiClock as Clock,
-  KubaiFolderOpen as FolderOpen,
-  KubaiFolders as Folders,
-  KubaiIdBadge as IdCard,
-  KubaiListTodo as ListTodo,
-  KubaiPanelLeft as PanelLeft,
-  KubaiPanelRight as PanelRight,
-  KubaiPanelRight as PanelRightOpen,
-  KubaiSearch as Search,
-  KubaiSliders as SlidersHorizontal
-} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity, Room } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
 import { RoomPopover } from './RoomPopover'
-import { RailReopenButton } from '../workbench/rail-collapse'
+import { RailReopenButton, useRailCollapseStore } from '../workbench/rail-collapse'
+import { isRemoteWeb } from '../../lib/remote-mobile'
 import { RoomExecutionGates } from './RoomTaskGates'
 import { agentPath, useAgentResource } from './agent-client'
 import { roomPath, roomRequestId, roomsRequest } from './rooms-client'
+import { AgentRecoveryNotice } from '../chat/AgentRecoveryNotice'
 import { modelLabel, type AgentModels } from './AgentModelSettings'
 import type { ConversationRemoval } from './agent-chat-removal'
 import './rooms-direct.css'
@@ -116,9 +116,10 @@ export function useDirectChat(room: Room | null, onUpdated: () => Promise<void>)
 export function RoomNoticeDismiss({ onDismiss }: { onDismiss: () => void }) {
   const { t } = useTranslation('common')
   return <button type="button" className="rooms-notice-dismiss" aria-label={t('roomsDismissNotice')} title={t('roomsDismissNotice')}
-    onClick={onDismiss}><X size={13} aria-hidden="true" /></button>
+    onClick={onDismiss}><X size={14} aria-hidden="true" /></button>
 }
-export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile, onInfo, onRemove, onModels, onFiles, onReminders, onReset, onConnect, onApps, onTasks, onLookAround, onSession, sessionOpen, sessionDisabled, embedded = false, onToggleLeftSidebar, onManageAgents, onMemory, memoryOpen = false, pendingMemoryCount = 0, onAutomations, automationsOpen = false, appsStatus }: {
+export function RoomDirectHeader({ room, watchEntry, models, onSidebar, onSearch, onProfile, onInfo, onRemove, onModels, onFiles, onReminders, onReset, onConnect, onApps, onTasks, onLookAround, onSession, sessionOpen, sessionDisabled, embedded = false, onToggleLeftSidebar, onManageAgents, onMemory, memoryOpen = false, pendingMemoryCount = 0, onAutomations, automationsOpen = false, appsStatus }: {
+  watchEntry?: ReactNode
   room: Room; models?: AgentModels | null; onSidebar: () => void; onSearch: () => void; onProfile: () => void; onModels: () => void
   onInfo?: () => void; onRemove?: (removal: ConversationRemoval) => void
   onFiles: () => void; onReminders: () => void; onReset: () => void; onConnect: () => void; onApps?: () => void; onTasks: () => void; onLookAround?: () => void
@@ -130,6 +131,9 @@ export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile,
 }) {
   const { t } = useTranslation('common')
   const member = room.members[0]
+  // The right rail already carries these tools; the header stands in only while there is no rail.
+  const railCollapsed = useRailCollapseStore((state) => state.collapsed)
+  const showTools = !embedded || railCollapsed || isRemoteWeb()
   const loaded = useAgentResource<AgentModels>(
     models !== undefined || !member.participantAgentId ? null : agentPath(member.participantAgentId) + '/models'
   )
@@ -154,33 +158,31 @@ export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile,
   ]
   return <header className="rooms-main-titlebar rooms-header direct-header">
     {embedded ? <button className="rooms-icon-button" aria-label={t('sidebarToggle')} onClick={onToggleLeftSidebar}><PanelLeft size={18} /></button>
-      : <button className="rooms-icon-button rooms-sidebar-toggle" aria-label={t('roomsLabel')} onClick={onSidebar}><Menu size={19} /></button>}
+      : <button className="rooms-icon-button rooms-sidebar-toggle" aria-label={t('roomsLabel')} onClick={onSidebar}><Menu size={18} /></button>}
     <button className="direct-chat-title" title={onInfo ? t('conversationViewAgentInfo') : undefined} onClick={onInfo ?? onProfile}><RoomAvatar member={member} label={member.displayName} size={36} /><span className="direct-chat-title-text"><strong>{member.displayName}</strong>{!embedded ? <small>{engineModel ?? modelLabel(current?.main)}</small> : null}</span></button>
-    {embedded ? <span className="rooms-private-badge">{t('agentPrivateChatLabel')}</span> : null}
     {embedded ? <button className="direct-workspace-control" onClick={onConnect} title={room.privateWorkspace ?? t('agentPrivateWorkspace')}>
-      <FolderOpen size={14} /><span>{room.privateWorkspace?.replaceAll('\\', '/').split('/').at(-1) ?? t('agentPrivateWorkspace')}</span><ChevronDown size={12} /></button> : null}
-    {embedded && onApps && appsStatus && (appsStatus.connected > 0 || appsStatus.needsAuth > 0) ? (
-      <button type="button" className={`direct-connectors-pill${appsStatus.needsAuth > 0 ? ' is-attention' : ''}`}
+      <FolderOpen size={14} /><span>{room.privateWorkspace?.replaceAll('\\', '/').split('/').at(-1) ?? t('agentPrivateWorkspace')}</span><ChevronDown size={14} /></button> : null}
+    <div className="direct-header-spacer" />
+    {watchEntry}
+    {embedded && onApps && appsStatus && appsStatus.needsAuth > 0 ? (
+      <button type="button" className="direct-connectors-pill is-attention"
         onClick={onApps} title={t('roomsAppsTitle')}>
-        <span className="direct-connectors-dot" aria-hidden="true" />
-        <PlugZap size={12} aria-hidden="true" />
-        <span>
-          {appsStatus.needsAuth > 0
-            ? t('directHeaderAppsNeedsAuth', { count: appsStatus.needsAuth })
-            : t('directHeaderAppsConnected', { count: appsStatus.connected })}
-        </span>
+        <PlugZap size={14} aria-hidden="true" />
+        <span>{t('directHeaderAppsNeedsAuth', { count: appsStatus.needsAuth })}</span>
       </button>
     ) : null}
-    <WorkbenchActiveChip roomId={room.id} />
-    <div className="direct-header-spacer" />
-    {!coding && onMemory ? <button type="button" className="rooms-icon-button is-companion-toggle"
+    {embedded && member.participantAgentId && typeof window !== 'undefined' && !window.kunGui?.isRemoteWeb &&
+      typeof window.kunGui?.personalAgentIm === 'function' ? (
+      <RoomDirectImConnections key={`${room.id}:${member.participantAgentId}`} roomId={room.id} name={member.displayName} />
+    ) : null}
+    {showTools && !coding && onMemory ? <button type="button" className="rooms-icon-button is-companion-toggle"
       data-header-tool="memory"
       aria-label={t('rightPanelAgentMemory')} title={t('rightPanelAgentMemory')}
       aria-pressed={memoryOpen} onClick={onMemory}>
       <Brain size={18} />
       {pendingMemoryCount > 0 ? <span className="direct-header-badge" aria-hidden="true">{pendingMemoryCount > 9 ? '9+' : pendingMemoryCount}</span> : null}
     </button> : null}
-    {!coding && onAutomations ? <button type="button" className="rooms-icon-button is-companion-toggle"
+    {showTools && !coding && onAutomations ? <button type="button" className="rooms-icon-button is-companion-toggle"
       data-header-tool="automations"
       aria-label={t('rightPanelRoomAutomations')} title={t('rightPanelRoomAutomations')}
       aria-pressed={automationsOpen} onClick={onAutomations}>
@@ -188,20 +190,20 @@ export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile,
     </button> : null}
     {onManageAgents ? <button type="button" className="rooms-icon-button" aria-label={t('directManageAllAgents')} title={t('directManageAllAgents')} onClick={onManageAgents}><SlidersHorizontal size={18} /></button> : null}
     <button className="rooms-icon-button" aria-label={t('roomsSearchMessages')} onClick={onSearch}><Search size={18} /></button>
-    <button type="button" className="rooms-icon-button is-session-toggle" aria-label={t('roomsViewAgentSession')}
+    {showTools ? <button type="button" className="rooms-icon-button is-session-toggle" aria-label={t('roomsViewAgentSession')}
       title={`${t('roomsViewAgentSession')} (${typeof navigator !== 'undefined' && /mac/i.test(navigator.platform ?? '') ? '⌘.' : 'Ctrl+.'})`}
-      aria-pressed={sessionOpen} disabled={sessionDisabled} onClick={onSession}><PanelRight size={18} /></button>
-    <RoomPopover label={t('roomsMoreActions')} trigger={<MoreHorizontal size={20} />} align="end" width={256} maxHeight={560} className="rooms-icon-button">
+      aria-pressed={sessionOpen} disabled={sessionDisabled} onClick={onSession}><PanelRight size={18} /></button> : null}
+    <RoomPopover label={t('roomsMoreActions')} trigger={<MoreHorizontal size={16} />} align="end" width={256} maxHeight={560} className="rooms-icon-button">
       {(close) => <div className="rooms-menu-list conversation-menu">
         {menuItems.map((item, index) => item ? <button type="button" key={item.id} data-conversation-action={item.id}
-          onClick={() => { close(); item.run() }}><item.icon size={15} aria-hidden="true" /><span>{item.label}</span></button>
+          onClick={() => { close(); item.run() }}><item.icon size={16} aria-hidden="true" /><span>{item.label}</span></button>
           : <hr key={'separator-' + index} />)}
         {onRemove ? <>
           <hr />
           <button type="button" className="is-danger" data-conversation-action="conversation" onClick={() => { close(); onRemove('conversation') }}>
-            <Trash2 size={15} aria-hidden="true" /><span>{t('conversationDeleteChat')}</span></button>
+            <Trash2 size={16} aria-hidden="true" /><span>{t('conversationDeleteChat')}</span></button>
           {member.participantAgentId ? <button type="button" className="is-danger" data-conversation-action="agent"
-            onClick={() => { close(); onRemove('agent') }}><UserX size={15} aria-hidden="true" /><span>{t('conversationDeleteAgent')}</span></button> : null}
+            onClick={() => { close(); onRemove('agent') }}><UserX size={16} aria-hidden="true" /><span>{t('conversationDeleteAgent')}</span></button> : null}
         </> : null}
       </div>}
     </RoomPopover>
@@ -245,11 +247,19 @@ export function RoomDirectProgress({ room, state, onRun, openRunId, onModels, ac
     window.addEventListener('focus', acknowledge)
     return () => window.removeEventListener('focus', acknowledge)
   }, [room.id, unseenFailure])
+  const recovery = !active && !room.deletedAt && !room.archivedAt ? state.data?.recovery : undefined
   const rateLimitHold = state.data?.rateLimitHold
-  if (!active && !rateLimitHold && !(failed && failedKey !== dismissed) && !(state.error && errorKey !== dismissed) && !room.privateWorkspace) return null
+  if (!active && !recovery && !rateLimitHold && !(failed && failedKey !== dismissed) && !(state.error && errorKey !== dismissed) && !room.privateWorkspace) return null
   return <div className="direct-progress">
-    {room.privateWorkspace ? <p className="direct-project"><FolderOpen size={13} /><span title={room.privateWorkspace}>{room.privateWorkspace.split('/').at(-1)}</span></p> : null}
-    {rateLimitHold ? <div className="direct-rate-limit-hold" role="status">
+    {room.privateWorkspace ? <p className="direct-project"><FolderOpen size={14} /><span title={room.privateWorkspace}>{room.privateWorkspace.split('/').at(-1)}</span></p> : null}
+    {recovery && <AgentRecoveryNotice recovery={recovery}
+      key={`${room.id}:${recovery.sourceTurnId}:${recovery.revision}:${recovery.roomRevision}:${recovery.readyAt}`}
+      onContinue={async action => {
+        const { sourceTurnId, revision, roomRevision, requestId } = recovery
+        try { await roomsRequest(`${roomPath(room.id)}/direct/recover`, 'POST', { action, sourceTurnId, revision, roomRevision, requestId }) }
+        finally { state.refresh() }
+      }} />}
+    {rateLimitHold && (!recovery || rateLimitHold.heldCount > 0) ? <div className="direct-rate-limit-hold" role="status">
       <Clock size={14} aria-hidden="true" />
       <span>
         <strong>{t('roomsDirectRateLimitHold', { time: new Date(rateLimitHold.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</strong>
@@ -260,12 +270,12 @@ export function RoomDirectProgress({ room, state, onRun, openRunId, onModels, ac
     {active && !activityInTimeline ? <div className="direct-progress-line"><span className="rooms-typing-dots" aria-hidden="true"><span className="rooms-typing-dot" /><span className="rooms-typing-dot" /><span className="rooms-typing-dot" /></span><span role="status">{t(state.data?.approvals.length ? 'roomsState_needs_approval' : state.data?.userInputs.length ? 'roomsState_needs_input' : active.status === 'pending' ? 'directQueued' : active.status === 'recovery_required' ? 'directReconciling' : active.status === 'stopping' ? 'directStopping' : active.steer ? 'directSteered' : 'directResponding')}{queued ? ' · ' + t('directQueuedCount', { count: queued }) : ''}</span>
       {runId ? <button type="button" aria-pressed={openRunId === runId} className={openRunId === runId ? 'is-active' : ''} onClick={() => onRun(runId)}><PanelRightOpen size={14} />{t('roomsViewAgentSession')}</button> : null}</div> : null}
     {state.data && !gatesInTimeline ? <RoomExecutionGates detail={{ ...state.data, userInputs: [] }} onUpdated={async () => state.refresh()} /> : null}
-    {failed && failedKey !== dismissed ? <div className="direct-failed" role="status"><CircleAlert size={15} /><span>{directFailureText(failed, t)}</span>
+    {!recovery && failed && failedKey !== dismissed ? <div className="direct-failed" role="status"><CircleAlert size={16} /><span>{directFailureText(failed, t)}</span>
       <RoomNoticeDismiss onDismiss={() => setDismissed(failedKey)} />
       <span className="direct-failed-actions">
-        {failed.status !== 'recovery_required' ? <button type="button" className="is-primary" onClick={() => void state.act('retry', failed)}><RotateCcw size={12} />{t('directRetry')}</button> : null}
+        {failed.status !== 'recovery_required' ? <button type="button" className="is-primary" onClick={() => void state.act('retry', failed)}><RotateCcw size={14} />{t('directRetry')}</button> : null}
         <button type="button" onClick={onModels}>{t('directModels')}</button>
-        {failed.runId ? <button type="button" aria-pressed={openRunId === failed.runId} className={'is-session' + (openRunId === failed.runId ? ' is-active' : '')} onClick={() => onRun(failed.runId!)}><PanelRightOpen size={13} />{t('directActivityViewProcess')}</button> : null}
+        {failed.runId ? <button type="button" aria-pressed={openRunId === failed.runId} className={'is-session' + (openRunId === failed.runId ? ' is-active' : '')} onClick={() => onRun(failed.runId!)}><PanelRightOpen size={14} />{t('directActivityViewProcess')}</button> : null}
       </span></div> : null}
     {state.error && errorKey !== dismissed ? <p role="alert" className="rooms-run-error is-dismissible"><span>{state.error}</span>
       <RoomNoticeDismiss onDismiss={() => setDismissed(errorKey)} /></p> : null}

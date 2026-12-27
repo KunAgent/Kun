@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs'
 import { appendFile, open, readFile, rm, stat, type FileHandle } from 'node:fs/promises'
 import { TurnItem as TurnItemSchema, isPublicTurnItem, type TurnItem } from '../../contracts/items.js'
 import type { ItemHistoryPage, ItemHistoryPageOptions } from '../../ports/session-store.js'
@@ -10,6 +9,7 @@ import {
 } from '../../services/item-history-page.js'
 import { buildItemContentPage, isItemContentRequest } from '../../services/item-history-content.js'
 import { assertItemHistoryScope, itemMatchesHistoryScope } from '../../services/item-history-scope.js'
+import { scanJsonlLines } from './jsonl-line-scanner.js'
 import { atomicWriteFile } from './atomic-write.js'
 import { ITEM_HISTORY_MAX_RECORD_BYTES } from './file-session-live-items.js'
 import { ensureItemTailReady } from './file-session-item-tail.js'
@@ -27,7 +27,6 @@ import { setBoundedMap, trimBoundedSet } from '../../shared/bounded-collection.j
 
 const INDEX_VERSION = 3
 const DEFAULT_INDEX_MAX_BYTES = 32 * 1024 * 1024
-const SCAN_CHUNK_BYTES = 64 * 1024
 const VERIFIED_ITEM_TAILS_MAX_THREADS = 512
 
 type ItemIndexState = {
@@ -74,65 +73,66 @@ export class FileSessionItemIndex {
       evidencePath: input.evidencePath
     })
     trimBoundedSet(this.verifiedItemTails, VERIFIED_ITEM_TAILS_MAX_THREADS)
-    const generation = this.views.currentGeneration(input.sourcePath)
-    const before = await stat(input.sourcePath).catch(() => null)
-    const offset = before?.size ?? 0
-    try {
-      await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
-    } catch (error) {
-      this.verifiedItemTails.delete(input.threadId)
-      this.views.clearSource(input.sourcePath)
-      this.stateCache.delete(input.sourcePath)
-      throw error
-    }
-    try {
-      const cachedState = this.stateCache.get(input.sourcePath)
-      const matchesOffset = (candidate: ItemIndexState | null | undefined): boolean =>
-        offset === 0
-          ? !candidate || candidate.sourceBytes === 0
-          : Boolean(candidate && candidate.sourceBytes === offset && sourceMatches(before, candidate))
-      const state = cachedState && matchesOffset(cachedState)
-        ? cachedState
-        : await readIndexState(input.statePath)
-      if (!matchesOffset(state)) {
-        await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
-        return
-      }
-      const row = rowForItem(input.item, offset, Buffer.byteLength(input.record, 'utf8'))
-      await appendFile(input.indexPath, `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 })
-      const after = await stat(input.sourcePath)
-      const nextState: ItemIndexState = {
-        version: INDEX_VERSION,
-        tailReady: true,
-        sourceBytes: after.size,
-        sourceMtimeMs: after.mtimeMs,
-        sourceDev: after.dev,
-        sourceIno: after.ino,
-        rowCount: (state?.rowCount ?? 0) + 1,
-        kindCounts: {
-          ...(state?.kindCounts ?? {}),
-          [input.item.kind]: (state?.kindCounts[input.item.kind] ?? 0) + 1
-        },
-        baselineCount: (state?.baselineCount ?? 0) + (isBaselineItem(input.item) ? 1 : 0)
-      }
-      await atomicWriteFile(input.statePath, JSON.stringify(nextState))
-      setBoundedMap(this.stateCache, input.sourcePath, nextState, VERIFIED_ITEM_TAILS_MAX_THREADS)
-      if (before && state) {
-        this.views.applyAppend({
-          sourcePath: input.sourcePath,
-          before: identityFromStat(before),
-          after: identityFromStat(after),
-          expectedRows: state.rowCount,
-          expectedGeneration: generation,
-          row
-        })
-      } else {
+    return this.views.withGeneration(input.sourcePath, async (generation) => {
+      const before = await stat(input.sourcePath).catch(() => null)
+      const offset = before?.size ?? 0
+      try {
+        await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
+      } catch (error) {
+        this.verifiedItemTails.delete(input.threadId)
         this.views.clearSource(input.sourcePath)
+        this.stateCache.delete(input.sourcePath)
+        throw error
       }
-    } catch (error) {
-      await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
-      console.warn(`[kun] item history index append deferred: ${errorMessage(error)}`)
-    }
+      try {
+        const cachedState = this.stateCache.get(input.sourcePath)
+        const matchesOffset = (candidate: ItemIndexState | null | undefined): boolean =>
+          offset === 0
+            ? !candidate || candidate.sourceBytes === 0
+            : Boolean(candidate && candidate.sourceBytes === offset && sourceMatches(before, candidate))
+        const state = cachedState && matchesOffset(cachedState)
+          ? cachedState
+          : await readIndexState(input.statePath)
+        if (!matchesOffset(state)) {
+          await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
+          return
+        }
+        const row = rowForItem(input.item, offset, Buffer.byteLength(input.record, 'utf8'))
+        await appendFile(input.indexPath, `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 })
+        const after = await stat(input.sourcePath)
+        const nextState: ItemIndexState = {
+          version: INDEX_VERSION,
+          tailReady: true,
+          sourceBytes: after.size,
+          sourceMtimeMs: after.mtimeMs,
+          sourceDev: after.dev,
+          sourceIno: after.ino,
+          rowCount: (state?.rowCount ?? 0) + 1,
+          kindCounts: {
+            ...(state?.kindCounts ?? {}),
+            [input.item.kind]: (state?.kindCounts[input.item.kind] ?? 0) + 1
+          },
+          baselineCount: (state?.baselineCount ?? 0) + (isBaselineItem(input.item) ? 1 : 0)
+        }
+        await atomicWriteFile(input.statePath, JSON.stringify(nextState))
+        setBoundedMap(this.stateCache, input.sourcePath, nextState, VERIFIED_ITEM_TAILS_MAX_THREADS)
+        if (before && state) {
+          this.views.applyAppend({
+            sourcePath: input.sourcePath,
+            before: identityFromStat(before),
+            after: identityFromStat(after),
+            expectedRows: state.rowCount,
+            expectedGeneration: generation,
+            row
+          })
+        } else {
+          this.views.clearSource(input.sourcePath)
+        }
+      } catch (error) {
+        await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
+        console.warn(`[kun] item history index append deferred: ${errorMessage(error)}`)
+      }
+    })
   }
 
   async loadPage(input: {
@@ -178,42 +178,41 @@ export class FileSessionItemIndex {
     evidencePath: string
     withSourceRead?: <T>(operation: () => Promise<T>) => Promise<T>
   }): Promise<{ rawCount: number; uniqueCount: number; canonicalBytes: number }> {
-    const generation = this.views.currentGeneration(input.sourcePath)
-    const rebuilt = await withSourceRead(input, async () => {
-      await ensureItemTailReady({
-        verified: this.verifiedItemTails,
-        threadId: input.threadId,
-        path: input.sourcePath,
-        evidencePath: input.evidencePath
+    return this.views.withGeneration(input.sourcePath, async (generation) => {
+      const rebuilt = await withSourceRead(input, async () => {
+        await ensureItemTailReady({
+          verified: this.verifiedItemTails,
+          threadId: input.threadId,
+          path: input.sourcePath,
+          evidencePath: input.evidencePath
+        })
+        trimBoundedSet(this.verifiedItemTails, VERIFIED_ITEM_TAILS_MAX_THREADS)
+        const before = await stat(input.sourcePath).catch(() => null)
+        if (!before) return null
+        const rows: ItemIndexRow[] = []
+        const view = new ItemIndexView()
+        for await (const record of scanItemRecords(input.sourcePath)) {
+          const row = rowForItem(record.item, record.offset, record.recordBytes)
+          rows.push(row)
+          view.applyRow(row)
+        }
+        const after = await stat(input.sourcePath).catch(() => null)
+        if (!after || !sameIdentity(identityFromStat(after), identityFromStat(before))) {
+          throw new Error('item history changed during index rebuild')
+        }
+        return { rows, view, source: after }
       })
-      trimBoundedSet(this.verifiedItemTails, VERIFIED_ITEM_TAILS_MAX_THREADS)
-      const before = await stat(input.sourcePath).catch(() => null)
-      if (!before) return null
-      const rows: ItemIndexRow[] = []
-      const view = new ItemIndexView()
-      const latest = new Map<string, number>()
-      for await (const record of scanItemRecords(input.sourcePath)) {
-        const row = rowForItem(record.item, record.offset, record.recordBytes)
-        rows.push(row)
-        view.applyRow(row)
-        latest.set(record.item.id, record.recordBytes)
+      if (!rebuilt) {
+        await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
+        return { rawCount: 0, uniqueCount: 0, canonicalBytes: 0 }
       }
-      const after = await stat(input.sourcePath).catch(() => null)
-      if (!after || !sameIdentity(identityFromStat(after), identityFromStat(before))) {
-        throw new Error('item history changed during index rebuild')
-      }
-      return { rows, view, latest, source: after }
+      let canonicalBytes = 0
+      for (const row of rebuilt.view.latest.values()) canonicalBytes += row.recordBytes + 1
+      this.stateCache.delete(input.sourcePath)
+      await writeIndexFiles(input.indexPath, input.statePath, rebuilt.rows, rebuilt.source)
+      this.views.publish(input.sourcePath, identityFromStat(rebuilt.source), rebuilt.view, generation)
+      return { rawCount: rebuilt.rows.length, uniqueCount: rebuilt.view.latest.size, canonicalBytes }
     })
-    if (!rebuilt) {
-      await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
-      return { rawCount: 0, uniqueCount: 0, canonicalBytes: 0 }
-    }
-    let canonicalBytes = 0
-    for (const bytes of rebuilt.latest.values()) canonicalBytes += bytes + 1
-    this.stateCache.delete(input.sourcePath)
-    await writeIndexFiles(input.indexPath, input.statePath, rebuilt.rows, rebuilt.source)
-    this.views.publish(input.sourcePath, identityFromStat(rebuilt.source), rebuilt.view, generation)
-    return { rawCount: rebuilt.rows.length, uniqueCount: rebuilt.latest.size, canonicalBytes }
   }
 
   scheduleRebuild(input: {
@@ -245,6 +244,7 @@ export class FileSessionItemIndex {
 
   clear(): void {
     this.rebuilds.clear()
+    this.stateCache.clear()
     this.verifiedItemTails.clear()
     this.views.clear()
   }
@@ -264,28 +264,29 @@ export class FileSessionItemIndex {
     statePath: string
     items: readonly TurnItem[]
   }): Promise<void> {
-    const generation = this.views.currentGeneration(input.sourcePath)
-    const source = await stat(input.sourcePath).catch(() => null)
-    if (!source) {
-      await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
-      return
-    }
-    let offset = 0
-    const view = new ItemIndexView()
-    const rows = input.items.map((item) => {
-      const recordBytes = Buffer.byteLength(JSON.stringify(item), 'utf8')
-      const row = rowForItem(item, offset, recordBytes)
-      offset += recordBytes + 1
-      view.applyRow(row)
-      return row
+    return this.views.withGeneration(input.sourcePath, async (generation) => {
+      const source = await stat(input.sourcePath).catch(() => null)
+      if (!source) {
+        await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
+        return
+      }
+      let offset = 0
+      const view = new ItemIndexView()
+      const rows = input.items.map((item) => {
+        const recordBytes = Buffer.byteLength(JSON.stringify(item), 'utf8')
+        const row = rowForItem(item, offset, recordBytes)
+        offset += recordBytes + 1
+        view.applyRow(row)
+        return row
+      })
+      if (offset !== source.size) {
+        await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
+        return
+      }
+      this.stateCache.delete(input.sourcePath)
+      await writeIndexFiles(input.indexPath, input.statePath, rows, source)
+      this.views.publish(input.sourcePath, identityFromStat(source), view, generation)
     })
-    if (offset !== source.size) {
-      await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
-      return
-    }
-    this.stateCache.delete(input.sourcePath)
-    await writeIndexFiles(input.indexPath, input.statePath, rows, source)
-    this.views.publish(input.sourcePath, identityFromStat(source), view, generation)
   }
 
   invalidate(sourcePath: string, indexPath: string, statePath: string): Promise<void> {
@@ -335,18 +336,18 @@ async function readIndexedPage(
     } finally { await handle?.close() }
     rows = matching
   }
-  const cursorIndex = options.before ? rows.findIndex((row) => row.itemId === options.before) : rows.length
-  const endExclusive = options.before
-    ? (cursorIndex >= 0 ? cursorIndex : rows.length)
-    : rows.length
+  const cursorIndex = !options.before ? rows.length : rows === view.publicRows
+    ? view.publicPositions.get(options.before) ?? -1
+    : rows.findIndex((row) => row.itemId === options.before)
+  const endExclusive = cursorIndex >= 0 ? cursorIndex : rows.length
   const candidates: Array<{ row: ItemIndexRow; index: number }> = []
   for (let index = endExclusive - 1; index >= 0 && candidates.length < options.maxItems; index -= 1) {
     candidates.push({ row: rows[index]!, index })
   }
   const targetTurnId = options.before ? undefined : options.anchorTurnId?.trim()
-  const anchorIndex = targetTurnId
-    ? rows.findIndex((row) => row.turnId === targetTurnId && row.kind === 'user_message')
-    : -1
+  const anchorIndex = !targetTurnId ? -1 : rows === view.publicRows
+    ? view.anchorPositions.get(targetTurnId) ?? -1
+    : rows.findIndex((row) => row.turnId === targetTurnId && row.kind === 'user_message')
 
   const selected: Array<{ item: TurnItem; index: number; bytes: number }> = []
   let itemBytes = 0
@@ -483,8 +484,15 @@ async function readIndexView(
   if (!info || info.size > indexMaxBytes) return null
   const view = new ItemIndexView()
   try {
-    for await (const line of scanJsonlLines(path, indexMaxBytes)) {
-      const row = parseIndexRow(JSON.parse(line.toString('utf8')))
+    let consumed = 0
+    for await (const { line, bytes, trailing } of scanJsonlLines(path, {
+      maxPendingBytes: indexMaxBytes,
+      pendingTooLarge: () => new Error(`index exceeds ${indexMaxBytes} bytes`)
+    })) {
+      consumed += bytes + 1
+      if (trailing || consumed > indexMaxBytes) return null
+      if (!bytes) continue
+      const row = parseIndexRow(JSON.parse(line))
       if (!row) return null
       view.applyRow(row)
     }
@@ -540,54 +548,21 @@ async function writeIndexFiles(
   } satisfies ItemIndexState))
 }
 
-async function* scanJsonlLines(path: string, maxBytes: number): AsyncIterable<Buffer> {
-  let pending = Buffer.alloc(0)
-  let consumed = 0
-  for await (const raw of createReadStream(path, { highWaterMark: SCAN_CHUNK_BYTES })) {
-    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
-    consumed += chunk.length
-    if (consumed > maxBytes) throw new Error(`index exceeds ${maxBytes} bytes`)
-    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
-    let newline = pending.indexOf(0x0a)
-    while (newline >= 0) {
-      const line = pending.subarray(0, newline)
-      if (line.length > 0) yield line
-      pending = pending.subarray(newline + 1)
-      newline = pending.indexOf(0x0a)
-    }
-  }
-  if (pending.length > 0) throw new Error('index has an incomplete trailing record')
-}
-
 async function* scanItemRecords(path: string): AsyncIterable<{
   item: TurnItem
   offset: number
   recordBytes: number
 }> {
-  let pending = Buffer.alloc(0)
-  let pendingOffset = 0
-  for await (const raw of createReadStream(path, { highWaterMark: SCAN_CHUNK_BYTES })) {
-    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
-    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
-    let newline = pending.indexOf(0x0a)
-    while (newline >= 0) {
-      const line = pending.subarray(0, newline)
-      if (line.length > ITEM_HISTORY_MAX_RECORD_BYTES) {
-        throw new Error(`item history record exceeds ${ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
-      }
-      if (line.length > 0) {
-        const item = TurnItemSchema.parse(JSON.parse(line.toString('utf8')))
-        yield { item, offset: pendingOffset, recordBytes: line.length }
-      }
-      pending = pending.subarray(newline + 1)
-      pendingOffset += newline + 1
-      newline = pending.indexOf(0x0a)
-    }
-    if (pending.length > ITEM_HISTORY_MAX_RECORD_BYTES) {
-      throw new Error(`item history record exceeds ${ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
-    }
+  const tooLarge = () => new Error(`item history record exceeds ${ITEM_HISTORY_MAX_RECORD_BYTES} bytes`)
+  let offset = 0
+  for await (const { line, bytes, trailing } of scanJsonlLines(path, {
+    maxPendingBytes: ITEM_HISTORY_MAX_RECORD_BYTES, pendingTooLarge: tooLarge
+  })) {
+    if (bytes > ITEM_HISTORY_MAX_RECORD_BYTES) throw tooLarge()
+    if (trailing) throw new Error('item history has an unterminated trailing record')
+    if (bytes) yield { item: TurnItemSchema.parse(JSON.parse(line)), offset, recordBytes: bytes }
+    offset += bytes + 1
   }
-  if (pending.length > 0) throw new Error('item history has an unterminated trailing record')
 }
 
 function rowForItem(item: TurnItem, offset: number, recordBytes: number): ItemIndexRow {

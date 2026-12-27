@@ -58,7 +58,6 @@ const COMPOSER_MODEL_STORAGE_KEY = 'kun.composerModel'
 const COMPOSER_PROVIDER_STORAGE_KEY = 'kun.composerProviderId'
 const COMPOSER_PERSONA_STORAGE_KEY = 'kun.composerPersonaId'
 const COMPOSER_REASONING_EFFORT_STORAGE_KEY = 'kun.composerReasoningEffortByModel.v1'
-const COMPOSER_FAST_MODE_STORAGE_KEY = 'kun.composerFastMode.v1'
 const COMPOSER_MODE_STORAGE_KEY = 'kun.composerMode'
 const COMPOSER_ISOLATION_STORAGE_KEY = 'kun.composerIsolation'
 const CODE_WORKSPACE_ROOTS_STORAGE_KEY = 'kun.codeWorkspaceRoots.v1'
@@ -171,30 +170,6 @@ export function persistComposerReasoningEffort(
     COMPOSER_REASONING_EFFORT_STORAGE_KEY,
     JSON.stringify(Object.fromEntries(Object.entries(map).slice(-MAX_COMPOSER_REASONING_EFFORTS)))
   )
-}
-
-export type StoredComposerSpeedTier = 'standard' | 'priority' | 'ultrafast'
-
-export function readStoredComposerSpeedTier(): StoredComposerSpeedTier {
-  const value = readBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY)
-  if (value === 'true' || value === 'priority') return 'priority'
-  if (value === 'ultrafast') return 'ultrafast'
-  return 'standard'
-}
-
-export function readStoredComposerFastMode(): boolean {
-  return readStoredComposerSpeedTier() === 'priority'
-}
-
-export function persistComposerSpeedTier(tier: StoredComposerSpeedTier): void {
-  writeBrowserStorageItem(
-    COMPOSER_FAST_MODE_STORAGE_KEY,
-    tier === 'priority' ? 'true' : tier === 'ultrafast' ? 'ultrafast' : 'false'
-  )
-}
-
-export function persistComposerFastMode(enabled: boolean): void {
-  persistComposerSpeedTier(enabled ? 'priority' : 'standard')
 }
 
 /**

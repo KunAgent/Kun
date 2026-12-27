@@ -286,9 +286,11 @@ Var /GLOBAL KunInstallerStopDiagnosticPath
     ${endif}
   ${endif}
   DetailPrint "Removing $INSTDIR\bin from PATH."
-  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_CLI_BIN", "$INSTDIR\bin").r0'
-  nsExec::ExecToLog `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$p=[Environment]::GetEnvironmentVariable('Path','User');$$parts=@($$p -split ';' | ? { $$_.Trim() -ne '' -and -not $$_.TrimEnd('\').Equals($$env:KUN_CLI_BIN.TrimEnd('\'),'OrdinalIgnoreCase') });[Environment]::SetEnvironmentVariable('Path',($$parts -join ';'),'User')"`
-  Pop $0
+  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_TARGET", "$INSTDIR").r0'
+  !insertmacro kunRunMigrationHelper RemovePath
+  ${if} $KunInstallerHelperExitCode != 0
+    DetailPrint "Could not remove Kun from user PATH: $KunInstallerHelperOutput"
+  ${endif}
   System::Call 'user32::SendMessageTimeout(i 0xffff, i 0x001A, i 0, t "Environment", i 2, i 5000, *i .r0)'
 !macroend
 

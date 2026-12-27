@@ -6,8 +6,7 @@ import {
   codeCanvasPanelDesignHostClass,
   codeCanvasPanelShellClass,
   codeCanvasPanelTitlebarClass,
-  resolveCodeCanvasDesignSurface,
-  shouldRehydrateCodeCanvasDesignDocument
+  resolveCodeCanvasDesignSurface
 } from './CodeCanvasPanel'
 
 describe('CodeCanvasPanel', () => {
@@ -100,11 +99,6 @@ describe('CodeCanvasPanel', () => {
       documentId: 'doc-provisional',
       boardArtifactId: 'board-provisional'
     })
-  })
-
-  it('rehydrates when the active id is set before the document list arrives', () => {
-    expect(shouldRehydrateCodeCanvasDesignDocument([], 'doc-bound')).toBe(true)
-    expect(shouldRehydrateCodeCanvasDesignDocument([{ id: 'doc-bound' }], 'doc-bound')).toBe(false)
   })
 
   it('keeps a classified Design task in its Design loading state before target hydration', () => {

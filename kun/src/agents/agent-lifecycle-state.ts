@@ -21,6 +21,8 @@ export async function lifecycleRow(store: RoomStore, room: Room) {
 export async function privateRequestCanRun(store: RoomStore, request: RoomRequestState): Promise<boolean> {
   const room = await store.get<Room>('room', request.roomId)
   if (!room || room.value.deletedAt || contextGeneration(room.value) !== contextGeneration(request.roomSnapshot)) return false
+  // Never strand an admitted turn, its approval, cancellation, or recovery.
+  if (room.value.project?.paused && !request.admissionAttempted && !request.turnId && !request.cancellationRequested) return false
   const state = await lifecycleRow(store, room.value)
   return !state || state.value.state === 'active' && state.value.generation === contextGeneration(room.value)
 }

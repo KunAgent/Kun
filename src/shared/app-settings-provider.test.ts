@@ -6,6 +6,7 @@ import {
   defaultModelRequestRetrySettings,
   MODEL_REQUEST_RETRY_DEFAULTS_VERSION,
   normalizeModelProviderSettings,
+  normalizeModelRequestRetrySettings,
   projectExecutableModelRoutePools,
   projectRuntimeModelRoutePools,
   resolveModelRouteTargetReference
@@ -17,19 +18,19 @@ describe('model provider retry settings', () => {
 
     expect(settings.providers[0].retry).toEqual(defaultModelRequestRetrySettings())
     expect(settings.providers[0]?.retry).toEqual({
-      maxAttempts: 5,
+      maxAttempts: 10,
       initialDelayMs: 3_000,
       httpStatusCodes: [429, 500, 502, 503, 504],
       defaultsVersion: MODEL_REQUEST_RETRY_DEFAULTS_VERSION
     })
   })
 
-  it('uses the common five-retry default for new ChatGPT subscription profiles', () => {
+  it('uses the common ten-retry default for new ChatGPT subscription profiles', () => {
     const preset = getModelProviderPreset('codex')
     expect(preset).not.toBeNull()
 
     expect(modelProviderPresetProfile(preset!, '').retry).toMatchObject({
-      maxAttempts: 5,
+      maxAttempts: 10,
       httpStatusCodes: [429, 500, 502, 503, 504],
       defaultsVersion: MODEL_REQUEST_RETRY_DEFAULTS_VERSION
     })
@@ -104,10 +105,27 @@ describe('model provider retry settings', () => {
     })
 
     expect(settings.providers.find((provider) => provider.id === 'legacy-zero')?.retry).toMatchObject({
-      maxAttempts: 5,
+      maxAttempts: 10,
       httpStatusCodes: [429, 500, 502, 503, 504],
       defaultsVersion: MODEL_REQUEST_RETRY_DEFAULTS_VERSION
     })
+  })
+
+  it('upgrades the old five-retry default once, keeping the v2 delay and status list', () => {
+    const stored = { maxAttempts: 5, initialDelayMs: 9_000, httpStatusCodes: [429, 503], defaultsVersion: 2 }
+    const migrated = normalizeModelRequestRetrySettings(stored)
+    expect(migrated).toEqual({ ...stored, maxAttempts: 10, defaultsVersion: 3 })
+    expect(normalizeModelRequestRetrySettings({ ...migrated, maxAttempts: 5 }).maxAttempts).toBe(5)
+  })
+
+  it.each([0, 3, 7])('preserves an explicit v2 retry count of %i', (maxAttempts) => {
+    const retry = normalizeModelRequestRetrySettings({ defaultsVersion: 2, maxAttempts })
+    expect(retry).toMatchObject({ maxAttempts, defaultsVersion: MODEL_REQUEST_RETRY_DEFAULTS_VERSION })
+  })
+
+  it('does not impose the global migration on a preset with a different retry default', () => {
+    expect(normalizeModelRequestRetrySettings(undefined, 2).maxAttempts).toBe(2)
+    expect(normalizeModelRequestRetrySettings({ defaultsVersion: 2, maxAttempts: 5 }, 2).maxAttempts).toBe(5)
   })
 
   it('preserves a current-version explicit retry opt-out', () => {
@@ -195,7 +213,7 @@ describe('Gemini subscription provider preset', () => {
       endpointFormat: 'custom_endpoint',
       useProxy: false,
       retry: expect.objectContaining({
-        maxAttempts: 5,
+        maxAttempts: 10,
         httpStatusCodes: expect.arrayContaining([429, 503])
       }),
       speech: {

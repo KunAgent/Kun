@@ -59,12 +59,16 @@ const DEFAULT_TIMEOUT_MS = 60_000
  */
 const CHECK_TIMEOUT_GRACE_MS = 5_000
 /** `readiness` is what the check that earned the proof found, so a client can show it again without re-checking. */
-export type ReadyHarnessProfile = HarnessEnabledProfile & { expiresAt: string; readiness?: HarnessReadiness }
+type Negotiated = { protocolVersion?: number; nativeResume?: boolean; imageInput?: boolean }
+export type ReadyHarnessProfile = HarnessEnabledProfile & {
+  /** Display lifetime is longer than handshake validity; restored proofs are display-only. */
+  expiresAt: string; readiness?: HarnessReadiness; verifiedUntil?: string; negotiated?: Negotiated
+}
 type Handshake = Omit<HarnessTestHandshake, 'durationMs'> & { catalog?: HarnessModelCatalog }
 type Snapshot = { definition: HarnessDefinition; route: HarnessRoute; secretEnv: Record<string, string>;
   env: Record<string, string>; identity: string; reuseIdentity: string; configured: boolean; hasKey: boolean; detail?: string }
 type Proof = { route: HarnessRoute; identity: string; reuseIdentity?: string; command?: string; expires: number; displayExpires: number;
-  revision?: number; readiness?: HarnessReadiness }
+  revision?: number; readiness?: HarnessReadiness; negotiated?: Negotiated }
 const proofKey = (route: HarnessRoute): string => JSON.stringify([harnessProfileKey(route), route.model])
 
 export type HarnessReadinessDeps = {
@@ -90,8 +94,20 @@ export type HarnessReadinessDeps = {
 }
 
 export type WarmProfilesOptions = {
+  /** If selection cannot identify a single enabled account, defer to turn admission. */
+  singleProfile?: boolean
   /** Re-validate proofs past their admission TTL (user intent, e.g. composer selection). */
   refreshStale?: boolean
+}
+
+// Only bound the caller's wait; warming continues after a timeout.
+async function waitAtMost(task: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([task, new Promise<void>(resolve => { timer = setTimeout(resolve, ms) })])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Process-local proofs: no model prompts or interactive login. Adapter metadata may contact its service. */
@@ -127,6 +143,9 @@ export class HarnessReadinessService {
     const now = this.now()
     for (const entry of await this.store.load()) {
       if (entry.displayExpires <= now) continue
+      // Pre-multi-root ACP proofs need one fresh initialize, not a false negative until expiry.
+      if (entry.readiness?.additionalDirectories === undefined &&
+        this.deps.catalog.get(entry.route.harnessId)?.transport === 'acp') continue
       const key = proofKey(entry.route)
       if (this.proofs.has(key)) continue
       // Restored proofs only repaint the picker. Turn admission never reuses
@@ -180,7 +199,7 @@ export class HarnessReadinessService {
   }
 
   private async check(definition: HarnessDefinition, route: HarnessRoute, input: HarnessTestRequest, signal?: AbortSignal,
-    options: { keepProofOnFailure?: boolean } = {}): Promise<HarnessTestResponse> {
+    options: { keepProofOnFailure?: boolean; warmSignature?: string } = {}): Promise<HarnessTestResponse> {
     const started = this.now()
     const key = harnessProfileKey(route)
     const generation = this.generations.get(key) ?? 0
@@ -191,6 +210,13 @@ export class HarnessReadinessService {
     const bounded = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
     const revision = this.deps.revision?.()
     const initialEnabled = this.deps.catalog.isProfileEnabled(route)
+    const validateWarm = () => {
+      if (options.warmSignature !== undefined && (!initialEnabled || !this.deps.catalog.isProfileEnabled(route) ||
+          this.maintenance.has(definition.id) || revision !== this.deps.revision?.() ||
+          options.warmSignature !== this.configurationSignature(route))) {
+        throw new Error('Configuration or credentials changed before warm-up')
+      }
+    }
     let status: HarnessStatus = { harnessId: definition.id, installed: 'unknown', login: 'unknown', checkedAt: new Date(this.now()).toISOString() }
     let handshake: HarnessTestHandshake | undefined
     const checks: HarnessReadiness['checks'] = []
@@ -203,9 +229,11 @@ export class HarnessReadinessService {
       bounded.throwIfAborted()
       snapshot = await raceProbeAbort(this.snapshot(route), bounded)
       bounded.throwIfAborted()
+      validateWarm()
       status = await raceProbeAbort(this.deps.detector.status(definition.id, { force: true, signal: bounded }), bounded)
       if (snapshot.identity !== (await raceProbeAbort(this.snapshot(route), bounded)).identity) throw new Error('Configuration or credentials changed during the check; test again')
       snapshot = await raceProbeAbort(this.snapshot(route, status.resolvedCommand), bounded)
+      validateWarm()
       const terminalLaunch = definition.transport === 'terminal'
       const installation = status.installed === 'yes' && status.versionSupported !== false &&
         (!terminalLaunch || Boolean(status.resolvedCommand?.trim()))
@@ -221,6 +249,7 @@ export class HarnessReadinessService {
       checks.push({ id: 'installation', ok: installation, detail: installation ? 'Installed supported runtime' : status.message ?? 'Install a supported runtime and retry' })
       checks.push({ id: 'configuration', ok: snapshot.configured, ...(snapshot.detail ? { detail: snapshot.detail } : {}) })
       if (!terminalLaunch && installation && snapshot.configured && input.level !== 'detect') {
+        validateWarm()
         const hsStarted = this.now()
         const remainingMs = Math.max(1, budgetMs - (this.now() - started))
         const { catalog: probedCatalog, ...wire } = await raceProbeAbort(this.handshake(snapshot, status, bounded, remainingMs), bounded)
@@ -263,6 +292,7 @@ export class HarnessReadinessService {
     } finally { clearTimeout(timeout) }
     const usable = !detail && input.level !== 'detect' && checks.length === 4 && checks.every((check) => check.ok)
     const readiness: HarnessReadiness = { profileKey: key, usable, authentication, checks,
+      ...(definition.transport === 'acp' ? { additionalDirectories: handshake?.capabilities?.additionalDirectories === true } : {}),
       checkedAt: new Date(this.now()).toISOString(), ...(detail ? { detail } : {}), ...(diagnostics ? { diagnostics } : {}) }
     // Reuse model metadata returned by transports that support it during initialization.
     if (usable && catalog?.models.length) this.deps.onCatalog?.(definition, catalog)
@@ -275,6 +305,12 @@ export class HarnessReadinessService {
     // transient agent/backend hiccup must not blank a working profile early.
     if (!usable && !bounded.aborted && !options.keepProofOnFailure && (this.generations.get(key) ?? 0) === generation) this.invalidateProfile(key)
     if (usable && snapshot && (this.generations.get(key) ?? 0) === generation && !bounded.aborted) {
+      // In-memory facts only. Never put the handshake, its auth methods or model catalog in display proofs.
+      const negotiated: Negotiated | undefined = handshake?.ok && handshake.supported ? {
+        ...(handshake.protocolVersion !== undefined ? { protocolVersion: handshake.protocolVersion } : {}),
+        ...(handshake.capabilities?.sessionResume !== undefined ? { nativeResume: handshake.capabilities.sessionResume } : {}),
+        ...(handshake.capabilities?.imageInput !== undefined ? { imageInput: handshake.capabilities.imageInput } : {})
+      } : undefined
       const existing = this.proofs.get(proofKey(route))
       // A fresh admission must not replace a matching proof that another turn
       // is validating. Different models retain independent launch evidence.
@@ -284,11 +320,12 @@ export class HarnessReadinessService {
         existing.revision = revision
         existing.reuseIdentity = snapshot.reuseIdentity
         existing.readiness = readiness
+        existing.negotiated = negotiated
         if (status.resolvedCommand) existing.command = status.resolvedCommand
       } else {
         this.proofs.set(proofKey(route), { route, identity: snapshot.identity,
           reuseIdentity: snapshot.reuseIdentity, command: status.resolvedCommand,
-          expires: this.now() + PROOF_TTL_MS, displayExpires: this.now() + PROOF_DISPLAY_TTL_MS, revision, readiness })
+          expires: this.now() + PROOF_TTL_MS, displayExpires: this.now() + PROOF_DISPLAY_TTL_MS, revision, readiness, negotiated })
       }
       this.persistProofs()
     }
@@ -296,17 +333,23 @@ export class HarnessReadinessService {
   }
 
   warmProfiles(id: string, options: WarmProfilesOptions = {}): void {
+    const profiles = this.deps.catalog.enabledProfiles(id)
+    if (options.singleProfile && profiles.length !== 1) return
     // Listing Agents right after startup must see restored proofs, otherwise it
     // would spawn every enabled Agent to rediscover what the last run knew.
     if (!this.restoredDone) {
       this.deferredWarms.add(id)
-      void this.restored.then(() => { this.deferredWarms.delete(id); this.warmProfiles(id, options) })
+      void this.restored.then(() => {
+        this.deferredWarms.delete(id)
+        if (options.singleProfile && !this.deps.catalog.isProfileEnabled(profiles[0])) return
+        this.warmProfiles(id, options)
+      })
       return
     }
     const definition = this.deps.catalog.get(id)
     if (!definition || id === 'kun' || this.maintenance.has(id)) return
     const now = this.now()
-    for (const profile of this.deps.catalog.enabledProfiles(id)) {
+    for (const profile of profiles) {
       // Native account readiness is independent of a saved model that a client
       // upgrade may retire. The exact requested model is checked at turn admission.
       const route = this.route(definition, { ...profile, ...(profile.credentialMode === 'native-login' ? { model: 'default' } : {}) })
@@ -321,7 +364,8 @@ export class HarnessReadinessService {
       // Polling the Agent list never re-spawns an Agent whose proof is still
       // displayable. A stale proof is refreshed only on explicit user intent;
       // otherwise the next turn admission re-checks it on demand.
-      const refreshing = Boolean(proof && proof.expires <= now && options.refreshStale)
+      const refreshing = Boolean(proof && options.refreshStale &&
+        (proof.expires <= now || proof.revision !== this.deps.revision?.()))
       if (proof && !refreshing) continue
       if (refreshing && (this.warmFailures.get(key)?.retryAt ?? 0) > now) continue
       if (!proof && this.warmed.get(key) === signature) {
@@ -331,7 +375,8 @@ export class HarnessReadinessService {
         if (failure.retryAt > now) continue
       }
       this.warmed.set(key, signature)
-      const check = () => this.check(definition, route, { level: 'handshake', ...route }, undefined, { keepProofOnFailure: refreshing })
+      const check = () => this.check(definition, route, { level: 'handshake', ...route }, undefined,
+        { keepProofOnFailure: refreshing, warmSignature: signature })
       const pending = (options.refreshStale ? check() : this.backgroundWarm(check))
         .then((result) => {
           if (result.ok) this.warmFailures.delete(key)
@@ -380,7 +425,7 @@ export class HarnessReadinessService {
   async waitForWarming(ids: readonly string[], timeoutMs: number): Promise<void> {
     if (timeoutMs <= 0 || ids.length === 0) return
     const started = this.now()
-    await Promise.race([this.restored, new Promise((resolve) => setTimeout(resolve, timeoutMs))])
+    await waitAtMost(this.restored, timeoutMs)
     const remaining = timeoutMs - (this.now() - started)
     if (remaining <= 0) return
     const wanted = new Set(ids)
@@ -388,13 +433,13 @@ export class HarnessReadinessService {
       .filter(([key]) => !this.refreshingKeys.has(key) && wanted.has(JSON.parse(key)[0]))
       .map(([, task]) => task)
     if (tasks.length === 0) return
-    await Promise.race([Promise.allSettled(tasks), new Promise((resolve) => setTimeout(resolve, remaining))])
+    await waitAtMost(Promise.allSettled(tasks), remaining)
   }
 
   async readyProfiles(id: string): Promise<ReadyHarnessProfile[]> {
     await this.restored
     const signal = AbortSignal.timeout(5_000)
-    const profiles: ReadyHarnessProfile[] = []
+    const profiles = new Map<string, ReadyHarnessProfile>()
     for (const [key, proof] of this.proofs) {
       if (proof.route.harnessId !== id) continue
       if (proof.displayExpires <= this.now()) {
@@ -402,14 +447,28 @@ export class HarnessReadinessService {
       }
       if (!this.deps.catalog.isProfileEnabled(proof.route)) continue
       try {
-        if ((await raceProbeAbort(this.snapshot(proof.route, proof.command), signal)).identity !== proof.identity) { this.proofs.delete(key); this.warmed.delete(harnessProfileKey(proof.route)); continue }
-        if (!profiles.some((profile) => harnessProfileKey(profile) === harnessProfileKey(proof.route))) {
-          profiles.push({ ...harnessProfile(proof.route), expiresAt: new Date(proof.displayExpires).toISOString(),
-            ...(proof.readiness ? { readiness: proof.readiness } : {}) })
-        }
-      } catch { this.proofs.delete(key) }
+        const current = await raceProbeAbort(this.snapshot(proof.route, proof.command), signal)
+        if (this.proofs.get(key) !== proof || !this.deps.catalog.isProfileEnabled(proof.route)) continue
+        if (current.identity !== proof.identity) { this.proofs.delete(key); this.warmed.delete(harnessProfileKey(proof.route)); continue }
+        const profileKey = harnessProfileKey(proof.route)
+        const verified = proof.expires > 0 && proof.revision === this.deps.revision?.()
+        const previous = profiles.get(profileKey)
+        // A different model may have just refreshed the same connection. Never let a restored
+        // proof shadow a newer handshake. Admission still checks the exact model separately.
+        if (previous && (Date.parse(previous.verifiedUntil ?? '') || 0) >= (verified ? proof.expires : 0)) continue
+        profiles.set(profileKey, { ...harnessProfile(proof.route), expiresAt: new Date(proof.displayExpires).toISOString(),
+          ...(verified ? { verifiedUntil: new Date(proof.expires).toISOString(), negotiated: proof.negotiated } : {}),
+          ...(proof.readiness ? { readiness: proof.readiness } : {}) })
+      } catch { if (this.proofs.get(key) === proof) this.proofs.delete(key) }
     }
-    return profiles
+    return [...profiles.values()]
+  }
+
+  acpAdditionalDirectoriesForTurn(threadId: string, turnId: string): boolean {
+    const launch = this.launches.get(`${threadId}:${turnId}`)
+    if (!launch) return false
+    const proof = this.proofs.get(proofKey(launch.route))
+    return proof?.identity === launch.identity && proof.readiness?.additionalDirectories === true
   }
 
   configurationSignature(route: HarnessRoute): string {

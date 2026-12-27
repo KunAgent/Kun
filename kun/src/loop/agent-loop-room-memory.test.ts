@@ -32,6 +32,10 @@ describe('room memory discovery and execution', () => {
     { kind: 'conversation', readOnly: false, enabled: true, decision: 'deny', advertised: true, saved: false },
     { kind: 'conversation', readOnly: false, enabled: false, decision: 'allow', advertised: false, saved: false },
     { kind: 'conversation', readOnly: true, enabled: true, decision: 'allow', advertised: false, saved: false },
+    ...(['user', 'workspace', 'project', 'empty'] as const).map(scope => ({
+      kind: 'ordinary' as const, scope, enabled: true, readOnly: false, decision: 'allow',
+      advertised: scope !== 'empty', saved: false
+    })),
     ...(['execution', 'discussion', 'review', 'coordination'] as const).map((kind) => ({
       kind, readOnly: false, enabled: true, decision: 'allow', advertised: false, saved: false
     }))
@@ -39,8 +43,10 @@ describe('room memory discovery and execution', () => {
     const root = await mkdtemp(join(tmpdir(), 'kun-room-memory-'))
     roots.push(root)
     const nowIso = () => '2026-10-30T00:00:00.000Z'
+    const scope = scenario.kind === 'ordinary' ? scenario.scope : 'user'
+    const scopes = scope === 'empty' ? [] : [scope]
     const memoryStore = new FileMemoryStore({ rootDir: join(root, 'memory'), nowIso,
-      idGenerator: () => 'memory_one', config: { enabled: true, scopes: ['user'], maxInjectedRecords: 8,
+      idGenerator: () => 'memory_one', config: { enabled: true, scopes, maxInjectedRecords: 8,
         distillation: { enabled: false }, directives: { enabled: true, maxRecords: 20, maxCharacters: 4_000 } } })
     const retrieve = vi.spyOn(memoryStore, 'retrieve')
     const sessionStore = new InMemorySessionStore()
@@ -56,14 +62,21 @@ describe('room memory discovery and execution', () => {
     // Keep the provider registered in the disabled-store case: the loop policy
     // must independently reject a stale catalog and fabricated model call.
     const host = new LocalToolHost({ registry: new CapabilityRegistry(buildMemoryToolProviders(memoryStore)) })
+    const discover = vi.spyOn(host, 'listTools')
+    const execute = vi.spyOn(host, 'execute')
     const listings: string[][] = []
     let round = 0
     const model: ModelClient = { provider: 'test', model: 'test',
       async *stream(request): AsyncIterable<ModelStreamChunk> {
         listings.push(request.tools?.map((entry) => entry.name) ?? [])
         if (round++ === 0) {
-          yield { kind: 'tool_call_complete', callId: 'call_memory', toolName: 'memory_create',
-            arguments: { content: 'Always use concise replies', scope: 'user', authority: 'directive' } }
+          if (scenario.kind === 'ordinary') {
+            yield { kind: 'tool_call_complete', callId: 'call_memory', toolName: 'memory_search',
+              arguments: { query: 'concise' } }
+          } else {
+            yield { kind: 'tool_call_complete', callId: 'call_memory', toolName: 'memory_create',
+              arguments: { content: 'Always use concise replies', scope: 'user', authority: 'directive' } }
+          }
           yield { kind: 'completed', stopReason: 'tool_calls' }
         } else {
           yield { kind: 'assistant_text_delta', text: 'Done.' }
@@ -81,11 +94,23 @@ describe('room memory discovery and execution', () => {
     })
     await threadStore.upsert(createThreadRecord({ id: 'room_thread', title: 'Room', workspace: root,
       model: 'test', approvalPolicy: 'auto', sandboxMode: scenario.readOnly ? 'read-only' : 'danger-full-access',
-      roomContext: { roomId: 'room_one', memberId: 'member_one', taskId: 'task_one', kind: scenario.kind,
+      roomContext: scenario.kind === 'ordinary' ? undefined : { roomId: 'room_one', memberId: 'member_one', taskId: 'task_one', kind: scenario.kind,
         participantAgentId: 'agent_one', blockedToolNames: [], blockedProviderIds: [], blockedSkillIds: [] } }))
     const started = await turns.startTurn({ threadId: 'room_thread', request: { prompt: 'Remember my reply preference' } })
     await expect(loop.runTurn('room_thread', started.turnId)).resolves.toBe('completed')
     expect(listings[0]?.includes('memory_create')).toBe(scenario.advertised)
+    if (scenario.kind === 'ordinary') {
+      const expected = { enabled: scenario.advertised, scopes }
+      expect(listings[0]?.includes('memory_search')).toBe(scenario.advertised)
+      expect(discover.mock.calls.map(([ctx]) => ctx?.memoryPolicy)).toContainEqual(expected)
+      const lookups = retrieve.mock.calls.filter(([request]) => request.purpose === 'tool')
+      expect(lookups).toHaveLength(scenario.advertised ? 1 : 0)
+      if (scenario.advertised) {
+        expect(execute.mock.calls[0]?.[1].memoryPolicy).toEqual(expected)
+        expect(lookups[0]?.[0].policy).toMatchObject(expected)
+      }
+      return
+    }
     expect(requestApproval).toHaveBeenCalledTimes(scenario.advertised ? 1 : 0)
     if (scenario.advertised) {
       expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({

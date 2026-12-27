@@ -22,6 +22,7 @@ export function isolatedBatchItem(item: WorkerCreateInput): WorkerCreateInput {
 export async function resolveWorkerBaselines(deps: ManagerRuntimeDeps, ctx: ManagerToolContext, items: WorkerCreateInput[]) {
   const service = deps.taskWorkspaces
   if (!service?.resolveParallelStart) throw new Error('Isolated batch baseline service is unavailable.')
+  service.assertWorktreeCapacity?.(items.length)
   const pins = new Map<string, WorkerBaseline>()
   const result: WorkerBaseline[] = []
   for (const item of items) {

@@ -8,6 +8,8 @@ import type { CanvasShape } from '../../../design/canvas/canvas-types'
 import { embeddedArtifactFile } from '../../../design/canvas/embedded-artifact-file'
 import { useDesignWorkspaceStore } from '../../../design/design-workspace-store'
 import type { DesignArtifact } from '../../../design/design-types'
+import { inspectResponsiveHtml } from '../../../design/html-quality/static-audit-responsive'
+import { responsiveLabels } from '../../../design/html-quality/responsive-review'
 import { WorkspaceCodePreview } from '../../WorkspaceCodePreview'
 
 export type CanvasCodeTarget =
@@ -44,7 +46,7 @@ export function resolveCanvasCodeTarget(
 
 type FileState =
   | { status: 'loading' }
-  | { status: 'ready'; content: string; truncated: boolean }
+  | { status: 'ready'; workspaceRoot: string; path: string; revision: string; content: string; truncated: boolean }
   | { status: 'error'; message: string }
 
 function useCanvasCodeFile(workspaceRoot: string, path: string | null, revision: string): FileState {
@@ -62,7 +64,7 @@ function useCanvasCodeFile(workspaceRoot: string, path: string | null, revision:
       .then((result) => {
         if (cancelled) return
         setState(result.ok
-          ? { status: 'ready', content: result.content, truncated: result.truncated }
+          ? { status: 'ready', workspaceRoot, path, revision, content: result.content, truncated: result.truncated }
           : { status: 'error', message: result.message ?? '' })
       })
       .catch((error: unknown) => {
@@ -72,10 +74,36 @@ function useCanvasCodeFile(workspaceRoot: string, path: string | null, revision:
       cancelled = true
     }
   }, [path, revision, workspaceRoot])
+  // Never show another board's source or review while the next read is pending.
+  if (state.status === 'ready' && (state.workspaceRoot !== workspaceRoot || state.path !== path || state.revision !== revision)) {
+    return { status: 'loading' }
+  }
   return state
 }
 
-function CanvasCodePanelInner({ workspaceRoot }: { workspaceRoot: string }): ReactElement {
+function ResponsiveReviewDetails({ html }: { html: string }): ReactElement | null {
+  const { t } = useTranslation('common')
+  const findings = useMemo(() => inspectResponsiveHtml(html)?.findings, [html])
+  if (!findings?.length) return null
+  return (
+    <details className="max-h-[45%] shrink-0 overflow-y-auto border-b border-ds-border-muted px-4 text-[12px] text-ds-ink">
+      <summary className="cursor-pointer py-1.5 font-medium">{t('designResponsiveReview', { total: findings.length })}</summary>
+      <ul className="space-y-1.5 pb-2 text-ds-muted">
+        {findings.map(({ code, line }) => (
+          <li key={code} data-responsive-review={code}>
+            {line ? <span className="mr-2 font-mono text-[11px] text-ds-ink">L{line}</span> : null}
+            {t(responsiveLabels[code])}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+function CanvasCodePanelInner({ workspaceRoot, reviewResponsive }: {
+  workspaceRoot: string
+  reviewResponsive?: boolean
+}): ReactElement {
   const { t } = useTranslation('common')
   const document = useCanvasShapeStore((s) => s.document)
   const selectedIds = useCanvasSelectionStore((s) => s.selectedIds)
@@ -131,6 +159,10 @@ function CanvasCodePanelInner({ workspaceRoot }: { workspaceRoot: string }): Rea
           {t(copied ? 'canvasCodeCopied' : 'canvasCodeCopy')}
         </button>
       </div>
+      {reviewResponsive && target.kind === 'file' && /\.html?$/i.test(target.path) &&
+       file.status === 'ready' && !file.truncated ? (
+        <ResponsiveReviewDetails key={target.path} html={file.content} />
+      ) : null}
       {target.kind === 'file' && file.status === 'loading' ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-[12px] text-ds-faint">
           <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.8} />

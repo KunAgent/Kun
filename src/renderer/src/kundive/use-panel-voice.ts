@@ -61,16 +61,16 @@ function useReplies(lang: string, state: KundiveState) {
 type Source = number | string
 export function usePanelVoice(api: KundivePanelApi, t: PanelLabels, lang: string, state: KundiveState,
   available: boolean, running: boolean, system: boolean, languages: string[] | undefined,
-  append: (text: string, sendFor?: string) => void) {
+  append: (text: string, sendFor: string | undefined, finished: boolean) => void) {
   const replies = useReplies(lang, state)
   const [shortcut, setShortcut] = useState('')
   const [live, setLive] = useState(false)
   const held = useRef<Source | null>(null)
   const released = useRef(false)
   const inFlight = useRef<symbol | null>(null)
-  const dictation = useSystemDictation(api, t, (text, sendFor) => {
+  const dictation = useSystemDictation(api, t, (text, sendFor, finished) => {
     held.current = null
-    append(text, sendFor)
+    append(text, sendFor, finished)
   })
   const language = dictation.language ?? lang
   const ready = available && (!system || !languages || languages.includes(language))
@@ -87,7 +87,7 @@ export function usePanelVoice(api: KundivePanelApi, t: PanelLabels, lang: string
         return result.ok && result.text.trim() ? result : { ok: false, message: '' }
       } finally { if (inFlight.current === token) inFlight.current = null }
     },
-    onText: text => append(text.trim())
+    onText: text => append(text.trim(), undefined, true)
   })
   const { start, stop, error, status, getLevel, startedAtMs, clearError } = system ? dictation : provider
   const { partial, sending, finishAsDraft } = dictation
@@ -170,7 +170,7 @@ export function usePanelVoice(api: KundivePanelApi, t: PanelLabels, lang: string
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
   })
 
-  // Live is a sequence of bounded dictations, not an audio stream to the planner.
+  // Continuous dictation is a sequence of bounded recordings, separate from WebRTC Live.
   // A manual submission suspends the mic until the reply (including TTS) finishes.
   useEffect(() => {
     if (!ready || error) {

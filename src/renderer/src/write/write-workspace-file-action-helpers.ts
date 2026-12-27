@@ -1,4 +1,4 @@
-import i18n from '../i18n'
+import { chooseUnsaved } from '../lib/confirm-dialog'
 import { releaseLatexWorkspace } from './latex/latex-session-lifecycle'
 import type {
   WriteDocumentSession,
@@ -87,15 +87,20 @@ export async function prepareActiveWriteFileForNavigation(
   workspaceRoot: string
 ): Promise<boolean> {
   const state = get()
+  if (Object.values(state.documentsByPath).some((doc) => doc.kind === 'text' && (doc.pendingAgentReview || doc.reviewActive))) return false
   const dirtyDocuments = Object.values(state.documentsByPath).filter(
     (document) => (document.kind === 'text' || document.kind === 'latex') && document.saveStatus !== 'saved'
   )
   if (dirtyDocuments.length === 0) return true
   if (state.autoSaveEnabled) return get().saveAllDocuments(workspaceRoot)
-  if (window.confirm(i18n.t('common:writeSaveAllUnsavedConfirm'))) {
-    return get().saveAllDocuments(workspaceRoot)
+  const unchanged = () => {
+    const next = get()
+    return next.workspaceRoot === state.workspaceRoot && next.documentsByPath === state.documentsByPath &&
+      next.documentEpoch === state.documentEpoch && next.fileContent === state.fileContent
   }
-  const discard = window.confirm(i18n.t('common:writeDiscardUnsavedChangesConfirm'))
-  if (discard) releaseLatexWorkspace(workspaceRoot, true)
-  return discard
+  const choice = await chooseUnsaved(dirtyDocuments.map(doc => doc.path), true)
+  if (!unchanged() || choice === 'cancel') return false
+  if (choice === 'save') return get().saveAllDocuments(workspaceRoot)
+  releaseLatexWorkspace(workspaceRoot, true)
+  return true
 }

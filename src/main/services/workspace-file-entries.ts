@@ -121,6 +121,9 @@ export async function deleteWorkspaceEntry(
     }
 
     const info = await lstat(targetPath)
+    if (payload.expectedMtimeMs !== undefined && (!info.isFile() || info.mtimeMs !== payload.expectedMtimeMs)) {
+      return { ok: false, message: 'The file changed before cleanup. It was not deleted.' }
+    }
     if (info.isSymbolicLink()) {
       await unlink(targetPath)
     } else if (info.isDirectory()) {

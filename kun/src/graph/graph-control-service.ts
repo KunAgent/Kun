@@ -55,6 +55,7 @@ export type GraphControlServiceOptions = {
   store: GraphRunStore
   config: () => GraphRuntimeConfig
   authorizeCreate?: (input: CreateValidatedGraphRunInput) => Promise<void>
+  authorizeDispatch?: (run: GraphRunV1, action?: 'retry') => Promise<void>
   pauseActive?: (run: GraphRunV1) => Promise<void>
   cancelActive?: (run: GraphRunV1) => Promise<void>
   resumeActive?: (run: GraphRunV1) => Promise<void> | void
@@ -117,6 +118,7 @@ export class GraphControlService {
     this.assertGraphCreationEnabled()
     let run = await this.get(runId)
     this.assertCommandPreconditions(run, command)
+    await this.options.authorizeDispatch?.(run)
     if (run.status === 'running') {
       await this.options.resumeActive?.(run)
       return run
@@ -288,6 +290,7 @@ export class GraphControlService {
     }
     const node = run.nodes[nodeId]
     if (!node) throw new GraphRunNotFoundError(`${runId}/${nodeId}`)
+    await this.options.authorizeDispatch?.(run, 'retry')
     if (!['failed', 'repair_required', 'cancelled', 'skipped'].includes(node.status)) {
       throw new GraphRunConflictError(`cannot retry node ${nodeId} from ${node.status}`)
     }
@@ -450,6 +453,7 @@ export class GraphControlService {
         run.status === 'pausing') {
       throw new GraphRunConflictError(`cannot patch GraphRun ${runId} from ${run.status}`)
     }
+    await this.options.authorizeDispatch?.(run)
     const patch = GraphPatchV1Schema.parse(patchInput)
     if (patch.runId !== run.id) throw new GraphRunConflictError('patch run id mismatch')
     if (patch.baseRevision !== run.currentRevision) {

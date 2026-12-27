@@ -34,7 +34,12 @@ namespace KunDive
             this.actions = actions.ToArray();
         }
 
-        internal object View(int index) => new { @ref = index + 1, role, label, enabled, actions };
+        internal object View(int index)
+        {
+            if (Allows("press") && toggle.HasValue && toggle.Value != ToggleState.Indeterminate)
+                return new { @ref = index + 1, role, label, enabled, actions, toggle = this.toggle.Value == ToggleState.On };
+            return new { @ref = index + 1, role, label, enabled, actions };
+        }
         internal bool Allows(string action) => enabled && actions.Contains(action);
         internal bool Actionable => enabled && actions.Length > 0;
 
@@ -106,7 +111,9 @@ namespace KunDive
         {
             var root = AutomationElement.FromHandle(target.Handle);
             var info = root.Current;
-            if (info.ProcessId != target.Pid || info.NativeWindowHandle != target.Handle.ToInt64() ||
+            // UIA exposes HWND as a signed 32-bit integer even on 64-bit Windows.
+            if (info.ProcessId != target.Pid || info.NativeWindowHandle == 0 ||
+                info.NativeWindowHandle != unchecked((int)target.Handle.ToInt64()) ||
                 info.IsOffscreen || !info.IsEnabled || info.IsPassword) throw new Failure("changed");
             return root;
         }
@@ -139,32 +146,57 @@ namespace KunDive
         }
 
 #if KUNDIVE_M3_ACCEPTED
-        internal void Perform(string action, string text, Action validate)
+        // The full tree scan may have spent seconds visiting siblings after
+        // this edit. Refresh it again before using a pattern, including readback.
+        void CheckNode(DesktopWindow target)
+        {
+            target.Verify();
+            var fresh = Describe(node.GetUpdatedCache(Properties()), target);
+            if (fresh == null || !Matches(fresh, false)) throw new Failure("changed");
+        }
+
+        internal void Perform(DesktopWindow target, string action, string text, Action validate)
         {
             if (!Allows(action) || node.Current.IsPassword || !node.Current.IsEnabled) throw new Failure("unsafe");
-            if (action == "focus") {
+            void BeforeAction()
+            {
+                CheckNode(target);
+                target.Verify();
                 validate();
+            }
+            if (action == "focus") {
+                BeforeAction();
                 node.SetFocus();
             } else if (action == "setText" && DesktopPolicy.ValidText(text)) {
                 var value = (ValuePattern)node.GetCurrentPattern(ValuePattern.Pattern);
                 if (value.Current.IsReadOnly) throw new Failure("changed");
-                validate();
+                BeforeAction();
                 value.SetValue(text);
             } else if (action == "press" && DesktopPolicy.SafeToggle(label)) {
                 var button = (TogglePattern)node.GetCurrentPattern(TogglePattern.Pattern);
                 if (button.Current.ToggleState != toggle) throw new Failure("changed");
-                validate();
+                BeforeAction();
                 button.Toggle();
             } else throw new Failure("unsafe");
         }
 
-        internal bool Verified(DesktopControl after, string action, string text)
+        internal bool Verified(DesktopWindow target, DesktopControl after, string action, string text, Action validate)
         {
-            if (after.node.Current.IsPassword) return false;
-            if (action == "focus") return after.node.Current.HasKeyboardFocus;
+            after.CheckNode(target);
+            validate();
+            if (action == "focus") {
+                if (!Takeover.InFront(target) || !after.node.Current.HasKeyboardFocus) return false;
+                var focused = AutomationElement.FocusedElement;
+                return focused != null && Automation.Compare(focused, after.node) && Takeover.InFront(target);
+            }
             if (action == "press") return toggle.HasValue && after.toggle.HasValue && after.toggle != toggle;
-            // The value is checked locally only after an explicit write.
-            return action == "setText" && ((ValuePattern)after.node.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == text;
+            // Never query the focused element for a value. Only read the same
+            // revalidated, non-password edit after its explicitly approved write.
+            if (action != "setText") return false;
+            var value = (ValuePattern)after.node.GetCurrentPattern(ValuePattern.Pattern);
+            if (value.Current.IsReadOnly || after.node.Current.IsPassword) throw new Failure("unsafe");
+            validate();
+            return DesktopPolicy.ExactText(text, value.Current.Value);
         }
 #endif
     }

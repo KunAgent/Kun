@@ -4,12 +4,14 @@ import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { BrowserStorageLike } from '../lib/browser-storage'
 import { clearThreadSnapshotCache } from './thread-snapshot-cache'
+import { readThreadComposerSpeed, rememberThreadComposerSpeed } from './thread-composer-speed'
 import {
   EMPTY_THREAD_ACTIVATION_STORAGE_KEY,
   hydrateEmptyThreadActivations,
   resetSidebarThreadPromotions
 } from '../lib/empty-thread-activation'
 import { releaseThreadCreation, threadCreationIntentKey } from './thread-creation-intent'
+import { composerDraftFor, composerDraftKey, forgetThreadComposerDraft } from './composer-drafts'
 
 const registryMock = vi.hoisted(() => ({ getProvider: vi.fn() }))
 vi.mock('../agent/registry', () => ({ getProvider: registryMock.getProvider }))
@@ -58,6 +60,7 @@ function buildHarness(init: Partial<ChatState> = {}): {
     composerOrchestration: 'direct',
     composerProviderId: '',
     composerModelGroups: [],
+    composerPickList: [],
     currentTurnId: null,
     error: null,
     extensionComposerContexts: [],
@@ -136,6 +139,123 @@ describe('New session reuse', () => {
     expect(state.threads[0]!.updatedAt).toBe('2026-10-27T04:00:00.000Z')
     expect(JSON.parse(storage.getItem(EMPTY_THREAD_ACTIVATION_STORAGE_KEY) ?? '{}').activatedAt)
       .toHaveProperty('thr_empty')
+  })
+
+  it('keeps one project session after the runtime records thread_created, until the user starts it', async () => {
+    let count = 0
+    const createThread = vi.fn(async () => emptyThread(`new-${++count}`, { title: '新会话' }))
+    registryMock.getProvider.mockReturnValue({
+      createThread,
+      getThreadDetail: vi.fn(async () => ({ blocks: [], latestSeq: 1, activeTurn: null })),
+      subscribeThreadEvents: () => new Promise(() => {})
+    })
+    const { actions, state } = buildHarness({ workspaceRoot: WORKSPACE })
+    state.selectThread = actions.selectThread
+    const options = { workspaceRoot: WORKSPACE }
+    await expect(actions.createThread(options)).resolves.toBe('new-1')
+    expect(state.error).toBeNull()
+    expect(state.lastSeq).toBe(1)
+    // The shortcut calls createThread directly, the sidebar also asks to leave synchronously.
+    await expect(actions.createThread()).resolves.toBe('new-1')
+    const again = actions.createThread(options)
+    expect(actions.leaveThreadForNewTask(options)).toBe(false)
+    await expect(again).resolves.toBe('new-1')
+    expect(createThread).toHaveBeenCalledTimes(1)
+
+    state.threads[0]!.latestTurnId = 'first-turn'
+    state.blocks = [{ kind: 'user', id: 'message', text: 'hello' }]
+    const next = actions.createThread(options)
+    expect(actions.leaveThreadForNewTask(options)).toBe(true)
+    await expect(next).resolves.toBe('new-2')
+    expect(createThread).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns to the empty session in the requested project, not a used, renamed or unrelated row', async () => {
+    const createThread = vi.fn(async () => emptyThread('unexpected'))
+    registryMock.getProvider.mockReturnValue({ createThread })
+    const { actions, state } = buildHarness({
+      activeThreadId: 'other', threads: [
+        emptyThread('other', { workspace: '/workspace/elsewhere' }),
+        emptyThread('used', { latestTurnId: 'turn-1' }),
+        emptyThread('named', { title: 'My planned task' }),
+        emptyThread('empty', { title: 'New chat', workspace: WORKSPACE + '/' })
+      ]
+    })
+    state.selectThread = async (id) => { state.activeThreadId = id }
+    const pending = actions.createThread({ workspaceRoot: WORKSPACE })
+    actions.leaveThreadForNewTask({ workspaceRoot: WORKSPACE })
+    await expect(pending).resolves.toBe('empty')
+    expect(state.activeThreadId).toBe('empty')
+    expect(createThread).not.toHaveBeenCalled()
+  })
+
+  it('coalesces repeated New clicks even after leaving the previous conversation for a blank page', async () => {
+    const started = deferred<void>()
+    const created = deferred<NormalizedThread>()
+    const createThread = vi.fn(() => { started.resolve(); return created.promise })
+    registryMock.getProvider.mockReturnValue({ createThread })
+    const { actions, state } = buildHarness({
+      workspaceRoot: WORKSPACE, activeThreadId: 'prev', threads: [emptyThread('prev', { turnCount: 1 })],
+      blocks: [{ kind: 'user', id: 'message', text: 'hello' }]
+    })
+    state.selectThread = vi.fn(async () => undefined)
+    const first = actions.createThread()
+    expect(actions.leaveThreadForNewTask()).toBe(true)
+    await started.promise
+    const again = actions.createThread()
+    const inProject = actions.createThread({ workspaceRoot: WORKSPACE })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    created.resolve(emptyThread('shared'))
+    expect(await Promise.all([first, again, inProject])).toEqual(['shared', 'shared', 'shared'])
+    expect(createThread).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts at standard without repurposing a Fast thread that has no messages yet', async () => {
+    const createThread = vi.fn(async () => emptyThread('new'))
+    registryMock.getProvider.mockReturnValue({ createThread, getThreadDetail: vi.fn() })
+    const { actions, state } = buildHarness({
+      workspaceRoot: WORKSPACE, activeThreadId: 'fast', threads: [emptyThread('fast')],
+      ...rememberThreadComposerSpeed('fast', 'priority')
+    })
+    state.selectThread = vi.fn(async () => undefined)
+    const pending = actions.createThread({ workspaceRoot: WORKSPACE })
+    expect(actions.leaveThreadForNewTask()).toBe(true)
+    expect(state).toMatchObject({ activeThreadId: null, composerSpeedTier: 'standard', composerFastMode: false })
+    await expect(pending).resolves.toBe('new')
+    expect(state).toMatchObject({ activeThreadId: 'new', composerSpeedTier: 'standard', composerFastMode: false })
+    expect(readThreadComposerSpeed('fast').composerSpeedTier).toBe('priority')
+  })
+
+  it.each([false, true])('keeps unsent conversations and adopts only the blank page (reuse: %s)', async (reuse) => {
+    const created = emptyThread('draft-target')
+    const create = vi.fn(async () => created)
+    registryMock.getProvider.mockReturnValue({ createThread: create, getThreadDetail: vi.fn() })
+    const { actions, state } = buildHarness({
+      workspaceRoot: WORKSPACE, activeThreadId: 'draft-source',
+      threads: [emptyThread('draft-source'), emptyThread('draft-files'), ...(reuse ? [created] : [])]
+    })
+    state.selectThread = async (id) => { state.activeThreadId = id }
+    const source = composerDraftFor(composerDraftKey(state))
+    source.setState({ text: 'not sent yet' })
+    composerDraftFor('thread:draft-files').setState({
+      fileReferences: [{ name: 'todo.md', path: `${WORKSPACE}/todo.md`, relativePath: 'todo.md' }]
+    })
+    // The sidebar starts creation, then shows the blank composer synchronously.
+    const pending = actions.createThread({ workspaceRoot: WORKSPACE })
+    expect(actions.leaveThreadForNewTask()).toBe(true)
+    const blankKey = composerDraftKey(state)
+    const blank = composerDraftFor(blankKey)
+    expect(blank.getState().text).toBe('')
+    blank.setState({ text: 'typed during creation' })
+    Object.assign(state, rememberThreadComposerSpeed(null, 'ultrafast'))
+    await expect(pending).resolves.toBe(created.id)
+    expect(readThreadComposerSpeed(created.id).composerSpeedTier).toBe('ultrafast')
+    expect(readThreadComposerSpeed('draft-source').composerSpeedTier).toBe('standard')
+    expect(create).toHaveBeenCalledTimes(reuse ? 0 : 1)
+    expect(composerDraftFor(composerDraftKey(state))).toBe(blank)
+    expect(composerDraftFor(blankKey).getState().text).toBe('')
+    expect(composerDraftFor('thread:draft-source').getState().text).toBe('not sent yet')
+    for (const id of ['draft-source', 'draft-files', created.id]) forgetThreadComposerDraft(id)
   })
 
   it('shares one creation between rapid clicks and returns the same thread', async () => {
@@ -240,7 +360,7 @@ describe('New session reuse', () => {
     const other = Promise.resolve('thr_b')
     releaseThreadCreation('missing-intent', creation)
     releaseThreadCreation('missing-intent', other)
-    expect(threadCreationIntentKey({ workspaceRoot: WORKSPACE }, { activeThreadId: null, threads: [] }))
+    expect(threadCreationIntentKey({ workspaceRoot: WORKSPACE }, { activeThreadId: null, threads: [], workspaceRoot: WORKSPACE, adeThreads: [] }))
       .toContain(WORKSPACE)
   })
 })

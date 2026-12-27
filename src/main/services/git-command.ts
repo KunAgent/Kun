@@ -31,7 +31,7 @@ export class GitCommandError extends Error {
 export function execGit(
   cwd: string,
   args: string[],
-  options: { timeout?: number; maxBuffer?: number; okCodes?: number[] } = {}
+  options: { timeout?: number; maxBuffer?: number; okCodes?: number[]; indexFile?: string } = {}
 ): Promise<GitCommandResult> {
   const okCodes = options.okCodes ?? [0]
   return new Promise((resolve, reject) => {
@@ -39,7 +39,7 @@ export function execGit(
       cwd,
       timeout: options.timeout ?? 15_000,
       maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
-      env: { ...process.env, LC_ALL: 'C', LANG: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+      env: { ...process.env, ...(options.indexFile && { GIT_INDEX_FILE: options.indexFile }), LC_ALL: 'C', LANG: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
     }, (error, stdout, stderr) => {
       const out = String(stdout ?? '')
       const err = String(stderr ?? '')

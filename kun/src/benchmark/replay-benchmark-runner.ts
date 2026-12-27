@@ -1,8 +1,12 @@
+import { hasCache, hasUsage, qualityScore, replayEvidence, type ReplayTarget } from './replay-evidence.js'
+import { handoffSummary, isToolFinish, pipelineSummary, pipelineTiming, type PipelineRunTiming, type PipelineSummary } from './replay-pipeline-timing.js'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import { type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
 import { type RuntimeInfoResponse as RuntimeInfoValue } from '../contracts/runtime-info.js'
 import { TurnReasoningEffortSchema } from '../contracts/turns.js'
+import { replayContext, type ReplayContext } from './replay-context.js'
+import { ReplaySession } from './replay-session.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
 
 import {
@@ -31,6 +35,7 @@ export const ReplayExpectationSchema = z.object({
   minAssistantChars: z.number().int().nonnegative().default(1),
   requiredTools: z.array(z.string().min(1)).default([]),
   requiredAnyTools: z.array(z.string().min(1)).default([]),
+  finalAnswerOnly: z.boolean().optional(),
   requiredOutputs: z.array(z.string().min(1)).default([]),
   forbiddenBehaviors: z.array(z.string().min(1)).default([]),
   expectedChangedFiles: z.array(z.string().min(1)).default([]),
@@ -54,6 +59,7 @@ export const ReplayTaskSchema = z.object({
 export const ReplaySuiteSchema = z.object({
   version: z.literal(1),
   name: z.string().min(1),
+  sameThread: z.boolean().optional(),
   defaults: z.object({
     model: z.string().min(1).optional(),
     providerId: z.string().min(1).optional(),
@@ -84,14 +90,24 @@ export type ObservedReplayEvent = {
   elapsedMs: number
 }
 
-export type ReplayRunMetrics = {
+export type ReplayRunMetrics = PipelineRunTiming & Partial<ReturnType<typeof handoffSummary>> & {
+  context?: ReplayContext
+  costObserved?: boolean
+  usageObserved?: boolean
+  cacheObserved?: boolean
+  observedTargets?: ReplayTarget[]
+  routeConfirmed?: boolean
+  routeSwitches?: number
+  partitionPairs?: number
+  partitionChanges?: number
   ttftMs: number | null
   totalMs: number
   assistantChars: number
   eventCount: number
   errorEvents: number
   toolCalls: number
-  toolDurationMs: number
+  toolDurationMs: number | null
+  toolSamplesMs?: number[]
   toolDurationP95Ms: number | null
   sseDelayP50Ms: number | null
   sseDelayP95Ms: number | null
@@ -105,6 +121,8 @@ export type ReplayRunMetrics = {
   totalInputTokenHitRate: number | null
   costUsd: number
   peakRssBytes: number | null
+  rssBytes?: number
+  heapUsedBytes?: number
 }
 
 export type ReplayRunResult = {
@@ -131,14 +149,23 @@ export type ReplayQualityDimension = {
 }
 
 export type ReplayQualityResult = {
+  outputCoverage?: { missing: number; required: number }
   score: number
   passed: boolean
   violations: string[]
   breakdown: ReplayQualityDimension[]
 }
 
-export type ReplayReportSummary = {
+export type ReplayReportSummary = PipelineSummary & {
   runCount: number
+  costRunCount?: number
+  usageRunCount?: number
+  cacheRunCount?: number
+  toolSampleCount?: number
+  partitionPairs?: number
+  partitionChanges?: number
+  qualitySampleCount?: number
+  qualityScoreMean?: number | null
   passed: number
   failed: number
   timedOut: number
@@ -160,42 +187,34 @@ export type ReplayReportSummary = {
   peakRssBytes: number | null
 }
 
-export type ReplayComparison = {
+export type ReplayComparison = ReplaySummaryComparison & {
   baselineGeneratedAt: string
   model?: string
   policy: ReplayComparisonThresholds
   modelComparisons: ReplayModelComparison[]
-  successRateDelta: number
-  ttftP95MsDelta: number | null
-  totalP95MsDelta: number | null
-  promptTokensDelta: number
-  cacheHitRateDelta: number | null
-  costUsdDelta: number
-  peakRssBytesDelta: number | null
-  regressions: string[]
+  taskComparisons?: Array<{ taskId: string; before: ReplayReportSummary; after: ReplayReportSummary }>
 }
 
-export type ReplayModelComparison = {
+export type ReplayModelComparison = Omit<ReplaySummaryComparison, 'peakRssBytesDelta'> & {
   model?: string
   baselineModels: string[]
   runCount: number
   policy: ReplayComparisonThresholds
-  successRateDelta: number
-  ttftP95MsDelta: number | null
-  totalP95MsDelta: number | null
-  promptTokensDelta: number
-  cacheHitRateDelta: number | null
-  costUsdDelta: number
-  regressions: string[]
 }
 
 export type ReplaySummaryComparison = {
   successRateDelta: number
+  ttftP50MsDelta: number | null
   ttftP95MsDelta: number | null
+  totalP50MsDelta: number | null
   totalP95MsDelta: number | null
-  promptTokensDelta: number
+  toolDurationP95MsDelta: number | null
+  toolToNextRequestP50MsDelta: number | null
+  toolToNextRequestP95MsDelta: number | null
+  sseDelayP95MsDelta: number | null
+  promptTokensDelta: number | null
   cacheHitRateDelta: number | null
-  costUsdDelta: number
+  costUsdDelta: number | null
   peakRssBytesDelta: number | null
   regressions: string[]
 }
@@ -206,6 +225,8 @@ export const ReplayComparisonThresholdFieldSchemas = {
   maxTtftAbsoluteIncreaseMs: z.number().nonnegative(),
   maxTotalRelativeIncrease: z.number().nonnegative(),
   maxTotalAbsoluteIncreaseMs: z.number().nonnegative(),
+  maxToolToNextRequestRelativeIncrease: z.number().nonnegative().optional(),
+  maxToolToNextRequestAbsoluteIncreaseMs: z.number().nonnegative().optional(),
   maxCacheHitRateDrop: z.number().min(0).max(1),
   maxCostRelativeIncrease: z.number().nonnegative(),
   maxCostAbsoluteIncreaseUsd: z.number().nonnegative().optional(),
@@ -238,6 +259,8 @@ export const ReplayComparisonThresholdOverridesSchema = z
 export const ReplayComparisonPolicySchema = z.object({
   defaults: ReplayComparisonThresholdsSchema.default(() => ReplayComparisonThresholdsSchema.parse({})),
   models: z.record(z.string().min(1), ReplayComparisonThresholdOverridesSchema).default({}),
+  strictTaskCoverage: z.boolean().optional(),
+  requireModelEvidence: z.boolean().optional(),
   allowModelChange: z.boolean().default(false)
 }).strict()
 
@@ -249,6 +272,7 @@ export const ReplayBudgetSchema = z.object({
   maxTtftP95Ms: z.number().nonnegative().optional(),
   maxTotalP95Ms: z.number().nonnegative().optional(),
   maxToolDurationP95Ms: z.number().nonnegative().optional(),
+  maxToolToNextRequestP95Ms: z.number().nonnegative().optional(),
   maxSseDelayP95Ms: z.number().nonnegative().optional(),
   maxPromptTokens: z.number().int().nonnegative().optional(),
   maxTotalTokens: z.number().int().nonnegative().optional(),
@@ -282,6 +306,7 @@ export type ReplayReport = {
     repeat: number
     concurrency?: number
     keepThreads?: boolean
+    sameThread?: boolean
     definitionHash?: string
     tag?: string
   }
@@ -313,7 +338,7 @@ export type ReplayHttpClient = {
   getRuntimeInfo(): Promise<RuntimeInfoValue>
   createThread(body: Record<string, unknown>): Promise<{ id: string }>
   startTurn(threadId: string, body: Record<string, unknown>): Promise<{ turnId: string }>
-  openEvents(threadId: string, signal: AbortSignal): Promise<Response>
+  openEvents(threadId: string, signal: AbortSignal, since?: number): Promise<Response>
   interruptTurn(threadId: string, turnId: string): Promise<void>
   deleteThread(threadId: string): Promise<void>
 }
@@ -327,37 +352,49 @@ export async function runReplaySuite(
   const concurrency = clampInteger(options.concurrency ?? 1, 1, 8)
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const client = createReplayHttpClient(baseUrl, options.token, options.fetchImpl ?? fetch)
-  const runtime = await client.getRuntimeInfo()
   const selectedTasks = options.tag
     ? suite.tasks.filter((task) => task.tags.includes(options.tag!))
     : suite.tasks
   if (selectedTasks.length === 0) {
     throw new Error(`replay suite has no tasks tagged "${options.tag}"`)
   }
-  const jobs = selectedTasks.flatMap((task) =>
-    Array.from({ length: repeat }, (_, index) => ({ task, iteration: index + 1 }))
-  )
+  if (suite.sameThread) {
+    if (concurrency !== 1 || selectedTasks.length !== suite.tasks.length) {
+      throw new Error('sameThread requires concurrency 1 and the complete ordered task list')
+    }
+    const targets = selectedTasks.map(task => JSON.stringify([resolve(options.workspace, task.workspace ?? '.'),
+      task.model ?? suite.defaults.model, task.providerId ?? suite.defaults.providerId]))
+    if (new Set(targets).size !== 1) throw new Error('sameThread requires one workspace, model and provider')
+  }
+  const runtime = await client.getRuntimeInfo()
+  const iterations = Array.from({ length: repeat }, (_, index) => index + 1)
+  const jobs = suite.sameThread
+    ? iterations.flatMap(iteration => selectedTasks.map(task => ({ task, iteration })))
+    : selectedTasks.flatMap(task => iterations.map(iteration => ({ task, iteration })))
   const runs = new Array<ReplayRunResult>(jobs.length)
   let cursor = 0
   let completed = 0
   const worker = async (): Promise<void> => {
-    while (true) {
-      const jobIndex = cursor
-      cursor += 1
-      const job = jobs[jobIndex]
-      if (!job) return
-      const run = await runReplayTask({
-        suite,
-        task: job.task,
-        iteration: job.iteration,
-        runtime,
-        client,
-        workspace: options.workspace,
-        keepThread: options.keepThreads === true
-      })
-      runs[jobIndex] = run
-      completed += 1
-      options.onProgress?.(completed, jobs.length, run)
+    // A session owns the thread for exactly one ordered pass, even if a
+    // callback fails. An ordinary replay still creates one thread per task.
+    while (cursor < jobs.length) {
+      const session = suite.sameThread ? new ReplaySession() : undefined
+      try {
+        for (let i = 0; i < (session ? selectedTasks.length : 1); i++) {
+          const jobIndex = cursor++
+          const { task, iteration } = jobs[jobIndex]!
+          const run = session?.failed
+            ? errorReplayRun(`${task.id}#${iteration}`, task, iteration, 'prior session step failed')
+            : await runReplayTask({ suite, task, iteration, runtime, client, session,
+              workspace: options.workspace, keepThread: options.keepThreads === true })
+          if (session && run.status !== 'passed') session.failed = true
+          runs[jobIndex] = run
+          completed += 1
+          options.onProgress?.(completed, jobs.length, run)
+        }
+      } finally {
+        if (session?.threadId && !options.keepThreads) await client.deleteThread(session.threadId)
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()))
@@ -367,6 +404,7 @@ export async function runReplaySuite(
     suite: {
       name: suite.name,
       taskCount: selectedTasks.length,
+      ...(suite.sameThread ? { sameThread: true } : {}),
       repeat,
       concurrency,
       keepThreads: options.keepThreads === true,
@@ -393,8 +431,9 @@ export async function runReplayTask(input: {
   client: ReplayHttpClient
   workspace: string
   keepThread: boolean
+  session?: ReplaySession
 }): Promise<ReplayRunResult> {
-  const { suite, task, iteration, runtime, client } = input
+  const { suite, task, iteration, runtime, client, session } = input
   const runId = `${task.id}#${iteration}`
   const model = task.model ?? suite.defaults.model ?? runtime.model
   if (!model) return errorReplayRun(runId, task, iteration, 'runtime did not report a default model')
@@ -403,7 +442,7 @@ export async function runReplayTask(input: {
   let turnId: string | undefined
   let shouldInterrupt = false
   try {
-    const thread = await client.createThread({
+    threadId = session?.threadId ?? (await client.createThread({
       title: `[replay] ${runId}`,
       titleAuto: false,
       workspace,
@@ -414,8 +453,8 @@ export async function runReplayTask(input: {
       mode: 'agent',
       approvalPolicy: 'auto',
       sandboxMode: 'read-only'
-    })
-    threadId = thread.id
+    })).id
+    if (session) session.threadId = threadId
     const startedAt = performance.now()
     const turn = await client.startTurn(threadId, {
       prompt: task.prompt,
@@ -432,15 +471,19 @@ export async function runReplayTask(input: {
       threadId,
       turnId,
       startedAt,
+      since: session?.seq,
       timeoutMs
     })
     shouldInterrupt = collected.timedOut || !hasTerminalTurnEvent(collected.events, turnId)
-    const after = await client.getRuntimeInfo().catch(() => runtime)
-    const metrics = summarizeReplayEvents(
-      collected.events,
-      collected.elapsedMs,
-      after.memoryUsage?.peakRssBytes
-    )
+    session?.rebaseUsage(collected.events)
+    const after = await client.getRuntimeInfo().catch(() => undefined)
+    if (session && after && after.instanceId !== runtime.instanceId) throw new Error('runtime restarted during session')
+    const memory = after?.memoryUsage
+    const metrics = summarizeReplayEvents(collected.events, collected.elapsedMs, memory?.peakRssBytes)
+    if (memory) {
+      metrics.rssBytes = memory.rssBytes
+      metrics.heapUsedBytes = memory.heapUsedBytes
+    }
     const quality = evaluateReplayQuality(task, metrics, collected.events)
     const failureReasons = [
       ...replayExpectationFailures(task, collected.timedOut, metrics, collected.events),
@@ -470,7 +513,7 @@ export async function runReplayTask(input: {
     if (threadId && turnId && shouldInterrupt) {
       await client.interruptTurn(threadId, turnId).catch(() => undefined)
     }
-    if (threadId && !input.keepThread) {
+    if (threadId && !session && !input.keepThread) {
       await client.deleteThread(threadId).catch(() => undefined)
     }
   }
@@ -481,20 +524,25 @@ export async function collectReplayEvents(input: {
   threadId: string
   turnId: string
   startedAt: number
+  since?: number
   timeoutMs: number
 }): Promise<{ events: ObservedReplayEvent[]; elapsedMs: number; timedOut: boolean }> {
   const controller = new AbortController()
   let timedOut = false
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()
+    // Some custom transports ignore abort. Cancel the outstanding read too.
+    void reader?.cancel().catch(() => {})
   }, input.timeoutMs)
   timer.unref?.()
   const observed: ObservedReplayEvent[] = []
   try {
-    const response = await input.client.openEvents(input.threadId, controller.signal)
+    const response = await input.client.openEvents(input.threadId, controller.signal, input.since)
     if (!response.body) throw new Error('runtime SSE response has no body')
-    const reader = response.body.getReader()
+    reader = response.body.getReader()
+    controller.signal.throwIfAborted()
     const decoder = new TextDecoder()
     const sse = new SseMessageDecoder()
     while (true) {
@@ -502,7 +550,9 @@ export async function collectReplayEvents(input: {
       if (chunk.done) break
       for (const message of sse.push(decoder.decode(chunk.value, { stream: true }))) {
         const parsed = parseRuntimeSseMessage(message)
-        if (!parsed) continue
+        // A mirrored child turn must not supply the answer, usage, or terminal
+        // event of the replayed parent. Keep thread-level usage without turnId.
+        if (!parsed || parsed.seq <= (input.since ?? 0) || parsed.child || parsed.threadId !== input.threadId || (parsed.turnId && parsed.turnId !== input.turnId)) continue
         const receivedAtMs = Date.now()
         observed.push({
           event: parsed,
@@ -534,6 +584,12 @@ export async function collectReplayEvents(input: {
   } finally {
     clearTimeout(timer)
     controller.abort()
+    if (reader) {
+      // Custom fetch transports can ignore AbortSignal. Release the read
+      // lock without waiting on untrusted upstream cancellation callbacks.
+      void reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
   }
 }
 
@@ -542,10 +598,11 @@ export function summarizeReplayEvents(
   elapsedMs: number,
   peakRssBytes?: number
 ): ReplayRunMetrics {
+  // The SSE reader already isolates the parent; in-memory callers may also
+  // pass a raw bus snapshot with mirrored child events.
+  if (observed.some(record => record.event.child)) observed = observed.filter(record => !record.event.child)
   const firstText = observed.find(({ event }) =>
-    event.kind === 'assistant_text_delta' && event.item.kind === 'assistant_text' && event.item.text.length > 0
-  ) ?? observed.find(({ event }) =>
-    (event.kind === 'item_created' || event.kind === 'item_completed') &&
+    (event.kind === 'assistant_text_delta' || event.kind === 'item_created' || event.kind === 'item_completed') &&
     event.item.kind === 'assistant_text' &&
     event.item.text.length > 0
   )
@@ -569,20 +626,29 @@ export function summarizeReplayEvents(
         assistantTextByItem.set(itemId, record.event.item.text)
       }
     }
-    if (record.event.kind === 'tool_call_started' && 'item' in record.event && 'callId' in record.event.item) {
-      toolStarted.set(record.event.item.callId, record.elapsedMs)
-      toolCallIds.add(record.event.item.callId)
+    const { event } = record
+    if (!('item' in event) || !('callId' in event.item)) continue
+    const key = JSON.stringify([event.threadId, event.turnId, event.item.callId])
+    // A pending tool declaration is not execution. Native Kun updates the
+    // tool item to running, whereas other harnesses send explicit starts.
+    if (event.kind === 'tool_call_started' || (event.kind === 'item_updated' &&
+        event.item.kind === 'tool_call' && event.item.status === 'running')) {
+      if (!toolStarted.has(key) && Number.isFinite(eventTime)) toolStarted.set(key, eventTime)
+      toolCallIds.add(key)
     }
-    if (record.event.kind === 'tool_call_finished' && 'item' in record.event && 'callId' in record.event.item) {
-      const started = toolStarted.get(record.event.item.callId)
-      if (started !== undefined) toolDurations.push(Math.max(0, record.elapsedMs - started))
-      toolCallIds.add(record.event.item.callId)
+    if (isToolFinish(event)) {
+      const started = toolStarted.get(key)
+      if (started !== undefined && eventTime >= started) toolDurations.push(eventTime - started)
+      toolStarted.delete(key)
+      toolCallIds.add(key)
     }
   }
+  const pipeline = pipelineTiming(observed)
   const assistantChars = [...assistantTextByItem.values()].reduce((total, text) => total + text.length, 0)
-  const hit = usage?.cacheHitTokens
-  const miss = usage?.cacheMissTokens
-  const cacheTotal = (hit ?? 0) + (miss ?? 0)
+  const evidence = replayEvidence(observed)
+  const hit = evidence.cacheObserved ? usage?.cacheHitTokens : undefined
+  const miss = evidence.cacheObserved ? usage?.cacheMissTokens : undefined
+  const cacheRate = hit !== undefined && miss !== undefined && hit + miss > 0 ? hit / (hit + miss) : null
   return {
     ttftMs: firstText ? roundMetric(firstText.elapsedMs) : null,
     totalMs: roundMetric(elapsedMs),
@@ -590,8 +656,13 @@ export function summarizeReplayEvents(
     eventCount: observed.length,
     errorEvents,
     toolCalls: toolCallIds.size,
-    toolDurationMs: roundMetric(toolDurations.reduce((total, value) => total + value, 0)),
+    toolSamplesMs: toolDurations,
+    toolDurationMs: toolDurations.length === toolCallIds.size ? toolDurations.reduce(sum, 0) : null,
     toolDurationP95Ms: percentile(toolDurations, 0.95),
+    ...pipeline,
+    ...evidence,
+    context: replayContext(observed),
+    ...handoffSummary(pipeline.toolToNextRequestSamplesMs),
     sseDelayP50Ms: percentile(sseDelays, 0.5),
     sseDelayP95Ms: percentile(sseDelays, 0.95),
     promptTokens: usage?.promptTokens ?? 0,
@@ -599,9 +670,11 @@ export function summarizeReplayEvents(
     totalTokens: usage?.totalTokens ?? 0,
     cacheHitTokens: hit ?? null,
     cacheMissTokens: miss ?? null,
-    cacheHitRate: usage?.cacheHitRate ?? (cacheTotal > 0 ? (hit ?? 0) / cacheTotal : null),
-    cacheableTokenHitRate: usage?.cacheableTokenHitRate ?? null,
-    totalInputTokenHitRate: usage?.totalInputTokenHitRate ?? null,
+    cacheHitRate: cacheRate,
+    cacheableTokenHitRate: pipeline.modelRounds ? cacheRate : usage?.cacheableTokenHitRate ?? null,
+    totalInputTokenHitRate: pipeline.modelRounds
+      ? hit !== undefined && usage?.promptTokens ? hit / usage.promptTokens : null
+      : usage?.totalInputTokenHitRate ?? null,
     costUsd: usage?.costUsd ?? 0,
     peakRssBytes: peakRssBytes ?? null
   }
@@ -609,16 +682,29 @@ export function summarizeReplayEvents(
 
 export function summarizeReplayRuns(runs: ReplayRunResult[]): ReplayReportSummary {
   const ttft = compactNumbers(runs.map((run) => run.metrics.ttftMs))
-  const total = runs.map((run) => run.metrics.totalMs)
-  const toolP95 = compactNumbers(runs.map((run) => run.metrics.toolDurationP95Ms))
+  const total = runs.filter(run => run.status !== 'error').map(run => run.metrics.totalMs)
+  const toolSamples = runs.flatMap(run => run.metrics.toolSamplesMs ?? [])
+  const toolP95 = runs.every(run => run.metrics.toolSamplesMs || run.metrics.toolDurationP95Ms == null)
+    ? toolSamples : compactNumbers(runs.map(run => run.metrics.toolDurationP95Ms))
   const sseP95 = compactNumbers(runs.map((run) => run.metrics.sseDelayP95Ms))
+  const cacheRunCount = runs.filter(run => hasCache(run.metrics)).length
+  const completeCache = cacheRunCount === runs.length && cacheRunCount > 0
   const hitTokens = compactNumbers(runs.map((run) => run.metrics.cacheHitTokens)).reduce(sum, 0)
   const missTokens = compactNumbers(runs.map((run) => run.metrics.cacheMissTokens)).reduce(sum, 0)
   const cacheableRates = compactNumbers(runs.map((run) => run.metrics.cacheableTokenHitRate))
   const totalInputRates = compactNumbers(runs.map((run) => run.metrics.totalInputTokenHitRate))
+  const scores = compactNumbers(runs.map(qualityScore))
   const passed = runs.filter((run) => run.status === 'passed').length
   return {
     runCount: runs.length,
+    toolSampleCount: toolSamples.length,
+    cacheRunCount,
+    partitionPairs: runs.reduce((count, run) => count + (run.metrics.partitionPairs ?? 0), 0),
+    partitionChanges: runs.reduce((count, run) => count + (run.metrics.partitionChanges ?? 0), 0),
+    costRunCount: runs.filter(run => run.metrics.costObserved ?? (run.metrics.costUsd > 0)).length,
+    usageRunCount: runs.filter(run => hasUsage(run.metrics)).length,
+    qualitySampleCount: scores.length,
+    qualityScoreMean: average(scores),
     passed,
     failed: runs.filter((run) => run.status === 'failed').length,
     timedOut: runs.filter((run) => run.status === 'timeout').length,
@@ -629,13 +715,14 @@ export function summarizeReplayRuns(runs: ReplayRunResult[]): ReplayReportSummar
     totalP50Ms: percentile(total, 0.5),
     totalP95Ms: percentile(total, 0.95),
     toolDurationP95Ms: percentile(toolP95, 0.95),
+    ...pipelineSummary(runs.map(run => run.metrics)),
     sseDelayP95Ms: percentile(sseP95, 0.95),
     promptTokens: runs.reduce((totalValue, run) => totalValue + run.metrics.promptTokens, 0),
     completionTokens: runs.reduce((totalValue, run) => totalValue + run.metrics.completionTokens, 0),
     totalTokens: runs.reduce((totalValue, run) => totalValue + run.metrics.totalTokens, 0),
-    cacheHitRate: hitTokens + missTokens > 0 ? hitTokens / (hitTokens + missTokens) : null,
-    cacheableTokenHitRate: average(cacheableRates),
-    totalInputTokenHitRate: average(totalInputRates),
+    cacheHitRate: completeCache && hitTokens + missTokens > 0 ? hitTokens / (hitTokens + missTokens) : null,
+    cacheableTokenHitRate: completeCache && cacheableRates.length === runs.length ? average(cacheableRates) : null,
+    totalInputTokenHitRate: completeCache && totalInputRates.length === runs.length ? average(totalInputRates) : null,
     costUsd: runs.reduce((totalValue, run) => totalValue + run.metrics.costUsd, 0),
     peakRssBytes: maxNullable(compactNumbers(runs.map((run) => run.metrics.peakRssBytes)))
   }

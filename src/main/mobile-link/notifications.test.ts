@@ -44,6 +44,18 @@ describe('desktop notification bridge', () => {
       expect(f.request).toHaveBeenCalledOnce(); expect(f.fetcher).not.toHaveBeenCalled()
     } finally { f.bridge.stop() }
   })
+  it('strips legacy session titles before forwarding Code questions to the relay', async () => {
+    const f = fixture()
+    const event = { eventId: 'gate', resourceKind: 'code', resourceId: 'thread', kind: 'input' }
+    try {
+      f.bridge.start(f.api, () => true)
+      await vi.waitFor(() => expect(f.fetcher).toHaveBeenCalledOnce())
+      f.emit({ type: 'synchronized', cursor: 'one' })
+      f.emit({ cursor: 'two', event: { ...event, title: 'Private session' } })
+      await vi.waitFor(() => expect(f.request).toHaveBeenCalledWith('/notifications/events', 'POST', event, false, expect.any(AbortSignal)))
+      expect(JSON.stringify(f.request.mock.calls)).not.toContain('Private session')
+    } finally { f.bridge.stop() }
+  })
   it('has one subscription, forwards optional bounded titles with legacy fallback, and deduplicates repeated intents', async () => {
     const f = fixture(), event = { eventId: 'event', resourceKind: 'code', resourceId: 'task', kind: 'completed', title: '修复工作看板同步' }
     try {

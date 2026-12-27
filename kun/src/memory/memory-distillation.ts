@@ -1,3 +1,4 @@
+import { compareFact, inferSingleFact } from './memory-fact-identity.js'
 import { createHash } from 'node:crypto'
 import {
   DistillationDecision,
@@ -68,7 +69,9 @@ export function decideMemoryCandidate(
   }
 
   const candidateContent = comparableContent(candidate.content)
-  if ([...activeRecords.values()].some((record) => comparableContent(record.content) === candidateContent)) {
+  const fact = inferSingleFact(candidate.content)
+  const records = [...activeRecords.values()]
+  if (records.some(record => comparableContent(record.content) === candidateContent || compareFact(fact, record) === 'duplicate')) {
     return DistillationDecision.parse({ action: 'skip', reason: 'duplicate' })
   }
 
@@ -76,11 +79,15 @@ export function decideMemoryCandidate(
   if (duplicate) return DistillationDecision.parse({ action: 'skip', reason: 'duplicate' })
 
   const supersede = assessment.comparisons.find((comparison) => comparison.relation === 'supersede')
+  const update = assessment.comparisons.find((comparison) => comparison.relation === 'update')
+  // A change must name the precise record to replace and still requires approval.
+  if (records.some(record => record.id !== (supersede ?? update)?.memoryId && compareFact(fact, record) === 'conflict')) {
+    return { action: 'skip', reason: 'conflict' }
+  }
   if (supersede) {
     return consolidatedDecision(candidate, 'supersede', activeRecords.get(supersede.memoryId)!, supersede.reason)
   }
 
-  const update = assessment.comparisons.find((comparison) => comparison.relation === 'update')
   if (update) {
     return consolidatedDecision(candidate, 'update', activeRecords.get(update.memoryId)!, update.reason)
   }

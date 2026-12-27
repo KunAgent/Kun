@@ -28,6 +28,19 @@ describe('Browser Use origin policy', () => {
     expect(() => normalizeBrowserUseOrigin(url, 'public')).toThrow(BrowserUseNetworkPolicyError)
   })
 
+  it.each(['localhost', '127.0.0.1', '[::1]'])('explains local preview mode for %s', (host) => {
+    expect(() => normalizeBrowserUseOrigin(`http://${host}:4173`, 'public'))
+      .toThrow(expect.objectContaining({
+        code: 'non_public_destination',
+        message: expect.stringContaining('Local development only')
+      }))
+  })
+
+  it('does not suggest local preview mode for .local names', () => {
+    expect(() => normalizeBrowserUseOrigin('http://printer.local', 'public'))
+      .toThrow('cannot access local-network names')
+  })
+
   it('permits only explicit loopback origins in development mode', () => {
     expect(normalizeBrowserUseOrigin('http://127.0.0.1:4173/page', 'local-development'))
       .toBe('http://127.0.0.1:4173')
@@ -50,6 +63,38 @@ describe('Browser Use address policy', () => {
     ['::ffff:127.0.0.1', false]
   ])('classifies %s public=%s', (address, expected) => {
     expect(classifyBrowserUseAddress(address).publicUnicast).toBe(expected)
+  })
+
+  it('discards the 2001::1 placeholder, never the vetted public IPv4 address, for short links', async () => {
+    const ipv4 = { address: '93.184.216.34', family: 4 as const }
+    const target = await resolveBrowserUseNetworkTarget('https://t.co/example', {
+      mode: 'public',
+      resolve: async () => [
+        { address: '2001::1', family: 6 },
+        ipv4,
+        { address: '2001:0:0:0:0:0:0:1', family: 6 }
+      ]
+    })
+    expect(target.addresses).toEqual([ipv4])
+  })
+
+  it('never accepts the placeholder as a literal or without a public IPv4 answer', async () => {
+    await expect(resolveBrowserUseNetworkTarget('https://[2001::1]/', { mode: 'public' }))
+      .rejects.toMatchObject({ code: 'non_public_destination' })
+    await expect(resolveBrowserUseNetworkTarget('https://example.com', {
+      mode: 'public', resolve: async () => [{ address: '2001::1', family: 6 }]
+    })).rejects.toMatchObject({ code: 'non_public_destination' })
+  })
+
+  it.each(['::1', 'fd00::1', '2001::2', 'fe80::1'])('still blocks %s alongside a public A record and 2001::1', async (address) => {
+    await expect(resolveBrowserUseNetworkTarget('https://example.com', {
+      mode: 'public',
+      resolve: async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '2001::1', family: 6 },
+        { address, family: 6 }
+      ]
+    })).rejects.toMatchObject({ code: 'non_public_destination' })
   })
 
   it('rejects a mixed public/private DNS answer instead of choosing the public one', async () => {

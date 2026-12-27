@@ -190,13 +190,13 @@ async credentialStateForInternalConsumer(this: ModelConnectionRegistry, provider
   },
 
 /** Resolves a Registry-owned protected credential for request-time refresh. */
-async resolveApiKey(this: ModelConnectionRegistry, sourceId: string): Promise<{ apiKey: string } | null> {
+async resolveApiKey(this: ModelConnectionRegistry, sourceId: string, expectedAccountId?: string): Promise<{ apiKey: string } | null> {
     const providerId = providerIdFromCredentialSource(sourceId)
     if (!providerId) return null
     const document = await this['readDocumentForCredentialConsumer'](providerId)
     if (document.credentialTransactions[providerId]) return null
     const profile = document.profiles[providerId]
-    if (!profile?.credentialRef) return null
+    if (!profile?.credentialRef || (expectedAccountId && expectedAccountId !== profile.accountId)) return null
     const credential = await this['options'].credentials.get(profile.credentialRef)
     const apiKey = credential?.apiKey?.trim() ?? ''
     return apiKey ? { apiKey } : null

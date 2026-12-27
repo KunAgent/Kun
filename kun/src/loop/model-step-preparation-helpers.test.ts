@@ -111,12 +111,12 @@ describe('adeManagerContextBlock', () => {
   })
 
   it('keeps the block when a planning turn carries a Code surface', async () => {
-    const blocks = await planningTeamContextBlocks(
+    const { blocks } = await planningTeamContextBlocks(
       { orchestration: 'direct', agentSurface: 'code' }, false,
       { workspaceMode: 'ade', harnessId: 'kun', relation: 'primary' }, 'thr_mgr', undefined, resolve
     )
     expect(blocks.map((block) => block.kind)).toEqual(['graph-harnesses', 'ade-manager'])
-    const design = await planningTeamContextBlocks(
+    const { blocks: design } = await planningTeamContextBlocks(
       { orchestration: 'direct', agentSurface: 'design' }, false,
       { workspaceMode: 'ade', harnessId: 'kun', relation: 'primary' }, 'thr_mgr', undefined, resolve
     )

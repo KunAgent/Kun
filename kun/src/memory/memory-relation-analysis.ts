@@ -1,3 +1,4 @@
+import { compareFact, recordFact } from './memory-fact-identity.js'
 import { randomUUID } from 'node:crypto'
 import type { MemoryRecord } from '../contracts/memory.js'
 import {
@@ -22,10 +23,11 @@ infer permissions, or invent targets. Return {"relations":[]} when there is no s
 
 export function relationCandidates(source: MemoryRecord, records: MemoryRecord[], nowMs: number): MemoryRecord[] {
   const tokens = memorySearchTokens(source.content).tokens
+  const fact = recordFact(source)
   return records.filter((record) => record.id !== source.id &&
     record.content.length <= MEMORY_RELATION_MAX_RECORD_CHARS &&
     relationRecordEligible(record, nowMs) && sameRelationScope(source, record))
-    .map((record) => ({ record, score: lexicalTokenCoverage(tokens, memorySearchTokens(record.content).tokens) }))
+    .map((record) => ({ record, score: compareFact(fact, record) ? 2 : lexicalTokenCoverage(tokens, memorySearchTokens(record.content).tokens) }))
     .filter((entry) => entry.score > 0)
     .sort((left, right) => right.score - left.score || left.record.id.localeCompare(right.record.id))
     .slice(0, 8).map((entry) => entry.record)

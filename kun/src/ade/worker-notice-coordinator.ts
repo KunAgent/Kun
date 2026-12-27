@@ -10,7 +10,9 @@ import { kunToolPermissionModeFromSettings, type KunToolPermissionSettings } fro
 import { intersectDispatchPolicy } from './worker-dispatch-security.js'
 import type { FileDispatchStore } from './dispatch-store.js'
 import { renderWorkerUpdates } from './notice-render.js'
+import { UltraBatchSchema, ultraCall, type UltraHandoff } from './ultra-worker-admission.js'
 import { replacedWorkerIds } from './worker-dispatch-ids.js'
+import { handledCompletionNoticeIds, QUIET_NOTICE_KINDS } from './worker-open-work.js'
 import { hasRunningTurn, isQueueExecutionBlocked } from '../domain/queue-execution-state.js'
 
 type RunTurn = (threadId: string, turnId: string) => Promise<unknown>
@@ -18,38 +20,6 @@ type RunTurn = (threadId: string, turnId: string) => Promise<unknown>
 export const WORKER_NOTICE_MERGE_WINDOW_MS = 3_000
 export const WORKER_NOTICE_MAX_HOLD_MS = 60_000
 const MAX_RETRY_DELAY_MS = 30_000
-/**
- * Facts the manager need not act on (a release 30 s after completion, a user
- * takeover or cancellation). They never start a turn on their own; they ride
- * the next wake-up or the user's next message.
- */
-const QUIET_NOTICE_KINDS: ReadonlySet<WorkerNotice['kind']> = new Set([
-  'worker_released', 'worker_detached', 'worker_taken_over', 'dispatch_cancelled'
-])
-
-/**
- * Completion notices whose dispatch already carries a host-recorded handling
- * credential. The association must be complete: a missing dispatch, a worker
- * or terminal-state mismatch, or an absent credential never counts as handled.
- */
-function handledCompletionNoticeIds(
-  managerThreadId: string,
-  pending: readonly WorkerNotice[],
-  reads: ReadonlyMap<string, DispatchRecord | null>
-): string[] {
-  const handled: string[] = []
-  for (const notice of pending) {
-    if (notice.kind !== 'dispatch_completed' && notice.kind !== 'dispatch_failed') continue
-    if (notice.teamId !== managerThreadId || !notice.dispatchId) continue
-    const dispatch = reads.get(notice.dispatchId)
-    if (!dispatch?.completionHandledAt) continue
-    if (dispatch.teamId !== managerThreadId || dispatch.workerId !== notice.workerId) continue
-    const terminal = notice.kind === 'dispatch_completed' ? 'completed' : 'failed'
-    if (dispatch.state !== terminal) continue
-    handled.push(notice.noticeId)
-  }
-  return handled
-}
 
 /**
  * Manager wake-up coordinator. Wraps the notice store so every
@@ -171,6 +141,7 @@ export class WorkerNoticeCoordinator implements WorkerNoticeSink {
     const team = await this.options.teams.get?.(managerThreadId)
     const pending: WorkerNotice[] = []
     const suppressed: string[] = []
+    const handoffs = new Map<string, { intentId: string; tasks: UltraHandoff[] }>()
     for (const notice of stored) {
       const worker = team?.workers.find((entry) => entry.workerId === notice.workerId)
       const intentId = notice.dispatchIntentId ?? worker?.dispatchIntentId
@@ -186,7 +157,17 @@ export class WorkerNoticeCoordinator implements WorkerNoticeSink {
       const unavailable = prelaunchFailure && (!source || source.status === 'archived' || source.status === 'deleted')
       if (stopped || unavailable || rerouted || (completion && (worker?.control === 'user' || intent?.takenOver || intent?.cancellationRequested))) {
         suppressed.push(notice.noticeId)
-      } else pending.push(notice)
+      } else {
+        pending.push(notice)
+        // Recover frozen omissions even if the original tool output left the model's context.
+        if (completion && intent?.kind === 'worker' && intent.source.threadId === managerThreadId &&
+            ultraCall(intent.source.toolCallId) && !intent.cancellationRequested && intent.state !== 'cancelled') {
+          const parsed = UltraBatchSchema.safeParse(intent.payload.ultra)
+          if (parsed.success && parsed.data.omitted?.length) {
+            handoffs.set(notice.noticeId, { intentId: intent.intentId, tasks: parsed.data.omitted })
+          }
+        }
+      }
     }
     if (suppressed.length) await this.options.notices.ack(managerThreadId, suppressed)
     if (!pending.some((notice) => !QUIET_NOTICE_KINDS.has(notice.kind))) return
@@ -242,7 +223,12 @@ export class WorkerNoticeCoordinator implements WorkerNoticeSink {
       .update(remaining.map((entry) => entry.noticeId).join(','))
       .digest('hex')
       .slice(0, 24)}`
-    const rendered = renderWorkerUpdates(remaining, this.options.language?.())
+    const outstanding = new Map<string, UltraHandoff[]>()
+    for (const notice of remaining) {
+      const handoff = handoffs.get(notice.noticeId)
+      if (handoff) outstanding.set(handoff.intentId, handoff.tasks)
+    }
+    const rendered = renderWorkerUpdates(remaining, this.options.language?.(), outstanding)
     const originating = remaining.map((notice) => notice.dispatchId
       ? reads.get(notice.dispatchId) ?? null : null)
     const sourceTurnId = remaining.find((notice) => notice.parentTurnId)?.parentTurnId ?? originating.find(Boolean)?.parentTurnId

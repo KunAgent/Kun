@@ -1,10 +1,11 @@
-import type { MemoryRecord } from '../contracts/memory.js'
+import type { RetrievedMemoryRecord } from '../contracts/memory.js'
+import { memoryEvidenceStatus } from './memory-consolidation.js'
 import { memoryFreshness, memoryFreshnessClass } from './memory-ranking.js'
 
 const MEMORY_SOURCE_LABEL_MAX_CHARS = 160
 
 export function formatMemoryReferenceBlock(
-  memories: readonly MemoryRecord[],
+  memories: readonly RetrievedMemoryRecord[],
   nowMs: number
 ): string {
   if (memories.length === 0) return ''
@@ -17,7 +18,13 @@ export function formatMemoryReferenceBlock(
   ].join('\n')
 }
 
-function formatMemoryReference(memory: MemoryRecord, nowMs: number): string {
+/** Extend an already formatted block without serializing its previous rows. */
+export function appendedMemoryCharacters(previous: number, memory: RetrievedMemoryRecord, nowMs: number): number {
+  return previous === 0 ? formatMemoryReferenceBlock([memory], nowMs).length
+    : previous + 1 + formatMemoryReference(memory, nowMs).length
+}
+
+function formatMemoryReference(memory: RetrievedMemoryRecord, nowMs: number): string {
   const freshness = memoryFreshnessClass(memoryFreshness(memory, nowMs))
   const source = memory.sources[0]
   const locator = source?.locator
@@ -29,7 +36,8 @@ function formatMemoryReference(memory: MemoryRecord, nowMs: number): string {
   return [
     `- id=${memory.id} scope=${memory.scope} type=${memory.type}`,
     `authority=${memory.authority} confidence=${memory.confidence.toFixed(2)}`,
-    `freshness=${freshness} source=${sourceLabel}`,
+    `freshness=${freshness} evidence=${memoryEvidenceStatus(memory.sources)} observedAt=${memory.observedAt} source=${sourceLabel}`,
+    ...(memory.previewTruncated ? ['truncated=true (read full content with memory_read before relying on this preview)'] : []),
     `content=${JSON.stringify(memory.content)}`
   ].join(' ')
 }

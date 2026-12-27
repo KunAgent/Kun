@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "Multi-round search and citation tracking, then a recommended list",
   "paperSearchModeHint_direct": "One query across several sources, results right away",
   "paperSearchModeLabel": "Search mode",
-  "paperSearchSeedAgent": "Hand to Agent as seeds",
-  "paperSearchSeedAgentHint": "Start an Agent search that uses the selected papers as starting points",
+  "paperSearchSeedAgent": "Research selected papers",
+  "paperSearchSeedAgentHint": "Start a research draft with the checked papers in these results",
   "paperSearchSeedPrompt": "Seed papers (start from these and find related work):",
   "paperToolInPool": "{{count}} papers · {{fresh}} new in the pool"
 }

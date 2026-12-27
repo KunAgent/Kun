@@ -7,6 +7,7 @@ import {
 } from '@shared/app-settings'
 import { baseCtx, clickProviderTab, findButton, renderProviders } from './settings-section-agents.test-support'
 import { ProvidersSettingsSection } from './settings-section-providers'
+import zhSettings from '../locales/zh/settings'
 import {
   enqueueSharedModelMutation, resetSharedProviderMutationCoordinatorForTests
 } from './shared-provider-mutation-coordinator'
@@ -112,6 +113,156 @@ describe('provider delete action', () => {
     await act(async () => deleteButton().props.onClick())
     expect(update).not.toHaveBeenCalled()
     expect(runtimeRequest.mock.calls.some(([, method]) => method === 'DELETE')).toBe(false)
+    expect(deleteButton().props.disabled).toBe(false)
+  })
+
+  function videoContext() {
+    const ctx = context()
+    ctx.kun.videoGeneration = { ...ctx.kun.videoGeneration, enabled: true, providerId: selectedId, model: 'video-1' }
+    ctx.kun.musicGeneration = { ...ctx.kun.musicGeneration, enabled: true, providerId: 'other', model: 'music-1' }
+    return {
+      ...ctx,
+      t: (key: string, params: Record<string, string> = {}) => {
+        const label = zhSettings[key as keyof typeof zhSettings]
+        return typeof label === 'string' ? label.replace(/{{(\w+)}}/g, (_, name) => params[name] ?? '') : key
+      },
+      flushPendingSave: vi.fn(async () => true),
+      openProviderReference: vi.fn()
+    }
+  }
+
+  it('lists video, saves only its unlink, then removes the active connection in a reviewed transaction', async () => {
+    const ctx = videoContext()
+    const configuration = {
+      schemaVersion: 2, revision: 1, connections: registry.providers, defaultProviderId: selectedId,
+      configuration: { gatewayPolicies: {} }, failover: [], routePools: []
+    }
+    const response = (body: unknown) => ({ ok: true, status: 200, body: JSON.stringify(body) })
+    let release!: (saved: boolean) => void
+    ctx.flushPendingSave.mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve }))
+    runtimeRequest.mockImplementation(async (path: string) => {
+      if (path.includes('/events?')) return new Promise<never>(() => undefined)
+      if (path.startsWith('/v1/provider-config?')) return response(configuration)
+      if (path.endsWith('/transactions/preview')) return response({ previewId: 'reviewed', expectedRevision: 1 })
+      if (path.endsWith('/transactions/commit')) {
+        return response({ applied: true, snapshot: { ...configuration, revision: 2, defaultProviderId: undefined,
+          connections: configuration.connections.filter((item) => item.id !== selectedId) } })
+      }
+      return response(registry)
+    })
+    renderer = await renderProviders(ctx)
+    await settle()
+    update.mockClear()
+    await act(async () => { deleteButton().props.onClick() })
+    expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.stringContaining('将关闭视频生成并解除绑定'), confirmLabel: '解绑并删除'
+    }))
+    expect(update.mock.calls).toEqual([[{ agents: { kun: { videoGeneration: { enabled: false, providerId: '', model: '' } } } }]])
+    expect(ctx.flushPendingSave).toHaveBeenCalledTimes(1)
+    expect(runtimeRequest.mock.calls.some(([, method]) => method === 'POST' || method === 'DELETE')).toBe(false)
+    await act(async () => { release(true) })
+    await settle()
+    const writes = runtimeRequest.mock.calls.filter(([, method]) => method === 'POST')
+    expect(writes.map(([path]) => path)).toEqual(['/v1/provider-config/transactions/preview', '/v1/provider-config/transactions/commit'])
+    expect(JSON.parse(writes[0][2])).toEqual({ expectedRevision: 1, operations: [
+      { kind: 'set-default-selection' }, { kind: 'remove-connection', connectionId: selectedId }
+    ] })
+    expect(JSON.parse(writes[1][2]).previewId).toBe('reviewed')
+    expect(update.mock.calls.at(-1)?.[0].provider?.excludedBuiltinProviderIds).toContain(selectedId)
+  })
+
+  it('does not unlink video when the user cancels', async () => {
+    const ctx = videoContext()
+    confirmDialog.mockResolvedValue(false)
+    renderer = await renderProviders(ctx)
+    await settle()
+    update.mockClear()
+    await act(async () => { deleteButton().props.onClick() })
+    await settle()
+    expect(confirmDialog).toHaveBeenCalledOnce()
+    expect(update).not.toHaveBeenCalled()
+    expect(ctx.flushPendingSave).not.toHaveBeenCalled()
+    expect(runtimeRequest.mock.calls.some(([, method]) => method !== 'GET')).toBe(false)
+  })
+
+  it('keeps the provider when the unlink cannot be saved', async () => {
+    const ctx = videoContext()
+    ctx.flushPendingSave.mockResolvedValue(false)
+    renderer = await renderProviders(ctx)
+    await settle()
+    update.mockClear()
+    await act(async () => { deleteButton().props.onClick() })
+    await settle()
+    expect(ctx.flushPendingSave).toHaveBeenCalledOnce()
+    expect(runtimeRequest.mock.calls.some(([, method]) => method !== 'GET')).toBe(false)
+    expect(update.mock.calls.some(([patch]) => patch.provider)).toBe(false)
+    expect(JSON.stringify(renderer.toJSON())).toContain('未能保存设置')
+    expect(deleteButton().props.disabled).toBe(false)
+  })
+
+  it('offers to open the named task instead of partially unlinking a provider used by a schedule', async () => {
+    const ctx = videoContext()
+    renderer = await renderProviders({ ...ctx, form: { ...ctx.form,
+      schedule: { tasks: [{ providerId: selectedId, title: '每周报告' }] } } })
+    await settle()
+    update.mockClear()
+    await act(async () => { deleteButton().props.onClick() })
+    await settle()
+    expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.stringContaining('每周报告'), confirmLabel: '前往任务'
+    }))
+    expect(ctx.openProviderReference).toHaveBeenCalledWith('schedule')
+    expect(update).not.toHaveBeenCalled()
+    expect(ctx.flushPendingSave).not.toHaveBeenCalled()
+    expect(runtimeRequest.mock.calls.some(([, method]) => method !== 'GET')).toBe(false)
+  })
+
+  it('stops before unlinking if a scheduled task starts using the provider during confirmation', async () => {
+    const ctx = videoContext()
+    let accept!: (value: boolean) => void
+    confirmDialog.mockImplementationOnce(() => new Promise<boolean>((resolve) => { accept = resolve }))
+    renderer = await renderProviders(ctx)
+    await settle()
+    update.mockClear()
+    await act(async () => { deleteButton().props.onClick() })
+    expect(confirmDialog).toHaveBeenCalledOnce()
+    const schedule = { tasks: [{ providerId: selectedId, title: '新增任务' }] }
+    await act(async () => renderer!.update(createElement(ProvidersSettingsSection, {
+      ctx: { ...ctx, form: { ...ctx.form, schedule } }
+    })))
+    await act(async () => { accept(true) })
+    await settle()
+    expect(confirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({
+      detail: expect.stringContaining('新增任务'), confirmLabel: '前往任务'
+    }))
+    expect(ctx.openProviderReference).toHaveBeenCalledWith('schedule')
+    expect(ctx.flushPendingSave).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(runtimeRequest.mock.calls.some(([, method]) => method !== 'GET')).toBe(false)
+    expect(deleteButton().props.disabled).toBe(false)
+  })
+
+  it('explains an already saved unlink and offers navigation if Main detects a new binding', async () => {
+    const ctx = videoContext()
+    renderer = await renderProviders(ctx)
+    await settle()
+    update.mockClear()
+    runtimeRequest.mockImplementation(async (_path: string, method: string) => {
+      if (method === 'DELETE') {
+        throw new Error("Error invoking remote method 'runtime:request': Provider deepseek is used by schedule: Video project. Replace those bindings before deleting it.")
+      }
+      return { ok: true, status: 200, body: JSON.stringify(registry) }
+    })
+    await act(async () => { deleteButton().props.onClick() })
+    await settle()
+    expect(confirmDialog).toHaveBeenCalledTimes(2)
+    const dialog = confirmDialog.mock.calls[1][0]
+    expect(dialog.confirmLabel).toBe('前往任务')
+    expect(dialog.detail).toContain('已保存解绑设置')
+    expect(JSON.stringify(dialog)).not.toMatch(/runtime:request|Video project|Replace those bindings/)
+    expect(ctx.openProviderReference).toHaveBeenCalledWith('schedule')
+    expect(update).toHaveBeenCalledOnce()
+    expect(update.mock.calls[0][0].provider).toBeUndefined()
     expect(deleteButton().props.disabled).toBe(false)
   })
 

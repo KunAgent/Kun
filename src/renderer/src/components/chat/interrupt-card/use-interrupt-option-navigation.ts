@@ -296,8 +296,15 @@ export function useInterruptOptionNavigation({
     event.preventDefault()
     const current = handlers.current
     if (action.type === 'ignore') return
-    if (action.type === 'move') setActiveIndex(action.index)
-    else if (action.type === 'digit') {
+    if (action.type === 'move') {
+      setActiveIndex(action.index)
+      // aria-activedescendant moves virtual focus, not the scroll position.
+      // Only scroll the card on navigation, never on mount or a decision.
+      const row = action.index === optionCount ? freeTextRef.current
+        : listboxRef.current?.querySelector<HTMLElement>(`[data-interrupt-option="${action.index}"]`)
+      const nearest = { block: 'nearest', container: 'nearest' } as const
+      row?.scrollIntoView?.(nearest)
+    } else if (action.type === 'digit') {
       setActiveIndex(action.index)
       current.onDigit?.(action.index, event)
     } else if (action.type === 'confirm') current.onConfirm?.(action.index, event)

@@ -18,7 +18,7 @@ const subscription: SharedModelConnection = { ...local, id: 'sub', name: 'Subscr
 it('keeps exact account-bound chat IDs; excludes aliases, collisions, bad credentials, agents and non-chat metadata', () => {
   const cap = { id: 'Org/Raw', inputModalities: ['text', 'image'], outputModalities: ['text'], supportsToolCalling: false, messageParts: [] } as const
   const catalog = kundiveModels([
-    { ...local, selectedModel: 'custom', models: ['custom', ...local.models, 'auto', '*', 'audio', 'a-tts', 'img', 'transcribe',
+    { ...local, selectedModel: 'custom', models: ['custom', ...local.models, 'auto', '*', 'audio', 'a-tts', 'img', 'transcribe', 'gpt-live-1.2',
       'whisper', 'embedding', 'sora', 'reranker', 'bad\nmodel', 'mismatch'], modelCapabilities: {
       'Org/Raw': cap, img: { ...cap, id: 'img', outputModalities: ['image'] }, mismatch: cap
     } } as unknown as SharedModelConnection,

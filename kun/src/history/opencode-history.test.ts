@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createOpenCodeReference, inspectOpenCode } from './opencode-history.js'
+import { HistoryPreviewReader } from './history-preview.js'
+import { sqlitePreviewIndex } from './opencode-preview.js'
 import { discoverOpenCodeSessions } from './opencode-discovery.js'
 import { createHistorySubreference, readHistoryPage, readSourceHistory, relinkHistoryReference } from './codex-history.js'
 import { readHistoryAttachment } from './history-reference-attachments.js'
@@ -53,6 +55,57 @@ async function fixture(kind: OpenCodeSource['kind']) {
 }
 
 describe('OpenCode history references', () => {
+  it.each(['sqlite', 'legacy', 'export'] as const)('previews %s one page at a time without losing tool pairs or branch points', async (kind) => {
+    const { path } = await fixture(kind)
+    const reader = new HistoryPreviewReader()
+    const input = { path, sessionId: info.id, sourceKind: kind, limit: 2 }
+    const first = await reader.read(input, 'opencode')
+    const inspected = await inspectOpenCode(path, info.id, kind)
+    expect(first.session).toEqual(inspected.session)
+    expect(first.cutoffs).toMatchObject(inspected.cutoffs)
+    const selected = first.cutoffs[0]!
+    expect(selected.version).toHaveLength(64)
+    await expect(createOpenCodeReference(path, info.id, kind, selected.turnId, selected.version))
+      .resolves.toMatchObject({ cutoffTurnId: selected.turnId })
+    expect(first.warnings).toEqual(inspected.warnings)
+    expect(first.page.turns[0].items.map(i => i.kind)).toEqual(['tool_result', 'assistant_text'])
+    expect(first.page.turns[0].items[1]).toMatchObject({ text: secret })
+    const second = await reader.read({ ...input, cursor: first.page.nextCursor }, 'opencode')
+    expect(second.page.turns[0].items.map(i => i.kind)).toEqual(['assistant_reasoning', 'tool_call'])
+    expect(JSON.stringify(second)).not.toContain(secret)
+    const third = await reader.read({ ...input, cursor: second.page.nextCursor }, 'opencode')
+    expect(third.page.turns[0].items).toEqual([expect.objectContaining({ text: 'Question' })])
+    expect(third.page.hasMore).toBe(false)
+  })
+
+  it('keeps assistant data out of the sqlite index and invalidates a stale cursor after a WAL commit', async () => {
+    const { path, db } = await fixture('sqlite')
+    const source = { kind: 'sqlite' as const, path, sessionId: info.id }
+    const index = JSON.stringify(sqlitePreviewIndex(source))
+    expect(index).not.toContain(secret)
+    expect(index).not.toContain('Reasoning')
+    expect(index).not.toContain('pwd')
+    const reader = new HistoryPreviewReader()
+    const input = { ...source, sourceKind: source.kind, limit: 1 }
+    const first = await reader.read(input, 'opencode')
+    db!.exec("INSERT INTO session (id, title) VALUES ('other', 'another'); UPDATE session SET title = 'renamed' WHERE id = 'other'")
+    const next = await reader.read({ ...input, previewId: first.previewId, cursor: first.page.nextCursor }, 'opencode')
+    expect(next.previewId).toBe(first.previewId)
+    expect(next.page.turns[0].items[0].kind).toBe('tool_result')
+    const pin = first.cutoffs[0]!
+    await expect(createOpenCodeReference(path, info.id, 'sqlite', pin.turnId, pin.version)).resolves.toBeDefined()
+    db!.prepare('UPDATE part SET data = ? WHERE id = ?').run(JSON.stringify({ type: 'text', text: 'Updated in WAL' }), 'prt_04')
+    await expect(createOpenCodeReference(path, info.id, 'sqlite', pin.turnId, pin.version)).rejects.toMatchObject({ status: 'changed' })
+    await expect(reader.read({ ...input, previewId: first.previewId, cutoffStart: 0 }, 'opencode')).rejects.toMatchObject({ status: 'changed' })
+    await expect(reader.read({ ...input, cursor: first.page.nextCursor }, 'opencode')).rejects.toThrow(/cursor/)
+    const updated = await reader.read(input, 'opencode')
+    expect(updated.page.turns[0].items[0]).toMatchObject({ text: 'Updated in WAL' })
+    db!.prepare('UPDATE session SET revert = ? WHERE id = ?').run(JSON.stringify({ messageID: 'msg_02' }), info.id)
+    const reverted = await reader.read(input, 'opencode')
+    expect(reverted.cutoffs).toEqual([])
+    expect(reverted.page.turns[0].items[0]).toMatchObject({ text: 'Question' })
+  })
+
   it.each(['sqlite', 'legacy', 'export'] as const)('reads %s, pairs tools and stores only fingerprints', async (kind) => {
     const f = await fixture(kind), ref = await f.reference()
     expect(ref.provider).toBe('opencode'); expect(ref.files).toEqual([])

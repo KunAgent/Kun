@@ -82,6 +82,7 @@ export function makeHarness(
     tools?: LocalTool[]
     /** Pre-built tool host (e.g. with a delegation-kind provider). Overrides `tools`. */
     toolHost?: LocalToolHost
+    turnLimits?: ConstructorParameters<typeof AgentLoop>[0]['turnLimits']
     skillRuntime?: SkillRuntime
     instructionRuntime?: InstructionRuntime
     attachmentStore?: AttachmentStore
@@ -97,6 +98,7 @@ export function makeHarness(
     hooks?: readonly ResolvedHook[]
     sdkRuntime?: AgentSdkRuntime
     approvalReview?: ApprovalReviewPort
+    adeManagerContext?: ConstructorParameters<typeof AgentLoop>[0]['adeManagerContext']
     goalResume?: NonNullable<ConstructorParameters<typeof AgentLoop>[0]['goalResume']>
   } = {}
 ): Harness {
@@ -141,6 +143,7 @@ export function makeHarness(
     approvalGate,
     userInputGate,
     model: withValidTerminalResponse(model),
+    ...(options.turnLimits ? { turnLimits: options.turnLimits } : {}),
     toolHost,
     usage,
     events,
@@ -164,6 +167,7 @@ export function makeHarness(
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.sdkRuntime ? { sdkRuntime: options.sdkRuntime, harnessRouter: sdkHarness!.router } : {}),
     ...(options.approvalReview ? { approvalReview: options.approvalReview } : {}),
+    ...(options.adeManagerContext ? { adeManagerContext: options.adeManagerContext } : {}),
     ...(options.goalResume ? { goalResume: options.goalResume } : {})
   })
 

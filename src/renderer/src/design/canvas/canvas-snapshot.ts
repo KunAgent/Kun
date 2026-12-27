@@ -19,7 +19,9 @@ import {
   getCanvasDocumentContentBounds,
   placeRectInViewportAvoiding
 } from './canvas-placement'
-import type { DesignArtifact } from '../design-types'
+import type { DesignArtifact, DesignDirectionStatus } from '../design-types'
+import { scopedCanvasContext } from './board-context-scope'
+import { snapshotBoardReviews, type BoardReviewReference } from './board-review'
 import { buildDesignGraphFromCanvasDocument } from '../graph/design-graph-from-canvas'
 import { summarizeCanvasOperationJournal } from '../graph/canvas-operation-journal'
 import { groupDesignArtifacts } from '../design-artifact-actions'
@@ -47,7 +49,8 @@ export type CanvasSnapshotShape = {
   rotation?: number
   parentName: string | null
   textContent?: string
-  embeddedArtifact?: { id: string; kind: 'html' | 'svg' }
+  embeddedArtifact?: CanvasShape['embeddedArtifact']
+  reviewStatus?: DesignDirectionStatus
   /** @deprecated Legacy HTML-only artifact reference. */
   htmlArtifactId?: string
   /** True when this shape is in the user's current selection (what "this"/"here" refers to). */
@@ -198,6 +201,7 @@ function compactAgentNote(note: CanvasAgentNote | undefined): CanvasSnapshotShap
 }
 
 export type CanvasSnapshot = {
+  boardReviews?: BoardReviewReference[]
   shapeCount: number
   shapes: CanvasSnapshotShape[]
   graph?: CanvasSnapshotGraphSummary
@@ -285,6 +289,7 @@ export type SnapshotOptions = {
   defaultScreenSize?: { width: number; height: number }
   projectId?: string
   artifacts?: DesignArtifact[]
+  excludedReviewIds?: ReadonlySet<string>
   /** Non-shape projections (for example DESIGN.md) that still reserve canvas space. */
   occupiedRegions?: CanvasPlacementFrame[]
 }
@@ -306,6 +311,12 @@ export function snapshotCanvas(
   selectedIds?: ReadonlySet<string>,
   opts?: SnapshotOptions
 ): CanvasSnapshot {
+  const boardReviews = opts?.rootFrameId ? [] : snapshotBoardReviews(doc, opts?.artifacts ?? [], selectedIds, opts?.excludedReviewIds)
+  if (!opts?.rootFrameId) {
+    const scoped = scopedCanvasContext(doc, opts?.artifacts, selectedIds, opts?.excludedReviewIds)
+    doc = scoped.document
+    opts = { ...opts, artifacts: scoped.artifacts, occupiedRegions: [...(opts?.occupiedRegions ?? []), ...scoped.occupied] }
+  }
   const { objects, rootId } = doc
   const shapes: CanvasSnapshotShape[] = []
   const seen = new Set<string>()
@@ -315,6 +326,7 @@ export function snapshotCanvas(
   const selectedNeighborPadding = opts?.selectedNeighborPadding ?? 240
   const defaultScreenSize = normalizeSnapshotScreenSize(opts?.defaultScreenSize)
   const graph = buildSnapshotGraphSummary(doc, opts)
+  const decisions = new Map(boardReviews.filter(row => !row.historical).map(row => [row.shapeId, row.reviewStatus]))
   const codeBindings = summarizeCodeBindingsForSnapshot(doc, selectedIds)
   const motion = buildCanvasMotionSummary(doc, { preferredFrameId: startId })
   const selectedBounds = selectedIds && selectedIds.size > 0
@@ -354,8 +366,9 @@ export function snapshotCanvas(
         ...(s.rotation ? { rotation: round(s.rotation) } : {}),
         parentName,
         ...(s.textContent ? { textContent: s.textContent.slice(0, 120) } : {}),
-        ...(s.embeddedArtifact ? { embeddedArtifact: { ...s.embeddedArtifact } } : {}),
-        ...(s.htmlArtifactId ? { htmlArtifactId: s.htmlArtifactId } : {}),
+        ...(decisions.get(s.id) ? { reviewStatus: decisions.get(s.id) } : {}),
+        ...(s.embeddedArtifact && !opts?.excludedReviewIds?.has(s.id) ? { embeddedArtifact: { ...s.embeddedArtifact } } : {}),
+        ...(s.htmlArtifactId && !opts?.excludedReviewIds?.has(s.id) ? { htmlArtifactId: s.htmlArtifactId } : {}),
         ...(s.runningApp
           ? {
               runningApp: {
@@ -368,7 +381,7 @@ export function snapshotCanvas(
               }
             }
           : {}),
-        ...(s.imageUrl && !s.imageUrl.startsWith('data:') ? { imageUrl: s.imageUrl } : {}),
+        ...(s.imageUrl && !/^data:/i.test(s.imageUrl) && !opts?.excludedReviewIds?.has(s.id) ? { imageUrl: s.imageUrl } : {}),
         ...styleDigest(s),
         ...(s.tokenBindings && Object.keys(s.tokenBindings).length > 0
           ? { tokenBindings: s.tokenBindings }
@@ -397,20 +410,22 @@ export function snapshotCanvas(
     return {
       shapeCount: shapes.length,
       shapes: prioritized,
+      ...(boardReviews.length ? { boardReviews } : {}),
       graph,
       ...(codeBindings ? { codeBindings } : {}),
       ...(motion ? { motion } : {}),
-      ...(viewBox ? { placement: buildPlacementGuide(doc, selectedIds, viewBox, defaultScreenSize, opts?.occupiedRegions) } : {}),
+      ...(viewBox ? { placement: buildPlacementGuide(doc, selectedIds, viewBox, defaultScreenSize, opts?.occupiedRegions, opts?.excludedReviewIds) } : {}),
       omitted
     }
   }
   return {
     shapeCount: shapes.length,
     shapes,
+    ...(boardReviews.length ? { boardReviews } : {}),
     graph,
     ...(codeBindings ? { codeBindings } : {}),
     ...(motion ? { motion } : {}),
-    ...(viewBox ? { placement: buildPlacementGuide(doc, selectedIds, viewBox, defaultScreenSize, opts?.occupiedRegions) } : {})
+    ...(viewBox ? { placement: buildPlacementGuide(doc, selectedIds, viewBox, defaultScreenSize, opts?.occupiedRegions, opts?.excludedReviewIds) } : {})
   }
 }
 
@@ -481,12 +496,13 @@ function buildPlacementGuide(
   selectedIds: ReadonlySet<string> | undefined,
   viewBox: Rect,
   defaultScreenSize: { width: number; height: number },
-  occupiedRegions: readonly CanvasPlacementFrame[] = []
+  occupiedRegions: readonly CanvasPlacementFrame[] = [],
+  excludedIds?: ReadonlySet<string>
 ): CanvasPlacementGuide {
   const occupiedFrames = [...Object.values(doc.objects)
     .filter((shape): shape is CanvasShape => Boolean(shape) && shape.visible !== false && isArtifactFrame(shape))
     .map((shape) => {
-      const reference = embeddedArtifactOf(shape)
+      const reference = excludedIds?.has(shape.id) ? null : embeddedArtifactOf(shape)
       return {
         id: shape.id,
         name: shape.name,

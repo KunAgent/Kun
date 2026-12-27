@@ -552,7 +552,7 @@ describe('provider mutation lifecycle across settings remounts', () => {
     const deleteStarted = deferred<void>()
     const runtimeRequest = vi.fn(async (path: string, method: string) => {
       if (path.includes('/events?')) return new Promise<never>(() => undefined)
-      if (path === '/v1/model-connections' && method === 'GET') {
+      if ((path === '/v1/model-connections' || path.startsWith('/v1/provider-config?')) && method === 'GET') {
         return { ok: true, status: 200, body: JSON.stringify(snapshotFor(provider, 1)) }
       }
       if (path.startsWith(`/v1/model-connections/${provider.id}?`) && method === 'DELETE') {
@@ -596,7 +596,7 @@ describe('provider mutation lifecycle across settings remounts', () => {
     const deleteStarted = deferred<void>()
     const runtimeRequest = vi.fn(async (path: string, method: string) => {
       if (path.includes('/events?')) return new Promise<never>(() => undefined)
-      if (path === '/v1/model-connections' && method === 'GET') {
+      if ((path === '/v1/model-connections' || path.startsWith('/v1/provider-config?')) && method === 'GET') {
         return { ok: true, status: 200, body: JSON.stringify(snapshotFor(provider, 1)) }
       }
       if (path.startsWith(`/v1/model-connections/${provider.id}?`) && method === 'DELETE') {
@@ -645,7 +645,7 @@ describe('provider mutation lifecycle across settings remounts', () => {
     const deleteStarted = deferred<void>()
     const runtimeRequest = vi.fn(async (path: string, method: string) => {
       if (path.includes('/events?')) return new Promise<never>(() => undefined)
-      if (path === '/v1/model-connections' && method === 'GET') {
+      if ((path === '/v1/model-connections' || path.startsWith('/v1/provider-config?')) && method === 'GET') {
         return {
           ok: true,
           status: 200,

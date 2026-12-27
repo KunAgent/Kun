@@ -22,7 +22,7 @@
  * do not port one dialect onto the other.
  */
 import { acpDiagnosticText } from './acp-diagnostic-text.js'
-import { StringDecoder } from 'node:string_decoder'
+import { AgentLineFramer } from '../../session/agent-line-framer.js'
 import type { Readable, Writable } from 'node:stream'
 import { redactApprovalSensitiveText } from '../../domain/approval.js'
 import {
@@ -81,24 +81,21 @@ export type AcpJsonRpcIo = {
 
 export class AcpJsonRpc {
   private readonly io: AcpJsonRpcIo
-  private readonly maxLineBytes: number
+  private readonly lines: AgentLineFramer
   private nextId = 1
   private readonly pending = new Map<AcpJsonRpcId, PendingRequest>()
   private readonly requestHandlers = new Map<string, AcpRequestHandler>()
   private readonly notificationHandlers = new Map<string, AcpNotificationHandler>()
-  private readonly decoder = new StringDecoder('utf8')
-  private lineBuffer = ''
-  private lineBytes = 0
   private writeChain: Promise<void> = Promise.resolve()
   private closedError: AcpError | undefined
   private stdoutEnded?: { error: AcpError; timer: NodeJS.Timeout }
   private readonly closeListeners = new Set<(error: AcpError) => void>()
-  private readonly onData = (chunk: Buffer | string): void => this.handleChunk(chunk)
+  private readonly onData = (chunk: Buffer | string): void => this.lines.push(chunk)
   private readonly onStdoutEnd = (): void => {
     if (this.closed) return
     // Only newline-delimited frames are complete. Never publish or quote a
     // partial last message, even when it happens to contain valid JSON.
-    const error = this.lineBuffer.trimStart().startsWith('{')
+    const error = this.lines.partial.trimStart().startsWith('{')
       ? new AcpError('harness_protocol_error', 'ACP stdout ended mid-frame')
       : new AcpError('connection_closed', 'ACP stdout closed')
     if (!this.io.exitPromise) return this.close(error)
@@ -111,7 +108,11 @@ export class AcpJsonRpc {
 
   constructor(io: AcpJsonRpcIo) {
     this.io = io
-    this.maxLineBytes = io.maxLineBytes ?? ACP_MAX_LINE_BYTES
+    this.lines = new AgentLineFramer(
+      io.maxLineBytes ?? ACP_MAX_LINE_BYTES,
+      line => this.handleLine(line),
+      () => this.failProtocol('ACP frame exceeds the 8 MiB line limit')
+    )
     io.stdout.on('data', this.onData)
     io.stdout.once('end', this.onStdoutEnd)
     io.stdout.once('close', this.onStdoutEnd)
@@ -234,8 +235,7 @@ export class AcpJsonRpc {
     this.io.stdout.off('data', this.onData)
     this.io.stdout.off('end', this.onStdoutEnd)
     this.io.stdout.off('close', this.onStdoutEnd)
-    this.lineBuffer = ''
-    this.lineBytes = 0
+    this.lines.close()
     for (const [id, entry] of [...this.pending]) {
       this.dropPending(id)
       entry.reject(this.closedError)
@@ -257,34 +257,8 @@ export class AcpJsonRpc {
 
   // -- framing --------------------------------------------------------------
 
-  private handleChunk(chunk: Buffer | string): void {
-    if (this.closed) return
-    const text =
-      typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
-    this.lineBuffer += text
-    this.lineBytes += Buffer.byteLength(text, 'utf8')
-    for (;;) {
-      const newline = this.lineBuffer.indexOf('\n')
-      if (newline < 0) break
-      const line = this.lineBuffer.slice(0, newline)
-      const consumedBytes = Buffer.byteLength(line, 'utf8') + 1
-      this.lineBuffer = this.lineBuffer.slice(newline + 1)
-      this.lineBytes = Math.max(0, this.lineBytes - consumedBytes)
-      this.handleLine(line)
-      if (this.closedError) return
-    }
-    if (this.lineBytes > this.maxLineBytes) {
-      this.failProtocol('ACP frame exceeds the 8 MiB line limit')
-    }
-  }
-
-  private handleLine(rawLine: string): void {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-    if (!line.trim()) return
-    if (Buffer.byteLength(line, 'utf8') > this.maxLineBytes) {
-      this.failProtocol('ACP frame exceeds the 8 MiB line limit')
-      return
-    }
+  private handleLine(line: string): void {
+    if (this.closed || !line.trim()) return
     let value: unknown
     try {
       value = JSON.parse(line)

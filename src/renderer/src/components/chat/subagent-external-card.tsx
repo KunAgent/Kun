@@ -7,17 +7,7 @@ import {
   rememberExternalSubagentChild,
   type ExternalSubagentView
 } from '../../agent/external-subagent'
-import { AgentIcon } from '../agent-icon'
-import { SubagentRoleTile, subagentRoleVisual } from '../subagents/SubagentRoleTile'
-import {
-  KNOWN_POSE_IDS,
-  hashHue,
-  parseDelegateDetail,
-  readChildMeta,
-  type CardStatus,
-  type DelegateDetail
-} from './subagent-call-card-support'
-import type { ToolBlock } from '../../agent/types'
+import type { DelegateDetail } from './subagent-call-card-support'
 
 /** The external-Agent view the mapper attached to a subagent tool block, if any. */
 export function readExternalSubagentView(block: ChatBlock): ExternalSubagentView | undefined {
@@ -54,11 +44,6 @@ export function mergeExternalDetail(detail: DelegateDetail, view: ExternalSubage
 export function externalAgentIdentity(view: ExternalSubagentView): string {
   const source = EXTERNAL_SUBAGENT_SOURCE_LABELS[view.source]
   return view.profile ? `${view.profile} · ${source}` : source
-}
-
-/** Pose key that never borrows Kun's own subagent figures for another Agent. */
-export function externalPoseId(view: ExternalSubagentView): string {
-  return `${view.source}:${view.profile ?? 'agent'}`
 }
 
 export function externalNotice(view: ExternalSubagentView, t: TFunction<'common'>): string | undefined {
@@ -107,48 +92,6 @@ export function ExternalSubagentNotice({
           {t('externalSubagentControlsAtSource', { agent: EXTERNAL_SUBAGENT_SOURCE_LABELS[view.source], defaultValue: 'Independent stop is managed in {{agent}}.' })}
         </span> : null}
       </span>
-    </span>
-  )
-}
-
-/** The icon of the Agent that ran the subagent, so it never wears Kun's own role icon. */
-export function ExternalSubagentAvatar({
-  view,
-  status,
-  compact,
-  animate
-}: {
-  view: ExternalSubagentView
-  status: CardStatus
-  compact: boolean
-  animate: boolean
-}): ReactElement {
-  const source = EXTERNAL_SUBAGENT_SOURCE_LABELS[view.source]
-  return (
-    <span className="relative shrink-0" data-testid="external-subagent-avatar" title={view.profile ? `${view.profile} · ${source}` : source}>
-      <SubagentRoleTile status={status} size={compact ? 'sm' : 'md'} animate={animate} neutral>
-        <AgentIcon harnessId={view.source} size={compact ? 15 : 17} label={source} />
-      </SubagentRoleTile>
-    </span>
-  )
-}
-
-/** One tile of a subagent group header's overlapping cluster. */
-export function SwarmClusterAvatar({ block, index }: { block: ChatBlock; index: number }): ReactElement {
-  const external = readExternalSubagentView(block)
-  const child = readChildMeta(block)
-  const detail = parseDelegateDetail(block.kind === 'tool' ? (block as ToolBlock).detail : undefined)
-  const pose = child.childProfile || detail.profile || child.childLabel || child.childId || 'custom'
-  const { Icon, color } = subagentRoleVisual(pose, KNOWN_POSE_IDS.has(pose) ? null : hashHue(pose))
-  return (
-    <span
-      className={`flex h-[22px] w-[22px] items-center justify-center rounded-[7px] border-2 border-ds-card ${external ? 'bg-ds-card-muted text-ds-ink' : ''}`}
-      style={{
-        marginLeft: index === 0 ? 0 : -6,
-        ...(external ? {} : { backgroundColor: `color-mix(in srgb, ${color} 18%, var(--ds-card, #fff))`, color })
-      }}
-    >
-      {external ? <AgentIcon harnessId={external.source} size={12} /> : <Icon size={12} strokeWidth={2.2} aria-hidden="true" />}
     </span>
   )
 }

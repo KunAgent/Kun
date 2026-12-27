@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../../kun/src/shared/native-store-boundary.js'
 import { randomUUID } from 'node:crypto'
 import {
   lstat,
@@ -153,6 +154,9 @@ export class StorageRelocationEngineCore {
   protected async copyAndFingerprint(
     journal: StorageRelocationOperationJournal
   ): Promise<StorageRelocationOperationJournal> {
+    for (const root of journal.roots) {
+      if (root.name === '.kun') assertLegacyStoreRoot(join(root.sourcePhysicalPath, 'data'))
+    }
     await ensureDestinationForOperation(journal)
     const roots = [...journal.roots]
     let completedBytes = 0

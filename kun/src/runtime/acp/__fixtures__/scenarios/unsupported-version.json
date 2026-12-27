@@ -1,6 +1,6 @@
 {
   "initialize": {
-    "protocolVersion": 2,
+    "protocolVersion": 99,
     "agentCapabilities": {},
     "authMethods": []
   }

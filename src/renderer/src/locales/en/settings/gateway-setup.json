@@ -78,6 +78,7 @@
     "createKey": "Create key",
     "rotateKey": "Rotate",
     "revokeKey": "Revoke",
-    "confirmRevokeKey": "Revoke the shared key? Requests from tools that use it will be refused."
+    "confirmRevokeKey": "Revoke the shared key for “{{name}}”?",
+    "revokeKeyDetail": "The gateway will reject requests using this key. Configure a new key to reconnect affected tools."
   }
 }

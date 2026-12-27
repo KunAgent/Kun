@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import type { GrepMatch } from './builtin-tool-types.js'
 import { FAST_CONTEXT_RANKED_FILE_LIMIT } from './builtin-tool-types.js'
@@ -11,7 +11,9 @@ import {
 } from './fast-context-file-index.js'
 import type { FastContextGrepOutcome, FastContextGrepRequest } from './fast-context-grep.js'
 import { isUnderFastContextHint, rankFastContextFiles, type FastContextRankingTerms } from './fast-context-ranking.js'
-import { boundFastContextMatch } from './fast-context-search-bounds.js'
+import { boundFastContextMatch, isFastContextDiscoveryExcluded } from './fast-context-search-bounds.js'
+import { sourceLines } from './local-retrieval-cache.js'
+import { isPathInsideOrEqual, sameFilesystemPath } from './workspace-path.js'
 
 const SCAN_WALK_LIMIT = 20_000
 
@@ -51,6 +53,7 @@ export async function scanFastContextGrep(
     definition: input.definitionPaths.has(path),
     hinted: isUnderFastContextHint(path, input.hints)
   }))
+  const physicalTarget = await realpath(request.absolutePath)
   const perFile: GrepMatch[][] = []
   let scannedBytes = 0
   let skippedLargeFiles = 0
@@ -59,7 +62,12 @@ export async function scanFastContextGrep(
     if (perFile.length >= FAST_CONTEXT_RANKED_FILE_LIMIT || scanByteLimitReached) break
     if (request.signal.aborted) throw new Error('command aborted')
     const absolutePath = resolve(request.root, path)
-    const fileStat = await stat(absolutePath).catch(() => null)
+    // A cached listing is not proof that a path still belongs to this scope.
+    if (!isPathInsideOrEqual(request.absolutePath, absolutePath)) continue
+    if (!input.singleFile && isFastContextDiscoveryExcluded(path, input.relativePath, request.bounds)) continue
+    const physical = await realpath(absolutePath).catch(() => null)
+    if (!physical || !sameFilesystemPath(physical, resolve(physicalTarget, relative(request.absolutePath, absolutePath)))) continue
+    const fileStat = await stat(physical).catch(() => null)
     if (!fileStat?.isFile()) continue
     if (fileStat.size > request.maxFileBytes) {
       skippedLargeFiles += 1
@@ -69,11 +77,19 @@ export async function scanFastContextGrep(
       scanByteLimitReached = true
       break
     }
-    const buffer = await readFile(absolutePath).catch(() => null)
+    const buffer = await readFile(physical).catch(() => null)
     if (!buffer) continue
     scannedBytes += buffer.length
+    if (scannedBytes > request.maxTotalBytes) {
+      scanByteLimitReached = true
+      break
+    }
+    if (buffer.length > request.maxFileBytes) {
+      skippedLargeFiles += 1
+      continue
+    }
     if (isBinaryBuffer(buffer)) continue
-    const lines = buffer.toString('utf8').replace(/\r\n/g, '\n').split('\n')
+    const lines = sourceLines(request.textCacheScope, absolutePath, buffer)
     const found: GrepMatch[] = []
     for (let index = 0; index < lines.length && found.length < request.scanLimit; index += 1) {
       const line = lines[index] ?? ''
