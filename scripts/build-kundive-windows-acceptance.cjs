@@ -30,14 +30,17 @@ function buildEnvironment(source) {
 function snapshot(project, root, git = execFileSync) {
   // Include current worktree sources (including new scripts), not a stale HEAD,
   // ignored build products, release.local.env, user config or .git credentials.
+  // The Windows runner can supply an 8.3 TEMP alias. Resolve the checkout
+  // with the same native API used below, not any of its child directories.
+  const checkout = realpathSync.native(project)
   const files = git('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-    { cwd: project, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split('\0')
+    { cwd: checkout, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split('\0')
   for (const file of files) {
     if (!/^(?:(?:build|examples|kun|native|packages|resources|scripts|src|vendor)\/|[^/]+\.(?:json|js|ts|cjs|md)$|LICENSE$)/.test(file)) continue
     assert.ok(!file.split(/[\\/]/).includes('..'), 'Invalid source path')
     if (/(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|.*\.env|.*\.(?:pfx|pem|p12|key)|(?:gmail-native|github-app)-client\.json|node_modules|\.cache|dist|out)(?:\/|$)/i.test(file)) continue
     if (/^resources\/(?:whisper\/(?:linux|darwin)-|bundled-extensions\/|officecli\/current\/|native\/)/.test(file)) continue
-    const source = join(project, file)
+    const source = join(checkout, file)
     if (!existsSync(source)) continue // tracked deletion
     assert.ok(lstatSync(source).isFile() && !relative(source, realpathSync.native(source)), `Unexpected source link: ${file}`)
     const target = join(root, file)

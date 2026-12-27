@@ -376,7 +376,7 @@ describe('AgentLoop host shutdown suspension', () => {
     const started = await turns.startTurn({
       threadId,
       request: {
-        prompt: 'Stop this Graph.',
+        prompt: 'Plan this Graph for the migration.',
         orchestration: 'graph'
       }
     })

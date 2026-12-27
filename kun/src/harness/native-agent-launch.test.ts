@@ -84,7 +84,7 @@ describe('native launch network parity without paid requests', () => {
 
   it('keeps Claude actual startup aligned with model discovery while gateway bypasses upstream policy', () => {
     vi.stubEnv('KUN_RUNTIME_TOKEN', 'do-not-inherit')
-    const deps = createAgentSdkLifecycleRuntimeDeps({ harnessCatalog: catalog() } as unknown as AgentSdkRuntimeFactoryDeps,
+    const deps = createAgentSdkLifecycleRuntimeDeps({ harnessCatalog: catalog(), turns: {} } as unknown as AgentSdkRuntimeFactoryDeps,
       {} as AgentSdkFactoryContext, async () => ({} as SdkApi))
     expect(deps.baseEnv()).toMatchObject({ HTTPS_PROXY: 'http://fixture.invalid:8080/' })
     expect(deps.baseEnv().KUN_RUNTIME_TOKEN).toBeUndefined()

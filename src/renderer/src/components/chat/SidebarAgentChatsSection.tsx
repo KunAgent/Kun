@@ -328,7 +328,7 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
           </div> : <>
           {projects.length ? <>
             {primary.map(renderRow)}
-            <button type="button" className="flex w-full items-center gap-1 px-3 py-2 text-xs text-ds-muted hover:text-ds-text"
+            <button type="button" className="flex w-full items-center gap-1 px-3 py-2 text-xs text-ds-muted hover:text-ds-ink"
               aria-expanded={!projectsCollapsed} onClick={() => setProjectsCollapsed(value => !value)}>
               {projectsCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}{tc('projectGroup')} · {projects.length}
             </button>

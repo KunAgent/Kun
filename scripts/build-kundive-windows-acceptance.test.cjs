@@ -2,9 +2,10 @@
 
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } = require('node:fs')
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { dirname, join, resolve } = require('node:path')
+const { finished } = require('node:stream/promises')
 const { runInNewContext } = require('node:vm')
 const asar = require('@electron/asar')
 const { build, buildEnvironment, snapshot } = require('./build-kundive-windows-acceptance.cjs')
@@ -24,6 +25,13 @@ function temp(t) {
 function put(dir, file, bytes) {
   mkdirSync(dirname(join(dir, file)), { recursive: true })
   writeFileSync(join(dir, file), bytes)
+}
+
+async function writeArchive(source, archive) {
+  // asar can resolve with the output stream immediately after end(), before
+  // the last write is flushed. Wait before reading or replacing the fixture.
+  const output = await asar.createPackage(source, archive)
+  if (output) await finished(output)
 }
 
 function config(file, system, load) {
@@ -128,7 +136,7 @@ test('actual ASAR rejects stale chunks, production metadata and release resource
     version: '1.2.3', main: './out/main/index.js' }
   async function pack() {
     put(source, 'package.json', JSON.stringify(meta))
-    await asar.createPackage(source, archive)
+    await writeArchive(source, archive)
     checkArchive(asar, archive, main, meta.version)
   }
   await pack()
@@ -220,6 +228,21 @@ test('fresh, private build with one shared gate; ordinary outputs and previous s
   for (const file of ['dist/Kun.exe', chunk, helperPath]) assert.equal(readFileSync(join(project, file), 'utf8'), 'ordinary')
 })
 
+test('snapshot canonicalizes the checkout root but refuses redirected source directories', t => {
+  const project = temp(t)
+  const alias = join(temp(t), 'checkout')
+  const target = temp(t)
+  put(project, 'src/new.ts', 'current')
+  symlinkSync(project, alias, 'junction')
+  snapshot(alias, target, () => 'src/new.ts\0')
+  assert.equal(readFileSync(join(target, 'src/new.ts'), 'utf8'), 'current')
+  const external = temp(t)
+  put(external, 'other.ts', 'unrelated')
+  symlinkSync(external, join(project, 'src/redirect'), 'junction')
+  assert.throws(() => snapshot(alias, target, () => 'src/redirect/other.ts\0'), /Unexpected source link/)
+  assert.ok(!existsSync(join(target, 'src/redirect/other.ts')))
+})
+
 test('snapshot includes current sources, never prior outputs, local release env or clients', t => {
   const project = realpathSync(temp(t))
   const target = temp(t)
@@ -243,7 +266,7 @@ test('verify the extracted x64 payload against unpacked, fresh helper and main b
   put(source, 'package.json', JSON.stringify({ name: 'kundive-acceptance', productName: 'KunDive Acceptance',
     version, kunAppFlavor: 'development', main: './out/main/index.js' }))
   const archive = join(temp(t), 'app.asar')
-  await asar.createPackage(source, archive)
+  await writeArchive(source, archive)
   async function inspect(mode) {
     const dir = temp(t)
     const unpacked = join(dir, 'acceptance-dist/win-unpacked')

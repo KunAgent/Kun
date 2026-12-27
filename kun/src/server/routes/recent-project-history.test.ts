@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { zstdCompressSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -166,7 +166,12 @@ describe('automatic project history', () => {
       message: { role: 'user', content: sessionId } }) + '\n'
     const older = join(dir, 'older.jsonl')
     await writeFile(older, line('older'))
-    await writeFile(join(dir, 'newer.jsonl'), line('newer'))
+    const newer = join(dir, 'newer.jsonl')
+    await writeFile(newer, line('newer'))
+    // Distinct mtimes even on filesystems where both writes share a clock tick.
+    const now = Date.now() / 1000
+    await utimes(older, now - 4, now - 4)
+    await utimes(newer, now - 2, now - 2)
     const query = new URLSearchParams({ cwd, recent: 'true', limit: '1' }).toString()
     const latest = async () => (await get('claude-code', query)).sessions[0].title
     expect(await latest()).toBe('newer')

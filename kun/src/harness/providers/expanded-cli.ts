@@ -20,6 +20,7 @@ function expandedModule(definition: HarnessDefinition): AgentProviderModule {
     ...(definition.id === 'muse' ? {
       permissionMode: ({ requested }: { requested?: string }) => requested === 'default' ? 'promptUnmatched' : undefined
     } : {}),
+    ...(definition.id === 'cursor-cli' ? { acp: { perModelConfigOptions: true } } : {}),
     ...(definition.id === 'qoder' ? { acp: {
       // 1.1.79 advertises yolo but both ACP setters reject it. The native
       // startup flag works; normal session negotiation still verifies it.

@@ -181,10 +181,20 @@ function Get-ShortcutSnapshot([string]$BackupRoot) {
   return $records
 }
 
+function Read-InstallerShortcut([string]$PathValue) {
+  Assert-NoReparsePathComponents $PathValue 'Installer shortcut'
+  # WScript.Shell can lose characters outside the system ANSI code page.
+  # Read the existing ShellLinkObject without resolving, launching or saving it.
+  $folder = (New-Object -ComObject Shell.Application).NameSpace([IO.Path]::GetDirectoryName($PathValue))
+  $item = $folder.ParseName([IO.Path]::GetFileName($PathValue))
+  if (-not $item.IsLink) { throw 'Expected a shell shortcut.' }
+  $link = $item.GetLink
+  return @{ TargetPath = [string]$link.Path; Arguments = [string]$link.Arguments }
+}
+
 function Test-InstallerShortcut([string]$PathValue, [string]$Executable) {
   try {
-    Assert-NoReparsePathComponents $PathValue 'Installer shortcut'
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($PathValue)
+    $link = Read-InstallerShortcut $PathValue
     return [string]::IsNullOrWhiteSpace($link.Arguments) -and (Test-PathEqual $link.TargetPath $Executable)
   } catch {
     # Unknown or user-managed shortcuts are never cleanup candidates.
@@ -494,8 +504,7 @@ function Assert-PackagedInstallPayloadAt([string]$Root) {
 }
 
 function Test-ShortcutTarget([string]$PathValue, [string]$ExpectedExecutable) {
-  $shell = New-Object -ComObject WScript.Shell
-  $shortcut = $shell.CreateShortcut($PathValue)
+  $shortcut = Read-InstallerShortcut $PathValue
   return Test-PathEqual ([string]$shortcut.TargetPath) $ExpectedExecutable
 }
 

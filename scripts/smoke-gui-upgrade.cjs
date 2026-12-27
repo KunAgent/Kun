@@ -230,6 +230,9 @@ async function scenario(input, name, record, persistReport) {
     workspaceRoot: workspace, baseUrl: model.baseUrl, autoStart: true })
   settings.locale = 'en'
   settings.guiUpdate = { channel: 'stable' }
+  // 0.4.11 defaults to memory off. Opt this disposable profile in before
+  // seeding a real memory so its preservation can be verified after restart.
+  if (latestWindows) settings.agents.kun.memoryEnabled = true
   await writeFile(join(userData, 'kun-settings.json'), JSON.stringify(settings))
   let gui
   let preparedRestart

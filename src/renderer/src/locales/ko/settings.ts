@@ -15,6 +15,7 @@ import providerManagement from './settings/provider-management.json'
 import providerMediaMcp from './settings/provider-media-mcp.json'
 import mcpMigration from './settings/mcp-migration.json'
 import memory from './settings/memory.json'
+import memoryHub from '../en/settings/memory-hub.json'
 import migrationSystem from './settings/migration-system.json'
 import codePersonas from './settings/code-personas.json'
 import speak from './settings/speak.json'
@@ -43,6 +44,7 @@ const settings = {
   ...providerMediaMcp,
   ...mcpMigration,
   ...memory,
+  ...memoryHub,
   ...migrationSystem,
   ...codePersonas,
   guiUpdateErrFeedUnavailable: '현재 사용할 수 있는 업데이트 소스가 없습니다. 나중에 다시 시도하거나 다운로드 페이지를 이용하세요.',

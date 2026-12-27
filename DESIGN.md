@@ -343,7 +343,7 @@ dont:
 
 # Kun — DESIGN.md
 
-The machine-readable design-token frontmatter remains in this stable entry file. The editorial guide is split into focused chapters; the original section anchors below remain as navigation stubs.
+Design tokens are in the frontmatter. The links below preserve the original section anchors.
 
 ## Focused chapters
 

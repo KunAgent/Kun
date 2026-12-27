@@ -113,7 +113,7 @@ export default function TranslationSettingsDialog({ initial, onSave, onClose }: 
               ))}
             </select>
           </div>
-          {shortcutConflict && <p role="alert" className="text-xs text-ds-status-error">{t('chatTr.shortcutConflict')}</p>}
+          {shortcutConflict && <p role="alert" className="text-xs text-ds-status-danger">{t('chatTr.shortcutConflict')}</p>}
         </section>
         <section className={section}>
           <h3 className="font-semibold">{t('chatTr.read')}</h3>
@@ -122,7 +122,7 @@ export default function TranslationSettingsDialog({ initial, onSave, onClose }: 
           <Switch checked={value.hoverParagraph} onChange={(hoverParagraph) => change({ hoverParagraph })}>{t('chatTr.hover', { key: window.kunGui.platform === 'darwin' ? '⌥' : 'Alt' })}</Switch>
           <p className="text-xs text-ds-muted">{t('chatTr.readHint')}</p>
         </section>
-        {failed && <p role="alert" className="pb-3 text-ds-status-error">{t('chatTr.saveFailed')}</p>}
+        {failed && <p role="alert" className="pb-3 text-ds-status-danger">{t('chatTr.saveFailed')}</p>}
       </div>
       <footer className="flex flex-wrap items-center gap-2 border-t border-ds-border px-4 py-3">
         <button type="button" className={`mr-auto ${link}`} disabled={saving} onClick={() => { onClose(); useChatStore.getState().openSettings('providers') }}>{t('chatTr.manage')}</button>

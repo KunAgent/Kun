@@ -266,7 +266,7 @@ describe('runtimeSettingsApplyMode', () => {
     }
     const withMemory = {
       ...prev,
-      agents: { kun: { ...prev.agents.kun, memoryEnabled: true } }
+      agents: { kun: { ...prev.agents.kun, memoryEnabled: !prev.agents.kun.memoryEnabled } }
     }
     const withTurnCapacity = {
       ...prev,

@@ -137,7 +137,10 @@ describe('Room integration notifications', () => {
             ? { cursor: 1 }
             : { attentionCount: 0 }
       )
+    const events = new EventTarget()
     vi.stubGlobal('window', {
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
       localStorage: {
         getItem: (key: string) => storage.get(key) ?? null,
         setItem: (key: string, value: string) => storage.set(key, value)

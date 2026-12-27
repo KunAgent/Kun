@@ -34,7 +34,7 @@ function ReadingLanguage({ target }: { target: ChatLanguage }) {
         <option value="en">{t('chatTr.en')}</option>
       </select>
     </label>
-    {status === 'failed' && <p role="alert" className="px-3 pt-2 text-xs text-ds-status-error">{t('chatTr.saveFailed')}</p>}
+    {status === 'failed' && <p role="alert" className="px-3 pt-2 text-xs text-ds-status-danger">{t('chatTr.saveFailed')}</p>}
   </>
 }
 

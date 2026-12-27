@@ -106,14 +106,14 @@ export function orcaImportApproval(
   })
   if (excluded.length > skipped.length) skipped.push(`+${excluded.length - skipped.length}`)
   return {
-    ...defaults, artwork: 'import', section: copy('插件迁移', 'Plugin import'), width: 560,
+    ...defaults, artwork: 'import', section: copy('插件迁移', 'Import plugins'), width: 560,
     warning: workers ? copy('高风险插件', 'High-risk plugins') : undefined,
     kind: workers ? 'permissions' : 'package', accent: workers > 0,
     title: copy(`从 Orca 导入 ${packages.length} 个插件？`, `Import ${packages.length} Orca plugin${packages.length === 1 ? '' : 's'}?`),
     subtitle: copy('只复制插件文件，不导入设置或授权。导入后默认停用，启用时需单独确认。',
       'Only plugin files are copied, not settings or permissions. Plugins remain disabled until separately approved.'),
     description: workers ? copy(`包含 ${workers} 个高风险 Worker。`, `High-risk Workers: ${workers}. `) + nodeWarning : '',
-    bodyLabel: copy('将导入的插件', 'Plugins to import'), facts,
+    bodyLabel: copy('将导入的插件', 'Selected plugins'), facts,
     workspaceLabel: copy('来源目录', 'Source folder'), workspace: safePath(root),
     detailsLabel: copy(`不导入（${excluded.length}）`, `Excluded (${excluded.length})`), details: skipped.join('\n'),
     confirmLabel: copy(`导入 ${packages.length} 个插件`, `Import (${packages.length})`)

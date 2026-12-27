@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactEleme
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { selectedWindowsDrives, withResourceTimeout, type ResourceUsage } from '@shared/system-resources'
-import { WORKSPACE_LOW_BYTES } from '@shared/workspace-cleanup'
+import { WORKSPACE_CRITICAL_BYTES, WORKSPACE_LOW_BYTES } from '@shared/workspace-cleanup'
 import { ShieldCheck } from 'lucide-react'
 import { bodyZoom } from '../../lib/body-zoom'
 import { SystemDrivePicker, useWindowsDrives } from './SystemDrivePicker'
@@ -24,7 +24,7 @@ function memoryTone(memory: ResourceUsage): Tone {
 }
 
 function diskTone({ availableBytes }: ResourceUsage): Tone {
-  return availableBytes < WORKSPACE_LOW_BYTES ? 'danger' : availableBytes < 10 * GB ? 'warning' : 'normal'
+  return availableBytes < WORKSPACE_CRITICAL_BYTES ? 'danger' : availableBytes < WORKSPACE_LOW_BYTES ? 'warning' : 'normal'
 }
 
 type ResourceSnapshot = {

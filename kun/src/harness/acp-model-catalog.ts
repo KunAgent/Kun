@@ -50,10 +50,11 @@ export function acpModelCatalog(input: {
   harnessId: string; configOptions?: AcpConfigOption[] | null; models?: unknown; defaultModel?: string
 }): HarnessModelCatalog {
   const rows = new Map<string, HarnessModelInfo>()
+  const acp = providerModule(input.harnessId)?.acp
   // Cursor's read-only catalog can include different selectors for every
   // model. Do not apply the selected model's controls to the entire list.
   const cursorEfforts = (entry: { configOptions?: unknown }): Partial<HarnessModelInfo> => {
-    if (input.harnessId !== 'cursor-cli' || !Array.isArray(entry.configOptions)) return {}
+    if (!acp?.perModelConfigOptions || !Array.isArray(entry.configOptions)) return {}
     const options = AcpConfigOptionSchema.array().safeParse(entry.configOptions)
     if (!options.success) return {}
     const thought = options.data.find(o => o.category === 'thought_level')
@@ -62,7 +63,6 @@ export function acpModelCatalog(input: {
     return { reasoningEfforts, ...(reasoningEfforts.includes(thought.currentValue)
       ? { defaultReasoningEffort: thought.currentValue } : {}) }
   }
-  const acp = providerModule(input.harnessId)?.acp
   const modelCategory = acp?.modelCategory
   let selected: string | undefined
   for (const option of input.configOptions ?? []) {

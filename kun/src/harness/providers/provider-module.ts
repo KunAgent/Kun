@@ -189,6 +189,8 @@ export type ProviderAcpHooks = {
   contextWindowTokens?(model: string | undefined): number | undefined
   /** Report a known-empty reasoning list when no thought_level option exists. */
   readonly emptyEffortsWithoutThoughtLevel?: boolean
+  /** Read the reasoning selector from each individual model's configOptions. */
+  readonly perModelConfigOptions?: boolean
   /** Walk unprobed models in the base probe session so every model's thought_level is known up front. */
   readonly probeAllModelEfforts?: boolean
   /** Models that assign their own reasoning budget, even with a stale session selector. */

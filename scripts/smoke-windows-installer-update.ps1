@@ -28,6 +28,23 @@ function Initialize-SmokeDesktopModulePath {
 
 Initialize-SmokeDesktopModulePath
 
+function Invoke-SmokeUninstaller {
+  $installedUninstaller = Join-Path $script:installLocation 'Uninstall Kun.exe'
+  if (-not (Test-Path -LiteralPath $installedUninstaller -PathType Leaf)) { return }
+  $uninstallerCopy = Join-Path $script:root 'Uninstall Kun smoke.exe'
+  Copy-Item -LiteralPath $installedUninstaller -Destination $uninstallerCopy -Force
+  try {
+    # _?= makes this process represent the full NSIS uninstall lifecycle.
+    Invoke-CheckedProcess 'uninstall' $uninstallerCopy @(
+      '/S',
+      '/currentuser',
+      ('_?={0}' -f $script:installLocation)
+    )
+  } finally {
+    Remove-Item -LiteralPath $uninstallerCopy -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Resolve-SmokeExpectedVersion([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:DEEPSEEK_GUI_APP_VERSION }

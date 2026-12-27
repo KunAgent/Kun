@@ -10,13 +10,16 @@ import {
   beforeEach,
   describe,
   expect,
-  it
+  it,
+  vi
 } from 'vitest'
 
 import { resolve } from 'node:path'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 
+const protectedDialog = vi.hoisted(() => vi.fn())
+vi.mock('../protected-room-dialog', () => ({ showProtectedRoomDialog: protectedDialog }))
 const electronMock = getExtensionIpcElectronMock()
 
 describe('extension IPC security bridge management', () => {
@@ -46,9 +49,10 @@ describe('extension IPC security bridge management', () => {
       }))
       await writeFile(resolve(source, 'theme.json'), JSON.stringify({ base: 'dark', tokens: { '--background': '#123456' } }))
       electronMock.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] })
+      protectedDialog.mockReset().mockResolvedValueOnce(false).mockResolvedValue(true)
       await expect(invoke({ op: 'import' })).resolves.toMatchObject({ cancelled: true, installed: [] })
-      expect(electronMock.showMessageBox.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0 })
-      electronMock.showMessageBox.mockResolvedValue({ response: 1 })
+      expect(protectedDialog.mock.calls[0][1]).toMatchObject({ variant: 'confirmation', artwork: 'theme', kind: 'package' })
+      expect(electronMock.showMessageBox).not.toHaveBeenCalled()
       await expect(invoke({ op: 'import' })).resolves.toMatchObject({ installed: [{ id: 'local.demo', enabled: false }] })
       await expect(invoke({ op: 'enable', id: 'local.demo' })).resolves.toMatchObject({ installed: [{ enabled: true }] })
       expect(state.mainContents.send).toHaveBeenLastCalledWith('extension:orca-update', expect.objectContaining({

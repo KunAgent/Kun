@@ -315,14 +315,21 @@ windowsOnly('Windows automatic update transaction', () => {
     const quote = (path: string) => path.replace(/'/g, "''")
     assertSucceeded(powershell(`
       $ErrorActionPreference='Stop'
-      $shell=New-Object -ComObject WScript.Shell
-      $link=$shell.CreateShortcut('${quote(legacy)}')
-      $link.TargetPath='${quote(join(input.source, 'DeepSeek GUI.exe'))}'
-      $link.Save()
+      # WScript.Shell rejects targets outside the ANSI code page. Create a
+      # template under TEMP, then set the real target via Unicode ShellLinkObject.
+      $template=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')+'.lnk')
+      try {
+        $link=(New-Object -ComObject WScript.Shell).CreateShortcut($template)
+        $link.TargetPath=$PSHOME+'\\powershell.exe'
+        $link.Save()
+        [IO.File]::Copy($template,'${quote(unrelated)}')
+        [IO.File]::Copy($template,'${quote(legacy)}')
+      } finally { [IO.File]::Delete($template) }
+      $folder=(New-Object -ComObject Shell.Application).NameSpace('${quote(input.desktop)}')
+      $legacyLink=$folder.ParseName('DeepSeek GUI.lnk').GetLink
+      $legacyLink.Path='${quote(join(input.source, 'DeepSeek GUI.exe'))}'
+      $legacyLink.Save()
       [IO.File]::SetAttributes('${quote(legacy)}', [IO.FileAttributes]::Hidden)
-      $link=$shell.CreateShortcut('${quote(unrelated)}')
-      $link.TargetPath=$PSHOME+'\\powershell.exe'
-      $link.Save()
     `), 'create legacy and unrelated links')
     const original = readFileSync(legacy)
     const userLink = readFileSync(unrelated)

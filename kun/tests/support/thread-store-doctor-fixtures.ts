@@ -196,6 +196,10 @@ export function createCanonicalSqliteSchema(
       ON threads(status, updated_at_ms DESC, id DESC);
     CREATE INDEX threads_relation_updated_idx
       ON threads(relation, updated_at_ms DESC, id DESC);
+    CREATE TABLE thread_restart_settled (
+      thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      metadata_stamp TEXT NOT NULL
+    );
     CREATE TABLE usage_events (
       thread_id TEXT NOT NULL,
       seq INTEGER NOT NULL,

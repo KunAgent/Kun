@@ -263,7 +263,7 @@ describe('syncGuiManagedKunConfig', () => {
     expect(parsed.runtime.toolStorm).toMatchObject({ enabled: true })
     expect(parsed.runtime.toolArgumentRepair).toMatchObject({ maxStringBytes: 524288 })
     expect(parsed.capabilities.attachments).toMatchObject({ enabled: true })
-    expect(parsed.capabilities.memory).toMatchObject({ enabled: false })
+    expect(parsed.capabilities.memory).toMatchObject({ enabled: true })
     expect(parsed.capabilities.instructions).toMatchObject({ enabled: true })
     expect(parsed.capabilities.browserUse).toEqual({
       enabled: true,
@@ -461,11 +461,11 @@ describe('syncGuiManagedKunConfig', () => {
 
     await module.syncGuiManagedKunConfig(tempRoot, {
       ...defaultKunRuntimeSettings(),
-      memoryEnabled: true
+      memoryEnabled: false
     })
 
     const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as any
-    expect(parsed.capabilities.memory).toMatchObject({ enabled: true })
+    expect(parsed.capabilities.memory).toMatchObject({ enabled: false })
   })
 
   it('writes the instructions capability from the GUI instructions toggle', async () => {

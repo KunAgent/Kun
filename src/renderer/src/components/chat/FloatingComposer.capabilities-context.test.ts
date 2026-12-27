@@ -478,6 +478,6 @@ describe('FloatingComposer capability controls', () => {
     expect(sendButton).toBe('')
     expect(html).toContain('data-composer-waiting-for-kun')
     expect(html).toContain('role="status"')
-    expect(html).toContain('lucide-loader-circle')
+    expect(html).toContain('data-activity-icon="working"')
   })
 })

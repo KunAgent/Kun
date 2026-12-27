@@ -320,7 +320,7 @@ export function DshMarket({ workspaceRoot, zh }: { workspaceRoot: string; zh: bo
               <p>
                 {custom
                   ? t(
-                      '支持 format: 1 的公开 HTTPS 索引。仅检查 npm 官方源及固定提交的 GitHub 包。',
+                      '支持 format 为 1 的公开 HTTPS 索引。仅检查 npm 官方源及固定提交的 GitHub 包。',
                       'Public HTTPS format: 1 indexes. Only npmjs.org and pinned GitHub releases can be inspected.'
                     )
                   : t(
