@@ -68,7 +68,19 @@ describe('SubagentGroup branch trail', () => {
   )
   const states = () => branches().map(({ props }) => [props['data-swarm-branch'], props['data-branch-motion']])
   const toggle = () => act(async () => {
-    renderer!.root.find((node) => node.type === 'button' && node.props['aria-expanded'] !== undefined).props.onClick()
+    renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' }).props.onClick()
+  })
+
+  it('toggles the preview without collapsing the group or offering a preview before a child starts', async () => {
+    await renderGroup(member('first', 1, 'running'), member('next', 2, 'queued'))
+    await toggle()
+    const preview = renderer!.root.findByProps({ 'data-testid': 'explore-peek-button' })
+    expect(preview.props['aria-expanded']).toBe(false)
+    await act(async () => preview.props.onClick({ stopPropagation() {} }))
+    expect(preview.props['aria-expanded']).toBe(true)
+    expect(renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' }).props['aria-expanded']).toBe(true)
+    await toggle()
+    expect(branches()).toHaveLength(0)
   })
 
   it('tracks each member by call across updates, independently of sibling ordering and status', async () => {

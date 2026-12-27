@@ -26,6 +26,30 @@ function makeSink(): ThreadEventSink {
   }
 }
 
+describe('thread summary timestamps', () => {
+  const summary = {
+    id: 'thread_activity',
+    title: 'Existing task',
+    model: 'model_1',
+    mode: 'agent',
+    status: 'idle',
+    createdAt: '2026-07-29T00:00:00.000Z',
+    updatedAt: '2026-07-31T00:00:00.000Z'
+  } as const
+
+  it('preserves activityAt independently of a newer updatedAt', () => {
+    const activityAt = '2026-07-30T00:00:00.000Z'
+    const thread = threadFromCore({ ...summary, activityAt })
+
+    expect(thread.activityAt).toBe(activityAt)
+    expect(thread.updatedAt).toBe(summary.updatedAt)
+  })
+
+  it('omits activityAt for legacy summaries instead of inferring it from updatedAt', () => {
+    expect(threadFromCore(summary)).not.toHaveProperty('activityAt')
+  })
+})
+
 describe('runtime projection action normalization', () => {
   it('preserves the durable product surface from thread summaries', () => {
     const thread = threadFromCore({

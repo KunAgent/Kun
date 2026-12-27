@@ -6,12 +6,12 @@ import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import type { ModelReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { Toggle } from '../settings-controls'
 import { ModelSelect, ReasoningEffortPicker } from './SubagentProfileControls'
 import {
   AGENT_CATEGORY_ORDER,
   REASONING_OPTIONS,
   SURFACE_TABS,
+  compatibleCategoryAgents,
   normalizeStoredReasoning,
   resolveReasoningOptions,
   type AgentCatalogFilter,
@@ -123,7 +123,8 @@ export function categoryConfigurationSummary(
 }
 
 export function CategoryBatchControls({
-  agents,
+  agents: candidates,
+  compact = false,
   groups,
   categoryLabel,
   onModelsChange,
@@ -132,40 +133,43 @@ export function CategoryBatchControls({
   t
 }: {
   agents: CatalogAgent[]
+  compact?: boolean
   groups: ModelProviderModelGroup[]
   categoryLabel: string
   onModelsChange: (ids: string[], model: string, providerId: string) => void
   onReasoningChange: (ids: string[], effort: ModelReasoningEffort) => void
   onReset: (ids: string[]) => void
   t: TFunction<'common'>
-}): ReactElement {
+}): ReactElement | null {
+  const agents = compatibleCategoryAgents(candidates)
   const shared = sharedCategoryModel(agents)
   const first = agents[0]?.profile
   const owner = managedAccountForRoute(first?.harnessId, first?.credentialMode)
-  const mixedOwners = agents.some(({ profile }) => managedAccountForRoute(profile.harnessId, profile.credentialMode) !== owner)
-  const modelGroups = useAccountModelGroups(first, groups)
+  const available = useAccountModelGroups(first, groups)
+  if (!first) return null
+  const modelGroups = owner ? available.filter((group) => group.providerId === (first.providerId ?? '')) : available
   const sharedReasoning = sharedCategoryReasoning(agents)
   const ids = agents.map((agent) => agent.profile.id)
   const hasOverrides = agents.some((agent) =>
-    Boolean(agent.profile.model || agent.profile.providerId || agent.profile.reasoningEffort))
+    Boolean(agent.profile.model || (!owner && agent.profile.providerId) || agent.profile.reasoningEffort))
   const sharedOptions = REASONING_OPTIONS.filter((option) => agents.every((agent) =>
-    resolveReasoningOptions(mixedOwners ? [] : modelGroups, agent.profile.model ?? '', agent.profile.providerId ?? '')
+    resolveReasoningOptions(modelGroups, agent.profile.model ?? '', agent.profile.providerId ?? '')
       .some((supported) => supported.id === option.id)))
   const reasoningOptions = shared.mixed
     ? sharedOptions.length ? sharedOptions : REASONING_OPTIONS.filter((option) => option.id === 'auto')
     : resolveReasoningOptions(modelGroups, shared.model, shared.providerId)
-  return (
+  const controls = (
     <div
       data-testid="subagent-category-configuration"
-      className="mb-2.5 rounded-xl border border-ds-border-muted bg-ds-main/45 p-3"
+      className="mb-2.5 min-w-0 rounded-[13px] border border-ds-border-muted bg-ds-card-muted/60 p-3"
     >
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-2.5 flex items-start justify-between gap-2">
         <div>
-          <div className="text-[11.5px] font-semibold text-ds-ink">
+          {!compact && <div className="text-[11.5px] font-semibold text-ds-ink">
             {t('subagentsPanel.categoryConfiguration', 'Category default configuration')}
-          </div>
-          <div className="mt-0.5 text-[10px] text-ds-faint">
-            {t('subagentsPanel.categoryConfigurationDesc', 'Apply the same defaults to every agent in this category')}
+          </div>}
+          <div className="mt-0.5 text-[11px] text-ds-muted">
+            {t('subagentsPanel.batchEligible', 'Applies to {{count}} compatible roles in this list', { count: agents.length })}
           </div>
         </div>
         <button data-settings-action="secondary" data-settings-size="compact"
@@ -177,7 +181,7 @@ export function CategoryBatchControls({
           {t('subagentsPanel.resetCategoryConfiguration', 'Reset defaults')}
         </button>
       </div>
-      <div className="grid gap-3 md:grid-cols-[minmax(160px,0.8fr)_minmax(280px,1.2fr)] md:items-end">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,215px),1fr))] items-start gap-2.5">
         <div className="min-w-0">
           <div className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-wide text-ds-faint">
             {t('agentsView.fModel', 'Model')}
@@ -185,7 +189,7 @@ export function CategoryBatchControls({
           <ModelSelect
             value={shared.model}
             providerId={shared.providerId}
-            groups={mixedOwners ? [] : modelGroups}
+            groups={modelGroups}
             stretch
             emptyLabel={shared.mixed
               ? t('subagentsPanel.mixedModels', 'Mixed models')
@@ -218,6 +222,17 @@ export function CategoryBatchControls({
         </div>
       </div>
     </div>
+  )
+  if (!compact) return controls
+  return (
+    <details className="group mb-1 min-w-0 rounded-[10px] bg-ds-card-muted/60">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-[11.5px] text-ds-muted hover:text-ds-ink [&::-webkit-details-marker]:hidden">
+        <span className="max-w-[56%] truncate font-medium">{t('subagentsPanel.categoryConfiguration', 'Category default configuration')}</span>
+        <span className="ml-auto truncate">{categoryConfigurationSummary(agents, t)}</span>
+        <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 group-open:rotate-180" />
+      </summary>
+      {controls}
+    </details>
   )
 }
 
@@ -335,55 +350,37 @@ export function ExtensionAgentsControl({
   const toggleTarget = !enabled
 
   return (
-    <section className="mb-3 rounded-[11px] border border-ds-border bg-ds-card px-3 py-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-semibold text-ds-ink">
-            {t('subagentsPanel.extensionAgents.title', 'Extension agents')}
-          </div>
-          <div className="mt-0.5 text-[11px] text-ds-muted">
-            {t('subagentsPanel.extensionAgents.description', 'Work and Design specialists · {{count}}', { count })}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className={`text-[11px] font-semibold ${status !== 'disabled' ? 'text-accent' : 'text-ds-muted'}`}>
-            {statusLabel}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            data-settings-switch="compact"
-            aria-checked={enabled}
-            data-state={status}
-            aria-label={t('subagentsPanel.extensionAgents.toggle', 'Toggle extension agents')}
-            onClick={() => onToggle(toggleTarget)}
-            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
-              status !== 'disabled' ? 'bg-accent' : 'bg-ds-border'
-            }`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-              enabled ? 'translate-x-4' : partial ? 'translate-x-2' : 'translate-x-0'
-            }`} />
-          </button>
-        </div>
-      </div>
-      <div className="mt-1.5 flex items-center justify-between gap-3 border-t border-ds-border-muted pt-1.5">
-        <span className="text-[10.5px] text-ds-muted">
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      data-state={status}
+      disabled={!count}
+      aria-label={t('subagentsPanel.extensionAgents.toggle', 'Toggle extension agents')}
+      aria-description={statusLabel}
+      onClick={() => onToggle(toggleTarget)}
+      className="my-3 flex w-full min-w-0 items-center gap-2 rounded-lg text-left"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-semibold text-ds-ink">
+          {t('subagentsPanel.extensionAgents.title', 'Extension agents')} · {count}
+        </span>
+        <span className="block text-[11.5px] text-ds-muted">
           {t('subagentsPanel.extensionAgents.baseAlwaysAvailable', 'Base agents are always available')}
         </span>
-        <button data-settings-action="secondary" data-settings-size="compact"
-          type="button"
-          onClick={() => onToggle(toggleTarget)}
-          className="shrink-0 rounded-md px-1.5 py-1 text-[10.5px] font-semibold text-accent transition hover:bg-accent-soft"
-        >
-          <span>{enabled
-            ? t('subagentsPanel.extensionAgents.keepBaseOnly', 'Keep base agents only')
-            : partial
-              ? t('subagentsPanel.extensionAgents.enableAllExtensions', 'Enable all extension agents')
-              : t('subagentsPanel.extensionAgents.enableExtensions', 'Enable extension agents')}</span>
-        </button>
-      </div>
-    </section>
+      </span>
+      <span className="max-w-[38%] text-[11.5px] text-ds-muted">{statusLabel}</span>
+      <span className="sr-only">{enabled
+        ? t('subagentsPanel.extensionAgents.keepBaseOnly', 'Keep base agents only')
+        : partial
+          ? t('subagentsPanel.extensionAgents.enableAllExtensions', 'Enable all extension agents')
+          : t('subagentsPanel.extensionAgents.enableExtensions', 'Enable extension agents')}</span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${status !== 'disabled' ? 'bg-accent' : 'bg-ds-border'}`}>
+        <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+          enabled ? 'translate-x-4' : partial ? 'translate-x-2' : 'translate-x-0'
+        }`} />
+      </span>
+    </button>
   )
 }
 
@@ -409,11 +406,11 @@ export function AgentCatalogToolbar({
   const filters: AgentCategoryFilter[] = [
     'all',
     'base',
-    ...AGENT_CATEGORY_ORDER.filter((category) => (counts.get(category) ?? 0) > 0)
+    ...AGENT_CATEGORY_ORDER.filter((category) => category === selectedCategory || (counts.get(category) ?? 0) > 0)
   ]
   return (
-    <div className="space-y-2.5">
-      <div className="relative">
+    <div className={compact ? 'flex min-w-0 items-center gap-2' : 'space-y-2.5'}>
+      <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ds-faint" />
         <input
           type="search"
@@ -436,6 +433,25 @@ export function AgentCatalogToolbar({
           </button>
         ) : null}
       </div>
+      {compact ? (
+        <div className="relative w-[34%] min-w-0">
+          <select
+            aria-label={t('subagentsPanel.filterCategory', 'Filter roles by category')}
+            value={selectedCategory}
+            onChange={(event) => onCategoryChange(event.target.value as AgentCategoryFilter)}
+            className="h-9 w-full min-w-0 appearance-none truncate rounded-[10px] border border-ds-border bg-ds-card pl-2.5 pr-6 text-[12px] font-medium text-ds-ink"
+          >
+            {filters.map((filter) => (
+              <option key={filter} value={filter}>
+                {filter === 'all' ? t('subagentsPanel.category.all', 'All')
+                  : filter === 'base' ? t('subagentsPanel.category.baseAgent', 'Base agents')
+                    : agentCategoryLabel(t, filter)} · {filter === 'all' ? total : counts.get(filter)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ds-muted" />
+        </div>
+      ) : (
       <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {filters.map((filter) => {
           const active = selectedCategory === filter
@@ -463,6 +479,7 @@ export function AgentCatalogToolbar({
           )
         })}
       </div>
+      )}
     </div>
   )
 }

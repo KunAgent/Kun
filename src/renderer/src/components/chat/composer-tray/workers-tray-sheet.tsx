@@ -15,6 +15,8 @@ import {
   useReferencedTrayTargetIds
 } from '../../../lib/tray-reference-attachment'
 import { useWorkerActions } from '../../workers/use-worker-actions'
+import { useChatStore } from '../../../store/chat-store'
+import { SubagentActivityAvatar } from '../../subagents/SubagentActivityAvatar'
 import { openWorkerSession } from '../../workers/worker-view-store'
 import {
   openAgentCenter,
@@ -22,6 +24,7 @@ import {
   useDispatchableAgentNames
 } from '../FloatingComposerDispatchableAgents'
 import { requestOpenWorkersPanel } from '../FloatingComposerWorkersPill'
+import { collaborationLabel, sourceLabel } from '../../workers/collaboration-label'
 import { WorkerSeatGlyph } from '../../workers/worker-seat'
 import { formatTrayDuration, useTrayNow, type TrayTranslate } from './tray-elapsed'
 import type { TrayTone } from './tray-kind'
@@ -77,7 +80,11 @@ export function WorkersTraySheet({
   const referencedIds = useReferencedTrayTargetIds('worker')
 
   const openRow = (row: WorkersTrayRow): void => {
-    openWorkerSession(row.id, row.title)
+    if (row.origin === 'subagent') {
+      void useChatStore.getState().selectThread(row.source.threadId).catch(() => undefined)
+    } else {
+      openWorkerSession(row.id, row.title)
+    }
     onClose()
   }
   const openPanel = (): void => {
@@ -95,7 +102,7 @@ export function WorkersTraySheet({
   return (
     <div data-workers-tray-sheet>
       <TraySheetHeader
-        title={t('composerTrayWorkers.title')}
+        title={collaborationLabel(rows.map(row => row.origin), t)}
         summary={summary.join(' · ')}
         actions={compact ? (
           <TrayIconButton label={t('composerTrayWorkers.openPanel')} onClick={openPanel} data-workers-tray-open-panel>
@@ -267,7 +274,9 @@ function WorkerTrayRowView({
               onClick={onStop}
               disabled={stopping}
               iconOnly={compact}
-              label={compact ? t('composerTrayWorkers.stopWorker', { title: row.title }) : undefined}
+              label={row.origin === 'subagent'
+                ? (compact ? `${t('subagentStopAction')} · ${row.title}` : t('subagentStopShort'))
+                : compact ? t('composerTrayWorkers.stopWorker', { title: row.title }) : undefined}
             />
           </span>
         ) : null}
@@ -297,13 +306,17 @@ function WorkerTrayRowView({
     <TrayRow
       data-worker-tray-row={row.id}
       data-worker-tray-status={row.status}
-      leading={<TrayAvatar size="lg" round icon={<WorkerSeatGlyph seat={row.seat} size={15} />} color={row.color} />}
-      title={row.title}
+      leading={row.origin === 'subagent'
+        ? <SubagentActivityAvatar unitId={row.id} threadId={row.source.threadId} size={28} />
+        : <TrayAvatar size="lg" round icon={<WorkerSeatGlyph seat={row.seat} size={15} />} color={row.color} />}
+      title={`${sourceLabel(row.origin, t)} · ${row.title}`}
       subtitle={subtitle || ' '}
       highlighted={row.status === 'waiting'}
       referenced={referenced}
       onOpen={onOpen}
-      openLabel={t('composerTrayWorkers.openWorker', { title: row.title })}
+      openLabel={row.origin === 'subagent'
+        ? `${t('subagentOpenSession')} · ${row.title}`
+        : t('composerTrayWorkers.openWorker', { title: row.title })}
       trailing={trailing}
     />
   )

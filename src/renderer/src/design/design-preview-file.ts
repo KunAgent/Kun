@@ -37,6 +37,8 @@ export type StartDesignHtmlPreviewWatchOptions = {
   onSkeletonChange?: (shouldHoldPlaceholder: boolean) => void
   /** Richer content-state signal for surfaces that need to distinguish skeleton vs transient partial HTML. */
   onPreviewStateChange?: (state: DesignPreviewRenderState) => void
+  /** Reuse the watched bytes; a partial write must not replace the last good view. */
+  onRenderableContent?: (html: string) => void
   onError: (message: string) => void
   /**
    * Debounce window (ms) applied to revision bumps from file-change events. The
@@ -287,6 +289,7 @@ export function startDesignHtmlPreviewWatch(options: StartDesignHtmlPreviewWatch
 
   const reportContentState = (content: string): DesignPreviewRenderState => {
     const state = designPreviewRenderState(content)
+    if (state === 'renderable') options.onRenderableContent?.(content)
     options.onSkeletonChange?.(state !== 'renderable')
     options.onPreviewStateChange?.(state)
     return state

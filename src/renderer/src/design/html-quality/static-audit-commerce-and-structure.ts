@@ -177,12 +177,4 @@ export function auditCommerceAndStructureQuality(
         suggestion: 'Replace emoji icons with text labels, CSS-drawn marks, inline SVG, or a consistent icon system.'
       })
     }
-    if (!/@media\b/i.test(normalized) && !/\bclamp\(/i.test(normalized)) {
-      pushFinding(findings, {
-        code: 'weak-responsive-rules',
-        severity: 'warning',
-        message: 'No media query or clamp() responsive sizing was found.',
-        suggestion: 'Add explicit mobile/tablet/desktop behavior so the design does not collapse at different canvas sizes.'
-      })
-    }
 }

@@ -1,4 +1,13 @@
 {
+  "subagentReadOnly": "Read-only",
+  "subagentProgressLoading": "Loading progress…",
+  "subagentProgressEmpty": "No steps yet",
+  "subagentStepCount_one": "{{count}} step",
+  "subagentStepCount_other": "{{count}} steps",
+  "subagentToolCount_one": "{{count}} tool call",
+  "subagentToolCount_other": "{{count}} tool calls",
+  "subagentProcess": "Progress",
+  "subagentConclusion": "Conclusion",
   "toolStatePending": "Pending",
   "toolStateRunning": "Running",
   "toolStateFailed": "Failed",

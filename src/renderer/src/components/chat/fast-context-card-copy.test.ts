@@ -38,6 +38,19 @@ describe('fast-context-card-copy', () => {
     expect(isFastContextToolBlock(byProfile)).toBe(true)
   })
 
+  it('keeps a delegated explore role in its swarm without capturing internal lookups', () => {
+    const block: ToolBlock = {
+      kind: 'tool', id: 'inspect', createdAt: '2026-08-07T00:00:00.000Z',
+      summary: 'Inspect layout', status: 'running', toolKind: 'tool_call',
+      meta: { toolName: 'delegate_task', child: { childId: 'child', childProfile: 'explore' } }
+    }
+    expect(isFastContextToolBlock(block)).toBe(false)
+    const saved = { ...block, meta: { toolName: 'delegate_task' } }
+    expect(isFastContextToolBlock({ ...saved, detail: JSON.stringify({ profile: 'explore', launcher: 'delegate_task' }) })).toBe(false)
+    expect(isFastContextToolBlock({ ...saved, detail: JSON.stringify({ profile: 'explore', launcher: 'fast_context' }) })).toBe(true)
+    expect(isFastContextToolBlock({ ...block, meta: { ...block.meta, toolName: 'fast_context' } })).toBe(true)
+  })
+
   it('resolves a human title and never falls back to fast_context', () => {
     expect(resolveFastContextTaskTitle({
       blockSummary: 'fast_context',

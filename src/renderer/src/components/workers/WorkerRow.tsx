@@ -10,7 +10,8 @@ import {
   workerStatus,
   workerTimeLabel
 } from './worker-presentation'
-import { WorkerAvatar, WorkerQuestionCard, WorkerStatusIcon } from './WorkerParts'
+import { sourceLabel } from './collaboration-label'
+import { CollaborationAvatar, WorkerQuestionCard, WorkerStatusIcon } from './WorkerParts'
 import { WorkerMoreMenu, type WorkerMenuItem } from './WorkerMoreMenu'
 
 /**
@@ -20,6 +21,7 @@ import { WorkerMoreMenu, type WorkerMenuItem } from './WorkerMoreMenu'
  */
 export function WorkerRow({
   row,
+  mixed,
   now,
   busyAction,
   onOpen,
@@ -29,6 +31,7 @@ export function WorkerRow({
   onDetach
 }: {
   row: WorkerRowData
+  mixed?: boolean
   now: number
   busyAction: 'stop' | 'detach' | 'answer' | null
   onOpen: (row: WorkerRowData) => void
@@ -45,6 +48,7 @@ export function WorkerRow({
   const meta = workerMetaParts(row)
   const diff = row.diffStats
   const verdict = status.kind === 'done' ? row.verdict : undefined
+  const delegate = row.origin === 'subagent'
   const canStop = workerIsLive(row) && (row.child ? Boolean(row.child.turnId) : row.state === 'active')
   const menuItems: WorkerMenuItem[] = [
     {
@@ -70,14 +74,17 @@ export function WorkerRow({
           type="button"
           onClick={() => onOpen(row)}
           data-worker-open={row.workerId}
-          className="flex min-w-0 flex-1 gap-[11px] text-left outline-none"
+          className="flex min-w-0 flex-1 gap-[11px] rounded-md text-left focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <WorkerAvatar workerId={row.workerId} />
+          <CollaborationAvatar row={row} />
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-[13.5px] font-semibold leading-[18px] text-ds-ink" title={row.label}>
                 {row.label}
               </span>
+              {mixed && row.origin ? (
+                <span className="shrink-0 text-[11px] text-ds-muted">{sourceLabel(row.origin, t)}</span>
+              ) : null}
               {row.reviewer ? (
                 <span className="inline-flex h-[18px] shrink-0 items-center rounded-[5px] bg-accent-soft px-1.5 text-[10.5px] font-semibold text-accent">
                   {t('workersReviewerBadge')}
@@ -130,11 +137,11 @@ export function WorkerRow({
         </button>
         <div className="relative flex shrink-0 items-start">
           {time ? (
-            <span className="pr-1 text-[11.5px] leading-[18px] tabular-nums text-ds-faint group-focus-within:hidden group-hover:hidden">
+            <span className={`pr-1 text-[11.5px] leading-[18px] tabular-nums text-ds-faint ${delegate ? '' : 'group-focus-within:hidden group-hover:hidden'}`}>
               {time}
             </span>
           ) : null}
-          <span className={`-mt-1 items-center ${time ? 'hidden group-focus-within:flex group-hover:flex' : 'flex'}`}>
+          {!delegate ? <span className={`-mt-1 items-center ${time ? 'hidden group-focus-within:flex group-hover:flex' : 'flex'}`}>
             {canStop ? (
               <button
                 type="button"
@@ -149,9 +156,23 @@ export function WorkerRow({
               </button>
             ) : null}
             <WorkerMoreMenu items={menuItems} label={t('workersAction.more')} />
-          </span>
+          </span> : null}
         </div>
       </div>
+      {delegate ? (
+        <div className="mb-1.5 ml-[53px] mr-2.5 flex flex-wrap gap-1.5 text-[11.5px] font-medium">
+          <button type="button" onClick={() => onFullOpen(row)} className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-ds-border px-2 text-ds-ink hover:bg-ds-hover">
+            <ExternalLink size={13} aria-hidden />{t('subagentOpenSession')}
+          </button>
+          {canStop ? (
+            <button type="button" disabled={busyAction === 'stop'} onClick={() => onStop(row)}
+              data-worker-row-stop={row.workerId} aria-label={t('subagentStopAction')}
+              className="inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-ds-muted hover:bg-ds-hover hover:text-ds-status-danger disabled:opacity-40">
+              <Square size={11} aria-hidden />{t('subagentStopShort')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {row.openQuestion ? (
         <div className="mb-1.5 ml-[53px] mr-2.5 mt-[-2px]">
           <WorkerQuestionCard

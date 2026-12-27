@@ -1,5 +1,6 @@
 export type DesignHtmlQualitySeverity = 'critical' | 'warning' | 'info'
 export type DesignHtmlQualityFinding = {
+  line?: number
   code: string
   severity: DesignHtmlQualitySeverity
   message: string

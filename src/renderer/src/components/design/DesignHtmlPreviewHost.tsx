@@ -1,4 +1,6 @@
 import type { NativeImage } from 'electron'
+import { readDesign3dBoard, type Design3dScene } from '@shared/design-3d'
+import { DesignBoard3dPreview } from './DesignBoard3dPreview'
 import {
   useCallback,
   useEffect,
@@ -37,6 +39,7 @@ export type DesignHtmlPreviewState = {
   error: string
   ready: boolean
   webviewUrl: string
+  is3d: boolean
 }
 
 export type DesignHtmlPreviewRenderWebviewOptions = {
@@ -45,6 +48,8 @@ export type DesignHtmlPreviewRenderWebviewOptions = {
   title?: string
   webpreferences?: string
   extraProps?: Record<string, unknown>
+  interactive3d?: boolean
+  onModelThumbnail?: (url: string | null) => void
 }
 
 export type DesignHtmlPreviewHostRenderProps = {
@@ -60,6 +65,8 @@ export type DesignHtmlPreviewHostProps = {
   relativePath?: string
   enabled?: boolean
   partition: string
+  /** Only design board surfaces opt in. Components and diagrams remain sandboxed HTML. */
+  allow3d?: boolean
   zoom?: number
   retryMissingFile?: boolean
   webpreferences?: string
@@ -132,6 +139,7 @@ export function useDesignHtmlPreview({
   relativePath,
   enabled = true,
   partition,
+  allow3d = false,
   zoom,
   retryMissingFile = true,
   webpreferences = 'contextIsolation=yes,nodeIntegration=no,sandbox=yes',
@@ -147,8 +155,11 @@ export function useDesignHtmlPreview({
   const lastLoadedRevisionRef = useRef(-1)
   const zoomRef = useRef(zoom)
   const [webviewMountNonce, setWebviewMountNonce] = useState(0)
-  const [previewRelativePath, setPreviewRelativePath] = useState('')
-  const [fileUrl, setFileUrl] = useState('')
+  const [source, setSource] = useState<{ workspaceRoot: string; path: string; fileUrl: string }>()
+  const [scene, setScene] = useState<Design3dScene | 'invalid' | null>(null)
+  const current = enabled && source?.workspaceRoot === workspaceRoot && source.path === relativePath?.trim()
+  const fileUrl = current ? source.fileUrl : ''
+  const previewRelativePath = current ? source.path : ''
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [renderState, setRenderState] = useState<DesignPreviewRenderState>('transient')
@@ -173,8 +184,8 @@ export function useDesignHtmlPreview({
     let retryTimer = 0
     const startedAt = Date.now()
 
-    setFileUrl('')
-    setPreviewRelativePath('')
+    setSource(undefined)
+    setScene(null)
     setRevision(0)
     setError('')
     setRenderState('transient')
@@ -198,8 +209,7 @@ export function useDesignHtmlPreview({
           if (cancelled) return
           if (res.ok) {
             setError('')
-            setPreviewRelativePath(path)
-            setFileUrl(res.fileUrl)
+            setSource({ workspaceRoot, path, fileUrl: res.fileUrl })
             cleanupWatch?.()
             cleanupWatch = startDesignHtmlPreviewWatch({
               workspaceRoot,
@@ -210,6 +220,15 @@ export function useDesignHtmlPreview({
                 setRevision(nextRevision)
                 onRevision?.(nextRevision)
               },
+              onRenderableContent: allow3d ? (html) => {
+                if (cancelled) return
+                try {
+                  setScene(readDesign3dBoard(html))
+                } catch {
+                  // A broken model board must not fall back to executing the file as HTML.
+                  setScene('invalid')
+                }
+              } : undefined,
               onPreviewStateChange: (nextState) => {
                 if (cancelled) return
                 setRenderState(nextState)
@@ -245,6 +264,7 @@ export function useDesignHtmlPreview({
       cleanupWatch?.()
     }
   }, [
+    allow3d,
     enabled,
     onRenderStateChange,
     onRevision,
@@ -337,8 +357,9 @@ export function useDesignHtmlPreview({
     hasRenderableContent,
     error,
     ready,
-    webviewUrl
-  }), [error, fileUrl, hasRenderableContent, previewRelativePath, ready, renderState, revision, webviewUrl])
+    webviewUrl,
+    is3d: scene !== null
+  }), [error, fileUrl, hasRenderableContent, previewRelativePath, ready, renderState, revision, webviewUrl, scene])
 
   const executeScript = useCallback((code: string): Promise<unknown> | null => {
     return executeDesignHtmlPreviewScript(webviewRef.current, code)
@@ -346,6 +367,15 @@ export function useDesignHtmlPreview({
 
   const renderWebview = useCallback((options: DesignHtmlPreviewRenderWebviewOptions = {}): ReactElement | null => {
     if (!state.webviewUrl) return null
+    if (scene !== null) {
+      return (
+        <DesignBoard3dPreview
+          key={state.fileUrl} scene={scene} workspaceRoot={workspaceRoot}
+          className={options.className} style={options.style} title={options.title}
+          interactive={options.interactive3d} onThumbnail={options.onModelThumbnail}
+        />
+      )
+    }
     const mergedWebpreferences = options.webpreferences ?? webpreferences
     return (
       <webview
@@ -360,7 +390,7 @@ export function useDesignHtmlPreview({
         {...(options.extraProps ?? {})}
       />
     )
-  }, [partition, setWebviewNode, state.fileUrl, state.webviewUrl, webpreferences])
+  }, [partition, scene, setWebviewNode, state.fileUrl, state.webviewUrl, webpreferences, workspaceRoot])
 
   return {
     state,

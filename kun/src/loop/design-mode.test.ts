@@ -5,9 +5,26 @@ import {
   SVG_ARTIFACT_MODE_INSTRUCTION
 } from './design-mode.js'
 import { DESIGN_HTML_PAGE_MODE_INSTRUCTION } from './design-html-page-mode.js'
+import { DESIGN_CANVAS_MODE_INSTRUCTION } from './design-canvas-mode.js'
+import { readDesign3dBoard } from '../shared/design-3d.js'
 import { COMPONENT_DESIGNER_PROFILE, DESIGN_REVIEWER_PROFILE } from '../delegation/builtin-profiles.js'
 
 describe('DESIGN_MODE_INSTRUCTION', () => {
+  it('routes explicit 3D requests through a scene brief and gives the page turn a decodable example', () => {
+    for (const policy of [DESIGN_CANVAS_MODE_INSTRUCTION, DESIGN_HTML_PAGE_MODE_INSTRUCTION]) {
+      expect(policy).toContain('三维家具')
+      expect(policy).toContain('3D 室内装修')
+      expect(policy).toContain('<html data-kun-design-3d="1">')
+      expect(policy).toContain('<script id="kun-design-3d" type="application/json">')
+      expect(policy).toContain('Y up')
+      expect(policy).toContain('not a flat plan')
+    }
+    expect(DESIGN_CANVAS_MODE_INSTRUCTION).toContain('`brief` requesting the Kun 3D JSON board')
+    expect(DESIGN_HTML_PAGE_MODE_INSTRUCTION).toContain('Do not apply to normal 2D pages')
+    const example = DESIGN_HTML_PAGE_MODE_INSTRUCTION.match(/<!doctype html><html data-kun-design-3d="1">.*?<\/html>/)?.[0]
+    expect(readDesign3dBoard(example ?? '')?.objects?.[0]).toMatchObject({ shape: 'box', size: [1.2, 0.04, 0.6] })
+  })
+
   it('defines intent-aware single-screen, multi-screen, edit, and ambiguity behavior', () => {
     expect(DESIGN_MODE_INSTRUCTION).toContain('SINGLE SCREEN')
     expect(DESIGN_MODE_INSTRUCTION).toContain('COMPLETE MULTI-SCREEN EXPERIENCE')

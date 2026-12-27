@@ -1,9 +1,10 @@
 import { useTeamWorkers } from '../workers/use-team-workers'
 import { useChatStore } from '../../store/chat-store'
-import { useEffect, useId, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, ChevronDown, ShieldCheck, Timer } from 'lucide-react'
-import { DispatchWorktreeStatus } from './AgentDispatchAssignmentList'
+import { AgentTimelineButton } from './AgentGroup'
+import { DispatchAssignmentDetails } from './AgentDispatchAssignmentList'
 import { AgentDispatchRouteLabel } from './AgentDispatchRoutePicker'
 import { KubaiColumns as Columns3, KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
 import { useConversationBoard } from '../../project-board/conversation-board-store'
@@ -17,6 +18,8 @@ import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useAgentDispatchIntent } from './use-agent-dispatch-intent'
 import { AgentDispatchIntentControls } from './AgentDispatchIntentControls'
 import { AgentDispatchStatusBadge } from './AgentDispatchStatusBadge'
+import { UltraTurn } from './UltraRunStatus'
+import { InlineWorkers } from './AgentDispatchWorkerGroup'
 import { AgentDispatchWorkerGroup } from './AgentDispatchWorkerGroup'
 import { assignmentRoute, dispatchAssignments, dispatchRoutesEditable, replaceAssignmentRoute,
   sameAssignmentRoute } from './agent-dispatch-card-model'
@@ -80,12 +83,16 @@ const fieldClass = 'w-full rounded-lg border border-ds-border bg-ds-main px-2.5 
 
 function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: boolean }) {
   const { t } = useTranslation('common')
+  const ultra = useContext(UltraTurn)
   const activeThreadId = useChatStore((state) => state.activeThreadId)
   const id = block.meta!.dispatchIntentId as string
   const parsed = AgentDispatchIntentPublicSchema.safeParse(block.meta?.dispatchIntent)
   const { intent, act, busy, error, refresh, loadError } = useAgentDispatchIntent(id, parsed.success ? parsed.data : undefined)
   const { overview, loadFailed, reload } = useTeamWorkers(intent?.source.threadId ?? null,
     Boolean(intent?.target?.dispatchIds?.length), intent?.target?.dispatchIds)
+  // The originating thread, never the active composer or the first worker.
+  const parentHarness = useChatStore(state => state.threads?.find(thread => thread.id === intent?.source.threadId)?.harnessId)
+  const bridge = block.meta?.bridgedHarnessId
   const [draft, setDraft] = useState<Draft>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsId = useId()
@@ -115,6 +122,12 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
     ...(localRoutes[index].agentId === assignment.agentId && assignment.agentName ? { agentName: assignment.agentName } : {}) }))
     : assignments
   const workerIds = intent.target?.workerIds ?? (intent.target?.threadId ? [intent.target.threadId] : [])
+  const timelineMembers = batch && intent.kind === 'worker' && activeThreadId === intent.source.threadId
+    ? assignments.flatMap(({ label }, i) => {
+        const dispatchId = intent.target?.dispatchIds?.[i]
+        const workerId = intent.target?.workerIds?.[i]
+        return dispatchId && workerId ? [{ dispatchId, workerId, label }] : []
+      }) : []
   const openWorker = (workerId: string, label?: string) => openWorkerSession(workerId, label)
   const changeRoute = (index: number, route: AgentDispatchAssignmentRoute) => {
     setRouteFailed(false)
@@ -171,12 +184,13 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const permission = <span className="inline-flex items-center gap-1" title={t('dispatchIntent.permissionLabel')}>
     <ShieldCheck size={12} aria-hidden />{t(`dispatchIntent.permission.${recommendation.effectivePermissionMode ?? recommendation.permissionMode}`)}
   </span>
-  return <section className="min-w-0 overflow-hidden rounded-2xl border border-ds-border bg-ds-card"
+  const card = <section className="min-w-0 overflow-hidden rounded-2xl border border-ds-border bg-ds-card"
     data-agent-dispatch-card data-intent-id={id} data-state={intent.state}>
     <AgentDispatchWorkerGroup key={`${id}:workers`} intent={intent} dispatches={overview?.dispatches} assignments={shown}
+      lead={(typeof bridge === 'string' && bridge.trim()) || parentHarness || 'kun'} questions={overview?.questions} usage={overview?.usage}
       readOnly={locked} editable={canEditRoutes} busy={busy && !hold.holding} onRouteChange={changeRoute} onInteract={hold.touch}
       onPendingChange={hold.setPending} onOpenWorker={openWorker} board={board}
-      status={<AgentDispatchStatusBadge intent={intent} dispatches={overview?.dispatches} />} />
+      status={<AgentDispatchStatusBadge intent={intent} />} />
     {batch && pending && intent.kind === 'worker' && recommendation.assignments && !isolated && !localRoutes ? (
       <div className="flex flex-wrap items-center gap-2 border-t border-ds-border-muted px-4 py-2 text-xs">
         <span className="flex-1 text-ds-status-warning">{t('dispatchIntent.sharedBatchWarning')}</span>
@@ -208,6 +222,8 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
         : canEditRoutes && !draft ? <p className="mb-2">{t('dispatchIntent.routeHint')}</p> : null}
       <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 ${pending ? 'flex-col !items-stretch' : ''}`}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {batch && (recommendation.taskKind === 'research' || intent.policySnapshot.sandboxMode === 'read-only') ?
+            <span className="inline-flex items-center gap-1"><ShieldCheck size={12} aria-hidden />{t('subagentPolicyReadOnly')}</span> : null}
           {batch ? board : !canEditRoutes ? <span className="flex min-w-0 max-w-full overflow-hidden">
             <AgentDispatchRouteLabel compact route={shown[0]} agentName={shown[0].agentName} />
           </span> : null}
@@ -220,6 +236,10 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
             <ChevronDown size={13} aria-hidden className={detailsOpen ? 'rotate-180' : ''} />
           </button>
         </div>
+        {timelineMembers.length === assignments.length && batch ? <AgentTimelineButton target={{
+          kind: 'dispatch', threadId: intent.source.threadId, intentId: intent.intentId,
+          title: recommendation.title, members: timelineMembers
+        }} /> : null}
         {controls}
       </div>
       <div id={detailsId} hidden={!detailsOpen} className="mt-2 border-t border-ds-border-muted py-2">
@@ -239,7 +259,7 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
           {batch ? <span className="mr-2 font-medium">{assignment.label}</span> : null}
           {batch || assignment.profileId ? <AgentDispatchRouteLabel route={assignment} agentName={assignment.agentName} /> : null}
           {assignment.workspaceIsolation === 'worktree' ? <p className="mt-1">{t('dispatchIntent.isolatedWorkspaceHint')}</p> : null}
-          <DispatchWorktreeStatus intent={intent} dispatches={overview?.dispatches} index={index} readOnly={locked} />
+          <DispatchAssignmentDetails intent={intent} dispatches={overview?.dispatches} index={index} readOnly={locked} />
         </div>) : null}
       </div>
       {draft ? <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
@@ -258,4 +278,9 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
       {intent.replacementReason ? <p className="break-words text-xs text-ds-muted">{intent.replacementReason}</p> : null}
     </footer>
   </section>
+  // Never put a pending decision, route editor or stale-data warning behind a toggle.
+  if (!ultra || intent.kind !== 'worker' || pending || draft || loadFailed || loadError || error ||
+      intent.state === 'reviewing' || !assignments.length) return card
+  return <InlineWorkers intent={intent} assignments={assignments} dispatches={overview?.dispatches}
+    questions={overview?.questions} onOpenWorker={openWorker}>{card}</InlineWorkers>
 }

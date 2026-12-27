@@ -4,4 +4,5 @@ export type DesignHtmlQualityStaticAuditContext = {
   styles: string
   lower: string
   visibleText: string
+  hasViewport?: boolean
 }

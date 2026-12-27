@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActivityRow } from '@shared/activity-row'
 import { AgentDispatchIntentPublicSchema, type AgentDispatchIntentView } from '@shared/agent-dispatch'
 import {
-  dispatchReviewState, dispatchAssignments, dispatchCountdown, dispatchPhase, dispatchRoutesEditable, formatDispatchClock,
+  completedReview, originalDispatch, dispatchAssignments, dispatchCountdown, dispatchPhase, dispatchRoutesEditable, formatDispatchClock,
   replaceAssignmentRoute, routeForRole, routeFromWorkbenchModel, sameAssignmentRoute, withRouteRole,
   workbenchModelFromRoute, workerProgress
 } from './agent-dispatch-card-model'
@@ -35,20 +35,19 @@ describe('dispatch card view model', () => {
         title: 'original', state: 'completed', createdAt: '', updatedAt: '', verdict: { status, checks: [] } }
       const later: AdeDispatchRecord = { ...original, dispatchId: 'd2', state: 'accepted', verdict: { status: 'pending', checks: [] } }
       const expected = status === 'pending' ? 'awaiting_review' : status
-      expect(workerProgress(card, 0, { w1: row('w1', { state: 'working' }) }, [later, original]).state).toBe(expected)
-      expect(dispatchReviewState(card, [later, original])).toBe(expected)
-      expect(dispatchReviewState(card, [later])).toBeUndefined()
+      expect(completedReview(originalDispatch(card, 0, [later, original])!)).toBe(expected)
+      expect(workerProgress(card, 0, { w1: row('w1', { state: 'working' }) }, [later, original]).executionState).toBe('done')
+      expect(originalDispatch(card, 0, [later])).toBeUndefined()
       expect(workerProgress(card, 0, { w1: row('w1', { state: 'working' }) }, [later]).state).toBe('unknown')
-      expect(dispatchReviewState(card, [{ ...original, workerId: 'another' }])).toBeUndefined()
+      expect(originalDispatch(card, 0, [{ ...original, workerId: 'another' }])).toBeUndefined()
     })
 
   it('does not claim batch acceptance when any original dispatch is missing', () => {
     const card = intent({ state: 'completed', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
     const record: AdeDispatchRecord = { dispatchId: 'd1', workerId: 'w1', teamId: 'parent', title: 'first',
       state: 'completed', createdAt: '', updatedAt: '', verdict: { status: 'passed', checks: [] } }
-    expect(dispatchReviewState(card, [record])).toBeUndefined()
-    expect(dispatchReviewState(card, [record, { ...record, dispatchId: 'd2', workerId: 'w2',
-      verdict: { status: 'needs_changes', checks: [] } }])).toBe('needs_changes')
+    expect(workerProgress(card, 0, {}, [record]).state).toBe('done')
+    expect(workerProgress(card, 1, {}, [record]).state).toBe('unknown')
   })
   it('uses per-worker routes when the card carries them', () => {
     const assignments = [{ label: 'Review A', agentId: 'kun', model: 'deepseek-flash' },
@@ -118,7 +117,7 @@ describe('dispatch card view model', () => {
     }
     expect(workerProgress(running, 0, rows, records)).toMatchObject({ workerId: 'w1', state: 'working', detail: 'read_file' })
     expect(workerProgress(running, 1, rows, records)).toMatchObject({ workerId: 'w2', state: 'waiting', waitingReason: 'approval' })
-    expect(workerProgress(running, 2, rows, records)).toMatchObject({ workerId: 'w3', state: 'awaiting_review', executionState: 'done' })
+    expect(workerProgress(running, 2, rows, records)).toMatchObject({ workerId: 'w3', state: 'done', executionState: 'done' })
     expect(workerProgress(running, 3, rows)).toMatchObject({ state: 'unknown' })
     expect(workerProgress(intent({ state: 'running', deadline: undefined, target: { workerIds: ['w9'] } }), 0, {}))
       .toMatchObject({ workerId: 'w9', state: 'unknown' })

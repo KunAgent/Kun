@@ -1,4 +1,5 @@
 import type { KunGuiLatexApi } from './latex-project'
+import type { DesignModelPickResult, DesignModelReadResult } from './design-model-file'
 import type { ScheduleTasksBulkInput, ScheduleTasksBulkResult } from './schedule-task-bulk'
 import type { UserAttentionRequest } from './user-attention'
 import type {
@@ -569,6 +570,8 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
     payload: WorkspaceClipboardImageSavePayload
   ) => Promise<WorkspaceClipboardImageSaveResult>
   pickWorkspaceImage: (payload: WorkspaceImagePickPayload) => Promise<WorkspaceImagePickResult>
+  pickDesignModel: (payload: { workspaceRoot: string }) => Promise<DesignModelPickResult>
+  readDesignModel: (payload: { workspaceRoot: string; path: string }) => Promise<DesignModelReadResult>
   saveWorkspaceImageBytes: (
     payload: WorkspaceImageBytesSavePayload
   ) => Promise<WorkspaceImageBytesSaveResult>

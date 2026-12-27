@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { ToolHostContext } from '../../ports/tool-host.js'
+import { buildDesign3dBoardHtml, readDesign3dBoard } from '../../shared/design-3d.js'
 import { buildDesignCanvasLocalTools } from './design-canvas-tool.js'
 import {
   createDesignOpenTool,
@@ -31,6 +32,52 @@ function codeContext(overrides: Partial<ToolHostContext> = {}): ToolHostContext 
 }
 
 describe('design_open tool', () => {
+  it('accepts its documented 3D example alongside legacy HTML without changing the request contract', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-3d-'))
+    try {
+      const tool = createDesignOpenTool()
+      const example = tool.description.match(/<html data-kun-design-3d="1">.*?<\/html>/)?.[0] ?? ''
+      const scene = readDesign3dBoard(example)
+      expect(scene?.objects?.[0].shape).toBe('box')
+      const result = await tool.execute({
+        title: 'Studio', screens: [{ name: 'Table', html: example }, { name: 'Info', html: '<p>Dimensions</p>' }]
+      }, codeContext({ workspace }))
+      expect(result.isError).toBeUndefined()
+      const documentId = designOpenDocumentId('thread_1', 'Studio')
+      const artifactId = designOpenScreenId(documentId, 'Table')
+      const relativePath = `.kun-design/${documentId}/${artifactId}/v1.html`
+      const { designRequest } = result.output as { designRequest: { version: number; screens: { relativePath: string }[] } }
+      expect(designRequest.version).toBe(2)
+      expect(designRequest.screens[0]).toEqual({ artifactId, name: 'Table', relativePath, width: 1280, height: 800 })
+      const board = await readFile(join(workspace, relativePath), 'utf8')
+      expect(board).toBe(buildDesign3dBoardHtml(scene!, 'Table'))
+      expect(readDesign3dBoard(board)).toEqual(scene)
+      const info = await readFile(join(workspace, designRequest.screens[1].relativePath), 'utf8')
+      expect(info).toBe(normalizeDesignScreenHtml('<p>Dimensions</p>'))
+      expect(readDesign3dBoard(info)).toBeNull()
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects invalid scenes and model imports before writing even an earlier 2D board', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-3d-'))
+    try {
+      const tool = createDesignOpenTool()
+      const model = `.kun/design-models/${'a'.repeat(32)}.glb`
+      for (const html of ['<html data-kun-design-3d="1"></html>', buildDesign3dBoardHtml({ version: 1, model }, 'Model')]) {
+        const result = await tool.execute({
+          title: 'Studio', screens: [{ name: 'Info', html: '<p>New</p>' }, { name: 'Invalid', html }]
+        }, codeContext({ workspace }))
+        expect(result.isError).toBe(true)
+        expect(result.output).toMatchObject({ error: expect.stringMatching(/3D/) })
+        await expect(readFile(join(workspace, '.kun-design'))).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
   it('is registered with the design canvas local tools', () => {
     expect(buildDesignCanvasLocalTools().map((tool) => tool.name)).toContain(DESIGN_OPEN_TOOL_NAME)
   })

@@ -90,6 +90,45 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
   })
   afterEach(cleanupAppIpcHandlerTestState)
 
+  it('restricts design models to trusted frames, native selection and exact stored paths', async () => {
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
+    const pick = handlers.get('file:pick-design-model')!
+    const read = handlers.get('file:read-design-model')!
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'kun-design-model-ipc-'))
+    const path = `.kun/design-models/${'a'.repeat(32)}.obj`
+    const { dialog } = await import('electron')
+    const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] }))
+    const previous = Object.getOwnPropertyDescriptor(dialog, 'showOpenDialog')
+    Object.defineProperty(dialog, 'showOpenDialog', { configurable: true, value: showOpenDialog })
+    try {
+      await expect(pick(wb.untrustedEvent, { workspaceRoot })).rejects.toThrow(/trusted workbench frame/)
+      await expect(read(wb.untrustedEvent, { workspaceRoot, path })).rejects.toThrow(/trusted workbench frame/)
+      for (const payload of [{}, { workspaceRoot: 'relative' }, { workspaceRoot, path },
+        { workspaceRoot, sourcePath: '/tmp/other.obj' }]) {
+        await expect(pick(wb.trustedEvent, payload)).rejects.toThrow(/Invalid payload/)
+      }
+      for (const payload of [{ workspaceRoot }, { workspaceRoot, path: `../${path}` },
+        { workspaceRoot, path: `${path} ` }, { workspaceRoot, path, sourcePath: '/tmp/other.obj' }]) {
+        await expect(read(wb.trustedEvent, payload)).rejects.toThrow(/Invalid payload/)
+      }
+      expect(showOpenDialog).not.toHaveBeenCalled()
+      await expect(pick(wb.trustedEvent, { workspaceRoot })).resolves.toMatchObject({ ok: false, cancelled: true })
+      expect(showOpenDialog).toHaveBeenCalledWith(wb.mainWindow, expect.objectContaining({
+        properties: expect.arrayContaining(['openFile'])
+      }))
+      mkdirSync(join(workspaceRoot, '.kun', 'design-models'), { recursive: true })
+      writeFileSync(join(workspaceRoot, path), 'v 1 2 3\n')
+      await expect(read(wb.trustedEvent, { workspaceRoot, path })).resolves.toEqual({
+        ok: true, bytes: expect.any(ArrayBuffer)
+      })
+    } finally {
+      if (previous) Object.defineProperty(dialog, 'showOpenDialog', previous)
+      else Reflect.deleteProperty(dialog, 'showOpenDialog')
+      rmSync(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
   it('saves generated files to a user-selected path', async () => {
     const { dialog } = await import('electron')
     const temp = mkdtempSync(join(tmpdir(), 'kun-save-as-'))

@@ -645,6 +645,7 @@ function runtimeStateFromCore(state: CoreThreadRuntimeStateJson): ThreadRuntimeS
     ...(state.latestTurn
       ? {
           latestTurnId: state.latestTurn.id,
+          ...(state.latestTurn.finishedAt ? { latestTurnFinishedAt: state.latestTurn.finishedAt } : {}),
           latestTurnStatus: state.latestTurn.status,
           latestTurnOrchestration: state.latestTurn.orchestration
         }

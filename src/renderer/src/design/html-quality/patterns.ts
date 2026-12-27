@@ -279,15 +279,6 @@ export const LEAD_FORM_LOADING_RE =
 export const HERO_VIEWPORT_LOCK_RE =
   /(?:^|}|,|\s)(?:[#.]?[a-z0-9_-]*hero[a-z0-9_-]*|section\s*(?:[:.#]|\[)[^{,]*)[^{]*{[^}]*\b(?:min-height|height)\s*:\s*(?:100|9[5-9])(?:dvh|vh)\b/i
 
-export const FIXED_DESKTOP_FRAME_RE =
-  /(?:^|[;{]\s*)(?:width|min-width)\s*:\s*(?:1[1-9]\d{2}|[2-9]\d{3})px\b/i
-
-export const VIEWPORT_LOCK_RE =
-  /(?:^|[;{]\s*)height\s*:\s*100(?:dvh|vh)\b[\s\S]{0,160}(?:^|[;{]\s*)overflow\s*:\s*hidden\b|(?:^|[;{]\s*)overflow\s*:\s*hidden\b[\s\S]{0,160}(?:^|[;{]\s*)height\s*:\s*100(?:dvh|vh)\b/i
-
-export const UNBOUNDED_VIEWPORT_FONT_RE =
-  /(?:^|[;{]\s*)font-size\s*:\s*(?!\s*clamp\()[^;{}]*\b\d*\.?\d+\s*(?:vw|vh|vmin|vmax)\b/i
-
 export const NEGATIVE_LETTER_SPACING_RE =
   /(?:^|[;{]\s*)letter-spacing\s*:\s*-\d*\.?\d+(?:px|em|rem|ch|%)?\b/i
 

@@ -77,7 +77,7 @@ function harness(initialThread: NormalizedThread | NormalizedThread[] = thread()
     state = { ...state, ...(typeof partial === 'function' ? partial(state) : partial) }
   }
   const get = (): ChatState => state
-  return { get, action: createSidebarActivityActions(set, get).syncSidebarActivity }
+  return { get, set, action: createSidebarActivityActions(set, get).syncSidebarActivity }
 }
 
 describe('sidebar activity observer', () => {
@@ -169,6 +169,66 @@ describe('sidebar activity observer', () => {
 
     expect(h.get().threads[0]).toMatchObject({ latestSeq: 3, latestTurnId: 'turn-2', status: 'idle' })
     expect(h.get().unreadThreadIds).toEqual({ 'thread-1': 'completed' })
+  })
+
+  it.each(['completed', 'failed'] as const)('baselines a historical %s push after schedule-only sync while refreshing input', async (latestTurnStatus) => {
+    const listed = thread()
+    provider = {
+      listThreads: vi.fn(async () => [listed]),
+      getThreadSummary: vi.fn(async () => listed),
+      getThreadState: vi.fn(async () => ({
+        status: 'idle', updatedAt: listed.updatedAt, latestSeq: 1,
+        latestTurnId: 'turn-1', latestTurnStatus, pendingUserInputIds: ['input-1']
+      }))
+    }
+    const h = harness(listed)
+    await h.action({ scheduleStatus: status() })
+    expect(provider.getThreadState).not.toHaveBeenCalled()
+
+    await h.action({ threadIds: [listed.id], includeSchedule: false })
+
+    expect(h.get().awaitingUserInputThreadIds).toEqual({ 'thread-1': true })
+    expect(h.get().unreadThreadIds).toEqual({})
+  })
+
+  it.each(['completed', 'failed'] as const)('keeps a read %s turn read across metadata pushes and a restart scan, but reports the next turn', async (latestTurnStatus) => {
+    let listed = thread()
+    let latestTurnId = 'turn-1'
+    provider = {
+      listThreads: vi.fn(async () => [listed]),
+      listThreadsPage: vi.fn(async () => ({ threads: [listed], hasMore: false })),
+      getThreadSummary: vi.fn(async () => listed),
+      getThreadState: vi.fn(async () => ({
+        status: 'idle', updatedAt: listed.updatedAt, latestSeq: listed.latestSeq ?? 0,
+        latestTurnId, latestTurnStatus, pendingUserInputIds: []
+      }))
+    }
+    const h = harness(listed)
+    await h.action()
+    const push = { threadIds: [listed.id], includeSchedule: false }
+    latestTurnId = 'turn-2'
+    listed = thread({ latestSeq: 3, updatedAt: '2026-08-20T00:01:00.000Z' })
+    await h.action(push)
+    expect(h.get().unreadThreadIds).toEqual({ 'thread-1': latestTurnStatus })
+    delete h.get().unreadThreadIds[listed.id]
+
+    listed = thread({ latestSeq: 4, updatedAt: '2026-08-20T00:02:00.000Z' })
+    await h.action(push)
+    expect(h.get().threads[0]).toMatchObject({ latestSeq: 4, latestTurnId })
+    expect.soft(h.get().unreadThreadIds).toEqual({})
+
+    // Share localStorage but restore only the lean list row, without latestTurnId.
+    const restarted = harness(listed)
+    listed = thread({ latestSeq: 5, updatedAt: '2026-08-20T00:03:00.000Z' })
+    await restarted.action()
+    expect(restarted.get().threads[0]).toMatchObject({ latestSeq: 5, latestTurnId })
+    expect.soft(restarted.get().unreadThreadIds).toEqual({})
+
+    latestTurnId = 'turn-3'
+    listed = thread({ latestSeq: 7, updatedAt: '2026-08-20T00:04:00.000Z' })
+    await restarted.action()
+    expect(restarted.get().threads[0]).toMatchObject({ latestSeq: 7, latestTurnId })
+    expect(restarted.get().unreadThreadIds).toEqual({ 'thread-1': latestTurnStatus })
   })
 
   it('does not mark the intermediate auto-plan completion as unread', async () => {
@@ -385,6 +445,82 @@ describe('sidebar activity observer', () => {
 
     expect(getThreadState).toHaveBeenCalledTimes(20)
     expect(maxActive).toBe(4)
+  })
+
+  it.each(['idle', 'running'])('checks the actual finish time against a legacy %s checkpoint', async (status) => {
+    const original = thread()
+    window.localStorage.setItem(SIDEBAR_ACTIVITY_CHECKPOINTS_KEY, JSON.stringify({
+      initialized: true,
+      threads: { [original.id]: {
+        checkpoint: { latestSeq: 1, fallback: `${original.updatedAt}|${status}` }, updatedAt: Date.now()
+      } },
+      scheduleRuns: {}
+    }))
+    const renamed = thread({ latestSeq: 4, updatedAt: '2026-08-21T00:00:00.000Z' })
+    const getThreadState = vi.fn(async () => ({
+      status: 'idle', latestSeq: 4, updatedAt: renamed.updatedAt, latestTurnId: 'historical',
+      latestTurnStatus: 'failed', latestTurnFinishedAt: '2026-08-10T00:00:00.000Z'
+    }))
+    provider = { listThreads: vi.fn(async () => [renamed]), getThreadState }
+    const h = harness(renamed)
+    await h.action()
+    expect(h.get().threads[0]).toMatchObject({ latestTurnId: 'historical', latestSeq: 4 })
+    expect(h.get().unreadThreadIds).toEqual({})
+
+    // A later failure between scans still needs attention, even if we never saw it running.
+    const next = thread({ latestSeq: 9, updatedAt: '2026-08-22T00:00:00.000Z' })
+    provider.listThreads = vi.fn(async () => [next])
+    getThreadState.mockResolvedValueOnce({
+      status: 'idle', latestSeq: 9, updatedAt: next.updatedAt, latestTurnId: 'new',
+      latestTurnStatus: 'failed', latestTurnFinishedAt: '2026-08-21T18:00:00.000Z'
+    })
+    await h.action()
+    expect(h.get().unreadThreadIds).toEqual({ [next.id]: 'failed' })
+  })
+
+  it('keeps the settled identity through a lean scan and notices a running turn settling once', async () => {
+    let listed = thread({ status: 'running', latestSeq: 6, turnCount: 2 })
+    provider = {
+      listThreads: vi.fn(async () => [listed]),
+      getThreadState: vi.fn(async () => ({
+        status: listed.status!, updatedAt: listed.updatedAt, latestSeq: listed.latestSeq!,
+        latestTurnId: 'live', latestTurnStatus: listed.status === 'running' ? 'running' : 'completed'
+      }))
+    }
+    const h = harness(listed)
+    await h.action()
+    expect(h.get().watchTurnCompletion[listed.id]).toBe(true)
+    listed = thread({ latestSeq: 7, turnCount: 2 })
+    await h.action()
+    expect(h.get().unreadThreadIds).toEqual({ [listed.id]: 'completed' })
+    expect(h.get().watchTurnCompletion).toEqual({})
+
+    const restored = harness(listed)
+    await restored.action() // An unchanged lean row must not discard the observed turn.
+    listed = thread({ latestSeq: 8, updatedAt: '2026-08-21T00:00:00.000Z' })
+    await restored.action()
+    expect(restored.get().threads[0]).toMatchObject({ latestTurnId: 'live', latestSeq: 8 })
+    expect(restored.get().unreadThreadIds).toEqual({})
+  })
+
+  it('does not replay old schedule results on first discovery or on queue changes', async () => {
+    const prior = {
+      taskId: 'old-task', threadId: 'thread-1', enabled: true, status: 'error' as const,
+      nextRunAt: '', lastRunAt: '2026-08-10T00:00:00.000Z', updatedAt: '2026-08-10T00:00:00.000Z'
+    }
+    provider = { listThreads: vi.fn(async () => [thread()]), getThreadState: vi.fn() }
+    const h = harness()
+    await h.action({ includeSchedule: false })
+    await h.action({ scheduleStatus: status([prior]) })
+    expect(h.get().unreadThreadIds).toEqual({})
+    await h.action({ scheduleStatus: status([{ ...prior, status: 'queued' }]) })
+    await h.action({ scheduleStatus: status([prior]) })
+    expect(h.get().unreadThreadIds).toEqual({})
+
+    const run = { ...prior, lastRunAt: '2026-08-21T00:00:00.000Z' }
+    await h.action({ scheduleStatus: status([{ ...run, status: 'running' }]) })
+    await h.action({ scheduleStatus: status([{ ...run, status: 'success' }]) })
+    expect(h.get().unreadThreadIds).toEqual({ [prior.threadId]: 'completed' })
   })
 
   it('projects a bound schedule from pending to running and reports a pre-turn failure', async () => {

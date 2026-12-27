@@ -119,6 +119,7 @@ export type ThreadRuntimeState = {
   replayFloorSeq?: number
   latestTurnId?: string
   latestTurnStatus?: string
+  latestTurnFinishedAt?: string
   latestTurnOrchestration?: 'direct' | 'graph'
   /** Undefined means an older provider did not expose live input state. */
   pendingUserInputIds?: string[]

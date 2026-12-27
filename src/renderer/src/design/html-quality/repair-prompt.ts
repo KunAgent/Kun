@@ -1,4 +1,5 @@
 import { DESIGN_RESIZE_RESPONSIVE_LINES, formatDesignContextLines, type DesignContext } from '../design-context'
+import { isResponsiveReview } from './responsive-review'
 import type { DesignHtmlQualityFinding, DesignHtmlQualitySeverity } from './types'
 import { designQualityRepairDirective, mergeDesignHtmlQualityFindings } from './layout-and-runtime-findings'
 
@@ -7,7 +8,10 @@ export function buildDesignHtmlQualityRepairPrompt(
   mode: 'auto' | 'manual',
   designContext?: DesignContext
 ): string {
-  const repairFindings = mergeDesignHtmlQualityFindings(findings)
+  // Filter before truncation, issue summaries and playbook generation.
+  const selected = mode === 'manual' ? findings : findings.filter(finding => !isResponsiveReview(finding))
+  const repairFindings = mergeDesignHtmlQualityFindings(selected)
+  if (!repairFindings.length) return ''
   const issueLimit = mode === 'auto' ? 3 : 6
   const directiveLimit = 8
   const designContextLines = designContext ? formatDesignContextLines(designContext) : []

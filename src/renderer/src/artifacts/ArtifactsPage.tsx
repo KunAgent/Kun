@@ -18,6 +18,7 @@ import {
 import { ARTIFACT_KIND_ICONS, ArtifactCard, ArtifactListRow } from './ArtifactCard'
 import { artifactRootKey, projectNameForRoot } from './artifact-index'
 import { ArtifactViewer } from './ArtifactViewer'
+import { DesignModelImportRow } from '../design/DesignModelImportRow'
 import { InstalledAppsSection } from '../app-surfaces/widget-apps/InstalledAppsSection'
 import type { ArtifactChatHost } from './chat/use-artifact-office-session'
 import { WorkArtifactRowMenu } from './WorkArtifactRowMenu'
@@ -229,6 +230,7 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
                 )
               })}
             </div>
+            {kind !== 'board' && <DesignModelImportRow key={project} project={project} />}
           </section>
           )}
 

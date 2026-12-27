@@ -27,6 +27,10 @@ export const DESIGN_CRAFT_LINES: readonly string[] = [
   '- States: design empty (icon + one-line explanation + clear starting CTA), loading (layout-matched skeleton over bare spinners), inline field validation (error directly under the offending field), error/recovery, hover, and disabled states — not just the happy path.'
 ]
 
+/** Direct HTML tools do not pass through the reserved-page policy. */
+export const DESIGN_REFLOW_RULE =
+  'For HTML UI use content-based breakpoints: reflow before real labels, values or actions collide. Use @media for page layout; for reusable UI set `container-type: inline-size` on a wrapper and style its children with @container. Keep actions usable without hover.'
+
 /**
  * HTML artifacts live inside resizable canvas frames/webviews. This is stricter
  * than normal responsive design: the frame may be dragged to arbitrary sizes
@@ -37,8 +41,11 @@ export const DESIGN_RESIZE_RESPONSIVE_LINES: readonly string[] = [
   '- Treat the canvas frame/webview as a live, resizable viewport. The design must adapt when the frame is resized after generation, not only at first load.',
   '- Include `<meta name="viewport" content="width=device-width, initial-scale=1">` and CSS that lets `html`, `body`, and the top-level app/root fill the frame (`width:100%`, `min-height:100%`, no default body margin).',
   '- Do not lock the page to a fixed desktop canvas: avoid `width`/`min-width` above the frame width, avoid `height:100vh` + `overflow:hidden`, and avoid absolute layouts that cannot reflow.',
-  '- Use fluid primitives: `%`, `min()`, `max()`, `clamp()`, `minmax()`, wrapping flex/grid, `max-width:100%`, `min-width:0`, and responsive media rules/container-aware sections.',
-  '- Verify mentally at mobile (~390px), tablet (~768px), desktop (~1280px), and arbitrary resized frame sizes: no horizontal scroll, clipped text, overlap, or tiny tap targets.'
+  '- Prefer wrapping flex/grid, `minmax()`, `max-width:100%` and `min-width:0` first. For fluid headings and gutters use `clamp()` with a rem term plus vw or cqi; preserve zoom and control sizes.',
+  `- ${DESIGN_REFLOW_RULE}`,
+  '- Budget minimum useful widths + gaps + padding, not device presets. When space runs out, fold secondary actions or navigation, stack form fields, and turn record rows into labeled cards. Keep comparison tables locally scrollable when needed; preserve order, headers, focus and state.',
+  '- For mobile bottom actions allow for safe-area insets and the keyboard; use a scrollable shell with `min-height:100vh; min-height:100dvh`. Gate hover-only enhancements with `(hover: hover) and (pointer: fine)` and retain keyboard access.',
+  '- Check mentally at 320px, mobile (~390px), tablet (~768px), desktop (~1280px), arbitrary resized frame sizes, both sides of transitions, narrow panels in wide frames and 200% text zoom: no horizontal scroll at page level, clipped text, overlap or tiny tap targets.'
 ]
 
 /**
@@ -92,7 +99,11 @@ export const DESIGN_DELIVERY_LINES: readonly string[] = [
   '- Interaction depth: include hover/focus/disabled states and small UI feedback; no dead `href="#"` links or visual-only buttons — CTAs must navigate, submit, expand, filter, toast, or otherwise visibly respond.',
   '- State coverage: represent happy path plus relevant empty/loading/error/permission/offline states for app surfaces with domain-specific state copy and recovery actions; no generic "No data" or "Something went wrong" panels.',
   '- Responsive polish: explicitly handle mobile, tablet, and desktop breakpoints with no overlap, clipped text, or tiny tap targets.',
-  '- Handoff notes: when a DESIGN.md path is provided, record page role, tokens/components used, key states, responsive behavior, and implementation notes.'
+  '- Handoff notes: when a DESIGN.md path is provided, record page role, tokens/components used, key states, responsive behavior, and implementation notes.',
+  '- 3D SCENE EXCEPTION: Only for explicit 3D furniture or interior design (三维家具、3D 室内装修) or edits to a Kun 3D scene, replace UI/layout/craft rules with the following contract. Write the reserved HTML file, not a flat plan, picture, mock viewer, executable script or CDN code. Do not apply to normal 2D pages or a website about furniture.',
+  '- Use this exact shell with inert JSON, replacing the example scene and text: <!doctype html><html data-kun-design-3d="1"><head><meta charset="utf-8"><title>Table</title></head><body><script id="kun-design-3d" type="application/json">{"version":1,"background":"#F4F5F6","objects":[{"name":"Top","shape":"box","size":[1.2,0.04,0.6],"position":[0,0.73,0],"rotation":[0,0,0],"color":"#BB8455"}]}</script><p>Open in Kun Design for the interactive 3D view.</p></body></html>',
+  '- Use 1–500 box, cylinder (Y axis), or sphere parts. Metres, Y up, XYZ bounding size (positive), XYZ centre position, optional XYZ rotation in degrees, optional name (≤64 chars). Color and optional background are #RRGGBB. No extra fields, model paths or raw < in JSON. Keep version 1. For edits preserve unrelated parts.',
+  '- Assemble complete furniture from correctly joined parts (supports, panels, fittings). For interiors use a floor at Y=0, cutaway walls, openings, scaled furnishings and clear circulation. Honour supplied dimensions and state significant assumptions.'
 ]
 
 export const PROTOTYPE_NAVIGATION_MARKUP_LINES: readonly string[] = [

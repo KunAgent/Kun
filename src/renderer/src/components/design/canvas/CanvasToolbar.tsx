@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
   ArrowRight,
+  Box,
   ChevronDown,
   Circle,
   Film,
@@ -31,6 +32,7 @@ import { useTranslation } from 'react-i18next'
 import { lintDesignSystem, setLastLintFindings } from '../../../design/canvas/design-lint'
 import { filterEditableRootShapeIds } from '../../../design/canvas/canvas-editability'
 import { importWorkspaceImageToCanvas } from '../../../design/canvas/canvas-image-import'
+import { useDesignModelImport } from '../../../design/use-design-model-import'
 import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
 import { createSectionFromShapes } from '../../../design/canvas/canvas-sections'
 import { useCanvasShapeStore } from '../../../design/canvas/canvas-shape-store'
@@ -250,6 +252,7 @@ function CanvasToolbarInner({
   const runAgentAction = useDesignAgentActionRunner(onRequestCanvasCritique)
   const reportError = onError ?? setFileError
   const designSurface = isDesignCanvasSurface(surface)
+  const modelImport = useDesignModelImport(`${surface}\0${workspaceRoot}\0${activeDocumentId}`)
   const slots = useMemo(() => canvasToolbarSlots(designSurface), [designSurface])
   const compact = useCanvasChromeCompact()
   const closeMenus = useCallback(() => setOpenMenu(null), [])
@@ -395,7 +398,7 @@ function CanvasToolbarInner({
         title={documentTitle ?? documents.find(doc => doc.id === activeDocumentId)?.title}
         count={prototypeBoardCount}
         busy={exportBusy}
-        error={exportError}
+        error={exportError || modelImport.error || null}
         onClose={closeMenus}
         exportDesign={onExportPrototype}
         exportCanvas={onExportCanvas}
@@ -422,6 +425,24 @@ function CanvasToolbarInner({
           disabled={imageImportBusy}
           onSelect={importImage}
         />
+        {designSurface && modelImport.available ? (
+          <CanvasChromeMenuItem
+            icon={icon(Box)}
+            label={modelImport.label}
+            disabled={modelImport.busy || !workspaceRoot || !activeDocumentId}
+            onSelect={() => {
+              if (!activeDocumentId) return
+              void modelImport.run(
+                { workspaceRoot, documentId: activeDocumentId },
+                () => {
+                  setActiveTool('select')
+                  closeMenus()
+                },
+                reportError
+              )
+            }}
+          />
+        ) : null}
         <div className={CANVAS_CHROME_MENU_SECTION}>{t('canvasMenuView')}</div>
         <CanvasChromeMenuItem
           icon={icon(ListTree)}

@@ -110,11 +110,10 @@ export function useTeamWorkers(managerThreadId: string | null, active: boolean, 
     return () => clearInterval(timer)
   }, [active, managerThreadId, idsKey, unsettled, scope, load])
 
-  // The composer's Workers pill counts every worker activity row, so child
-  // agents outside a team (subagents, a PPT child) are listed after the team.
+  // The roster is authoritative for membership, including source-less history.
   const rows = useMemo(() => {
     const team = overview ? mergeWorkerRows(overview, workerRows) : []
-    const teamIds = new Set(overview?.team.workers.map((worker) => worker.workerId) ?? [])
+    const teamIds = new Set(team.map((worker) => worker.workerId))
     return [...team, ...childAgentRows(workerRows, teamIds)]
   }, [overview, workerRows])
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DESIGN_MODEL_PATH_PATTERN } from '../../../shared/design-model-file'
 import { DESIGN_EXPORT_FORMATS, DESIGN_EXPORT_MAX_BOARDS, DESIGN_EXPORT_MAX_DIMENSION } from '../../../shared/design-export'
 import {
   CONVERSATION_EXPORT_BATCH_MAX_ITEMS,
@@ -445,6 +446,14 @@ export const clipboardImageWritePayloadSchema = z
   .refine((payload) => !(payload.path && payload.dataBase64), {
     message: 'Provide either path or dataBase64, not both.'
   })
+
+export const designModelPickPayloadSchema = z
+  .object({ workspaceRoot: z.string().max(MAX_PATH_LENGTH).refine(isAbsolutePath) })
+  .strict()
+
+export const designModelReadPayloadSchema = designModelPickPayloadSchema
+  .extend({ path: z.string().regex(DESIGN_MODEL_PATH_PATTERN) })
+  .strict()
 
 export const workspaceImagePickPayloadSchema = z
   .object({

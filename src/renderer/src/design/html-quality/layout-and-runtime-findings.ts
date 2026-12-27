@@ -1,5 +1,6 @@
+import { isResponsiveReview } from './responsive-review'
 import type { DesignHtmlQualityAuditSibling, DesignHtmlQualityDetails, DesignHtmlQualityFinding, DesignHtmlQualityStatus } from './types'
-import { BODY_TEXT_SELECTOR_RE, CSS_RULE_BLOCK_RE, EMOJI_RE, FIXED_DESKTOP_FRAME_RE, FLUID_MEDIA_RULE_RE, GLOBAL_BOX_SIZING_RE, HEADING_SELECTOR_RE, NEGATIVE_LETTER_SPACING_RE, SPACING_DECLARATION_RE, SPACING_TOKEN_RE, UNBOUNDED_VIEWPORT_FONT_RE, VIEWPORT_LOCK_RE, VISUAL_MEDIA_TAG_RE, normalizeQualityCode } from './patterns'
+import { BODY_TEXT_SELECTOR_RE, CSS_RULE_BLOCK_RE, EMOJI_RE, FLUID_MEDIA_RULE_RE, GLOBAL_BOX_SIZING_RE, HEADING_SELECTOR_RE, SPACING_DECLARATION_RE, SPACING_TOKEN_RE, VISUAL_MEDIA_TAG_RE, normalizeQualityCode } from './patterns'
 import { matchingSiblingScreensForPrototypeTarget, normalizePath, prototypeTargetAttributeValues } from './interaction-and-accessibility'
 import { hasTopLevelHeading } from './product-and-hero-content'
 import { severityRank } from './repair-prompt'
@@ -31,14 +32,6 @@ export function hasWeakSpacingSystem(styles: string): boolean {
   const defaultCount = values.filter((value) => value === '16px' || value === '1rem').length
   const uniqueCount = new Set(values).size
   return defaultCount >= 6 && defaultCount / values.length >= 0.65 && uniqueCount <= 3
-}
-
-export function hasFixedDesktopFrame(styles: string): boolean {
-  return FIXED_DESKTOP_FRAME_RE.test(styles) || VIEWPORT_LOCK_RE.test(styles)
-}
-
-export function hasWeakTypographyConstraints(styles: string): boolean {
-  return UNBOUNDED_VIEWPORT_FONT_RE.test(styles) || NEGATIVE_LETTER_SPACING_RE.test(styles)
 }
 
 export function radiusPx(value: string | undefined): number | undefined {
@@ -320,9 +313,10 @@ export function formatDesignHtmlQualityFindings(
 ): string[] {
   if (!findings || findings.length === 0) return []
   const ordered = findings
-    .slice()
+    .filter(finding => !isResponsiveReview(finding))
     .sort((a, b) => severityRank(a.severity) - severityRank(b.severity))
     .slice(0, limit)
+  if (!ordered.length) return []
   return [
     'Previous version quality audit (repair these while making the requested change):',
     ...ordered.map((finding) => `- [${finding.severity}] ${finding.code}: ${finding.message} ${finding.suggestion}`)

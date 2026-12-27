@@ -224,6 +224,7 @@ function PrototypePlayerOverlayInner({
   const preview = useDesignHtmlPreview({
     workspaceRoot,
     relativePath: currentArtifactPath,
+    allow3d: true,
     enabled: Boolean(open && workspaceRoot && currentArtifact),
     partition: 'kun-proto'
   })

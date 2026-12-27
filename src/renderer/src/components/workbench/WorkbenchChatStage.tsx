@@ -16,6 +16,8 @@ import { ConversationFileDropZone } from '../chat/ConversationFileDropZone'
 import { MessageEditAssistProvider } from '../chat/UserMessageEditField'
 import { EMPTY_SKILL_COMMANDS } from '../chat/floating-composer-policy'
 import { ThreadHydrationLoading } from '../chat/ThreadHydrationLoading'
+import { DelegatedSessionHeader } from '../chat/DelegatedSessionHeader'
+import { delegatedSession } from '../chat/subagent-session-progress'
 import { TaskSessionBar } from '../chat/TaskSessionBar'
 import { PlanBuildSessionCard, useIsPlanBuildSession } from '../plan/PlanBuildSessionCard'
 import {
@@ -194,6 +196,9 @@ export function WorkbenchChatStage({
 }: WorkbenchChatStageProps): ReactElement {
   const { t } = useTranslation('common')
   const terminalDockLayout = useTerminalDockStore((state) => state.layout)
+  const childSession = useChatStore((state) => showReturnBar && activeThreadId
+    ? delegatedSession(state.threads.find((thread) => thread.id === activeThreadId), returnBarVariant, Boolean(graphChildContext))
+    : undefined)
   const threadLoadingId = useChatStore((state) => state.threadLoadingId)
   const threadRefreshingId = useChatStore((state) => state.threadRefreshingId)
   const trajectoryByThread = useTrajectoryUiStore((state) => state.byThread)
@@ -308,6 +313,15 @@ export function WorkbenchChatStage({
               active={emptyTaskLayout && !focusModeEnabled && !trajectoryOpen}
             />
           ) : null}
+          {childSession && !trajectoryOpen && (
+            <DelegatedSessionHeader
+              thread={childSession}
+              parentTitle={returnParentTitle}
+              onBack={onBackToParent}
+              blocks={blocks}
+              busy={busy}
+            />
+          )}
           <ChatFindBar activeThreadId={activeThreadId} blocks={blocks} />
           <ConversationFileDropZone
             className={`${trajectoryOpen ? 'hidden' : 'flex'} relative min-h-0 min-w-0 flex-col ${emptyTaskLayout ? 'flex-none' : 'flex-1'}`}
@@ -368,7 +382,7 @@ export function WorkbenchChatStage({
             data-primary-floating-composer
             data-usage-history-boundary
           >
-            {showReturnBar ? (
+            {childSession ? null : showReturnBar ? (
               <SubagentReturnBar
                 parentTitle={returnParentTitle}
                 onBack={onBackToParent}

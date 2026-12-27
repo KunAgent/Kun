@@ -7,6 +7,9 @@ const MAX_CHECKPOINTS = 1_000
 
 export type ThreadActivityCheckpoint = {
   latestSeq?: number
+  turnCount?: number
+  /** Last observed result, even when it was visible or has since been read. */
+  settledTurnId?: string
   fallback: string
 }
 
@@ -35,7 +38,9 @@ const EMPTY: SidebarActivityCheckpoints = {
 
 function isThreadCheckpoint(value: unknown): value is ThreadActivityCheckpoint {
   return isRecord(value) && typeof value.fallback === 'string' &&
-    (value.latestSeq === undefined || typeof value.latestSeq === 'number')
+    (value.latestSeq === undefined || typeof value.latestSeq === 'number') &&
+    (value.turnCount === undefined || (typeof value.turnCount === 'number' && Number.isSafeInteger(value.turnCount) && value.turnCount >= 0)) &&
+    (value.settledTurnId === undefined || typeof value.settledTurnId === 'string')
 }
 
 function boundedEntries<T>(

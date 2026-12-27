@@ -43,6 +43,18 @@ describe('SubagentCallCard attempt timing', () => {
     expect(instanceText(renderer!.root)).not.toContain('60:00')
   })
 
+  it('never presents prior steps or an invented wait time on a queued attempt', async () => {
+    const block = childBlock('running', { durationMs: 3_600_000 })
+    block.createdAt = ''
+    block.meta = { toolName: 'delegate_task', child: { childId: 'child_resume', childStatus: 'queued', toolInvocations: 8 } }
+    await render(block, Date.parse('2026-08-28T10:00:06Z'))
+    const text = instanceText(renderer!.root)
+    expect(text).toContain('subagentStatusQueued')
+    expect(text).not.toContain('subagentWaited')
+    expect(text).not.toContain('subagentSteps')
+    expect(renderer!.root.findAllByProps({ 'data-testid': 'explore-peek-button' })).toHaveLength(0)
+  })
+
   it('uses terminal attempt duration before cumulative child duration', async () => {
     await render(childBlock('completed', {
       attemptDurationMs: 30_000,

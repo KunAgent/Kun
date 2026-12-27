@@ -307,6 +307,8 @@ const api = {
     ipcRenderer.invoke('file:save-workspace-clipboard-image', payload),
   pickWorkspaceImage: (payload) =>
     ipcRenderer.invoke('file:pick-workspace-image', payload),
+  pickDesignModel: (payload) => ipcRenderer.invoke('file:pick-design-model', payload),
+  readDesignModel: (payload) => ipcRenderer.invoke('file:read-design-model', payload),
   saveWorkspaceImageBytes: (payload) =>
     ipcRenderer.invoke('file:save-workspace-image-bytes', payload),
   readClipboardImage: () =>

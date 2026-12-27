@@ -45,6 +45,7 @@ export function threadFromCore(thread: CoreThreadSummaryJson): NormalizedThread 
       : {}),
     ...(thread.titleAuto !== undefined ? { titleAuto: thread.titleAuto } : {}),
     ...(thread.summary?.trim() ? { summary: thread.summary.trim() } : {}),
+    ...(thread.activityAt !== undefined ? { activityAt: thread.activityAt } : {}),
     updatedAt: thread.updatedAt,
     model: thread.model,
     mode: thread.mode,

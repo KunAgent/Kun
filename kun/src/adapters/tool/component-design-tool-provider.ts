@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DelegationRuntime } from '../../delegation/delegation-runtime.js'
 import type { ToolHostContext, ToolExecutionUpdate } from '../../ports/tool-host.js'
+import { DESIGN_REFLOW_RULE } from '../../prompt/design-authoring-rules.js'
 import { DESIGN_PREVIEW_INSTRUCTION } from '../../shared/design-preview-policy.js'
 import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
@@ -80,6 +81,7 @@ export function buildComponentDesignToolProviders(
       name: COMPONENT_DESIGN_TOOL_NAME,
       description: [
         'Publish one interactive UI component prototype inline in the current conversation.',
+        DESIGN_REFLOW_RULE,
         'Prefer passing complete standalone HTML in `html`, or `artifactPath` for an existing large or multi-file artifact; direct publication does not start a child agent.',
         'When both are supplied, html takes precedence and is validated and saved at artifactPath before publication.',
         'The document must start with <!doctype html>, contain complete html/head/body elements, and have no more than one data-kun-component-root; Kun adds missing platform markers.',
@@ -481,6 +483,7 @@ export function buildComponentDesignerPrompt(input: Omit<ComponentDesignArgs, 'r
     '- Put the single visible component demo inside one root with `data-kun-component-root`.',
     '- Render only this component and the minimum neutral stage needed to operate it; no site header, sidebar, page navigation, dashboard, or marketing copy.',
     '- Implement the meaningful hover, focus, keyboard, pointer, disabled, loading, empty, validation, and responsive states required by the request.',
+    `- ${DESIGN_REFLOW_RULE}`,
     '- Use semantic controls, visible focus, touch-friendly hit targets, reduced-motion handling, and readable contrast.',
     '- Do not use network URLs, external assets, imports, iframes, embeds, forms that submit, or browser storage.',
     '- Do not modify any production source file.',

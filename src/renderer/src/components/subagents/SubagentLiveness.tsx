@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { Check, Square, TriangleAlert } from 'lucide-react'
 import { AgentKun } from './AgentKun'
 
@@ -42,24 +42,22 @@ export function useSubagentElapsed(
   durationMs: number | undefined,
   tickNow?: number
 ): string {
-  const start = useMemo(() => {
-    const parsed = startedAt ? Date.parse(startedAt) : NaN
-    return Number.isFinite(parsed) ? parsed : Date.now()
-  }, [startedAt])
+  const start = startedAt ? Date.parse(startedAt) : NaN
   const [now, setNow] = useState(() => Date.now())
   const active = status === 'running' ||
     status === 'awaiting-permission' ||
     status === 'queued'
+  const sharedClock = tickNow !== undefined
   useEffect(() => {
-    if (!active || typeof window === 'undefined') return
+    if (!active || sharedClock || typeof window === 'undefined') return
     const id = window.setInterval(() => setNow(Date.now()), 1_000)
     return () => window.clearInterval(id)
-  }, [active])
-  if (status === 'queued') return '—'
-  if (isTerminalSubagentStatus(status) && typeof durationMs === 'number') {
-    return formatSubagentElapsed(durationMs)
+  }, [active, sharedClock])
+  if (isTerminalSubagentStatus(status)) {
+    return typeof durationMs === 'number' && Number.isFinite(durationMs) ? formatSubagentElapsed(durationMs) : '—'
   }
-  return formatSubagentElapsed((tickNow ?? now) - start)
+  const clock = tickNow ?? now
+  return Number.isFinite(start) && start <= clock ? formatSubagentElapsed(clock - start) : '—'
 }
 
 const DISC_BG: Record<SubagentLivenessStatus, string> = {

@@ -6,7 +6,7 @@ import { rememberWorkerSeats } from './worker-view-store'
 export function useWorkerSeats(rows: readonly WorkerRowData[], active = true): ReadonlyMap<string, number> {
   const seats = useMemo(() => workerSeatMap(
     rows.map((row) => row.workerId),
-    rows.filter((row) => row.activityRow).map((row) => row.workerId)
+    rows.filter((row) => row.activityRow && row.origin === 'team').map((row) => row.workerId)
   ), [rows])
 
   useEffect(() => {

@@ -467,11 +467,6 @@ export function isBareSubagentToolName(text: string | undefined | null): boolean
   )
 }
 
-function readDetailString(detail: string | undefined, key: string): string | undefined {
-  const parsed = parseJsonObject(detail)
-  return parsed ? nonEmptyString(parsed[key]) : undefined
-}
-
 export function isFastContextToolBlock(block: ToolBlock): boolean {
   // Another Agent's `explore` subagent is not Kun's repository explorer.
   if (block.meta?.externalSubagent) return false
@@ -484,10 +479,15 @@ export function isFastContextToolBlock(block: ToolBlock): boolean {
   ) {
     return true
   }
-  if (readDetailString(block.detail, 'profile') === 'explore') return true
+  // An explicit delegation may use the explore role (notably Ultra). Keep it
+  // with its siblings. Only legacy records without provenance need the role hint.
   const child = recordValue(block.meta?.child)
-  if (nonEmptyString(child?.childProfile) === 'explore') return true
-  return false
+  const detail = parseJsonObject(block.detail)
+  const resultChild = recordValue(detail?.child)
+  const launcher = nonEmptyString(child?.childLauncher) ?? nonEmptyString(detail?.launcher) ?? nonEmptyString(resultChild?.launcher)
+  if (launcher) return launcher === 'fast_context' || launcher === 'explore_agent'
+  if (toolName === 'delegate_task' && (block.meta?.ultraStage || child?.childId || detail?.childId || resultChild?.childId)) return false
+  return nonEmptyString(child?.childProfile) === 'explore' || nonEmptyString(detail?.profile) === 'explore'
 }
 
 export function isDegradedAcpFastContext(block: ToolBlock, hasStructuredResult: boolean): boolean {

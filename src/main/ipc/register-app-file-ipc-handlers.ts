@@ -16,6 +16,8 @@ import {
   stat
 } from 'node:fs/promises'
 import {
+  designModelPickPayloadSchema,
+  designModelReadPayloadSchema,
   localImagePreviewTargetPayloadSchema,
   localPdfTextTargetPayloadSchema,
   localOfficeDocumentTargetPayloadSchema,
@@ -56,6 +58,7 @@ import {
   saveWorkspaceImageBytes,
   writeWorkspaceFile
 } from '../services/workspace-service'
+import { pickDesignModel, readDesignModel } from '../services/design-model-file'
 import { listWorkspaceFiles } from '../services/workspace-file-listing'
 import {
   expandLocalImagePreviewPath,
@@ -544,6 +547,24 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       )
     )
   )
+  handleTrusted('file:pick-design-model', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('file:pick-design-model', designModelPickPayloadSchema, payload)
+    const mainWindow = getMainWindow()
+    const parent = mainWindow?.webContents.id === event.sender.id
+      ? mainWindow
+      : BrowserWindow.fromWebContents(event.sender)
+    const pick = async () => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      if (!parent || parent.isDestroyed()) throw new Error('Design model window closed.')
+      return pickDesignModel(request, parent, () => trustedWorkbenchSenderIsCurrent(event, getMainWindow()))
+    }
+    return options.nativeDialogs ? options.nativeDialogs.run(event.sender, pick) : pick()
+  })
+  handleTrusted('file:read-design-model', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    return readDesignModel(parseIpcPayload('file:read-design-model', designModelReadPayloadSchema, payload))
+  })
   handleTrusted('file:pick-workspace-image', async (_, payload: unknown) =>
     pickAndSaveWorkspaceImage(
       parseIpcPayload('file:pick-workspace-image', workspaceImagePickPayloadSchema, payload),

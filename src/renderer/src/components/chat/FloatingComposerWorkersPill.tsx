@@ -17,12 +17,12 @@ import {
   type SessionExecutionCounts,
   type SessionExecutionSummary
 } from '../../store/session-execution-summary'
+import { openCollaboration } from '../workers/timeline-focus'
 
-/** Window event asking the workbench to open the Workers right panel. */
-export const OPEN_WORKERS_PANEL_EVENT = 'kun:open-workers-panel'
+export { OPEN_WORKERS_PANEL_EVENT } from '../workers/timeline-focus'
 
 export function requestOpenWorkersPanel(): void {
-  window.dispatchEvent(new CustomEvent(OPEN_WORKERS_PANEL_EVENT))
+  openCollaboration()
 }
 
 const STATUS_LABEL_KEY: Record<

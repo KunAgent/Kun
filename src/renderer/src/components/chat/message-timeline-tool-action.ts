@@ -4,14 +4,19 @@ import { isFastContextToolBlock } from './fast-context-card-copy'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
+const ULTRA_ROLES = ['Explore', 'Alternatives', 'Review', 'Trace', 'Tests', 'Source', 'Counterpart', 'Risk'] as const
+
 export function ultraActionKey(block: ToolBlock) {
   const { callId, toolName, ultraStage } = block.meta ?? {}
-  if (typeof callId !== 'string' || block.meta?.bridgedHarnessId) return
+  if (typeof callId !== 'string' || block.meta?.bridgedHarnessId || block.meta?.externalSubagent) return
   if (toolName === 'verify_changes' && ultraStage === 'Verify' && callId.startsWith('call_kun_ultra_verify_')) return 'ultraVerify'
   if (toolName !== 'delegate_task') return
-  if (ultraStage === 'Ultra · Explore' && callId.startsWith('call_kun_ultra_explore_')) return 'ultraExplore'
-  if (ultraStage === 'Ultra · Alternatives' && callId.startsWith('call_kun_ultra_alternatives_')) return 'ultraAlternatives'
-  if (ultraStage === 'Ultra · Review' && callId.startsWith('call_kun_ultra_review_')) return 'ultraReview'
+  if (callId.startsWith('call_kun_ultra_scope_') && typeof ultraStage === 'string' && ultraStage.trim()) return 'ultraScope'
+  for (const role of ULTRA_ROLES) {
+    if (ultraStage === `Ultra · ${role}` && callId.startsWith(`call_kun_ultra_${role.toLowerCase()}_`)) {
+      return `ultra${role}` as const
+    }
+  }
 }
 
 const READ_TOOLS = new Set([

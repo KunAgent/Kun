@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Check } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ActivityRow } from '@shared/activity-row'
 import { useActivityStore } from '../../../store/activity-store'
@@ -9,6 +10,8 @@ import { isDispatchManagerThread } from '../FloatingComposerDispatchableAgents'
 import type { FloatingComposerRenderContext } from '../floating-composer-view-context'
 import type { TrayKind, TrayTone } from './tray-kind'
 import { TrayAvatar, TrayDot } from './tray-primitives'
+import { collaborationLabel } from '../../workers/collaboration-label'
+import { SubagentActivityAvatar } from '../../subagents/SubagentActivityAvatar'
 import { WorkerSeatGlyph } from '../../workers/worker-seat'
 import {
   buildWorkersTrayRows,
@@ -52,12 +55,13 @@ function WorkersTraySegment({
     <>
       {/* Side by side, not stacked: each initial stays readable at 18px. */}
       <span className={`ds-composer-tray-segment-icon ${compact ? 'gap-[3px]' : 'gap-[5px]'}`} aria-hidden="true">
-        {rows.slice(0, SEGMENT_AVATARS).map((row) => (
+        {rows.slice(0, SEGMENT_AVATARS).map((row) => row.origin === 'subagent' ? (
+          <SubagentActivityAvatar key={row.id} unitId={row.id} threadId={row.source.threadId} size={18} />
+        ) : (
           <TrayAvatar
             key={row.id}
             round
             icon={<WorkerSeatGlyph seat={row.seat} size={10} />}
-            color={row.color}
           />
         ))}
       </span>
@@ -66,11 +70,12 @@ function WorkersTraySegment({
       {!compact ? (
         <span
           className={`ds-composer-tray-segment-label tabular-nums ${
-            status.labelTone === 'done' ? 'font-medium text-ds-status-success' : ''
+            status.labelTone === 'done' ? 'inline-flex items-center gap-1.5' : ''
           }`.trim()}
           data-tone={labelTone}
         >
           {status.label}
+          {status.labelTone === 'done' ? <Check className="h-3.5 w-3.5 text-ds-status-success" strokeWidth={2} aria-hidden="true" /> : null}
         </span>
       ) : null}
     </>
@@ -121,15 +126,17 @@ export function useWorkersTrayKind(context: FloatingComposerRenderContext): Tray
     const unknown = summary.kind === 'unknown'
     const activity = unknown ? undefined : summary.activityTitle
     const detail = workersCountDetail(summary, t) || (unknown ? t('backgroundTaskUnknownHint') : '')
-    const title = t('composerTrayWorkers.title')
+    const breakdown = collaborationLabel(rows.map(row => row.origin), t)
+    const hasDelegates = rows.some(row => row.origin === 'subagent')
+    const title = hasDelegates ? breakdown : t('composerTrayWorkers.title')
     const accessibleStatus = workersAccessibleStatus(summary, status, t)
     return {
       id: 'workers',
       align: 'start',
       tone: status.tone,
-      ariaLabel: accessibleStatus,
+      ariaLabel: hasDelegates ? `${breakdown} · ${accessibleStatus}` : accessibleStatus,
       liveStatus: accessibleStatus,
-      title: [activity ? `${status.label} · ${activity}` : status.label, detail].filter(Boolean).join('\n'),
+      title: [activity ? `${status.label} · ${activity}` : status.label, breakdown, detail].filter(Boolean).join('\n'),
       segmentAttributes: {
         'data-background-task-strip': summary.kind,
         'data-background-task-unfinished': summary.unfinished

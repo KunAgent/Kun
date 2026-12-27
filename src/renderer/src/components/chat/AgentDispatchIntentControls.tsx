@@ -87,7 +87,7 @@ export function AgentDispatchIntentControls({ intentId, initial, onEdit, onChang
       </button> : null}
       {(pending || active) && intent.state !== 'stopping' ? <button type="button" disabled={busy} onClick={() => void run('cancel')}
         className={`${ghost} ml-auto ${compact ? 'hover:bg-ds-danger-soft hover:text-ds-status-danger' : ''}`}>
-        <CircleStop size={12} aria-hidden />{t(intent.target ? 'dispatchIntent.stop' : 'dispatchIntent.cancel')}
+        <CircleStop size={12} aria-hidden />{t(!intent.target ? 'dispatchIntent.cancel' : (intent.target.workerIds?.length ?? 0) > 1 ? 'subagentStopAll' : 'dispatchIntent.stop')}
       </button> : null}
     </div> : null}
     {intent.takenOver ? <p className="text-xs text-ds-muted">{t('dispatchIntent.takenOver')}</p> : null}

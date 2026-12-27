@@ -144,11 +144,14 @@ describe('workersPillState', () => {
   it('counts in-flight workers and waiting questions; skips settled/archived', () => {
     const { active, waitingQuestions } = workersPillState(
       [
-        row({ unitId: 'w1', state: 'working' }),
-        row({ unitId: 'w2', state: 'waiting', waitingReason: 'question' }),
-        row({ unitId: 'w3', state: 'waiting', waitingReason: 'approval' }),
-        row({ unitId: 'w4', state: 'idle' }),
-        row({ unitId: 'w5', state: 'working', visibility: 'archived' })
+        row({ unitId: 'w1', childLauncher: 'manager-worker', state: 'working' }),
+        row({ unitId: 'w2', teamId: 't', state: 'waiting', waitingReason: 'question' }),
+        row({ unitId: 'w3', teamId: 't', state: 'waiting', waitingReason: 'approval' }),
+        row({ unitId: 'w4', teamId: 't', state: 'idle' }),
+        row({ unitId: 'w5', teamId: 't', state: 'working', visibility: 'archived' }),
+        row({ unitId: 'legacy' }),
+        row({ unitId: 'child', childLauncher: 'delegate_task', state: 'waiting', waitingReason: 'question' }),
+        row({ unitId: 'search', childLauncher: 'fast_context' })
       ],
       NOW
     )

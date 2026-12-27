@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import type { ActivityRow } from '@shared/activity-row'
 import { displayBucket } from '@shared/activity-display'
+import { collaborationSource, type CollaborationSource } from '../../../store/activity-selectors'
 import type { SessionExecutionSummary } from '../../../store/session-execution-summary'
 import type { WorkerRowData } from '../../workers/worker-row-data'
 import { previewLine, workerHue, workerToolActivity } from '../../workers/worker-presentation'
@@ -30,6 +31,7 @@ export type WorkerStopTarget =
   | { kind: 'turn'; threadId: string; turnId: string }
 
 export type WorkersTrayRow = {
+  origin: CollaborationSource
   /** Worker id (the activity unit id, which is also its thread id). */
   id: string
   title: string
@@ -96,7 +98,7 @@ export function workerTrayRowStatus(
   row: ActivityRow,
   options: { now: number; feedError: boolean }
 ): WorkersTrayRowStatus | null {
-  if (row.visibility === 'archived') return null
+  if (row.visibility === 'archived' || collaborationSource(row) === 'retrieval') return null
   // Restored facts await confirmation, so they never drive live UI.
   if (row.restoredUnconfirmed) return 'unconfirmed'
   const bucket = displayBucket(row, options.now)
@@ -111,7 +113,9 @@ export function workerTrayRowStatus(
 /** Team members stop through the team; other child agents by interrupting their turn. */
 export function workerStopTarget(row: ActivityRow, status: WorkersTrayRowStatus): WorkerStopTarget | null {
   if (status !== 'running' && status !== 'starting') return null
-  if (row.teamId) return { kind: 'team', workerId: row.unitId }
+  const origin = collaborationSource(row)
+  if (origin === 'retrieval') return null
+  if (origin === 'team') return { kind: 'team', workerId: row.unitId }
   return row.turnId ? { kind: 'turn', threadId: row.threadId, turnId: row.turnId } : null
 }
 
@@ -137,12 +141,19 @@ export function buildWorkersTrayRows(
   options: { now: number; feedError: boolean }
 ): WorkersTrayRow[] {
   const built: WorkersTrayRow[] = []
-  const seats = workerSeatMap(rows.map((row) => row.unitId))
+  // Assign team glyphs first so a child cannot shift a worker's seat.
+  const visible = rows.filter(row => collaborationSource(row) !== 'retrieval')
+  const seats = workerSeatMap(
+    visible.map(row => row.unitId),
+    visible.filter(row => collaborationSource(row) === 'team').map(row => row.unitId)
+  )
   for (const row of rows) {
+    const origin = collaborationSource(row)
     const status = workerTrayRowStatus(row, options)
-    if (!status) continue
+    if (!status || origin === 'retrieval') continue
     const title = row.title.trim() || row.unitId
     built.push({
+      origin,
       id: row.unitId,
       title,
       seat: seats.get(row.unitId) ?? 0,

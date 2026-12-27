@@ -143,6 +143,7 @@ function ScreenOverlayInner({
     relativePath: artifactKind === 'html' ? artifactRelativePath : undefined,
     enabled: Boolean(workspaceRoot && artifactKind === 'html' && artifactRelativePath),
     partition: htmlFrameWebviewPartition(shape.id),
+    allow3d: true,
     zoom: 1,
     // Canvas frames paint their own brush-sketch overlay while generating, so
     // the skeleton HTML file must never mount (it centered a small card and
@@ -157,7 +158,9 @@ function ScreenOverlayInner({
     webview,
     webviewUrl: preview.webviewUrl,
     ready: preview.ready && preview.renderState === 'renderable' && !drawingActive,
-    enabled: Boolean(captureKey),
+    // 3D boards capture their own pixels. A queued Cycles render can outlive
+    // the webview's deadline and must not lose its slot to a null capture.
+    enabled: Boolean(captureKey) && !preview.is3d,
     onCapture
   })
   const previewAsyncEpoch = useMemo<HtmlFramePreviewAsyncEpoch | null>(() => {
@@ -186,7 +189,7 @@ function ScreenOverlayInner({
     artifact: renderedArtifact,
     artifactKind,
     foundationRole,
-    autoResizeEnabled: autoResizeEnabled && !captureOnly,
+    autoResizeEnabled: autoResizeEnabled && !captureOnly && !preview.is3d,
     drawingActive,
     previewWebviewUrl: preview.webviewUrl,
     previewRevision: preview.revision,
@@ -214,7 +217,7 @@ function ScreenOverlayInner({
   const { t } = useTranslation('common')
   // Hovering and clicking elements only needs the select tool.
   const activeTool = useCanvasViewportStore((s) => s.activeTool)
-  const pickAvailable = !captureOnly && zoom >= HTML_FRAME_OVERVIEW_ZOOM && !isHistoricalVersion && !canvasReadOnly && !panning && !drawingActive && !interactive
+  const pickAvailable = !preview.is3d && !captureOnly && zoom >= HTML_FRAME_OVERVIEW_ZOOM && !isHistoricalVersion && !canvasReadOnly && !panning && !drawingActive && !interactive
   const pickEnabled = pickAvailable && activeTool === 'select'
   const pickBodyRef = useRef<HTMLDivElement | null>(null)
   const {
@@ -444,6 +447,7 @@ function ScreenOverlayInner({
           failedMessage={failedMessage}
           interactive={interactive}
           previewWebviewUrl={preview.webviewUrl}
+          is3d={preview.is3d}
           screenWidth={screenWidth}
           shapeId={shape.id}
           shapeName={shape.name}
@@ -475,6 +479,8 @@ function ScreenOverlayInner({
               // shadow iframe (flex:1 1 auto, no height) fills the host. See
               // htmlFrameWebviewCanvasStyle.
               className: 'border-0',
+              interactive3d: interactive && !panning,
+              onModelThumbnail: captureKey && onCapture ? (image) => onCapture(shape.id, captureKey, image) : undefined,
               style: htmlFrameWebviewCanvasStyle({
                 canvasWidth,
                 // The page always fills the drawn frame: its viewport is the
@@ -482,7 +488,7 @@ function ScreenOverlayInner({
                 // it instead of revealing a cropped strip.
                 visualCanvasHeight: canvasHeight,
                 zoom,
-                interactive
+                interactive: interactive && !(preview.is3d && panning)
               })
             })
           ) : htmlFrameShouldShowGeneratingCanvas({

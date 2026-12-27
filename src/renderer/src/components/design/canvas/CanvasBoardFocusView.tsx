@@ -49,6 +49,7 @@ function CanvasBoardFocusViewInner({ workspaceRoot }: { workspaceRoot: string })
     workspaceRoot,
     relativePath: file?.path ?? '',
     enabled: Boolean(file && workspaceRoot),
+    allow3d: true,
     partition: 'kun-proto'
   })
 

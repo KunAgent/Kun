@@ -101,6 +101,7 @@ export type CoreThreadSummaryJson = {
   nextScheduledTurnAt?: string
   missedScheduledTurnCount?: number
   createdAt: string
+  activityAt?: string
   updatedAt: string
 }
 
@@ -140,6 +141,7 @@ export type CoreThreadRuntimeStateJson = {
   latestTurn: {
     id: string
     status: string
+    finishedAt?: string
     orchestration: 'direct' | 'graph'
   } | null
 }

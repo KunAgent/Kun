@@ -155,7 +155,7 @@ function CanvasInspectorDrawerInner({
       >
         {tab === 'properties' ? <PropertiesPanel surface={surface} /> : null}
         {tab === 'outline' ? <CanvasLayersPanel /> : null}
-        {tab === 'code' ? <CanvasCodePanel workspaceRoot={workspaceRoot} /> : null}
+        {tab === 'code' ? <CanvasCodePanel workspaceRoot={workspaceRoot} reviewResponsive={isDesignCanvasSurface(surface)} /> : null}
         {tab === 'notes' ? <CanvasStickyNotesPanel /> : null}
         {tab === 'tweaks' ? (
           <CanvasTweaksPanel
