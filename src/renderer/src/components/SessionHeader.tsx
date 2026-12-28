@@ -18,10 +18,9 @@ import { middleEllipsize } from '../lib/middle-ellipsize'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
 import { resolveProjectWorkspacePath } from '../lib/worktree-project-path'
 import { workspaceLabelFromPath } from '../lib/workspace-label'
-import { SessionExportMenu } from './SessionExportMenu'
 import { TaskSettingsButton } from './workbench/TaskSettingsButton'
 import { HEADER_ICON_CLASS, HEADER_ICON_STROKE, headerTextButtonClass } from './workbench/header-action-button'
-import { WorkbenchSessionActions, WorkbenchOriginChip } from './rooms/WorkbenchSessionBits'
+import { WorkbenchOriginChip } from './rooms/WorkbenchSessionBits'
 import {
   formatCompactNumber,
   formatCacheMissReason,
@@ -211,16 +210,7 @@ export function SessionHeader({
                 />
               ) : null}
             </div>
-            <WorkbenchSessionActions thread={active} running={busy} />
-            <TaskSettingsButton key={active.id} thread={active} />
-            <SessionExportMenu
-              title={active.title}
-              blocks={blocks}
-              busy={busy}
-              currentTurnId={currentTurnId}
-              currentTurnUserId={currentTurnUserId}
-            />
-            <span aria-hidden="true" className="session-header-compact-divider mx-0.5 h-4 w-px shrink-0 bg-ds-border" />
+            {active.workbenchOrigin ? <WorkbenchOriginChip origin={active.workbenchOrigin} /> : null}
           </>
         ) : (
           <div className="session-header-compact-empty flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ds-faint">

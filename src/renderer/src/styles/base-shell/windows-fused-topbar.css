@@ -21,7 +21,7 @@
 
 .ds-workbench-shell[data-windows-fused='true']
   .ds-workbench-fused-body
-  > [data-workbench-left-sidebar]
+  > :is([data-workbench-left-sidebar], [data-workbench-mode-host])
   .ds-sidebar-shell {
   border-right: 1px solid var(--ds-sidebar-border);
   background: var(--ds-bg-sidebar);

@@ -4,7 +4,7 @@ import { createTurnRecord } from '../domain/turn.js'
 import { InterruptedTurnCoordinator } from './interrupted-turn-coordinator.js'
 
 describe('InterruptedTurnCoordinator route', () => {
-  it('resumes an interrupted external Agent turn on the same Agent route', async () => {
+  it('does not launch an interrupted external GUI chat without consent', async () => {
     const base = createThreadRecord({
       id: 'thr_ext', title: 'External', workspace: '/workspace', model: 'default',
       status: 'idle', createdAt: '2026-08-19T00:00:00.000Z'
@@ -30,13 +30,8 @@ describe('InterruptedTurnCoordinator route', () => {
       ] as never
     })
 
-    await expect(coordinator.resumeInterruptedTurns([{ threadId: 'thr_ext', turnId: 'turn_interrupted' }])).resolves.toBe(1)
-    const [input] = startTurn.mock.calls[0]!
-    expect((input as { request: unknown }).request).toMatchObject({
-      harnessId: 'codemaker', providerId: 'codemaker-acp', model: 'deepseek-flash',
-      credentialMode: 'native-login', reasoningEffort: 'high',
-      interruptedResume: { sourceTurnId: 'turn_interrupted' }
-    })
+    await expect(coordinator.resumeInterruptedTurns([{ threadId: 'thr_ext', turnId: 'turn_interrupted' }])).resolves.toBe(0)
+    expect(startTurn).not.toHaveBeenCalled()
   })
   it('resumes with the interrupted turn permission snapshot', async () => {
     const base = createThreadRecord({

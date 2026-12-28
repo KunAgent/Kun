@@ -408,6 +408,7 @@ export type ChildMeta = {
   childLabel?: string
   childProfile?: string
   childProfileName?: string
+  childToolPolicy?: 'readOnly' | 'inherit'
   childModel?: string
   childStatus?: string
   childSeq?: number
@@ -451,6 +452,7 @@ export function readChildMeta(block: ChatBlock): ChildMeta {
     childLabel: str(child.childLabel),
     childProfile: str(child.childProfile),
     childProfileName: str(child.childProfileName),
+    childToolPolicy: child.childToolPolicy === 'readOnly' || child.childToolPolicy === 'inherit' ? child.childToolPolicy : undefined,
     childModel: str(child.childModel),
     childStatus: str(child.childStatus),
     childSeq: typeof child.childSeq === 'number' ? child.childSeq : undefined,
@@ -489,7 +491,7 @@ export function subagentResumeRequestId(childId: string, resumeCount: number): s
 }
 
 /**
- * Map the child run + block status to one of five card states. Terminal
+ * Map the child run + block status to one of six card states. Terminal
  * evidence is monotonic: a stale replayed `queued`/`running` child snapshot
  * must not override a settled tool result that is already on the timeline.
  */
@@ -498,7 +500,8 @@ export function resolveStatus(block: ChatBlock, child: ChildMeta, detail?: Deleg
   const cs = child.childStatus
   const blockStatus =
     'status' in block && typeof block.status === 'string' ? block.status : undefined
-  const userStopped = (child.childTerminationReason ?? detail?.terminationReason) === 'user_stop'
+  const termination = child.childTerminationReason ?? detail?.terminationReason
+  const userStopped = termination === 'user_stop' || termination === 'manual_stop'
 
   // A terminal child event is the most specific signal and can still turn a
   // superficially successful tool result into a failed child card.
@@ -522,8 +525,8 @@ export function resolveStatus(block: ChatBlock, child: ChildMeta, detail?: Deleg
   // Detaching settles the wrapper tool call, not the child run. Keep live
   // detached lifecycle evidence authoritative until a child terminal event arrives.
   if (detached) {
-    if (cs === 'queued' || cs === 'running') return 'running'
-    if (detail?.status === 'queued' || detail?.status === 'running') return 'running'
+    if (cs === 'queued' || cs === 'running') return cs
+    if (detail?.status === 'queued' || detail?.status === 'running') return detail.status
   }
 
   // For foreground and legacy records, a settled wrapper result remains a
@@ -545,15 +548,6 @@ export function isTerminal(status: CardStatus): boolean {
   return isTerminalSubagentStatus(status)
 }
 
-/** Deterministic hue from a string, so same-pose custom agents differ. */
-export function hashHue(input: string): number {
-  let h = 0
-  for (let i = 0; i < input.length; i += 1) {
-    h = (h * 31 + input.charCodeAt(i)) | 0
-  }
-  return Math.abs(h) % 360
-}
-
 /** Freeze animation when the card scrolls out of the viewport. */
 export function useOnScreen(ref: React.RefObject<Element | null>): boolean {
   const [onScreen, setOnScreen] = useState(true)
@@ -570,36 +564,6 @@ export function useOnScreen(ref: React.RefObject<Element | null>): boolean {
   return onScreen
 }
 
-export function StatusPill({ status, t }: { status: CardStatus; t: (k: string) => string }): ReactElement | null {
-  const base = 'whitespace-nowrap rounded-full px-2 py-[2px] text-[10.5px] font-semibold'
-  switch (status) {
-    case 'queued':
-      return <span className={`${base} bg-ds-card-muted text-ds-muted`}>{t('subagentStatusQueued')}</span>
-    case 'running':
-      return <span className={`${base} bg-accent/10 text-accent`}>{t('subagentStatusRunning')}</span>
-    case 'done':
-      return (
-        <span className={`${base} text-ds-success bg-ds-success-soft`}>{t('subagentStatusDone')}</span>
-      )
-    case 'stopped':
-      return (
-        <span className={`${base} bg-ds-card-muted text-ds-muted`}>{t('subagentStatusStopped')}</span>
-      )
-    case 'failed':
-      return (
-        <span className={`${base} text-ds-danger bg-ds-danger-soft`}>{t('subagentStatusFailed')}</span>
-      )
-    case 'awaiting-permission':
-      return (
-        <span className={`${base} bg-amber-500/10 text-amber-600 dark:text-amber-300`}>
-          {t('subagentStatusAwaiting')}
-        </span>
-      )
-    default:
-      return null
-  }
-}
-
 export function subagentStatusText(status: CardStatus, t: (key: string) => string): string {
   const keys: Record<CardStatus, string> = {
     queued: 'subagentStatusQueued',
@@ -610,6 +574,11 @@ export function subagentStatusText(status: CardStatus, t: (key: string) => strin
     'awaiting-permission': 'subagentStatusAwaiting'
   }
   return t(keys[status])
+}
+
+/** Compact text alternative used in the conversation list. */
+export function StatusPill({ status, t }: { status: CardStatus; t: (key: string) => string }): ReactElement {
+  return <span>{subagentStatusText(status, t)}</span>
 }
 
 export function BackgroundPill({ t }: { t: (k: string) => string }): ReactElement {
@@ -692,7 +661,7 @@ export function AgentModelMetadata({
       data-testid="subagent-route-metadata"
       data-agent-id={profileId ?? ''}
       data-model={modelValue}
-      className={`flex min-w-0 shrink items-baseline gap-1 text-[12px] text-ds-muted ${compact ? 'max-sm:hidden' : ''}`}
+      className={`flex min-w-0 items-baseline gap-1 text-ds-muted ${compact ? 'text-[11.5px]' : 'text-xs'}`}
     >
       <span className="truncate" title={agentIdentity}>{agentIdentity}</span>
       {modelValue ? (

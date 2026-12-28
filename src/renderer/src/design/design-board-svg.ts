@@ -18,7 +18,7 @@ import {
   type SyncHtmlArtifactsToBoardResult
 } from './design-board'
 import type { DesignArtifact, DesignArtifactNode } from './design-types'
-import { assignAgentBoardSections } from './design-board-sections'
+import { assignAgentBoardSections, separateAgentBoardRows } from './design-board-sections'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 
 function cloneDocument(doc: CanvasDocument): CanvasDocument {
@@ -266,7 +266,8 @@ export function syncDesignArtifactsToBoardDocument(
 ): SyncHtmlArtifactsToBoardResult {
   const html = syncHtmlArtifactsToBoardDocument(doc, artifacts)
   const sectioned = assignAgentBoardSections(html.document, html.addedFrameIds, artifacts)
-  const svg = syncSvgArtifactsToBoardDocument(sectioned, artifacts)
+  const rows = separateAgentBoardRows(sectioned, artifacts)
+  const svg = syncSvgArtifactsToBoardDocument(rows.document, artifacts)
   const root = svg.document.objects[svg.document.rootId]
   const normalChildren = root?.children.filter((id) => !isArtifactFrame(svg.document.objects[id])) ?? []
   const portalChildren = root?.children.filter((id) => isArtifactFrame(svg.document.objects[id])) ?? []
@@ -281,7 +282,7 @@ export function syncDesignArtifactsToBoardDocument(
   return {
     document,
     addedFrameIds: [...html.addedFrameIds, ...svg.addedFrameIds],
-    updatedFrameIds: [...html.updatedFrameIds, ...svg.updatedFrameIds],
+    updatedFrameIds: [...new Set([...html.updatedFrameIds, ...rows.moved, ...svg.updatedFrameIds])],
     removedFrameIds: [...html.removedFrameIds, ...svg.removedFrameIds]
   }
 }

@@ -95,6 +95,7 @@ export const MANAGER_THREAD_STORE_OPERATIONS = [
   'listPage',
   'get',
   'getMetadata',
+  'settledRestartThreadIds',
   'hasHistoryReference',
   'touch',
   'upsert',
@@ -161,6 +162,7 @@ export type ManagerMemoryStoreOperation =
   | 'isForgotten'
   | 'history'
   | 'lifecycle'
+  | 'timeline'
   | 'getById'
   | 'distillationPending'
   | 'commitDistillation'
@@ -268,7 +270,7 @@ export function mutationTurnId(value: unknown): string | null {
 // Admission during storage recovery and client transport retries must agree on
 // reads. New operations are writes until explicitly reviewed.
 export const managerHistoryReads: Record<'thread' | 'session', readonly string[]> = {
-  thread: ['list', 'listPage', 'get', 'getMetadata', 'hasHistoryReference'],
+  thread: ['list', 'listPage', 'get', 'getMetadata', 'settledRestartThreadIds', 'hasHistoryReference'],
   session: ['itemHistoryVersion', 'loadItemSnapshot', 'loadEventsSince', 'loadEventPage', 'eventReplayFloorSeq',
     'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'highestSeq',
     'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadUsageCheckpoints', 'loadLatestUsageSnapshots']

@@ -24,6 +24,11 @@ export async function getQueuedTurns(
   const queuedTurns = thread.turns
     .filter((turn) => turn.status === 'queued' && !turn.admissionPending)
     .map((turn, index) => {
+      // Phone admissions have no desktop draft. Keep other ordinary prompts private.
+      if (!turn.scheduledFor && turn.clientSurface === 'api' && /^mobile-[a-f0-9]{64}$/.test(turn.clientRequestId ?? '')) {
+        return { turnId: turn.id, clientRequestId: turn.clientRequestId, position: index,
+          createdAt: turn.createdAt, displayText: turn.prompt }
+      }
       if (!turn.scheduledFor) {
         return {
           turnId: turn.id,

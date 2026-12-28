@@ -1,0 +1,56 @@
+.ic-spaces, .ic-spaces nav {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+.ic-spaces {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--ic-line);
+  background: var(--ds-surface-card);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+.ic-spaces nav { overflow-x: auto; scrollbar-width: thin; }
+.ic-spaces button, .ic-space-dialog > .ic-row button, .ic-space-dialog .ic-actions button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+}
+.ic-spaces nav button {
+  display: block;
+  max-width: min(180px, 40cqi);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ic-spaces button:hover, .ic-space-dialog > .ic-row button:hover { background: var(--ds-surface-hover); color: var(--ds-text); }
+.ic-spaces [aria-current] { background: var(--ic-tint); color: var(--ic-accent); font-weight: 600; }
+.ic-spaces > button:nth-last-child(2) { margin-left: auto; }
+@container ic (max-width: 520px) {
+  .ic-spaces { padding-inline: 5px; gap: 1px; }
+  .ic-spaces > button span { display: none; }
+}
+.ic-space-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(420px, 94vw);
+  max-height: 90vh;
+  border: 1px solid var(--ic-line);
+  border-radius: 16px;
+  color: var(--ds-text);
+  background: var(--ds-surface-card);
+  box-shadow: 0 18px 60px #13244525;
+}
+.ic-space-dialog::backdrop { background: #18294235; }
+.ic-space-dialog > .ic-row { padding: 10px 12px 10px 16px; }
+.ic-space-dialog form, .ic-space-devices { display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 16px; }
+.ic-space-dialog .ic-edit { flex: none; }
+.ic-space-quota { height: min(600px, 75vh); display: flex; }
+.ic-space-devices { background: var(--ds-bg-sidebar); padding-top: 12px; overflow-wrap: anywhere; }

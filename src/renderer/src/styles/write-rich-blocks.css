@@ -130,6 +130,18 @@
   cursor: pointer;
 }
 
+.write-codeblock-lang:disabled {
+  appearance: none;
+  cursor: default;
+  opacity: 1;
+}
+
+.write-codeblock-fold { width: 24px; height: 24px; cursor: pointer; }
+.write-codeblock-fold[aria-expanded='false'] { transform: rotate(-90deg); }
+.write-codeblock:has(.write-codeblock-fold[aria-expanded='false']) > :is(pre, .write-codeblock-mermaid) {
+  display: none;
+}
+
 .write-codeblock-copy {
   margin-left: auto;
   border: none;

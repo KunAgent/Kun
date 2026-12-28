@@ -46,4 +46,22 @@ describe('kubai-line icons (solid-tint)', () => {
     expect(html).toContain('aria-label="Send"')
     expect(html).toContain('width="15"')
   })
+
+  it('renders all variants and picker stroke weights with dedicated weight snapshots', () => {
+    const variants = ['solid-tint', 'outline', 'line-duo', 'fill'] as const
+    const strokes = [1.5, 1.8, 2, 2.5] as const
+    for (const [name, def] of Object.entries(KUBAI_LINE_DATA)) {
+      expect(Object.keys(def.w)).toEqual(expect.arrayContaining(['1.5', '2', '2.5']))
+      for (const variant of variants) {
+        for (const strokeWidth of strokes) {
+          const html = renderToStaticMarkup(
+            createElement(KubaiLineIcon, { name: name as KubaiLineIconName, size: 16, variant, strokeWidth })
+          )
+          expect(html).toContain(`data-variant="${variant}"`)
+          expect(html).toContain('<path ')
+          expect(html).not.toContain('__K__')
+        }
+      }
+    }
+  })
 })

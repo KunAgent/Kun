@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { TurnService } from './turn-service-core.js'
 import { queueRevision, requirePolicyRevision, PolicyMutationRejected } from '../domain/remote-policy-revision.js'
 import type { ThreadRecord } from '../contracts/threads.js'
+import { editedOrchestration } from '../shared/ultra-routing.js'
 export interface QueuedEditInput {
   threadId: string; turnId: string; expectedRevision: string; operationId: string
   text: string; attachmentIds: string[]; attachmentAliases?: AttachmentAliases
@@ -24,6 +25,7 @@ async function finishEdit(service: TurnService, thread: ThreadRecord, turnId: st
   // Keep the durable marker on failure; promotion repairs this exact authorized edit.
   const next = { ...thread, turns: thread.turns.map((row) => row.id === turn.id ? {
     ...row, prompt: pending.text, attachmentIds: pending.attachmentIds, attachmentAliases: pending.attachmentAliases,
+    ...editedOrchestration(row, pending.text, pending.attachmentIds.length > 0),
     items: row.items.map((old) => old.id === item.id ? item : old),
     queueEdit: { revision: (row.queueEdit?.revision ?? 0) + 1,
       lastOperationId: pending.operationId, lastFingerprint: pending.fingerprint }

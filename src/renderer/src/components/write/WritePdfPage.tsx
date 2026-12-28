@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type {
   PDFDocumentProxy,
-  PDFPageProxy,
-  TextContentItem
+  PDFPageProxy
 } from 'pdfjs-dist/build/pdf.mjs'
 import type {
   WriteEditorSelectionState,
   WriteSelectionAnchorRect,
   WriteSelectionPageRect
 } from './WriteMarkdownEditor'
+import type { workPdfQueue } from './work-pdf-queue'
+import { pdfText } from './use-work-pdf-index'
 import { viewportRectToPageLocalRect } from './write-pdf-selection-geometry'
 import {
   applyPdfTextLayerScale,
@@ -183,7 +184,7 @@ function mergeRectsIntoLineBars(rects: DOMRect[]): ViewportRect[] {
 }
 
 function pageRectsFromViewportRects(root: HTMLElement, rects: ViewportRect[]): WriteSelectionPageRect[] {
-  const pages = Array.from(root.querySelectorAll<HTMLElement>('[data-write-pdf-page]')).map((element) => {
+  const pages = Array.from(root.querySelectorAll<HTMLElement>('[data-write-pdf-page]:not([data-pdf-placeholder])')).map((element) => {
     const rect = element.getBoundingClientRect()
     const styleWidth = Number.parseFloat(element.style.width)
     const styleHeight = Number.parseFloat(element.style.height)
@@ -292,8 +293,14 @@ export function WritePdfPage({
   scale,
   selectionRects,
   onPageText,
-  onViewport
+  onViewport,
+  queue,
+  initialSize,
+  onPaint
 }: {
+  queue?: ReturnType<typeof workPdfQueue>
+  initialSize?: { width: number; height: number }
+  onPaint?: () => void
   document: PDFDocumentProxy
   pageNumber: number
   scale: number
@@ -334,6 +341,7 @@ export function WritePdfPage({
       renderTask = task
       await task.promise
       if (cancelled) return
+      onPaint?.()
 
       textLayerHost.replaceChildren()
       const textContent = await page.getTextContent()
@@ -356,34 +364,28 @@ export function WritePdfPage({
       )
       await textLayerRender
       if (!cancelled) {
-        const text = textContent.items
-          .map((item: TextContentItem) => (typeof item.str === 'string' ? item.str : ''))
-          .filter(Boolean)
-          .join(' ')
-          .trim()
-        onPageText({ page: pageNumber, text })
+        onPageText({ page: pageNumber, text: pdfText(textContent) })
       }
       page.cleanup()
     }
 
-    void renderPage().catch(() => undefined)
+    const canvas = canvasRef.current
+    const dequeue = queue?.enqueue(pageNumber, renderPage)
+    if (!queue) void renderPage().catch(() => undefined)
     return () => {
       cancelled = true
+      dequeue?.()
       renderTask?.cancel()
       textLayerBuilder?.cancel()
+      if (queue && canvas) canvas.width = canvas.height = 0
     }
-  }, [document, onPageText, onViewport, pageNumber, scale])
+  }, [document, onPageText, onViewport, pageNumber, scale, queue, onPaint])
 
   return (
     <div
       className="write-pdf-page"
       data-write-pdf-page={pageNumber}
-      ref={(node) => {
-        if (node && pageSize) {
-          node.style.width = `${pageSize.width}px`
-          node.style.height = `${pageSize.height}px`
-        }
-      }}
+      style={initialSize ?? pageSize ?? undefined}
     >
       <canvas ref={canvasRef} className="write-pdf-canvas" />
       <div ref={textLayerHostRef} className="write-pdf-text-layer-host" />

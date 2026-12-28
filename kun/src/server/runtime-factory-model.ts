@@ -95,6 +95,10 @@ export function buildModelClientRouterInput(
   getRegistry?: () => ModelConnectionRegistry | undefined
 ): { default: ModelClient; providers: Map<string, ModelClient>; gatewayClients: Map<string, ModelClient>;
   defaultProviderId: string; admission: Map<string, { accountId: string; limits: import('../contracts/provider-configuration.js').ProviderAdmission }> } {
+  // Direct mode means full schemas, even on a compact model route. The
+  // transport never enables smart search or changes the host's MCP registry.
+  const search = options.capabilities?.mcp?.search
+  const codexMcpSchemaThreshold = search?.mode === 'direct' ? false : search?.autoThresholdToolCount
   const streamIdleOverride =
     options.runtime?.streamIdleTimeoutMs !== undefined
       ? { streamIdleTimeoutMs: options.runtime.streamIdleTimeoutMs }
@@ -170,6 +174,7 @@ export function buildModelClientRouterInput(
             : {}),
           ...(llmDebug ? { debugSink: llmDebug } : {}),
           codexTransport: options.runtime?.codexTransport,
+          codexMcpSchemaThreshold,
           ...streamIdleOverride
         })
   const providerClients = new Map<string, ModelClient>()
@@ -245,6 +250,7 @@ export function buildModelClientRouterInput(
             : {}),
           ...(llmDebug ? { debugSink: llmDebug } : {}),
           codexTransport: options.runtime?.codexTransport,
+          codexMcpSchemaThreshold,
           ...streamIdleOverride
         })
     const observedClient = withDispatchIdentity(withModelVerification(client, trimmedId, getRegistry, (model) => kind !== 'http' ? kind :

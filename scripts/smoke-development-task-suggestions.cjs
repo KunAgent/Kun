@@ -30,9 +30,38 @@ async function runTaskSuggestionFlow({ page, capture, poll, runtimeRequest }) {
   await cardLocator.waitFor({ timeout: 60_000 })
   await cardLocator.scrollIntoViewIfNeeded()
   await capture('tasks-1-card-suggested')
-  checks.push('The model call renders a waiting card with three rows and per-row start controls')
+  assert.equal(await cardLocator.locator('[data-task-select]:checked').count(), 3)
+  assert.equal(await cardLocator.locator('[data-task-route]').count(), 1)
+  checks.push('The waiting card has three tasks selected by default and a single shared route')
 
-  await cardLocator.locator('[data-task-start="t1"]').click()
+  const checkFit = async () => {
+    const overflow = await cardLocator.evaluate((card) => [card, ...card.querySelectorAll('header, li, footer, button, dl')]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.className))
+    assert.deepEqual(overflow, [], 'Card contents must fit without horizontal scrolling')
+  }
+  await checkFit()
+  const second = cardLocator.locator('[data-task-select="t2"]')
+  await second.uncheck()
+  assert.equal(await cardLocator.locator('[data-task-select]:checked').count(), 2)
+  // Exercise the container breakpoint independently of the desktop's minimum window size.
+  await cardLocator.evaluate((card) => { card.style.maxWidth = '360px' })
+  await checkFit()
+  const run = cardLocator.locator('[data-task-start-all]')
+  assert.ok(await run.evaluate((button) => button.offsetWidth >= button.parentElement.clientWidth - 2))
+  await capture('tasks-1b-narrow-selection')
+  const details = cardLocator.locator('[data-task-details="t1"]')
+  await details.click()
+  assert.equal(await cardLocator.locator('[data-task-suggestion-detail] [role="switch"]').count(), 2)
+  await checkFit()
+  await cardLocator.evaluate((card) => { card.style.removeProperty('max-width') })
+  await checkFit()
+  await capture('tasks-1c-brief')
+  await details.click()
+  await second.check()
+  checks.push('Partial selection and the expanded brief fit a 360px card and the desktop layout')
+
+  await cardLocator.locator('[data-task-more="t1"]').click()
+  await page.locator('[role="menu"] [data-task-start="t1"]').click()
   const cardState = async () => (await runtimeRequest(page, `/v1/task-suggestions/${card.intentId}`)).taskSuggestion
   await poll(async () => (await cardState()).tasks[0].state === 'done', 120_000, 'first task session finished')
   let current = await cardState()

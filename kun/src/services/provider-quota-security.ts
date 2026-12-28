@@ -8,7 +8,7 @@ const hosts: Record<ProviderQuotaProbeKind, string[]> = {
   'moonshot-global': ['api.moonshot.ai'], zai: ['api.z.ai'], bigmodel: ['open.bigmodel.cn'],
   'minimax-global': ['api.minimax.io', 'api.minimaxi.com'], 'minimax-cn': ['api.minimaxi.com'],
   'kimi-code': ['api.kimi.com'], openai: ['api.openai.com'], 'claude-subscription': ['api.anthropic.com'],
-  'codex-subscription': ['chatgpt.com', 'auth.openai.com'], 'grok-subscription': ['grok.com', 'auth.x.ai'],
+  'codex-subscription': ['chatgpt.com', 'auth.openai.com'], 'grok-subscription': ['cli-chat-proxy.grok.com', 'grok.com', 'auth.x.ai'],
   'cursor-subscription': ['cursor.com', 'www.cursor.com', 'api2.cursor.sh'],
   'devin-subscription': ['server.codeium.com', 'server-beta.codeium.com'],
   'gemini-cli-subscription': ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com'], 'opencode-go-local': ['opencode.ai'],

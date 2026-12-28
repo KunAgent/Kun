@@ -137,6 +137,7 @@ export class ThreadLifecycleFence {
  */
 export class LifecycleFencedThreadStore implements ThreadStore {
   readonly getMetadata?: (threadId: string) => Promise<ThreadRecord | null>
+  readonly settledRestartThreadIds?: ThreadStore['settledRestartThreadIds']
   readonly touch?: (threadId: string, updatedAt: string) => Promise<boolean>
   readonly deleteByWorkspace?: (workspace: string) => Promise<string[]>
 
@@ -146,6 +147,9 @@ export class LifecycleFencedThreadStore implements ThreadStore {
   ) {
     if (raw.getMetadata) {
       this.getMetadata = (threadId) => raw.getMetadata!(threadId)
+    }
+    if (raw.settledRestartThreadIds) {
+      this.settledRestartThreadIds = raw.settledRestartThreadIds.bind(raw)
     }
     if (raw.touch) {
       this.touch = (threadId, updatedAt) =>
@@ -224,6 +228,7 @@ export class LifecycleFencedThreadStore implements ThreadStore {
 
 /** Session writes use the same lifecycle lease as metadata writes. */
 export class LifecycleFencedSessionStore implements SessionStore {
+  readonly memoryStats?: SessionStore['memoryStats']
   readonly itemHistoryVersion?: SessionStore['itemHistoryVersion']
   readonly allocateEventSeq?: (threadId: string) => Promise<number>
   readonly iterateEventsSince?: (
@@ -249,6 +254,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
   readonly runEventIndexRebuildSlice?: SessionStore['runEventIndexRebuildSlice']
   readonly setEventIndexRebuildWake?: SessionStore['setEventIndexRebuildWake']
   readonly loadItemPage?: SessionStore['loadItemPage']
+  readonly loadDurableItemPage?: SessionStore['loadDurableItemPage']
   readonly searchItemText?: SessionStore['searchItemText']
   readonly trimEventsFromSeq?: SessionStore['trimEventsFromSeq']
   readonly eventReplayFloorSeq?: SessionStore['eventReplayFloorSeq']
@@ -263,6 +269,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
     // Preserve the raw adapter's optional capability shape. In particular,
     // FileSessionStore has no indexed usage query, so exposing an empty stub
     // here would incorrectly disable its normal replay fallback.
+    if (raw.memoryStats) this.memoryStats = raw.memoryStats.bind(raw)
     if (raw.iterateEventsSince) {
       this.iterateEventsSince = (threadId, sinceSeq, options) =>
         raw.iterateEventsSince!(threadId, sinceSeq, options)
@@ -325,6 +332,9 @@ export class LifecycleFencedSessionStore implements SessionStore {
     }
     if (raw.loadItemPage) {
       this.loadItemPage = (threadId, options) => raw.loadItemPage!(threadId, options)
+    }
+    if (raw.loadDurableItemPage) {
+      this.loadDurableItemPage = (threadId, options) => raw.loadDurableItemPage!(threadId, options)
     }
     if (raw.trimEventsFromSeq) {
       this.trimEventsFromSeq = (threadId, fromSeqInclusive) =>

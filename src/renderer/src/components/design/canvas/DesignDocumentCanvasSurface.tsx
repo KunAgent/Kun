@@ -1,3 +1,4 @@
+import { usePrintLaunchTarget } from '../../../design/use-print-launch'
 import { PatternCoverage } from './PatternCoverage'
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -37,6 +38,7 @@ export type DesignDocumentCanvasSurfaceProps = {
   activeThreadId: string | null
   /** Board pinned by a locked task target; never falls back to another board. */
   boardArtifactId?: string
+  conversation?: boolean
   readOnly?: boolean
   leftSidebarCollapsed?: boolean
   onToggleLeftSidebar?: () => void
@@ -95,6 +97,7 @@ export function DesignDocumentCanvasSurface({
   documentId,
   activeThreadId,
   boardArtifactId,
+  conversation = false,
   readOnly = false,
   leftSidebarCollapsed = false,
   onToggleLeftSidebar,
@@ -124,6 +127,9 @@ export function DesignDocumentCanvasSurface({
   const expectedCanvasDocumentKey = boardArtifact && baseDir
     ? canvasDocumentKey(workspaceRoot, boardArtifact.id, baseDir)
     : undefined
+  const { t } = useTranslation('common')
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [loadedCanvasDocumentKey, setLoadedCanvasDocumentKey] = useState<string | null>(null)
   const [excalidrawEmpty, setExcalidrawEmpty] = useState(true)
   const canvasDocument = useCanvasShapeStore((state) => state.document)
@@ -132,7 +138,11 @@ export function DesignDocumentCanvasSurface({
     expectedCanvasDocumentKey,
     loadedCanvasDocumentKey
   )
+  usePrintLaunchTarget(Boolean(conversation && documentIsActive && !readOnly && canvasRuntimeReady &&
+    expectedCanvasDocumentKey && expectedCanvasDocumentKey === canvasDocumentKeyValue),
+    workspaceRoot, documentId, activeThreadId, canvasDocument)
   const handleDocumentLoadStateChange = useCallback((loaded: boolean): void => {
+    if (loaded) setLoadError(null)
     setLoadedCanvasDocumentKey(loaded ? expectedCanvasDocumentKey ?? null : null)
   }, [expectedCanvasDocumentKey])
   useSvgArtifactStatusMonitor(workspaceRoot, artifacts, !readOnly)
@@ -142,9 +152,9 @@ export function DesignDocumentCanvasSurface({
     // A locked target is resolved by id and never auto-created or switched:
     // creating/reusing the most recently updated board would silently retarget
     // the task away from the whiteboard it is pinned to.
-    if (requestedBoardArtifactId) return
+    if (requestedBoardArtifactId || conversation) return
     void ensureDesignBoardArtifact(workspaceRoot, documentId)
-  }, [documentId, documentIsActive, readOnly, requestedBoardArtifactId, settingsLoaded, workspaceRoot, artifacts.length])
+  }, [conversation, documentId, documentIsActive, readOnly, requestedBoardArtifactId, settingsLoaded, workspaceRoot, artifacts.length])
 
   useEffect(() => {
     if (excalidraw || !boardArtifact || !documentId || !documentIsActive || readOnly) return
@@ -235,7 +245,7 @@ export function DesignDocumentCanvasSurface({
       : undefined,
     !excalidraw && boardArtifact ? exportCanvas : undefined,
     !excalidraw && boardArtifact && documentId
-      ? { documentId, boardArtifactId: boardArtifact.id }
+      ? { documentId, boardArtifactId: boardArtifact.id, acceptThreadTurns: conversation }
       : undefined,
     expectedCanvasDocumentKey
   )
@@ -246,7 +256,7 @@ export function DesignDocumentCanvasSurface({
     workspaceRoot,
     identityId: documentId ?? '',
     baseDir: DESIGN_DOCUMENTS_DIR,
-    surface: 'design'
+    surface: conversation ? 'conversation' : 'design'
   })
 
   const kunEmpty = !expectedCanvasDocumentKey ||
@@ -299,6 +309,7 @@ export function DesignDocumentCanvasSurface({
       data-canvas-engine="kun"
     >
       <CanvasViewport
+        key={loadAttempt}
         workspaceRoot={workspaceRoot}
         artifactId={boardArtifact.id}
         {...(baseDir ? { baseDir } : {})}
@@ -312,8 +323,18 @@ export function DesignDocumentCanvasSurface({
         onImplementDesign={onImplementDesign}
         onUseElementAsContext={onUseElementAsContext}
         onDocumentLoadStateChange={handleDocumentLoadStateChange}
+        onError={setLoadError}
         chrome={chrome}
       />
+      {loadError && (
+        <div role="alert" className="absolute inset-x-3 bottom-3 z-50 flex items-center gap-3 rounded-lg bg-ds-card p-3 text-xs shadow-lg">
+          <span className="min-w-0 flex-1 break-words">{loadError}</span>
+          <button type="button" className="shrink-0 font-medium text-accent" onClick={() => {
+            setLoadError(null)
+            setLoadAttempt((attempt) => attempt + 1)
+          }}>{t('workbenchRetryLoad')}</button>
+        </div>
+      )}
       {documentIsActive && documentId && activeThreadId && (
         <PatternCoverage key={`${documentId}:${activeThreadId}`} threadId={activeThreadId} documentId={documentId}
           boardId={boardArtifact.id} workspaceRoot={workspaceRoot} artifacts={artifacts} />

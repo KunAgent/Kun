@@ -25,3 +25,13 @@ export function buildSvgArtifactSkeleton(options: {
     ''
   ].join('\n')
 }
+
+/** Only the exact generated shell, not any document with an empty artwork layer. */
+export function isSvgArtifactSkeleton(source: string): boolean {
+  const size = / width="(\d+)" height="(\d+)"/.exec(source)
+  const title = /<title id="title">([^<]*)<\/title>/.exec(source)
+  const desc = /<desc id="desc">([^<]*)<\/desc>/.exec(source)
+  if (!size || !title || !desc) return false
+  const shell = buildSvgArtifactSkeleton({ title: 'TITLE', brief: 'DESCRIPTION', width: Number(size[1]), height: Number(size[2]) })
+  return source === shell.replace(/TITLE|DESCRIPTION/g, key => key === 'TITLE' ? title[1] : desc[1])
+}

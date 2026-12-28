@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { ControlPackageCard } from './ControlPackageCard'
 import { ComputerAccessPanel } from './ComputerAccessPanel'
 import { AccountComputersPanel } from './AccountComputersPanel'
@@ -35,8 +36,8 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
   const onDirtyChange = useCallback((value: boolean) => { dirty.current = value }, [])
   const mobileVisible = mobileManagementVisible(link)
   const grant = view.page === 'device' && mobileVisible ? link.state?.grants.find(item => item.id === view.id && item.purpose !== 'desktop') : undefined
-  function navigate(next: View) {
-    if (dirty.current && !window.confirm(t('remoteCompact.discardQuestion'))) return
+  async function navigate(next: View) {
+    if (dirty.current && !await confirmDialog(t('remoteCompact.discardQuestion'), undefined, t('changesDiscard'))) return
     dirty.current = false
     if (view.page === 'home') scrollPosition.current = root.current?.scrollTop ?? 0
     setView(next)
@@ -76,7 +77,7 @@ export function RemoteAccessPanel({ className = '' }: { className?: string }): R
         ? <AccountComputersPanel key={`${directOwner}:${link.zh}`} api={link.api.accountComputers} zh={link.zh} onBack={() => navigate({ page: 'home' })} /> : null}
       {(view.page === 'computers' || view.page === 'host') && link.signedIn && link.api?.computers
         ? <ComputerAccessPanel key={directOwner} link={link} desktop={desktop} onBack={back} initialTab={view.page === 'host' ? 'host' : 'connect'} /> : null}
-      {view.page === 'home' ? <DirectMobileLink key={directOwner} onRunningChange={setDirectRunning} /> : null}
+      {view.page === 'home' ? <DirectMobileLink link={link} key={directOwner} onRunningChange={setDirectRunning} /> : null}
       {(view.page === 'home' || view.page === 'wireless') && link.signedIn && link.mobileAllowed
         ? <ControlPackageCard key={`control-package:${directOwner}`} zh={link.zh} /> : null}
       {view.page === 'browser' ? <RemoteBrowserAccess browser={browser} onBack={() => navigate({ page: 'home' })} /> : null}

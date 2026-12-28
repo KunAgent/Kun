@@ -15,6 +15,8 @@ export type MobileLinkStatus = {
   grants: Array<{ id: string; controllerId: string; name?: string; scopes?: MobileLinkScope[]; purpose?: 'desktop' }>
 }
 export type MobileLinkApi = {
+  onQueueChanged?(listener: (threadId: string) => void): () => void
+  onCompletionRead?(listener: (threadId: string, turnId: string) => void): () => void
   accountComputers?: import('./account-computers').AccountComputersApi
   htmlSync?: import('./html-file-sync').HtmlSyncApi
   computers?: import('./computer-access').ComputerAccessApi
@@ -33,6 +35,8 @@ export type MobileLinkApi = {
   revoke(id: string): Promise<MobileLinkStatus>
 }
 export const MOBILE_LINK_CHANNELS = {
+  queueChanged: 'mobile-link:queue-changed',
+  completionRead: 'mobile-link:completion-read',
   status: 'mobile-link:status',
   entitlements: 'mobile-link:entitlements',
   reconnect: 'mobile-link:reconnect',

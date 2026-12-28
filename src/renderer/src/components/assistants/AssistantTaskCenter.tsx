@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../lib/confirm-dialog'
 import { useDialogFocus } from '../use-dialog-focus'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -148,7 +149,7 @@ export function AssistantTaskCenter({ assistants, initialAssistantId, onClose }:
             <div className="flex flex-wrap gap-2">
               <button type="button" className={button} disabled={busy || !api?.archiveTask} onClick={() => void perform(() => api!.archiveTask!(selected.task.id, !selected.task.archived))}>{t(selected.task.archived ? 'assistantTaskUnarchive' : 'assistantTaskArchive')}</button>
               {selected.retryable.map(item => <button key={item.messageId} type="button" className={button} disabled={busy || !api?.retryDelivery} onClick={() => void perform(() => api!.retryDelivery!(item.messageId))}>{t('assistantTaskRetryDelivery', { kind: t(`assistantTaskRetryKind_${item.kind}`) })}</button>)}
-              {['done', 'failed', 'cancelled'].includes(selected.task.status) ? <button type="button" className={button} disabled={busy || !api?.rerunTask} onClick={() => { if (window.confirm(t('assistantTaskRerunConfirm'))) void perform(() => api!.rerunTask!(selected.task.id)) }}>{t('assistantTaskRerun')}</button> : null}
+              {['done', 'failed', 'cancelled'].includes(selected.task.status) ? <button type="button" className={button} disabled={busy || !api?.rerunTask} onClick={async () => { if (await confirmDialog(t('assistantTaskRerunConfirm'), selected.task.title, t('assistantTaskRerun'))) void perform(() => api!.rerunTask!(selected.task.id)) }}>{t('assistantTaskRerun')}</button> : null}
             </div>
           </> : selectedId && detailError ? null : <p role="status" className="text-ds-muted">{t(selectedId ? 'loading' : 'assistantTaskSelect')}</p>}
         </div>

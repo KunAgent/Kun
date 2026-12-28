@@ -1,27 +1,5 @@
 @media (prefers-reduced-motion: reduce) {
   .ds-shiny-text,
-  .ds-work-logo,
-  .ds-work-logo::after,
-  .ds-work-logo-body::after,
-  .ds-work-logo-current,
-  .ds-work-logo-gust,
-  .ds-work-logo-swell,
-  .ds-work-logo-wave,
-  .ds-work-logo-breaker,
-  .ds-work-logo-ripple,
-  .ds-work-logo-wake,
-  .ds-work-logo-foam,
-  .ds-work-logo-crest,
-  .ds-work-logo-splash,
-  .ds-work-logo-spray,
-  .ds-work-logo-bubbles,
-  .ds-work-logo-echo,
-  .ds-work-logo-track,
-  .ds-work-logo-body,
-  .ds-work-logo-image,
-  .ds-ikun-logo,
-  .ds-ikun-logo-shadow,
-  .ds-ikun-figure,
   .sdd-draft-shell,
   .sdd-draft-topbar,
   .sdd-editor-card,
@@ -34,61 +12,6 @@
   .sdd-assistant-empty-card,
   .sdd-assistant-action {
     animation: none;
-  }
-
-  .ds-work-logo-current,
-  .ds-work-logo-body::after,
-  .ds-work-logo-gust,
-  .ds-work-logo-swell,
-  .ds-work-logo-wave,
-  .ds-work-logo-breaker,
-  .ds-work-logo-ripple,
-  .ds-work-logo-wake,
-  .ds-work-logo-foam,
-  .ds-work-logo-crest,
-  .ds-work-logo-splash,
-  .ds-work-logo-spray,
-  .ds-work-logo-bubbles,
-  .ds-work-logo-echo {
-    opacity: 0;
-    transform: none;
-  }
-
-  .ds-work-logo::after {
-    opacity: 0.24;
-    transform: translateY(3px) scaleX(0.72);
-  }
-
-  .ds-work-logo-track,
-  .ds-work-logo-body,
-  .ds-work-logo-image,
-  .ds-ikun-logo,
-  .ds-ikun-logo-shadow,
-  .ds-ikun-figure,
-  .sdd-draft-topbar,
-  .sdd-editor-card,
-  .sdd-status-pill,
-  .sdd-assistant-panel,
-  .sdd-assistant-sparkle,
-  .sdd-assistant-empty-card,
-  .sdd-assistant-action {
-    transform: none;
-  }
-
-  .ds-work-logo-swell,
-  .ds-work-logo-gust,
-  .ds-work-logo-wave,
-  .ds-work-logo-breaker,
-  .ds-work-logo-crest,
-  .ds-work-logo-splash,
-  .ds-work-logo-spray,
-  .ds-work-logo-foam,
-  .ds-work-logo-bubbles {
-    scale: none;
-  }
-
-  .ds-work-logo.is-active .ds-work-logo-image {
-    clip-path: none;
   }
 }
 

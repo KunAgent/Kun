@@ -9,6 +9,7 @@
 import type { Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { NodeView } from '@tiptap/pm/view'
+import i18n from '../../../i18n'
 import { renderMermaid } from '../../../lib/mermaid-render'
 
 export const CODE_LANGUAGE_OPTIONS = [
@@ -57,10 +58,21 @@ export function createCodeBlockNodeView(
   header.contentEditable = 'false'
 
   const select = buildLanguageSelect()
+  select.disabled = !editor.options.editable
+  const fold = document.createElement('button')
+  fold.type = 'button'
+  fold.className = 'write-codeblock-fold'
+  fold.hidden = Boolean(editor.options.editable)
+  fold.setAttribute('aria-expanded', 'true')
+  fold.setAttribute('aria-label', i18n.t('workReadFoldCode'))
+  fold.textContent = '⌄'
+  fold.addEventListener('click', () => {
+    if (!editor.isEditable) fold.setAttribute('aria-expanded', String(fold.getAttribute('aria-expanded') !== 'true'))
+  })
   const copyButton = document.createElement('button')
   copyButton.type = 'button'
   copyButton.className = 'write-codeblock-copy'
-  copyButton.textContent = 'copy'
+  copyButton.textContent = i18n.t('workReadCopyCode')
 
   const pre = document.createElement('pre')
   const code = document.createElement('code')
@@ -69,7 +81,7 @@ export function createCodeBlockNodeView(
   const mermaidHost = document.createElement('div')
   mermaidHost.className = 'write-codeblock-mermaid'
 
-  header.append(select, copyButton)
+  header.append(fold, select, copyButton)
   dom.append(header, pre, mermaidHost)
 
   let mermaidTimer: ReturnType<typeof setTimeout> | undefined
@@ -121,6 +133,7 @@ export function createCodeBlockNodeView(
   }
 
   select.addEventListener('change', () => {
+    if (!editor.isEditable) return syncMode()
     const pos = getPos()
     if (pos === undefined) return
     editor.view.dispatch(
@@ -128,10 +141,16 @@ export function createCodeBlockNodeView(
     )
   })
 
-  copyButton.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(node.textContent).catch(() => undefined)
-    copyButton.textContent = 'copied'
-    setTimeout(() => { copyButton.textContent = 'copy' }, 1200)
+  let copyTimer: ReturnType<typeof setTimeout> | undefined
+  copyButton.addEventListener('click', async () => {
+    clearTimeout(copyTimer)
+    try {
+      await navigator.clipboard.writeText(node.textContent)
+      copyButton.textContent = i18n.t('copySuccess')
+    } catch {
+      copyButton.textContent = i18n.t('copyFailed')
+    }
+    copyTimer = setTimeout(() => { copyButton.textContent = i18n.t('workReadCopyCode') }, 1200)
   })
 
   const onSelectionUpdate = (): void => {
@@ -157,6 +176,7 @@ export function createCodeBlockNodeView(
     ignoreMutation: (mutation) => !code.contains(mutation.target),
     destroy: () => {
       editor.off('selectionUpdate', onSelectionUpdate)
+      clearTimeout(copyTimer)
       if (mermaidTimer !== undefined) clearTimeout(mermaidTimer)
     }
   }

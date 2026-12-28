@@ -7,6 +7,7 @@ import type { ContextWindowService } from './context-window-service.js'
 import type { ContextWindowTurnModes } from './context-window-turn-modes.js'
 import type { ContextWindowBudget } from '../loop/context-window-budget.js'
 import type { ContextWindowStateRestore } from './context-window-state.js'
+import { requestsBeforeWindow } from './context-window-index.js'
 import { buildWindowInitializationText } from './context-window-initialization.js'
 import { COMPACT_CONTEXT_TOOL_NAME } from './context-compact-coordinator.js'
 import { WINDOW_INIT_ITEM_PREFIX } from '../loop/context-window-instructions.js'
@@ -27,10 +28,12 @@ const EXCLUSIVE_CONTEXT_CONTROL_TOOLS = new Set([
  * and the new_context control tool's own call/result pair. Only ordinary
  * model/user/tool work unlocks the next transition.
  */
-export function countOrdinaryWorkItems(items: readonly TurnItem[]): number {
+export function countOrdinaryWorkItems(items: readonly TurnItem[], activeTurnId?: string): number {
   let count = 0
   for (const item of items) {
-    if (item.kind === 'context_window' || item.kind === 'runtime_context_source') continue
+    // A queued request is already durable, but is not progress on the active turn.
+    if (activeTurnId && item.kind === 'user_message' && item.turnId !== activeTurnId) continue
+    if (item.kind === 'context_window' || item.kind === 'runtime_context_source' || item.kind === 'model_context') continue
     if (
       (item.kind === 'tool_call' || item.kind === 'tool_result') &&
       item.toolName === NEW_CONTEXT_TOOL_NAME
@@ -118,6 +121,7 @@ export class ContextWindowTransitionCoordinator {
    */
   private async progressSinceLastBoundary(
     threadId: string,
+    turnId: string,
     items: readonly TurnItem[] | undefined
   ): Promise<boolean> {
     if (items !== undefined) {
@@ -129,7 +133,7 @@ export class ContextWindowTransitionCoordinator {
         }
       }
       if (boundaryIndex < 0) return true
-      return countOrdinaryWorkItems(items.slice(boundaryIndex + 1)) > 0
+      return countOrdinaryWorkItems(items.slice(boundaryIndex + 1), turnId) > 0
     }
     const itemCount = await this.deps.requestItemCount?.(threadId)
     const marker = this.progressAtTransition.get(threadId)
@@ -161,7 +165,7 @@ export class ContextWindowTransitionCoordinator {
     const historyItems = this.deps.sessionStore
       ? await this.deps.sessionStore.loadItems(input.threadId)
       : undefined
-    if (!(await this.progressSinceLastBoundary(input.threadId, historyItems))) {
+    if (!(await this.progressSinceLastBoundary(input.threadId, input.turnId, historyItems))) {
       const alreadyCommitted = historyItems !== undefined
         ? historyItems.some(
             (item) => item.kind === 'context_window' && item.operationId === input.operationId
@@ -291,15 +295,18 @@ export class ContextWindowTransitionCoordinator {
     // Replay/crash backfill: the item is keyed by operation id, so an
     // existing record means the initialization already landed.
     if (items.some((item) => item.id === initId)) return
-    const taskMessageId = [...items].reverse().find((item) => item.kind === 'user_message')?.id
-      ?? `item_${input.turnId}_user`
+    const boundary = items.find(item => item.kind === 'context_window' && item.windowId === windowId &&
+      item.operationId === input.operationId)
+    if (boundary?.kind !== 'context_window' || boundary.reason === 'manual-summary') return
+    const [anchor] = requestsBeforeWindow(items, boundary)
     const budgetState = this.deps.budget?.stateFor(input.threadId, windowId)
     const initText = (await buildWindowInitializationText({
       service: this.deps.contextWindows,
       threadId: input.threadId,
       windowId,
       windowSeq,
-      taskMessageId,
+      taskMessageId: anchor?.item.id,
+      taskWindowId: anchor?.windowId,
       remainingTokens: Math.max(
         0,
         (budgetState?.capacityTokens ?? 0) - (budgetState?.noticeTokens ?? 0)
@@ -308,7 +315,7 @@ export class ContextWindowTransitionCoordinator {
     })).slice(0, INIT_MAX_CHARS)
     await this.deps.sessionStore.appendItem(input.threadId, {
       id: initId,
-      turnId: input.turnId,
+      turnId: boundary.turnId,
       threadId: input.threadId,
       kind: 'runtime_context_source',
       role: 'system',

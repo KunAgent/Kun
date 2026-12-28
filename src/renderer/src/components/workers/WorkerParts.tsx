@@ -4,17 +4,26 @@ import { ArrowUp, HelpCircle, Loader2 } from 'lucide-react'
 import type { AdeQuestionRecord } from '@shared/ade-teams'
 import { KubaiLineIcon } from '../icons/kubai-line-icon'
 import type { KubaiLineIconName } from '../icons/kubai-line-data'
+import { SubagentActivityAvatar } from '../subagents/SubagentActivityAvatar'
+import type { WorkerRowData } from './worker-row-data'
 import type { WorkerStatusKind } from './worker-presentation'
 import { BlocksAvatar } from '@winkfold/avatars/server'
+import './workers-panel.css'
 
-const AVATAR_CLASS = { 24: 'h-6 w-6', 32: 'h-8 w-8', 36: 'h-9 w-9' } as const
+const AVATAR_CLASS = { 20: 'size-5', 24: 'size-6', 32: 'size-8', 36: 'size-9' } as const
 
-export function WorkerAvatar({ workerId, size = 32 }: { workerId: string; size?: 24 | 32 | 36 }): ReactElement {
+export function WorkerAvatar({ workerId, size = 32 }: { workerId: string; size?: keyof typeof AVATAR_CLASS }): ReactElement {
   return (
     <span className={`ds-worker-avatar overflow-hidden ${AVATAR_CLASS[size]}`} data-size={size} aria-hidden>
       <BlocksAvatar name={workerId} size={size} shape="square" motion="off" embedStyles={false} />
     </span>
   )
+}
+
+export function CollaborationAvatar({ row, size = 32 }: { row: WorkerRowData; size?: keyof typeof AVATAR_CLASS }): ReactElement {
+  return row.origin === 'subagent' && row.child
+    ? <SubagentActivityAvatar unitId={row.workerId} threadId={row.child.threadId} size={size} />
+    : <WorkerAvatar workerId={row.workerId} size={size} />
 }
 
 const STATUS_ICONS: Partial<Record<WorkerStatusKind, KubaiLineIconName>> = {

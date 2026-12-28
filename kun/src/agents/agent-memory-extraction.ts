@@ -31,8 +31,9 @@ type must be one of fact, preference, decision, episode, relationship, insight. 
 transient. A comparison relation must be one of duplicate, update, supersede.
 Use at most 8 candidates. Include the reason for replacing a decision. Do not emit tools or credentials.`
 
-export async function prepareAgentMemoryCapture(deps: RoomRuntimeDeps, job: AgentMemoryCapture): Promise<AgentMemoryCaptureSnapshot> {
-  const { sources, texts, capturedTasks, capturedReviews, actorHint, request, privatePreferenceSources } = await collectAgentMemoryEvidence(deps, job)
+export async function prepareAgentMemoryCapture(deps: RoomRuntimeDeps, job: AgentMemoryCapture,
+  evidence?: Awaited<ReturnType<typeof collectAgentMemoryEvidence>>): Promise<AgentMemoryCaptureSnapshot> {
+  const { sources, texts, capturedTasks, capturedReviews, actorHint, request, privatePreferenceSources } = evidence ?? await collectAgentMemoryEvidence(deps, job)
   if (!sources.length || !texts.some((item) => item.author !== 'user')) throw new Error('no complete agent evidence to remember')
   let binding = selectedMemoryBinding(deps)
   if (!binding) {
@@ -73,10 +74,10 @@ export function memoryExtractionTimeoutMs(snapshot: AgentMemoryCaptureSnapshot) 
 }
 
 export async function extractAgentMemories(deps: RoomRuntimeDeps, snapshot: AgentMemoryCaptureSnapshot,
-  runId: string, signal: AbortSignal): Promise<AgentMemoryCaptureResult> {
+  runId: string, signal: AbortSignal, assertCaptureEnabled?: () => void): Promise<AgentMemoryCaptureResult> {
   const started = Date.now()
   const { result, error, usage, usedTarget, retryAfterMs } = await executeMemoryExtraction({
-    deps, client: deps.peerModels?.client, binding: snapshot, signal, maxOutputChars: 16_000,
+    deps, client: deps.peerModels?.client, binding: snapshot, signal, assertCaptureEnabled, maxOutputChars: 16_000,
     request: {
       threadId: runId, turnId: runId, systemPrompt: EXTRACTION_SYSTEM_PROMPT, stream: true, maxTokens: 2400,
       history: [{ id: runId, threadId: runId, turnId: runId, kind: 'user_message', role: 'user',

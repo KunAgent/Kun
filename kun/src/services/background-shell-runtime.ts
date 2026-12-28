@@ -41,6 +41,21 @@ export class BackgroundShellRuntime {
 
   constructor(private readonly deps: BackgroundShellRuntimeDeps) {}
 
+  /** Count only the output held in the session map. Never stat or read logs. */
+  memoryStats() {
+    let running = 0
+    let outputUtf8Bytes = 0
+    for (const session of this.sessions.values()) {
+      if (session.status === 'running') running++
+      outputUtf8Bytes += Buffer.byteLength(session.output)
+    }
+    return {
+      sessions: this.sessions.size, running, outputUtf8Bytes,
+      checkpoints: this.updateCheckpoints.size, noticeQueues: this.agentNoticeQueues.size,
+      noticeTimers: this.roomNoticeRetries.size
+    }
+  }
+
   bindAgentLoop(input: { runTurn: RunTurnFn }): void {
     this.runTurn = input.runTurn
   }
@@ -57,6 +72,16 @@ export class BackgroundShellRuntime {
       },
       isDetachedSession: (sessionId) => this.detachedIds.has(sessionId)
     }
+  }
+
+  /** Includes settlement until the completion notice has reached the agent. No output or log reads. */
+  hasPendingContinuation(threadId: string): boolean {
+    if (this.agentNoticeQueues.has(threadId)) return true
+    for (const session of this.sessions.values()) {
+      if (session.threadId === threadId && (this.detachedIds.has(session.id) ||
+        (session.detached && session.status === 'running'))) return true
+    }
+    return false
   }
 
   listSessions(threadId?: string): BackgroundShellRecord[] {

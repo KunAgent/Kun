@@ -134,17 +134,23 @@ describe('turnHasUnverifiedSourceChanges', () => {
     ], 'turn_1')).toBe(false)
   })
 
-  it('clears after a verify_changes run and re-arms on the next source edit', () => {
-    expect(turnHasUnverifiedSourceChanges([
-      result({ id: 'write', toolName: 'write', toolKind: 'file_change', path: 'src/a.ts' }),
-      result({ id: 'verify', toolName: 'verify_changes', toolKind: 'command_execution' })
-    ], 'turn_1')).toBe(false)
+  const write = result({ id: 'write', toolName: 'write', toolKind: 'file_change', path: 'src/a.ts' })
+  const verify = result({ id: 'verify', toolName: 'verify_changes', toolKind: 'command_execution' })
+  const passed = { status: 'passed', checks: [{ exitCode: 0 }], changed_files: ['src/a.ts'], checked_files: ['./src/a.ts'] }
 
-    expect(turnHasUnverifiedSourceChanges([
-      result({ id: 'write', toolName: 'write', toolKind: 'file_change', path: 'src/a.ts' }),
-      result({ id: 'verify', toolName: 'verify_changes', toolKind: 'command_execution' }),
+  it('clears only after successful coverage and re-arms on the next source edit', () => {
+    const checked = [write, { ...verify, output: passed }]
+    expect(turnHasUnverifiedSourceChanges(checked, 'turn_1')).toBe(false)
+    expect(turnHasUnverifiedSourceChanges([...checked,
       result({ id: 'repair', toolName: 'edit', toolKind: 'file_change', path: 'src/a.ts' })
     ], 'turn_1')).toBe(true)
+  })
+
+  it.each([{}, { ...passed, checks: [] }, { ...passed, checks: [{ exitCode: 1 }] },
+    { ...passed, checked_files: undefined }, { ...passed, checked_files: ['other/a.ts'] },
+    { ...passed, changed_files: ['b.ts'] }, { ...passed, status: 'skipped' }
+  ])('does not confuse an attempt with proof: %j', output => {
+    expect(turnHasUnverifiedSourceChanges([write, { ...verify, output }], 'turn_1')).toBe(true)
   })
 
   it('ignores changes from other turns', () => {

@@ -23,6 +23,9 @@ type LooseNode = Node & {
 }
 
 const workHandlers: Record<string, Handle> = {
+  workCalloutMarker(node) {
+    return String((node as LooseNode).value)
+  },
   workRaw(node) {
     return String((node as LooseNode).raw ?? '')
   },
@@ -33,14 +36,20 @@ const workHandlers: Record<string, Handle> = {
 
 /** Rebuild a `callout` node as a `> [!type] title` blockquote. */
 function calloutToBlockquote(node: LooseNode): LooseNode {
-  const marker = `[!${node.calloutTypeRaw ?? node.calloutType ?? 'note'}]${node.title ? ` ${node.title}` : ''}`
-  const markerParagraph: LooseNode = {
-    type: 'paragraph',
-    children: [{ type: 'text', value: marker } as unknown as LooseNode]
+  const raw = node.calloutTypeRaw ?? node.calloutType ?? 'note'
+  const type = node.calloutType ?? raw
+  const spelling = raw.toLowerCase() === type.toLowerCase() ? raw
+    : raw === raw.toUpperCase() ? type.toUpperCase() : type
+  const title = node.title?.replace(/[\r\n]+/g, ' ').trim()
+  // This is Markdown syntax, not text. Only real callouts bypass bracket
+  // escaping; an ordinary quote containing a literal marker stays escaped.
+  const marker: LooseNode = {
+    type: 'workCalloutMarker',
+    value: `[!${spelling}]${title ? ` ${title}` : ''}`
   }
   return {
     type: 'blockquote',
-    children: [markerParagraph, ...(node.children ?? [])]
+    children: [marker, ...(node.children ?? [])]
   }
 }
 
@@ -51,9 +60,7 @@ function expand(node: LooseNode): LooseNode {
 }
 
 /**
- * Deep-expand work-only nodes (`callout`) into portable mdast. The result is
- * safe to feed to `toMarkdown` or to signature-compare against reparsed
- * trees.
+ * Expand callouts into blockquotes for the Work Markdown handlers.
  */
 export function expandWorkNodes<T extends Node>(node: T): T {
   return expand(node as LooseNode) as unknown as T
@@ -74,6 +81,12 @@ const baseOptions = (opts: WorkMarkdownSerializeOptions): ToMarkdownOptions => (
   fences: true,
   listItemIndent: 'one',
   handlers: workHandlers,
+  // Keep the first body paragraph on the very next quoted line. Other
+  // blocks (e.g. thematic breaks) need the normal block boundary.
+  join: [(left, right) => {
+    if ((left.type as string) === 'workCalloutMarker' && right.type === 'paragraph') return 0
+    return undefined
+  }],
   extensions: [
     gfmToMarkdown(),
     mathToMarkdown(),

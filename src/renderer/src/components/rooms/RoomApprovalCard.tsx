@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { ShieldCheck, ChevronDown } from 'lucide-react'
-import { KubaiFolder as Folder, KubaiTerminal as Terminal } from '../icons/kubai-main-icons'
+import { ChevronDown, Folder, ShieldCheck, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { RoomApprovalView } from '@shared/room-approval-presentation'
 import { roomApprovalPresentation } from '@shared/room-approval-presentation'
@@ -23,8 +22,8 @@ export function RoomApprovalCard({ approval, onUpdated }: { approval: RoomApprov
   return <section className="room-approval-card" aria-label={t('roomApprovalTitle')}>
     <header><span className="room-approval-icon"><ShieldCheck size={18} /></span><div><strong>{t('roomApprovalTitle')}</strong><small>{t('roomApproval_' + data.kind)} · {data.tool}</small></div></header>
     <pre className="room-approval-command" tabIndex={0}><Terminal size={14} aria-hidden /><code>{data.content}</code></pre>
-    {data.workspace ? <p className="room-approval-workspace"><Folder size={13} /><span title={data.workspace}>{data.workspace}</span></p> : null}
-    <footer><details><summary>{t('roomApprovalDetails')}<ChevronDown size={12} /></summary><p>{data.details}</p></details>
+    {data.workspace ? <p className="room-approval-workspace"><Folder size={14} /><span title={data.workspace}>{data.workspace}</span></p> : null}
+    <footer><details><summary>{t('roomApprovalDetails')}<ChevronDown size={14} /></summary><p>{data.details}</p></details>
       <button type="button" disabled={busy} onClick={(event) => runTrustedUserActivation(event, () => void decide('deny'))}>{t('roomsDeny')}</button>
       <button type="button" className="room-approval-allow" disabled={busy} onClick={(event) => runTrustedUserActivation(event, () => void decide('allow'))}>{t(busy ? 'roomsLoading' : 'roomApprovalReviewAllow')}</button></footer>
     {error ? <p role="alert" className="rooms-run-error">{error}</p> : null}

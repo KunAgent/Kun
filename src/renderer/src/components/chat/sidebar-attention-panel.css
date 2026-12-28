@@ -15,7 +15,19 @@
   opacity: 1;
 }
 
-@container (max-width: 215px) {
+/* Keep the labeled action where it fits, otherwise use its icon and tooltip. */
+@container (max-width: 290px) {
+  .sidebar-attention-read-label:not(:lang(zh)) {
+    display: none;
+  }
+
+  .sidebar-attention-read:not(:lang(zh)) {
+    width: 28px;
+    padding-inline: 0;
+  }
+}
+
+@container (max-width: 248px) {
   .sidebar-attention-read-label {
     display: none;
   }
@@ -23,6 +35,37 @@
   .sidebar-attention-read {
     width: 28px;
     padding-inline: 0;
+  }
+}
+
+@container (max-width: 210px) {
+  .sidebar-attention-heading {
+    column-gap: 3px;
+    padding-inline: 0;
+  }
+
+  .sidebar-attention-heading > svg {
+    display: none;
+  }
+
+  .sidebar-attention-count {
+    padding-inline: 0;
+    background: transparent;
+  }
+
+  .sidebar-attention-panel li > button {
+    column-gap: 4px;
+  }
+}
+
+@container (max-width: 164px) {
+  /* Keep the reason in the button's accessible name even at the narrowest width. */
+  .sidebar-attention-reason {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
 }
 

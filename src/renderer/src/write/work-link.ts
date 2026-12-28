@@ -8,21 +8,24 @@ import {
   resolveWriteMarkdownResourcePath
 } from '@shared/write-markdown-resource'
 
+import { workHeadingSlug, workLineRange } from './work-headings'
+export { workHeadingSlug } from './work-headings'
+
 export type WorkLinkTarget =
   | { kind: 'external'; url: string }
   | { kind: 'anchor'; slug: string }
-  | { kind: 'workspace-file'; path: string; slug?: string; line?: number; page?: number }
+  | { kind: 'workspace-file'; path: string; slug?: string; line?: number; lineEnd?: number; page?: number }
   | { kind: 'invalid'; reason: string }
 
-/** GitHub-compatible heading slug: lowercase, punctuation removed,
- * spaces become `-`. Duplicate disambiguation (`-1`) happens at render
- * time, not here. */
-export function workHeadingSlug(heading: string): string {
-  return heading
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-    .replace(/\s+/g, '-')
+export const encodeWorkPath = (value: string): string => value.split('/').map((part) =>
+  encodeURIComponent(part).replaceAll('(', '%28').replaceAll(')', '%29')).join('/')
+
+export function relativeWorkLink(from: string, to: string): string {
+  const parts = normalizeSlashes(from).split('/').slice(0, -1)
+  const dest = normalizeSlashes(to).split('/')
+  let i = 0
+  while (i < parts.length && i < dest.length - 1 && parts[i] === dest[i]) i++
+  return '../'.repeat(parts.length - i) + encodeWorkPath(dest.slice(i).join('/'))
 }
 
 function normalizeSlashes(value: string): string {
@@ -39,7 +42,7 @@ function isInsideRoot(path: string, workspaceRoot: string): boolean {
  * `href` forms handled:
  * - `scheme:…` (`https:`, `mailto:`, …) → external (`file:` is rejected)
  * - `#heading` → in-document anchor
- * - `path`, `path#heading`, `path#L12` → workspace file (resolved against
+ * - `path`, `path#heading`, `path#L12`, `#L1-L2` → workspace file (resolved against
  *   the current file's directory; must stay inside `workspaceRoot`)
  */
 export function resolveWorkLinkTarget(
@@ -50,11 +53,6 @@ export function resolveWorkLinkTarget(
   const value = href.trim()
   if (!value) return { kind: 'invalid', reason: 'empty' }
 
-  if (value.startsWith('#')) {
-    const slug = workHeadingSlug(value.slice(1))
-    return slug ? { kind: 'anchor', slug } : { kind: 'invalid', reason: 'empty-anchor' }
-  }
-
   if (isExplicitWriteResourceUrl(value)) {
     if (value.toLowerCase().startsWith('file:')) {
       return { kind: 'invalid', reason: 'file-url' }
@@ -62,42 +60,42 @@ export function resolveWorkLinkTarget(
     return { kind: 'external', url: value }
   }
 
-  if (!filePath || !workspaceRoot) {
-    return { kind: 'invalid', reason: 'no-workspace' }
-  }
-
   const [pathnamePart, hashPart] = value.split('#', 2)
-  const pathname = pathnamePart.trim()
-  let slug: string | undefined
-  let line: number | undefined
-  let page: number | undefined
-  if (hashPart) {
-    const lineMatch = hashPart.match(/^L(\d+)$/)
-    const pageMatch = hashPart.match(/^page=(\d+)$/)
-    if (lineMatch) {
-      line = Number.parseInt(lineMatch[1], 10)
-    } else if (pageMatch) {
-      // R3.2 citation links: `papers/<unit>/<pdf>#page=N` deep-links into
-      // the reader's PDF at page N.
-      page = Number.parseInt(pageMatch[1], 10)
-    } else {
-      slug = workHeadingSlug(hashPart)
-    }
+  const pathname = pathnamePart.split('?')[0].trim()
+  const fragment = decodeURIComponentSafe(hashPart ?? '')
+  const range = workLineRange(fragment)
+  if (range === null) return { kind: 'invalid', reason: 'invalid-line' }
+  if (!pathname && !range) {
+    const slug = workHeadingSlug(fragment)
+    return slug ? { kind: 'anchor', slug } : { kind: 'invalid', reason: 'empty-anchor' }
   }
+  if (!filePath || !workspaceRoot) return { kind: 'invalid', reason: 'no-workspace' }
+  if (!isInsideRoot(filePath, workspaceRoot)) return { kind: 'invalid', reason: 'outside-workspace' }
+  if (!pathname && range) return { kind: 'workspace-file', path: filePath, ...range }
 
-  if (!pathname) {
-    return slug ? { kind: 'anchor', slug } : { kind: 'invalid', reason: 'empty' }
+  const pageMatch = fragment.match(/^page=(\d+)$/)
+  const page = pageMatch ? Number(pageMatch[1]) : undefined
+  const slug = hashPart !== undefined && !range && !pageMatch ? workHeadingSlug(fragment) : undefined
+  if (slug === '') return { kind: 'invalid', reason: 'empty-anchor' }
+
+  // A copied heading is repository-relative; ordinary links are relative
+  // to the source file. Split first so a literal %23 in a filename survives.
+  const decoded = decodeURIComponentSafe(pathname)
+  if (/\\|:|\p{Cc}|^\/\//u.test(decoded)) return { kind: 'invalid', reason: 'unresolvable' }
+  const root = normalizeSlashes(workspaceRoot).replace(/\/+$/, '')
+  const parts = decoded.startsWith('/') ? [] : normalizeSlashes(filePath).slice(root.length + 1).split('/').slice(0, -1)
+  for (const part of decoded.split('/')) {
+    if (!part || part === '.') continue
+    if (part !== '..') parts.push(part)
+    else if (!parts.length) return { kind: 'invalid', reason: 'outside-workspace' }
+    else parts.pop()
   }
-
-  const resolved = resolveWriteMarkdownResourcePath(
-    decodeURIComponentSafe(pathname) + (hashPart ? '' : ''),
-    filePath
-  )
+  const resolved = parts.length ? `${root}/${parts.join('/')}` : undefined
   if (!resolved) return { kind: 'invalid', reason: 'unresolvable' }
   if (!isInsideRoot(resolved, workspaceRoot)) {
     return { kind: 'invalid', reason: 'outside-workspace' }
   }
-  return { kind: 'workspace-file', path: resolved, slug, line, page }
+  return { kind: 'workspace-file', path: resolved, slug, ...range, page }
 }
 
 function decodeURIComponentSafe(value: string): string {

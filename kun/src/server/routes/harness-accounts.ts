@@ -24,8 +24,8 @@ function accountsFor(snapshot: ModelConnectionSnapshot, id: ManagedHarnessAccoun
   return {
     revision: snapshot.revision,
     accounts: snapshot.providers.filter(({ kind }) => kind === HARNESS_ACCOUNT_SOURCES[id].kind)
-      .map(({ id, name, enabled, configured, credentialStatus, models }) => ({
-        id, name, enabled, credentialStatus: credentialStatus ?? (configured ? 'ready' : 'missing'), models,
+      .map(({ id, accountId, name, enabled, configured, credentialStatus, models }) => ({
+        id, accountId, name, enabled, credentialStatus: credentialStatus ?? (configured ? 'ready' : 'missing'), models,
         ...(probed?.accountId === id ? { modelInfo: probed.modelInfo.filter((model) => models.includes(model.id))
           .map(({ id, displayName, isDefault, reasoningEfforts }) => ({ id, displayName, isDefault, reasoningEfforts })) } : {})
       }))

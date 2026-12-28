@@ -294,9 +294,9 @@ describe('design workspace store', () => {
     expect(storage.get('kun.design.aiRailCollapsed.v1')).toBe('0')
   })
 
-  it('new 画布 nest under the active 设计稿 directory', () => {
+  it('new 画布 nest under the active 设计稿 directory', async () => {
     const id = useDesignWorkspaceStore.getState().createDocument('Second')
-    const { artifactId, relativePath } = useDesignWorkspaceStore.getState().prepareHtmlTurn('A landing page')
+    const { artifactId, relativePath } = await useDesignWorkspaceStore.getState().prepareHtmlTurn('A landing page')
     expect(relativePath).toBe(`.kun-design/${id}/${artifactId}/v1.html`)
     expect(useDesignWorkspaceStore.getState().artifacts.map((a) => a.id)).toContain(artifactId)
   })

@@ -10,6 +10,7 @@ import { harnessExecutableIdentity } from './harness-executable-identity.js'
  * indistinguishable empty list.
  */
 import { tmpdir } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { AcpConnection } from '../runtime/acp/acp-connection.js'
 import { AcpClientHost } from '../runtime/acp/acp-client-host.js'
 import { applyAcpSessionModel, parseAcpLegacyModels, type AcpLegacyModels } from '../runtime/acp/acp-legacy-models.js'
@@ -99,6 +100,7 @@ function retryable(reason: HarnessModelCatalogError): boolean {
 }
 
 export class AcpModelProbe {
+  private readonly shutdown = new AbortController()
   private readonly generations = new Map<string, number>()
   /**
    * Invalidate one harness (or every harness when omitted). In-flight probes
@@ -106,15 +108,14 @@ export class AcpModelProbe {
    * processes for the same request.
    */
   invalidate(id?: string): void {
+    const matches = (key: string) => id === undefined || harnessOfKey(key) === id
     if (id === undefined) {
-      for (const key of new Set([...this.generations.keys(), ...[...this.cache.keys()].map(harnessOfKey)])) this.bump(key)
-      this.cache.clear()
-      return
-    }
-    this.bump(id)
-    for (const key of [...this.cache.keys()]) if (harnessOfKey(key) === id) this.cache.delete(key)
-    // An explicit refresh gets a fresh process (for example after a login).
-    for (const [key, entry] of [...this.connections]) if (harnessOfKey(key) === id && entry.users === 0) this.drop(key, entry)
+      // A first lookup may still be connecting, with no cache row yet.
+      const keys = [...this.cache.keys(), ...this.pending.keys(), ...this.connections.keys(), ...this.connecting.keys()]
+      for (const name of new Set(keys.map(harnessOfKey))) this.bump(name)
+    } else this.bump(id)
+    for (const key of this.cache.keys()) if (matches(key)) this.cache.delete(key)
+    for (const [key, entry] of this.connections) if (matches(key) && !entry.users) void this.drop(key, entry)
   }
 
   /** Store a catalog another session already read (the readiness handshake). */
@@ -127,13 +128,19 @@ export class AcpModelProbe {
     this.store(baseKey, merged, this.deps.cacheMs ?? ACP_MODEL_PROBE_CACHE_MS)
     this.failures.delete(baseKey)
     this.lastGood.set(baseIdentity, merged)
+    // Supersede only lookups already running for this launch and generation.
+    // Do not invalidate the warm process or block later effort discovery.
+    for (const lookup of this.pending.values()) {
+      if (lookup.baseKey === baseKey) lookup.seed = merged
+    }
     // A real session is the cheapest way to learn ACP's per-model options;
     // keep that catalog for pickers and across restarts like a live probe.
     this.deps.onCatalog?.(definition, merged)
   }
 
-  /** Close every warm probe process (runtime shutdown). */
+  /** Stop launches, handshakes, delayed retries and already pooled processes. */
   dispose(): void {
+    this.shutdown.abort()
     for (const [key, entry] of [...this.connections]) this.drop(key, entry)
   }
   fetchedAt(definition: HarnessDefinition, selectedModel?: string): string | undefined {
@@ -144,7 +151,11 @@ export class AcpModelProbe {
     string,
     { expiresAt: number; fetchedAt?: number; catalog: HarnessModelCatalog }
   >()
-  private readonly pending = new Map<string, Promise<HarnessModelCatalog>>()
+  private readonly pending = new Map<string, {
+    baseKey: string
+    seed?: HarnessModelCatalog
+    task: Promise<HarnessModelCatalog>
+  }>()
   /** Consecutive failed probes per cache key, for the failure backoff. */
   private readonly failures = new Map<string, number>()
   /**
@@ -188,17 +199,26 @@ export class AcpModelProbe {
   /** Never throws; a failure returns no models plus its categorical `error`. */
   async probeCatalog(definition: HarnessDefinition, selectedModel?: string,
     options: AcpModelProbeOptions = {}): Promise<HarnessModelCatalog> {
+    if (this.shutdown.signal.aborted) return { models: [], modelInfo: [], error: { code: 'unavailable' } }
     const key = this.cacheKey(definition, selectedModel)
     const cached = this.cache.get(key)
     if (cached && cached.expiresAt > this.nowMs() && (selectedModel || acpCatalogHasAllModelEfforts(definition, cached.catalog))) {
       return cached.catalog
     }
     const inFlight = this.pending.get(key)
-    if (inFlight) return inFlight
+    if (inFlight) return inFlight.seed ?? inFlight.task
     const started = this.nowMs()
-    const task = this.probeWithRetry(definition, selectedModel, options.keepWarm !== false)
+    const baseKey = selectedModel ? this.cacheKey(definition) : key
+    const superseded = (): HarnessModelCatalog | undefined => {
+      if (this.shutdown.signal.aborted || this.cacheKey(definition, selectedModel) !== key) {
+        return { models: [], modelInfo: [], error: { code: 'unavailable' } }
+      }
+      return this.pending.get(key)?.seed
+    }
+    const task = this.probeWithRetry(definition, selectedModel, options.keepWarm !== false, () => !superseded())
       .then((rawCatalog) => {
-        const baseKey = this.cacheKey(definition)
+        const replacement = superseded()
+        if (replacement) return replacement
         const baseIdentity = this.identityKey(definition)
         const previousBase = this.cache.get(baseKey)?.catalog.modelInfo ?? this.lastGood.get(baseIdentity)?.modelInfo
         const catalog = !selectedModel ? mergeCatalogModelEfforts(rawCatalog, previousBase) : rawCatalog
@@ -223,6 +243,8 @@ export class AcpModelProbe {
         return catalog
       })
       .catch((error: unknown) => {
+        const replacement = superseded()
+        if (replacement) return replacement
         // A failed probe is cached briefly so polling does not hammer a
         // broken binary; an explicit refresh invalidates it immediately.
         const reason = acpModelProbeError(error)
@@ -236,21 +258,22 @@ export class AcpModelProbe {
         return catalog
       })
       .finally(() => {
-        if (this.pending.get(key) === task) this.pending.delete(key)
+        if (this.pending.get(key)?.task === task) this.pending.delete(key)
       })
-    this.pending.set(key, task)
+    this.pending.set(key, { baseKey, task })
     return task
   }
 
   private async probeWithRetry(definition: HarnessDefinition, selectedModel: string | undefined,
-    keepWarm: boolean): Promise<HarnessModelCatalog> {
+    keepWarm: boolean, current: () => boolean): Promise<HarnessModelCatalog> {
     try {
       return await this.probeUncached(definition, selectedModel, keepWarm)
     } catch (error) {
       const reason = acpModelProbeError(error)
-      if (!retryable(reason)) throw error
+      if (!current() || !retryable(reason)) throw error
       const delay = this.deps.retryDelayMs ?? ACP_PROBE_RETRY_DELAY_MS
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+      if (delay > 0) await sleep(delay, undefined, { signal: this.shutdown.signal })
+      if (!current()) throw error
       return this.probeUncached(definition, selectedModel, keepWarm)
     }
   }
@@ -310,13 +333,19 @@ export class AcpModelProbe {
   }
 
   private async acquire(definition: HarnessDefinition): Promise<{ conn: AcpConnection; release(healthy: boolean, keepWarm?: boolean): Promise<void> }> {
-    const key = this.identityKey(definition)
+    this.shutdown.signal.throwIfAborted()
+    // Model details share the base process, but never across an explicit refresh.
+    const key = this.cacheKey(definition)
     let entry = this.connections.get(key)
     if (entry?.conn.closed) { this.drop(key, entry); entry = undefined }
     if (!entry) {
       let pending = this.connecting.get(key)
       if (!pending) {
-        pending = this.connect(definition).then((conn) => {
+        pending = this.connect(definition).then(async (conn) => {
+          if (this.shutdown.signal.aborted || this.cacheKey(definition) !== key) {
+            await conn.close().catch(() => undefined)
+            throw new AcpModelProbeFailure({ code: 'unavailable' })
+          }
           const created: PooledProbe = { conn, users: 0 }
           this.connections.set(key, created)
           conn.onExit(() => this.drop(key, created))
@@ -335,7 +364,7 @@ export class AcpModelProbe {
       released = true
       leased.users -= 1
       // Another lookup still using the process keeps it; the last one decides.
-      if (!healthy || (!keepWarm && leased.users === 0)) return this.drop(key, leased)
+      if (!healthy || (leased.users === 0 && (!keepWarm || this.cacheKey(definition) !== key))) return this.drop(key, leased)
       if (leased.users === 0 && this.connections.get(key) === leased) {
         leased.timer = setTimeout(() => this.drop(key, leased), this.deps.idleMs ?? ACP_PROBE_IDLE_MS)
         leased.timer.unref?.()
@@ -351,7 +380,9 @@ export class AcpModelProbe {
       definition,
       this.deps.resolveSecretEnv
     )
+    const { signal } = this.shutdown
     const process = await startAcpProcess({
+      signal,
       harnessId: definition.id,
       command,
       args: definition.launch?.args ?? [],
@@ -368,12 +399,17 @@ export class AcpModelProbe {
     // Fail-closed mediation host: any fs/terminal/permission request the agent
     // issues during session/new gets a sessionUnavailable error.
     new AcpClientHost().attach(conn)
+    const cancel = () => { void conn.close().catch(() => undefined) }
+    signal.addEventListener('abort', cancel, { once: true })
     try {
+      signal.throwIfAborted()
       await conn.initialize({ fileWrites: definition.acpClientWrites !== false })
       return conn
     } catch (error) {
       await conn.close().catch(() => undefined)
       throw error
+    } finally {
+      signal.removeEventListener('abort', cancel)
     }
   }
 

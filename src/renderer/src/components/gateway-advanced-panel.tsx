@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import type { TFunction } from 'i18next'
 import { KeyRound, ShieldAlert } from 'lucide-react'
 import type { ReactElement, ReactNode } from 'react'
@@ -33,8 +34,9 @@ export function GatewayAdvancedPanel({ t, settings, onChange, active, credential
   keyPending: boolean
   onKeyAction: (action: KeyAction) => void
 }): ReactElement {
-  const revoke = (): void => {
-    if (typeof globalThis.confirm === 'function' && !globalThis.confirm(t('gatewaySetup.confirmRevokeKey'))) return
+  const revoke = async (): Promise<void> => {
+    if (!await confirmDialog(t('gatewaySetup.confirmRevokeKey', { name: settings.localGateway.name || 'Kun' }),
+      t('gatewaySetup.revokeKeyDetail'), t('gatewaySetup.revokeKey'), { presentation: 'revoke' })) return
     onKeyAction('revoke')
   }
   return <div className="grid min-w-0 gap-4" data-gateway-advanced>

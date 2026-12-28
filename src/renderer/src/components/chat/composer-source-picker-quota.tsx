@@ -51,8 +51,8 @@ export function QuotaRefresh({ state, current, zh }: { state: SourceQuotaState; 
   </button>
 }
 
-export function SourceDetail({ source, quota, state, model, language }: {
-  source: ComposerSource; quota: Quota; state: SourceQuotaState; model?: string; language: string
+export function SourceDetail({ source, quota, state, model, language, used }: {
+  source: ComposerSource; quota: Quota; state: SourceQuotaState; model?: string; language: string; used?: boolean
 }) {
   const zh = language.startsWith('zh')
   return <div className="ds-src-body">
@@ -60,7 +60,7 @@ export function SourceDetail({ source, quota, state, model, language }: {
       <small>{source.agentLabel}{model && ` · ${model}`}</small></div><QuotaLabel quota={quota} state={state} /></div>
     {quota.metrics.map((metric, index) => <div key={index} className="ds-src-metric">
       <div><span>{metric.label}</span><strong>{metric.value}</strong></div>
-      {metric.percent != null && <meter min={0} max={100} low={15} high={30} optimum={100} value={metric.percent} aria-label={metric.label} />}
+      {metric.percent != null && <meter min={0} max={100} low={used ? 70 : 15} high={used ? 85 : 30} optimum={used ? 0 : 100} value={metric.percent} aria-label={metric.label} />}
       {metric.resetsAt && <small>{zh ? '重置时间：' : 'Resets '}{stamp(metric.resetsAt, language)}</small>}
     </div>)}
     {quota.note && <p className="ds-src-note" data-warning={state.failed || state.stale}>{quota.note}</p>}

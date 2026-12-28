@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { createWriteStream, type WriteStream } from 'node:fs'
+import { closeSync, createWriteStream, fstatSync, openSync, statfsSync, writeSync, type Stats } from 'node:fs'
+import { lstat, unlink } from 'node:fs/promises'
+import { ShellOutputStream } from '../../services/background-shell-output-stream.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TextDecoder } from 'node:util'
@@ -12,6 +14,7 @@ export type OutputAccumulatorSnapshot = {
   content: string
   truncation: OutputAccumulatorTruncation
   fullOutputPath?: string
+  outputError?: string
 }
 
 export type OutputAccumulatorOptions = {
@@ -24,7 +27,14 @@ export type OutputAccumulatorOptions = {
    * bounded persistent writer and must disable it.
    */
   persistFullOutput?: boolean
+  /** Legacy push-only exec operations have no pause/resume protocol. */
+  synchronousSpill?: boolean
 }
+
+// Keep the same free-space reserve as history repair. This is not a log size
+// limit: probe again throughout long commands, including on shared volumes.
+const DISK_RESERVE = 512 * 1024 * 1024
+const PROBE_INTERVAL = 8 * 1024 * 1024
 
 type OutputTextEncoding = 'utf-8' | 'utf-16le'
 
@@ -152,8 +162,13 @@ export class OutputAccumulator {
   private finished = false
 
   private tempFilePath: string | undefined
-  private tempFileStream: WriteStream | undefined
-  private tempFileFailed = false
+  private readonly synchronousSpill: boolean
+  private tempFileStream?: ShellOutputStream
+  private syncFd?: number
+  private ownedFile?: Stats
+  private spillError?: Error
+  private closing?: Promise<void>
+  private probeRemaining = 0
 
   constructor(options: OutputAccumulatorOptions) {
     this.maxLines = options.maxLines
@@ -161,18 +176,16 @@ export class OutputAccumulator {
     this.maxRollingBytes = Math.max(this.maxBytes * 2, 1)
     this.tempFilePrefix = options.tempFilePrefix
     this.persistFullOutput = options.persistFullOutput ?? true
+    this.synchronousSpill = options.synchronousSpill ?? false
   }
 
-  append(data: Buffer): void {
+  append(data: Buffer): Promise<void> | undefined {
     if (this.finished) throw new Error('Cannot append to a finished output accumulator')
     this.totalRawBytes += data.length
     this.appendDecodedBytes(data, false)
-    if (this.persistFullOutput && (this.tempFileStream || this.shouldUseTempFile())) {
-      this.ensureTempFile()
-      this.tempFileStream?.write(data)
-    } else if (this.persistFullOutput && data.length > 0) {
-      this.rawChunks.push(data)
-    }
+    if (!this.persistFullOutput || !data.length || this.spillError || this.tempFileStream?.error) return
+    if (this.tempFilePath || this.shouldUseTempFile()) return this.spill(data)
+    this.rawChunks.push(data)
   }
 
   finish(): void {
@@ -182,7 +195,8 @@ export class OutputAccumulator {
     if (this.decoder) {
       this.appendDecodedText(this.decoder.decode())
     }
-    if (this.persistFullOutput && this.shouldUseTempFile()) this.ensureTempFile()
+    if (this.persistFullOutput && !this.tempFilePath && this.shouldUseTempFile()) this.spill()
+    this.rawChunks = []
   }
 
   snapshot(options: { persistIfTruncated?: boolean } = {}): OutputAccumulatorSnapshot {
@@ -204,31 +218,45 @@ export class OutputAccumulator {
       maxLines: this.maxLines,
       maxBytes: this.maxBytes
     }
-    if (this.persistFullOutput && options.persistIfTruncated && truncation.truncated) this.ensureTempFile()
+    if (this.persistFullOutput && !this.tempFilePath && options.persistIfTruncated && truncated) this.spill()
+    const error = this.spillError ?? this.tempFileStream?.error
     return {
       content: truncation.content,
       truncation,
-      fullOutputPath: this.tempFilePath
+      fullOutputPath: error || !this.ownedFile ? undefined : this.tempFilePath,
+      ...(error ? { outputError: `Full output unavailable: ${error.message}` } : {})
     }
   }
 
-  async closeTempFile(): Promise<void> {
-    if (!this.tempFileStream) return
-    const stream = this.tempFileStream
-    this.tempFileStream = undefined
-    if (stream.destroyed || stream.writableEnded) return
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        stream.off('error', done)
-        stream.off('finish', done)
-        stream.off('close', done)
-        resolve()
-      }
-      stream.once('error', done)
-      stream.once('finish', done)
-      stream.once('close', done)
-      stream.end()
-    })
+  /** Interrupt a pending drain on cancellation. Still await close before
+   * checking ownership and unlinking: open or a filesystem write may be in flight. */
+  abortTempFile(): void {
+    this.failSpill(new Error('output capture cancelled'))
+  }
+
+  closeTempFile(): Promise<void> {
+    return this.closing ??= this.closeSpill()
+  }
+
+  private async closeSpill(): Promise<void> {
+    if (this.syncFd !== undefined) {
+      try { closeSync(this.syncFd) } catch (error) { this.failSpill(error) }
+      this.syncFd = undefined
+    }
+    await this.tempFileStream?.close()
+    if (this.spillError || this.tempFileStream?.error) await this.discardTempFile()
+  }
+
+  /** Only an unpublished, exclusively created file belonging to this call. */
+  async discardTempFile(): Promise<void> {
+    const path = this.tempFilePath
+    const owned = this.ownedFile
+    if (!path || !owned) return
+    this.tempFilePath = undefined
+    const current = await lstat(path).catch(() => undefined)
+    if (current?.isFile() && current.dev === owned.dev && current.ino === owned.ino) {
+      await unlink(path).catch(() => undefined)
+    }
   }
 
   getLastLineBytes(): number {
@@ -331,29 +359,54 @@ export class OutputAccumulator {
     )
   }
 
-  private ensureTempFile(): void {
-    if (this.tempFilePath || this.tempFileFailed) return
+  private failSpill(error: unknown): void {
+    this.spillError ??= error instanceof Error ? error : new Error(String(error))
+    this.tempFileStream?.fail(error)
+    this.rawChunks = []
+  }
+
+  private spill(data?: Buffer): Promise<void> | undefined {
+    if (this.spillError || this.closing) return
     try {
-      const path = defaultTempFilePath(this.tempFilePrefix)
-      const stream = createWriteStream(path)
-      stream.on('error', () => {
-        this.tempFileFailed = true
-        this.tempFilePath = undefined
-        if (this.tempFileStream === stream) this.tempFileStream = undefined
-        stream.destroy()
-      })
-      this.tempFilePath = path
-      this.tempFileStream = stream
-      for (const chunk of this.rawChunks) {
-        if (this.tempFileFailed || !this.tempFileStream) break
-        this.tempFileStream.write(chunk)
+      if (this.rawChunks.length) {
+        if (data) this.rawChunks.push(data)
+        data = Buffer.concat(this.rawChunks)
+        this.rawChunks = []
       }
-      this.rawChunks = []
-    } catch {
-      this.tempFileFailed = true
-      this.tempFilePath = undefined
-      this.tempFileStream = undefined
-      this.rawChunks = []
+      if (!data?.length) return
+      if (this.probeRemaining < data.length) {
+        const { bavail, bsize } = statfsSync(tmpdir())
+        const available = bavail * bsize - DISK_RESERVE
+        if (available < data.length) throw new Error('ENOSPC: temporary storage reserve reached')
+        this.probeRemaining = Math.min(available, Math.max(data.length, PROBE_INTERVAL))
+      }
+      this.probeRemaining -= data.length
+      if (!this.tempFilePath) {
+        const path = defaultTempFilePath(this.tempFilePrefix)
+        this.tempFilePath = path
+        if (this.synchronousSpill) {
+          this.syncFd = openSync(path, 'wx', 0o600)
+          this.ownedFile = fstatSync(this.syncFd)
+        } else {
+          const stream = createWriteStream(path, { flags: 'wx', mode: 0o600 })
+          this.tempFileStream = new ShellOutputStream(stream)
+          stream.once('open', fd => {
+            try { this.ownedFile = fstatSync(fd) } catch (error) { this.failSpill(error) }
+          })
+        }
+      }
+      if (this.syncFd !== undefined) {
+        let offset = 0
+        while (offset < data.length) {
+          const written = writeSync(this.syncFd, data, offset, data.length - offset)
+          if (!written) throw new Error('EIO: empty temporary file write')
+          offset += written
+        }
+        return
+      }
+      return this.tempFileStream?.write(data)
+    } catch (error) {
+      this.failSpill(error)
     }
   }
 }

@@ -11,6 +11,7 @@ import i18n from '../i18n'
 import type { BrowserStorageLike } from '../lib/browser-storage'
 import { saveQueuedMessagesForThread } from './queued-message-persistence'
 import { clearThreadSnapshotCache } from './thread-snapshot-cache'
+import { rememberThreadComposerSpeed } from './thread-composer-speed'
 import {
   emptyRemovedCodeWorkspacesRegistry,
   rememberRemovedCodeWorkspace
@@ -433,9 +434,13 @@ describe('chat-store-thread-actions queued messages', () => {
     // keep it in sync like persistActiveQueuedMessages does in production.
     saveQueuedMessagesForThread('thr_a', state.queuedMessages)
 
+    Object.assign(state, rememberThreadComposerSpeed('thr_a', 'priority'))
     await actions.selectThread('thr_b')
+    expect(state).toMatchObject({ composerSpeedTier: 'standard', composerFastMode: false })
+    Object.assign(state, rememberThreadComposerSpeed('thr_b', 'ultrafast'))
     state.composerOrchestration = 'direct'
     await actions.selectThread('thr_a')
+    expect(state).toMatchObject({ composerSpeedTier: 'priority', composerFastMode: true })
 
     expect(getThreadDetail).toHaveBeenCalledTimes(1)
     expect(getThreadDetail).toHaveBeenCalledWith('thr_b', {

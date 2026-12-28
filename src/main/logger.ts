@@ -1,6 +1,8 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { appendFile, mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DEFAULT_LOG_RETENTION_DAYS } from '../shared/app-settings'
+import { setDesktopFatalLogWriter } from './desktop-fatal-log'
 
 export type LogLevel = 'error' | 'warn' | 'info'
 export type ManagedLogFilePrefix = 'deepseek-gui' | 'kun'
@@ -28,6 +30,14 @@ function logFileName(prefix: ManagedLogFilePrefix, timestamp: Date): string {
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${prefix}-${timestamp.getFullYear()}-${pad(timestamp.getMonth() + 1)}-${pad(timestamp.getDate())}.log`
 }
+
+// app.exit() cannot wait for appendManagedLogLine. Use the same daily file
+// and live preferences so normal retention also applies to the last record.
+setDesktopFatalLogWriter((timestamp, line) => {
+  if (!cfg.enabled || !cfg.dir) return
+  mkdirSync(cfg.dir, { recursive: true })
+  appendFileSync(join(cfg.dir, logFileName('kun', timestamp)), line, 'utf8')
+})
 
 function isManagedLogFile(entry: string): boolean {
   return MANAGED_LOG_FILE_PREFIXES.some(

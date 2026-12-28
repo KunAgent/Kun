@@ -44,7 +44,7 @@ export function createAgentSdkToolRuntimeDeps(
 
     async decideToolApproval(threadId, turnId, toolName, input, signal): Promise<ToolApprovalDecision> {
       if (['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList'].includes(toolName)) {
-        return { allow: false, message: 'SDK-local task state is retired. Use the Kun task_create/task_update/task_get/task_list tools.' }
+        return { allow: false, message: 'SDK-local task state is retired. Use only tools advertised for this turn.' }
       }
       // Bridged Kun tools perform their own per-tool policy check through the
       // LocalToolHost context above; asking here too would create two prompts.

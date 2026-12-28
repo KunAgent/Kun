@@ -9,12 +9,12 @@ import type {
   WritePromptDisplayQuote,
   WritePromptDisplayRetrieval
 } from '../../write/quoted-selection'
-import { formatDuration } from './message-timeline-tools'
 import type { PlanBuildOrchestration } from '../../plan/plan-build'
 import type { GuiPlanToolMeta } from '../../plan/plan-tool'
 import { PlanBuildActions } from '../plan/PlanBuildActions'
 import { WritePromptOfficeDocumentCard } from './WritePromptOfficeDocumentCard'
 
+export { WorkMetaRow } from './WorkMetaRow'
 export { TurnChangeSummary } from './TurnChangeSummary'
 
 /**
@@ -189,69 +189,6 @@ export function ReviewSummaryCard({ review }: { review: ReviewBlock }): ReactEle
   )
 }
 
-/** Turn-level work metadata disclosure. Details stay collapsed until the user opens them. */
-export function WorkMetaRow({
-  summary,
-  processing,
-  durationMs,
-  expanded,
-  onToggle,
-  collapsible = true
-}: {
-  summary?: string
-  processing: boolean
-  durationMs?: number
-  expanded: boolean
-  onToggle: () => void
-  collapsible?: boolean
-}): ReactElement {
-  const { t } = useTranslation('common')
-
-  // The row describes this turn's process log, not the whole task: a finished
-  // reply can still leave background work running.
-  const mainLabel = processing
-    ? `${t('processing')}${typeof durationMs === 'number' ? ` · ${formatDuration(durationMs)}` : ''}`
-    : typeof durationMs === 'number'
-      ? t('turnRecordDuration', { duration: formatDuration(durationMs) })
-      : t('turnRecord')
-
-  const content = (
-    <>
-      <span className="tabular-nums">{mainLabel}</span>
-      {summary && <span className="min-w-0 truncate" title={summary}>{summary}</span>}
-      {collapsible ? (
-        expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.8} />
-        ) : (
-          <ChevronRight
-            className="h-3.5 w-3.5 shrink-0 opacity-40 transition group-hover:opacity-65"
-            strokeWidth={1.8}
-          />
-        )
-      ) : null}
-    </>
-  )
-
-  if (!collapsible) {
-    return (
-      <div data-work-meta-row="true" className="flex w-full max-w-full items-center gap-1.5 border-b border-ds-border-muted/70 py-2 text-left text-[15px] font-medium text-ds-muted">
-        {content}
-      </div>
-    )
-  }
-
-  return (
-    <button
-      type="button"
-      data-work-meta-row="true"
-      onClick={onToggle}
-      aria-expanded={expanded}
-      className="group flex w-full max-w-full items-center gap-1.5 border-b border-ds-border-muted/70 py-2 text-left text-[15px] font-medium text-ds-muted transition hover:opacity-85"
-    >
-      {content}
-    </button>
-  )
-}
 
 /**
  * Tiny mono "via <model>" tag rendered above the user message body. Subtle by

@@ -1,4 +1,4 @@
-import { Fragment, useId, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, SquareTerminal, Wrench } from 'lucide-react'
 import {
   KubaiFileText as FileText,
@@ -19,7 +19,6 @@ import {
   type ApprovalDiffRow,
   type ApprovalExtraInput
 } from './approval-card-model'
-import type { ApprovalOptionDescription } from './approval-card-options'
 import { InterruptPreview } from './interrupt-card/interrupt-card-primitives'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -62,14 +61,33 @@ export function ApprovalInlineCode({ text }: { text: string }): ReactElement {
   )
 }
 
-/** Option description with the optional scope rendered as a code chip. */
-export function ApprovalOptionDescriptionText({ description }: { description: ApprovalOptionDescription }): ReactElement {
-  if ('text' in description) return <>{description.text}</>
+/** Keep long reasons accessible without requiring a mouse or a title tooltip. */
+export function ApprovalReason({ text, t }: { text: string; t: Translate }): ReactElement {
+  const id = useId()
+  const ref = useRef<HTMLSpanElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node || expanded) return
+    const measure = (): void => setClipped(node.scrollHeight > node.clientHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [expanded, text])
   return (
     <>
-      {description.before}
-      <code className={CODE_CHIP}>{description.code}</code>
-      {description.after}
+      <span id={id} ref={ref} className={expanded ? 'block' : 'line-clamp-3'}>
+        <ApprovalInlineCode text={text} />
+      </span>
+      {clipped || expanded ? (
+        <button type="button" aria-controls={id} aria-expanded={expanded} data-approval-reason-toggle
+          className="ds-no-drag text-ds-ink underline underline-offset-2" onClick={() => setExpanded(!expanded)}>
+          {expanded ? t('approvalCollapse') : t('approvalExpand')}
+        </button>
+      ) : null}
     </>
   )
 }

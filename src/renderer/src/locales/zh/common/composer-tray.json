@@ -48,6 +48,7 @@
     "runningPlaceholder": "继续输入以排队后续修改…",
     "queueMessage": "加入队列",
     "stopWithShortcut": "停止（Esc）",
+    "stopKeepDraft": "停止本轮，保留草稿",
     "enterToQueue": "回车加入队列"
   }
 }

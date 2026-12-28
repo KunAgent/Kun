@@ -175,8 +175,8 @@
         "structuredStreaming": true,
         "kunTools": true,
         "externalApproval": true,
-        "liveSteering": false,
-        "nativeContextTelemetry": false,
+        "liveSteering": true,
+        "nativeContextTelemetry": true,
         "fork": false
       },
       "base": {
@@ -186,13 +186,11 @@
           },
           "fork": {
             "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk has no native session fork"
+            "reason": "not-implemented"
           },
           "rewind": {
             "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk has no native session rewind"
+            "reason": "not-implemented"
           },
           "structuredStreaming": {
             "supported": true
@@ -204,9 +202,7 @@
             "supported": true
           },
           "sameTurnSteer": {
-            "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk query cannot be steered mid-turn"
+            "supported": true
           },
           "switchModelMidSession": {
             "supported": true
@@ -243,9 +239,7 @@
             "upstreamRef": "agent sdk runs commands directly"
           },
           "nativeContextTelemetry": {
-            "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk does not report context usage"
+            "supported": true
           },
           "imageInput": {
             "supported": true
@@ -266,7 +260,8 @@
         "facts": {
           "sandbox": "native",
           "usageReporting": "exact",
-          "compactionOwner": "harness"
+          "compactionOwner": "harness",
+          "steering": "live"
         }
       },
       "expected": {
@@ -276,13 +271,11 @@
           },
           "fork": {
             "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk has no native session fork"
+            "reason": "not-implemented"
           },
           "rewind": {
             "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk has no native session rewind"
+            "reason": "not-implemented"
           },
           "structuredStreaming": {
             "supported": true
@@ -294,9 +287,7 @@
             "supported": true
           },
           "sameTurnSteer": {
-            "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk query cannot be steered mid-turn"
+            "supported": true
           },
           "switchModelMidSession": {
             "supported": true
@@ -333,9 +324,7 @@
             "upstreamRef": "agent sdk runs commands directly"
           },
           "nativeContextTelemetry": {
-            "supported": false,
-            "reason": "upstream",
-            "upstreamRef": "agent sdk does not report context usage"
+            "supported": true
           },
           "imageInput": {
             "supported": true
@@ -356,7 +345,8 @@
         "facts": {
           "sandbox": "native",
           "usageReporting": "exact",
-          "compactionOwner": "harness"
+          "compactionOwner": "harness",
+          "steering": "live"
         }
       }
     }

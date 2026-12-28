@@ -1,3 +1,4 @@
+import { OPTIONAL_MODEL_SLOT_KEYS } from '@shared/app-settings-kun-slots'
 import {
   isAppLocale,
   DEFAULT_CHECKPOINT_CLEANUP_INTERVAL_DAYS,
@@ -62,14 +63,7 @@ const SETTINGS_DIFF_NO_CHANGE = Symbol('settings-diff-no-change')
 // to the main-process patch merger. Emit the same explicit clear values the
 // settings controls use so persisted overrides are actually removed.
 const SETTINGS_CLEAR_SENTINELS: Readonly<Record<string, string>> = {
-  'agents.kun.smallModel': '',
-  'agents.kun.smallModelProviderId': '',
-  'agents.kun.titleModel': '',
-  'agents.kun.titleProviderId': '',
-  'agents.kun.summaryModel': '',
-  'agents.kun.summaryProviderId': '',
-  'agents.kun.codeReviewModel': '',
-  'agents.kun.codeReviewProviderId': '',
+  ...Object.fromEntries(OPTIONAL_MODEL_SLOT_KEYS.map((key) => [`agents.kun.${key}`, ''])),
   'agents.kun.titleReasoningEffort': 'off',
   'agents.kun.summaryReasoningEffort': 'off',
   'agents.kun.codeReviewReasoningEffort': 'off',

@@ -29,6 +29,11 @@ enum SelfTests {
         }
         rejects(.invalid) { try request(["id": 1, "op": "ping", "data": [:]]).require() }
         check(boolean(1) == nil && boolean(false) == false && integer(true) == nil)
+        let session = Session(life: Lifetime()) { _ in fatalError("unexpected event") }
+        rejects(.invalid) { _ = try session.handle(request(["id": 1, "op": "frame"])) }
+        rejects(.invalid) { _ = try session.handle(request(["id": 2, "op": "frame", "windowId": 0])) }
+        rejects(.invalid) { _ = try session.handle(request(["id": 3, "op": "frame", "windowId": 1, "controls": false])) }
+        rejects(.scope) { _ = try session.handle(request(["id": 4, "op": "frame", "windowId": 1])) }
         check(Policy.maxControls == 256)
         let owner = Instance(pid: 101, bundle: "local.test", launch: Date(timeIntervalSince1970: 400))
         check(owner != Instance(pid: 101, bundle: owner.bundle, launch: owner.launch.addingTimeInterval(1)))
@@ -72,6 +77,12 @@ enum SelfTests {
         }
         let allowed = actions("AXTextField", "标题")
         check(allowed == ["focus", "setText"])
+        check(Policy.containsCode("６５４３２１") && Policy.containsCode("Code 1234"))
+        check(!Policy.containsCode("Item 123"))
+        check(actions("AXTextField", "Description") == allowed)
+        check(actions("AXTextField", "Preset") == allowed)
+        check(actions("AXTextField", "Reset") == [] && actions("AXTextField", "Run Script") == [])
+        check(!Policy.validText("script") && !Policy.validText("reset"))
         check(actions("AXTextField", "标题", false).isEmpty)
         check(actions("AXButton", "Delete").isEmpty && actions("AXButton", "OK").isEmpty)
         check(actions("AXCheckBox", "Show Preview") == ["press"])
@@ -83,6 +94,11 @@ enum SelfTests {
         check(original != control("正文", bounds))
         check(original != control("标题", bounds.offsetBy(dx: 0, dy: 2)))
         check(Set(original.json(5).keys) == ["ref", "role", "label", "enabled", "actions"])
+        check(original.json(5, toggle: true)["toggle"] == nil)
+        let preview = ControlState(role: "AXCheckBox", subrole: "", label: "Show Preview", identifier: "internal",
+                                   frame: bounds, enabled: true, actions: ["press"])
+        check(preview.json(5, toggle: false)["toggle"] as? Bool == false)
+        check(preview.json(5, toggle: true)["toggle"] as? Bool == true)
         for mode in [ObservationMode.guide, .rehearse] {
             var readOnly = Grant(mode: mode)
             try readOnly.mark(5)

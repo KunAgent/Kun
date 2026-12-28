@@ -86,6 +86,24 @@ describe('coordinated active-thread recovery', () => {
   })
   afterEach(() => resetThreadRecoveryCoordinator())
 
+  it('keeps unconfirmed stops locked on ambiguous checks and releases only after a confirmed idle snapshot', async () => {
+    const provider = halfOpenProvider()
+    registryMock.getProvider.mockReturnValue(provider)
+    const test = harness()
+    const turnStop = { threadId: 'thread-recovery', turnId: 'turn_1', phase: 'unconfirmed', userId: 'u1' }
+    Object.assign(test.state(), {
+      currentTurnId: 'turn_1', turnStop, drainQueuedMessages: vi.fn(),
+      queuedMessages: [{ id: 'q', text: 'keep me', deliveryState: 'pending' }]
+    })
+    provider.getThreadDetail.mockResolvedValueOnce({ ...runningDetail(), threadStatus: 'idle', latestTurnId: 'old', latestTurnStatus: 'completed' })
+    await expect(test.actions.recoverActiveTurn({ reason: 'manual_retry' })).resolves.toBe(true)
+    expect(test.state()).toMatchObject({ busy: true, currentTurnId: 'turn_1', turnStop })
+    provider.getThreadDetail.mockResolvedValueOnce({ ...runningDetail(), threadStatus: 'idle', latestTurnStatus: 'aborted' })
+    await expect(test.actions.recoverActiveTurn({ reason: 'manual_retry' })).resolves.toBe(false)
+    expect(test.state()).toMatchObject({ busy: false, turnStop: null, currentTurnId: null,
+      lastSettledTurnId: 'thread-recovery:turn_1', queuedMessages: [{ id: 'q', deliveryState: 'paused' }] })
+  })
+
   it('coalesces concurrent triggers into one timeline read', async () => {
     const detail = deferred<Record<string, unknown>>()
     const provider = {

@@ -53,6 +53,11 @@
   outline-offset: -2px;
 }
 
+.ds-fc-head-icon {
+  flex: none;
+  color: var(--ds-text-faint);
+}
+
 .ds-fc-brand {
   flex: none;
   font-weight: 600;
@@ -66,7 +71,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ds-text-muted);
+  color: var(--ds-text);
 }
 
 .ds-fc-head-trigger:hover .ds-fc-query {
@@ -92,6 +97,10 @@
 
 .ds-fc-meta-warn {
   color: color-mix(in srgb, var(--ds-warning) 62%, var(--ds-text));
+}
+
+.ds-fc-meta-partial {
+  margin-inline-start: 8px;
 }
 
 .ds-fc-meta-danger {
@@ -169,9 +178,10 @@
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
 }
 
-/* Body container & shared path/code isolation. */
+/* Body container & shared path/code isolation, aligned with the title after the icon. */
 .ds-fc-body {
   padding-top: 2px;
+  padding-inline-start: 22px;
 }
 
 /* Isolate repository paths, filenames, and patterns so RTL UI text never flips slashes or ranges. */

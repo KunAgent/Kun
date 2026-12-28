@@ -1,6 +1,7 @@
 import type { DelegatedRuntimeCapabilities } from '../delegated-turn-runtime.js'
 import { utf8PrefixWithinBytes } from '../../shared/utf8-text-blocks.js'
-import type { SdkMessage } from './sdk-protocol.js'
+import type { SdkMessage, SdkQueryResult } from './sdk-protocol.js'
+import type { SdkContextOccupancy } from './sdk-context-occupancy.js'
 import {
   SDK_ASSISTANT_DELTA_EVENT_MAX_BYTES,
   SDK_ASSISTANT_DELTA_EVENT_MAX_DELAY_MS,
@@ -8,15 +9,15 @@ import {
   type SdkAssistantDeltaEvent
 } from './agent-sdk-runtime-items.js'
 
-export function agentSdkCapabilities(): DelegatedRuntimeCapabilities {
+export function agentSdkCapabilities(liveSteering = false): DelegatedRuntimeCapabilities {
   return {
     nativeResume: true,
     structuredStreaming: true,
     kunTools: true,
     roomToolPolicy: true,
     externalApproval: true,
-    liveSteering: false,
-    nativeContextTelemetry: false,
+    liveSteering,
+    nativeContextTelemetry: true,
     fork: false
   }
 }
@@ -59,7 +60,7 @@ export class SdkAssistantDeltaEventCoalescer {
           parts: [],
           bytes: 0
         }
-        this.scheduleFlush()
+        this.scheduleFlush(this.pending.textOffset === 0)
       }
       const prefix = utf8PrefixWithinBytes(
         event.text,
@@ -88,11 +89,11 @@ export class SdkAssistantDeltaEventCoalescer {
     this.cancelTimer()
   }
 
-  private scheduleFlush(): void {
+  private scheduleFlush(first: boolean): void {
     this.timer = setTimeout(() => {
       this.timer = undefined
       this.enqueuePending()
-    }, this.maxDelayMs)
+    }, first ? 0 : this.maxDelayMs)
     this.timer.unref?.()
   }
 
@@ -166,6 +167,22 @@ export class SdkItemDeltaLane {
     this.emittedText += event.text
     return this.emittedText
   }
+}
+
+/** Issue the optional control write synchronously, before ending streaming stdin.
+ * Never hold the terminal result hostage to an older CLI ignoring this request. */
+export async function completeSdkOccupancy(
+  stream: SdkQueryResult, live: SdkContextOccupancy | undefined, signal: AbortSignal
+): Promise<SdkContextOccupancy | undefined> {
+  if (live?.contextWindowTokens || !stream.getContextUsage) return live
+  try {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(300)])
+    const usage = await awaitAbortable(() => stream.getContextUsage!(), deadline)
+    if (!Number.isSafeInteger(usage.maxTokens) || usage.maxTokens <= 0) return live
+    const usedTokens = live?.usedTokens ?? usage.totalTokens
+    if (!Number.isSafeInteger(usedTokens) || usedTokens <= 0) return live
+    return { usedTokens, contextWindowTokens: usage.maxTokens }
+  } catch { return live }
 }
 
 export function sdkResultTurnCount(message: SdkMessage): number {

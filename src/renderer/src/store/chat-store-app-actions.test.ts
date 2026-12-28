@@ -6,15 +6,15 @@ import {
   mergeComposerPickList,
   persistComposerMode,
   persistComposerModel,
-  persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
-  readStoredComposerFastMode,
   readStoredComposerModel,
   readStoredComposerReasoningEffort
 } from './chat-store-helpers'
 import { resetChatGptSubscriptionSpeedCatalogProbeForTests } from '../lib/codex-subscription-speed-catalog'
 import { createAppActions } from './chat-store-app-actions'
+import { createInitialChatStoreState } from './chat-store-initial-state'
+import { readThreadComposerSpeed } from './thread-composer-speed'
 import { useProjectBoardStore } from '../project-board/project-board-store'
 
 const COMPOSER_MODEL_STORAGE_KEY = 'kun.composerModel'
@@ -90,7 +90,6 @@ function buildHarness(fetchModelsResult: FetchModelsResult): {
     i18n: { t: (key: string) => key, changeLanguage: vi.fn(async () => undefined) } as unknown as typeof i18next,
     persistComposerModel,
     persistComposerMode,
-    persistComposerFastMode,
     persistComposerReasoningEffort,
     rememberThreadComposerMode,
     readStoredComposerModel,
@@ -305,20 +304,34 @@ describe('chat-store app actions composer model loading', () => {
     expect(state.composerReasoningEffort).toBe('off')
   })
 
-  it('persists the Fast-mode composer preference', () => {
-    const { actions, state } = buildHarness({
-      ok: true,
-      modelIds: [],
-      modelGroups: []
-    })
-
+  it('keeps Fast and Ultrafast local to each conversation, ignoring the old global setting', () => {
+    localStorage.setItem('kun.composerFastMode.v1', 'true')
+    const standard = { composerSpeedTier: 'standard', composerFastMode: false }
+    expect(createInitialChatStoreState('Workspace')).toMatchObject(standard)
+    const { actions, state } = buildHarness({ ok: true, modelIds: [] })
+    state.activeThreadId = 'thr_a'
     actions.setComposerFastMode(true)
-    expect(state.composerFastMode).toBe(true)
-    expect(readStoredComposerFastMode()).toBe(true)
+    expect(state).toMatchObject({ composerSpeedTier: 'priority', composerFastMode: true })
+    expect(readThreadComposerSpeed('thr_b')).toEqual(standard)
 
+    state.activeThreadId = 'thr_b'
+    actions.setComposerSpeedTier('ultrafast')
+    expect(state).toMatchObject({ composerSpeedTier: 'ultrafast', composerFastMode: false })
+    expect(readThreadComposerSpeed('thr_a')).toEqual({ composerSpeedTier: 'priority', composerFastMode: true })
+    state.activeThreadId = 'thr_a'
     actions.setComposerFastMode(false)
-    expect(state.composerFastMode).toBe(false)
-    expect(readStoredComposerFastMode()).toBe(false)
+    expect(state).toMatchObject(standard)
+    expect(readThreadComposerSpeed('thr_a')).toEqual(standard)
+    expect(readThreadComposerSpeed('thr_b').composerSpeedTier).toBe('ultrafast')
+    expect(localStorage.getItem('kun.composerFastMode.v1')).toBe('true')
+  })
+
+  it('does not save a blank draft speed as a new-session default', () => {
+    const { actions, state } = buildHarness({ ok: true, modelIds: [] })
+    actions.setComposerFastMode(true)
+    expect(state.composerSpeedTier).toBe('priority')
+    expect(localStorage.length).toBe(0)
+    expect(createInitialChatStoreState('Workspace').composerSpeedTier).toBe('standard')
   })
 
   it('keeps active-thread plan mode changes out of the global composer default', () => {
@@ -639,7 +652,6 @@ describe('chat-store app actions composer model loading', () => {
       i18n: { t: (key: string) => key, changeLanguage: vi.fn(async () => undefined) } as unknown as typeof i18next,
       persistComposerModel,
       persistComposerMode,
-      persistComposerFastMode,
       persistComposerReasoningEffort,
       rememberThreadComposerMode,
       readStoredComposerModel,

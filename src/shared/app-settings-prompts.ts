@@ -1,3 +1,4 @@
+import { CODE_CURRENT_USER_REQUEST_HEADING, CODE_MANAGED_INSTRUCTIONS_HEADING } from '../../kun/src/shared/swarm-command'
 import {
   type AppSettingsV1,
   type ClawImAgentProfileV1,
@@ -293,8 +294,7 @@ export function buildScheduleRuntimePrompt(
   return `${SCHEDULE_MANAGED_INSTRUCTIONS_HEADING}\n\n${instructions.join('\n\n')}\n\n---\n${SCHEDULE_CURRENT_USER_REQUEST_HEADING}\n${prompt}`
 }
 
-export const CODE_MANAGED_INSTRUCTIONS_HEADING = '[Code managed instructions]'
-export const CODE_CURRENT_USER_REQUEST_HEADING = '[Current user request]'
+export { CODE_MANAGED_INSTRUCTIONS_HEADING, CODE_CURRENT_USER_REQUEST_HEADING }
 
 export function buildCodeRuntimePrompt(
   settings: Pick<AppSettingsV1, 'codePromptPrefix'>,

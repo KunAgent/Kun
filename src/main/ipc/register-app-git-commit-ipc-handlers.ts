@@ -1,5 +1,6 @@
 import { ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import {
+  writingVersionSchema,
   gitCommitMessagePayloadSchema,
   gitCommitPayloadSchema,
   gitDiscardPayloadSchema,
@@ -17,6 +18,7 @@ import {
   unstageGitPaths
 } from '../services/git-commit-operations'
 import { generateGitCommitMessage } from '../services/git-commit-message-service'
+import { writingVersion } from '../services/writing-version'
 import { getGitWorkingState } from '../services/git-working-state'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
@@ -35,6 +37,9 @@ export function registerAppGitCommitIpcHandlers(options: RegisterAppIpcHandlersO
     })
   }
 
+  handleTrusted('git:writing-version', async (_, payload: unknown) =>
+    writingVersion(parseIpcPayload('git:writing-version', writingVersionSchema, payload))
+  )
   handleTrusted('git:working-state', async (_, payload: unknown) =>
     getGitWorkingState(parseIpcPayload('git:working-state', gitWorkspacePayloadSchema, payload))
   )

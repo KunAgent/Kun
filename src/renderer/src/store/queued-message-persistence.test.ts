@@ -49,6 +49,7 @@ describe('queued-message-persistence', () => {
         deliveryState: 'pending',
         approvalPolicy: 'never',
         sandboxMode: 'read-only',
+        guiCodeLearning: false,
         approvalReviewer: 'agent'
       }
     ], storage)
@@ -59,6 +60,7 @@ describe('queued-message-persistence', () => {
         deliveryState: 'pending',
         approvalPolicy: 'yolo',
         sandboxMode: 'root',
+        guiCodeLearning: 'false',
         approvalReviewer: 'skynet'
       }
     ] as unknown as Parameters<typeof saveQueuedMessagesForThread>[1], storage)
@@ -68,6 +70,7 @@ describe('queued-message-persistence', () => {
         id: 'q-snap',
         approvalPolicy: 'never',
         sandboxMode: 'read-only',
+        guiCodeLearning: false,
         approvalReviewer: 'agent'
       })
     ])
@@ -76,6 +79,7 @@ describe('queued-message-persistence', () => {
     expect(normalizedBad[0]).not.toHaveProperty('approvalPolicy')
     expect(normalizedBad[0]).not.toHaveProperty('sandboxMode')
     expect(normalizedBad[0]).not.toHaveProperty('approvalReviewer')
+    expect(normalizedBad[0]).not.toHaveProperty('guiCodeLearning')
   })
 
   it('restores pending messages independently for each thread', () => {

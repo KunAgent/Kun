@@ -1,3 +1,4 @@
+import { agentTextReceived } from './agent-render-timing'
 import { publishAgentDispatchIntent } from './agent-dispatch-client'
 import { publishTaskSuggestion } from './task-suggestion-client'
 import type {
@@ -520,6 +521,9 @@ export async function dispatchKunRuntimeEvents(
       if (event.kind === 'assistant_text_delta' || event.kind === 'assistant_reasoning_delta') {
         const text = event.item?.text ?? ''
         if (text) {
+          if (!event.child && event.kind === 'assistant_text_delta' && /\S/.test(text)) {
+            agentTextReceived(event.threadId ?? event.item?.threadId, event.turnId ?? event.item?.turnId)
+          }
           pendingDeltas.push({
             text,
             kind: event.kind === 'assistant_text_delta' ? 'agent_message' : 'agent_reasoning',
@@ -549,6 +553,9 @@ export async function dispatchKunRuntimeEvent(
   sink: ThreadEventSink,
   handleApprovalRequest: (event: CoreRuntimeEventJson, sink: ThreadEventSink) => Promise<void>
 ): Promise<void> {
+  if (!event.child && event.kind === 'assistant_text_delta' && /\S/.test(event.item?.text ?? '')) {
+    agentTextReceived(event.threadId ?? event.item?.threadId, event.turnId ?? event.item?.turnId)
+  }
   if (event.kind === 'agent_dispatch_intent') publishAgentDispatchIntent(event.dispatchIntent)
   if (event.kind === 'task_suggestion') publishTaskSuggestion(event.taskSuggestion)
   const child = normalizeChildMetadata(event.child)

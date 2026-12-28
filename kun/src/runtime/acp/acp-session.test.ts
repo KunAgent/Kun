@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { TurnItem } from '../../contracts/items.js'
 import { FileSessionStore } from '../../adapters/file/file-session-store.js'
 import { makeAssistantReasoningItem, makeToolCallItem, makeToolResultItem } from '../../domain/item.js'
@@ -166,6 +166,123 @@ describe('AcpConnection.initialize', () => {
 })
 
 describe('AcpSessionManager', () => {
+  test.each(['load-replay.json', 'load-fails.json'])('loads an explicitly selected CLI session or fails closed (%s)', async scenario => {
+    const { conn, requests } = await startFixture(scenario)
+    await conn.initialize()
+    const { manager } = makeManager()
+    const ctx = makeCtx({ model: undefined, credentialMode: 'native-login' })
+    const first = await manager.ensureSession(ctx, conn)
+    first.detach()
+    const select = async (threadId: string) => {
+      const { sessions } = await manager.directory.discover(ctx.workspacePath)
+      expect(sessions).toMatchObject([{ title: 'From CLI' }])
+      return manager.directory.select(sessions[0].key, threadId, ctx.workspacePath, ctx.harnessId)
+    }
+    expect(await select('imported')).toBe(true)
+    expect((await manager.directory.discover(ctx.workspacePath)).sessions).toEqual([])
+    const updates: unknown[] = []
+    const loaded = manager.ensureSession({ ...ctx, threadId: 'imported' }, conn, update => updates.push(update))
+    if (scenario === 'load-fails.json') {
+      await expect(loaded).rejects.toMatchObject({ rpcCode: -32002 })
+      expect(conn.ownsSession('external')).toBe(false)
+    } else {
+      const session = await loaded
+      expect(session.preparation).toMatchObject({ resumed: true, nativeSessionId: 'external' })
+      expect(updates).toEqual([])
+      expect((await manager.directory.discover(ctx.workspacePath)).sessions).toEqual([])
+      await conn.rpc.request('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: 'continue' }] })
+      expect(updates).toMatchObject([{ content: { text: 'continued reply' } }])
+      session.detach()
+    }
+    expect(requests('session/load')).toMatchObject([{ params: { sessionId: 'external' } }])
+    expect(requests('session/new')).toHaveLength(1)
+    await conn.close()
+  })
+
+  test('deduplicates a shared CLI history across processes and rechecks old keys after ownership changes', async () => {
+    const a = await startFixture('load-replay.json')
+    const b = await startFixture('load-replay.json')
+    await Promise.all([a.conn.initialize(), b.conn.initialize()])
+    const { manager } = makeManager()
+    const ctx = makeCtx({ model: undefined, credentialMode: 'native-login' })
+    const { directory } = manager
+    for (const conn of [a.conn, b.conn]) directory.observe(conn, ctx.harnessId, ctx.workspacePath)
+    const browse = () => directory.discover(ctx.workspacePath)
+    const stale = await browse()
+    expect(stale.sessions.map(s => s.sessionId)).toEqual(['external'])
+    const current = await browse()
+    expect(directory.select(current.sessions[0].key, 'first', ctx.workspacePath, ctx.harnessId)).toBe(true)
+    const loaded = await manager.ensureSession({ ...ctx, threadId: 'first', validateLaunch: async () => {
+      expect(directory.select(stale.sessions[0].key, 'racing', ctx.workspacePath, ctx.harnessId)).toBe(false)
+    } }, b.conn)
+    loaded.detach()
+    expect((await browse()).sessions).toEqual([])
+    expect(directory.select(stale.sessions[0].key, 'second', ctx.workspacePath, ctx.harnessId)).toBe(false)
+    expect(a.requests('session/load')).toHaveLength(0)
+    expect(b.requests('session/load')).toHaveLength(1)
+    await Promise.all([a.conn.close(), b.conn.close()])
+  })
+
+  test('a different reservation cannot make an expired selection silently create a blank session', async () => {
+    const { conn, requests } = await startFixture('load-replay.json')
+    await conn.initialize()
+    const { manager } = makeManager()
+    const ctx = makeCtx({ model: undefined, credentialMode: 'native-login' })
+    const { directory } = manager
+    directory.observe(conn, ctx.harnessId, ctx.workspacePath)
+    ctx.resumeNativeHistory = true
+    const reserve = async (threadId: string) => {
+      const { sessions } = await directory.discover(ctx.workspacePath)
+      return directory.select(sessions[0].key, threadId, ctx.workspacePath, ctx.harnessId)
+    }
+    expect(await reserve(ctx.threadId)).toBe(true)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_001)
+    try {
+      expect(await reserve('newer')).toBe(true)
+      await expect(manager.ensureSession(ctx, conn)).rejects.toMatchObject({ code: 'policy_denied' })
+      expect(requests('session/new')).toHaveLength(0)
+      expect(requests('session/load')).toHaveLength(0)
+    } finally { now.mockRestore(); await conn.close() }
+  })
+
+  test('requires a fresh selection after a restart, even if the thread has no messages', async () => {
+    const { conn, requests } = await startFixture('load-replay.json')
+    await conn.initialize()
+    const { manager } = makeManager()
+    const ctx = makeCtx({ model: undefined, credentialMode: 'native-login', resumeNativeHistory: true })
+    await expect(manager.ensureSession(ctx, conn)).rejects.toMatchObject({ code: 'policy_denied' })
+    expect(requests('session/new')).toHaveLength(0)
+    expect(requests('session/load')).toHaveLength(0)
+    await conn.close()
+  })
+
+  test('does not advertise provider or gateway histories as local CLI sessions', async () => {
+    const { conn, requests } = await startFixture('load-replay.json')
+    await conn.initialize()
+    const { manager } = makeManager()
+    const ctx = makeCtx({ model: undefined, credentialMode: 'kun-gateway' })
+    const session = await manager.ensureSession(ctx, conn)
+    session.detach()
+    expect(await manager.directory.discover(ctx.workspacePath)).toEqual({ sessions: [], failed: 0 })
+    expect(requests('session/list')).toHaveLength(0)
+    await conn.close()
+  })
+
+  test('rejects a duplicate session/new id on a shared connection without detaching the first owner', async () => {
+    const { conn } = await startFixture('load-replay.json')
+    await conn.initialize()
+    const { manager } = makeManager()
+    const updates: unknown[] = []
+    const ctx = makeCtx({ model: undefined })
+    const owner = await manager.ensureSession(ctx, conn, update => updates.push(update))
+    await expect(manager.ensureSession({ ...ctx, threadId: 'other' }, conn)).rejects.toMatchObject({ code: 'policy_denied' })
+    expect(conn.sessionThreadIds()).toEqual([ctx.threadId])
+    await conn.rpc.request('session/prompt', { sessionId: owner.sessionId, prompt: [{ type: 'text', text: 'hello' }] })
+    expect(updates).toHaveLength(1)
+    owner.detach()
+    await conn.close()
+  })
+
   test.each(['live', 'reconnected'] as const)('keeps the Devin session on model switch after streaming history reload (%s)', async (connection) => {
     const fixture = await startFixture('legacy-models.json')
     await fixture.conn.initialize()

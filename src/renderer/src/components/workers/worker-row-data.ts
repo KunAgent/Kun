@@ -6,6 +6,7 @@ import type {
   AdeTeamOverview,
   AdeTeamWorker
 } from '@shared/ade-teams'
+import { collaborationSource, isCollaborationRow, type CollaborationSource } from '../../store/activity-selectors'
 import { workerStatus } from './worker-presentation'
 
 /**
@@ -14,6 +15,7 @@ import { workerStatus } from './worker-presentation'
  * (status bucket, waiting reason, progress note).
  */
 export type WorkerRowData = {
+  origin?: CollaborationSource
   workerId: string
   label: string
   role?: string
@@ -99,6 +101,7 @@ export function mergeWorkerRows(
               ? 'done'
               : 'working'
     return {
+      origin: 'team',
       workerId: worker.workerId,
       label: worker.label,
       ...(worker.role ? { role: worker.role } : {}),
@@ -129,26 +132,25 @@ export function mergeWorkerRows(
   })
 }
 
-/**
- * Worker activity rows the team overview does not cover: child agents the
- * thread delegated to without a team. The composer's Workers pill counts
- * them, so the panel lists them too. Without a team, every row is one.
- */
+/** Activity not covered by the roster, including team workers awaiting overview refresh. */
 export function childAgentRows(
   activityRows: ActivityRow[],
   teamWorkerIds: ReadonlySet<string>,
   now: number = Date.now()
 ): WorkerRowData[] {
   return activityRows
-    .filter((row) => row.visibility !== 'archived' && !teamWorkerIds.has(row.unitId))
-    .map((row) => {
+    .flatMap<WorkerRowData>((row) => {
+      const origin = collaborationSource(row)
+      if (origin === 'retrieval' || row.visibility === 'archived' || row.kind !== 'worker' || teamWorkerIds.has(row.unitId)) return []
       const bucket = displayBucket(row, now)
-      const running = bucket === 'working' || bucket === 'needs-you' || bucket === 'review'
+      // Turn completion is not a roster release; only the overview confirms that.
+      const active = origin === 'team' || bucket === 'working' || bucket === 'needs-you' || bucket === 'review'
       return {
+        origin,
         workerId: row.unitId,
         label: row.title.trim() || row.unitId,
         ...(row.harnessId && row.harnessId !== 'kun' ? { harnessId: row.harnessId } : {}),
-        state: running ? 'active' as const : 'released' as const,
+        state: active ? 'active' : 'released',
         control: 'manager' as const,
         reviewer: false,
         bucket,
@@ -156,7 +158,7 @@ export function childAgentRows(
         ...(row.waitingReason ? { waitingReason: row.waitingReason } : {}),
         ...(row.progressNote ? { progressNote: row.progressNote } : {}),
         ...(row.lastMessagePreview ? { lastMessagePreview: row.lastMessagePreview } : {}),
-        child: { threadId: row.threadId, ...(row.turnId ? { turnId: row.turnId } : {}) }
+        ...(origin !== 'team' ? { child: { threadId: row.threadId, ...(row.turnId ? { turnId: row.turnId } : {}) } } : {})
       }
     })
 }
@@ -198,7 +200,7 @@ export function workersPillState(
   let active = 0
   let waitingQuestions = 0
   for (const row of workerRows) {
-    if (row.visibility === 'archived') continue
+    if (!isCollaborationRow(row) || collaborationSource(row) !== 'team') continue
     const bucket = displayBucket(row, now)
     if (bucket === 'working' || bucket === 'needs-you' || bucket === 'review') {
       active += 1

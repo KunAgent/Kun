@@ -1,6 +1,7 @@
 import type { AttachmentAliases } from '../contracts/attachment-aliases.js'
 import type {
   ToolCallProviderMetadata,
+  ToolCallTurnItem,
   ModelContextBlockState,
   TurnItem,
   UserMessageSource,
@@ -206,6 +207,7 @@ export function makeToolCallItem(input: {
   toolName: string
   toolKind?: 'tool_call' | 'command_execution' | 'file_change'
   arguments: Record<string, unknown>
+  ultraResearch?: ToolCallTurnItem['ultraResearch']
   providerMetadata?: ToolCallProviderMetadata
   summary?: string
   meta?: Record<string, unknown>
@@ -225,6 +227,7 @@ export function makeToolCallItem(input: {
     callId: input.callId,
     toolKind: input.toolKind ?? 'tool_call',
     arguments: projected.arguments,
+    ...(input.ultraResearch ? { ultraResearch: input.ultraResearch } : {}),
     ...(input.providerMetadata ? { providerMetadata: input.providerMetadata } : {}),
     summary,
     ...(input.meta ? { meta: input.meta } : {})

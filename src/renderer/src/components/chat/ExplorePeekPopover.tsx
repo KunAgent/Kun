@@ -1,16 +1,10 @@
-import { formatRuntimeError } from '../../lib/format-runtime-error'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactElement
-} from 'react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, X } from 'lucide-react'
+import { ArrowUpRight, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getProvider } from '../../agent/registry'
 import type { ChatBlock, RuntimeChildActivity } from '../../agent/types'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { threadSnapshotLooksRunning } from '../../store/chat-store-runtime-helpers'
 import {
   calculateComposerPopoverPlacement,
@@ -18,17 +12,12 @@ import {
 } from './floating-composer-popover-placement'
 import { bodyZoom } from '../../lib/body-zoom'
 import { ExplorePeekBody } from './explore-peek-body'
-import {
-  formatChildActivityLabel,
-  summarizeExplorePeekBlocks,
-  type ExplorePeekStep
-} from './explore-peek-summary'
+import { formatChildActivityLabel, visibleExploreProgress } from './explore-peek-summary'
 
 export { ExplorePeekBody } from './explore-peek-body'
 
-const PEEK_POPOVER_WIDTH = 420
-const PEEK_POPOVER_MAX_HEIGHT = 360
-const PEEK_POPOVER_ESTIMATED_HEIGHT = 280
+const PEEK_POPOVER_WIDTH = 365
+const PEEK_POPOVER_MAX_HEIGHT = 412
 const PEEK_POLL_MS = 1_200
 
 export type ExplorePeekPopoverProps = {
@@ -40,84 +29,67 @@ export type ExplorePeekPopoverProps = {
   statusLabel: string
   activity?: RuntimeChildActivity
   summary?: string
+  avatar?: ReactNode
+  model?: string
+  readOnly?: boolean
+  onOpenSession?: () => void
   onClose: () => void
   onOpenChildThread?: (threadId: string) => void
 }
 
-export function ExplorePeekPopover({
-  open,
-  anchorEl,
-  childId,
-  title,
-  elapsedLabel,
-  statusLabel,
-  activity,
-  summary,
-  onClose,
-  onOpenChildThread
-}: ExplorePeekPopoverProps): ReactElement | null {
+export function ExplorePeekPopover(props: ExplorePeekPopoverProps): ReactElement | null {
+  if (!props.open || typeof document === 'undefined') return null
+  // Never paint one child's snapshot while another child's request is in flight.
+  return createPortal(<PeekDialog key={props.childId} {...props} />, document.body)
+}
+
+function PeekDialog({
+  anchorEl, childId, title, elapsedLabel, statusLabel, activity, summary,
+  avatar, model, readOnly, onOpenSession, onClose, onOpenChildThread
+}: ExplorePeekPopoverProps): ReactElement {
   const { t } = useTranslation('common')
-  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const [trigger] = useState(() => {
+    const focused = document.activeElement
+    return focused instanceof HTMLElement && anchorEl?.contains(focused) ? focused : anchorEl
+  })
   const [placement, setPlacement] = useState<ComposerPopoverPlacement | null>(null)
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [steps, setSteps] = useState<ExplorePeekStep[]>([])
-  const [reasoningPreview, setReasoningPreview] = useState<string | undefined>()
-  const [assistantPreview, setAssistantPreview] = useState<string | undefined>()
+  const [progress, setProgress] = useState<ReturnType<typeof visibleExploreProgress> | null>(null)
+  const activityLabel = formatChildActivityLabel(activity)
+  const openSession = onOpenSession ?? (childId && onOpenChildThread
+    ? () => onOpenChildThread(childId) : undefined)
 
   useEffect(() => {
-    if (!open || !childId) {
-      setSteps([])
-      setReasoningPreview(undefined)
-      setAssistantPreview(undefined)
-      setError(null)
-      setLoading(false)
-      return
-    }
+    if (!childId) return
     let cancelled = false
-    let pollTimer: number | null = null
-    setLoading(true)
-    setError(null)
-
+    let pollTimer: number | undefined
     const load = async (): Promise<void> => {
       try {
         const detail = await getProvider().getThreadDetail(childId)
         if (cancelled) return
-        const peek = summarizeExplorePeekBlocks(detail.blocks as ChatBlock[])
-        setSteps(peek.steps)
-        setReasoningPreview(peek.reasoningPreview)
-        setAssistantPreview(peek.assistantPreview)
+        setProgress(visibleExploreProgress(detail.blocks as ChatBlock[]))
         setError(null)
         if (threadSnapshotLooksRunning(detail.blocks, detail.threadStatus)) {
-          pollTimer = window.setTimeout(() => {
-            void load()
-          }, PEEK_POLL_MS)
+          pollTimer = window.setTimeout(load, PEEK_POLL_MS)
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(formatRuntimeError(err))
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setError(formatRuntimeError(err))
       }
     }
-
     void load()
     return () => {
       cancelled = true
-      if (pollTimer !== null) window.clearTimeout(pollTimer)
+      window.clearTimeout(pollTimer)
     }
-  }, [open, childId])
+  }, [childId])
 
   useEffect(() => {
-    if (!open || !anchorEl || typeof window === 'undefined') {
-      setPlacement(null)
-      return
-    }
+    if (!anchorEl) return
     const updatePlacement = (): void => {
       setPlacement(calculateComposerPopoverPlacement({
         anchorRect: anchorEl.getBoundingClientRect(),
-        popoverHeight: popoverRef.current?.offsetHeight ?? PEEK_POPOVER_ESTIMATED_HEIGHT,
+        popoverHeight: popoverRef.current?.offsetHeight ?? 280,
         viewportHeight: window.innerHeight,
         viewportWidth: window.innerWidth,
         coordinateScale: bodyZoom(),
@@ -127,17 +99,19 @@ export function ExplorePeekPopover({
     }
     updatePlacement()
     const frame = window.requestAnimationFrame(updatePlacement)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePlacement)
+    if (popoverRef.current) observer?.observe(popoverRef.current)
     window.addEventListener('resize', updatePlacement)
     window.addEventListener('scroll', updatePlacement, true)
     return () => {
+      observer?.disconnect()
       window.cancelAnimationFrame(frame)
       window.removeEventListener('resize', updatePlacement)
       window.removeEventListener('scroll', updatePlacement, true)
     }
-  }, [open, anchorEl, steps.length, loading, error, reasoningPreview, assistantPreview])
+  }, [anchorEl])
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -145,7 +119,10 @@ export function ExplorePeekPopover({
       onClose()
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        trigger?.focus({ preventScroll: true })
+        onClose()
+      }
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -153,84 +130,77 @@ export function ExplorePeekPopover({
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [open, anchorEl, onClose])
+  }, [anchorEl, onClose, trigger])
 
-  if (!open || typeof document === 'undefined') return null
+  const positioned = Boolean(placement && anchorEl)
+  useEffect(() => {
+    if (positioned) popoverRef.current?.focus({ preventScroll: true })
+  }, [positioned])
 
-  const activityLabel = formatChildActivityLabel(activity)
-  const style: CSSProperties | undefined = placement
-    ? {
-        position: 'fixed',
-        left: placement.left,
-        top: placement.top,
-        width: placement.width,
-        maxHeight: placement.maxHeight,
-        zIndex: 80
-      }
-    : {
-        position: 'fixed',
-        left: -9999,
-        top: -9999,
-        width: PEEK_POPOVER_WIDTH,
-        maxHeight: PEEK_POPOVER_MAX_HEIGHT,
-        zIndex: 80,
-        visibility: 'hidden'
-      }
-
-  return createPortal(
+  return (
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label={t('explorePeekTitle', { defaultValue: 'Explore progress' })}
+      tabIndex={-1}
+      aria-label={title || t('explorePeekTitle')}
       data-testid="explore-peek-popover"
-      style={style}
-      className="flex flex-col overflow-hidden rounded-[16px] border border-ds-border bg-ds-card/95 shadow-[0_18px_48px_rgba(60,76,110,0.18)] backdrop-blur-xl"
+      style={{
+        position: 'fixed', left: placement?.left ?? -9999, top: placement?.top ?? -9999,
+        width: placement?.width ?? PEEK_POPOVER_WIDTH,
+        maxHeight: placement?.maxHeight ?? PEEK_POPOVER_MAX_HEIGHT,
+        zIndex: 80, visibility: positioned ? 'visible' : 'hidden'
+      }}
+      className="ds-no-drag flex flex-col overflow-hidden rounded-[16px] border border-ds-border bg-ds-card shadow-[0_8px_28px_rgba(0,0,0,0.10)] outline-none"
     >
-      <div className="flex items-start gap-2 border-b border-ds-border-muted px-3.5 py-3">
+      <div className="flex shrink-0 items-start gap-2.5 border-b border-ds-border-muted px-3.5 py-3">
+        {avatar && <div className="shrink-0">{avatar}</div>}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-semibold text-ds-ink" title={title}>
-            {title}
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-[14px] font-semibold text-ds-ink" title={title}>{title}</h2>
+            {readOnly && <span className="shrink-0 rounded-md bg-ds-card-muted px-1.5 text-[11.5px] text-ds-muted">{t('subagentReadOnly')}</span>}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ds-muted">
-            <span>{statusLabel}</span>
-            <span className="tabular-nums">{elapsedLabel}</span>
+          <div role="status" className="mt-0.5 flex flex-wrap gap-x-2 text-[11.5px] tabular-nums text-ds-muted">
+            {statusLabel && <span>{statusLabel}</span>}
+            {elapsedLabel && <span>{elapsedLabel}</span>}
+            {progress && <span>{t('subagentStepCount', { count: progress.total })}</span>}
           </div>
-          {activityLabel ? (
-            <div className="mt-1 truncate text-[12px] text-accent" title={activityLabel}>
-              {activityLabel}
-            </div>
-          ) : null}
+          {activityLabel && <div className="mt-1 truncate text-[12px] text-accent" title={activityLabel}>{activityLabel}</div>}
         </div>
-        {childId ? (
-          <button
-            type="button"
-            onClick={() => onOpenChildThread?.(childId)}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-accent/10 hover:text-accent"
-            aria-label={t('subagentOpenSession')}
-            title={t('subagentOpenSession')}
-          >
-            <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} />
-          </button>
-        ) : null}
         <button
           type="button"
-          onClick={onClose}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
-          aria-label={t('explorePeekClose', { defaultValue: 'Close' })}
+          onClick={() => {
+            trigger?.focus({ preventScroll: true })
+            onClose()
+          }}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+          aria-label={t('explorePeekClose')}
         >
-          <X className="h-3.5 w-3.5" strokeWidth={2} />
+          <X size={15} />
         </button>
       </div>
-
       <ExplorePeekBody
-        loading={loading}
+        loading={Boolean(childId && !progress && !error)}
         error={error}
         summary={summary}
-        reasoningPreview={reasoningPreview}
-        assistantPreview={assistantPreview}
-        steps={steps}
+        steps={progress?.steps ?? []}
       />
-    </div>,
-    document.body
+      {(model?.trim() || openSession) && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-ds-border-muted px-3.5 py-2 text-[12px] text-ds-muted">
+          <span className="min-w-0 flex-1 truncate" title={model}>{model}</span>
+          {openSession && (
+            <button
+              type="button"
+              className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 font-medium text-ds-ink hover:bg-ds-hover"
+              onClick={() => {
+                onClose()
+                openSession()
+              }}
+            >
+              {t('subagentOpenSession')} <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

@@ -36,7 +36,12 @@ function spawnKun(args: string[], options: { cols: number; rows: number; env?: N
     cols: options.cols,
     rows: options.rows,
     cwd: worktreeRoot,
-    env: stringEnvironment({ ...(options.env ?? process.env), KUN_TUI_NODE: tuiNode?.path, KUN_TUI_NODE_DOWNLOAD: '0' })
+    env: stringEnvironment({
+      ...(options.env ?? process.env),
+      // Capture OSC 52 in the emulated PTY; never copy to the developer's desktop.
+      KUN_TUI_SYSTEM_CLIPBOARD: '0',
+      KUN_TUI_NODE: tuiNode?.path, KUN_TUI_NODE_DOWNLOAD: '0'
+    })
   })
   let exitState: PtyExit | undefined
   const data = terminal.onData((chunk) => screen.write(chunk))
@@ -204,7 +209,9 @@ describe.skipIf(process.platform === 'win32' || !existsSync(cliEntry) || !tuiNod
       expect((await client.getThread(thread.id)).turns.find((candidate) => candidate.id === turn.turnId)?.status).toBe('running')
 
       terminal.write('/thinking\r')
-      await waitFor(() => visible().includes('Thinking expanded.'))
+      await waitForPtyValue(() => visible().includes('Thinking expanded.') || undefined, {
+        stage: 'expand Thinking via slash command', timeoutMs: 5000, getExit: tui.getExit, getOutput: visible
+      })
       await waitFor(() => visible().includes('Inspect the active model capability.'))
       terminal.write('/thinking\r')
       await waitFor(() => visible().includes('Thinking collapsed.'))
@@ -216,8 +223,20 @@ describe.skipIf(process.platform === 'win32' || !existsSync(cliEntry) || !tuiNod
       await new Promise((resolve) => setTimeout(resolve, 150))
       await tui.screen.settled()
       expect(visible()).not.toContain('This fragment stays hidden.')
+      // OpenTUI marks even a stationary mouse release as a drag. Clicking
+      // a toggle twice must never copy the cell or the word beneath it.
+      expect(output().includes('\x1b]52;')).toBe(false)
       terminal.write('/thinking\r')
       await waitFor(() => visible().includes('Thinking expanded.'))
+      await waitFor(() => tui.screen.view().some(line => line.includes('Inspect the active model capability.')))
+      const rows = tui.screen.view()
+      const line = rows.findIndex(row => row.includes('Inspect the active model capability.'))
+      const x = rows[line].indexOf('Inspect') + 1
+      const y = line + 1
+      terminal.write(`\x1b[<0;${x};${y}M\x1b[<32;${x + 9};${y}M\x1b[<0;${x + 9};${y}m`)
+      await waitFor(() => visible().includes('with OSC52.'))
+      const encoded = output().split('\x1b]52;c;')[1]?.split('\x1b')[0]
+      expect(Buffer.from(encoded ?? '', 'base64').toString()).toContain('Inspect')
 
       await server.runtime.events.record({
         kind: 'assistant_text_delta', threadId: thread.id, turnId: turn.turnId,
@@ -473,8 +492,10 @@ describe.skipIf(process.platform === 'win32' || !existsSync(cliEntry) || !tuiNod
     })
     const requirement = 'Build the PTY Graph board'
     const tui = spawnKun(['--no-start', '--data-dir', root, '--workspace', root, '--graph', requirement], {
-      cols: 88,
-      rows: 26
+      // Start narrow so the click targets a rendered row, not xterm's
+      // reflow of the previous frame. The first smoke test covers resizing.
+      cols: 52,
+      rows: 16
     })
     const { terminal, exited } = tui
 
@@ -513,11 +534,10 @@ describe.skipIf(process.platform === 'win32' || !existsSync(cliEntry) || !tuiNod
         idempotencyKey: 'create_pty_graph'
       })
       await waitFor(() => tui.visible().includes('⬡ Graph'), 10_000)
-      tui.resize(52, 16)
-      const graphRow = () => tui.screen.view().findIndex((line) => line.trimStart().startsWith('⬡ Graph'))
-      await waitFor(() => graphRow() >= 0)
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      const row = graphRow() + 1
+      const row = await waitForValue(async () => {
+        const index = tui.screen.view().findIndex(line => line.trimStart().startsWith('⬡ Graph'))
+        return index >= 0 ? index + 1 : undefined
+      })
       terminal.write(`\x1b[<0;4;${row}M\x1b[<0;4;${row}m`)
       // The board opens as a dialog over the session.
       await waitFor(() => {

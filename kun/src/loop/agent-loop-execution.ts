@@ -110,14 +110,14 @@ export class AgentLoopExecution extends AgentLoopTurnLifecycle {
             thread.extensionBudget.maxModelRequests <= configuredLimits.maxSteps
           )
         )
-        await this.recordTurnLimitExceeded(
-          threadId,
-          turnId,
-          extensionLimited ? 'extension_budget_exhausted' : 'turn_step_limit',
-          extensionLimited
-            ? `Extension model-request budget exhausted after ${limits.maxSteps} requests.`
-            : `turn exceeded ${limits.maxSteps} model steps`
-        )
+        const code = extensionLimited ? 'extension_budget_exhausted' : 'turn_step_limit'
+        const message = extensionLimited
+          ? `Extension model-request budget exhausted after ${limits.maxSteps} requests.`
+          : `turn exceeded ${limits.maxSteps} model steps`
+        // Keep the live warning and the reloaded timeline consistent. A tool
+        // result alone is not a final answer, even when the last check passed.
+        this.rememberTurnFailure(turnId, { error: message, code, severity: 'warning' })
+        await this.recordTurnLimitExceeded(threadId, turnId, code, message)
         return 'failed'
       }
       if (

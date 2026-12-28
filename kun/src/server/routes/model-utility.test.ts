@@ -30,7 +30,7 @@ describe('runtime text utilities', () => {
     expect(seen).toHaveLength(1)
   })
 
-  it('dispatches predictions to the pinned connection without exporting it, recording transcript diagnostics, or trying fallbacks', async () => {
+  it.each(['composer-prediction', 'chat-translation', 'learning-observer'])('dispatches %s privately without trying fallbacks', async (purpose) => {
     const debugSink = new LlmDebugRecorder({ shouldCapture: () => true })
     const primary = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
       choices: [{ finish_reason: 'stop', message: { content: '验收手机。' } }]
@@ -66,7 +66,7 @@ describe('runtime text utilities', () => {
     const route = router.match('POST', '/v1/model-requests')!
     const call = () => route.handler(new Request('http://127.0.0.1/v1/model-requests', {
       method: 'POST', headers: { authorization: 'Bearer runtime-token' }, body: JSON.stringify({
-        purpose: 'composer-prediction', providerId: 'default', model: 'model', maxOutputTokens: 128, timeoutMs: 8_000,
+        purpose, providerId: 'default', model: 'model', maxOutputTokens: 128, timeoutMs: 8_000,
         messages: [{ role: 'user', content: 'private visible conversation' }]
       })
     }), { params: {} }) as Promise<JsonResponse>
@@ -81,7 +81,7 @@ describe('runtime text utilities', () => {
       expect(debugSink.snapshot()).toEqual([])
       expect(JSON.stringify(warn.mock.calls)).not.toContain('private prompt echoed by provider')
       expect(begin).toHaveBeenCalledWith(expect.objectContaining({
-        source: 'utility', client: expect.objectContaining({ name: 'composer-prediction' })
+        source: 'utility', client: expect.objectContaining({ name: purpose })
       }))
       expect(recorder.finish).toHaveBeenCalledWith('completed')
       expect(recorder.finish).toHaveBeenCalledWith('failed')

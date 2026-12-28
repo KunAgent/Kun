@@ -64,6 +64,7 @@ describe('user_input recommendations', () => {
       }]
     }, submit)
 
+    expect(captured).toMatchObject([{ nativeQuestion: true }, { nativeQuestion: true }])
     expect(captured[0]!.questions).toEqual([
       expect.objectContaining({
         options: [

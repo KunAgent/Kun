@@ -29,6 +29,16 @@ describe('provider:quota:list IPC', () => {
     expect(observeProviderQuotasForReminders).not.toHaveBeenCalled()
   })
 
+  it('requests a cache-only preview without changing reminder scheduling', async () => {
+    const { invoke, runtimeRequest, snapshot } = fixture()
+    await expect(invoke({ cachedOnly: true })).resolves.toEqual(snapshot)
+    expect(runtimeRequest).toHaveBeenCalledWith('/v1/provider-quotas?cachedOnly=1', 'GET')
+    expect(observeProviderQuotasForReminders).not.toHaveBeenCalled()
+    await expect(invoke({ cachedOnly: true, forceRefresh: true })).rejects.toThrow('provider:quota:list')
+    await expect(invoke({ cachedOnly: true, providerId: 'other' })).rejects.toThrow('provider:quota:list')
+    expect(runtimeRequest).toHaveBeenCalledTimes(1)
+  })
+
   it('still forwards full snapshots to reminder scheduling', async () => {
     const { invoke, runtimeRequest, snapshot } = fixture()
     await expect(invoke()).resolves.toEqual(snapshot)

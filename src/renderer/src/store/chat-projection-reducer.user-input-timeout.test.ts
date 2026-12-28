@@ -53,6 +53,19 @@ function project(
   )
 }
 
+it('clears only the recovered thread marker when a snapshot supplies a missed remote resolution', () => {
+  const initial = state()
+  const input = { kind: 'user_input' as const, id: 'item', requestId: 'request',
+    questions: [{ id: 'q', header: 'Input', question: 'Where?', options: [] }] }
+  initial.awaitingUserInputThreadIds = { thread_1: true, other: true }
+  initial.blocks = [{ ...input, status: 'pending', live: true }]
+  const next = project(initial, [{ type: 'thread_snapshot_reconciled', payload: {
+    threadId: 'thread_1', latestSeq: 12, blocks: [{ ...input, status: 'submitted', answeredBy: 'remote' }]
+  } }])
+  expect(next.awaitingUserInputThreadIds).toEqual({ other: true })
+  expect(next.blocks).toMatchObject([{ status: 'submitted', answeredBy: 'remote' }])
+})
+
 describe('user_input timeout projection', () => {
   it('carries timeoutSeconds onto the pending user-input block and settles timeout status', () => {
     const projected = project(state(), [
@@ -102,4 +115,14 @@ describe('user_input timeout projection', () => {
     expect(twice.blocks).toHaveLength(1)
     expect(twice.blocks[0]).toMatchObject({ timeoutSeconds: 45, live: true })
   })
+})
+
+it('keeps delegated authorship across a live answer followed by a duplicate resolution', () => {
+  const projected = project(state(), [
+    { type: 'user_input_requested', payload: { itemId: 'i', requestId: 'r',
+      questions: [{ header: 'Layout', id: 'q', question: 'Position?', options: [] }] } },
+    { type: 'user_input_status_changed', payload: { itemId: 'i', status: 'submitted', answeredBy: 'kun_watch', answers: [{ id: 'q', label: 'Right', value: 'Right' }] } },
+    { type: 'user_input_status_changed', payload: { itemId: 'i', status: 'submitted' } }
+  ])
+  expect(projected.blocks).toMatchObject([{ kind: 'user_input', status: 'submitted', answeredBy: 'kun_watch' }])
 })

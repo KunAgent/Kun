@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { AcpSessionDirectory } from './acp-session-directory.js'
+import { assertAdditionalRootsSupported } from '../workspace-roots.js'
 import type { HarnessContinuationFailure, HarnessContinuationPayload } from '../../contracts/harness-continuation.js'
 import { acpContinuationDiagnostic, acpContinuationFailure, recordAcpContinuation, type AcpContinuationContext } from './acp-continuation.js'
 /**
@@ -23,6 +25,7 @@ import {
   ACP_AGENT_METHODS,
   ACP_RPC_ERROR,
   acpConfigOptionValues,
+  acpSupportsAdditionalDirectories,
   AcpLoadSessionResultSchema,
   AcpNewSessionResultSchema,
   AcpError,
@@ -58,7 +61,10 @@ export type AcpSessionRequest = AcpContinuationContext & {
   turnId: string
   /** Absolute workspace path — always the task workspace root. */
   workspacePath: string
+  additionalDirectories?: readonly string[]
   harnessId: string
+  credentialMode?: HarnessDefinition['credentialModes'][number]
+  resumeNativeHistory?: boolean
   model?: string
   /** Resolved harness permission-level id. */
   permissionModeId?: string
@@ -126,6 +132,7 @@ const SESSION_REQUEST_TIMEOUT_MS = 30_000
 export class AcpSessionManager {
   private readonly live = new WeakMap<AcpConnection, Map<string, AcpSessionHandle>>()
   private readonly modelWindows = new ObservedModelWindows()
+  readonly directory = new AcpSessionDirectory()
 
   constructor(private readonly deps: AcpSessionManagerDeps) {}
 
@@ -143,13 +150,13 @@ export class AcpSessionManager {
       : undefined
   }
 
-  private shouldRebaseForShrinkingWindow(ctx: AcpSessionRequest): Promise<boolean> {
+  private shouldRebaseForShrinkingWindow(ctx: AcpSessionRequest, targetWindow: number | undefined): Promise<boolean> {
     return shouldRebaseWindow({
       threadId: ctx.threadId,
       providerKind: 'acp',
       providerId: ctx.harnessId,
       requestedModel: ctx.model,
-      targetWindow: this.knownModelWindow(ctx.harnessId, ctx.model),
+      targetWindow,
       store: this.deps.coordinator.store,
       loadLatestContextSnapshot: ctx.loadLatestContextSnapshot
     })
@@ -168,8 +175,12 @@ export class AcpSessionManager {
     sink?: AcpSessionUpdateSink
   ): Promise<AcpSessionHandle> {
     const capabilities = conn.initResult?.agentCapabilities
+    const extras = ctx.additionalDirectories ?? []
+    assertAdditionalRootsSupported('acp', extras, acpSupportsAdditionalDirectories(capabilities))
     let preparedDiagnostic: HarnessContinuationPayload | undefined
-    const rebaseForWindow = await this.shouldRebaseForShrinkingWindow(ctx)
+    const targetWindow = this.knownModelWindow(ctx.harnessId, ctx.model)
+    const rebaseForWindow = await this.shouldRebaseForShrinkingWindow(ctx, targetWindow)
+    const priorItems = priorItemsForDelegatedTurn(ctx.items, ctx.turnId)
     const preparation = await this.deps.coordinator.prepare({
       threadId: ctx.threadId,
       route: {
@@ -177,6 +188,7 @@ export class AcpSessionManager {
         providerId: ctx.harnessId,
         credentialIdentity: conn.identity,
         workspace: ctx.workspacePath,
+        ...(extras.length ? { additionalWorkspaceRoots: extras } : {}),
         model: ctx.model ?? 'default',
         // applyConfigOptions sets the turn's model on live, loaded and fresh
         // sessions alike, so a model change keeps the native session — unless
@@ -188,7 +200,7 @@ export class AcpSessionManager {
         continuationMode: 'native'
       },
       replayPendingUserMessages: true,
-      priorItems: priorItemsForDelegatedTurn(ctx.items, ctx.turnId),
+      priorItems,
       beforeRebase: async (binding, reason) => {
         if (reason !== 'history_changed' && reason !== 'capabilities_changed' && reason !== 'native_state_unavailable') return
         await ctx.validateLaunch?.()
@@ -198,12 +210,26 @@ export class AcpSessionManager {
       }
     })
 
+    // The picker creates a single-root native-login thread, never a gateway route.
+    const nativeHistory = ctx.credentialMode === 'native-login' && !extras.length
+    if (nativeHistory) this.directory.observe(conn, ctx.harnessId, ctx.workspacePath)
+    // Keep the reservation across the last asynchronous preflight. From apply to
+    // registerSession there must be no await, even on a thread-scoped connection.
+    if (this.directory.hasSelection(ctx.threadId)) await ctx.validateLaunch?.()
+    const imported = this.directory.apply(conn, preparation, nativeHistory && priorItems.length === 0)
+    if (ctx.resumeNativeHistory && !imported && preparation.rebaseReason === 'new') {
+      throw new AcpError('policy_denied', 'Session selection expired or unavailable. Select the session again.')
+    }
+    if (targetWindow) preparation.targetWindowTokens = targetWindow
     if (preparedDiagnostic) {
       return this.recreate(conn, ctx, preparation, preparedDiagnostic.failure, sink, preparedDiagnostic)
     }
     if (preparation.resumed && preparation.nativeSessionId) {
       const cached = this.live.get(conn)?.get(preparation.nativeSessionId)
       if (cached && !conn.closed) {
+        if (cached.preparation.threadId !== ctx.threadId) {
+          throw new AcpError('policy_denied', 'This ACP session belongs to another thread.')
+        }
         await ctx.validateLaunch?.()
         if (cached.mcpSessionKey) ctx.sessionMcpServers?.(cached.mcpSessionKey)
         const handle = { ...cached, preparation, continuation: undefined, replayedHistory: false, detach: () => unsubscribe() }
@@ -223,7 +249,7 @@ export class AcpSessionManager {
         return this.recreate(conn, ctx, preparation,
           acpContinuationFailure(conn, 'binding_validation', undefined, 'load_session_unsupported'), sink)
       }
-      await ctx.validateLaunch?.()
+      if (!imported) await ctx.validateLaunch?.()
       const handle: AcpSessionHandle = {
         sessionId: preparation.nativeSessionId,
         mcpSessionKey: randomUUID(),
@@ -232,6 +258,8 @@ export class AcpSessionManager {
         replayedHistory: false,
         detach: () => unsubscribe()
       }
+      // Reserve before the first load notification; racing listings must not attach a second sink.
+      conn.registerSession(handle.sessionId, ctx.threadId)
       const unsubscribe = conn.subscribeSession(handle.sessionId, {
         onUpdate: (update) => {
           absorbLoadingUpdate(handle, update)
@@ -248,6 +276,7 @@ export class AcpSessionManager {
           {
             sessionId: preparation.nativeSessionId,
             cwd: ctx.workspacePath,
+            ...(extras.length ? { additionalDirectories: extras } : {}),
             mcpServers: ctx.sessionMcpServers?.(handle.mcpSessionKey!) ?? ctx.mcpServers ?? []
           },
           { timeoutMs: this.deps.sessionRequestTimeoutMs ?? SESSION_REQUEST_TIMEOUT_MS }
@@ -258,7 +287,6 @@ export class AcpSessionManager {
         finalizeSessionModes(handle, parsed.modes)
         handle.models = parseAcpLegacyModels(parsed.models)
         handle.phase = 'ready'
-        conn.registerSession(handle.sessionId, ctx.threadId)
         stage = 'session/configure'
         await this.applyConfigOptions(conn, handle, ctx)
         this.remember(conn, handle)
@@ -279,7 +307,7 @@ export class AcpSessionManager {
         const failure = acpContinuationFailure(conn, stage, error)
         // Only session/load's explicit not-found response proves native state
         // is gone. Failed configuration, transport and decoding keep the binding.
-        if (stage !== 'session/load' || !(error instanceof AcpError)
+        if (imported || stage !== 'session/load' || !(error instanceof AcpError)
           || error.code !== 'agent_error' || error.rpcCode !== ACP_RPC_ERROR.sessionUnavailable) {
           await recordAcpContinuation(ctx, 'harness_continuation_failed',
             acpContinuationDiagnostic(preparation, ctx.harnessId, failure))
@@ -330,7 +358,11 @@ export class AcpSessionManager {
     try {
       const raw = await conn.rpc.request(
         ACP_AGENT_METHODS.sessionNew,
-        { cwd: ctx.workspacePath, mcpServers: ctx.sessionMcpServers?.(mcpSessionKey) ?? ctx.mcpServers ?? [] },
+        {
+          cwd: ctx.workspacePath,
+          ...(ctx.additionalDirectories?.length ? { additionalDirectories: ctx.additionalDirectories } : {}),
+          mcpServers: ctx.sessionMcpServers?.(mcpSessionKey) ?? ctx.mcpServers ?? []
+        },
         { timeoutMs: this.deps.sessionRequestTimeoutMs ?? SESSION_REQUEST_TIMEOUT_MS }
       )
       parsed = parseAcpResponse('session/new response', AcpNewSessionResultSchema, raw)
@@ -351,10 +383,10 @@ export class AcpSessionManager {
     for (const update of earlyUpdates) absorbLoadingUpdate(handle, update)
     handle.configOptions = parsed.configOptions ?? handle.configOptions
     finalizeSessionModes(handle, parsed.modes)
+    conn.registerSession(handle.sessionId, ctx.threadId)
     const unsubscribe = conn.subscribeSession(parsed.sessionId, {
       onUpdate: (update) => { absorbLoadingUpdate(handle, update); sink?.(update) }
     })
-    conn.registerSession(handle.sessionId, ctx.threadId)
     try {
       await this.applyConfigOptions(conn, handle, ctx)
     } catch (error) {

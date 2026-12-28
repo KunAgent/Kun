@@ -14,17 +14,19 @@ function cancelIdleDestroy(): void {
   idleTimer = null
 }
 
-function destroySharedWorkerNow(): void {
+function destroySharedWorkerNow(): boolean {
   cancelIdleDestroy()
   const worker = sharedWorker
   sharedWorker = null
   if (worker && !worker.destroyed) {
     try {
       worker.destroy()
+      return true
     } catch {
       // Ignore worker teardown errors during unload or shutdown.
     }
   }
+  return false
 }
 
 function scheduleIdleDestroy(): void {
@@ -64,8 +66,8 @@ export function acquireSharedPdfWorker(PDFWorkerCtor: PdfWorkerConstructor): Pdf
   }
 }
 
-export function disposeIdlePdfWorker(): void {
-  if (activeLeases === 0) destroySharedWorkerNow()
+export function disposeIdlePdfWorker(): boolean {
+  return activeLeases === 0 && destroySharedWorkerNow()
 }
 
 export function hasActivePdfWorker(): boolean {

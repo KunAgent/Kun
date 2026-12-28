@@ -1,6 +1,24 @@
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { nextPaperMarkId, usePaperMarksStore } from './paper-marks-store'
 import type { PaperRect } from '@shared/paper/paper-marks-types'
+import type { PaperTranslateTextResult } from '@shared/paper/paper-library-types'
+
+export const PAPER_SELECTION_LIMIT = 2000
+
+/** Previewing a search hit or a loose PDF must never create marks in the open paper. */
+export async function translatePaperText(text: string): Promise<PaperTranslateTextResult> {
+  const translate = useWriteWorkspaceStore.getState().paperMode.translate
+  try {
+    return await window.kunGui.paperTranslateSelection({
+      text,
+      targetLanguage: translate.targetLanguage,
+      providerId: translate.inheritModel ? undefined : translate.providerId || undefined,
+      model: translate.inheritModel ? undefined : translate.model || undefined
+    })
+  } catch (error) {
+    return { ok: false, code: 'io', message: String(error) }
+  }
+}
 
 /**
  * Translation actions: selection → translate card (saved as a
@@ -18,23 +36,15 @@ export async function translatePaperSelection(input: {
   page: number
   rects: PaperRect[]
   text: string
+  signal?: AbortSignal
 }): Promise<PaperTranslateSelectionResult> {
-  const state = useWriteWorkspaceStore.getState()
-  const translate = state.paperMode.translate
-  if (typeof window.kunGui?.paperTranslateSelection !== 'function') {
-    return { ok: false, message: 'Translation bridge unavailable.' }
-  }
+  const translate = useWriteWorkspaceStore.getState().paperMode.translate
   const owner = usePaperMarksStore.getState()
   const root = input.workspaceRoot ?? owner.workspaceRoot
-  const stillCurrent = (): boolean => usePaperMarksStore.getState().workspaceRoot === root &&
+  const stillCurrent = (): boolean => !input.signal?.aborted && usePaperMarksStore.getState().workspaceRoot === root &&
     usePaperMarksStore.getState().unitDir === input.unitDir
   if (!stillCurrent()) return { ok: false, code: 'source-changed', message: 'The open paper has changed.' }
-  const result = await window.kunGui.paperTranslateSelection({
-    text: input.text,
-    targetLanguage: translate.targetLanguage,
-    providerId: translate.inheritModel ? undefined : translate.providerId || undefined,
-    model: translate.inheritModel ? undefined : translate.model || undefined
-  })
+  const result = await translatePaperText(input.text)
   if (!result.ok) return { ok: false, code: result.code, message: result.message }
   if (!stillCurrent()) return { ok: false, code: 'source-changed', message: 'The open paper has changed.' }
   const markId = nextPaperMarkId()

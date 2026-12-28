@@ -1,6 +1,9 @@
+import { bindAgentSend } from './agent-render-timing'
 import type { GuiDesignArtifactMessageContext } from '../store/chat-store-message-types'
 import type { PaperTurnContext } from '@shared/paper/paper-turn-context'
 import type { HarnessGatewayBinding } from '../../../../kun/src/contracts/harness-gateway-binding.js'
+import { harnessAccountKind } from '../../../../kun/src/contracts/harness-accounts.js'
+import { learningSession } from '../term-learning/learning-preference'
 import { getKunThreadDetail } from './kun-runtime-thread-detail'
 import type { AgentProvider, NormalizedThread } from './types'
 import type { WriteTurnContext } from './write-turn-context'
@@ -65,6 +68,7 @@ export type ThreadContentMatch = {
   workspace: string
   snippet: string
   updatedAt: string
+  kind?: 'goal' | 'todo' | 'scheduled' | 'missed'
 }
 
 function logRuntimeProbeFailure(path: string, status: number): void {
@@ -91,6 +95,22 @@ function logRuntimeProbeFailure(path: string, status: number): void {
 export class KunRuntimeProvider extends KunRuntimeThreadServices implements AgentProvider {
   readonly id = 'kun' as const
   readonly displayName = 'Kun'
+
+  // Store-driven sends carry a durable snapshot. Direct provider clients can
+  // retry a lost POST too; remember just the preference, never the session id.
+  private readonly codePreferences = new Map<string, boolean>()
+
+  private codePreference(threadId: string, requestId?: string, snapshot?: boolean): boolean {
+    const id = requestId?.trim()
+    if (!id) return snapshot ?? Boolean(learningSession())
+    const key = JSON.stringify([threadId, id])
+    const prior = this.codePreferences.get(key)
+    if (prior !== undefined) return prior
+    const enabled = snapshot ?? Boolean(learningSession())
+    this.codePreferences.set(key, enabled)
+    if (this.codePreferences.size > 256) this.codePreferences.delete(this.codePreferences.keys().next().value!)
+    return enabled
+  }
 
   getCapabilities(): {
     interrupt: boolean
@@ -124,18 +144,20 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
    */
   async searchThreadContent(
     query: string,
-    options: { limit?: number } = {}
+    options: { limit?: number; workspace?: string; followUp?: boolean; signal?: AbortSignal } = {}
   ): Promise<ThreadContentMatch[]> {
     const normalized = query.trim()
-    if (!normalized) return []
+    if (options.followUp ? !options.workspace : !normalized) return []
     const params = new URLSearchParams({
       q: normalized,
-      limit: String(options.limit ?? 12)
+      limit: String(options.limit ?? 12),
+      ...(options.workspace && { workspace: options.workspace }),
+      ...(options.followUp && { view: 'followUp' })
     })
-    const response = await rendererRuntimeClient.runtimeRequest(
-      KUN_THREADS_CONTENT_SEARCH_PATH + '?' + params.toString(),
-      'GET'
-    )
+    const path = KUN_THREADS_CONTENT_SEARCH_PATH + '?' + params.toString()
+    const response = options.signal
+      ? await rendererRuntimeClient.runtimeRequest(path, 'GET', undefined, { signal: options.signal })
+      : await rendererRuntimeClient.runtimeRequest(path, 'GET')
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'failed to search thread content'))
     }
@@ -298,22 +320,26 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       throw new Error(workspaceMissingError())
     }
     const sharedDefault = await sharedDefaultModelSelection()
-    // A harness thread on native login owns its model selection; the
-    // provider-registry gate below only applies to gateway/provider routes.
+    // Native logins, named SDK slots and granted aliases are not HTTP model
+    // connections. Never fill their provider/account from the shared default.
     const harnessNativeLogin = Boolean(input.harnessId?.trim()) && input.credentialMode === 'native-login'
+    const sdkLogin = harnessAccountKind(input.harnessId ?? '', input.credentialMode ?? '')
+    const namedSlot = sdkLogin && input.providerId?.trim() !== 'default' ? input.providerId?.trim() : undefined
+    const alias = input.credentialMode === 'kun-gateway' && Boolean(input.gatewayBinding)
     const inheritWithoutProvider = input.routeIntent === 'inherit' && !input.providerId?.trim()
-    const requestedProviderId = harnessNativeLogin || inheritWithoutProvider
-      ? undefined
-      : input.providerId?.trim() || sharedDefault.providerId
+    const useRegistry = !harnessNativeLogin && !sdkLogin && !alias && !inheritWithoutProvider
+    const requestedProviderId = useRegistry ? input.providerId?.trim() || sharedDefault.providerId : namedSlot
     const requestedModel = input.model?.trim() ||
-      (!harnessNativeLogin && !inheritWithoutProvider && requestedProviderId === sharedDefault.providerId
-        ? sharedDefault.model : undefined)
+      (useRegistry && requestedProviderId === sharedDefault.providerId ? sharedDefault.model : undefined)
     const requestedProfile = sharedDefault.providers?.find((profile) =>
       profile.id === requestedProviderId
     )
+    const requestedAccountId = useRegistry
+      ? input.accountId?.trim() || requestedProfile?.accountId ||
+        (requestedProviderId === sharedDefault.providerId ? sharedDefault.accountId : undefined)
+      : namedSlot ? input.accountId?.trim() : undefined
     if (
-      !harnessNativeLogin && !inheritWithoutProvider &&
-      sharedDefault.registryAvailable &&
+      useRegistry && sharedDefault.registryAvailable &&
       (
         !requestedProviderId ||
         !requestedModel ||
@@ -355,12 +381,7 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
         ...(requestedProviderId
           ? { providerId: requestedProviderId }
           : {}),
-        ...(!harnessNativeLogin && !inheritWithoutProvider &&
-          (input.accountId?.trim() || requestedProfile?.accountId ||
-            (requestedProviderId === sharedDefault.providerId ? sharedDefault.accountId : undefined))
-          ? { accountId: input.accountId?.trim() || requestedProfile?.accountId ||
-              (requestedProviderId === sharedDefault.providerId ? sharedDefault.accountId : undefined) }
-          : {}),
+        ...(requestedAccountId ? { accountId: requestedAccountId } : {}),
         ...(input.agentId?.trim() ? { agentId: input.agentId.trim() } : {}),
         ...(input.systemPrompt?.trim() ? { systemPrompt: input.systemPrompt.trim() } : {})
       })
@@ -381,6 +402,11 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     text: string,
     options?: {
       clientRequestId?: string
+      guiCodeLearning?: boolean
+      expectedLatestTurnId?: string | null
+      quotaLease?: string
+      /** Renderer-only: recheck after asynchronous preparation, before the POST. */
+      submissionGuard?: () => boolean
       mode?: KunThreadMode
       orchestration?: 'direct' | 'graph'
       model?: string
@@ -446,9 +472,12 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     designProfile?: DesignTaskProfile
     designDocumentTarget?: DesignDocumentTarget
   }> {
+    const mode = options?.mode
+    const guiCodeLearning = (options?.agentSurface ?? 'code') === 'code' && mode !== 'plan' &&
+      !options?.guiDesignMode && !options?.guiDesignArtifact && !options?.guiDesignCanvas &&
+      !options?.guiExcalidrawCanvas && this.codePreference(threadId, options?.clientRequestId, options?.guiCodeLearning)
     const settings = await rendererRuntimeClient.getSettings()
     const runtime = getKunRuntimeSettings(settings)
-    const mode = options?.mode
     const selectedModel = options?.model?.trim() ||
       (mode === 'plan' ? runtime.planModel?.trim() : '')
     const selectedProviderId = options?.providerId?.trim() ||
@@ -457,6 +486,8 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       (mode === 'plan' ? runtime.planAccountId?.trim() : '')
     const body: Record<string, unknown> = {
       prompt: text,
+      ...(options?.quotaLease ? { quotaLease: options.quotaLease } : {}),
+      ...(options?.expectedLatestTurnId !== undefined ? { expectedLatestTurnId: options.expectedLatestTurnId } : {}),
       ...(options?.clientRequestId?.trim()
         ? { clientRequestId: options.clientRequestId.trim() }
         : {}),
@@ -497,6 +528,7 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     if (mode === 'agent' || mode === 'plan') {
       body.mode = mode
     }
+    if (guiCodeLearning) body.guiCodeLearning = true
     if (options?.guiPlan) {
       body.guiPlan = {
         operation: options.guiPlan.operation,
@@ -506,6 +538,13 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
         sourceRequest: options.guiPlan.sourceRequest,
         title: options.guiPlan.title
       }
+    }
+    // A capability hint for this desktop turn, never a program path or permission.
+    // Probe metadata only. Missing IPC must not prevent ordinary chat from sending.
+    if (options?.agentSurface !== 'write' && mode !== 'plan' && !options?.guiExcalidrawCanvas &&
+        options?.guiDesignArtifact?.kind !== 'svg' && typeof window !== 'undefined' && window.kunGui?.blenderStatus) {
+      const status = await window.kunGui.blenderStatus().catch(() => null)
+      if (status) body.guiBlender = true
     }
     if (options?.guiDesignCanvas) {
       body.guiDesignCanvas = true
@@ -560,10 +599,15 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     if (options?.writeContext) {
       body.writeContext = options.writeContext
     }
+    if (options?.submissionGuard?.() === false) {
+      throw runtimeErrorToError({ code: 'conflict', message: 'The pending handoff is no longer current.' })
+    }
+    const payload = JSON.stringify(body)
+    const sent = performance.now()
     const response = await rendererRuntimeClient.runtimeRequest(
       kunThreadTurnsPath(threadId),
       'POST',
-      JSON.stringify(body)
+      payload
     )
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'failed to start turn'))
@@ -572,6 +616,13 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       response.body,
       'runtime returned an invalid turn response'
     )
+    if (options?.expectedLatestTurnId !== undefined &&
+        (parsed?.threadId !== threadId || typeof parsed.turnId !== 'string' || !parsed.turnId.trim())) {
+      throw new Error('runtime returned an invalid turn response')
+    }
+    if (parsed.threadId === threadId && parsed.status !== 'queued' && !options?.scheduledFor && options?.harnessId !== 'kun') {
+      bindAgentSend(threadId, parsed.turnId, sent)
+    }
     return {
       threadId: parsed.threadId,
       ...(parsed.status ? { status: parsed.status } : {}),

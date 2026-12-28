@@ -32,6 +32,8 @@ export interface HybridThreadListPageSource {
   markSqliteHealthy(): void
 }
 
+const READABILITY_BATCH_SIZE = 8
+
 /** Hydrate readable index rows into summaries, dropping stale index rows. */
 export async function summariesFromRows(
   store: unknown,
@@ -39,11 +41,18 @@ export async function summariesFromRows(
 ): Promise<ThreadSummary[]> {
   const source = asSource(store)
   const summaries: ThreadSummary[] = []
-  for (const row of rows) {
-    if (await source.rowHasReadableJsonl(row)) {
-      summaries.push(summaryFromRow(await source.ensureRowAgentSurface(row)))
-    } else {
+  // A full board scan can hit thousands of expired readability checks at
+  // once. Bound the filesystem work and keep metadata repair in query order.
+  for (let start = 0; start < rows.length; start += READABILITY_BATCH_SIZE) {
+    const batch = rows.slice(start, start + READABILITY_BATCH_SIZE)
+    const checked = await Promise.allSettled(batch.map(async row => {
+      if (await source.rowHasReadableJsonl(row)) return row
       source.deleteIndexRow(row.id)
+      return null
+    }))
+    for (const result of checked) {
+      if (result.status === 'rejected') throw result.reason
+      if (result.value) summaries.push(summaryFromRow(await source.ensureRowAgentSurface(result.value)))
     }
   }
   return summaries

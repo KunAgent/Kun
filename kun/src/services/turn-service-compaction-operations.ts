@@ -240,68 +240,47 @@ async compact(this: TurnService, input: {
           if (compactionModel.bindingError) {
             await recordFallback(compactionModel.bindingError)
           } else {
-            const reservation = this['deps'].usage
-              ? await reserveExtensionModelRequest({
-                  threadStore: this['deps'].threadStore,
-                  usage: this['deps'].usage,
-                  nowIso: this['deps'].nowIso,
-                  threadId: input.threadId,
-                  turnId
-                })
-              : thread.extensionBudget
-                ? {
-                    allowed: false as const,
-                    reason: 'Extension model-request accounting is unavailable.'
-                  }
-                : { allowed: true as const, counted: false as const }
-            if (!reservation.allowed) {
-              await recordFallback(
-                `${reservation.reason} Model compaction summary was not sent; using heuristic summary.`
-              )
-            } else {
-              const foldedItemIds = new Set(
-                result.summaryItem.kind === 'compaction'
-                  ? result.summaryItem.sourceItemIds ?? []
-                  : []
-              )
-              // Keep the manual compaction summarizer aligned with the
-              // automatic path: recent tail items are sent verbatim after the
-              // summary and must not be summarized a second time.
-              const summaryItems = history.filter((item) => foldedItemIds.has(item.id))
-              if (summaryItems.length === 0) {
-                await recordFallback(
-                  'Model compaction summary skipped because no folded source items were available; using heuristic summary.'
-                )
-              } else {
-                modelSummary = await summarizeCompactionWithModel({
+            // As with automatic compaction, only summarize the folded history.
+            const foldedItemIds = new Set(result.summaryItem.kind === 'compaction' ? result.summaryItem.sourceItemIds : [])
+            const summaryItems = history.filter((item) => foldedItemIds.has(item.id))
+            modelSummary = await summarizeCompactionWithModel({
+              threadId: input.threadId,
+              turnId,
+              model,
+              ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
+              ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
+              modelClient: this['deps'].model,
+              prefix,
+              contextCompaction: this['deps'].contextCompaction,
+              items: summaryItems,
+              pinnedSkillPins: extractSkillPins(summaryItems),
+              heuristicSummary: result.summaryItem.kind === 'compaction' ? result.summaryItem.summary : '',
+              signal: input.signal ?? new AbortController().signal,
+              reserveModelRequest: async () => this['deps'].usage
+                ? reserveExtensionModelRequest({
+                    threadStore: this['deps'].threadStore,
+                    usage: this['deps'].usage,
+                    nowIso: this['deps'].nowIso,
+                    threadId: input.threadId,
+                    turnId
+                  })
+                : thread.extensionBudget
+                  ? { allowed: false, reason: 'Extension model-request accounting is unavailable.' }
+                  : { allowed: true },
+              recordUsage: async (usageSnapshot) => {
+                const usage = this['deps'].usage?.record(input.threadId, usageSnapshot) ?? usageSnapshot
+                await this['deps'].events.record({
+                  kind: 'usage',
                   threadId: input.threadId,
                   turnId,
                   model,
                   ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
                   ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
-                  modelClient: this['deps'].model,
-                  prefix,
-                  contextCompaction: this['deps'].contextCompaction,
-                  items: summaryItems,
-                  pinnedSkillPins: extractSkillPins(summaryItems),
-                  heuristicSummary: result.summaryItem.kind === 'compaction' ? result.summaryItem.summary : '',
-                  signal: input.signal ?? new AbortController().signal,
-                  recordUsage: async (usageSnapshot) => {
-                    const usage = this['deps'].usage?.record(input.threadId, usageSnapshot) ?? usageSnapshot
-                    await this['deps'].events.record({
-                      kind: 'usage',
-                      threadId: input.threadId,
-                      turnId,
-                      model,
-                      ...(compactionModel.providerId ? { providerId: compactionModel.providerId } : {}),
-                      ...(compactionModel.accountId ? { accountId: compactionModel.accountId } : {}),
-                      usage
-                    })
-                  },
-                  recordFallback
+                  usage
                 })
-              }
-            }
+              },
+              recordFallback
+            })
           }
           if (modelSummary) {
             result = this['deps'].compactor.compact({

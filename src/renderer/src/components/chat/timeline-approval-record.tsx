@@ -4,7 +4,7 @@ import { ChevronRight, X } from 'lucide-react'
 import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { AgentRose } from './AgentRose'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'
 import { approvalDisplayPath } from './approval-card-model'
@@ -123,7 +123,7 @@ export function ApprovalWaitingRecord({ block, waiting }: { block: ApprovalBlock
       data-approval-record="waiting"
       data-timeline-block-id={block.id}
     >
-      {waiting ? <AgentRose state="waiting" motionKey={block.turnId} /> : <RecordWaitingDot />}
+      {waiting ? <TurnStatusIcon state="waiting" /> : <RecordWaitingDot />}
       <span className="ds-timeline-record-label" role={waiting ? 'status' : undefined} aria-live={waiting ? 'polite' : undefined}>
         {t('composerRecords.approvalWaiting')}
       </span>

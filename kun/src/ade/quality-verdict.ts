@@ -8,6 +8,8 @@ import type {
 } from '../contracts/ade.js'
 import type { FileDispatchStore } from './dispatch-store.js'
 import type { FileTeamStore } from './team-store.js'
+import type { ManagerRuntimeDeps } from './manager-runtime-deps.js'
+import { ULTRA_CALL_PREFIX, ultraQuality, verifyUltraEvidence, type QualityBlock } from './ultra-quality.js'
 import { reportLanguage } from './user-report.js'
 import type { ActivityStore } from '../services/activity-store.js'
 import { refreshWorkerReviewActivity } from './worker-review-activity.js'
@@ -32,13 +34,13 @@ export type VerdictResult = {
   ok: boolean
   dispatchId?: string
   verdict?: QualityVerdict
-  refusal?: 'dispatch_not_found' | 'user_verdict_locked'
+  refusal?: 'dispatch_not_found' | 'user_verdict_locked' | QualityBlock['refusal']
   userReport: string
 }
 
-export type QualityVerdictDeps = {
+export type QualityVerdictDeps = Pick<ManagerRuntimeDeps, 'agentDispatchService' | 'checks'> & {
   teams: Pick<FileTeamStore, 'list' | 'get'>
-  dispatches: Pick<FileDispatchStore, 'get' | 'mutate' | 'listByWorker'>
+  dispatches: Pick<FileDispatchStore, 'get' | 'mutate' | 'listByWorker' | 'list'>
   activity?: Pick<ActivityStore, 'apply'>
   taskWorkspaces?: Pick<TaskWorkspaceService, 'get'> & Partial<Pick<TaskWorkspaceService,
     'withReclaimUse' | 'recordReclaimClosureEvidence' | 'noteReclaimClosure' | 'reevaluateReclaim'>>
@@ -125,10 +127,25 @@ export class QualityVerdicts {
     const workspace = worker?.taskWorkspaceId
       ? this.deps.taskWorkspaces?.get(worker.taskWorkspaceId)
       : undefined
-    const revision = workspace && workspace.reclamation?.status !== 'reclaimed' && workspace.reclamation?.status !== 'reclaiming'
-      ? await this.deps.taskWorkspaces?.withReclaimUse?.(workspace.workspaceId, () =>
-          captureReviewRevision(workspace.workspaceId, workspace.path)).catch(() => undefined)
-      : undefined
+    if (!dispatch) return this.notFound(input.dispatchId)
+    const validate = input.status === 'passed' && this.deps.agentDispatchService &&
+      !(dispatch.verdict?.decidedBy === 'user' && input.decidedBy !== 'user')
+    if (validate && !workspace && dispatch.dispatchIntentId) {
+      const intent = await this.deps.agentDispatchService?.get(dispatch.dispatchIntentId).catch(() => null)
+      if (!intent || intent.source.toolCallId.startsWith(ULTRA_CALL_PREFIX)) {
+        return { ok: false, refusal: 'verdict_required', userReport: language === 'zh'
+          ? '无法验证派发版本。请恢复任务工作区并重新运行 workspace_run_checks。'
+          : 'Cannot verify the dispatch revision. Restore the task workspace and rerun workspace_run_checks.' }
+      }
+    }
+    const quality = validate && workspace ? await ultraQuality(this.deps, team, workspace, language === 'zh') : undefined
+    if (quality && 'refusal' in quality) return { ok: false, ...quality }
+    let revision: ReviewRevision | undefined
+    if (workspace && workspace.reclamation?.status !== 'reclaimed' && workspace.reclamation?.status !== 'reclaiming') {
+      const capture = () => captureReviewRevision(workspace.workspaceId, workspace.path)
+      revision = await (this.deps.taskWorkspaces?.withReclaimUse?.(workspace.workspaceId, capture) ?? capture()).catch(() => undefined)
+    }
+    let blocked: QualityBlock | undefined
     let locked = false
     const updated = await this.deps.dispatches.mutate(
       teamId,
@@ -138,6 +155,10 @@ export class QualityVerdicts {
         if (existing?.decidedBy === 'user' && input.decidedBy !== 'user') {
           locked = true
           return null
+        }
+        if (quality) {
+          blocked = verifyUltraEvidence(quality, current, revision, language === 'zh', input.decidedBy)
+          if (blocked) return null
         }
         const superseded = previousDecision(existing)
         const decidedAt = this.deps.nowIso()
@@ -166,6 +187,7 @@ export class QualityVerdicts {
         }
       }
     )
+    if (blocked) return { ok: false, ...blocked }
     if (locked) {
       return {
         ok: false,

@@ -10,6 +10,7 @@ export type { RoomPoll, RoomPollInvitation, RoomMessageReactions,
   RoomMessageInteractions } from '../../kun/src/contracts/room-interactions'
 export type { RoomProposal, RoomProposalEntry, RoomProposalPayload,
   RoomProposalResultRef, ResolveRoomProposal } from '../../kun/src/contracts/room-proposals'
+export type { DailyView, DailyItem, DailyPolicy, DailyEvent, DailyRule, DailyBlock } from '../../kun/src/contracts/kun-daily'
 export type { RoomReminder, RoomReminderEntry, RoomPrivateReminder } from '../../kun/src/contracts/room-reminders'
 export type { RoomReplyPage, RoomReplyPageInput } from '../../kun/src/contracts/room-replies'
 export type { RoomNotificationPreference, RoomPreferenceDetail, RoomSearchQuery, RoomSearchHit,
@@ -33,6 +34,7 @@ export type {
   WorkbenchDirectory, ConfirmWorkbenchLink, SnoozeWorkbenchLink, WorkbenchExecution, WorkbenchSchedule
 } from '../../kun/src/contracts/workbench-links'
 export type { AgentWorkbenchPolicy, WorkbenchDefaultCodeRoute } from '../../kun/src/contracts/workbench-policy'
+export type { WatchCandidate, WatchCommand, WatchDashboard, WatchDesign, WatchEntry, WatchTarget } from '../../kun/src/contracts/session-watch'
 export type { ThreadWorkbenchOrigin } from '../../kun/src/contracts/thread-workbench-origin'
 export type { RoomLatestMessage, RoomListEntry } from '../../kun/src/contracts/room-list'
 export type {
@@ -77,6 +79,7 @@ export const ROOM_ENDPOINTS = {
   cleanup: '/v1/rooms/{roomId}/tasks/{taskId}/cleanup',
   appConnectionComplete: '/v1/rooms/{roomId}/app-connections/{messageId}/complete',
   appConnectionSkip: '/v1/rooms/{roomId}/app-connections/{messageId}/skip',
+  sessionWatch: '/v1/rooms/{roomId}/session-watch',
   workbenchLinks: '/v1/rooms/{roomId}/workbench-links',
   workbenchLink: '/v1/rooms/{roomId}/workbench-links/{linkId}',
   workbenchWatch: '/v1/rooms/{roomId}/workbench-links/watch'

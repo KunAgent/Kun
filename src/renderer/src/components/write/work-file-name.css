@@ -1,0 +1,5 @@
+/* Long names give way in the middle: the head shrinks first, the tail last. */
+.work-file-name { display: flex; min-width: 0; flex: 1; white-space: pre; }
+.work-file-name > span { overflow: hidden; text-overflow: ellipsis; }
+.work-file-name-head { min-width: 0; flex: 0 1 auto; }
+.work-file-name-tail { min-width: 0; max-width: calc(100% - 1.5em); flex: none; }

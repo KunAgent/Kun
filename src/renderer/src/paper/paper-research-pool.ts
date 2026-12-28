@@ -2,6 +2,7 @@ import type { ChatBlock, ToolBlock } from '../agent/types'
 import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import {
   jaccardSimilarity,
+  paperIdsConflict,
   titleKey,
   titleTokens,
   type PaperReportPriority,
@@ -86,15 +87,17 @@ class PoolBuilder {
   private readonly index = new Map<string, ResearchPoolEntry>()
 
   find(card: PaperSearchCardHit): ResearchPoolEntry | undefined {
-    for (const key of paperIdentityKeys(card)) {
+    const keys = paperIdentityKeys(card)
+    for (const key of keys) {
       const hit = this.index.get(key)
-      if (hit) return hit
+      if (hit && !paperIdsConflict(keys, paperIdentityKeys(hit))) return hit
     }
     const tokens = titleTokens(card.title)
     if (!tokens.size) return undefined
     return this.entries.find((entry, i) =>
       !(card.year !== undefined && entry.year !== undefined && Math.abs(card.year - entry.year) > FUZZY_YEAR_DELTA) &&
-      jaccardSimilarity(tokens, this.tokens[i]!) >= FUZZY_TITLE_JACCARD
+      jaccardSimilarity(tokens, this.tokens[i]!) >= FUZZY_TITLE_JACCARD &&
+      !paperIdsConflict(keys, paperIdentityKeys(entry))
     )
   }
 

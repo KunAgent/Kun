@@ -63,7 +63,7 @@ async function fixture({ initialOwner = 'owner', scopes = ['personal'], iceServe
   const client = new RemoteClient({ ticket: () => api.ticket(), renew: signal => api.renew(signal), socket: url => api.open(url), frame: frame => frames.push(frame) })
   client.start(); await vi.waitFor(() => expect(client.online).toBe(true))
   const invoke = (method: string, params: Record<string, unknown> = {}) => client.invoke<any>(hostId, { method, params, requestId: randomUUID(), expiresAt: Date.now() + 30000 })
-  return { ...runtime, direct, api, client, profile, pairing, frames, invoke, cloud, terminal, attachments, fileBytes, fileHash, owner: (value: string | null) => { owner = value },
+  return { ...runtime, deps, direct, api, client, profile, pairing, frames, invoke, cloud, terminal, attachments, fileBytes, fileHash, owner: (value: string | null) => { owner = value },
     close: async () => { client.stop(); await direct.endSession(); await runtime.close(); await server.close(); await rm(root, { recursive: true, force: true }) } }
 }
 
@@ -97,6 +97,7 @@ it('runs Code and Work for a guest and isolates its live connection and grants a
   const iceServers = [{ urls: 'turns:turn.example.org:5349', username: 'test-phone', credential: 'test-only' }]
   const f = await fixture({ initialOwner: guest!, scopes: ['personal', 'desktop.view'], iceServers })
   try {
+    await expect(f.direct.pair(['personal'], true)).rejects.toThrow('LOGIN_REQUIRED')
     const code = await f.code('Guest code')
     const work = await f.h.threads.create({ workspace: f.root, title: 'Guest work', model: 'fake', agentSurface: 'write', mode: 'agent' })
     expect((await f.invoke('code.list')).threads.map((thread: { id: string }) => thread.id)).toContain(code.id)
@@ -172,3 +173,39 @@ it('acknowledges self-revocation only after the grant is removed and fences queu
     expect(f.direct.status()).toMatchObject({ ready: false, grants: [], addresses: [] })
   } finally { await f.close() }
 }, 20000)
+
+// Optional cross-repository integration: run with a locally compiled Kunserve fixture.
+it.skipIf(!process.env.KUN_BRIDGE_FIXTURE)('pairs, invokes and revokes over the compiled Kun bridge without phone login', async () => {
+  const { phoneWorker } = await import(/* @vite-ignore */ process.env.KUN_BRIDGE_FIXTURE!)
+  const owner = '83a5b9d1-8f3a-4b98-8b61-6ed9f8af7689'
+  const mf = phoneWorker(owner, () => true)
+  const f = await fixture({ initialOwner: owner })
+  const base = await mf.ready
+  const connect = (url: string, headers = {}) => {
+    const ws = new WebSocket(new URL(new URL(url).pathname, base), { headers })
+    ws.on('error', () => {})
+    return ws as unknown as Socket
+  }
+  let remote: RemoteClient | undefined
+  try {
+    f.deps.origin = 'https://api-kun-server.com'
+    f.deps.socket = connect
+    f.deps.requireMembership = vi.fn(async () => {})
+    f.deps.account.accessToken = async () => 'member-token'
+    const { link } = await f.direct.pair(['personal'], true)
+    expect(link).not.toContain('member-token')
+    const code = parseDirectPairing(link)
+    expect(code.addresses).toHaveLength(1)
+    const profile = await pairDirect(code, 'remote-phone', connect)
+    const api = new DirectApi(profile, { socket: connect })
+    const client = remote = new RemoteClient({ ticket: () => api.ticket(), renew: signal => api.renew(signal), socket: url => api.open(url), frame: () => {} })
+    client.start()
+    await vi.waitFor(() => expect(client.online).toBe(true), { timeout: 5000 })
+    const catalog = await client.invoke<any>(hostId, { method: 'catalog.get', params: {}, requestId: randomUUID(), expiresAt: Date.now() + 30000 })
+    expect(catalog.capabilities).toContain(DIRECTORY_LIVE_CAPABILITY)
+    await f.direct.revoke(profile.id)
+    await vi.waitFor(() => expect(client.online).toBe(false))
+    expect(f.direct.status().bridgeOnline).toBe(false)
+    expect(f.client.online).toBe(true)
+  } finally { remote?.stop(); await f.close(); await mf.dispose() }
+}, 30000)

@@ -8,7 +8,7 @@ export const HISTORY_TARGET_CURSOR_PREFIX = 'target:'
 
 /** An exact-turn target has independent, bidirectional cursors; it never changes the main timeline cursor. */
 export function resolveHistoryTargetRange(input: {
-  reference: HistoryReference; turnId: string; itemIds: readonly string[]; limit: number
+  reference: Pick<HistoryReference, 'id'>; turnId: string; itemIds: readonly string[]; limit: number
   itemId?: string; cursor?: string
 }): HistoryTargetRange {
   const count = input.itemIds.length
@@ -35,7 +35,7 @@ export function resolveHistoryTargetRange(input: {
 }
 
 export function historyTargetPage(input: {
-  reference: HistoryReference; turnId: string; itemId?: string; count: number
+  reference: Pick<HistoryReference, 'id'>; turnId: string; itemId?: string; count: number
   start: number; end: number; limit: number
 }): HistoryTarget {
   const cursor = (start: number, end: number, direction: 'previous' | 'next') => HISTORY_TARGET_CURSOR_PREFIX + Buffer.from(JSON.stringify({

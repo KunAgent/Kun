@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { Room, RoomMessage } from '@shared/rooms-api'
-import { KUN_PATROL_AGENT, PatrolConfig, type PatrolEntry, type PatrolEvent, type PatrolSchedule } from '@shared/github-patrol'
+import { KUN_PATROL_AGENT, patrolMinutes, PatrolConfig, type PatrolEntry, type PatrolEvent, type PatrolSchedule } from '@shared/github-patrol'
 import { roomPath, roomsRequest } from './rooms-client'
 import { useAgentResource } from './agent-client'
 import { subscribeRoomEvents } from './room-event-listeners'
 
 const endpoint = (roomId: string) => `${roomPath(roomId)}/github-patrols`
-const frequency = { day: '每日', weekday: '每个工作日', week: '每周' }
+const frequency = { day: '每日', weekday: '每个工作日', week: '每周', quarterHour: '每 15 分钟', halfHour: '每 30 分钟', hour: '每小时' }
 const weekdays = ['日', '一', '二', '三', '四', '五', '六']
 const checkLabel = { issues: '新增 Issue', ci: 'GitHub Actions 失败' }
 const statuses = { proposed: '待确认', dismissed: '未启用', active: '已启用', paused: '已暂停' }
@@ -37,7 +37,7 @@ export function PatrolScheduleFields({ value, change }: { value: PatrolSchedule;
     {value.every === 'week' ? <label>星期 <select value={value.weekday ?? 1} onChange={e => change({ ...value, weekday: Number(e.target.value) })}>
       {weekdays.map((label, day) => <option key={label} value={day}>{label}</option>)}
     </select></label> : null}
-    <label>时间 <input type="time" value={value.time} onChange={e => change({ ...value, time: e.target.value })} required /></label>
+    {!patrolMinutes(value.every) && <label>时间 <input type="time" value={value.time} onChange={e => change({ ...value, time: e.target.value })} required /></label>}
     <label>时区 <input value={value.timeZone} placeholder="Asia/Shanghai" onChange={e => change({ ...value, timeZone: e.target.value })} required /></label>
   </div>
 }
@@ -77,14 +77,16 @@ function PatrolCard({ patrol, refresh, manage }: { patrol: PatrolEntry; refresh:
   const at = (time: string) => new Date(time).toLocaleString(undefined, { timeZone: schedule.timeZone, timeZoneName: 'short' })
   return <section className="rooms-workbench-card" aria-label="GitHub 定时巡检">
     <strong>{patrol.repository} · {checkLabel[patrol.check]}</strong>
-    <p>{frequency[schedule.every]}{schedule.weekday === undefined ? '' : weekdays[schedule.weekday]} {schedule.time} · {schedule.timeZone} · {statuses[patrol.status]}</p>
-    <p>只通知新事件；无变化不发消息。首次确认后开始计算。</p>
+    <p>{frequency[schedule.every]}{schedule.weekday === undefined ? '' : weekdays[schedule.weekday]} {!patrolMinutes(schedule.every) && schedule.time} · {schedule.timeZone} · {statuses[patrol.status]}</p>
+    <p>仅通知新事件、检查故障与恢复。首次确认后开始计算。</p>
+    {patrol.check === 'ci' && (patrol.status === 'proposed' || patrol.last?.status === 'permission') && <p>私有仓库需要 GitHub App 的 Actions: read 权限。</p>}
+    {manage && patrol.history?.length ? <details><summary>最近检查记录</summary>{patrol.history.map(item => <p key={item.at}>{at(item.at)} · {lastStatus[item.status]}{item.count ? ` (${item.count})` : ''}</p>)}</details> : null}
     {manage ? <><p>上次检查：{patrol.last ? `${lastStatus[patrol.last.status]} · ${at(patrol.last.at)}` : '尚未检查'}</p>
       <p>下次检查：{patrol.nextAt ? at(patrol.nextAt) : '—'}</p></> : null}
     {edit ? <PatrolScheduleFields value={edit} change={setEdit} /> : null}
     {error ? <p role="alert">{error}</p> : null}
     <div className="rooms-workbench-actions">
-      {patrol.status === 'proposed' && !manage ? <><button type="button" disabled={busy} onClick={() => act('confirm')}>确认启用</button>
+      {patrol.status === 'proposed' ? <><button type="button" disabled={busy} onClick={() => act('confirm')}>确认启用</button>
         <button type="button" disabled={busy} onClick={() => act('dismiss')}>不启用</button></> : null}
       {manage && (patrol.status === 'active' || patrol.status === 'paused') ? <>
         <button type="button" disabled={busy} onClick={() => act(patrol.status === 'active' ? 'pause' : 'resume')}>{patrol.status === 'active' ? '暂停' : '恢复'}</button>

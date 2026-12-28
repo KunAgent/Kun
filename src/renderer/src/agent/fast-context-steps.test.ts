@@ -5,7 +5,7 @@ import { projectFastContextSteps } from './fast-context-steps'
 const call: CoreTurnItemJson = {
   id: 'call-item', kind: 'tool_call', callId: 'call_1', turnId: 'turn_1', threadId: 'child', role: 'tool',
   status: 'completed', createdAt: '2026-12-10T00:00:00.000Z', finishedAt: '2026-12-10T00:00:01.000Z', toolName: 'grep',
-  arguments: { pattern: 'CommandPalette', path: 'src', task_indexes: [2, 0, 2, 9] }
+  arguments: { pattern: 'CommandPalette', path: 'src', task_indexes: [3, 1, 3] }
 }
 const result: CoreTurnItemJson = {
   id: 'result-item', kind: 'tool_result', callId: 'call_1', turnId: 'turn_1', threadId: 'child', role: 'tool',
@@ -19,6 +19,23 @@ describe('projectFastContextSteps', () => {
       expect.objectContaining({ tool: 'grep', status: 'done', pattern: 'CommandPalette', path: 'src', fullPath: '/repo/src', taskIndexes: [0, 2], durationMs: 400 })
     ])
     expect(projectFastContextSteps([call, result])[0]).not.toHaveProperty('matches')
+  })
+
+  it('maps repaired owners to the same zero-based indexes as the evidence pack', () => {
+    const indexes = (task_indexes: unknown) => projectFastContextSteps([{ ...call, arguments: { task_indexes } }, result])[0]?.taskIndexes
+    expect(indexes('["4",1]')).toEqual([0, 3])
+    expect(indexes([2, 0, 2, 9])).toEqual([])
+  })
+
+  it('does not count a suppressed, rejected or memoized request as another source operation', () => {
+    for (const patch of [
+      { isError: true, meta: { toolCallSuppressed: true } },
+      { isError: true, id: 'item_call_1_storm' },
+      { isError: true, output: { code: 'fast_context_task_indexes_required' } },
+      { output: { reused_result: true, bytes_scanned: 400 } }
+    ]) {
+      expect(projectFastContextSteps([call, { ...result, ...patch }])).toEqual([])
+    }
   })
 
   it('keeps calls scoped to their turns and handles split pages and incomplete results', () => {

@@ -4,7 +4,7 @@ import { KubaiAlertTriangle as AlertTriangle, KubaiWorkflow as Workflow } from '
 import { useTranslation } from 'react-i18next'
 import type { GraphChildRuntime, GraphPlanningDraftView, GraphRun } from '../../graph/graph-types'
 import { TrayButton, TraySegmentContent, TraySheetHeader } from './composer-tray/tray-primitives'
-import type { ComposerGraphProgress } from './composer-graph-preview'
+import { isSwarmRun, type ComposerGraphProgress } from './composer-graph-preview'
 import { FloatingComposerGraphPreview, type GraphOpenChildHandler } from './FloatingComposerGraphPreview'
 import './composer-tray/graph-tray.css'
 
@@ -114,7 +114,7 @@ export function GraphProgressSheet({
   return (
     <div data-graph-tray-sheet={run.id}>
       <TraySheetHeader
-        title={<span title={currentPlanTitle(run)}>{t('composerTrayGraph.sheetTitle')}</span>}
+        title={<span title={currentPlanTitle(run)}>{isSwarmRun(run) ? t('swarm.title') : t('composerTrayGraph.sheetTitle')}</span>}
         summary={summary}
         actions={onOpenGraph ? (
           <TrayButton

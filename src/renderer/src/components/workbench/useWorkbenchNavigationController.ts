@@ -184,10 +184,12 @@ export function useWorkbenchNavigationController({
   )
 
   useEffect(() => {
+    // A pending thread selection must not navigate back over the canvas.
+    if (route === 'canvas') beginNavigation()
     if (route !== 'claw') {
       connectPhoneReturnRouteRef.current = route === 'design' ? 'chat' : route
     }
-  }, [route])
+  }, [route, beginNavigation])
 
   const { startNewChat, startNewAdeChat, startNewAdeOneOnOne, startNewChatInWorkspace } =
     useWorkbenchChatStarters({
@@ -535,12 +537,11 @@ export function useWorkbenchNavigationController({
   ])
 
   const startNewWriteAssistantConversation = useCallback((): void => {
-    setInput('')
     useWriteWorkspaceStore.getState().clearQuotedSelections()
     // Same entry as the sidebar's New session: a draft that the first send
     // turns into a session anchored to whatever is open then.
     void startWorkSession()
-  }, [setInput])
+  }, [])
 
   const pickWriteAssistantWorkspace = useCallback(async (): Promise<void> => {
     try {

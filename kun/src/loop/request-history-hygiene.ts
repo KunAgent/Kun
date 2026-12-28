@@ -35,6 +35,8 @@ export type RequestHistoryHygieneOptions = {
 
 export type RequestHistoryHygieneScope = {
   currentTurnId?: string
+  /** Output only. One synchronous composition; never reuse for later requests. */
+  resultTokenCounts?: Map<TurnItem, number>
 }
 
 const DEFAULT_MAX_TOOL_RESULT_LINES = 320
@@ -84,28 +86,29 @@ type CompactResult<T> = {
 export function applyRequestHistoryHygiene(
   items: TurnItem[],
   options: RequestHistoryHygieneOptions = {},
-  _scope: RequestHistoryHygieneScope = {}
+  scope: RequestHistoryHygieneScope = {}
 ): TurnItem[] {
   const limits = normalizeOptions(options)
   // Per-item hygiene is deterministic from each persisted tool call/result pair
   // alone, so applying it uniformly across all turns keeps prior-turn bytes
   // identical on turn k+1 instead of un-compacting them and busting KV cache.
-  const failureSafeCallIds = new Set(
-    items.flatMap((item) =>
-      item.kind === 'tool_call' &&
-      FAILURE_SAFE_ARGUMENT_COMPACTION_TOOLS.has(item.toolName)
-        ? [item.callId]
-        : [])
-  )
-  const compactableToolCallIds = new Set(
-    items
-      .flatMap((item) =>
-        item.kind === 'tool_result' &&
-        (item.isError !== true || failureSafeCallIds.has(item.callId))
-          ? [item.callId]
-          : []
-      )
-  )
+  // Collect completed pairs before transforming anything: a restored or
+  // interleaved history need not have adjacent call/result records. Avoid
+  // allocating temporary arrays per item when there is nothing to compact.
+  const compactableToolCallIds = new Set<string>()
+  let failedCalls: Set<string> | undefined
+  for (const item of items) {
+    if (item.kind !== 'tool_result') continue
+    if (item.isError === true) (failedCalls ??= new Set()).add(item.callId)
+    else compactableToolCallIds.add(item.callId)
+  }
+  if (!failedCalls && !compactableToolCallIds.size) return items
+  if (failedCalls) {
+    for (const item of items) {
+      if (item.kind === 'tool_call' && failedCalls.has(item.callId) &&
+          FAILURE_SAFE_ARGUMENT_COMPACTION_TOOLS.has(item.toolName)) compactableToolCallIds.add(item.callId)
+    }
+  }
   let changed = false
   const next = items.map((item) => {
     if (item.kind === 'tool_result') {
@@ -135,7 +138,7 @@ export function applyRequestHistoryHygiene(
     }
     return item
   })
-  const budgeted = applyCumulativeToolResultBudget(next, limits)
+  const budgeted = applyCumulativeToolResultBudget(next, limits, scope.resultTokenCounts)
   if (budgeted !== next) changed = true
   return changed ? budgeted : items
 }
@@ -170,7 +173,8 @@ function isAtomicSourcePage(toolName: string, output: unknown): boolean {
  */
 function applyCumulativeToolResultBudget(
   items: TurnItem[],
-  limits: Required<RequestHistoryHygieneOptions>
+  limits: Required<RequestHistoryHygieneOptions>,
+  resultTokenCounts?: Map<TurnItem, number>
 ): TurnItem[] {
   const highWatermark = limits.maxCumulativeToolResultTokens
   if (highWatermark <= 0) return items
@@ -190,7 +194,7 @@ function applyCumulativeToolResultBudget(
   if (indexesByTurn.size === 0) return items
 
   const stride = Math.max(1, highWatermark)
-  const collapse = new Set<number>()
+  const collapse = new Map<number, number>()
   type Entry = { index: number; cost: number; image: boolean }
   const allEntries: Entry[] = []
   for (const toolResultIndexes of indexesByTurn.values()) {
@@ -204,6 +208,9 @@ function applyCumulativeToolResultBudget(
       if (!item || item.kind !== 'tool_result') continue
       const image = isModelVisibleImageOutput(item.output)
       const cost = image ? IMAGE_TOOL_RESULT_TOKEN_ESTIMATE : estimateTokens(stringifyOutput(item.output))
+      // Exactly the same JSON/text and 4-character estimator used for the
+      // outgoing message. Vision costs differ; digests get a new identity.
+      if (!image && item.output != null) resultTokenCounts?.set(item, Math.max(1, cost))
       total += cost
       const entry = { index, cost, image }
       entries.push(entry)
@@ -214,13 +221,13 @@ function applyCumulativeToolResultBudget(
     const boundary = stride * Math.floor((total - 1) / stride)
     if (boundary <= 0) continue
 
-    const alwaysKeep = new Set(toolResultIndexes.slice(-limits.keepRecentToolResults))
+    const alwaysKeep = new Set(toolResultIndexes.slice(Math.max(0, toolResultIndexes.length - limits.keepRecentToolResults)))
     let cumulative = 0
     for (const entry of entries) {
       cumulative += entry.cost
       if (cumulative > boundary) break
       if (alwaysKeep.has(entry.index) || entry.image) continue
-      collapse.add(entry.index)
+      collapse.set(entry.index, entry.cost)
     }
   }
   if (indexesByTurn.size > 1) {
@@ -231,25 +238,26 @@ function applyCumulativeToolResultBudget(
     const remainingTotal = remaining.reduce((sum, entry) => sum + entry.cost, 0)
     const crossBoundary = crossTurnStride * Math.floor((remainingTotal - 1) / crossTurnStride)
     if (crossBoundary > 0) {
-      const globalKeep = new Set(remaining.slice(-limits.keepRecentToolResults).map((entry) => entry.index))
+      const globalKeep = new Set(remaining.slice(Math.max(0, remaining.length - limits.keepRecentToolResults)).map((entry) => entry.index))
       let cumulative = 0
       for (const entry of remaining) {
         cumulative += entry.cost
         if (cumulative > crossBoundary) break
         if (globalKeep.has(entry.index) || entry.image) continue
-        collapse.add(entry.index)
+        collapse.set(entry.index, entry.cost)
       }
     }
   }
   if (collapse.size === 0) return items
 
   return items.map((item, index) => {
-    if (!collapse.has(index) || item.kind !== 'tool_result') return item
-    return { ...item, output: digestStaleToolResult(item.toolName, item.isError, item.output) }
+    const tokens = collapse.get(index)
+    if (tokens === undefined || item.kind !== 'tool_result') return item
+    return { ...item, output: digestStaleToolResult(item.toolName, item.isError, item.output, tokens) }
   })
 }
 
-function digestStaleToolResult(toolName: string, isError: boolean | undefined, output: unknown): string {
+function digestStaleToolResult(toolName: string, isError: boolean | undefined, output: unknown, tokens: number): string {
   if (ATOMIC_SOURCE_TOOL_NAMES.has(toolName) && isRecord(output)) {
     const path = typeof output.relative_path === 'string'
       ? output.relative_path
@@ -263,11 +271,9 @@ function digestStaleToolResult(toolName: string, isError: boolean | undefined, o
     return `[cache hygiene: older ${toolName}${isError ? ' (error)' : ''} page for ${path}${range} elided to bound context;${continuation || ' re-run the source query if needed.'}]`
   }
   const text = stringifyOutput(output)
-  const tokens = estimateTokens(text)
-  const firstLine = text
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length > 0) ?? ''
+  const first = text.search(/\S/)
+  const end = first < 0 ? -1 : text.indexOf('\n', first)
+  const firstLine = first < 0 ? '' : text.slice(first, end < 0 ? undefined : end)
   const preview = firstLine ? ` first line: ${clipInline(firstLine, 160)}` : ''
   return (
     `[cache hygiene: older ${toolName}${isError ? ' (error)' : ''} result elided to bound context, ` +
@@ -392,19 +398,17 @@ function compactToolResultText(
   const normalized = normalizeTextBlock(text)
   const lines = normalized ? normalized.split('\n') : []
   const selected = selectCacheUsefulLines(lines, limits.maxToolResultLines)
-  const omittedBytes = Math.max(0, originalBytes - Buffer.byteLength(selected.join('\n'), 'utf8'))
-  const selectedTokens = estimateTokens(selected.join('\n'))
-  const omittedTokens = Math.max(0, originalTokens - selectedTokens)
-  const marker = [
-    `[cache hygiene: omitted ${Math.max(0, lines.length - selected.length)} line(s), `,
-    `${formatBytes(omittedBytes)}, approx ${omittedTokens} token(s); use narrower read/grep/bash ranges for details]`
-  ].join('')
-  const budgetForText = Math.max(0, limits.maxToolResultBytes - Buffer.byteLength(marker, 'utf8') - 1)
-  const budgetForTokens = Math.max(0, limits.maxToolResultTokens - estimateTokens(marker) - 1)
+  const markerFor = (count: number, bytes: number, tokens: number) =>
+    `[cache hygiene: omitted ${lines.length - count} line(s), ` +
+    `${formatBytes(Math.max(0, originalBytes - bytes))}, approx ${Math.max(0, originalTokens - tokens)} token(s); use narrower read/grep/bash ranges for details]`
+  // Reserve space before fitting, then report what was actually retained.
+  const reserve = markerFor(0, 0, 0)
   const fitted = fitLinesToBudget(selected.map(compactLine), {
-    maxBytes: budgetForText,
-    maxTokens: budgetForTokens
+    maxBytes: limits.maxToolResultBytes - Buffer.byteLength(reserve) - 8,
+    maxTokens: limits.maxToolResultTokens - estimateTokens(reserve) - 4
   })
+  const retained = fitted.join('\n')
+  const marker = markerFor(fitted.length, Buffer.byteLength(retained), estimateTokens(retained))
   return {
     value: [...fitted, marker].join('\n'),
     changed: true
@@ -534,21 +538,28 @@ function normalizeTextBlock(text: string): string {
 }
 
 function fitLinesToBudget(lines: string[], budget: { maxBytes: number; maxTokens: number }): string[] {
-  const out: string[] = []
+  const kept = new Set<number>()
   let bytes = 0
   let tokens = 0
-  for (const line of lines) {
-    const lineBytes = Buffer.byteLength(line, 'utf8') + (out.length > 0 ? 1 : 0)
-    const lineTokens = estimateTokens(line) + (out.length > 0 ? 1 : 0)
-    if (bytes + lineBytes > budget.maxBytes || tokens + lineTokens > budget.maxTokens) break
-    out.push(line)
+  function take(index: number) {
+    if (index < 0 || kept.has(index)) return
+    const line = lines[index]
+    const separator = Number(kept.size > 0)
+    const lineBytes = Buffer.byteLength(line) + separator
+    const lineTokens = estimateTokens(line) + separator
+    if (bytes + lineBytes > budget.maxBytes || tokens + lineTokens > budget.maxTokens) return
+    kept.add(index)
     bytes += lineBytes
     tokens += lineTokens
   }
-  if (out.length === 0 && lines.length > 0 && budget.maxBytes > 0 && budget.maxTokens > 0) {
-    out.push(truncateStringToBudget(lines[0] ?? '', budget))
+  // Reserve diagnostics and the exit status before filling in source order.
+  take(lines.length - 1)
+  lines.forEach((line, index) => { if (SIGNAL_LINE_RE.test(line)) take(index) })
+  lines.forEach((_, index) => take(index))
+  if (!kept.size && lines.length && budget.maxBytes > 0 && budget.maxTokens > 0) {
+    return [truncateStringToBudget(lines[0], budget)]
   }
-  return out
+  return lines.filter((_, index) => kept.has(index))
 }
 
 function compactLine(line: string): string {

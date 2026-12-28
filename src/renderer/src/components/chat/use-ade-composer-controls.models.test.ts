@@ -139,7 +139,9 @@ describe('external Agent model discovery', () => {
       expect(loadHarnesses).toHaveBeenCalledWith(true, { waitMs: 3_000 })
       vi.mocked(loadHarnesses).mockClear()
       await act(async () => controls.onModelPickerOpen(true))
-      expect(loadHarnesses).toHaveBeenCalledWith(true, { waitMs: 3_000 })
+      // Opening the current model menu may wait for its selected handshake,
+      // but must never trigger discovery for all the other installed CLIs.
+      expect(loadHarnesses).toHaveBeenCalledWith(true, { waitMs: 3_000, cachedOnly: true })
       expect(loadHarnessModels).toHaveBeenCalledWith('antigravity', false)
     } finally {
       await act(async () => root.unmount())

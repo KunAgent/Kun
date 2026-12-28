@@ -18,6 +18,7 @@ import { normalizeWorkspaceRoot, workspaceRootIdentityKey } from '../../lib/work
 import { useChatStore } from '../../store/chat-store'
 import type { ChatState } from '../../store/chat-store-types'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
+import { WebReader } from '../WebReader'
 
 const EMPTY_KNOWLEDGE_BASE_STATUSES: KnowledgeBaseIndexStatus[] = []
 
@@ -205,6 +206,7 @@ export function KnowledgeBasePicker(): ReactElement {
           <div className="border-b border-ds-border-muted px-4 py-3">
             <div className="text-[14px] font-semibold text-ds-ink">{t('knowledgeBaseTitle')}</div>
             <div className="mt-1 text-[12px] leading-5 text-ds-faint">{t('knowledgeBaseDescription')}</div>
+            <WebReader />
           </div>
           <div className="max-h-[340px] overflow-y-auto p-3">
             {roots.map((root) => {

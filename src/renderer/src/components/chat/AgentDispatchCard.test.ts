@@ -1,8 +1,9 @@
+import { UltraTurn } from './UltraRunStatus'
 import { createElement } from 'react'
-import { act, create, type ReactTestRenderer } from 'react-test-renderer'
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentDispatchIntentPublicSchema, type AgentDispatchIntentView } from '@shared/agent-dispatch'
-import type { AdeDispatchRecord } from '@shared/ade-teams'
+import type { AdeDispatchRecord, AdeQuestionRecord, AdeTeamUsage } from '@shared/ade-teams'
 import type { ChatBlock } from '../../agent/types'
 import { AgentDispatchGroup } from './AgentDispatchCard'
 import { AssistantMarkdown } from './AssistantMarkdown'
@@ -12,6 +13,7 @@ import { rememberAgentIconAliases } from '../../lib/agent-icon-aliases'
 
 const state = vi.hoisted(() => ({ intent: undefined as AgentDispatchIntentView | undefined,
   act: vi.fn(), refresh: vi.fn(), loadError: '', busy: false, error: '', activeThreadId: 'parent', rows: {} as Record<string, unknown>,
+  questions: [] as AdeQuestionRecord[], usage: undefined as AdeTeamUsage | undefined,
   dispatches: [] as AdeDispatchRecord[], loadFailed: false, reload: vi.fn() }))
 const preview = vi.hoisted(() => vi.fn())
 vi.mock('./use-agent-dispatch-intent', () => ({ useAgentDispatchIntent: () => state }))
@@ -25,7 +27,7 @@ vi.mock('../../store/chat-store', () => ({ useChatStore: (select: (value: unknow
 vi.mock('../../store/activity-store', () => ({ useActivityStore: (select: (value: unknown) => unknown) =>
   select({ rows: state.rows }) }))
 vi.mock('../workers/worker-view-store', () => ({ openWorkerSession: preview }))
-vi.mock('../workers/use-team-workers', () => ({ useTeamWorkers: () => ({ overview: { dispatches: state.dispatches }, loadFailed: state.loadFailed, reload: state.reload }) }))
+vi.mock('../workers/use-team-workers', () => ({ useTeamWorkers: () => ({ overview: { dispatches: state.dispatches, questions: state.questions, usage: state.usage }, loadFailed: state.loadFailed, reload: state.reload }) }))
 vi.mock('./FloatingComposerWorkersPill', () => ({ OPEN_WORKERS_PANEL_EVENT: 'open-workers-panel' }))
 vi.mock('./AgentDispatchIntentControls', () => ({ AgentDispatchIntentControls: (props: { readOnly: boolean }) =>
   createElement('div', { 'data-controls': props.readOnly ? 'read-only' : 'interactive' }) }))
@@ -48,6 +50,8 @@ beforeEach(() => {
   state.activeThreadId = 'parent'
   state.rows = {}
   state.dispatches = []
+  state.questions = []
+  state.usage = undefined
   state.loadFailed = false
   state.loadError = ''
   state.refresh.mockReset()
@@ -85,6 +89,29 @@ async function render(): Promise<string> {
 }
 
 describe('Agent dispatch card', () => {
+  it('keeps Ultra confirmation accessible and reports partial launches from the original dispatch records', async () => {
+    const tree = () => createElement(UltraTurn.Provider, { value: true }, createElement(AgentDispatchGroup, { blocks: [block] }))
+    state.intent = fixture()
+    await act(async () => { renderer = create(tree()) })
+    expect(renderer!.root.findAllByProps({ 'data-inline-agent-toggle': true })).toHaveLength(0)
+    expect(renderer!.root.findByProps({ 'data-controls': 'interactive' })).toBeTruthy()
+    for (const phase of ['queued', 'starting'] as const) {
+      state.intent = fixture({ state: phase })
+      await act(async () => renderer!.update(tree()))
+      const summary = JSON.stringify(renderer!.toJSON())
+      expect(summary).toContain(`dispatchIntent.status.${phase}`)
+      expect(summary).not.toContain('group.working')
+    }
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.dispatches = [{ dispatchId: 'd1', workerId: 'w1', teamId: 'parent', title: 'A', state: 'accepted', startedAt: '2026-10-22T02:00:00.000Z', createdAt: '', updatedAt: '' },
+      { dispatchId: 'd2', workerId: 'w2', teamId: 'parent', title: 'B', state: 'failed', prelaunchDisposition: 'refused', createdAt: '', updatedAt: '' }]
+    await act(async () => renderer!.update(tree()))
+    const toggle = renderer!.root.findByProps({ 'data-inline-agent-toggle': true })
+    expect(JSON.stringify(renderer!.toJSON())).toMatch(/group.working.*group.refused/)
+    await act(async () => toggle.props.onClick())
+    expect(renderer!.root.findByProps({ 'data-agent-dispatch-card': true })).toBeTruthy()
+  })
+
   it('renders the same dispatch card after its intent arrives', async () => {
     state.intent = undefined
     expect(await render()).toContain('dispatchIntent.loading')
@@ -109,7 +136,16 @@ describe('Agent dispatch card', () => {
   })
 
   const header = () => renderer!.root.findByType('header')
-  const headerIcons = () => header().findAll((node) => typeof node.type === 'string' && node.props['data-agent-icon'])
+  const isAgentIcon = (node: ReactTestInstance) => typeof node.type === 'string' && Boolean(node.props['data-agent-icon'])
+  const headerIcons = () => {
+    const stack = header().findAllByProps({ 'data-crew-stack': true })[0]
+    return (stack || header()).findAll(isAgentIcon)
+  }
+  const expectBatchIcons = (ids: string[]) => {
+    expect(headerIcons().map(node => node.props['data-agent-icon'])).toEqual(ids.slice(0, 3))
+    const rows = renderer!.root.findByType('ol').findAllByType('li')
+    expect(rows.map(row => row.find(isAgentIcon).props['data-agent-icon'])).toEqual(ids)
+  }
 
   it('renders a single live worker without a rollup, duplicate clock or repeated title', async () => {
     state.intent = fixture({ state: 'running', target: { workerIds: ['w1'], dispatchIds: ['d1'] } })
@@ -119,7 +155,7 @@ describe('Agent dispatch card', () => {
       startedAt: '2026-10-22T02:00:00.000Z', createdAt: '', updatedAt: '' }]
     const text = await render()
     const root = renderer!.root
-    expect(headerIcons()).toHaveLength(1)
+    expect(header().find(isAgentIcon).props['data-agent-icon']).toBe('kun')
     expect(root.findAllByProps({ 'data-dispatch-group-elapsed': true })).toHaveLength(0)
     expect(root.findByProps({ 'data-dispatch-elapsed': true }).children).toEqual(['0:18'])
     expect(root.findAll((node) => node.children.includes('Connect panels'))).toHaveLength(1)
@@ -145,13 +181,111 @@ describe('Agent dispatch card', () => {
     expect(header().findByProps({ role: 'status' }).findByType('span').children).toContain('Layout check failed')
   })
 
-  it.each(['pending', 'passed'] as const)('keeps a finished batch’s %s verdict visible when folded', async (verdict) => {
-    state.intent = fixture({ state: 'completed', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
-    state.dispatches = [1, 2].map((index) => ({ dispatchId: `d${index}`, workerId: `w${index}`, teamId: 'parent',
-      title: 'Task', state: 'completed', createdAt: '', updatedAt: '', verdict: { status: verdict, checks: [] } }))
+  it.each(['pending', 'passed', 'waived', 'needs_changes'] as const)('separates completion from %s and keeps verdict notes in details', async (verdict) => {
+    state.intent = fixture({ state: verdict === 'pending' ? 'awaiting_parent' : 'completed',
+      target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.dispatches = [2, 1].map((index) => ({ dispatchId: `d${index}`, workerId: `w${index}`, teamId: 'parent',
+      title: 'Task', state: 'completed', createdAt: '', updatedAt: '', resultExcerpt: 'Audit submitted',
+      verdict: { status: index === 1 ? verdict : 'passed', decidedBy: 'manager', notes: `Review note ${index}` } }))
+    const text = await render()
+    expect(text.match(/dispatchIntent.worker.done/g)).toHaveLength(2)
+    expect(text).toContain('dispatchIntent.group.done')
+    expect(text).not.toContain('Review note')
+    const review = verdict === 'pending' ? 'awaiting_review' : verdict
+    expect(text).toContain(`dispatchIntent.worker.${review}`)
+    expectBatchIcons(['kun', 'kun'])
+    await act(async () => header().findByType('button').props.onClick())
+    expect(JSON.stringify(renderer!.toJSON())).toContain('dispatchIntent.group.done')
+    expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0)
+    const toggle = renderer!.root.findAllByType('button').find(b => b.children.includes('dispatchIntent.showDetails'))!
+    await act(async () => toggle.props.onClick())
+    expect(renderer!.root.findAllByProps({ 'data-dispatch-review': review })[0].children.join('')).toContain('Review note 1')
+  })
+
+  it('caps the stack at three and keeps the engine icon for refused and completed workers alike', async () => {
+    const indices = [1, 2, 3, 4]
+    state.intent = fixture({ state: 'failed', target: { workerIds: indices.map(i => `w${i}`), dispatchIds: indices.map(i => `d${i}`) } })
+    state.intent.recommendation.assignments = indices.map(i => ({ agentId: i === 2 ? 'codex' : 'kun', label: `Job ${i}` }))
+    state.dispatches = indices.map(i => ({ dispatchId: `d${i}`, workerId: `w${i}`, teamId: 'parent', title: `Job ${i}`,
+      state: i === 2 ? 'failed' : 'completed', prelaunchDisposition: i === 2 ? 'refused' : undefined, createdAt: '', updatedAt: '' }))
+    await render()
+    expectBatchIcons(['kun', 'codex', 'kun', 'kun'])
+  })
+
+  it('shows the latest report, then scoped questions and replies with the same engine identities', async () => {
+    const at = (n: number) => new Date(Date.now() + n * 1000).toISOString()
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.intent.recommendation.assignments = [{ label: 'Fix', agentId: 'codex' }, { label: 'Check', agentId: 'gemini' }]
+    state.dispatches = [
+      { teamId: 'parent', workerId: 'w2', dispatchId: 'd2', title: 'Check', createdAt: at(1), updatedAt: at(6),
+        state: 'completed', workerReport: { outcome: 'succeeded', summary: 'Review passed', submittedAt: at(6) },
+        capture: { changedFiles: 2, insertions: 21, deletions: 3 } },
+      { teamId: 'parent', workerId: 'w1', dispatchId: 'd1', title: 'Fix', createdAt: at(0), updatedAt: at(4),
+        state: 'accepted', turnId: 'turnA', startedAt: at(0) }
+    ]
+    state.rows = { w1: { turnId: 'turnA', state: 'working', currentTool: 'Read file', updatedAt: at(5) } }
+    state.usage = { totalTokens: 1234, perWorker: [{ workerId: 'w2', label: 'Check', totalTokens: 1234 }],
+      softExceeded: false, hardExceeded: false }
+    const question: AdeQuestionRecord = { questionId: 'q', workerId: 'w1', dispatchId: 'd1', state: 'answered',
+      question: 'Keep compatibility?', answer: 'Yes', answeredBy: 'user', createdAt: at(2), updatedAt: at(3) }
+    state.questions = [question,
+      { ...question, questionId: 'other', dispatchId: 'other', question: 'Other dispatch', state: 'open' },
+      { ...question, questionId: 'wrong', workerId: 'w2', question: 'Wrong worker' }]
+    const text = await render()
+    expect(text).toContain('dispatchIntent.group.sessionUsage')
+    expect(text).toContain('dispatchIntent.group.files')
+    expect(text).not.toContain('Keep compatibility?')
+    expectBatchIcons(['codex', 'gemini'])
+    expect(header().findAll(isAgentIcon).map(node => node.props['data-agent-icon'])).toEqual(['kun', 'codex', 'gemini'])
+    const activity = renderer!.root.findByProps({ 'data-crew-activity': true })
+    const entries = () => activity.findAll(node => Boolean(node.props['data-crew-update']))
+    expect(entries().map(row => row.props['data-crew-update'])).toEqual(['result'])
+    expect(entries()[0].findAll(isAgentIcon).map(node => node.props['data-agent-icon'])).toEqual(['gemini', 'kun'])
+    await act(async () => activity.findByType('button').props.onClick())
+    expect(entries().map(row => row.props['data-crew-update'])).toEqual(['result', 'progress', 'reply', 'question', 'assigned', 'assigned'])
+    expect(entries()[2].findAll(isAgentIcon).map(node => node.props['data-agent-icon'])).toEqual(['codex'])
+    const all = JSON.stringify(renderer!.toJSON())
+    expect(all).toContain('Keep compatibility?')
+    expect(all).toContain('dispatchIntent.group.user')
+    expect(all).not.toMatch(/Other dispatch|Wrong worker/)
+    await act(async () => activity.findByType('button').props.onClick())
+    expect(entries()).toHaveLength(1)
+  })
+
+  it('does not invent a lead reply or present a queued worker as waiting for an answer', async () => {
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.dispatches = [1, 2].map(i => ({ workerId: `w${i}`, dispatchId: `d${i}`, title: `Work ${i}`, teamId: 'parent',
+      state: i === 1 ? 'accepted' : 'pending', createdAt: '', updatedAt: '' }))
+    state.questions = [
+      { workerId: 'w1', dispatchId: 'd1', questionId: 'legacy', state: 'answered', question: 'Original question',
+        answer: 'Unknown author', createdAt: '', updatedAt: '' },
+      { workerId: 'w2', dispatchId: 'd2', questionId: 'stale', state: 'open', question: 'Not delivered', createdAt: '', updatedAt: '' }
+    ]
+    await render()
+    const activity = renderer!.root.findByProps({ 'data-crew-activity': true })
+    await act(async () => activity.findByType('button').props.onClick())
+    const history = JSON.stringify(renderer!.toJSON())
+    expect(history).toContain('Original question')
+    expect(history).not.toMatch(/Unknown author|Not delivered/)
+    expect(activity.findAllByProps({ 'data-crew-update': 'reply' })).toHaveLength(0)
+    await act(async () => header().findByType('button').props.onClick())
+    expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0)
+  })
+
+  it.each([false, true])('keeps the original question actionable when folded (waiting activity: %s)', async waiting => {
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.dispatches = [1, 2].map(i => ({ workerId: `w${i}`, dispatchId: `d${i}`, title: 'Review', teamId: 'parent',
+      state: i === 1 ? 'completed' : 'accepted', turnId: `turn${i}`, createdAt: '', updatedAt: '' }))
+    if (waiting) state.rows = { w2: { state: 'waiting', turnId: 'turn2', waitingReason: 'question', currentTool: 'ask_manager' } }
+    state.questions = [1, 2].map(i => ({ workerId: `w${i}`, dispatchId: `d${i}`, questionId: `q${i}`,
+      question: `Check ${i}?`, state: 'escalated', createdAt: '', updatedAt: '' }))
     await render()
     await act(async () => header().findByType('button').props.onClick())
-    expect(header().findByProps({ 'data-dispatch-review': verdict === 'pending' ? 'awaiting_review' : 'passed' })).toBeDefined()
+    expect(header().findByProps({ 'data-crew-stack': true }).props.hidden).toBe(false)
+    const notice = renderer!.root.findByProps({ role: 'status' })
+    expect(notice.findByType('span').children.join('')).toContain('Check 2?')
+    await act(async () => notice.findByType('button').props.onClick())
+    expect(preview).toHaveBeenCalledWith('w2', 'ACP review')
   })
 
   it('shows a short safe Markdown result above task details without nested scrolling', async () => {
@@ -227,17 +361,21 @@ describe('Agent dispatch card', () => {
       state.intent = fixture()
       state.intent.recommendation.assignments![1].agentId = 'test-derived-kun'
       await render()
-      expect(headerIcons()[0].props['data-agent-icon']).toBe('kun')
+      expectBatchIcons(['kun', 'kun'])
     } finally {
       rememberAgentIconAliases([{ definition: { id: 'test-derived-kun' } }])
     }
   })
 
-  it('keeps the group icon and individual routes for mixed-agent batches', async () => {
-    state.intent = fixture({ state: 'running' })
+  it('keeps the same engine icons when live dispatch records arrive for a mixed batch', async () => {
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
     state.intent.recommendation.assignments![1].agentId = 'codex'
     await render()
-    expect(headerIcons().map((node) => node.props['data-agent-icon'])).toEqual(['kun', 'codex'])
+    expectBatchIcons(['kun', 'codex'])
+    state.dispatches = [1, 2].map(i => ({ dispatchId: `d${i}`, workerId: `w${i}`, teamId: 'parent', title: 'Task',
+      state: 'accepted', startedAt: '2026-10-22T02:00:00.000Z', createdAt: '', updatedAt: '' }))
+    await act(async () => { renderer!.update(createElement(AgentDispatchGroup, { blocks: [block] })) })
+    expectBatchIcons(['kun', 'codex'])
     expect(header().findAllByType(Split)).toHaveLength(0)
     expect(renderer!.root.findAll((node) => node.type === 'span' && node.props['data-route-label'])
       .map((node) => node.props['data-route-label'])).toEqual(['kun', 'codex'])
@@ -421,7 +559,7 @@ describe('Agent dispatch card', () => {
     expect(renderer!.root.findAll((node) => node.type === 'span' && node.props['data-route-label'])).toHaveLength(2)
     expect(text).toContain('read_file')
     const view = renderer!.root.findAll((node) => node.type === 'button' &&
-      node.props['aria-label'] === 'dispatchIntent.viewProcess 1')[0]
+      node.props['aria-label'] === 'dispatchIntent.viewProcess · Cursor review')[0]
     await act(async () => { view.props.onClick() })
     // The worker opens in its own right-panel tab, labelled like its card row.
     expect(preview).toHaveBeenCalledWith('w1', expect.any(String))
@@ -439,8 +577,9 @@ describe('Agent dispatch card', () => {
     state.intent = fixture({ state: 'cancelled', deadline: undefined, target: { threadId: 'parent', workerIds: ['w1', 'w2'] } })
     state.rows = {}
     await render()
+    expectBatchIcons(['kun', 'kun'])
     const view = renderer!.root.findAll((node) => node.type === 'button' &&
-      node.props['aria-label'] === 'dispatchIntent.viewProcess 1')[0]
+      node.props['aria-label'] === 'dispatchIntent.viewProcess · Cursor review')[0]
     expect(view).toBeDefined()
     await act(async () => { view.props.onClick() })
     expect(preview).toHaveBeenCalledWith('w1', expect.any(String))
@@ -460,7 +599,8 @@ describe('Agent dispatch card', () => {
     expect(text()).toContain('dispatchIntent.group.working:{\\"count\\":2}')
     expect(text()).toContain('dispatchIntent.group.done:{\\"count\\":1}')
     expect(text()).toContain('All tests passed')
-    expect(text()).toContain('dispatchIntent.worker.awaiting_review')
+    expect(text()).toContain('dispatchIntent.worker.done')
+    expect(text()).not.toContain('dispatchIntent.worker.awaiting_review')
     expect(vi.getTimerCount()).toBe(1)
     await act(async () => { vi.advanceTimersByTime(2_000) })
     expect(renderer!.root.findAllByProps({ 'data-dispatch-elapsed': true }).map((node) => node.children[0])).toEqual(['0:20', '0:20', '0:10'])
@@ -485,7 +625,7 @@ describe('Agent dispatch card', () => {
     expect(renderer!.root.findAll((node) => node.type === 'li' && node.props['data-dispatch-assignment'] !== undefined)).toHaveLength(0)
     expect(JSON.stringify(renderer!.toJSON())).toContain('dispatchIntent.waitingReason.approval')
     expect(renderer!.root.findAllByProps({ 'data-controls': 'interactive' })).toHaveLength(1)
-    await act(async () => { renderer!.root.findAllByType('button').find((node) => node.children.includes('dispatchIntent.view'))!.props.onClick() })
+    await act(async () => { renderer!.root.findAllByType('button').find((node) => node.children.includes('dispatchIntent.timeline.viewRequest'))!.props.onClick() })
     expect(preview).toHaveBeenCalledWith('w1', 'Cursor review')
     await act(async () => { trigger.props.onClick() })
     expect(renderer!.root.findAll((node) => node.type === 'li' && node.props['data-dispatch-assignment'] !== undefined)).toHaveLength(2)

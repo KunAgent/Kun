@@ -32,9 +32,8 @@ export function resolveImageAnnotationOverlayModel(
   const isCodeCanvasAnnotation = options.canvasDocumentKey
     ? isCodeCanvasDocumentKey(options.canvasDocumentKey)
     : options.route === 'chat'
-  // The production Design whiteboard is embedded in the chat workbench. Its
-  // document key lives under `.kun-design`, while the adjacent Code whiteboard
-  // lives under `.kun-canvas`; both are valid chat-route annotation targets.
+  // Conversation whiteboards live under `.kun-design`, including in chat.
+  // Recognize legacy keys while restoring an older annotation.
   const isEmbeddedDesignAnnotation = isDesignCanvasDocumentKey(options.canvasDocumentKey)
   if (
     options.route !== 'design' &&

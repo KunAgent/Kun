@@ -17,7 +17,7 @@ const {
   _internals: { linuxElectronLauncherContent, linuxRealExecutableName }
 } = require('./after-pack.cjs')
 const {
-  assertLinuxX64,
+  assertLinuxArch,
   createAppImageExtractionInvocation,
   createAppImageSmokeInvocation,
   inspectExtractedAppImageBundle,
@@ -55,7 +55,7 @@ function writeExtractedBundle(extractionDirectory) {
 
 test('requires one exact non-symlink final Linux x64 AppImage artifact', (t) => {
   const dist = temporaryDirectory(t)
-  assert.throws(() => resolveSingleLinuxAppImage(dist), /exactly one/)
+  assert.throws(() => resolveSingleLinuxAppImage(dist, 'x64'), /exactly one/)
 
   const appImage = join(dist, 'Kun-1.2.3-dev-4-linux-x86_64.AppImage')
   writeFileSync(appImage, 'appimage')
@@ -64,10 +64,13 @@ test('requires one exact non-symlink final Linux x64 AppImage artifact', (t) => 
   if (process.platform !== 'win32') {
     symlinkSync(appImage, join(dist, 'Kun-8.8.8-linux-x86_64.AppImage'))
   }
-  assert.equal(resolveSingleLinuxAppImage(dist), appImage)
+  assert.equal(resolveSingleLinuxAppImage(dist, 'x64'), appImage)
+  assert.equal(resolveSingleLinuxAppImage(dist, 'arm64'), join(dist, 'Kun-1.2.3-linux-arm64.AppImage'))
 
   writeFileSync(join(dist, 'Kun-2.0.0-linux-x86_64.AppImage'), 'stale artifact')
-  assert.throws(() => resolveSingleLinuxAppImage(dist), /found 2/)
+  assert.throws(() => resolveSingleLinuxAppImage(dist, 'x64'), /found 2/)
+  writeFileSync(join(dist, 'Kun-2.0.0-linux-arm64.AppImage'), 'stale artifact')
+  assert.throws(() => resolveSingleLinuxAppImage(dist, 'arm64'), /found 2/)
 })
 
 test('builds FUSE-free validation and verified-AppRun desktop invocations', () => {
@@ -126,9 +129,10 @@ test('builds FUSE-free validation and verified-AppRun desktop invocations', () =
 test('extracts and validates before launching the verified AppRun', {
   skip: process.platform === 'win32' && 'requires POSIX executable modes'
 }, (t) => {
-  assert.doesNotThrow(() => assertLinuxX64('linux', 'x64'))
-  assert.throws(() => assertLinuxX64('darwin', 'arm64'), /native linux\/x64/)
-  assert.throws(() => assertLinuxX64('linux', 'arm64'), /native linux\/x64/)
+  assert.doesNotThrow(() => assertLinuxArch('linux', 'x64'))
+  assert.doesNotThrow(() => assertLinuxArch('linux', 'arm64'))
+  assert.throws(() => assertLinuxArch('darwin', 'arm64'), /native linux\/x64/)
+  assert.throws(() => assertLinuxArch('linux', 'ia32'), /native linux\/x64/)
 
   const dist = temporaryDirectory(t)
   const extractionDirectory = temporaryDirectory(t, 'kun-appimage-extraction-test-')

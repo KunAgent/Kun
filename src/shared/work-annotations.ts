@@ -32,6 +32,8 @@ export type WorkAnnotationMessage = {
 export type WorkAnnotation = WorkAnnotationDocument & {
   id: string
   anchor: WorkAnnotationAnchor
+  /** Standalone highlights have no discussion until the first reply. */
+  highlight?: boolean
   resolved: boolean
   messages: WorkAnnotationMessage[]
   createdAt: string

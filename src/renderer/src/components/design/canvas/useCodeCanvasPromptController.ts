@@ -5,6 +5,7 @@ import {
   composerReasoningEffortRequestValue,
   type ComposerReasoningEffort
 } from '../../chat/FloatingComposerModelPicker'
+import { useChatStore } from '../../../store/chat-store'
 import type { SendMessageOverrides } from '../../../store/chat-store-types'
 import {
   peekLastCanvasOpErrors,
@@ -95,13 +96,15 @@ export function useCodeCanvasPromptController({
     const canvasEngine = activeThreadId
       ? await resolveCodeCanvasEngine(activeCodeCanvasWorkspace, activeThreadId)
       : 'kun'
+    if (useChatStore.getState().activeThreadId !== activeThreadId) return
     const admitted = await sendMessage(outboundText, 'agent', buildCodeCanvasSendOverrides({
+      expectedThreadId: activeThreadId ?? undefined,
       ...(options?.displayText ? { displayText: options.displayText } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
       canvasEngine
     }))
     if (admitted && activeThreadId) {
-      consumeLastCanvasOpErrors(codeCanvasErrorKey(activeThreadId))
+      consumeLastCanvasOpErrors(codeCanvasErrorKey(activeCodeCanvasWorkspace, activeThreadId))
     }
   }
 

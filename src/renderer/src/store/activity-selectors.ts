@@ -1,6 +1,20 @@
 import type { ActivityRow } from '@shared/activity-row'
 import { displayBucket, type ActivityDisplayBucket } from '@shared/activity-display'
 
+export type CollaborationSource = 'team' | 'subagent' | 'unknown'
+
+/** Live children share kind=worker. Restored team records may only retain teamId. */
+export function collaborationSource(row: ActivityRow): CollaborationSource | 'retrieval' {
+  if (row.childLauncher === 'fast_context') return 'retrieval'
+  if (row.childLauncher === 'manager-worker') return 'team'
+  if (row.childLauncher) return 'subagent'
+  return row.teamId ? 'team' : 'unknown'
+}
+
+export function isCollaborationRow(row: ActivityRow): boolean {
+  return row.kind === 'worker' && row.visibility !== 'archived' && collaborationSource(row) !== 'retrieval'
+}
+
 export type ActivityBuckets = Record<ActivityDisplayBucket, ActivityRow[]>
 
 function sortRows(rows: ActivityRow[]): ActivityRow[] {
@@ -23,7 +37,7 @@ export function selectBuckets(
     idle: []
   }
   for (const row of Object.values(rows)) {
-    if (row.visibility === 'archived') continue
+    if (row.visibility === 'archived' || collaborationSource(row) === 'retrieval') continue
     buckets[displayBucket(row, now)].push(row)
   }
   for (const key of Object.keys(buckets) as ActivityDisplayBucket[]) {
@@ -37,7 +51,7 @@ export function selectNeedsYouCount(
   now: number = Date.now()
 ): number {
   return Object.values(rows).filter(
-    (row) => row.visibility !== 'archived' && displayBucket(row, now) === 'needs-you'
+    (row) => row.visibility !== 'archived' && collaborationSource(row) !== 'retrieval' && displayBucket(row, now) === 'needs-you'
   ).length
 }
 
@@ -46,13 +60,12 @@ export function selectRowsForParent(
   parentThreadId: string
 ): ActivityRow[] {
   return sortRows(
-    Object.values(rows).filter((row) => row.parentThreadId === parentThreadId)
+    Object.values(rows).filter((row) => row.parentThreadId === parentThreadId && collaborationSource(row) !== 'retrieval')
   )
 }
 
 /**
- * ADE workers only: side-chat and graph-attempt children also set
- * `parentThreadId`, so the Workers pill/panel must filter by `kind`.
+ * Visible collaborators, not just team members. Internal searches stay in chat.
  */
 export function selectWorkerRowsForParent(
   rows: Record<string, ActivityRow>,
@@ -60,7 +73,7 @@ export function selectWorkerRowsForParent(
 ): ActivityRow[] {
   return sortRows(
     Object.values(rows).filter(
-      (row) => row.parentThreadId === parentThreadId && row.kind === 'worker'
+      (row) => row.parentThreadId === parentThreadId && isCollaborationRow(row)
     )
   )
 }

@@ -184,7 +184,7 @@ it.each(['en', 'zh'])('renders dynamic capacity in %s without creating a team', 
   const render = createAdeManagerContext({ teams: f.teams, dispatches: f.dispatches,
     questions: { listOpen: async () => [] }, harnessSummary: async () => undefined,
     capacity: async () => (await f.runtime.workerStatus(f.ctx, {})).capacity, language: () => language })
-  const text = await render({ threadId: 'parent' })
+  const { content: text } = await render({ threadId: 'parent' })
   expect(text).toContain('0/2')
   expect(text).toContain(language === 'en' ? '2 available' : '可用 2')
   expect(await f.teams.get('parent')).toBeNull()

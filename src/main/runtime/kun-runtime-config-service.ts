@@ -50,6 +50,7 @@ import {
   type AppSettingsV1,
   type KunLabSettingsV1,
   type KunFastContextSettingsV1,
+  type ModelProviderSettingsV1,
   type ModelReasoningEffort,
   type KunRuntimeSettingsV1
 } from '../../shared/app-settings'
@@ -89,9 +90,8 @@ import {
   contextCompactionConfigForRuntime,
   modelConfigForRuntime,
   localModelGatewayConfigForRuntime,
-  providerFailoverConfigForRuntime,
+  modelRoutesForRuntime,
   providersConfigForRuntime,
-  routePoolsConfigForRuntime,
   rolesConfigForRuntime,
   adeConfigForRuntime,
   harnessesConfigForRuntime,
@@ -105,8 +105,7 @@ import {
   legacyProviderCredentialSourceId
 } from '../legacy-provider-settings-migration'
 import {
-  approvedProjectMcpServers,
-  approvedWorktreeConfigs,
+  approvedProjectConfigForRuntime,
   stripGeneratedProjectMcpServers
 } from '../services/project-config-service'
 import { assertManagedKunDataDirIsCurrent } from '../kun-data-dir-paths'
@@ -168,12 +167,9 @@ async function writeGuiManagedKunConfig(
     ...runtime.modelProfiles,
     ...(appSettings ? resolveKunRuntimeSettings(appSettings).modelProfiles : {})
   }
-  const projectMcpServers = appSettings
-    ? await approvedProjectMcpServers(appSettings)
-    : {}
-  const approvedWorktrees = appSettings
-    ? await approvedWorktreeConfigs(appSettings)
-    : []
+  const { servers: projectMcpServers, worktrees: approvedWorktrees } = appSettings
+    ? await approvedProjectConfigForRuntime(appSettings)
+    : { servers: {}, worktrees: [] }
   const serve = objectValue(existing?.serve)
   const capabilities = objectValue(existing?.capabilities)
   const mcp = objectValue(capabilities.mcp)
@@ -208,12 +204,12 @@ async function writeGuiManagedKunConfig(
     appSettings,
     options?.builtinSkillsRoot
   )
-  const providers = appSettings
-    ? providersConfigForRuntime(appSettings)
-    : undefined
-  const routePools = appSettings ? routePoolsConfigForRuntime(appSettings) : undefined
-  const providerFailover = appSettings ? providerFailoverConfigForRuntime(appSettings) : undefined
-  const localModelGateway = appSettings ? localModelGatewayConfigForRuntime(appSettings) : undefined
+  // Normalization traverses every model profile. Share it only within this
+  // synchronous projection so a later hot apply always sees fresh settings.
+  const providerSettings = appSettings ? getModelProviderSettings(appSettings) : undefined
+  const providers = appSettings ? providersConfigForRuntime(appSettings, providerSettings) : undefined
+  const { routePools, providerFailover } = providerSettings ? modelRoutesForRuntime(providerSettings) : {}
+  const localModelGateway = providerSettings ? localModelGatewayConfigForRuntime(providerSettings) : undefined
   // The top-level value remains the shared Registry master/fallback. Every
   // managed Provider below carries its own explicit effective route, so the
   // selected compatibility client cannot inherit this value accidentally.
@@ -243,8 +239,8 @@ async function writeGuiManagedKunConfig(
       // Secrets and credential-derived headers are process-local only.
       apiKey: undefined,
       headers: undefined,
-      credentialSourceId: appSettings
-        ? defaultCredentialSourceId(appSettings)
+      credentialSourceId: appSettings && providerSettings
+        ? defaultCredentialSourceId(appSettings, providerSettings)
         : undefined,
       baseUrl: runtime.baseUrl.trim() || undefined,
       endpointFormat: runtime.endpointFormat,
@@ -263,7 +259,7 @@ async function writeGuiManagedKunConfig(
       ...(localModelGateway ? { localModelGateway } : {})
     },
     models: modelConfigForRuntime(objectValue(existing?.models), modelProfiles,
-      appSettings ? getModelProviderSettings(appSettings).providers.flatMap(provider => provider.models) : undefined),
+      providerSettings?.providers.flatMap(provider => provider.models)),
     contextCompaction: contextCompactionConfigForRuntime(
       runtime.contextCompaction,
       objectValue(existing?.contextCompaction)
@@ -304,6 +300,9 @@ async function writeGuiManagedKunConfig(
       ),
       memory: {
         ...objectValue(capabilities.memory),
+        ...(runtime.memoryFeedbackEnabled !== undefined && { feedback: {
+          ...objectValue(objectValue(capabilities.memory).feedback), enabled: runtime.memoryFeedbackEnabled
+        } }),
         extraction: runtime.memoryExtraction ?? { mode: 'auto' },
         enabled: runtime.memoryEnabled,
         relationContextEnabled: runtime.memoryRelationContextEnabled === true,
@@ -378,6 +377,7 @@ function labConfigForRuntime(lab: KunLabSettingsV1 | undefined): KunConfig['lab'
     opencodeReferenceBranches: { enabled: lab?.opencodeReferenceBranches?.enabled === true },
     claudeCodeReferenceBranches: { enabled: lab?.claudeCodeReferenceBranches?.enabled === true },
     codexReferenceBranches: { enabled: lab?.codexReferenceBranches?.enabled === true },
+    codeMode: { enabled: lab?.codeMode?.enabled ?? true },
     projectBoard: {
       enabled: lab?.projectBoard?.enabled === true
     }
@@ -407,11 +407,11 @@ function labAgentConfigForRuntime(
   }
 }
 
-function defaultCredentialSourceId(settings: AppSettingsV1): string | undefined {
+function defaultCredentialSourceId(settings: AppSettingsV1, providerSettings: ModelProviderSettingsV1): string | undefined {
   const storedRuntime = getKunRuntimeSettings(settings)
   if (storedRuntime.apiKey.trim()) return LEGACY_RUNTIME_OVERRIDE_SOURCE_ID
   const providerId = storedRuntime.providerId.trim() || DEFAULT_MODEL_PROVIDER_ID
-  const provider = getModelProviderSettings(settings).providers
+  const provider = providerSettings.providers
     .find((candidate) => candidate.id === providerId)
   return provider?.apiKey.trim() ? legacyProviderCredentialSourceId(providerId) : undefined
 }
@@ -422,7 +422,7 @@ type KunRuntimeConfigSettings = Pick<KunRuntimeSettingsV1,
   'mcpSearch' | 'retry' |
   'tokenEconomy' | 'toolOutputLimits' | 'storage' | 'contextCompaction' |
   'runtimeTuning' | 'llmDebug' | 'imageGeneration' | 'textToSpeech' | 'musicGeneration' |
-  'videoGeneration' | 'computerUse' | 'browserUse' | 'modelProfiles' | 'memoryEnabled' |
+  'videoGeneration' | 'computerUse' | 'browserUse' | 'modelProfiles' | 'memoryEnabled' | 'memoryFeedbackEnabled' |
   'memoryDistillationEnabled' | 'memoryDirectivesEnabled' | 'memoryRelationContextEnabled' | 'memoryExtraction' |
   'instructions' | 'quality' | 'subagents' | 'graph' | 'fastContext' | 'lab' | 'githubMcp' | 'smallModel' |
   'harnesses' | 'ade' | 'worktrees' |
@@ -463,6 +463,9 @@ export function buildManagedRuntimeHotApplyBody(
       ...config.capabilities,
       memory: {
         ...config.capabilities?.memory,
+        ...(runtime.memoryFeedbackEnabled !== undefined && { feedback: {
+          ...config.capabilities?.memory?.feedback, enabled: runtime.memoryFeedbackEnabled
+        } }),
         extraction: runtime.memoryExtraction,
         enabled: runtime.memoryEnabled,
         relationContextEnabled: runtime.memoryRelationContextEnabled === true,
@@ -499,8 +502,7 @@ export function buildManagedRuntimeHotApplyBody(
       tokenEconomy: runtime.tokenEconomy,
       toolOutputLimits: runtime.toolOutputLimits,
       providers: serve.providers ?? {},
-      routePools: routePoolsConfigForRuntime(settings),
-      providerFailover: providerFailoverConfigForRuntime(settings)
+      ...modelRoutesForRuntime(getModelProviderSettings(settings))
     }
   })
 }

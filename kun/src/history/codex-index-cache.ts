@@ -71,7 +71,7 @@ function removeEntry(key: string): void {
 }
 
 /** Conservative heap estimate with early exit, without serializing a large index into another large string. */
-function indexBytes(index: CodexIndex): number {
+export function indexBytes(index: CodexIndex): number {
   const text = (value: string | undefined) => 64 + (value?.length ?? 0) * 2
   let total = 512 + text(index.path) + text(index.sessionId) + text(index.title) + text(index.workspace)
   for (const file of index.files) total += 256 + text(file.path) + text(file.sessionId) + text(file.sha256)

@@ -59,8 +59,10 @@ describe('reused native transport callbacks', () => {
     } }) + '\n'))
     expect(observed).toEqual(second)
     const handlers = new Map<string, (params: unknown) => unknown>()
-    const host = new AcpClientHost()
-    host.attach({ rpc: { onRequest: (method: string, handler: (params: unknown) => unknown) => handlers.set(method, handler) } } as never)
+    const client = new AcpClientHost()
+    const peer = { rpc: { onRequest: (method: string, handler: (params: unknown) => unknown) => handlers.set(method, handler) } } as never
+    client.attach(peer)
+    const host = client.forConnection(peer)
     runWithTurnMutationFence(second, () => host.registerContext({ sessionId: 'session', threadId: 'thread', turnId: 'second',
       workspace: '/fixture', readRoots: [], writeRoots: [], approve: async () => { observed = currentTurnMutationFence(); return 'deny' } }))
     observed = undefined

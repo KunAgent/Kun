@@ -1,4 +1,5 @@
 import type { ToolHostContext, ToolProviderKind } from '../ports/tool-host.js'
+import { WORKER_ASSIGNMENT_TOOLS } from '../shared/ultra-routing.js'
 
 /** Keep as literals to avoid a cycle with fast-context-tool-provider → capability-registry. */
 const FAST_CONTEXT_TOOL_NAME = 'fast_context'
@@ -31,6 +32,8 @@ export const GRAPH_WORKER_REPORT_TOOL_NAME = 'report_to_parent' as const
  * available to Leads and workers without reopening ordinary child fan-out.
  */
 export const GRAPH_INCOMPATIBLE_TOOL_NAMES = [
+  ...WORKER_ASSIGNMENT_TOOLS,
+  'ultra_plan',
   'delegate_task',
   'list_subagent_profiles',
   'generate_subagent',

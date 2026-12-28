@@ -26,6 +26,8 @@ import type {
   CapabilityToolSpec
 } from '../adapters/tool/capability-registry.js'
 import type { SessionStore } from '../ports/session-store.js'
+import { callAllowed, policyTools, turnExecutionPolicy } from '../loop/turn-execution-policy.js'
+import { usesDelegationGuard } from '../shared/ultra-routing.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { TurnService } from '../services/turn-service.js'
@@ -57,6 +59,7 @@ import { SVG_ARTIFACT_ALLOWED_TOOL_NAMES } from '../loop/design-mode.js'
 import { applyRoomToolPolicy, mergeRoomDeniedIds } from '../loop/room-turn-policy.js'
 import { hasWorkbenchCapabilityConstraints } from '../contracts/thread-workbench-origin.js'
 import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
+import { needsExecutionTaskTools } from '../loop/execution-task-policy.js'
 import {
   delegatedGraphAllowedToolNames,
   delegatedGraphTurnPolicy,
@@ -370,6 +373,7 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       agentSurface: turn.agentSurface ?? thread.agentSurface ?? 'code',
       collaborationEnabled: turn.collaborationEnabled ?? thread.collaboration?.enabled ?? thread.workspaceMode === 'ade',
       collaborationEverEnabled: thread.collaboration?.everEnabled,
+      executionTaskToolsRequested: needsExecutionTaskTools(thread, turn),
       ...(turn.imContext ? { imContext: true } : {}),
       ...(thread.workspaceMode ? { workspaceMode: thread.workspaceMode } : {}),
       ...(thread.executionUnit?.kind
@@ -541,7 +545,9 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       Boolean(scope.thread.roomContext) ||
       hasWorkbenchCapabilityConstraints(scope.thread.workbenchOrigin?.capabilityCeiling) ||
       scope.plan.planMode
-    return selectBridgeableTools(catalog, {
+    const policy = usesDelegationGuard(scope.turn)
+      ? turnExecutionPolicy(scope.turn, await deps.sessionStore.loadItems(threadId)) : undefined
+    return selectBridgeableTools(policyTools(catalog, policy), {
       overlap: opts?.overlap ?? (suppressOverlap ? new Set() : undefined)
     })
   }
@@ -554,6 +560,12 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
     }
     if (!deps.toolHost) {
       return { output: 'Kun tool host is unavailable; tool execution was denied', isError: true }
+    }
+    if (usesDelegationGuard(turn)) {
+      const policy = turnExecutionPolicy(turn, await deps.sessionStore.loadItems(threadId))
+      if (policy && !callAllowed(policy, { name: call.toolName, toolKind: call.toolKind }, call.args)) {
+        return { output: 'The user restricted this action. Do not retry it.', isError: true }
+      }
     }
     const graphPolicy = delegatedGraphTurnPolicy(turn)
     const dedicatedSvgTurn = turn.guiDesignArtifact?.kind === 'svg' && !graphPolicy

@@ -1,4 +1,5 @@
 import type { UserInputQuestion } from '../../ports/user-input-gate.js'
+import { ultraPlanTool } from './ultra-plan-tool.js'
 import { buildBuiltinLocalTools } from './builtin-tools.js'
 import type { BuiltinLocalToolsOptions } from './builtin-tool-types.js'
 import { createCreatePlanTool, type CreatePlanAdapterOptions } from './create-plan-tool.js'
@@ -153,6 +154,7 @@ function createUserInputTool(name: string): LocalTool {
       const prompt = explicitPrompt ?? questions[0]!.question
       const timeoutSeconds = normalizeTimeoutSeconds(args.timeoutSeconds)
       const resolution = await context.awaitUserInput({
+        nativeQuestion: true,
         id: inputId,
         itemId,
         prompt,
@@ -170,7 +172,9 @@ function createUserInputTool(name: string): LocalTool {
         }
       }
       return {
-        output: resolution,
+        output: resolution.status === 'submitted' && resolution.answeredBy === 'kun_watch'
+          ? { ...resolution, message: '小 Kun 代理建议，仅限原委托内的可逆选择。不是用户本人答复，不授予权限，不批准任何操作。' }
+          : resolution,
         isError: resolution.status === 'cancelled'
       }
     }
@@ -331,5 +335,5 @@ export function buildDefaultLocalTools(
   const baseTools = Object.keys(builtinOptions).length
     ? [...buildBuiltinLocalTools(builtinOptions), echoTool, userInputTool, requestUserInputTool]
     : defaultLocalTools
-  return [...baseTools, createCreatePlanTool(planOptions)]
+  return [...baseTools, createCreatePlanTool(planOptions), ultraPlanTool]
 }

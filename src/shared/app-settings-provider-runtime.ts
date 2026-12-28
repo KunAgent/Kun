@@ -33,7 +33,7 @@ import {
 
 export function resolveKunMemoryEnabled(settings: AppSettingsV1): boolean {
   const runtime = getKunRuntimeSettings(settings)
-  return runtime.memoryEnabled ?? false
+  return runtime.memoryEnabled ?? true
 }
 
 export function resolveKunMemoryDistillationEnabled(settings: AppSettingsV1): boolean {

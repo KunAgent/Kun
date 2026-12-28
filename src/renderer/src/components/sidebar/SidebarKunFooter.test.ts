@@ -9,7 +9,7 @@ import { acceptWardrobe } from '../rooms/room-wardrobe'
 import { useWardrobeRoute } from '../wardrobe/wardrobe-route'
 import { createKunWardrobe, type KunWardrobeDrop } from '@shared/rooms-api'
 import { serverPolicy } from '../../../../../kun/src/test-support/server-policy'
-import { SidebarFocusModeSwitch, SidebarKunStatus, useSidebarSceneFooter } from './SidebarKunFooter'
+import { SidebarKunStatus, useSidebarSceneFooter } from './SidebarKunFooter'
 
 const roomsRequest = vi.hoisted(() => vi.fn())
 vi.mock('../rooms/rooms-client', () => ({ roomsRequest }))
@@ -100,24 +100,6 @@ describe('Sidebar Kun footer', () => {
     expect(face()).toBe('explorer')
     await act(async () => acceptRoomUserProfile({ profile: { avatar: { kind: 'builtin', id: 'designer' } }, revision: 3 }))
     expect(face()).toBe('designer')
-  })
-
-  it('keeps the switch name and state when its label and track collapse to an icon', async () => {
-    const onChange = vi.fn()
-    await act(async () => root.render(createElement(SidebarFocusModeSwitch, { enabled: false, onChange })))
-    const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    expect(toggle.getAttribute('aria-label')).toBe('focusModeToggleLabel')
-    expect(toggle.querySelector('.ds-focus-mode-switch-label')?.textContent).toBe('focusMode')
-    expect(toggle.querySelector('.ds-focus-mode-switch-track .ds-focus-mode-switch-thumb')).not.toBeNull()
-    expect(toggle.querySelector('.ds-focus-mode-switch-icon')?.getAttribute('aria-hidden')).toBe('true')
-    expect(toggle.title).toBe('focusModeToggleTitle')
-    await act(async () => toggle.click())
-    expect(onChange).toHaveBeenLastCalledWith(true)
-    await act(async () => root.render(createElement(SidebarFocusModeSwitch, { enabled: true, onChange })))
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    await act(async () => toggle.click())
-    expect(onChange).toHaveBeenLastCalledWith(false)
   })
 
   it('keeps the original footer only for theme packs with sidebar scene chrome', async () => {

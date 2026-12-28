@@ -41,6 +41,12 @@ describe('BackgroundShellRuntime completion handoff', () => {
       outputTruncated: true
     })
     expect(runtime.getSession('shell001')?.outputFilePath).toBeUndefined()
+    // Diagnostics count the retained strings, not the expired-file notice.
+    runtime.upsertSession({ ...settledShell('running'), id: 'shell002', output: '在跑🙂' })
+    expect(runtime.memoryStats()).toEqual({
+      sessions: 2, running: 1, outputUtf8Bytes: Buffer.byteLength('build complete在跑🙂'),
+      checkpoints: 0, noticeQueues: 0, noticeTimers: 0
+    })
   })
 
   it.each(['completed', 'failed', 'stopped'] as const)(

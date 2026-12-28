@@ -104,7 +104,7 @@ export function PaperPickRow({
           </button>
           {meta ? <p className="mt-0.5 truncate text-[11.5px] text-ds-faint" title={meta}>{meta}</p> : null}
           {reason ? <p className="mt-0.5 truncate text-[12px] leading-[17px] text-ds-muted" title={reason}>{reason}</p> : null}
-          {status ? <div className="mt-0.5 flex min-w-0 items-center">{status}</div> : null}
+          {status ? <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{status}</div> : null}
         </div>
         {actions ? (
           <div className="absolute right-2 top-1.5 hidden items-center gap-1 rounded-md bg-ds-main/95 group-hover/row:flex group-focus-within/row:flex">

@@ -7,6 +7,8 @@ type SlotWaiter = {
   onAbort: () => void
   timer?: ReturnType<typeof setTimeout>
   settled: boolean
+  background: boolean
+  yielded?: boolean
 }
 
 export class ChildQueueTimeoutError extends Error {
@@ -18,7 +20,9 @@ export class ChildQueueTimeoutError extends Error {
   }
 }
 
-/** FIFO scheduler whose capacity may change while work is queued. */
+/** FIFO within each class, with bounded priority for interactive work.
+ * A queued background head gives way at most once. No slot is left idle and
+ * an already admitted child is never preempted. */
 export class SlotScheduler {
   private active = 0
   private readonly waiters: SlotWaiter[] = []
@@ -36,7 +40,7 @@ export class SlotScheduler {
     return this.waiters.length
   }
 
-  acquire(signal: AbortSignal, queueTimeoutMs?: number): Promise<SlotLease> {
+  acquire(signal: AbortSignal, queueTimeoutMs?: number, background = false): Promise<SlotLease> {
     if (signal.aborted) {
       this.notifyIdle()
       return Promise.reject(new Error('aborted while queued'))
@@ -59,6 +63,7 @@ export class SlotScheduler {
         reject,
         signal,
         settled: false,
+        background,
         onAbort: () => rejectOnce(waiter, new Error('aborted while queued'))
       }
       signal.addEventListener('abort', waiter.onAbort, { once: true })
@@ -84,8 +89,12 @@ export class SlotScheduler {
 
   private drain(): void {
     while (this.active < this.limit()) {
-      const waiter = this.waiters.shift()
-      if (!waiter) return
+      const head = this.waiters[0]
+      if (!head) return
+      const ahead = head.background && !head.yielded
+        ? this.waiters.findIndex(waiter => !waiter.background) : -1
+      if (ahead > 0) head.yielded = true
+      const waiter = ahead > 0 ? this.waiters.splice(ahead, 1)[0] : this.waiters.shift()!
       this.cleanup(waiter)
       if (waiter.settled) continue
       waiter.settled = true

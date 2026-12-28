@@ -44,7 +44,7 @@ async function probeAutomaticRuntime(discovery, expected, fetchApi = fetch) {
     if (!identityResponse.ok) return null
     const identity = await identityResponse.json()
     if (identity.pid !== discovery.pid || identity.instanceId !== discovery.instanceId || identity.buildId !== discovery.buildId ||
-        identity.startedAt !== discovery.startedAt || !sameOwnedPath(identity.dataDir, expected.dataDir, 'win32')) return null
+        identity.startedAt !== discovery.startedAt || !sameOwnedPath(identity.dataDir, expected.dataDir, expected.platform ?? 'win32')) return null
     return { pid: identity.pid, instanceId: identity.instanceId, buildId: identity.buildId,
       startedAt: identity.startedAt, serviceVersion: discovery.serviceVersion, identityAuthenticated: true, healthy: true }
   } catch { return null }

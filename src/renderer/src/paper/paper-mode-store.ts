@@ -17,7 +17,7 @@ export type { PaperModeView }
 export const PAPER_DEFAULT_SORT: PaperLibrarySort = { key: 'importedAt', dir: 'desc' }
 
 export function emptyPaperLibraryFilter(): PaperLibraryFilter {
-  return { query: '', status: '', tag: '', group: '', year: '', source: '', recent: false }
+  return { query: '', status: '', tag: '', group: '', year: '', source: '', recent: false, favoritesOnly: false, pdf: '', project: '', researchValue: '' }
 }
 
 export type PaperResearchDraft = {
@@ -25,6 +25,25 @@ export type PaperResearchDraft = {
   sources: PaperSearchSource[]
   yearFrom?: number
   yearTo?: number
+}
+
+/** Client-side result filters (plan P5): applied to the returned hit list. */
+export type PaperSearchFilters = {
+  hasPdf: boolean
+  onlinePdf: boolean
+  venueOnly: boolean
+  minCitations: number
+  /** Non-empty subset restricts hits to these sources; empty = no filter. */
+  sources: PaperSearchSource[]
+}
+
+export type PaperResultsView = {
+  filters: PaperSearchFilters
+  sort: 'relevance' | 'citations' | 'year'
+  showFilters: boolean
+  abstracts: boolean
+  detailKey: string | null
+  focusKey?: string
 }
 
 export type PaperDiscoverState = {
@@ -48,6 +67,10 @@ export type PaperDiscoverState = {
   venueCatalogLoading: boolean
   venueCatalogError: string | null
   searchQuery: string
+  /** Submitted scope, separate from the next query being edited. */
+  searchRequest?: PaperResearchDraft & { limit: number }
+  searchScrollTop?: number
+  resultsView?: PaperResultsView
   searchResult: PaperSearchResponse | null
   searchLoading: boolean
   searchError: string | null

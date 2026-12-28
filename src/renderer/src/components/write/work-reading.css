@@ -1,0 +1,209 @@
+.work-document-chrome { container: work-document-chrome / inline-size; }
+.work-reading-modes {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  padding: 3px;
+  margin-inline-end: 5px;
+  background: var(--ds-surface-subtle);
+  border-radius: 10px;
+}
+.work-reading-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 9px;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 7px;
+  color: var(--ds-text-muted);
+}
+.work-reading-modes button:hover { color: var(--ds-text); }
+.work-reading-modes button:disabled { opacity: .45; }
+.work-reading-modes button[aria-pressed=true] {
+  background: var(--ds-surface-card);
+  color: var(--ds-accent);
+  box-shadow: 0 1px 3px #132c5020, 0 0 0 1px var(--ds-border-muted);
+}
+.work-reading-modes button:focus-visible { outline: 2px solid var(--ds-accent); }
+@container work-document-chrome (max-width: 920px) {
+  .work-reading-modes button { padding-inline: 6px; }
+  .work-reading-modes button span, [data-inline-completion-state] > span:not([aria-hidden]) { display: none; }
+}
+@container work-document-chrome (max-width: 570px) {
+  .write-workspace-view .write-format-bar:has(.work-reading-modes) {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 42px;
+    padding: 4px 6px;
+  }
+  .write-format-bar:has(.work-reading-modes) > :first-child:has(.write-format-toolbar) { flex-basis: 100%; }
+  .write-format-bar:has(.work-reading-modes) .write-format-bar-trailing { flex-wrap: wrap; max-width: 100%; }
+  .write-format-bar:has(.work-reading-modes) [data-inline-completion-state] > span { display: none; }
+}
+.write-focus-mode-shell .write-editor-tabbar { display: none; }
+.write-focus-mode-shell .write-editor-group { border: 0; }
+.work-annotation-pane[data-reading] .ProseMirror { cursor: text; user-select: text; }
+
+/* Match the file header and body measure; keep selection and annotation
+   coordinates in the original scrolling host. Never restyle editable blocks. */
+[data-work-read-font] {
+  --read-face: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --read-width: min(740px, calc(40 * var(--work-read-size)));
+  --read-gutter: clamp(16px, 5%, 48px);
+}
+[data-work-read-font='serif'] { --read-face: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif; }
+[data-work-read-soft] { background: color-mix(in srgb, var(--ds-surface-card) 89%, #dca952); }
+[data-theme='dark'] [data-work-read-soft] { background: color-mix(in srgb, var(--ds-surface-card) 88%, #82674a); }
+[data-work-read-font] .write-rich-host { scroll-padding-block-start: 64px; }
+[data-work-read-font] .write-rich-host :is(.write-doc-head, .tiptap.write-rich-editor) {
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline: max(var(--read-gutter), calc((100% - var(--read-width)) / 2));
+  max-width: none;
+  font-family: var(--read-face);
+}
+[data-work-read-font] .write-rich-host .tiptap.write-rich-editor {
+  font-size: var(--work-read-size);
+  line-height: 1.86;
+  padding-block: 1em max(100px, 18vh);
+  overflow-wrap: anywhere;
+}
+[data-work-read-font] .write-rich-editor > * { max-width: 100%; }
+[data-work-read-font] .write-rich-editor > p + p:not([data-soft-line]) { margin-top: 1em; }
+[data-work-read-font] .write-rich-editor :is(h1,h2,h3,h4,h5,h6) { line-height: 1.4; text-wrap: pretty; }
+[data-work-read-font] .write-doc-head { padding-top: clamp(64px, 9vh, 110px); }
+[data-work-read-font] .write-doc-title { font-size: calc(1.65 * var(--work-read-size)); overflow-wrap: anywhere; }
+[data-work-read-font] .write-rich-editor pre { line-height: 1.6; overflow-x: auto; }
+.work-read-appearance, .work-read-controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.work-read-appearance button, .work-read-navigation > button, .work-read-controls > button {
+  position: static;
+  display: inline-grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: none;
+  border-radius: 7px;
+  box-shadow: none;
+  background: transparent;
+}
+.work-read-appearance button:disabled { opacity: .4; }
+:is(.work-read-appearance,.work-read-controls) button:is(:hover,[aria-pressed=true],[aria-current],[aria-expanded=true]):not(:disabled) {
+  color: var(--ds-accent);
+  background: var(--ds-surface-hover);
+}
+:is(.work-read-appearance,.work-read-controls,.work-read-selection) button:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: -2px;
+}
+.work-read-controls {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: 10px;
+  inset-inline-end: 12px;
+  padding: 4px;
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  border-radius: 12px;
+  background: var(--ds-surface-card);
+  box-shadow: 0 0 0 1px var(--ds-border-muted), 0 4px 20px #132c5015;
+}
+.work-read-chapters {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  width: min(320px, calc(100vw - 80px));
+  max-height: min(440px, 60vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--ds-surface-card);
+  padding: 5px;
+  box-shadow: 0 0 0 1px var(--ds-border-muted), 0 8px 28px #132c5026;
+  border-radius: 12px;
+}
+.work-read-chapters button {
+  display: block;
+  width: 100%;
+  text-align: start;
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.work-read-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  pointer-events: none;
+  z-index: 31;
+  background: var(--ds-border-muted);
+}
+.work-read-progress > div { height: 100%; transform-origin: left; background: var(--ds-accent); }
+.work-read-controls[data-pdf] ~ .write-pdf-viewer > .write-pdf-toolbar {
+  position: absolute;
+  inset: 8px 60px auto 12px;
+  z-index: 29;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--ds-border-muted), 0 4px 20px #132c5015;
+  background: var(--ds-surface-card);
+}
+.work-read-controls[data-pdf] ~ .write-pdf-viewer .write-pdf-scroller { padding-top: 80px; }
+.work-read-controls[data-idle]:not(:hover,:focus-within),
+.work-read-controls[data-idle] ~ .write-pdf-viewer > .write-pdf-toolbar:not(:hover,:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-read-controls, .work-read-controls ~ .write-pdf-viewer > .write-pdf-toolbar { transition: opacity .18s; }
+}
+
+.work-read-selection { container: work-read-strip / inline-size; }
+.work-read-selection .write-selection-strip {
+  display: flex;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.work-read-selection .write-selection-strip-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 5px;
+  gap: 4px;
+  border-radius: 7px;
+  background: transparent;
+}
+.work-read-selection .write-selection-strip-button[aria-expanded=true],
+.work-read-selection .write-selection-strip-button:hover {
+  color: var(--ds-accent);
+  background: var(--ds-surface-hover);
+}
+.work-read-selection .write-selection-strip-button svg { flex: none; }
+@container work-read-strip (max-width: 310px) {
+  .work-read-selection .write-selection-strip-button svg { display: none; }
+}
+@container work-read-strip (max-width: 230px) {
+  .work-read-selection .write-selection-strip-button svg { display: block; }
+  .work-read-selection .write-selection-strip-button span { display: none; }
+}
+.work-read-more, .work-read-translation { border-top: 1px solid var(--ds-border-muted); margin-top: 4px; padding-top: 4px; }
+.work-read-more > .write-pdf-icon-button { float: inline-end; }
+.work-read-translation { padding-inline: 5px; user-select: text; overflow-wrap: anywhere; }
+.work-read-translation :is(header,footer) { display: flex; align-items: center; gap: 4px; color: var(--ds-text-muted); font-size: 12px; }
+.work-read-translation header span { margin-inline-end: auto; }
+.work-read-translation footer { justify-content: space-between; color: var(--ds-accent); }
+.work-read-translation :is(p,[role=status]) { white-space: pre-wrap; max-height: 26vh; overflow-y: auto; overscroll-behavior: contain; line-height: 1.7; margin-block: 5px; }
+.work-read-translation p { font-size: 12px; color: var(--ds-text-muted); max-height: 12vh; }

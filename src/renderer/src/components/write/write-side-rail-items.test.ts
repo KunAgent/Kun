@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { formatWriteRailBadge, resolveWriteRailItems } from './write-side-rail-items'
 
 const defaults = { reviewCount: 0, referenceCount: 0, assistantRunning: false, documentTools: true }
@@ -6,10 +6,25 @@ const permanent = ['assistant', 'papers', 'artifacts', 'todos', 'notes']
 const secondary = ['mcpSkills', 'usage']
 
 describe('resolveWriteRailItems', () => {
+  it('shows plugins alongside shared tools only when the desktop Orca bridge is available', () => {
+    const kunGui = { orcaPlugins: vi.fn(), isRemoteWeb: false }
+    vi.stubGlobal('window', { kunGui })
+    try {
+      const tools = () => resolveWriteRailItems({ ...defaults, documentTools: false })
+        .filter((item) => item.group === 'secondary').map((item) => item.id)
+      expect(tools()).toEqual(['mcpSkills', 'orca', 'usage'])
+      kunGui.isRemoteWeb = true
+      expect(tools()).toEqual(secondary)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('orders permanent tools, document tools and shared tools', () => {
     const items = resolveWriteRailItems(defaults)
     expect(items.map((item) => item.id)).toEqual([...permanent, 'outline', 'review', 'references', ...secondary])
     expect(items.filter((item) => item.group === 'secondary').map((item) => item.id)).toEqual(secondary)
+    expect(items.filter((item) => item.group === 'document').map((item) => item.id)).toEqual(['outline', 'review', 'references'])
     expect(items.some((item) => item.badge || item.running)).toBe(false)
   })
 

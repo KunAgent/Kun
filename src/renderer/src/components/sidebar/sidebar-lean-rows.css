@@ -39,12 +39,18 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
   font-weight: 400;
 }
 
-/* Destination and action rows: 36px, 17px icon, 14px label. */
+/* Destination and action rows share one label size, including the primary action. */
+.ds-sidebar-shell .ds-sidebar-command-row,
+.ds-sidebar-shell .sidebar-menu-row,
+.ds-sidebar-shell .sidebar-new-task {
+  font-size: var(--kun-type-ui);
+  line-height: var(--kun-leading-ui);
+}
+
 .ds-sidebar-shell .ds-sidebar-command-row {
   min-height: 36px;
   gap: 8px;
   padding: 0 10px;
-  font-size: 14px;
 }
 
 .ds-sidebar-shell .ds-sidebar-command-row[data-variant='footer'] {
@@ -60,7 +66,6 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
   height: 36px;
   gap: 10px;
   padding: 0 10px;
-  font-size: 14px;
 }
 
 .ds-sidebar-shell .sidebar-menu-row-icon,
@@ -97,7 +102,6 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
 .ds-sidebar-shell .sidebar-new-task {
   gap: 10px;
   padding: 0 10px;
-  font-size: 14px;
   font-weight: 600;
 }
 
@@ -115,7 +119,7 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
 
 /* Projects and conversations. */
 .ds-sidebar-shell .ds-sidebar-tree-row {
-  font-size: 13px;
+  font-size: var(--kun-type-secondary);
 }
 
 .ds-sidebar-shell .ds-sidebar-tree-row > button {
@@ -134,13 +138,6 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
   padding: 14px 9px 4px;
 }
 
-.ds-sidebar-shell .ds-sidebar-section-header > span:first-child {
-  color: color-mix(in srgb, var(--ds-text-muted) 82%, transparent);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
 .ds-sidebar-shell .ds-sidebar-footer {
   margin-top: 4px;
   border-top-color: transparent;
@@ -156,7 +153,14 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
 .ds-sidebar-shell .sidebar-agent-chats-title,
 .ds-sidebar-shell .sidebar-projects-title {
   padding-left: 9px;
-  color: color-mix(in srgb, var(--ds-text-muted) 82%, transparent);
+}
+
+.ds-sidebar-shell .ds-sidebar-section-header > span:first-child,
+.ds-sidebar-shell .sidebar-agent-chats-title,
+.ds-sidebar-shell .sidebar-projects-title {
+  color: var(--ds-text-muted);
+  font-size: var(--kun-type-caption);
+  line-height: var(--kun-leading-caption);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -192,28 +196,35 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
   width: 6px;
 }
 
-/* Keep the title aligned with the project name even when a task starts. */
-.sidebar-project-leading {
-  display: grid;
-  width: 37px;
-  grid-template-columns: 13px 14px;
+/* Match the project header's 10px + 17px icon + 10px gap. */
+.sidebar-project-leading,
+.sidebar-project-leading-folder {
+  display: flex;
   align-items: center;
-  justify-items: center;
-  padding-right: 10px;
+  justify-content: center;
+  width: 37px;
+  height: 20px; /* The larger toggle target fits inside the row padding. */
 }
 
-.sidebar-project-leading > [data-task-group-toggle] {
-  grid-column: 1;
-  width: 13px;
+.sidebar-project-leading-folder {
+  width: 24px;
+}
+
+.sidebar-project-thread [data-task-group-toggle] {
+  width: 24px;
+  height: 24px;
   margin-left: 0;
+  border-radius: 7px;
 }
 
-.sidebar-project-leading > :not([data-task-group-toggle]) {
-  grid-column: 2;
+.sidebar-project-thread [data-task-group-toggle] > svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.15;
 }
 
-.sidebar-project-leading-folder > [data-task-group-toggle] {
-  margin-left: 0;
+.ds-sidebar-tree-row:has(.sidebar-project-leading) + [data-task-thread-children] {
+  margin-left: 19px;
 }
 
 .sidebar-projects-list .ds-sidebar-icon-button > svg {
@@ -230,22 +241,11 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
 
   .sidebar-project-leading {
     width: 34px;
-    grid-template-columns: 12px 14px;
-    padding-right: 8px;
+    padding-right: 1px; /* Header insets are 8px and 9px here. */
   }
 
-  .sidebar-project-leading > [data-task-group-toggle] {
-    width: 12px;
-  }
-
-  .sidebar-project-leading > [data-task-group-toggle] > svg {
-    width: 10px;
-    height: 10px;
-  }
-
-  .sidebar-project-leading > :not([data-task-group-toggle]) {
-    width: 13px;
-    height: 13px;
+  .ds-sidebar-tree-row:has(.sidebar-project-leading) + [data-task-thread-children] {
+    margin-left: 17px;
   }
 
   .sidebar-project-empty {
@@ -287,13 +287,8 @@ html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-
   min-height: 32px; /* 34px including the row's transparent border */
 }
 
-html:not([data-ikun-mode='on']):not([data-color-palette='parchment']):not(
-    [data-ui-plugin-presentation='on']
-  ):not([data-ui-plugin-scene-chrome-sidebar])
-  .ds-sidebar-shell
-  [data-sidebar-section='projects']
-  .ds-sidebar-tree-row[data-active='true'] {
-  background-color: color-mix(in srgb, var(--ds-text) 10%, transparent);
-  border-color: transparent;
-  box-shadow: none;
+/* Counts and hints sit on tinted glass, so they need the stronger muted ink. */
+html:not([data-theme='dark']):not([data-ikun-mode='on']):not([data-color-palette='parchment']):not([data-ui-plugin-presentation='on'])
+  .ds-sidebar-shell {
+  --ds-text-faint: var(--ds-text-muted);
 }

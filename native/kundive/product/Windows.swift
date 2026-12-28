@@ -136,9 +136,13 @@ final class WindowCatalog {
         try check(target)
         let l = target.location
         let windows = try AX.windows(l.owner)
-        let matches = windows.filter { node in
+        let matches = try windows.filter { node in
             if let bound = target.ax, !CFEqual(node, bound) { return false }
-            guard let (rect, title) = try? AX.window(node, owner: l.owner) else { return false }
+            // An unreadable peer is not proof of a unique match.
+            guard AX.owned(node, by: l.owner) else { throw Failure.changed }
+            if try AX.attr(node, "AXMinimized") as? Bool == true { return false }
+            if let frame = try AX.frame(node), frame != l.frame { return false }
+            let (rect, title) = try AX.window(node, owner: l.owner)
             return rect == l.frame && title == l.title
         }
         guard matches.count == 1, let window = matches.first,

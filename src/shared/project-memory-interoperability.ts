@@ -34,7 +34,7 @@ export function projectKnowledgeSource(id: string) {
 }
 export function eligibleProjectKnowledge(records: MemoryExportRecord[], project: string): MemoryExportRecord[] {
   return records.filter((record) => record.scope === 'project' && record.project === project &&
-    !record.deletedAt && !record.disabledAt && !(record as MemoryExportRecord & { supersededAt?: string }).supersededAt &&
+    !record.timelineUnresolved && !record.deletedAt && !record.disabledAt && !(record as MemoryExportRecord & { supersededAt?: string }).supersededAt &&
     record.authority !== 'directive')
 }
 export function previewProjectKnowledgeExport(records: MemoryExportRecord[], selection: ProjectExportSelection): ProjectKnowledgeManifest {

@@ -409,6 +409,13 @@ describe('chat-store-side-actions', () => {
     expect(side.input).toBe('')
   })
 
+  it('does not copy Fast from a parent chat to a new side conversation', async () => {
+    const { actions, state } = buildHarness({ composerFastMode: true, composerSpeedTier: 'priority' })
+    const id = await actions.spawnSideConversation('')
+    expect(state.sideConversations[id!].fastMode).toBe(false)
+    expect(state.composerFastMode).toBe(true)
+  })
+
   it('sends Fast mode as priority service tier for eligible Codex branch turns', async () => {
     const modelGroup = {
       providerId: 'codex-2',
@@ -689,6 +696,23 @@ describe('chat-store-side-actions', () => {
 
     expect(id).toBe('side_thr_missing')
     expect(state.sideConversations[id!].model).toBe(DEFAULT_KUN_MODEL)
+  })
+
+  it('keeps a disconnected branch locked until a manual check confirms idle', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    await actions.sendSideMessage(id, 'run')
+    const turnId = state.sideConversations[id].turnId
+    const sink = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    sink.onError(new Error('stream lost'))
+    expect(state.sideConversations[id]).toMatchObject({ busy: true, disconnected: true, turnId })
+    vi.spyOn(provider, 'interruptTurn').mockRejectedValueOnce(new Error('denied'))
+    await actions.interruptSide(id)
+    expect(await actions.sendSideMessage(id, 'replacement')).toBe(false)
+    vi.spyOn(provider, 'getThreadDetail').mockResolvedValueOnce({ blocks: [], latestSeq: 40, activeTurn: null })
+    await actions.checkSideTurn?.(id)
+    expect(state.sideConversations[id]).toMatchObject({ busy: false, disconnected: false, turnStop: null, turnId: null })
+    expect(state.busy).toBe(true)
   })
 
   it('a side turn updates only its own blocks/busy and tears down its subscription on close', async () => {
@@ -1222,11 +1246,14 @@ describe('chat-store-side-actions', () => {
 
     const question = { id: 'q1', header: 'Choice', question: 'Pick one', options: [{ label: 'A', description: '' }] }
     sink.onUserInput({ itemId: 'ui_1', requestId: 'req_dup', questions: [question] })
-    sink.onUserInputStatus({ itemId: 'ui_1', status: 'submitted', answers: [] })
+    const answeredAt = '2026-12-26T09:36:04Z'
+    sink.onUserInputStatus({ itemId: 'ui_1', status: 'submitted', answeredBy: 'remote', answeredAt,
+      answers: [{ id: 'q1', label: 'A', value: 'A' }] })
     sink.onUserInput({ itemId: 'ui_1', requestId: 'req_dup', questions: [question] })
     const inputs = state.sideConversations[id].blocks.filter((b) => b.kind === 'user_input')
     expect(inputs).toHaveLength(1)
-    expect(inputs[0]).toMatchObject({ requestId: 'req_dup', status: 'submitted', live: false })
+    expect(inputs[0]).toMatchObject({ requestId: 'req_dup', status: 'submitted', live: false,
+      answeredBy: 'remote', answeredAt, answers: [{ id: 'q1', value: 'A' }] })
   })
 
   it('does not reset reconnect backoff on onConnected alone and backs off repeated replay_reset errors', async () => {

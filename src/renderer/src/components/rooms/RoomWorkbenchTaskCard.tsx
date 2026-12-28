@@ -36,6 +36,9 @@ import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
 import { TaskWorkspaceHistory } from '../TaskWorkspaceHistory'
+import { WorkbenchReceiptHeader } from './WorkbenchReceiptHeader'
+import { WorkbenchTaskRecord } from './WorkbenchTaskRecord'
+import { isWorkbenchReceipt, workbenchConclusion } from './workbench-handoffs'
 import './rooms-workbench.css'
 
 const KIND_ICON: Record<WorkbenchLinkKind, typeof Code> = {
@@ -68,17 +71,26 @@ function snoozeTargetIso(kind: '30m' | '2h' | 'tomorrow'): string {
  * link record, so it stays correct across reloads and while the user is in Code.
  * Dispatch decisions and deadlines live in Kun; the card only displays them.
  */
-export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: RoomMessage }) {
+export function RoomWorkbenchTaskCard({ room, message, answeredRequests, reviewLink, onReviewRefresh }: {
+  room: Room | Pick<Room, 'id' | 'privateExecutionPolicy'>
+  message: RoomMessage | Pick<RoomMessage, 'workbenchLinkId' | 'body'>
+  /** In the drawer, re-read through the sharing-checked source, including after an edit. */
+  reviewLink?: WorkbenchLinkEntry
+  onReviewRefresh?: () => Promise<void>
+  /** Root requests the Agent already answered in the conversation; their outcome is not repeated here. */
+  answeredRequests?: ReadonlySet<string>
+}) {
   const { t } = useTranslation('common')
   const linkId = message.workbenchLinkId
-  const [link, setLink] = useState<WorkbenchLinkEntry>()
+  const [localLink, setLink] = useState<WorkbenchLinkEntry>()
+  const link = reviewLink ?? localLink
   const [missing, setMissing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WorkbenchTaskDraft | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const [resultExpanded, setResultExpanded] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(reviewLink))
   const [noteDone, setNoteDone] = useState(false)
   const [now, setNow] = useState(Date.now)
   const busyRef = useRef(false)
@@ -88,6 +100,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!linkId) return
+    if (onReviewRefresh) return onReviewRefresh()
     try {
       setLink(await workbenchClient.get(room.id, linkId, signal))
       setMissing(false)
@@ -96,9 +109,10 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
       if ((cause as { status?: number }).status === 404) setMissing(true)
       else setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [room.id, linkId])
+  }, [room.id, linkId, onReviewRefresh])
 
   useEffect(() => {
+    if (onReviewRefresh) return
     const controller = new AbortController()
     void refresh(controller.signal)
     const off = subscribeRoomEvents((event) => {
@@ -106,7 +120,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
       if (event.kind === 'workbench.link.updated' && (event.payload as { linkId?: string } | undefined)?.linkId === linkId) void refresh()
     })
     return () => { controller.abort(); off() }
-  }, [refresh, room.id, linkId])
+  }, [refresh, room.id, linkId, onReviewRefresh])
 
   useEffect(() => {
     if (!link?.activity?.startedAt || !['queued', 'running', 'needs_attention'].includes(link.status)) return
@@ -129,12 +143,13 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     setError('')
     try {
       const next = await task()
-      if (next) setLink(next)
+      if (onReviewRefresh) await onReviewRefresh()
+      else if (next) setLink(next)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       await refresh()
     } finally { busyRef.current = false; setBusy(false) }
-  }, [refresh])
+  }, [refresh, onReviewRefresh])
 
   if (!linkId || missing) return <section className="rooms-workbench-card" role="note"><p>{message.body}</p><small>{t('roomsWorkbenchUnavailable')}</small></section>
   if (!link) return <section className="rooms-workbench-card" aria-busy="true"><p>{message.body}</p></section>
@@ -152,7 +167,11 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   const patrol = link.origin.kind === 'user' && link.origin.action === 'github_patrol'
   const showsOptions = !patrol && longRunning && ['awaiting_confirmation', 'scheduled', 'active', 'paused'].includes(status)
   const resultText = link.result?.finalExcerpt?.trim() || link.result?.summary || ''
-  const resultCollapsible = resultText.length > 450 || resultText.split('\n').length > 5
+  // Work that needs nothing from the user is one line; only a pending decision keeps the full card.
+  const receipt = !editing && isWorkbenchReceipt(link)
+  const answered = Boolean(link.outcomeRequestId && answeredRequests?.has(link.outcomeRequestId))
+  const showDetails = !receipt || detailsOpen
+  const conclusion = receipt && status === 'completed' && !answered && !detailsOpen ? workbenchConclusion(resultText) : ''
   const goal = request.goal && kind !== 'work_document' && kind !== 'work_edit' ? plainText(request.goal) : ''
   const collapsible = goal.length > 140 || (request.acceptance?.length ?? 0) > 60 || goal.split('\n').length > 3
   const startEditing = () => {
@@ -197,18 +216,46 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     return next
   })
 
-  return <section className="rooms-workbench-card" data-status={status} data-kind={kind} aria-label={`${t(KIND_LABEL[kind])}: ${request.title}`}>
-    <header>
-      <span className="rooms-workbench-kind"><Icon size={14} aria-hidden="true" />{t(KIND_LABEL[kind])}</span>
+  const snoozeControl = link.snoozedUntil && Date.parse(link.snoozedUntil) > now ? (
+        <button type="button" className="is-ghost" disabled={busy} onClick={() => void act(() => workbenchClient.snooze(link, null))}>
+          <AlarmClock size={13} />{t('roomsWorkbenchUnsnooze')}
+        </button>
+      ) : SNOOZABLE_STATUSES.has(status) && !editing ? (
+        <RoomPopover
+          label={t('roomsWorkbenchSnooze')}
+          align="end"
+          width={164}
+          disabled={busy}
+          className="rooms-workbench-snooze-trigger"
+          trigger={<><AlarmClock size={13} aria-hidden="true" /><span>{t('roomsWorkbenchSnooze')}</span></>}
+        >
+          {(close) => <div className="rooms-menu-list">
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('30m'))) }}>{t('roomsWorkbenchSnooze30m')}</button>
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('2h'))) }}>{t('roomsWorkbenchSnooze2h')}</button>
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('tomorrow'))) }}>{t('roomsWorkbenchSnoozeTomorrow')}</button>
+          </div>}
+        </RoomPopover>
+      ) : null
+  const stopButton = (status === 'queued' || status === 'running' || status === 'needs_attention') && kind !== 'watch' && longRunning && !link.dispatchIntentId ? <button type="button" disabled={busy}
+        onClick={() => void act(() => workbenchClient.cancel(link))}><CircleStop size={14} />{t('roomsWorkbenchStop')}</button> : null
+  const openButton = opens && status !== 'awaiting_confirmation' && status !== 'dismissed' ? <button type="button" className={status === 'needs_attention' ? 'is-primary' : ''}
+        onClick={() => void openWorkbenchLinkTarget(link).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}>
+        <ExternalLink size={14} />{t(opens === 'code' ? 'roomsWorkbenchOpenCode' : opens === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null
+
+  return <section className="rooms-workbench-card" data-status={status} data-kind={kind} data-receipt={receipt || undefined}
+    aria-label={`${t(KIND_LABEL[kind])}: ${request.title}`}>
+    {receipt ? <WorkbenchReceiptHeader link={link} project={project} now={now} open={detailsOpen}
+      onToggle={() => setDetailsOpen(!detailsOpen)}>{stopButton}{openButton}</WorkbenchReceiptHeader> : <header>
       <span className="rooms-workbench-status" role="status">
-        {status === 'queued' || status === 'running' ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : null}
+        {status === 'awaiting_confirmation' && !link.dispatchIntentId ? <AlertCircle size={13} aria-hidden="true" /> : null}
         {status === 'waiting' ? <Clock size={12} aria-hidden="true" /> : null}
         {status === 'needs_attention' ? <ShieldAlert size={12} aria-hidden="true" /> : null}
-        {status === 'completed' ? <Check size={12} aria-hidden="true" /> : null}
         {status === 'failed' || status === 'recovery_required' ? <AlertCircle size={12} aria-hidden="true" /> : null}
         {link.dispatchIntentId && status === 'awaiting_confirmation' ? null : t(reconnecting ? 'roomsWorkbenchReconnectPending' : `roomsWorkbenchStatus_${status}`)}
       </span>
-    </header>
+      <span className="rooms-workbench-kind"><Icon size={13} aria-hidden="true" />{t(KIND_LABEL[kind])}</span>
+    </header>}
+    {conclusion ? <p className="rooms-workbench-conclusion">{conclusion}</p> : null}
     {editing && draft ? <div className="rooms-workbench-edit">
       <input className="rooms-workbench-title-input" value={draft.title} maxLength={160} aria-label={t('roomsWorkbenchTitleLabel')}
         title={t('roomsWorkbenchTitleLabel')} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
@@ -218,8 +265,8 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         <p>{plainText(request.acceptance)}</p></div> : null}
       <WorkbenchTaskOptions draft={draft} onChange={setDraft} editing onEdit={startEditing} code={kind === 'code_task' || kind === 'schedule_series'}
         permissionCeiling={permissionCeiling} allowSchedule={!link.dispatchIntentId} />
-    </div> : <>
-      <h4>{request.title}</h4>
+    </div> : showDetails ? <>
+      {receipt ? null : <h4>{request.title}</h4>}
       {codeTask ? <WorkbenchTaskAgentIdentity model={request.execution?.model} /> : null}
       {goal || request.acceptance ? <div className="rooms-workbench-body" data-expanded={expanded || !collapsible}>
         {goal ? <p className="rooms-workbench-goal">{goal}</p> : null}
@@ -248,8 +295,8 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
           <del>{edit.oldText.slice(0, 400)}</del><ins>{edit.newText.slice(0, 400)}</ins>
         </div>)}
       </div> : null}
-    </>}
-    {link.userTookOver && (status === 'running' || status === 'queued' || status === 'needs_attention') ? <p className="rooms-workbench-note">{t('roomsWorkbenchTookOver')}</p> : null}
+    </> : null}
+    {showDetails && link.userTookOver && (status === 'running' || status === 'queued' || status === 'needs_attention') ? <p className="rooms-workbench-note">{t('roomsWorkbenchTookOver')}</p> : null}
     {status === 'waiting' && link.waitUntil ? <p className="rooms-workbench-waiting" role="status">
       <Clock size={14} aria-hidden="true" />
       <span>
@@ -267,33 +314,25 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
       <ShieldAlert size={14} aria-hidden="true" />
       <span><strong>{t(link.attention.kind === 'approval' ? 'roomsWorkbenchApproval' : 'roomsWorkbenchQuestion')}</strong> {link.attention.summary}</span>
     </p> : null}
-    {status === 'completed' && link.result ? <div className="rooms-workbench-result">
-      {resultText ? <p className="rooms-workbench-result-copy" data-expanded={resultExpanded || !resultCollapsible}>{resultText}</p> : null}
-      {resultCollapsible ? <button type="button" className="rooms-workbench-more" aria-expanded={resultExpanded}
-        onClick={() => setResultExpanded(!resultExpanded)}>{t(resultExpanded ? 'roomsWorkbenchShowLess' : 'roomsWorkbenchShowMore')}
-        <ChevronDown size={13} aria-hidden="true" /></button> : null}
-      {link.result.changedFiles.length ? <p className="rooms-workbench-files" title={link.result.changedFiles.join('\n')}>
-        {t('roomsWorkbenchFiles', { count: link.result.changedFiles.length })}: {link.result.changedFiles.slice(0, 4).join(', ')}{link.result.changedFiles.length > 4 ? '…' : ''}</p> : null}
-      {link.result.commands.length ? <p className="rooms-workbench-files">{t('roomsWorkbenchCommands')}: {link.result.commands.slice(-3).map((command) =>
-        `${command.command.slice(0, 60)}${command.exitCode === undefined ? '' : command.exitCode === 0 ? ' ✓' : ` ✗${command.exitCode}`}`).join(' · ')}</p> : null}
-    </div> : null}
+    {status === 'completed' && showDetails ? <WorkbenchTaskRecord link={link} text={resultText} /> : null}
     {status === 'recovery_required' ? <p className="rooms-workbench-note">{link.error || t('roomsWorkbenchRecovery')}</p> : null}
     {link.scheduledFor && ['scheduled', 'active', 'paused'].includes(status) ? <p className="rooms-workbench-note">
       {t('roomsWorkbenchNextRun')}: {new Date(link.scheduledFor).toLocaleString()}</p> : null}
     {status === 'plan_ready' && link.planPath ? <p className="rooms-workbench-note">{link.planPath}</p> : null}
-    {link.goal ? <p className="rooms-workbench-note">{t('roomsWorkbenchGoalProgress')}: {link.goal.status} · {link.goal.tokensUsed}
+    {showDetails && link.goal ? <p className="rooms-workbench-note">{t('roomsWorkbenchGoalProgress')}: {link.goal.status} · {link.goal.tokensUsed}
       {link.goal.tokenBudget ? ` / ${link.goal.tokenBudget}` : ''} tokens</p> : null}
-    {link.activity?.startedAt && ['queued', 'running', 'needs_attention'].includes(status) ? <p className="rooms-workbench-note" role="status">
+    {link.activity?.startedAt && status === 'needs_attention' ? <p className="rooms-workbench-note" role="status">
       {link.activity.action ? `${link.activity.action} · ` : ''}{Math.max(0, Math.floor((now - Date.parse(link.activity.startedAt)) / 1000))}s
     </p> : null}
     {kind === 'schedule_series' && link.recentRunIds?.length ? <WorkbenchSeriesRuns roomId={room.id} ids={link.recentRunIds} /> : null}
     {(status === 'failed') && link.error ? <p className="rooms-workbench-error" role="alert">{link.error}</p> : null}
     {editing && !workbenchModelComplete(draft?.execution.model) ? <p className="rooms-workbench-note" role="status">{t('roomsWorkbenchAgentChooseModel')}</p> : null}
     {error ? <p className="rooms-workbench-error" role="alert">{error}</p> : null}
-    {link.dispatchIntentId && !editing ? <AgentDispatchIntentControls intentId={link.dispatchIntentId}
+    {link.dispatchIntentId && !editing && showDetails ? <AgentDispatchIntentControls intentId={link.dispatchIntentId} showStatus={!receipt}
       onEdit={startEditing} onChanged={() => refresh()} readOnly={link.userTookOver === true} /> : null}
-    {link.dispatchReplacementReason ? <p className="rooms-workbench-note">{link.dispatchReplacementReason}</p> : null}
+    {showDetails && link.dispatchReplacementReason ? <p className="rooms-workbench-note">{link.dispatchReplacementReason}</p> : null}
     <div className="rooms-workbench-actions">
+      {snoozeControl ? <span className="rooms-workbench-actions-lead">{snoozeControl}</span> : null}
       {link.dispatchIntentId && editing ? <>
         <button type="button" disabled={busy} onClick={cancelEditing}>{t('roomsWorkbenchCancelEdit')}</button>
         <button type="button" className="is-primary" disabled={busy || invalidDraft} onClick={() => void confirm()}>{t('roomsWorkbenchSave')}</button>
@@ -324,28 +363,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
           <CircleStop size={14} />{t('roomsWorkbenchStop')}
         </button>
       </> : null}
-      {link.snoozedUntil && Date.parse(link.snoozedUntil) > now ? (
-        <button type="button" className="is-ghost" disabled={busy} onClick={() => void act(() => workbenchClient.snooze(link, null))}>
-          <AlarmClock size={13} />{t('roomsWorkbenchUnsnooze')}
-        </button>
-      ) : SNOOZABLE_STATUSES.has(status) && !editing ? (
-        <RoomPopover
-          label={t('roomsWorkbenchSnooze')}
-          align="end"
-          width={164}
-          disabled={busy}
-          className="rooms-workbench-snooze-trigger"
-          trigger={<><AlarmClock size={13} aria-hidden="true" /><span>{t('roomsWorkbenchSnooze')}</span></>}
-        >
-          {(close) => <div className="rooms-menu-list">
-            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('30m'))) }}>{t('roomsWorkbenchSnooze30m')}</button>
-            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('2h'))) }}>{t('roomsWorkbenchSnooze2h')}</button>
-            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('tomorrow'))) }}>{t('roomsWorkbenchSnoozeTomorrow')}</button>
-          </div>}
-        </RoomPopover>
-      ) : null}
-      {(status === 'queued' || status === 'running' || status === 'needs_attention') && kind !== 'watch' && longRunning && !link.dispatchIntentId ? <button type="button" disabled={busy}
-        onClick={() => void act(() => workbenchClient.cancel(link))}><CircleStop size={14} />{t('roomsWorkbenchStop')}</button> : null}
+      {receipt ? null : stopButton}
       {status === 'completed' && request.dailyNote && typeof window !== 'undefined' && window.kunGui?.dailyNotes ? (
         <button type="button" disabled={busy || noteDone} onClick={() => void act(async () => {
           const updated = await window.kunGui?.dailyNotes?.setTaskDone({
@@ -354,11 +372,9 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
           if (updated) setNoteDone(true)
         })}><Check size={14} />{t(noteDone ? 'dailyNotes.todoCompleted' : 'dailyNotes.completeTodo')}</button>
       ) : null}
-      {opens && status !== 'awaiting_confirmation' && status !== 'dismissed' ? <button type="button" className={status === 'needs_attention' ? 'is-primary' : ''}
-        onClick={() => void openWorkbenchLinkTarget(link).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}>
-        <ExternalLink size={14} />{t(opens === 'code' ? 'roomsWorkbenchOpenCode' : opens === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
+      {receipt ? null : openButton}
     </div>
-    {taskWorkspace && threadId ? (
+    {showDetails && taskWorkspace && threadId ? (
       <>
         <TaskWorkspaceRetention key={taskWorkspace.workspaceId} record={taskWorkspace}
           onViewHistory={() => setHistoryFor(historyFor === taskWorkspace.workspaceId ? undefined : taskWorkspace.workspaceId)} />

@@ -35,6 +35,22 @@ function setup(loadPty: Parameters<typeof registerTerminalPtyIpc>[0]['loadPty'])
   return { controller, sender, call: (name: string, args: unknown) => handlers.get(name)!({ sender, senderFrame: mainFrame }, args) }
 }
 
+async function isolatedShell(dir: string) {
+  const native = await import('node-pty')
+  vi.stubEnv('SHELL', '/bin/bash')
+  let pty!: IPty
+  const io = setup(async () => ({
+    spawn: (file, args, options) => {
+      pty = native.spawn(file, args, {
+        ...options,
+        env: { HOME: dir, HISTFILE: '/dev/null', PATH: '/usr/bin:/bin', TERM: 'xterm-256color' }
+      })
+      return pty
+    }
+  }))
+  return { ...io, pid: () => pty.pid }
+}
+
 afterEach(() => vi.unstubAllEnvs())
 
 describe('terminal lifetime', () => {
@@ -44,19 +60,40 @@ describe('terminal lifetime', () => {
     const backend = new Promise<{ spawn: typeof import('node-pty').spawn }>((resolve) => { ready = resolve })
     const { controller, call } = setup(() => backend)
     const creating = call('terminal:create', { sessionId: 'pending' })
+    await Promise.resolve()
+    expect(controller.hasOpenOrPendingSessions()).toBe(true)
     const stopping = controller.disposeAllAndWait()
     ready({ spawn })
     expect(await creating).toMatchObject({ ok: false })
     await stopping
     expect(spawn).not.toHaveBeenCalled()
     expect(controller.listSessionIds()).toEqual([])
+    expect(controller.hasOpenOrPendingSessions()).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('retires a real shell on natural exit without explicit disposal', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kun-pty-exit-'))
+    const { controller, sender, call, pid } = await isolatedShell(dir)
+    try {
+      const sessionId = 'natural'
+      expect(await call('terminal:create', { sessionId, cwd: dir })).toMatchObject({ ok: true })
+      expect(controller.hasOpenOrPendingSessions()).toBe(true)
+      expect(await call('terminal:write', { sessionId, data: 'exit 7\r' })).toBe(true)
+      await waitFor(async () => !controller.hasOpenOrPendingSessions())
+      expect(alive(pid())).toBe(false)
+      expect(controller.listSessionIds()).toEqual([])
+      expect(sender.send.mock.calls.filter(([name]) => name === 'terminal:exit')).toEqual([
+        ['terminal:exit', { sessionId, exitCode: 7 }]
+      ])
+    } finally {
+      await controller.disposeAllAndWait()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 10_000)
+
   it.skipIf(process.platform === 'win32')('waits for TERM/HUP-ignoring background grandchildren after the window is destroyed', async () => {
-    const native = await import('node-pty')
     const dir = await mkdtemp(join(tmpdir(), 'kun-pty-tree-'))
     const pids: number[] = []
-    let pty: IPty | undefined
     const script = join(dir, 'tree.cjs')
     await writeFile(script, `
       const {spawn}=require('node:child_process');
@@ -66,15 +103,13 @@ describe('terminal lifetime', () => {
       if(depth>0) { process.on('SIGHUP',()=>{}); process.on('SIGTERM',()=>{}); }
       writeFileSync(join(${JSON.stringify(dir)},'pid-'+depth),String(process.pid));
       if(depth<2) spawn(process.execPath,[__filename,String(depth+1)],{stdio:'ignore'});
-      setInterval(()=>{},1000);
+      // Bound fixture lifetime even on failure; never re-signal a stale PID.
+      setTimeout(()=>process.exit(1),20000);
     `)
-    vi.stubEnv('SHELL', '/bin/bash')
-    const { controller, sender, call } = setup(async () => ({
-      spawn: (...args) => { pty = native.spawn(...args); return pty }
-    }))
+    const { controller, sender, call, pid } = await isolatedShell(dir)
     try {
       expect(await call('terminal:create', { sessionId: 'tree', cwd: dir })).toMatchObject({ ok: true })
-      pids.push(pty!.pid)
+      pids.push(pid())
       await call('terminal:write', { sessionId: 'tree', data: `'${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}' &\r` })
       await waitFor(async () => {
         try { return (await readFile(join(dir, 'pid-2'), 'utf8')).length > 0 } catch { return false }
@@ -91,8 +126,6 @@ describe('terminal lifetime', () => {
       expect(await call('terminal:create', { sessionId: 'late' })).toMatchObject({ ok: false })
     } finally {
       await controller.disposeAllAndWait().catch(() => undefined)
-      try { pty?.kill() } catch { /* fixture already gone */ }
-      for (const pid of pids) { try { process.kill(pid, 'SIGKILL') } catch { /* fixture already gone */ } }
       await rm(dir, { recursive: true, force: true })
     }
   }, 12_000)

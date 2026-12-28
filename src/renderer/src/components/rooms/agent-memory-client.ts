@@ -7,7 +7,8 @@ export type MemoryImports = {
   imports: { id: string; projectId: string; status: string; count: number; revision: number }[]
 }
 export type MemoryMaintenance = {
-  policies: { projectId: string; enabled: boolean; lastRunAt?: string; status?: string }[]
+  stopOnly?: { projectId: string }[]
+  policies: { projectId: string; enabled: boolean; mode?: 'review' | 'reinforce'; lastRunAt?: string; status?: string }[]
 }
 export type ImportReceipt = { operationId: string; status: string; count: number }
 export type MemoryImpact = { previewToken: string; affectedIds: string[]; affectedCount: number }
@@ -28,8 +29,8 @@ export function codeMemoryClient(agentId: string, conversationId: string) {
       roomsRequest(`${base}/memory-imports/${encodeURIComponent(id)}/revoke`, 'POST', {
         clientRequestId, conversationId, expectedRevision
       }),
-    setMaintenance: (clientRequestId: string, projectId: string, enabled: boolean) =>
-      roomsRequest(`${base}/memory-maintenance`, 'POST', { clientRequestId, conversationId, projectId, enabled })
+    setMaintenance: (clientRequestId: string, projectId: string, enabled: boolean, mode?: 'review' | 'reinforce') =>
+      roomsRequest(`${base}/memory-maintenance`, 'POST', { clientRequestId, conversationId, projectId, enabled, ...(mode && { mode }) })
   }
 }
 

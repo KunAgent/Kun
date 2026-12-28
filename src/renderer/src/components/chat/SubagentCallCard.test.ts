@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolBlock } from '../../agent/types'
+import { UltraTurn } from './UltraRunStatus'
 import { SubagentCallCard, SubagentGroup } from './SubagentCallCard'
 
 const selectThread = vi.fn(async () => undefined)
@@ -76,18 +77,94 @@ describe('SubagentCallCard route metadata', () => {
     renderer = undefined
   })
 
-  it('labels a collapsed Ultra investigation only while both children are running', async () => {
+  it('keeps one inline control when Ultra requests turn into identified children and then results', async () => {
+    const update = async (...blocks: ToolBlock[]) => {
+      const element = createElement(UltraTurn.Provider, { value: true }, createElement(SubagentGroup, { blocks, inTranscript: true }))
+      await act(async () => { if (renderer) renderer.update(element); else renderer = create(element) })
+      return renderer!.root.findByProps({ 'data-inline-agent-toggle': true })
+    }
+    const task = (label: string, status: string): ToolBlock => {
+      const block = childBlock({ childLabel: label, childStatus: status }, { status }, label)
+      if (status === 'starting') {
+        block.meta = { toolName: 'delegate_task' }
+        block.detail = JSON.stringify({ label, prompt: 'private' })
+      }
+      block.status = status === 'completed' ? 'success' : status === 'failed' ? 'error' : 'running'
+      return block
+    }
+    const toggle = await update(task('Map', 'starting'))
+    expect(instanceText(toggle)).toContain('inlineAgentStarting')
+    expect(instanceText(toggle)).not.toMatch(/Running|private/)
+    expect(toggle.props['aria-expanded']).toBe(false)
+    expect(instanceText(await update(task('Map', 'running'), task('FX', 'queued')))).toContain('1 queued · 1 running')
+    expect(instanceText(await update(task('Map', 'running'), task('FX', 'running')))).toContain('inlineAgentParallel')
+    expect(instanceText(await update(task('Map', 'completed'), task('FX', 'failed')))).toContain('ultraChildFailed')
+    const done = await update(task('Map', 'completed'), task('FX', 'completed'))
+    expect(instanceText(done)).toMatch(/Map.*FX.*inlineAgentCompleted/)
+    expect(done.findAllByProps({ 'data-active': true })).toHaveLength(0)
+    await act(async () => done.props.onClick())
+    expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-call-card' })).toHaveLength(2)
+  })
+
+  it('keeps delegated explore roles and their avatars together in an Ultra investigation', async () => {
     const blocks = ['Explore', 'Alternatives'].map(role => {
-      const block = childBlock({ childStatus: 'running' }, { status: 'running' }, role)
+      const block = childBlock({ childStatus: 'running', childProfile: 'explore', childLauncher: 'delegate_task' }, { status: 'running' }, role)
       block.status = 'running'
       block.meta = { ...block.meta, callId: `call_kun_ultra_${role.toLowerCase()}_1`, ultraStage: `Ultra · ${role}` }
       return block
     })
     await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
     expect(instanceText(renderer!.root)).toContain('Ultra · ultraParallel')
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    const roles = (root: ReactTestInstance) => root.findAll((node) => node.type === 'span' && !!node.props['data-subagent-role'])
+      .map((node) => node.props['data-subagent-role'])
+    expect(roles(toggle)).toEqual(['research', 'alternatives'])
+    await act(async () => toggle.props.onClick())
+    expect(roles(renderer!.root)).toEqual(['research', 'alternatives', 'research', 'alternatives'])
+    expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-stop-button' })).toHaveLength(2)
     await act(async () => { renderer!.update(createElement(SubagentGroup, { blocks: [blocks[0]!] })) })
     expect(instanceText(renderer!.root)).toContain('Ultra · ultraExplore')
     expect(instanceText(renderer!.root)).not.toContain('ultraParallel')
+  })
+
+  it.each([0, 999, 1000])('labels a settled Ultra group only for actual overlap (second start: %i ms)', async (offset) => {
+    const blocks = ['Explore', 'Alternatives'].map((role, i) => {
+      const block = childBlock({ childProfile: 'explore', attemptStartedAt: new Date(i * offset).toISOString(),
+        attemptDurationMs: 1000 }, {}, role)
+      block.meta = { ...block.meta, callId: `call_kun_ultra_${role.toLowerCase()}_1`, ultraStage: `Ultra · ${role}` }
+      return block
+    })
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    const text = instanceText(renderer!.root)
+    expect(text.includes('ultraPeak')).toBe(offset < 1000)
+    expect(text).not.toContain('ultraParallel')
+  })
+
+  it('keeps the adapter, route and role icons in their own slots across disclosure and history', async () => {
+    const blocks = ['external', 'routed', 'local', 'duplicate'].map((id, index) => childBlock({
+      childLabel: id, childModel: 'claude-model', childProfile: 'general', childSeq: index + 1
+    }, {
+      ...(id === 'local' ? {} : { route: { harnessId: 'codex' } }),
+      summary: `Public ${id}`, durationMs: 1000 + index
+    }, id))
+    blocks[0]!.meta = { ...blocks[0]!.meta, bridgedHarnessId: 'opencode',
+      externalSubagent: { source: 'claude-code', status: 'completed', label: 'external', summary: 'External report' } }
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    const icons = (root: ReactTestInstance) => root.findAll(n => !!n.props['data-agent-icon']).map(n => n.props['data-agent-icon'])
+    expect(icons(toggle)).toEqual(['opencode', 'claude-code', 'codex'])
+    expect(instanceText(toggle)).toContain('+1')
+    await act(async () => toggle.props.onClick())
+    const rows = renderer!.root.findAllByProps({ 'data-testid': 'subagent-call-card' })
+    expect(rows.map(icons)).toEqual([['claude-code'], ['codex'], [], ['codex']])
+    rows.forEach((row, i) => expect(row.findAllByProps({ 'data-crew-portrait': i })).toHaveLength(1))
+    const activity = renderer!.root.findByProps({ 'data-crew-activity': true })
+    expect(instanceText(activity)).toContain('Public duplicate')
+    expect(instanceText(activity)).not.toContain('External report')
+    await act(async () => activity.findByType('button').props.onClick())
+    expect(instanceText(activity)).toContain('External report')
+    expect(instanceText(activity)).not.toContain('Public external')
+    expect(icons(activity.findAllByProps({ 'data-crew-update': 'result' })[0])).toEqual(['codex', 'opencode'])
   })
 
   it('keeps the task title separate from the recorded built-in agent and model', async () => {
@@ -108,7 +185,7 @@ describe('SubagentCallCard route metadata', () => {
     const metadata = renderer!.root.findByProps({ 'data-testid': 'subagent-route-metadata' })
     expect(metadata.props['data-agent-id']).toBe('general')
     expect(metadata.props['data-model']).toBe('gpt-5.6-sol')
-    expect(focusDecorationCount(renderer!.root)).toBe(1)
+    expect(avatarGroupCount(renderer!.root)).toBe(1)
     expect(instanceText(metadata)).toContain('General Agent (general)')
     expect(instanceText(renderer!.root)).toContain('Greeting Agent 1')
     expect(instanceText(renderer!.root)).toContain('Hello! How can I help?')
@@ -261,7 +338,10 @@ describe('SubagentCallCard route metadata', () => {
     expect(rows).toHaveLength(2)
     expect(rows.map((row) => row.props['data-agent-id'])).toEqual(['general', 'explore'])
     expect(rows.map((row) => row.props['data-model'])).toEqual(['gpt-5.6-sol', 'gpt-5.6-terra'])
-    expect(focusDecorationCount(renderer!.root)).toBe(2)
+    expect(avatarGroupCount(toggle)).toBe(1)
+    const cards = renderer!.root.findAllByProps({ 'data-testid': 'subagent-call-card' })
+    expect(cards.map(avatarGroupCount)).toEqual([1, 1])
+    expect(cards.map((card) => card.props['data-explore'])).toEqual(['false', 'false'])
   })
 
   it('renders an all-explore cluster as independent full cards without a subagent swarm header', async () => {
@@ -291,12 +371,13 @@ describe('SubagentCallCard route metadata', () => {
     const text = instanceText(renderer!.root)
     expect(renderer!.root.findByProps({ 'data-testid': 'explore-independent-stack' })).toBeTruthy()
     expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-call-card' })).toHaveLength(2)
-    expect(focusDecorationCount(renderer!.root)).toBe(0)
+    expect(avatarGroupCount(renderer!.root)).toBe(0)
     expect(text).toContain('Packaging config')
     expect(text).toContain('Release workflow')
     expect(text).not.toContain('subagents')
     expect(text).not.toContain('{{count}} subagents')
 
+    await openFastContext(renderer!.root)
     const openButtons = renderer!.root.findAllByProps({ 'data-testid': 'explore-open-process-button' })
     expect(openButtons.length).toBeGreaterThanOrEqual(1)
     await act(async () => {
@@ -327,6 +408,7 @@ describe('SubagentCallCard route metadata', () => {
     expect(text).toContain('Failed')
     expect(text).not.toContain('4 steps')
     expect(text).not.toContain('subagents')
+    await openFastContext(cards[0]!)
     await act(async () => cards[0]!.findByProps({ 'data-testid': 'fast-context-footer-toggle' }).props.onClick())
     expect(instanceText(cards[0]!)).toContain('4 steps')
 
@@ -435,6 +517,8 @@ describe('SubagentCallCard route metadata', () => {
     })
 
     const card = renderer!.root.findByProps({ 'data-testid': 'subagent-call-card' })
+    expect(instanceText(renderer!.root)).not.toContain('已找到完整链路')
+    await openFastContext(renderer!.root)
     expect(instanceText(renderer!.root)).toContain('已找到完整链路')
     expect(instanceText(renderer!.root)).toContain('ProviderRetryConfig')
     const toggle = card.findByProps({ 'data-testid': 'fast-context-footer-toggle' })
@@ -473,6 +557,7 @@ describe('SubagentCallCard route metadata', () => {
       }))
     })
 
+    await openFastContext(renderer!.root)
     const text = instanceText(renderer!.root)
     expect(text).toContain('Fast Context')
     expect(text).toContain('Located save-tokens rendering in FloatingComposer.tsx')
@@ -584,6 +669,13 @@ describe('SubagentCallCard route metadata', () => {
   })
 
 })
+
+/** Settled retrievals fold to one line; open the first folded card to inspect it. */
+async function openFastContext(root: ReactTestInstance): Promise<void> {
+  const toggle = root.findAllByProps({ 'data-testid': 'fast-context-card-toggle' })
+    .find((node) => node.type === 'button' && node.props['aria-expanded'] === false)
+  if (toggle) await act(async () => toggle.props.onClick())
+}
 
 function childBlock(
   child: Record<string, unknown> | undefined,
@@ -723,8 +815,8 @@ function instanceText(instance: ReactTestInstance): string {
     .join('')
 }
 
-function focusDecorationCount(instance: ReactTestInstance): number {
+function avatarGroupCount(instance: ReactTestInstance): number {
   return instance.findAll((node) =>
-    typeof node.props.className === 'string' && node.props.className.includes('ds-subagent-focus-decoration')
+    typeof node.props.className === 'string' && node.props.className.includes('ds-subagent-avatars')
   ).length
 }

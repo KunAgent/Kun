@@ -330,6 +330,27 @@
   color: var(--ds-text-muted);
 }
 
+/* Unlike short question hints, a permission subject is decision evidence. */
+[data-approval-choice] .ds-interrupt-option-description {
+  display: block;
+  margin: 2px 0 0;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  text-autospace: no-autospace;
+  color: var(--ds-text);
+}
+
+.ds-approval-scope {
+  display: block;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--kun-type-secondary);
+  line-height: var(--kun-leading-secondary);
+  font-variant-ligatures: none;
+  unicode-bidi: isolate;
+}
+
+.ds-approval-scope strong { font-weight: 600; }
+
 .ds-interrupt-card[data-compact='true'] .ds-interrupt-option-description {
   display: block;
   margin-left: 0;

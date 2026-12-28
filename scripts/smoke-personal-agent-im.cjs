@@ -7,6 +7,26 @@ async function exercisePersonalAgentIm({ page, request, poll, capture, openPriva
   const entry = await request(page, '/v1/agents/chat-entry')
   const editor = page.locator('.rooms-composer .rooms-rich-input')
   const proofs = []
+  // Check real preload/IPC availability before any proposal exists. Missing
+  // shared protocol exports previously left every header action on an alert.
+  await page.locator('.direct-im-trigger').first().click()
+  const panel = page.locator('section.direct-im')
+  for (const name of ['Feishu / Lark', 'WeChat', 'Telegram']) {
+    await panel.getByRole('button', { name: 'Connect ' + name, exact: true }).click()
+    await panel.locator('.direct-im-pair .im-primary').waitFor({ timeout: 5000 })
+    assert.equal(await panel.getByRole('alert').count(), 0)
+    assert.equal(await panel.locator('.im-code').count(), 0)
+    if (name === 'Feishu / Lark') {
+      await panel.getByRole('button', { name: 'Lark', exact: true }).click()
+      await panel.getByRole('button', { name: 'Get Lark QR code', exact: true }).waitFor()
+    }
+    if (name === 'Telegram') await panel.locator('input[type=password]').waitFor()
+    await panel.getByRole('button', { name: 'Back', exact: true }).click()
+  }
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await panel.waitFor({ state: 'detached' })
+  proofs.push('Direct header: Feishu/Lark, WeChat and Telegram controls accessible without a proposal')
+  process.stdout.write('[personal-im-smoke] Direct header passed\n')
   for (const provider of ['feishu', 'weixin']) {
     process.stdout.write('[personal-im-smoke] Requesting ' + provider + ' proposal\n')
     await editor.fill('IM_CONNECTION_SMOKE_' + provider + ': show the official connection proposal')

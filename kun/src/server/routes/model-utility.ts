@@ -64,15 +64,16 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
     if (!parsed.success) return jsonResponse({ message: 'Invalid text model request' }, 400)
     const input = parsed.data
     const prediction = input.purpose === 'composer-prediction'
+    const pinned = prediction || input.purpose === 'chat-translation' || input.purpose === 'learning-observer'
     if (!runtime.modelClient || !runtime.modelConnections) return jsonResponse({ message: 'Model runtime is unavailable' }, 503)
     const snapshot = await runtime.modelConnections.snapshot()
     try { await runtime.modelConnections.assertActiveConfiguration?.(snapshot.revision) }
     catch { return jsonResponse({ message: 'Provider configuration is not active' }, 503) }
     const connection = snapshot.providers.find((provider) => provider.id === input.providerId)
-    const route = !prediction && input.providerId === LOCAL_MODEL_GATEWAY_PROVIDER_ID && runtime.modelGateway?.configuredPools?.()
+    const route = !pinned && input.providerId === LOCAL_MODEL_GATEWAY_PROVIDER_ID && runtime.modelGateway?.configuredPools?.()
       .some((pool) => pool.enabled && pool.modelId === input.model)
     if (!route && (!connection?.configured || connection.enabled === false)) return jsonResponse({ message: 'The selected provider connection is unavailable' }, 409)
-    if (prediction && (!connection || !providerModelIds(connection).includes(input.model))) return jsonResponse({ message: 'The selected model is unavailable' }, 409)
+    if (pinned && (!connection || !providerModelIds(connection).includes(input.model))) return jsonResponse({ message: 'The selected model is unavailable' }, 409)
     const capabilities = prediction ? predictionCapabilities(connection, runtime, input.providerId, input.model) : undefined
     const reasoningEffort = prediction ? predictionReasoningEffort(input.reasoningEffort, capabilities) : input.reasoningEffort
     const maxTokens = prediction && predictionUsesThinking(reasoningEffort, capabilities)
@@ -89,8 +90,8 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         stream: false },
       signal, input.providerId, recorder?.attribution ?? { threadId: `utility_${input.purpose}`, turnId: randomUUID() })
-      // The user explicitly pins one provider and model for background chat predictions.
-      if (prediction) {
+      // These requests carry private drafts or message text. Never use a fallback connection.
+      if (pinned) {
         modelRequest.privateModelUtility = true
         modelRequest.maxRetryAttempts = 0
       }
@@ -126,7 +127,7 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
       }
       if (!completed) throw new Error('The provider response ended before completion')
       await recorder?.finish('completed')
-      if (prediction && stopReason && stopReason !== 'stop') {
+      if (pinned && stopReason && stopReason !== 'stop') {
         return jsonResponse({ ok: false, message: `Model response stopped before completion (${stopReason}).` })
       }
       if (input.purpose === 'provider-test' && connection) await recordProviderInferenceEvidence(runtime.modelConnections, connection.id, input.model, snapshot.revision).catch(() => undefined)

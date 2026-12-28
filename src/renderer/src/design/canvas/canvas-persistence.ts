@@ -1,3 +1,4 @@
+import { WORKSPACE_TEXT_PREVIEW_MAX_BYTES } from '@shared/workspace-file'
 import { parseCanvasPages } from './canvas-pages'
 import { parseCanvasSections } from './canvas-sections'
 import { parseCanvasSticky } from './canvas-sticky'
@@ -19,6 +20,7 @@ import { createEmptyMotionDocument } from '../motion/model'
 import { parseCanvasMotionDocument } from './canvas-motion-persistence'
 import {
   normalizeDesignPersistenceWorkspaceRoot,
+  pendingDesignFileOperation,
   writeDesignWorkspaceFile
 } from '../design-persistence-coordinator'
 
@@ -252,6 +254,12 @@ function parseShape(raw: unknown, id: string): CanvasShape | null {
     ...(isObj(raw.constraints) && { constraints: raw.constraints as unknown as CanvasShape['constraints'] }),
     ...(agentNote ? { agentNote } : {}),
     ...(sticky ? { sticky } : {}),
+    ...(raw.reviewStatus === 'active' || raw.reviewStatus === 'accepted' || raw.reviewStatus === 'archived'
+      ? { reviewStatus: raw.reviewStatus } : {}),
+    ...(Array.isArray(raw.reviewVersions) ? { reviewVersions: raw.reviewVersions.flatMap((entry: unknown) =>
+      isObj(entry) && typeof entry.id === 'string' && entry.id.trim() &&
+      (entry.status === 'active' || entry.status === 'accepted' || entry.status === 'archived')
+        ? [{ id: entry.id.trim(), status: entry.status }] : []) } : {}),
     ...(typeof raw.pageId === 'string' && raw.pageId ? { pageId: raw.pageId } : {})
   }
 }
@@ -602,15 +610,26 @@ export async function loadCanvasDocument(
   artifactId: string,
   baseDir?: string
 ): Promise<CanvasDocument | null> {
-  if (!workspaceRoot || typeof window.kunGui?.readWorkspaceFile !== 'function') return null
-  try {
-    const result = await window.kunGui.readWorkspaceFile({
-      path: canvasDocPath(artifactId, baseDir),
-      workspaceRoot
-    })
-    if (!result || !result.ok) return null
-    return parseCanvasDocument(result.content)
-  } catch {
-    return null
+  if (!workspaceRoot || typeof window === 'undefined' || typeof window.kunGui?.readWorkspaceFile !== 'function') return null
+  const path = canvasDocPath(artifactId, baseDir)
+  const key = canvasSaveKey(workspaceRoot, artifactId, baseDir)
+  // A → B → A can finish before the debounce or during the write. The
+  // serialized snapshot (even an intentionally cleared board) wins.
+  const writing = pendingDesignFileOperation(workspaceRoot, path)
+  if (writing && !_pendingSaves.has(key)) await writing
+  let content = _pendingSaves.get(key)?.content
+  if (content === undefined) {
+    const result = await window.kunGui.readWorkspaceFile({ path, workspaceRoot, maxBytes: WORKSPACE_TEXT_PREVIEW_MAX_BYTES })
+    // Only an absent file is a new board. Rejecting other reads keeps the
+    // viewport's authoritative-load gate closed (including autosave/replay).
+    if (!result.ok) {
+      if (result.code === 'not_found') return null
+      throw new Error(result.message || `Cannot read ${path}`)
+    }
+    if (result.truncated) throw new Error(`Incomplete whiteboard: ${path}`)
+    content = result.content
   }
+  const document = parseCanvasDocument(content)
+  if (!document) throw new Error(`Invalid whiteboard: ${path}`)
+  return document
 }

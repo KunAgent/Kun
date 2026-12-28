@@ -1,6 +1,8 @@
+import { assertLegacyStoreRoot } from '../../../../kun/src/shared/native-store-boundary.js'
 import { randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { intactWorkspaceEntry, verifyWorkspaceDestination, type WorkspaceJournal } from './workspace-trash'
 import type { StorageTrashRestoreResult, StorageTrashRun, StorageTrashSummary } from '../../../shared/storage-cleanup'
 
 /**
@@ -11,7 +13,8 @@ import type { StorageTrashRestoreResult, StorageTrashRun, StorageTrashSummary } 
  */
 
 type TrashEntry = { original: string; stored: string; bytes: number }
-type TrashManifest = { runId: string; createdAt: string; expiresAt: string; entries: TrashEntry[] }
+type TrashManifest = { runId: string; createdAt: string; expiresAt: string; entries: TrashEntry[]; workspace?: WorkspaceJournal }
+type FoundRun = { dir: string; manifest: TrashManifest; workspace: boolean; protected: boolean }
 
 const MANIFEST = 'manifest.json'
 let nextRunSequence = 0
@@ -45,7 +48,16 @@ async function assertVacant(path: string): Promise<void> {
 }
 
 export class StorageTrash {
-  constructor(private readonly root: string, private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly root: string,
+    private readonly now: () => Date = () => new Date(),
+    private readonly dataDir?: string,
+    private readonly outputTemp?: string
+  ) {}
+
+  private checkGeneration(): void {
+    if (this.dataDir) assertLegacyStoreRoot(this.dataDir)
+  }
 
   /** Start a run; `move` relocates one path into it, `commit` writes the manifest. */
   async begin(trashDays: number, shouldContinue: () => boolean = () => true): Promise<{
@@ -53,6 +65,7 @@ export class StorageTrash {
     move: (path: string, bytes: number) => Promise<boolean>
     commit: () => Promise<number>
   }> {
+    this.checkGeneration()
     const createdAt = this.now()
     const runId = `${createdAt.toISOString().replace(/[:.]/g, '-')}-${++nextRunSequence}-${randomUUID().slice(0, 8)}`
     const runDir = join(this.root, runId)
@@ -73,6 +86,7 @@ export class StorageTrash {
         const target = join(runDir, stored)
         await mkdir(dirname(target), { recursive: true })
         if (!shouldContinue()) return false
+        this.checkGeneration()
         try {
           await rename(source, target)
         } catch (error) {
@@ -83,6 +97,12 @@ export class StorageTrash {
           } catch (copyError) {
             await rm(target, { recursive: true, force: true }).catch(() => undefined)
             throw copyError
+          }
+          try {
+            this.checkGeneration()
+          } catch (error) {
+            await rm(target, { recursive: true, force: true })
+            throw error
           }
           if (!shouldContinue()) {
             await rm(target, { recursive: true, force: true })
@@ -107,7 +127,8 @@ export class StorageTrash {
   }
 
   async summary(): Promise<StorageTrashSummary> {
-    const runs = (await this.manifests()).map(({ manifest }): StorageTrashRun => ({
+    const runs = (await this.manifests()).map(({ manifest, workspace, protected: held }): StorageTrashRun => ({
+      ...(workspace ? { workspace: true, protected: held, original: manifest.entries[0]?.original } : {}),
       runId: manifest.runId,
       createdAt: manifest.createdAt,
       expiresAt: manifest.expiresAt,
@@ -122,7 +143,8 @@ export class StorageTrash {
   }
 
   /** Move a run's entries back; entries whose original path is occupied stay in the trash. */
-  async restore(runId: string): Promise<StorageTrashRestoreResult> {
+  async restore(runId: string, alternateFolder?: string): Promise<StorageTrashRestoreResult> {
+    this.checkGeneration()
     const found = (await this.manifests()).find((item) => item.manifest.runId === runId)
     if (!found) return { restored: 0, kept: 0, failures: [] }
     const remaining: TrashEntry[] = []
@@ -131,19 +153,36 @@ export class StorageTrash {
     for (const entry of found.manifest.entries) {
       const source = join(found.dir, entry.stored)
       try {
-        await assertVacant(entry.original)
-        await mkdir(dirname(entry.original), { recursive: true })
+        this.checkGeneration()
+        let destination = entry.original
+        if (found.workspace) {
+          if (alternateFolder) {
+            const parent = await realpath(alternateFolder)
+            const root = await realpath(this.root)
+            if (root === parent || isInside(root, parent) || !await lstat(parent).then(s => s.isDirectory())) throw new Error('Invalid recovery folder')
+            destination = join(parent, `recovered-${basename(entry.original)}`)
+          } else {
+            await verifyWorkspaceDestination(this.root, found.dir, entry.original, found.manifest.workspace, this.outputTemp)
+          }
+        } else {
+          if (alternateFolder) throw new Error('Only workspace entries can be redirected')
+          await mkdir(dirname(destination), { recursive: true })
+        }
+        await assertVacant(destination)
+        this.checkGeneration()
         try {
-          await rename(source, entry.original)
+          await rename(source, destination)
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
           // Stage on the destination volume: a failed copy must not leave a partial original.
-          const staging = await mkdtemp(join(dirname(entry.original), '.kun-storage-restore-'))
+          const staging = await mkdtemp(join(dirname(destination), '.kun-storage-restore-'))
           try {
             const staged = join(staging, 'entry')
             await cp(source, staged, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
-            await assertVacant(entry.original)
-            await rename(staged, entry.original)
+            if (found.workspace && !alternateFolder) await verifyWorkspaceDestination(this.root, found.dir, destination, found.manifest.workspace, this.outputTemp)
+            await assertVacant(destination)
+            this.checkGeneration()
+            await rename(staged, destination)
           } finally {
             await rm(staging, { recursive: true, force: true })
           }
@@ -161,16 +200,17 @@ export class StorageTrash {
       }
     }
     if (remaining.length === 0) await rm(found.dir, { recursive: true, force: true })
-    else await writeManifestAtomic(found.dir, { ...found.manifest, entries: remaining })
+    else if (!found.workspace) await writeManifestAtomic(found.dir, { ...found.manifest, entries: remaining })
     return { restored, kept: remaining.length, failures }
   }
 
   async purgeExpired(): Promise<number> {
     const now = this.now().getTime()
     let removed = 0
-    for (const { manifest, dir } of await this.manifests()) {
+    for (const { manifest, dir, protected: held, workspace } of await this.manifests()) {
       const expiresAtMs = Date.parse(manifest.expiresAt)
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs > now) continue
+      if (held || !Number.isFinite(expiresAtMs) || expiresAtMs > now) continue
+      if (workspace && !await intactWorkspaceEntry(dir, manifest.workspace)) continue
       await rm(dir, { recursive: true, force: true })
       removed += 1
     }
@@ -178,19 +218,32 @@ export class StorageTrash {
   }
 
   async empty(): Promise<void> {
-    for (const { dir } of await this.manifests()) await rm(dir, { recursive: true, force: true })
+    for (const { dir, protected: held } of await this.manifests()) if (!held) await rm(dir, { recursive: true, force: true })
   }
 
-  private async manifests(): Promise<Array<{ dir: string; manifest: TrashManifest }>> {
-    const names = await readdir(this.root).catch(() => [] as string[])
-    const result: Array<{ dir: string; manifest: TrashManifest }> = []
-    for (const name of names) {
+  private async manifests(): Promise<FoundRun[]> {
+    const names = await readdir(this.root, { withFileTypes: true }).catch(() => [])
+    const result: FoundRun[] = []
+    for (const item of names) {
+      if (!item.isDirectory()) continue
+      const name = item.name
       const dir = join(this.root, name)
-      const raw = await readFile(join(dir, MANIFEST), 'utf8').catch(() => null)
-      if (!raw) continue
+      const workspace = name.startsWith('workspace-')
+      const pending = workspace && await lstat(join(dir, 'manifest.pending')).then(s => s.isFile(), () => false)
       try {
-        const manifest = JSON.parse(raw) as TrashManifest
-        if (typeof manifest.runId === 'string' && Array.isArray(manifest.entries)) result.push({ dir, manifest })
+        const path = join(dir, pending ? 'manifest.pending' : MANIFEST)
+        if (!(await lstat(path)).isFile()) continue
+        const manifest = JSON.parse(await readFile(path, 'utf8')) as TrashManifest
+        if (manifest.runId !== name || !Array.isArray(manifest.entries) || !manifest.entries.every(entry =>
+          typeof entry.original === 'string' && isAbsolute(entry.original) && typeof entry.stored === 'string' &&
+          isInside(dir, join(dir, entry.stored)) && Number.isFinite(entry.bytes))) continue
+        if (workspace) {
+          if (manifest.entries.length !== 1 || manifest.entries[0]?.stored !== 'entry') continue
+          // A journal before the move (or after rollback) has no data to recover.
+          const info = await lstat(join(dir, 'entry'))
+          if (!info.isFile() && !info.isDirectory()) continue
+        }
+        result.push({ dir, manifest, workspace, protected: workspace && (pending || !await intactWorkspaceEntry(dir, manifest.workspace)) })
       } catch {
         // A torn manifest is left alone; its files are still on disk for manual recovery.
       }

@@ -53,7 +53,16 @@ it('keeps account CRUD and SDK model discovery out of the provider API, includin
   expect((await call(`${claude}/${id}`, 'PATCH', { name: 'other', expectedRevision: await revision() })).status).toBe(404)
   expect((await call(line, 'PATCH', { name: 'outdated', expectedRevision: 0 })).status).toBe(409)
   expect((await call(line, 'PATCH', { name: 'Work', expectedRevision: await revision() })).data.accounts[0].name).toBe('Work')
-  expect((await call(line, 'PATCH', { credential: 'rotated-cursor-key', expectedRevision: await revision() })).status).toBe(200)
+  const before = (await store.materialize()).providers.get(id)!
+  expect(before.accountId).toBeTruthy()
+  expect(created.data.accounts[0].accountId).toBe(before.accountId)
+  const rotated = await call(line, 'PATCH', { credential: 'rotated-cursor-key', expectedRevision: await revision() })
+  expect(rotated.status).toBe(200)
+  expect(rotated.data.accounts[0].accountId).not.toBe(before.accountId)
+  // A stale SDK configuration must not pick up another identity's live secret.
+  expect(await store.resolveApiKey(before.credentialSourceId!, before.accountId)).toBeNull()
+  expect(await store.resolveApiKey(before.credentialSourceId!, rotated.data.accounts[0].accountId))
+    .toEqual({ apiKey: 'rotated-cursor-key' })
   const discovery = vi.spyOn(native, 'discoverCursorSdkModels').mockResolvedValue({
     models: ['cursor-model'], source: 'provider', lastAttemptStatus: 'success', modelProfiles: {} })
   expect((await call(`${line}/models?expected_revision=${await revision()}`, 'POST')).data.accounts[0].models).toEqual(['auto', 'cursor-model'])

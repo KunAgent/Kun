@@ -51,6 +51,19 @@ export function estimateStreamedTokens(text: string): number {
 }
 
 export class HarnessTurnTiming {
+  pool?: { poolState: 'new' | 'reused'; acquireMs: number }
+
+  /** Measures queue, admission and any actual connect, not model latency. */
+  acquiring(): (state: 'new' | 'reused' | undefined) => void {
+    this.pool = undefined
+    const start = this.now()
+    return state => {
+      if (state === 'new' || state === 'reused') {
+        this.pool = { poolState: state, acquireMs: Math.max(0, Math.round(this.now() - start)) }
+      }
+    }
+  }
+
   /** A model call is in flight since this instant and has produced nothing yet. */
   private armedAt: number | null = null
   private ttftMs: number | undefined
@@ -168,6 +181,11 @@ function deltaText(draft: RuntimeEventDraft): string {
 
 const trackers = new Map<string, HarnessTurnTiming>()
 let clock: (() => number) | undefined
+
+/** Diagnostics must not create or promote trackers for historical turns. */
+export function turnPoolSample(threadId: string, turnId: string) {
+  return trackers.get(`${threadId}\u0000${turnId}`)?.pool
+}
 
 /** Test seam: replace the monotonic clock of trackers created afterwards. */
 export function setHarnessTimingClock(now: (() => number) | undefined): void {

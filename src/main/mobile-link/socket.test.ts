@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import type { Duplex } from 'node:stream'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import WebSocket, { WebSocketServer } from 'ws'
 import { proxies } from 'proxy-agent'
 import { MobileLinkSockets, mobileSocketProxy } from './socket'
 
-vi.mock('electron', () => ({ session: { defaultSession: { resolveProxy: vi.fn(async () => 'DIRECT') } } }))
+vi.mock('electron', () => ({
+  app: { getVersion: () => '1.0.0' },
+  session: { defaultSession: { resolveProxy: vi.fn(async () => 'DIRECT') } }
+}))
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 async function listen(server: http.Server) {
@@ -63,6 +67,50 @@ async function exchange(ws: WebSocket) {
 }
 
 describe('mobile WSS follows the Electron HTTP proxy policy', () => {
+  it('allows 14 s only for personal Ticket upgrades to the official CF or regional socket', () => {
+    const cf = 'wss://api-kun-server.com/api/remote/v1/ws'
+    const regional = cf.replace('api-kun-server', 'hz-01.relay.api-kun-server')
+    const ticket = 'Ticket ' + 'a'.repeat(64)
+    const sockets = new MobileLinkSockets(async () => { throw Error('no network in test') })
+    const capture = () => { throw Error('request captured') }
+    const secure = vi.spyOn(https, 'request').mockImplementation(capture)
+    const plain = vi.spyOn(http, 'request').mockImplementation(capture)
+    try {
+      for (const [url, authorization, timeout] of [
+        [cf, ticket, 14_000], [regional, ticket, 14_000],
+        [cf, 'Bearer access', 10_000], [cf, 'Ticket invalid', 10_000],
+        [cf.replace('wss:', 'ws:'), ticket, 10_000],
+        [cf.replace('/remote/', '/remote/shared/'), ticket, 10_000],
+        [regional.replace('hz-01', 'cf'), ticket, 10_000],
+        [cf.replace('api-kun-server.com', 'self-hosted.test'), ticket, 10_000],
+        [regional.replace('.com/', '.com.example/'), ticket, 10_000],
+        [regional.replace('hz-01', 'nested.hz-01'), ticket, 10_000]
+      ] as const) {
+        expect(() => sockets.open(url, { Authorization: authorization })).toThrow('request captured')
+        const spy = url.startsWith('wss:') ? secure : plain
+        expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ timeout }))
+      }
+    } finally { secure.mockRestore(); plain.mockRestore(); sockets.dispose() }
+  })
+
+  it('reports the ws handshake deadline without suppressing the original socket error', async () => {
+    const diagnostic = vi.fn()
+    const sockets = new MobileLinkSockets(async () => { throw Error('no network in test') }, diagnostic)
+    const request = Object.assign(new EventEmitter(), { end() {}, abort() {}, setHeader() {} })
+    const secure = vi.spyOn(https, 'request').mockReturnValue(request as unknown as http.ClientRequest)
+    try {
+      const socket = sockets.open('wss://hz-01.relay.api-kun-server.com/api/remote/v1/ws',
+        { Authorization: 'Ticket ' + 'a'.repeat(64) })
+      const error = vi.fn()
+      socket.onerror = error
+      const closed = new Promise<void>(resolve => { socket.onclose = () => resolve() })
+      request.emit('timeout')
+      await closed
+      expect(error).toHaveBeenCalledOnce()
+      expect(diagnostic.mock.calls).toEqual([['SOCKET_OPEN_TIMEOUT']])
+    } finally { secure.mockRestore(); sockets.dispose() }
+  })
+
   it('uses an actual HTTP CONNECT tunnel instead of the old Node direct route', async () => {
     const relay = await localRelay()
     await exchange(new WebSocket(relay.url, { headers: { Authorization: 'Ticket local-test-ticket' } }))

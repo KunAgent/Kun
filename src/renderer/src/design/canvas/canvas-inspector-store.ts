@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { useCanvasMotionStore } from '../motion/canvas-motion-store'
 
 /** Tabs of the bottom inspector drawer, in display order. */
-export const CANVAS_INSPECTOR_TABS = ['properties', 'outline', 'code', 'tweaks', 'notes'] as const
+export const CANVAS_INSPECTOR_TABS = ['properties', 'outline', 'code', 'review', 'tweaks', 'notes'] as const
 export type CanvasInspectorTab = (typeof CANVAS_INSPECTOR_TABS)[number]
 
 export const CANVAS_INSPECTOR_DEFAULT_HEIGHT = 300
@@ -56,7 +56,7 @@ export function clampCanvasInspectorHeight(height: number, hostHeight: number): 
 export function canvasInspectorTabsForSurface(designSurface: boolean): readonly CanvasInspectorTab[] {
   return designSurface
     ? CANVAS_INSPECTOR_TABS
-    : CANVAS_INSPECTOR_TABS.filter((tab) => tab !== 'tweaks' && tab !== 'notes')
+    : CANVAS_INSPECTOR_TABS.filter((tab) => tab !== 'review' && tab !== 'tweaks' && tab !== 'notes')
 }
 
 export function parsePersistedCanvasInspectorState(raw: string | null): PersistedInspectorState {

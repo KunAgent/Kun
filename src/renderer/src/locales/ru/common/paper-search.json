@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "Несколько раундов поиска и отслеживание цитирований, затем список рекомендаций",
   "paperSearchModeHint_direct": "Один запрос по нескольким источникам, результаты сразу",
   "paperSearchModeLabel": "Режим поиска",
-  "paperSearchSeedAgent": "Передать агенту как исходные",
-  "paperSearchSeedAgentHint": "Запустить поиск агентом, взяв выбранные статьи за отправную точку",
+  "paperSearchSeedAgent": "Обзор по выбранным статьям",
+  "paperSearchSeedAgentHint": "Создать черновик обзора по отмеченным статьям из текущих результатов",
   "paperSearchSeedPrompt": "Исходные статьи (начните с них и найдите связанные работы):",
   "paperToolInPool": "статей: {{count}} · новых в пуле: {{fresh}}"
 }

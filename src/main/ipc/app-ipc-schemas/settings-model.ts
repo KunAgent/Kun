@@ -440,7 +440,7 @@ export const kunRuntimePatchSchema = z.object({
     defaultsVersion: z.number().int().positive().max(KUN_RUNTIME_TUNING_DEFAULTS_VERSION).optional(),
     maxConcurrentTurns: z.number().int().positive().max(256).optional(),
     maxWallTimeMs: z.number().int().positive().max(86_400_000).optional(),
-    codexTransport: z.enum(['http', 'observe', 'websocket']).optional(),
+    codexTransport: z.enum(['auto', 'http', 'observe', 'websocket']).optional(),
     streamIdleTimeoutMs: z.number().int().min(0).max(3_600_000).optional(),
     toolStorm: z.object({
       enabled: z.boolean().optional()
@@ -504,11 +504,25 @@ export const kunRuntimePatchSchema = z.object({
     format: z.string().trim().max(16).optional(),
     timeoutMs: z.number().int().positive().max(900_000).optional()
   }).strict().optional(),
+  learningObserver: z.object({
+    providerId: z.string().trim().max(128), model: z.string().trim().max(512), session: z.string().max(80)
+  }).partial().strict().optional(),
   composerPrediction: z.object({
     enabled: z.boolean().optional(),
     providerId: z.string().trim().max(64).optional(),
     model: optionalModelIdSchema
   }).strict().optional(),
+  chatTranslation: z.object({
+    backend: z.enum(['unset', 'mymemory', 'llm']),
+    providerId: z.string().trim().max(128),
+    model: z.string().trim().max(512),
+    draftLanguage: z.enum(['en', 'zh']),
+    readingLanguage: z.enum(['en', 'zh']),
+    autoSelection: z.boolean(),
+    hoverParagraph: z.boolean(),
+    draftShortcut: z.boolean(),
+    draftShortcutKey: z.string().regex(/^[A-Z]$/)
+  }).partial().strict().optional(),
   promptOptimization: z.object({
     enabled: z.boolean().optional(),
     providerId: z.string().trim().max(64).optional(),
@@ -564,6 +578,7 @@ export const kunRuntimePatchSchema = z.object({
     modelProfilePatchSchema.nullable()
   ).optional(),
   memoryEnabled: z.boolean().optional(),
+  memoryFeedbackEnabled: z.boolean().optional(),
   memoryDistillationEnabled: z.boolean().optional(),
   memoryDirectivesEnabled: z.boolean().optional(),
   memoryRelationContextEnabled: z.boolean().optional(),

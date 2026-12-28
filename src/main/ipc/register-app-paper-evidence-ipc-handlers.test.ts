@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { tmpdir } from 'node:os'
+import { PAPER_MATRIX_AXES } from '../../shared/paper/paper-evidence-types'
 import { canonicalPath } from '../services/workspace-paths'
 import { registerAppPaperEvidenceIpcHandlers } from './register-app-paper-evidence-ipc-handlers'
 import { createPaperMatrix, updatePaperMatrix } from '../services/paper/paper-matrix-service'
@@ -37,9 +38,9 @@ describe('paper evidence IPC boundaries', () => {
     vi.mocked(createPaperMatrix).mockResolvedValue({ ok: true, revision: 1, matrices: [] })
     const root = tmpdir()
     const canonicalRoot = await canonicalPath(root)
-    const payload = { workspaceRoot: root, title: 'Compare', unitDirs: ['paper'], axes: ['result'], expectedRevision: 0 }
+    const payload = { workspaceRoot: root, title: 'Compare', unitDirs: ['paper'], axes: [...PAPER_MATRIX_AXES], expectedRevision: 0 }
     expect(await call('paper-matrices:create', payload)).toMatchObject({ ok: true, revision: 1 })
-    expect(createPaperMatrix).toHaveBeenCalledWith(canonicalRoot, { title: 'Compare', unitDirs: ['paper'], axes: ['result'], expectedRevision: 0 })
+    expect(createPaperMatrix).toHaveBeenCalledWith(canonicalRoot, { title: 'Compare', unitDirs: ['paper'], axes: payload.axes, expectedRevision: 0 })
     await call('paper-matrices:update', { workspaceRoot: root, matrixId: 'id', patch: { title: 'Edited' }, expectedRevision: 1 })
     expect(updatePaperMatrix).toHaveBeenCalledWith(canonicalRoot, { matrixId: 'id', patch: { title: 'Edited' }, expectedRevision: 1 })
   })

@@ -236,6 +236,7 @@ export function parseArtifactMeta(raw: string, dirId: string, actualArtifactDir?
   } catch {
     return null
   }
+  if (!o || typeof o !== 'object') return null
   const relativePath = isStr(o.relativePath) ? o.relativePath : ''
   if (!relativePath) return null
   const artifactDir = safeArtifactDirectory(actualArtifactDir ?? artifactDirOf(relativePath), dirId)
@@ -254,6 +255,9 @@ export function parseArtifactMeta(raw: string, dirId: string, actualArtifactDir?
           return {
             id: versionIdForRelativePath(id, versionPath),
             relativePath: versionPath,
+            ...(typeof v.initialClaimed === 'boolean' ? { initialClaimed: v.initialClaimed } : {}),
+            ...((kind === 'html' || kind === 'svg') && isStr(v.baseVersionId) && v.baseVersionId.startsWith(`${id}-v`) &&
+              /^\d+$/.test(v.baseVersionId.slice(id.length + 2)) ? { baseVersionId: v.baseVersionId } : {}),
             ...(isStr(v.patternHash) && /^[a-f0-9]{8}$/.test(v.patternHash) ? { patternHash: v.patternHash } : {}),
             createdAt: isStr(v.createdAt) ? v.createdAt : createdAt,
             summary: isStr(v.summary) ? v.summary : ''
@@ -354,6 +358,7 @@ export function reconstructArtifact(
       : [{ id: dirId, relativePath, createdAt: now, summary: '' }]
   return {
     id: dirId,
+    ...(kind === 'html' ? { reconstructed: true as const } : {}),
     kind,
     title: dirId,
     relativePath,

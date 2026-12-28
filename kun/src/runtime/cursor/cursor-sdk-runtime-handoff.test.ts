@@ -71,6 +71,7 @@ function harness(input: {
   sessionCoordinator?: CursorSdkRuntimeDeps['sessionCoordinator']
   taskWorkspaces?: CursorSdkRuntimeDeps['taskWorkspaces']
   deterministicHandoff?: boolean
+  contextProfile?: CursorSdkRuntimeDeps['contextProfile']
   resumeError?: Error
   createError?: Error
 }) {
@@ -164,6 +165,7 @@ function harness(input: {
     },
     ids: { next: (prefix: string) => `${prefix}_1` },
     loadSdk: async () => sdk,
+    contextProfile: input.contextProfile,
     sessionCoordinator: input.sessionCoordinator,
     taskWorkspaces: input.taskWorkspaces,
     ...(input.deterministicHandoff !== undefined
@@ -246,6 +248,45 @@ async function committedBinding(root: string, items: readonly TurnItem[]) {
 }
 
 describe('CursorSdkRuntime handoff', () => {
+  test.each([
+    ['English', 'Fix export. ', 'Continue work. '.repeat(60) + 'NO PUSH', 4096],
+    ['中文', '修复导出。', '继续检查🙂'.repeat(110) + '不要提交', 4096],
+    ['oversized', '原始请求', '当前请求🚀'.repeat(20_000) + 'END', 1024]
+  ] as const)('fits only history and delivers the full %s request once', async (_, prefix, live, window) => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-cursor-budget-'))
+    try {
+      const h = harness({
+        sessionCoordinator: new DelegatedSessionCoordinator(new FileDelegatedSessionBindingStore(root)),
+        contextProfile: () => ({ contextWindowTokens: window, softThresholdTokens: window * 0.8, hardThresholdTokens: window }),
+        items: [
+          { ...priorUser, text: prefix + '很长🚀'.repeat(100_000) + 'FINAL_RULE' },
+          { ...priorUser, id: 'correction', text: 'Correction: keep CSV' },
+          { ...currentUser, text: live, displayText: 'short' },
+          { ...currentUser, id: 'queued', turnId: 'later', text: 'FUTURE_REQUEST' }
+        ]
+      })
+      await expect(h.runtime.runTurn('thread_1', 'turn_1', new AbortController().signal, 'cursor-subscription')).resolves.toBe('completed')
+      const prompt = String(h.sentMessages[0])
+      const event = h.recorded.find(e => (e as { kind: string }).kind === 'handoff_injected') as { stats: { bytes: number } }
+      const brief = Buffer.from(prompt).subarray(0, event.stats.bytes).toString()
+      expect(brief).toContain('read_thread_history')
+      expect(brief).not.toContain('�')
+      expect(event.stats.bytes).toBeLessThanOrEqual(window / 2)
+      if (window === 1024) expect(brief).toBe('read_thread_history')
+      else {
+        expect(brief).toContain(prefix.trim())
+        expect(brief).toContain('FINAL_RULE')
+        expect(brief).toContain('Correction: keep CSV')
+        expect(brief.endsWith('</kun_handoff>')).toBe(true)
+      }
+      expect(prompt.endsWith(live)).toBe(true)
+      expect(prompt.indexOf(live)).toBe(prompt.length - live.length)
+      expect(prompt).not.toMatch(/FUTURE_REQUEST|prior_conversation/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test('fresh delegated generation injects the brief and records handoff_injected', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kun-cursor-handoff-'))
     try {

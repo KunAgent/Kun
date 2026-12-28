@@ -4,7 +4,7 @@ import type { AcpConfigOption, AcpSessionModes } from '../runtime/acp/acp-schema
 import type { HarnessDefinition } from '../contracts/harness.js'
 import { nativeAgentsFromAcpModes } from '../contracts/harness-native-agents.js'
 import { acpSessionModeSelector } from '../runtime/acp/acp-session-modes.js'
-import { acpConfigOptionValues } from '../runtime/acp/acp-schema.js'
+import { AcpConfigOptionSchema, acpConfigOptionValues } from '../runtime/acp/acp-schema.js'
 import { acpSessionSettings } from '../runtime/acp/acp-session-settings.js'
 
 /** Legacy `<model>/<variant>` suffixes that are reasoning levels, in Kun's vocabulary. */
@@ -51,6 +51,18 @@ export function acpModelCatalog(input: {
 }): HarnessModelCatalog {
   const rows = new Map<string, HarnessModelInfo>()
   const acp = providerModule(input.harnessId)?.acp
+  // Cursor's read-only catalog can include different selectors for every
+  // model. Do not apply the selected model's controls to the entire list.
+  const cursorEfforts = (entry: { configOptions?: unknown }): Partial<HarnessModelInfo> => {
+    if (!acp?.perModelConfigOptions || !Array.isArray(entry.configOptions)) return {}
+    const options = AcpConfigOptionSchema.array().safeParse(entry.configOptions)
+    if (!options.success) return {}
+    const thought = options.data.find(o => o.category === 'thought_level')
+    if (thought?.type !== 'select') return { reasoningEfforts: [] }
+    const reasoningEfforts = acpConfigOptionValues(thought)
+    return { reasoningEfforts, ...(reasoningEfforts.includes(thought.currentValue)
+      ? { defaultReasoningEffort: thought.currentValue } : {}) }
+  }
   const modelCategory = acp?.modelCategory
   let selected: string | undefined
   for (const option of input.configOptions ?? []) {
@@ -64,7 +76,7 @@ export function acpModelCatalog(input: {
         if (typeof entry.value !== 'string' || !entry.value.trim() || rows.has(entry.value)) continue
         const meta = entry._meta as Record<string, unknown> | undefined
         const images = meta?.['cognition.ai/supportsImages']
-        rows.set(entry.value, { id: entry.value,
+        rows.set(entry.value, { id: entry.value, ...cursorEfforts(entry),
           ...(group ? { group } : {}),
           ...(typeof entry.name === 'string' ? { displayName: entry.name } : {}),
           ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
@@ -75,11 +87,11 @@ export function acpModelCatalog(input: {
     visit(option.options)
   }
   if (rows.size === 0 && input.models && typeof input.models === 'object') {
-    const legacy = input.models as { currentModelId?: string; availableModels?: { modelId: string; name?: string; description?: string }[] }
+    const legacy = input.models as { currentModelId?: string; availableModels?: { modelId: string; name?: string; description?: string; configOptions?: unknown }[] }
     selected = legacy.currentModelId
     for (const entry of Array.isArray(legacy.availableModels) ? legacy.availableModels : []) {
       if (entry && typeof entry.modelId === 'string' && entry.modelId.trim() && !rows.has(entry.modelId)) {
-        rows.set(entry.modelId, { id: entry.modelId,
+        rows.set(entry.modelId, { id: entry.modelId, ...cursorEfforts(entry),
           ...(typeof entry.name === 'string' ? { displayName: entry.name } : {}),
           ...(typeof entry.description === 'string' ? { description: entry.description } : {}) })
       }

@@ -449,13 +449,17 @@ export function syncAccountNotes(): Promise<void> {
           }
         }
       }
-      await synchronizeTodos(book.store, api, {
+      // Older SDKs still run beforePush for every fresh operation. Only new
+      // SDKs with a negotiated prefix may skip it for attachment-free creates.
+      const syncOptions = {
         uuid: randomUUID,
         current,
         signal: control.signal,
         attachments: true,
-        beforePush
-      })
+        beforePush,
+        beforePushScope: 'attachments-only' as const
+      }
+      await synchronizeTodos(book.store, api, syncOptions)
       if (current()) await book.reconcile()
       retryAt = 0
       failures = 0

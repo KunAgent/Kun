@@ -171,6 +171,37 @@ describe('WorkersPanel', () => {
     expect(byData(renderer, 'data-workers-error')).toHaveLength(0)
   })
 
+  it('separates a real delegation from team controls and uses its role in both avatar sizes', async () => {
+    const child = workerRow({ unitId: 'delegate', threadId: 'child-thread', turnId: 'child-turn', childLauncher: 'delegate_task' })
+    const team = teamOverview()
+    team.team.workers = team.team.workers.slice(0, 1)
+    provider.getTeamOverview.mockResolvedValue(team)
+    useActivityStore.setState({ rows: { delegate: child } })
+    const original = useChatStore.getState().blocks
+    useChatStore.setState({ blocks: [{
+      kind: 'tool', id: 'tool', summary: 'Review', status: 'running', createdAt: child.stateSince,
+      meta: { toolName: 'delegate_task', child: { childId: child.threadId, childProfile: 'code-review' } }
+    }] })
+    const capture = captureOpenedWorkers()
+    try {
+      const renderer = await render(createElement(WorkersPanel))
+      expect(textOf(byData(renderer, 'data-workers-summary')[0]!)).toContain('Worker 1 · Subagent 1')
+      expect(byData(renderer, 'data-subagent-role', 'review')).toHaveLength(2)
+      const delegated = byData(renderer, 'data-worker-row', 'delegate')[0]!
+      expect(textOf(delegated)).toContain('Open sub-session')
+      expect(delegated.findAllByProps({ 'aria-label': 'More actions' })).toHaveLength(0)
+      await act(async () => byData(renderer, 'data-worker-open', 'delegate')[0]!.props.onClick())
+      expect(capture.opened).toEqual([])
+      expect(useChatStore.getState().selectThread).toHaveBeenCalledWith('child-thread')
+      await act(async () => byData(renderer, 'data-worker-row-stop', 'delegate')[0]!.props.onClick())
+      expect(provider.interruptTurn).toHaveBeenCalledWith('child-thread', 'child-turn')
+      expect(provider.controlTeamWorker).not.toHaveBeenCalled()
+    } finally {
+      capture.stop()
+      await act(async () => { useChatStore.setState({ blocks: original }) })
+    }
+  })
+
   it('lists child agents outside a team, which the Workers pill counts', async () => {
     // A PPT child (or a delegated subagent) registers as a worker activity row
     // without any team; the panel used to say the team has no workers.

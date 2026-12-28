@@ -170,6 +170,28 @@ describe('composeModelRequest', () => {
     expect(composed.request.threadProfileInstruction).toContain('cannot override Kun policy')
   })
 
+  it('counts surviving tool JSON once and never carries estimates past an edit or a digest', () => {
+    let serialized = 0
+    const output = { log: 'a'.repeat(1024), toJSON() { serialized++; return { log: this.log } } }
+    const history = [output, null, '', '中'.repeat(256), { kind: 'image', mime_type: 'image/png', data_base64: 'abcd' }]
+      .map((value, i) => makeToolResultItem({ id: `r${i}`, threadId, turnId, callId: `c${i}`, toolName: 'bash', output: value }))
+    const build = (cap: number) => composeModelRequest({
+      threadId, turnId, model: 'test-model', immutablePrefix: createImmutablePrefix({ systemPrompt: 'base' }),
+      contextInstructions: [], history, attachments: emptyAttachments, tools: [], signal: new AbortController().signal,
+      tokenEconomy: { historyHygiene: { maxCumulativeToolResultTokens: cap, keepRecentToolResults: 0 } }
+    })
+    const first = build(32000)
+    expect(serialized).toBe(1)
+    expect(first.sentInputTokens).toBe(estimateModelRequestInputTokens(first.request))
+    output.log = '改'.repeat(1024)
+    const changed = build(32000)
+    expect(changed.sentInputTokens).toBeGreaterThan(first.sentInputTokens)
+    for (const cap of [0, 100, 32000]) {
+      const next = build(cap)
+      expect(next.sentInputTokens).toBe(estimateModelRequestInputTokens(next.request))
+    }
+  })
+
   it('caps images before economy and hygiene without mutating source history', () => {
     const images = Array.from({ length: 4 }, (_, index) => makeToolResultItem({
       id: `image_${index}`,

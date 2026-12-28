@@ -78,6 +78,7 @@
     "createKey": "키 만들기",
     "rotateKey": "교체",
     "revokeKey": "폐기",
-    "confirmRevokeKey": "공유 키를 폐기할까요? 이 키를 쓰는 도구의 요청은 거부됩니다."
+    "confirmRevokeKey": "‘{{name}}’의 공유 키를 폐기할까요?",
+    "revokeKeyDetail": "이 키를 사용하는 요청은 거부됩니다. 다시 연결하려면 새 키를 설정하세요."
   }
 }

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useAgentBrowserPanelLifecycle } from './agent-browser-panel-lifecycle'
 import { AgentBrowserClearConfirmation } from './AgentBrowserClearConfirmation'
+import { WebReader } from './WebReader'
 import { BROWSER_PREVIEW_FIT_WIDTH, BROWSER_PREVIEW_RADIUS } from './agent-browser-preview-layout'
 import { browserPreviewStatusKey } from './agent-browser-preview-status'
 
@@ -51,13 +52,14 @@ function ScopedAgentBrowserPanel({
   const { t } = useTranslation('common')
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [reading, setReading] = useState(false)
   const compact = variant === 'pip'
   const { state, operationError, pendingOperation, run } = useAgentBrowserPanelLifecycle(
     threadId, expectedTurnId, hostRef, {
       layoutVersion,
       cornerRadius: compact ? BROWSER_PREVIEW_RADIUS : 0,
       fitWidth: compact ? BROWSER_PREVIEW_FIT_WIDTH : undefined,
-      displayVisible: displayVisible && !confirmClear
+      displayVisible: displayVisible && !confirmClear && !reading
     }
   )
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]
@@ -182,6 +184,15 @@ function ScopedAgentBrowserPanel({
               </div>
             </div>
 
+            {activeTab && threadId && state.sessionId && state.mode === 'public' && <WebReader
+              key={`${state.sessionId}:${state.turnId}:${activeTab.id}:${activeTab.sanitizedUrl}`}
+              onOpenChange={setReading}
+              disabled={pageActionsDisabled || activeTab.loading || state.controlOwner !== 'manual'}
+              hint={state.controlOwner === 'manual' ? undefined : t('readerManual')}
+              target={() => state.sessionId ? {
+                kind: 'browser', url: activeTab.sanitizedUrl, threadId, tabId: activeTab.id,
+                sessionId: state.sessionId, turnId: state.turnId
+              } : undefined} />}
             <select aria-label={t('browserUsePageZoom')} title={t('browserUsePageZoomHint')}
               value={zoom} disabled={pageActionsDisabled || !activeTab}
               onChange={(event) => {
@@ -314,10 +325,13 @@ function ScopedAgentBrowserPanel({
             <div className="w-full max-w-md overflow-y-auto rounded-xl border border-ds-border-strong bg-ds-card p-4 shadow-xl">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-ds-ink">
                 <ShieldAlert className="h-4 w-4 text-amber-500" />
+                {state.pendingOriginConsent.mode === 'local-development' && `${t('browserUseDevPreviewTab')} · `}
                 {t('browserUseOriginConsentTitle')}
               </div>
               <p className="mt-2 text-[11px] leading-5 text-ds-muted">
-                {t('browserUseOriginConsentBody')}
+                {state.pendingOriginConsent.mode === 'local-development'
+                  ? t('browserUseSettingsLocalDesc')
+                  : t('browserUseOriginConsentBody')}
               </p>
               <div className="mt-3 break-all rounded-lg bg-ds-surface-subtle px-3 py-2 font-mono text-[11px] text-ds-ink">
                 {state.pendingOriginConsent.origin}

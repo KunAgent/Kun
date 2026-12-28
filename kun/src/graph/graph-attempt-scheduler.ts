@@ -130,6 +130,13 @@ export abstract class GraphAttemptScheduler {
       run = await this.deliverSteering(run, nodeId)
       const currentNode = run.nodes[nodeId]
       const maxAttempts = effectiveNodeMaxAttempts(run, currentNode, this.options.config())
+      // A retry can already be ready (backoff or recovery) when the user
+      // withdraws permission. Do not count a fresh loop iteration as a retry.
+      const retry = currentNode.attempts.some(attempt => attempt.iteration === currentNode.loopIteration)
+      if (retry && this.options.canDelegate && !await this.options.canDelegate(run, 'retry')) {
+        await this.transitionNode(run, nodeId, 'failed', 'retry disabled before admission')
+        return null
+      }
       if (currentIterationAttemptCount(currentNode) >= maxAttempts) {
         await this.transitionNode(
           run,

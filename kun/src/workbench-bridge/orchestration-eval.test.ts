@@ -392,14 +392,16 @@ const scenarios: EvalScenario[] = [
           expect(request.tools).toEqual([])
           const payload = JSON.parse('text' in request.history[0] ? request.history[0].text : '{}')
           if (payload.operation === 'agent_memory_tidy_up') {
+            expect(payload.memories.map((m: { type: string }) => m.type)).toEqual(['insight', 'insight'])
             yield {
               kind: 'assistant_text_delta',
               text: JSON.stringify({
                 proposals: [{
                   targetId: payload.memories[0].id,
-                  mergedContent: 'Reports use Chinese and always link verified source files.',
-                  type: 'preference',
-                  reason: 'Merged duplicate reporting preferences'
+                  supportingIds: [payload.memories[1].id],
+                  sourceIds: payload.memories.map((m: { evidence: { id: string }[] }) => m.evidence[0].id),
+                  mergedContent: 'Both reporting requests call for links to sources.',
+                  reason: 'The requests agree on source links regardless of language.'
                 }]
               })
             }
@@ -471,11 +473,16 @@ const scenarios: EvalScenario[] = [
       const pendingCandidates = candidates.filter((c) => c.value.phase === 'candidate' && c.value.status === 'pending')
       expect(pendingCandidates.map((c) => c.value.reason)).toContain('decision_protected')
 
-      // Seed a second memory so Tidy-Up runs and writes a reviewable tidy_up candidate without mutating memories.
-      await w.runtime.agentMemory.create(w.agentId, {
-        clientRequestId: 'seed-mem-2', conversationId: w.roomId, sourceMessageIds: [sent.message.id],
-        type: 'preference', content: 'Chinese reports should cite file paths.'
-      })
+      // Only unlocked, evidence-backed insights are reviewable. The decision must stay private.
+      for (const [message, content] of [
+        [sent.message, 'The Chinese report request asks for links to sources.'],
+        [sent2.message, 'The English report request also asks for source links.']
+      ] as const) {
+        const sources = await w.runtime.agentMemory.evidence(w.agentId, w.roomId, [message.id])
+        await w.memoryStore.create({ scope: 'user', type: 'insight', content, sources,
+          agentContext: { schemaVersion: 1, agentId: w.agentId, sourceConversationId: w.roomId,
+            shared: false, sharedConversationIds: [], sharedProjectRoots: [], locked: false } })
+      }
       const beforeCount = (await w.runtime.agentMemory.list(w.agentId, {})).memories.length
       const tidy = await runAgentMemoryTidyUp(w.deps, w.agentId, 'tidy-req-1')
       expect(tidy.reviewedCount).toBe(2)
@@ -500,6 +507,11 @@ const scenarios: EvalScenario[] = [
           }
         }
       }
+      // Unchanged fingerprints are skipped; provide fresh reviewable evidence for this run.
+      await w.memoryStore.create({ scope: 'user', type: 'insight', content: 'The updated report still cites sources.',
+        sources: await w.runtime.agentMemory.evidence(w.agentId, w.roomId, [sent2.message.id]),
+        agentContext: { schemaVersion: 1, agentId: w.agentId, sourceConversationId: w.roomId,
+          shared: false, sharedConversationIds: [], sharedProjectRoots: [], locked: false } })
       await expect(runAgentMemoryTidyUp(badDeps, w.agentId, 'tidy-bad-tool')).rejects.toThrow('must not call tools')
     }
   },

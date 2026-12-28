@@ -6,7 +6,8 @@ import {
   type TeamRecord,
   type WorkerRecord
 } from '../contracts/ade.js'
-import { adeTeamDir, adeTeamFile, adeTeamsDir } from './ade-paths.js'
+import { adeTeamDir, adeTeamFile, adeTeamsDir, adeUltraHandoffFile } from './ade-paths.js'
+import { UltraHandoffSchema, type UltraHandoff } from './ultra-worker-admission.js'
 import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
 
 const MAX_PERSISTED_TEAM_WORKERS = 256
@@ -20,6 +21,17 @@ export class FileTeamStore {
     private readonly dataDir: string,
     private readonly nowIso: () => string = () => new Date().toISOString()
   ) {}
+
+  // With zero slots there is deliberately no dispatch card, team or phantom worker.
+  // The caller serializes this first decision with all Ultra proposals for the team.
+  async ultraHandoff(teamId: string, turnId: string, save?: UltraHandoff[]): Promise<UltraHandoff[] | null> {
+    const file = adeUltraHandoffFile(this.dataDir, teamId, turnId)
+    const schema = UltraHandoffSchema.array().min(1).max(6)
+    const existing = await readAdeJson(file, schema, () => null, true)
+    if (existing || !save) return existing
+    await writeAdeJson(file, schema.parse(save))
+    return save
+  }
 
   async ensure(
     managerThreadId: string,
@@ -46,8 +58,8 @@ export class FileTeamStore {
     })
   }
 
-  async get(teamId: string): Promise<TeamRecord | null> {
-    return this.readFile(teamId)
+  async get(teamId: string, strict = false): Promise<TeamRecord | null> {
+    return this.readFile(teamId, strict)
   }
 
   /** New task limits/budget take effect at the next controlled admission. */

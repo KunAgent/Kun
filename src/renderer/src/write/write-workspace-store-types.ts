@@ -7,7 +7,7 @@ import type {
   WriteSelectionAssistSettingsV1
 } from '@shared/app-settings'
 import type { WriteWorkSurface } from './write-surface'
-import type { WorkspaceEntry } from '@shared/workspace-file'
+import type { WorkspaceEntry, WorkspaceTextEncoding } from '@shared/workspace-file'
 import type {
   WorkspaceOfficePreviewSuccess,
   WorkspacePresentationViewReference
@@ -18,7 +18,7 @@ import type { WriteRecentEdit } from './recent-edits'
 import type { WorkspaceSpreadsheetMutation } from '@shared/workspace-spreadsheet'
 import type { CanvasEngine } from '../whiteboard/canvas-engine'
 
-export type WritePreviewMode = 'rich' | 'plain'
+export type WritePreviewMode = 'rich' | 'plain' | 'read'
 export type WriteSaveStatus = 'saved' | 'dirty' | 'saving' | 'error'
 export type WriteActiveFileKind = 'text' | 'code' | 'image' | 'pdf' | 'office' | 'latex'
 export type WriteEditorGroupId = 'primary' | 'secondary'
@@ -147,6 +147,7 @@ export type WriteDocumentSession = {
   documentEpoch: number
   contentRevision: number
   persistedContent: string
+  fileEncoding?: WorkspaceTextEncoding
   pendingAgentReview: {
     workspaceRoot: string
     filePath: string
@@ -221,6 +222,7 @@ export type WriteWorkspaceState = {
   contentRevision: number
   /** Last content confirmed on disk for the active document epoch. */
   persistedContent: string
+  fileEncoding?: WorkspaceTextEncoding
   /** Set when an agent edited the active file and the change awaits red/green review. */
   pendingAgentReview: {
     workspaceRoot: string
@@ -332,10 +334,11 @@ export type WriteWorkspaceState = {
     path: string,
     decision: 'keep-local' | 'use-external'
   ) => void
+  reopenDocumentWithEncoding: (workspaceRoot: string, path: string, encoding: WorkspaceTextEncoding) => Promise<boolean>
   saveDocument: (
     workspaceRoot: string,
     path: string,
-    options?: { resolveExternalConflict?: 'keep-local' }
+    options?: { resolveExternalConflict?: 'keep-local'; convertToUtf8?: boolean }
   ) => Promise<boolean>
   saveAllDocuments: (workspaceRoot: string) => Promise<boolean>
   setFileContent: (content: string) => void
@@ -344,6 +347,7 @@ export type WriteWorkspaceState = {
     options?: {
       path?: string
       content?: string
+      encoding?: WorkspaceTextEncoding
       size?: number
       truncated?: boolean
       message?: string

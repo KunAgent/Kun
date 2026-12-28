@@ -330,3 +330,16 @@ describe('Fast Context settings', () => {
     })
   })
 })
+
+it('defaults read-only Code Mode on and preserves explicit opt-out across Lab updates', () => {
+  const initial = defaultKunRuntimeSettings()
+  expect(initial.lab.codeMode?.enabled).toBe(true)
+  delete initial.lab.codeMode
+  expect(mergeKunRuntimeSettings(initial, { lab: {} }).lab.codeMode?.enabled).toBe(true)
+  const off = mergeKunRuntimeSettings(initial, { lab: { codeMode: { enabled: false } } })
+  expect(mergeKunRuntimeSettings(off, { lab: { projectBoard: { enabled: true } } }).lab.codeMode?.enabled).toBe(false)
+  const enabled = mergeKunRuntimeSettings(off, { lab: { codeMode: { enabled: true } } })
+  const saved = mergeKunRuntimeSettings(enabled, { lab: { projectBoard: { enabled: true } } })
+  expect(saved.lab.codeMode?.enabled).toBe(true)
+  expect(mergeKunRuntimeSettings(saved, { lab: { codeMode: { enabled: false } } }).lab.codeMode?.enabled).toBe(false)
+})

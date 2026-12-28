@@ -15,10 +15,23 @@ import {
 } from '../../../../kun/src/services/paper-search/paper-oa-resolver'
 import { jaccardSimilarity, titleTokens } from '../../../../kun/src/services/paper-search/paper-search-text'
 import type { PaperSearchCredentials } from '../../../../kun/src/services/paper-search/paper-search-types'
+import type { AppSettingsV1 } from '../../../shared/app-settings'
+import { normalizeWritePaperModeSettings } from '../../../shared/app-settings-paper-mode'
 import { fetchWithOptionalProxy } from '../../proxy-fetch'
 import { PaperFetchError, paperFetchBytes } from './paper-http'
 import { identifyLocalPdf } from './paper-identify-service'
 import type { PaperFetchContext } from './arxiv-client'
+
+export function paperOaCredentials(settings: AppSettingsV1): PaperSearchCredentials {
+  const { search, scholar } = normalizeWritePaperModeSettings(settings.write?.paperMode)
+  return {
+    semanticScholarApiKey: search.semanticScholarApiKey || scholar.semanticScholarApiKey ||
+      process.env.KUN_SEMANTIC_SCHOLAR_API_KEY?.trim() || undefined,
+    coreApiKey: search.coreApiKey || process.env.KUN_CORE_API_KEY?.trim() || undefined,
+    openAlexMailto: search.openAlexMailto || scholar.crossrefMailto || undefined,
+    unpaywallEmail: search.unpaywallEmail || process.env.KUN_UNPAYWALL_EMAIL?.trim() || undefined
+  }
+}
 
 export type PaperOaFetchContext = PaperFetchContext & {
   credentials?: PaperSearchCredentials

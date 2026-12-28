@@ -4,6 +4,7 @@ import {
   loadCodeCanvasDesignSystemForPrompt,
   snapshotCodeCanvasForPrompt
 } from './code-canvas'
+import { threadDocumentId, threadBoardId } from '../thread-whiteboard'
 import type { CanvasSnapshot } from './canvas-snapshot'
 import { createEmptyDocument } from './canvas-types'
 import { createEmptyDesignSystem } from './design-system-types'
@@ -65,7 +66,8 @@ describe('code canvas outbound prompt', () => {
       workspaceRoot: '/workspace',
       threadId: 'thread_1'
     })
-    expect(takeLastErrors).toHaveBeenCalledWith('code-canvas:thread_1')
+    const id = threadDocumentId('thread_1')
+    expect(takeLastErrors).toHaveBeenCalledWith(`/workspace:${id}:${threadBoardId(id)}`)
   })
 
   it('does not read thread-only context when no active thread exists', async () => {
@@ -122,7 +124,7 @@ describe('code canvas outbound prompt', () => {
 
     expect(outbound).toContain('Excalidraw board')
     expect(outbound).toContain('Do not call design_update_shapes')
-    expect(outbound).toContain('.kun-canvas/code-thread_exo/excalidraw.json')
+    expect(outbound).toContain(`.kun-design/${threadDocumentId('thread_exo')}/excalidraw.json`)
     expect(outbound).toContain('design_apply_excalidraw')
     expect(outbound).not.toContain('design_update_shapes with arguments')
     expect(snapshotForPrompt).not.toHaveBeenCalled()

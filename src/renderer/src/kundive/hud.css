@@ -4,6 +4,9 @@
 .dive-bar:has(.dive-open:focus-visible) { border-color: color-mix(in srgb, var(--accent) 48%, var(--edge)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent), var(--lift); }
 .dive-open::placeholder { color: var(--dim); opacity: .88; }
 .dive-bar .dive-setup, .dive-bar .dive-send { width: 30px; height: 30px; padding: 0; }
+.dive-detail { flex-direction: column; align-items: stretch; gap: 3px; width: min(375px, 94%); margin: 8px auto 0; padding: 10px 14px; border-radius: 15px; max-height: calc(100dvh - 84px); overflow: auto; overflow-wrap: anywhere; font-size: 13px; }
+.dive-detail .sharing { padding: 0; }
+.dive-detail .line { flex-wrap: wrap; }
 .dive-setup { opacity: 0; }
 .dive-bar:is(:hover,:focus-within) .dive-setup { opacity: 1; }
 .dive-status button { width: 28px; height: 28px; }
@@ -29,13 +32,22 @@
 .hud-actions { flex-wrap: wrap; margin-top: 4px; }
 .hud-actions:empty { display: none; }
 .hud-actions .primary { margin-left: auto; max-width: 100%; }
+.hud.hud-progress { gap: 6px; padding-block: 9px; }
 .hud-progress strong { margin-right: auto; font-size: 15px; }
+.hud-context { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 10px; font-size: 12px; line-height: 17px; }
+.hud-context bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hud-context bdi:first-child { color: var(--dim); border-right: 1px solid var(--edge); padding-right: 8px; }
 .hud-spin { color: var(--accent); }
 .hud-track { height: 4px; background: var(--wash); border-radius: 4px; overflow: hidden; }
 .hud-track::after { content: ''; display: block; height: 100%; width: 43%; border-radius: inherit; background: linear-gradient(90deg,#a7d5fe,#4b8ed3,#a7d5fe); }
 .hud-result { margin: 14px auto 0; width: fit-content; max-width: 91%; padding: 6px 8px 6px 14px; gap: 9px; font-size: 14px; }
 .hud-result > svg { background: #15775b; color: white; border-radius: 50%; width: 21px; height: 21px; padding: 4px; stroke-width: 3; }
 .hud-result button { font-size: 12px; padding: 6px 10px; }
+.hud-result strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 19px; }
+.hud-result .hud-details { color: var(--bg); background: var(--ink); }
+.hud-result .hud-details svg { width: 14px; height: 14px; }
+.hud-review .hud-actions { position: sticky; bottom: 0; padding-block: 6px; background: var(--bg); }
+.panel .step p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .drive-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .drive-choices button { border-radius: 10px; line-height: 1.3; }
 .drive-hud header, .drive-hud footer { flex: none; padding: 11px 14px; }

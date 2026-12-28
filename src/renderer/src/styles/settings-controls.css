@@ -14,37 +14,26 @@
 
 .ds-settings-card-title,
 .ds-settings-feature-group-label {
-  font-size: 0.875rem;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--ds-text-muted);
-}
-
-.ds-settings-card--collapsible .ds-settings-card-title {
+  font-size: var(--kun-type-heading);
+  font-weight: 600;
+  line-height: var(--kun-leading-heading);
   color: var(--ds-text);
 }
 
-.ds-settings-card-description {
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--ds-text-muted);
-}
-
-.ds-settings-surface .ds-setting-row-label {
-  font-size: 0.9375rem;
-  line-height: 1.35;
+.ds-settings-surface .ds-setting-row-label,
+.ds-settings-feature-title {
+  font-size: var(--kun-type-body);
+  line-height: var(--kun-leading-body);
   font-weight: 450;
 }
 
-.ds-settings-surface .ds-setting-row-description {
-  margin-top: 0.1875rem;
-  font-size: 0.8125rem;
+.ds-settings-card-description,
+.ds-settings-surface .ds-setting-row-description,
+.ds-settings-feature-description {
+  margin-top: 0.25rem;
+  font-size: var(--kun-type-secondary);
+  line-height: var(--kun-leading-secondary);
   color: var(--ds-text-muted);
-}
-
-.ds-settings-surface :is(.ds-settings-card-body, .ds-settings-reveal-inner, .ds-settings-feature-body) > :not([hidden]) ~ :not([hidden]),
-.ds-settings-feature + .ds-settings-feature {
-  border-top: 1px dashed color-mix(in srgb, var(--ds-text) 12%, transparent);
 }
 
 .ds-settings-page--general [data-first-task-guide] {

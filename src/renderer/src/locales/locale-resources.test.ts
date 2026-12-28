@@ -6,6 +6,8 @@ import i18n, {
   withGraphSettingsFallback
 } from '../i18n'
 import enCommon from './en/common'
+import enAde from './en/common/ade.json'
+import enChanges from './en/common/changes-commit.json'
 import enPlanBuild from './en/common/plan-build.json'
 import enSettings from './en/settings'
 import hiCommon from './hi/common'
@@ -192,6 +194,17 @@ describe('active locale resources', () => {
       }
     }
   )
+
+  it.each(APP_LOCALES)('authors the review panel in %s without relying on English fallback', (locale) => {
+    const source = flattenStrings({ ...enAde, ...enChanges })
+    const authored = flattenStrings(authoredCommon[locale])
+    for (const [key, value] of source) {
+      if (!/^(review|workspaceReclaim|changesSource|codeChangesUnavailable)/.test(key)) continue
+      const translation = authored.get(key)
+      expect(translation?.trim(), `${locale}:${key}`).toBeTruthy()
+      expect(interpolationTokens(translation ?? ''), `${locale}:${key}`).toEqual(interpolationTokens(value))
+    }
+  })
 
   it.each(APP_LOCALES)('resolves the thread refresh status in %s without exposing a key', async (locale) => {
     await i18n.changeLanguage(locale)

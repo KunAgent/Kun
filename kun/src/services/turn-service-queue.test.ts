@@ -243,6 +243,55 @@ describe('durable per-thread turn queue', () => {
       .toContain(queued.turnId)
   })
 
+  it('enforces external login ownership before both queued and direct GUI admission', async () => {
+    const h = createHarness()
+    const threadId = 'thr_q'
+    await createThread(h, threadId)
+    const login = { clientSurface: 'gui', harnessId: 'claude-code', credentialMode: 'native-login',
+      providerId: 'company', accountId: 'alice' } as const
+    const first = await h.turns.startTurn({ threadId, request: startRequest('private', login) })
+    const send = (patch: Partial<StartTurnRequest>) => h.turns.startTurn({ threadId,
+      request: startRequest('next', { ...login, ...patch }) })
+    await expect(send({ enqueueIfBusy: true, accountId: 'bob' })).rejects.toThrow(/new chat/i)
+    await h.turns.finishTurn({ threadId, turnId: first.turnId, status: 'completed' })
+    for (const patch of [{ providerId: 'home' }, { accountId: 'replaced' }, { harnessId: 'codex' },
+      { credentialMode: 'provider' as const }]) await expect(send(patch)).rejects.toThrow(/new chat/i)
+    expect((await h.threadStore.get(threadId))?.turns).toHaveLength(1)
+    expect(eventsOfKind(h, 'turn_started')).toHaveLength(1)
+    await expect(send({ model: 'another-model' })).resolves.toHaveProperty('turnId')
+  })
+
+  it('checks the last failed turn or empty destination under the admission lock, not only in the picker', async () => {
+    const h = createHarness()
+    const threadId = 'thr_q'
+    await createThread(h, threadId)
+    const submit = (expectedLatestTurnId: string | null, providerId: string) => h.turns.startTurn({
+      threadId, request: startRequest('resume', { clientSurface: 'gui', harnessId: 'kun', providerId, expectedLatestTurnId })
+    })
+    const first = await submit(null, 'a')
+    await h.turns.finishTurn({ threadId, turnId: first.turnId, status: 'failed', error: 'quota' })
+    await expect(submit(null, 'b')).rejects.toThrow(/changed/i)
+    const next = await submit(first.turnId, 'b')
+    await h.turns.finishTurn({ threadId, turnId: next.turnId, status: 'completed' })
+    await expect(submit(first.turnId, 'c')).rejects.toThrow(/changed/i)
+    await expect(submit(next.turnId, 'c')).rejects.toThrow(/changed/i)
+    expect((await h.threadStore.get(threadId))?.turns.map(t => t.providerId)).toEqual(['a', 'b'])
+  })
+
+  it('keeps the per-send Code preference separate when queued messages are promoted', async () => {
+    const h = createHarness()
+    const threadId = 'thr_q'
+    await createThread(h, threadId)
+    const first = await h.turns.startTurn({ threadId, request: startRequest('first', { clientSurface: 'gui' }) })
+    const next = await h.turns.startTurn({ threadId, request: startRequest('second', {
+      enqueueIfBusy: true, clientSurface: 'gui', guiCodeLearning: true
+    }) })
+    await h.turns.finishTurn({ threadId, turnId: first.turnId, status: 'completed' })
+    expect(await h.turns.startNextQueuedTurn(threadId)).toEqual({ turnId: next.turnId })
+    const thread = await h.threadStore.get(threadId)
+    expect(thread?.turns.map(turn => turn.guiCodeLearning)).toEqual([undefined, true])
+  })
+
   it('does not auto-drain after a user interrupt', async () => {
     const h = createHarness()
     await createThread(h, 'thr_q')

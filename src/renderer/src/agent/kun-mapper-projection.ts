@@ -1,3 +1,4 @@
+import { userInputReceipt } from './user-input-receipt'
 import { positiveInteger } from './kun-mapper-numbers'
 import { interruptedStreamPartialOutput } from './stream-interruption'
 export { positiveInteger, nonnegativeInteger } from './kun-mapper-numbers'
@@ -393,6 +394,7 @@ export function userInputBlockFromItem(
     createdAt: itemCreatedAt(item),
     requestId: item.inputId ?? item.id,
     questions: userInputQuestionsFromItem(item),
+    ...userInputReceipt(item.status, item.answeredBy, item.finishedAt),
     ...(answers ? { answers } : {}),
     ...(item.timeoutSeconds !== undefined ? { timeoutSeconds: item.timeoutSeconds } : {}),
     status:

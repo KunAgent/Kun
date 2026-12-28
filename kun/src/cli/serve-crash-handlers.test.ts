@@ -9,7 +9,7 @@ type Listener = (...args: unknown[]) => void
  * existing ones so we can invoke (and later remove) only the pair this call
  * added, without disturbing vitest's own handlers.
  */
-function install(getHandle: () => null = () => null): {
+function install(getHandle: Parameters<typeof installServeCrashHandlers>[0] = () => null): {
   unhandled: Listener[]
   uncaught: Listener[]
   cleanup: () => void
@@ -34,6 +34,7 @@ function install(getHandle: () => null = () => null): {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -57,6 +58,33 @@ describe('serve crash handlers (#639)', () => {
     } finally {
       handlers.cleanup()
     }
+  })
+
+  it('treats an unknown rejection as fatal even if the stream error code looks familiar', () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const handlers = install()
+    try {
+      handlers.unhandled[0](Object.assign(new Error('data write failed: token=credential ' + 'x'.repeat(32_768)), { code: 'EIO' }))
+      expect(exit).toHaveBeenCalledWith(70)
+      expect(write.mock.calls[0][0]).not.toContain('credential')
+      expect(String(write.mock.calls[0][0]).length).toBeLessThan(5000)
+    } finally { handlers.cleanup() }
+  })
+
+  it('retains a hard exit deadline if stderr and cleanup both fail', async () => {
+    vi.useFakeTimers()
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => { throw new Error('broken stderr') })
+    const close = vi.fn(() => new Promise<void>(() => {}))
+    const handlers = install(() => ({ close }) as never)
+    try {
+      handlers.uncaught[0](new Error('SSE stream disconnected: still fatal when thrown'))
+      handlers.unhandled[0](new Error('second failure'))
+      expect(close).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(exit).toHaveBeenCalledExactlyOnceWith(70)
+    } finally { handlers.cleanup() }
   })
 
   it('still exits non-zero on an uncaughtException so the supervisor restarts a clean process', () => {

@@ -11,7 +11,7 @@ const EMPTY: Geometry = { tops: {}, detached: {}, highlight: [] }
 
 export function useAnnotationGeometry(
   getView: () => AnnotationView | null,
-  items: ReadonlyArray<{ id: string; anchor: WorkAnnotationAnchor; resolved: boolean }>,
+  items: ReadonlyArray<{ id: string; anchor: WorkAnnotationAnchor; resolved: boolean; highlight?: boolean }>,
   activeId: string | null,
   paused: boolean
 ): Geometry {
@@ -39,7 +39,7 @@ export function useAnnotationGeometry(
           const bottom = Math.min(bounds.bottom, rect.bottom), right = Math.min(bounds.right, rect.right)
           if (bottom <= top || right <= left) continue
           next.tops[item.id] ??= (top - bounds.top) * scaleY
-          if (item.id === activeId) next.highlight.push({
+          if (item.id === activeId || (item.highlight && !item.resolved)) next.highlight.push({
             top: (top - bounds.top) * scaleY, left: (left - bounds.left) * scaleX,
             width: (right - left) * scaleX, height: (bottom - top) * scaleY
           })

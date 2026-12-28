@@ -83,6 +83,24 @@ describe('TurnAttachmentService', () => {
     })
   })
 
+  it.each([768, 769])('checks padded base64 length before encoding %i bytes', async (size) => {
+    const content = imageAttachment({ data: Buffer.alloc(size), byteSize: size })
+    const encode = vi.spyOn(content.data, 'toString')
+    const result = new TurnAttachmentService(store(content)).resolveTurnAttachments({
+      attachmentIds: [content.id], threadId: 'thread_1', workspace: '/workspace',
+      modelCapabilities: {
+        id: 'text', inputModalities: ['text'], outputModalities: ['text'],
+        supportsToolCalling: true, messageParts: ['text']
+      }
+    })
+    if (size === 768) {
+      expect((await result).textFallbacks[0].dataBase64).toBe(Buffer.alloc(size).toString('base64'))
+    } else {
+      await expect(result).rejects.toThrow('original base64 exceeds 1024')
+      expect(encode).not.toHaveBeenCalledWith('base64')
+    }
+  })
+
   it('uses a text fallback when a text-only model receives a new image attachment', async () => {
     const content = imageAttachment()
     const service = new TurnAttachmentService(store(content))

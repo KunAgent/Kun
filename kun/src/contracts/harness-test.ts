@@ -54,6 +54,7 @@ export const HarnessTestHandshakeSchema = z
       .optional(),
     capabilities: z
       .object({
+        additionalDirectories: z.boolean().optional(),
         sessionResume: z.boolean().optional(),
         imageInput: z.boolean().optional(),
         mcpTransports: z.array(z.string()).optional()
@@ -95,6 +96,7 @@ export const HarnessTestTrialSchema = z
 export type HarnessTestTrial = z.infer<typeof HarnessTestTrialSchema>
 
 export const HarnessReadinessSchema = z.object({
+  additionalDirectories: z.boolean().optional(),
   profileKey: z.string(),
   usable: z.boolean(),
   authentication: z.enum(['verified', 'unverified', 'missing']),

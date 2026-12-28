@@ -90,14 +90,31 @@ describe('createFastContextToolHost', () => {
     expect(executed).not.toHaveBeenCalled()
   })
 
-  it('keeps source provenance uniform for a single-task child', async () => {
+  it('infers missing attribution for a single task and reuses its explicit equivalent', async () => {
     const executed = vi.fn()
     const host = createFastContextToolHost(sourceHost(executed), 1)
     const singleContext = { ...context, fastContextTaskCount: 1 }
     const missing = await host.execute(readCall({ path: 'src/a.ts' }), singleContext)
-    expect(missing.item).toMatchObject({ output: { code: 'fast_context_task_indexes_required' } })
-    await host.execute(readCall({ path: 'src/a.ts', task_indexes: [1] }), singleContext)
+    expect(missing.approved).toBe(true)
+    const explicit = await host.execute(readCall({ path: 'src/a.ts', task_indexes: [1] }), singleContext)
+    expect(explicit.item).toMatchObject({ output: { reused_result: true } })
+    expect(executed).toHaveBeenCalledTimes(1)
     expect(executed).toHaveBeenCalledWith(expect.objectContaining({ arguments: { path: 'src/a.ts' } }))
+  })
+
+  it('accepts bounded model encodings but never drops a bad owner or guesses a group', async () => {
+    const executed = vi.fn()
+    const host = createFastContextToolHost(sourceHost(executed), 2)
+    const args = { path: 'src/a.ts' }
+    for (const value of [2, ' 2 ', '[2]', ['2', 2], '[1, 2]']) {
+      const result = await host.execute(readCall({ ...args, task_indexes: value }), context)
+      expect(result.approved).toBe(true)
+    }
+    for (const value of [null, [], [0, 1], [1, 3], [1, 'oops'], [true], [[1]], 1.5, '[1,', '1e0', Array(1000).fill(1)]) {
+      const result = await host.execute(readCall({ ...args, task_indexes: value }), context)
+      expect(result.item).toMatchObject({ isError: true, output: { code: 'fast_context_task_indexes_required' } })
+    }
+    expect(executed).toHaveBeenCalledTimes(1)
   })
 
   it('attaches one run scope with hint paths and task terms to every source call', async () => {
@@ -158,6 +175,21 @@ describe('createFastContextToolHost', () => {
     const freshExecuted = vi.fn()
     await createFastContextToolHost(sourceHost(freshExecuted), 2).execute(readCall({ path: 'src/a.ts', offset: 1, task_indexes: [1] }), context)
     expect(freshExecuted).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses a read when only surplus tokens change but honors tighter budgets and scopes', async () => {
+    const executed = vi.fn()
+    const host = createFastContextToolHost(sourceHost(executed), 1)
+    const read = (budget: number, allowedReadPaths = ['.']) => host.execute(
+      { ...readCall({ path: 'src/a.ts' }), callId: `read_${budget}` },
+      { ...context, sourceResultBudgetTokens: budget, allowedReadPaths }
+    )
+    await read(80_000)
+    expect((await read(40_000)).item).toMatchObject({ output: { reused_result: true } })
+    await read(500)
+    await read(400)
+    await read(30_000, ['src'])
+    expect(executed).toHaveBeenCalledTimes(4)
   })
 
   it('does not memoize failed source calls', async () => {

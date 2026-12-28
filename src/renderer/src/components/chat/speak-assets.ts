@@ -6,6 +6,8 @@
  * bytes, and playback continues automatically once they are verified.
  */
 import { isAppLocale } from '@shared/app-locales'
+import type { AppSettingsV1 } from '@shared/app-settings'
+import { defaultKunSpeakSettings } from '@shared/app-settings-kun-defaults'
 import {
   LOCAL_SANOTTS_DEFAULT_DOWNLOAD_SOURCE_ID,
   LOCAL_SANOTTS_RUNTIME_LABEL,
@@ -33,20 +35,23 @@ export type SpeakSettings = {
 
 export type SpeakAssetResult = { ok: true } | { ok: false; message: string }
 
+export function speakSettingsFromApp(settings: AppSettingsV1): SpeakSettings {
+  const speak = { ...defaultKunSpeakSettings(), ...settings.agents?.kun?.speak }
+  const locale = isAppLocale(settings.locale) ? settings.locale : 'en'
+  return {
+    enabled: speak.enabled,
+    voice: resolveLocalSanottsVoiceId(speak.voice, locale),
+    speed: speak.speed,
+    downloadSource: speak.downloadSource ?? LOCAL_SANOTTS_DEFAULT_DOWNLOAD_SOURCE_ID,
+    autoDownload: speak.autoDownload,
+    keepTracks: speak.keepTracks === true
+  }
+}
+
 export async function loadSpeakSettings(): Promise<SpeakSettings | null> {
   if (typeof window.kunGui?.getSettings !== 'function') return null
   try {
-    const settings = await window.kunGui.getSettings()
-    const speak = settings.agents.kun.speak
-    const locale = isAppLocale(settings.locale) ? settings.locale : 'en'
-    return {
-      enabled: speak.enabled,
-      voice: resolveLocalSanottsVoiceId(speak.voice, locale),
-      speed: speak.speed,
-      downloadSource: speak.downloadSource ?? LOCAL_SANOTTS_DEFAULT_DOWNLOAD_SOURCE_ID,
-      autoDownload: speak.autoDownload,
-      keepTracks: speak.keepTracks === true
-    }
+    return speakSettingsFromApp(await window.kunGui.getSettings())
   } catch {
     return null
   }

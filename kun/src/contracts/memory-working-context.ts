@@ -47,3 +47,21 @@ export function emptyMemoryRelationContext(
 ): MemoryRelationContextResult {
   return { automaticEnabled, state, annotations: [], block: '', omittedByBudget: 0 }
 }
+
+/** No ledger reads, lock or RPC are needed when a relation cannot exist.
+ * Validate even the cheap path and preserve preview vs injection semantics. */
+export function localEmptyRelationContext(
+  request: MemoryRelationContextRequest,
+  policy: { enabled: boolean; relationContextEnabled?: boolean }
+): MemoryRelationContextResult | undefined {
+  const automatic = policy.enabled && policy.relationContextEnabled === true
+  if (!policy.enabled || (request.purpose === 'injection' && !automatic)) {
+    MemoryRelationContextRequest.parse(request)
+    return emptyMemoryRelationContext('disabled')
+  }
+  if (request.selected.length < 2) {
+    MemoryRelationContextRequest.parse(request)
+    return emptyMemoryRelationContext('ready', automatic)
+  }
+  return undefined
+}

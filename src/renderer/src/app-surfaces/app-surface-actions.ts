@@ -28,7 +28,7 @@ export async function sendAppFollowUp(input: {
   if (!confirmed) return false
   const latest = useChatStore.getState()
   if (latest.activeThreadId !== input.threadId || latest.route !== 'chat') return false
-  return latest.sendMessage(prompt, 'agent', { expectedThreadId: input.threadId })
+  return latest.sendMessage(prompt, 'agent', { expectedThreadId: input.threadId, isolatedComposerContexts: true })
 }
 
 export async function openAppLink(input: { instanceId: string; url: string; appLabel: string }): Promise<boolean> {

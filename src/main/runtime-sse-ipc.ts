@@ -8,12 +8,11 @@ import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 import type { JsonSettingsStore } from './settings-store'
 import { getRuntimeBaseUrlForSettings, runtimeAuthHeaders } from './runtime/kun-adapter'
 import { SseAckWindow } from './runtime/sse-ack-window'
+import { SseFrameScanner } from './runtime/sse-frame-scanner'
 import { isRemoteClientSender } from './remote/remote-sender'
 
 type SseControllerState = {
   controller: AbortController
-  owner: WebContents
-  stoppedByClient: boolean
   ackWindow: SseAckWindow
   threadId: string
 }
@@ -23,7 +22,7 @@ const SSE_RECONNECT_MAX_MS = 5_000
 const SSE_EMPTY_EOF_BACKOFF_BASE_MS = 250
 const SSE_EMPTY_EOF_BACKOFF_MAX_MS = 2_000
 const SSE_START_TIMEOUT_MS = 15_000
-export const MAX_SSE_FRAME_BUFFER_BYTES = 5 * 1024 * 1024
+export { MAX_SSE_FRAME_BUFFER_BYTES } from './runtime/sse-frame-scanner'
 export const MAX_SSE_BATCH_EVENTS = 128
 export const MAX_SSE_BATCH_BYTES = 512 * 1024
 // Batch parsed events for one short window before flushing so a token stream
@@ -33,58 +32,58 @@ export const MAX_SSE_BATCH_BYTES = 512 * 1024
 // or drop the batch without waiting for the window (see the read-loop finally).
 const SSE_EVENT_COALESCE_MS = 12
 
+type SseOwner = { streams: Map<string, SseControllerState>; dispose: () => void }
+const sseOwners = new WeakMap<WebContents, SseOwner>()
 
-const sseControllers = new Map<string, SseControllerState>()
-const observedSseOwners = new WeakSet<WebContents>()
-
-function stopSseState(state: SseControllerState): void {
-  state.stoppedByClient = true
-  state.ackWindow.rejectAll()
-  state.controller.abort()
-}
-
-function observeSseOwner(owner: WebContents): void {
-  if (observedSseOwners.has(owner)) return
-  observedSseOwners.add(owner)
-  const onDestroyed = (): void => {
-    for (const [streamId, state] of sseControllers) {
-      if (state.owner !== owner) continue
-      stopSseState(state)
-      sseControllers.delete(streamId)
+function observeSseOwner(owner: WebContents): SseOwner {
+  const existing = sseOwners.get(owner)
+  if (existing) return existing
+  const streams = new Map<string, SseControllerState>()
+  const stopAll = (): void => {
+    // Abort can synchronously trigger another subscription. Only stop the
+    // states that belonged to this document when the event was emitted.
+    for (const state of [...streams.values()]) state.controller.abort()
+  }
+  const onNavigation = (
+    details: { isMainFrame?: boolean; isSameDocument?: boolean },
+    _url: string, inPlace: boolean, mainFrame: boolean
+  ): void => {
+    if ((details.isMainFrame ?? mainFrame) === true && (details.isSameDocument ?? inPlace) === false) stopAll()
+  }
+  // Remote senders can still deliver a terminal just before destruction.
+  const onRemoteExpiry = (): void => {
+    for (const [streamId, state] of streams) {
+      sendSseMessage(owner, 'runtime:sse-error', {
+        streamId, code: 'remote_client_expired', threadId: state.threadId
+      })
     }
   }
-  ;(owner as WebContents & { once?: (event: 'destroyed', listener: () => void) => void })
-    .once?.('destroyed', onDestroyed)
-  if (isRemoteClientSender(owner)) {
-    // A remote sender expires when the browser's EventSource has been gone
-    // past the idle grace. 'remote:will-destroy' fires while send() still
-    // works, so push a terminal error per owned stream into the client buffer
-    // — the next attached EventSource delivers it and the renderer can
-    // resubscribe instead of waiting on a dead stream.
-    owner.once('remote:will-destroy', () => {
-      for (const [streamId, state] of sseControllers) {
-        if (state.owner !== owner) continue
-        sendSseMessage(owner, 'runtime:sse-error', {
-          streamId,
-          code: 'remote_client_expired',
-          threadId: state.threadId
-        })
-      }
-    })
-    // The remote event hub dropped this stream's buffered frames when its
-    // backlog overflowed. The renderer will resubscribe via the buffered
-    // remote_buffer_overflow terminal; stop the upstream subscription here so
-    // a dead stream cannot keep reading forever.
-    owner.on('remote:streams-overflowed', (streamIds: unknown) => {
-      if (!Array.isArray(streamIds)) return
-      for (const streamId of streamIds) {
-        const state = sseControllers.get(streamId)
-        if (!state || state.owner !== owner) continue
-        stopSseState(state)
-        sseControllers.delete(streamId)
-      }
-    })
+  const onOverflow = (ids: unknown): void => {
+    if (!Array.isArray(ids)) return
+    for (const id of ids) streams.get(id)?.controller.abort()
   }
+  owner.once?.('destroyed', stopAll)
+  if (isRemoteClientSender(owner)) {
+    owner.once('remote:will-destroy', onRemoteExpiry)
+    owner.on('remote:streams-overflowed', onOverflow)
+  } else {
+    owner.on?.('render-process-gone', stopAll)
+    owner.on?.('did-start-navigation', onNavigation)
+  }
+  const dispose = (): void => {
+    sseOwners.delete(owner)
+    owner.removeListener?.('destroyed', stopAll)
+    if (isRemoteClientSender(owner)) {
+      owner.removeListener('remote:will-destroy', onRemoteExpiry)
+      owner.removeListener('remote:streams-overflowed', onOverflow)
+    } else {
+      owner.removeListener?.('render-process-gone', stopAll)
+      owner.removeListener?.('did-start-navigation', onNavigation)
+    }
+  }
+  const entry = { streams, dispose }
+  sseOwners.set(owner, entry)
+  return entry
 }
 
 function sendSseMessage(wc: WebContents, channel: string, payload: unknown): boolean {
@@ -145,22 +144,6 @@ function parseSseData(raw: string): { data: unknown; event?: string; id?: string
   }
 }
 
-function takeSseBlock(buffer: string): { block: string; rest: string } | null {
-  const lf = buffer.indexOf('\n\n')
-  const crlf = buffer.indexOf('\r\n\r\n')
-  if (lf === -1 && crlf === -1) return null
-  if (crlf !== -1 && (lf === -1 || crlf < lf)) {
-    return {
-      block: buffer.slice(0, crlf),
-      rest: buffer.slice(crlf + 4)
-    }
-  }
-  return {
-    block: buffer.slice(0, lf),
-    rest: buffer.slice(lf + 2)
-  }
-}
-
 function coerceSsePayload(parsed: { data: unknown; event?: string; id?: string }): Record<string, unknown> {
   const payload: Record<string, unknown> =
     parsed.data && typeof parsed.data === 'object'
@@ -203,20 +186,28 @@ async function fetchSseWithStartTimeout(
     timedOut = true
     attempt.abort()
   }, timeoutMs)
-  const onAbort = (): void => {
-    attempt.abort()
-  }
-  signal.addEventListener('abort', onAbort, { once: true })
+  const clearDeadline = (): void => clearTimeout(timer)
+  signal.addEventListener('abort', clearDeadline, { once: true })
   try {
-    return await fetch(url, { signal: attempt.signal, headers })
+    // The deadline covers headers only. Keep the worker signal connected
+    // to fetch for the entire lifetime of the streaming response body.
+    return await fetch(url, { signal: AbortSignal.any([signal, attempt.signal]), headers })
   } catch (error) {
     if (timedOut) {
       throw new Error('sse start timeout')
     }
     throw error
   } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', onAbort)
+    clearDeadline()
+    signal.removeEventListener('abort', clearDeadline)
+  }
+}
+
+async function cancelBody(body: { cancel(): Promise<unknown> }): Promise<void> {
+  try {
+    await body.cancel()
+  } catch {
+    // The fetch abort may already have errored the reader.
   }
 }
 
@@ -233,41 +224,24 @@ export function registerRuntimeSseIpc(options: {
     assertTrustedWorkbenchSender(event, getMainWindow)
     assertRendererRuntimeReady()
     const wc = event.sender
-    observeSseOwner(wc)
     const request = sseStartPayloadSchema.parse(args)
-    const loadedSettings = await store.load()
-    const ensuredSettings = await ensureRuntime(loadedSettings)
-    let connectionSettings = ensuredSettings ?? loadedSettings
+    const ac = new AbortController()
     const requestedId = request.streamId?.trim() ?? ''
     const id = requestedId || randomUUID()
     // Exactly-once terminal signal. Every exit path must send either a
     // runtime:sse-error or runtime:sse-end so a subscribed renderer always
-    // receives a terminal and can clean up its IPC listeners. `stoppedByClient`
-    // (renderer-initiated stop, destroyed owner, or same-id resubscribe) is the
-    // only case where no terminal is required.
+    // receives a terminal and can clean up its IPC listeners. A cancelled
+    // subscription must never send a terminal to its replacement.
     let terminalSent = false
     const sendTerminal = (
       channel: 'runtime:sse-error' | 'runtime:sse-end',
       payload: Record<string, unknown>
     ): boolean => {
-      if (terminalSent) return true
+      if (terminalSent || ac.signal.aborted) return true
       terminalSent = true
       return sendSseMessage(wc, channel, payload)
     }
-    const existing = sseControllers.get(id)
-    if (existing) {
-      stopSseState(existing)
-      sseControllers.delete(id)
-    }
-    const ac = new AbortController()
-    const state: SseControllerState = {
-      controller: ac,
-      owner: wc,
-      stoppedByClient: false,
-      ackWindow: undefined as unknown as SseAckWindow,
-      threadId: request.threadId
-    }
-    state.ackWindow = new SseAckWindow(undefined, undefined, Date.now, (batchId) => {
+    const ackWindow = new SseAckWindow(undefined, undefined, Date.now, (batchId) => {
       // A single unacknowledged batch is fatal even when the window is not
       // full. Send an explicit terminal error before aborting so the renderer
       // can finish its subscription and clean up its IPC listeners, then tear
@@ -281,7 +255,27 @@ export function registerRuntimeSseIpc(options: {
       })
       ac.abort()
     })
-    sseControllers.set(id, state)
+    // Reserve the id before the first await, including during startup. An
+    // older start or worker unwinding later must not remove its successor.
+    const owner = observeSseOwner(wc)
+    const existing = owner.streams.get(id)
+    const state = { controller: ac, ackWindow, threadId: request.threadId }
+    owner.streams.set(id, state)
+    ac.signal.addEventListener('abort', () => {
+      ackWindow.rejectAll()
+      if (owner.streams.get(id) !== state) return
+      owner.streams.delete(id)
+      if (!owner.streams.size) owner.dispose()
+    }, { once: true })
+    existing?.controller.abort()
+    try {
+      const loadedSettings = await store.load()
+      if (!ac.signal.aborted) await ensureRuntime(loadedSettings)
+    } catch (error) {
+      ac.abort()
+      throw error
+    }
+    if (ac.signal.aborted) return { streamId: id }
     const acknowledgedBatches = request.acknowledgedBatches === true
 
     ;(async () => {
@@ -292,7 +286,7 @@ export function registerRuntimeSseIpc(options: {
       let notFoundRetries = 0
 
       try {
-        while (!state.stoppedByClient && !ac.signal.aborted) {
+        while (!ac.signal.aborted) {
           const seqBeforeAttempt = nextSinceSeq
           const runCursorBeforeAttempt = nextRunCursor
           try {
@@ -301,8 +295,10 @@ export function registerRuntimeSseIpc(options: {
             // reconnect so the stream follows the new URL/token while
             // retaining its sequence cursor.
             const latestSettings = await store.load()
+            if (ac.signal.aborted) return
             const latestEnsured = await ensureRuntime(latestSettings)
-            connectionSettings = latestEnsured ?? latestSettings
+            if (ac.signal.aborted) return
+            const connectionSettings = latestEnsured ?? latestSettings
             const base = getRuntimeBaseUrlForSettings(connectionSettings)
             const headers: Record<string, string> = { Accept: 'text/event-stream' }
             runtimeAuthHeaders(connectionSettings).forEach((value, key) => {
@@ -322,7 +318,9 @@ export function registerRuntimeSseIpc(options: {
               delete requestHeaders['Last-Event-ID']
             }
             const res = await fetchSseWithStartTimeout(url, requestHeaders, ac.signal, SSE_START_TIMEOUT_MS)
-            if (!res.ok || !res.body) {
+            if (ac.signal.aborted || !res.ok || !res.body) {
+              if (res.body) void cancelBody(res.body)
+              if (ac.signal.aborted) return
               if (isFatalSseStatus(res.status)) {
                 if (res.status === 404 && notFoundRetries < SSE_NOT_FOUND_RETRY_MAX) {
                   notFoundRetries += 1
@@ -334,7 +332,6 @@ export function registerRuntimeSseIpc(options: {
                   continue
                 }
                 if (!sendTerminal('runtime:sse-error', { streamId: id, status: res.status, ...(res.status === 404 ? { threadMissing: true } : {}) })) {
-                  state.stoppedByClient = true
                   ac.abort()
                   return
                 }
@@ -351,13 +348,7 @@ export function registerRuntimeSseIpc(options: {
             reconnectDelayMs = SSE_RECONNECT_BASE_MS
             notFoundRetries = 0
             const reader = res.body.getReader()
-            if (!sendSseMessage(wc, 'runtime:sse-open', { streamId: id })) {
-              state.stoppedByClient = true
-              ac.abort()
-              return
-            }
-            const dec = new TextDecoder()
-            let buffer = ''
+            const scanner = new SseFrameScanner()
 
             let pendingEvents: Record<string, unknown>[] = []
             let pendingBytes = 0
@@ -365,7 +356,7 @@ export function registerRuntimeSseIpc(options: {
             let flushChain: Promise<boolean> = Promise.resolve(true)
 
             const flushEvents = async (): Promise<boolean> => {
-              if (state.stoppedByClient || ac.signal.aborted) {
+              if (ac.signal.aborted) {
                 pendingEvents = []
                 pendingBytes = 0
                 return false
@@ -395,16 +386,16 @@ export function registerRuntimeSseIpc(options: {
               // flight, then advance the reconnect cursor on send. ACK remains
               // the renderer's per-batch flow signal, but a busy renderer no
               // longer stalls the upstream read loop one batch at a time.
-              if (batchId && !await state.ackWindow.waitForCapacity(ac.signal)) {
-                if (state.stoppedByClient || ac.signal.aborted) return false
+              if (batchId && !await ackWindow.waitForCapacity(ac.signal)) {
+                if (ac.signal.aborted) return false
                 throw new Error('sse renderer acknowledgement timeout')
               }
+              if (ac.signal.aborted) return false
               if (!sendSseMessage(wc, 'runtime:sse-event', {
                 streamId: id,
                 events: batch,
                 ...(batchId ? { batchId } : {})
               })) {
-                state.stoppedByClient = true
                 ac.abort()
                 return false
               }
@@ -412,9 +403,9 @@ export function registerRuntimeSseIpc(options: {
               // the send above. Registering the batch against an aborted
               // signal would leave a timer that later emits a stray
               // renderer_ack_timeout terminal for this stream id.
-              if (state.stoppedByClient || ac.signal.aborted) return false
+              if (ac.signal.aborted) return false
               if (batchId) {
-                state.ackWindow.registerSentBatch({
+                ackWindow.registerSentBatch({
                   batchId,
                   eventCount: batch.length,
                   signal: ac.signal
@@ -484,7 +475,6 @@ export function registerRuntimeSseIpc(options: {
                 // Never reconnect this worker with the rejected cursor. The
                 // renderer must replace its projection from /state first and
                 // then create a fresh subscription at the snapshot high-water.
-                state.stoppedByClient = true
                 ac.abort()
                 return false
               }
@@ -506,7 +496,7 @@ export function registerRuntimeSseIpc(options: {
                 pendingEvents.length > 0 &&
                 (pendingEvents.length >= MAX_SSE_BATCH_EVENTS || pendingBytes + bytes > MAX_SSE_BATCH_BYTES)
               ) {
-                if (!await flushPending()) return false
+                if (!await flushPending() || ac.signal.aborted) return false
               }
               pendingEvents.push(coerceSsePayload(parsed))
               pendingBytes += bytes
@@ -518,30 +508,32 @@ export function registerRuntimeSseIpc(options: {
               return true
             }
 
+            // A quiet stream may be blocked in read() indefinitely. Cancel it
+            // on abort, not just in finally after that read has completed.
+            const onAbort = (): void => {
+              clearCoalesceTimer()
+              pendingEvents = []
+              void cancelBody(reader)
+            }
+            ac.signal.addEventListener('abort', onAbort, { once: true })
             try {
-              while (true) {
+              if (!sendSseMessage(wc, 'runtime:sse-open', { streamId: id })) {
+                ac.abort()
+                return
+              }
+              while (!ac.signal.aborted) {
                 const { done, value } = await reader.read()
+                if (ac.signal.aborted) return
                 if (done) break
-                buffer += dec.decode(value, { stream: true })
-
-                let next: { block: string; rest: string } | null
-                while ((next = takeSseBlock(buffer)) !== null) {
-                  const block = next.block
-                  buffer = next.rest
-                  if (!await enqueueParsedEvent(block)) return
-                }
-                if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_FRAME_BUFFER_BYTES) {
-                  throw Object.assign(
-                    new Error(`SSE frame exceeds ${MAX_SSE_FRAME_BUFFER_BYTES} bytes`),
-                    { code: 'replay_stream_error' as const }
-                  )
+                for (const block of scanner.push(value)) {
+                  if (!await enqueueParsedEvent(block) || ac.signal.aborted) return
                 }
                 // The coalescing timer (or a batch limit) owns the send; the
                 // chain reports a failure from either path.
                 if (!await flushChain) return
               }
-              buffer += dec.decode()
-              const trailing = buffer.trim()
+              if (ac.signal.aborted) return
+              const trailing = scanner.finish()
               if (trailing) {
                 if (!await enqueueParsedEvent(trailing)) return
               }
@@ -559,14 +551,11 @@ export function registerRuntimeSseIpc(options: {
                 // Undeliverable batch: the reconnect replays it from the last
                 // sent sequence instead.
               }
-              try {
-                await reader.cancel()
-              } catch {
-                // Test doubles and already-closed readers may not support a
-                // cancellable body; there is nothing left to retain here.
-              }
+              ac.signal.removeEventListener('abort', onAbort)
+              if (!ac.signal.aborted) void cancelBody(reader)
+              reader.releaseLock?.()
             }
-            if (!state.stoppedByClient && !ac.signal.aborted) {
+            if (!ac.signal.aborted) {
               const madeProgress =
                 nextSinceSeq !== seqBeforeAttempt || nextRunCursor !== runCursorBeforeAttempt
               if (madeProgress) {
@@ -577,7 +566,6 @@ export function registerRuntimeSseIpc(options: {
               }
             }
           } catch (e) {
-            if (state.stoppedByClient) return
             if (ac.signal.aborted) {
               // Watchdog timeouts abort the subscription; do not convert that
               // teardown into an immediate in-process reconnect loop. The
@@ -599,7 +587,6 @@ export function registerRuntimeSseIpc(options: {
               message: msg,
               ...(errorCode ? { code: errorCode, threadId: request.threadId } : {})
             })) {
-              state.stoppedByClient = true
               ac.abort()
               return
             }
@@ -608,18 +595,11 @@ export function registerRuntimeSseIpc(options: {
           }
         }
       } finally {
-        state.ackWindow.rejectAll()
-        if (!terminalSent && !state.stoppedByClient && !ac.signal.aborted) {
-          sendTerminal('runtime:sse-end', { streamId: id })
-        }
-        if (sseControllers.get(id) === state) sseControllers.delete(id)
+        sendTerminal('runtime:sse-end', { streamId: id })
+        ac.abort()
       }
     })().catch((error) => {
       const message = error instanceof Error ? error.message : String(error)
-      if (!state.stoppedByClient) {
-        sendTerminal('runtime:sse-error', { streamId: id, message })
-      }
-      if (sseControllers.get(id) === state) sseControllers.delete(id)
       logError('sse', `SSE worker crashed for thread ${request.threadId}`, {
         message,
         streamId: id
@@ -632,16 +612,14 @@ export function registerRuntimeSseIpc(options: {
   ipcMain.handle('runtime:sse:ack', async (event, args: unknown) => {
     assertTrustedWorkbenchSender(event, getMainWindow)
     const acknowledgement = sseAckPayloadSchema.parse(args)
-    const state = sseControllers.get(acknowledgement.streamId)
-    if (!state || state.owner !== event.sender) return false
-    return state.ackWindow.acknowledge(acknowledgement.batchId)
+    const state = sseOwners.get(event.sender)?.streams.get(acknowledgement.streamId)
+    return state?.ackWindow.acknowledge(acknowledgement.batchId) ?? false
   })
 
   ipcMain.handle('runtime:sse:stop', async (event, streamId: unknown) => {
     assertTrustedWorkbenchSender(event, getMainWindow)
     const normalizedStreamId = streamIdSchema.parse(streamId)
-    const state = sseControllers.get(normalizedStreamId)
-    if (state?.owner === event.sender) stopSseState(state)
+    sseOwners.get(event.sender)?.streams.get(normalizedStreamId)?.controller.abort()
     return true
   })
 }

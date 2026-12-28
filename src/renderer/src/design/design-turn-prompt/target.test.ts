@@ -62,7 +62,7 @@ function workspaceState(artifacts: DesignArtifact[]): Pick<
     activeArtifactId: artifacts[0]?.id ?? null,
     artifacts,
     designContext: { designTarget: 'web' },
-    prepareHtmlTurn: vi.fn((_: string, options?: { artifactId?: string }) => {
+    prepareHtmlTurn: vi.fn(async (_: string, options?: { artifactId?: string }) => {
       const artifactId = options?.artifactId ?? 'fresh'
       return {
         artifactId,

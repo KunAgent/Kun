@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountDesktop, organization, slots, tasks, today } from './desktop-test-fixture'
 import { DesktopNoteSurface, type DesktopHostProps } from './host/desktop-host'
 import { toBatchTask } from './host/task-batch'
+import { parseTasks } from '../tasks'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -414,7 +415,7 @@ describe('DailyNotesDesktop', () => {
 
   it('keeps a saved task in Inbox when filing fails and does not retain its submitted draft', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1180 } as DOMRect)
-    const noteTask = { taskId: 'new-task', line: 0, parentLine: null, indent: 0, text: 'Saved task', done: false, quadrant: null }
+    const noteTask = { ...parseTasks('- [ ] Saved task')[0], taskId: 'new-task' }
     let markdown = ''
     const addTask = vi.fn<DesktopHostProps['operations']['addTask']>().mockResolvedValueOnce(null).mockImplementation(async () => {
       markdown = '- [ ] Saved task'

@@ -12,6 +12,7 @@ import { navigateMenu } from './MenuFlyout'
 import type { SelectionMenuProps } from './menu-types'
 
 export function SelectionMenu(props: SelectionMenuProps): ReactElement {
+  const more = Boolean(props.readingActions && !props.imageMode)
   const { t } = useTranslation('common')
   const [text, setText] = useState('')
   const typing = text.trim().length > 0
@@ -25,6 +26,7 @@ export function SelectionMenu(props: SelectionMenuProps): ReactElement {
     onReleaseSelection?.(); setText('')
   }
   useEffect(() => {
+    if (more) return // The compact reader owns Escape, including this disclosure.
     const escape = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing) return
       const target = event.target as HTMLElement | null
@@ -34,7 +36,7 @@ export function SelectionMenu(props: SelectionMenuProps): ReactElement {
     }
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)
-  }, [onDismiss, onReleaseSelection])
+  }, [more, onDismiss, onReleaseSelection])
   const rows = imageMode ? [] : typing ? quickActions.filter((action) => action.label.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase())) : quickActions
   const generated = [
     { enabled: !imageMode && props.infographicEnabled, run: props.onGenerateInfographic, label: 'writeInfographicGenerate', icon: ImageIcon },
@@ -42,10 +44,11 @@ export function SelectionMenu(props: SelectionMenuProps): ReactElement {
     { enabled: props.prototypeEnabled, run: props.onGeneratePrototype, label: 'writePrototypeGenerate', icon: AppWindow }
   ].filter((item) => item.enabled && item.run)
   // The four everyday moves sit on top as pills; the menu below keeps formatting and skills.
-  const strip = !typing && !imageMode && (canAsk || props.onQuoteSelection || props.onAnnotate)
+  const strip = !more && !typing && !imageMode && (canAsk || props.onQuoteSelection || props.onAnnotate || props.onHighlight)
   return <>
     {strip ? <SelectionActionStrip editEnabled={Boolean(editEnabled)} onAskEdit={canAsk ? props.onAskEdit : undefined}
       onAskChat={canAsk ? props.onAskChat : undefined} onQuoteSelection={props.onQuoteSelection} onAnnotate={props.onAnnotate}
+      readingActions={props.readingActions} onHighlight={props.onHighlight}
       onDone={() => onReleaseSelection?.()} /> : null}
     <div role="menu" aria-label={t('writeSelectionSkills')} onKeyDown={navigateMenu}>
       {!typing && !imageMode && formattingEnabled && <>
@@ -56,7 +59,13 @@ export function SelectionMenu(props: SelectionMenuProps): ReactElement {
         }} />}
         <div className="write-selection-menu-separator" />
       </>}
-      {!strip && !typing && !imageMode && props.onQuoteSelection && <>
+      {more && !typing && canAsk && props.onAskChat && !rows.some((row) => row.id === 'explain') && (
+        <MenuButton role="menuitem" className="write-selection-menu-row is-skill" data-selection-action="explain"
+          label={t('writeQuickActionExplain')} onActivate={() => {
+            props.onAskChat?.(t('writeQuickActionExplainPrompt')); onReleaseSelection?.()
+          }}><MessageCircleQuestion /><span>{t('writeQuickActionExplain')}</span></MenuButton>
+      )}
+      {!more && !strip && !typing && !imageMode && props.onQuoteSelection && <>
         <MenuButton role="menuitem" className="write-selection-menu-row" label={t('writeSelectionQuote')}
           onActivate={() => { props.onQuoteSelection?.(); onReleaseSelection?.() }}><MessageSquareQuote /><span>{t('writeSelectionQuote')}</span></MenuButton>
         <div className="write-selection-menu-separator" />
@@ -87,6 +96,6 @@ export function SelectionMenu(props: SelectionMenuProps): ReactElement {
       {editEnabled && <span><kbd>↵</kbd> {t('writeSelectionHintEdit')}</span>}
       <span><kbd>{editEnabled ? `${modifierLabel()}↵` : '↵'}</kbd> {t('writeSelectionHintChat')}</span><span><kbd>Esc</kbd> {t('writeSelectionHintClose')}</span>
     </div>}
-    {props.readOnlyNote && !typing && <div className="write-selection-menu-note"><LockKeyhole />{t('writeSelectionReadOnlyNote')}</div>}
+    {!more && props.readOnlyNote && !typing && <div className="write-selection-menu-note"><LockKeyhole />{t('writeSelectionReadOnlyNote')}</div>}
   </>
 }

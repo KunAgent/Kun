@@ -599,6 +599,7 @@
   "conversationExportDocumentSources": "情報源",
   "conversationExportDocumentAttachment": "添付ファイル",
   "copySuccess": "コピーされました",
+  "copyRetryHint": "コピーに失敗しました。もう一度押して再試行してください。",
   "copyFailed": "コピーに失敗しました",
   "interrupt": "停止",
   "toolCancel": "ツールを停止",

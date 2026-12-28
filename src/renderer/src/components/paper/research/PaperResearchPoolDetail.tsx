@@ -1,4 +1,5 @@
-import { useState, type ReactElement } from 'react'
+import { PaperAbstract } from '../reader/PaperAbstract'
+import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { paperCardUrl } from '../../../agent/paper-list-adapter'
 import type { ResearchPoolEntry } from '../../../paper/paper-research-pool'
@@ -16,7 +17,6 @@ export function PaperResearchPoolDetail({
   onFocusBlock: (blockId: string) => void
 }): ReactElement {
   const { t } = useTranslation('common')
-  const [fullAbstract, setFullAbstract] = useState(false)
   const url = paperCardUrl(entry)
   const authors = entry.authors.length > 4 ? `${entry.authors.slice(0, 4).join(', ')} +${entry.authors.length - 4}` : entry.authors.join(', ')
   const link = 'inline-flex h-6 items-center gap-1 rounded-md border border-ds-border-muted bg-ds-main px-2 text-[11.5px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink'
@@ -30,18 +30,7 @@ export function PaperResearchPoolDetail({
           {entry.recommended.reason}
         </p>
       ) : null}
-      {entry.abstract ? (
-        <p className="text-ds-muted">
-          <span className={fullAbstract ? '' : 'line-clamp-3'}>{entry.abstract}</span>
-          <button
-            type="button"
-            onClick={() => setFullAbstract((value) => !value)}
-            className="mt-0.5 text-[11.5px] font-medium text-[var(--ds-accent)] hover:underline"
-          >
-            {fullAbstract ? t('writePaperDiscoverShowLess') : t('writePaperDiscoverShowMore')}
-          </button>
-        </p>
-      ) : null}
+      {entry.abstract && <PaperAbstract text={entry.abstract} />}
       <div className="flex flex-wrap items-center gap-1.5">
         {entry.sources.map((source) => (
           <span key={source} className="rounded-full bg-ds-subtle px-2 py-px text-[11px] text-ds-muted">

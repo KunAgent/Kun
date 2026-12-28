@@ -23,14 +23,18 @@ describe('runtime execution-task retirement integration', () => {
     await runtime.threadStore!.upsert({ ...thread, turns: [createTurnRecord({ id: 'active-turn', threadId: thread.id, prompt: 'Work', status: 'running' })] })
     const context: ToolHostContext = { threadId: thread.id, turnId: 'active-turn', workspace: dataDir,
       approvalPolicy: 'auto', abortSignal: new AbortController().signal, awaitApproval: async () => 'allow' }
-    async function checkCatalog() {
-      const names = (await runtime.toolHost!.listTools(context)).map((tool) => tool.name)
-      expect(names).toEqual(expect.arrayContaining(['task_create', 'task_update', 'task_get', 'task_list']))
-      for (const name of ['todo_write', 'todo_list', 'TodoWrite', 'task_graph']) expect(names).not.toContain(name)
+    const requested = { ...context, executionTaskToolsRequested: true }
+    async function checkCatalog(turnId = context.turnId, always = false) {
+      const names = ['task_create', 'task_update', 'task_get', 'task_list']
+      const ordinary = (await runtime.toolHost!.listTools({ ...context, turnId })).map(tool => tool.name)
+      const explicit = (await runtime.toolHost!.listTools({ ...requested, turnId })).map(tool => tool.name)
+      expect(ordinary.filter(name => names.includes(name)).sort()).toEqual(always ? [...names].sort() : [])
+      expect(explicit).toEqual(expect.arrayContaining(names))
+      for (const name of ['todo_write', 'todo_list', 'TodoWrite', 'task_graph']) expect(explicit).not.toContain(name)
     }
     await checkCatalog()
     const result = await runtime.toolHost!.execute({ callId: 'atomic-create', toolName: 'task_create',
-      arguments: { title: 'Real runtime task', clientRequestId: 'stable' } }, context)
+      arguments: { title: 'Real runtime task', clientRequestId: 'stable' } }, requested)
     expect(result.item).toMatchObject({ kind: 'tool_result', isError: false })
     const router = buildRouter(runtime)
     const request = async (path: string, method = 'GET', body?: unknown, authorized = true) => {
@@ -49,8 +53,12 @@ describe('runtime execution-task retirement integration', () => {
     expect((await request(`/v1/threads/${thread.id}/todos`, 'DELETE')).status).toBe(410)
     expect((await request(`/v1/threads/${thread.id}`)).body).toMatchObject({ todos: { items: [{ content: 'Real runtime task' }] } })
     expect((await runtime.threadService.list())[0]?.todos?.items[0]?.content).toBe('Real runtime task')
-    await runtime.applyConfig!({ serve: { model: 'model-after' } })
+    await runtime.applyConfig!({ serve: { model: 'model-after' }, runtime: { executionTaskTools: 'always' } })
+    // ToolHost pins the registry for each active turn; only new turns see a reload.
     await checkCatalog()
+    await checkCatalog('opt-in-turn', true)
+    await runtime.applyConfig!({ runtime: { executionTaskTools: 'auto' } })
+    await checkCatalog('auto-turn')
     expect((await runtime.threadService.executionTasks.list(thread.id)).tasks).toHaveLength(1)
     const task = (await runtime.threadService.executionTasks.list(thread.id)).tasks[0]
     await runtime.threadService.executionTasks.update(thread.id, task.id,

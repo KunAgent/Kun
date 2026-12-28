@@ -520,6 +520,26 @@ describe('provider presets', () => {
     expect(profile.modelProfiles['MiniMax-M3']?.reasoning?.supportedEfforts).toEqual(['auto', 'off'])
   })
 
+  it('keeps DeepSeek V4.1 Flash multimodal on the vendor plans that serve it (#1513)', () => {
+    for (const presetId of ['baidu-qianfan', 'huaweicloud-maas']) {
+      const preset = getModelProviderPreset(presetId)
+      expect(preset).not.toBeNull()
+      expect(preset!.tokenPlan?.models).toContain('deepseek-v4.1-flash')
+      expect(preset!.tokenPlan?.modelProfiles?.['deepseek-v4.1-flash']).toMatchObject({
+        contextWindowTokens: 1_000_000,
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+        supportsToolCalling: true,
+        messageParts: ['text', 'image_url'],
+        reasoning: {
+          supportedEfforts: ['off', 'high', 'max'],
+          defaultEffort: 'max',
+          requestProtocol: 'deepseek-chat-completions'
+        }
+      })
+    }
+  })
+
   it('keeps OpenCode Go DeepSeek v4 profiles aligned with DeepSeek defaults (#658)', () => {
     const preset = getModelProviderPreset('opencode-go')
     expect(preset).not.toBeNull()

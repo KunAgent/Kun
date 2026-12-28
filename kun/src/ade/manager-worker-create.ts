@@ -25,6 +25,8 @@ import { checkHarnessAdmission } from '../harness/harness-admission.js'
 import { requestUserOnlyEscalation } from './escalation-approval.js'
 import { childSecurity } from '../adapters/tool/delegation-tool-context.js'
 import { workerWorkspaceSecurity } from './worker-security.js'
+import { intersectChildSecurity } from '../delegation/delegation-runtime-support.js'
+import { checkWorkerScopes, isUltraIntent, ultraSlots } from './ultra-worker-admission.js'
 import { waitForTaskWorkspaceSettlement } from '../workspace-tasks/task-workspace-settlement.js'
 import { reportWorkerCreated, reportLanguage } from './user-report.js'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
@@ -135,6 +137,12 @@ export class ManagerWorkerCreator {
         userReport: language === 'zh'
           ? '未创建 worker：任务工作区服务不可用，无法提供 worktree 隔离。'
           : 'Worker not created: task workspaces are unavailable, so worktree isolation cannot be provided.'
+      }
+    }
+    if (isolation === 'worktree' && !reused) {
+      try { this.deps.taskWorkspaces?.assertWorktreeCapacity?.() }
+      catch (error) {
+        return { ok: false, refusal: 'workspace_unavailable', userReport: error instanceof Error ? error.message : String(error) }
       }
     }
     const permission = clampPermission(
@@ -280,6 +288,20 @@ export class ManagerWorkerCreator {
           return { ok: false, refusal: 'worker_limit' as const, capacity: finalCapacity,
             userReport: workerLimitReport(finalCapacity, language) }
         }
+        const ultra = current && isUltraIntent(current)
+        if (current && (ultra || (current.payload.autopilotScopes === true && input.taskKind !== 'research'))) {
+          // A new dispatch may have arrived during checkout. Check under the same
+          // team mutex that publishes this worker, including pending reservations.
+          try {
+            const reservations = await checkWorkerScopes(this.deps, team.teamId, [input], { intentId: current.intentId, workerId })
+            if (ultra && !existingWorker && !ultraSlots(finalCapacity, reservations)) {
+              return { ok: false, refusal: 'worker_limit', capacity: finalCapacity,
+                userReport: 'Pending workers have reserved all remaining worker capacity.' }
+            }
+          } catch (error) {
+            return { ok: false, refusal: 'admission', userReport: error instanceof Error ? error.message : String(error) }
+          }
+        }
         const workspacePath = tws?.path ?? ctx.workspace
         const resolvedArtifactPath = input.taskKind === 'research'
           ? (input.artifactPath ? normalizeResearchArtifactPath(input.artifactPath) : null) ??
@@ -288,7 +310,10 @@ export class ManagerWorkerCreator {
         if (input.taskKind === 'research') {
           await mkdir(resolve(workspacePath, RESEARCH_ARTIFACT_DIR), { recursive: true }).catch(() => undefined)
         }
-        const baseSecurity = this.workerSecurity(childSecurity(toolContext), workspacePath)
+        const inherited = childSecurity(toolContext)
+        const baseSecurity = this.workerSecurity(ultra
+          ? intersectChildSecurity(inherited, { ...inherited, allowedWritePaths: input.context?.files })
+          : inherited, workspacePath)
         const security = input.taskKind === 'research'
           ? { ...baseSecurity, allowedWritePaths: [resolve(workspacePath, RESEARCH_ARTIFACT_DIR)] }
           : baseSecurity

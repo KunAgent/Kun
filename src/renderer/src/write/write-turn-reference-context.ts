@@ -10,6 +10,8 @@ import {
   type WriteOfficeDocumentContext,
   type WriteQuotedSelection
 } from './quoted-selection'
+import { normalizeWritePath } from './write-path-normalization'
+import { quoteRelativePath, rememberQuoteLocations } from './work-quote-locator'
 import type { WritePaperReference } from './write-paper-reference'
 
 export const MAX_WRITE_OFFICE_EXCERPT_BYTES = 5_000
@@ -351,6 +353,18 @@ export async function createWriteTurnReferenceAttachments(input: {
     }))
   }
   if (selections.length > 0) {
+    const root = normalizeWritePath(input.workspaceRoot)
+    const locations = new Map<string, string>()
+    const quotes = await Promise.all(selections.map(async (selection) => {
+      const reference = quoteReference(selection)
+      const relative = quoteRelativePath(root, selection.sourceFilePath)
+      if (relative) {
+        const id = await sha256Hex(JSON.stringify([root, relative]))
+        locations.set(id, relative)
+        reference.sourceId = id
+      }
+      return reference
+    }))
     attachments.push(await createAttachment({
       workspaceRoot: input.workspaceRoot,
       kind: 'work-reference-quotes',
@@ -359,11 +373,12 @@ export async function createWriteTurnReferenceAttachments(input: {
       reference: {
         kind: 'work-reference-quotes',
         schemaVersion: 1,
-        quotes: selections.map(quoteReference)
+        quotes
       },
       provenance: 'workspace-selection',
       now
     }))
+    rememberQuoteLocations(Array.from(locations, ([id, relative]) => [id, root, relative]))
   }
   if (retrieval?.snippets.length) {
     attachments.push(await createAttachment({

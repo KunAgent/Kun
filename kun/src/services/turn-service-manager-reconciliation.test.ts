@@ -205,9 +205,15 @@ describe('managed Runtime restart reconciliation', () => {
       turns: thread.turns.map((turn) => {
         if (turn.id !== test.started.turnId) return turn
         const { terminalCode: _terminalCode, ...legacy } = turn
-        return legacy
+        return { ...legacy, finishedAt: '2026-08-21T08:00:00.000Z' }
       })
     })
+
+    const readItems = vi.spyOn(test.sessionStore, 'loadItems')
+    await expect(test.recovered.reconcileManagerSettledInterruptions({
+      settledAfter: '2026-08-21T08:00:01.000Z'
+    })).resolves.toEqual([])
+    expect(readItems).not.toHaveBeenCalled()
 
     await expect(test.recovered.reconcileManagerSettledInterruptions())
       .resolves.toEqual([{

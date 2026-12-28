@@ -6,6 +6,7 @@ import { readToolPresentation } from '../../agent/tool-presentation'
 import { parseBackgroundSubagentCompletionNotice } from '@shared/background-subagent-notice'
 import { isBackgroundShellCommandBlock } from './message-timeline-tools'
 import { isSubagentBlock } from './message-timeline-process-grouping'
+import { verificationWait } from './verification-wait'
 
 export function processBlockIsAutoOpenPending(block: ChatBlock, processing: boolean): boolean {
   return (
@@ -115,6 +116,7 @@ export function ToolCancelButton({
 
   if (!cancellable || !onCancelToolCall) return null
   const stopping = requested || toolCancelRequested(block)
+  const label = stopping ? t('toolCancelling') : verificationWait(block) ? t('verificationCancel') : t('toolCancel')
   const handleClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     event.preventDefault()
     event.stopPropagation()
@@ -132,8 +134,8 @@ export function ToolCancelButton({
   return (
     <button
       type="button"
-      aria-label={stopping ? t('toolCancelling') : t('toolCancel')}
-      title={stopping ? t('toolCancelling') : t('toolCancel')}
+      aria-label={label}
+      title={label}
       aria-busy={stopping}
       disabled={stopping}
       onClick={handleClick}

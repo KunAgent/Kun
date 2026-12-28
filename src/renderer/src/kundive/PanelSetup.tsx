@@ -1,13 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, ChevronsUpDown, Cpu, Eye, ListFilter, RefreshCw, ShieldCheck } from 'lucide-react'
-import type { KundiveConfig, KundiveMode, KundiveModel, KundivePanelApi, KundivePermissions, KundiveSelection, KundiveWindow } from '@shared/kundive'
+import type { KundiveConfig, KundiveMode, KundiveModel, KundivePanelApi, KundivePermissions, KundiveSelection, KundiveTarget, KundiveWindow } from '@shared/kundive'
 import type { PanelLabels } from './panel-copy'
 
 export function recipient({ providerId, accountId, model }: KundiveSelection) {
   return [providerId, accountId, model].filter(Boolean).join(' / ')
 }
-export function targetLabel({ app, title, id }: KundiveWindow) {
-  return [app, title, `#${id}`].filter(Boolean).join(' · ')
+export function targetLabel({ app, title, id }: KundiveTarget & { id?: number }) {
+  return [app, title, id && `#${id}`].filter(Boolean).join(' · ')
 }
 export function ModelPicker({ config, model, select, setup, t }: {
   config: KundiveConfig; model?: KundiveModel; select: (s: KundiveSelection) => void; setup: () => void; t: PanelLabels
@@ -25,7 +25,7 @@ export function ModelPicker({ config, model, select, setup, t }: {
       {!!config.models.length && <>
         <label className="search"><ListFilter /><input type="search" placeholder={t.search} aria-label={t.search}
           value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <div className="results">
+        <div className="results setup-models">
           {!matches.length && <p>{t.none}</p>}
           {matches.map(item => {
             const { providerId, accountId, model: id } = item
@@ -42,26 +42,32 @@ export function ModelPicker({ config, model, select, setup, t }: {
   </div>
 }
 
-export function WindowPicker({ api, t, target, choose, disabled }: {
+export function WindowPicker({ api, t, target, choose, disabled, autoList, live }: {
+  autoList: boolean; live?: boolean
   api: KundivePanelApi; t: PanelLabels; target?: KundiveWindow; choose: (value?: KundiveWindow) => void; disabled: boolean
 }) {
   const [items, setItems] = useState<KundiveWindow[]>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  async function list() {
-    choose(undefined)
+  const requested = useRef(false)
+  const list = useCallback(async () => {
+    requested.current = true
     setItems(undefined)
     setBusy(true)
     setFailed(false)
-    try { setItems(await api.windows()) } catch { setFailed(true) } finally { setBusy(false) }
-  }
+    try { setItems(live ? await api.windows('live') : await api.windows()) } catch { setFailed(true) } finally { setBusy(false) }
+  }, [api, live])
+  useEffect(() => {
+    if (autoList && !disabled && !target && !requested.current) void list()
+  }, [autoList, disabled, target, list])
   return <div>
-    <button className="row" onClick={list} disabled={busy || disabled} aria-expanded={!!items}>
+    <button className="row setup-windows" onClick={() => { choose(undefined); void list() }} disabled={busy || disabled} aria-expanded={!!items}>
       <AppWindow /><span>{t.target}</span><strong>{target ? <bdi>{targetLabel(target)}</bdi> : t.list}</strong>
       {busy ? '…' : <RefreshCw />}
     </button>
     {failed && <p role="alert">{t.failed} · {t.check}</p>}
-    {items && <div className="drawer results">
+    {busy && <small role="status">{t.list}…</small>}
+    {items && <div className="drawer results setup-candidates">
       {!items.length && <p>{t.empty}</p>}
       {items.map(item => <button key={item.id} onClick={() => { choose(item); setItems(undefined) }}>
         <bdi>{targetLabel(item)}</bdi>

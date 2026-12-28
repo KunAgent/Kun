@@ -81,10 +81,14 @@ describe('composer source routes', () => {
     expect(selectSourceModel).toHaveBeenCalledTimes(1)
   })
 
-  it('reviews billing, model and agent changes but not an equivalent same-model switch', () => {
+  it('reviews identity and billing changes but permits a model change on the same account', () => {
     expect(sourceChange(profile, 'shared', key)).toMatchObject({ paid: true, confirm: true })
     expect(sourceChange(profile, 'shared', native)).toMatchObject({ agent: true, confirm: true })
-    expect(sourceChange(key, 'shared', { ...key, id: 'second' }).confirm).toBe(false)
+    const named = (accountId: string) => sourceForGroup({ ...api, providerId: 'ade-cred:native-login:slot', accountId },
+      'claude-code', 'Claude Code', [], '/repo', true)
+    expect(sourceChange(named('work'), 'shared', named('personal'))).toMatchObject({ agent: false, paid: false, confirm: true, isolated: true })
+    expect(sourceChange(named('work'), 'shared', named('work'), 'custom')).toMatchObject({ confirm: false, isolated: false })
+    expect(sourceChange(key, 'shared', { ...key, id: 'second' }).confirm).toBe(true)
     const [hit] = sourceMatches([profile, key], 'work CUSTOM')
     expect(sourceChange(key, 'shared', hit.source, hit.match)).toMatchObject({ next: 'custom', confirm: true })
     expect(sourceForGroup({ ...api, modelIds: [] }, 'kun', 'Kun', [], '', true).disabledReason).toBeTruthy()

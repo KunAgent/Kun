@@ -1,10 +1,12 @@
+import { orcaAvailable } from '../../extensions/orca-available'
 import { WRITE_DOCUMENT_PANEL_IDS, type WriteRightPanelId } from '../../write/write-right-panel-state'
 
 export type WriteRailBadge = { count: number; tone: 'accent' | 'neutral' }
 
 export type WriteRailItem = {
   id: WriteRightPanelId
-  group: 'primary' | 'secondary'
+  /** Space resources, tools of the open document, then shared tools. */
+  group: 'primary' | 'document' | 'secondary'
   badge?: WriteRailBadge
   running?: boolean
 }
@@ -25,19 +27,20 @@ export function resolveWriteRailItems({
   todoCount?: number
   documentTools: boolean
 }): WriteRailItem[] {
-  const primary = (id: WriteRightPanelId, count: number, tone: WriteRailBadge['tone']): WriteRailItem => ({
-    id, group: 'primary', ...(count > 0 ? { badge: { count, tone } } : {})
+  const counted = (id: WriteRightPanelId, count: number, tone: WriteRailBadge['tone'], group: WriteRailItem['group'] = 'primary'): WriteRailItem => ({
+    id, group, ...(count > 0 ? { badge: { count, tone } } : {})
   })
   const items: WriteRailItem[] = [
     { id: 'assistant', group: 'primary', ...(assistantRunning ? { running: true } : {}) },
-    primary('papers', paperCount, 'neutral'),
+    counted('papers', paperCount, 'neutral'),
     { id: 'artifacts', group: 'primary' },
-    primary('todos', todoCount, 'accent'),
+    counted('todos', todoCount, 'accent'),
     { id: 'notes', group: 'primary' },
-    { id: 'outline', group: 'primary' },
-    primary('review', reviewCount, 'accent'),
-    primary('references', referenceCount, 'neutral'),
+    { id: 'outline', group: 'document' },
+    counted('review', reviewCount, 'accent', 'document'),
+    counted('references', referenceCount, 'neutral', 'document'),
     { id: 'mcpSkills', group: 'secondary' },
+    ...(orcaAvailable() ? [{ id: 'orca', group: 'secondary' } as const] : []),
     { id: 'usage', group: 'secondary' }
   ]
   return documentTools ? items : items.filter((item) => !WRITE_DOCUMENT_PANEL_IDS.has(item.id))

@@ -50,3 +50,15 @@ export const gitCommitMessagePayloadSchema = z
     stageAll: z.boolean().optional()
   })
   .strict()
+
+const writingPaths = z.array(repositoryPath).min(1).max(100)
+const objectId = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/)
+const branch = z.string().min(1).max(1024)
+export const writingVersionSchema = z.discriminatedUnion('action', [
+  z.object({ workspaceRoot, action: z.literal('review'), paths: writingPaths }).strict(),
+  z.object({ workspaceRoot, action: z.literal('commit'), paths: writingPaths, message: trimmedString(4000),
+    stamp: z.object({ branch, head: objectId.nullable(), tree: objectId }).strict() }).strict(),
+  z.object({ workspaceRoot, action: z.literal('history'), path: repositoryPath }).strict(),
+  z.object({ workspaceRoot, action: z.literal('show'), path: repositoryPath, sha: objectId }).strict(),
+  z.object({ workspaceRoot, action: z.enum(['fetch', 'push']), branch, head: objectId, remote: branch }).strict()
+])

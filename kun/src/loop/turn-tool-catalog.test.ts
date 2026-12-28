@@ -1,8 +1,43 @@
+import { createHash } from 'node:crypto'
+import { buildToolCatalogFingerprint, toolCatalogDigest } from '../cache/tool-catalog-fingerprint.js'
 import { describe, expect, it } from 'vitest'
 import type { ListedTool } from './turn-tool-catalog.js'
 import { TurnToolCatalogFreezer } from './turn-tool-catalog.js'
 
 describe('TurnToolCatalogFreezer', () => {
+  it('keeps legacy hashes, reuses immutable snapshots and rechecks nested live changes', () => {
+    const live = [tool('write'), tool('read', { path: { type: 'string' } })]
+    const { tools, snapshot } = new TurnToolCatalogFreezer().resolve('t', 'u', live)
+    const legacy = [
+      { name: 'read', description: 'read tool', inputSchema: { properties: { path: { type: 'string' } }, type: 'object' } },
+      { name: 'write', description: 'write tool', inputSchema: { properties: {}, type: 'object' } }
+    ]
+    const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16)
+    expect(snapshot.fingerprint).toBe(hash(legacy))
+    expect(snapshot.toolHashes.read).toBe(hash(legacy[0]))
+    expect(Object.isFrozen(tools[1].inputSchema.properties)).toBe(true)
+    expect(toolCatalogDigest(tools)).toBe(snapshot.fingerprint)
+    expect(toolCatalogDigest(live)).toBe(snapshot.fingerprint)
+    Object.assign(live[1].inputSchema.properties as object, { newField: true })
+    expect(toolCatalogDigest(live)).not.toBe(snapshot.fingerprint)
+    expect(buildToolCatalogFingerprint(tools)).toEqual(snapshot)
+  })
+
+  it('checks membership on every digest, even on a reused array or a mixed mutable catalog', () => {
+    const { tools } = new TurnToolCatalogFreezer().resolve('t', 'u', [tool('a'), tool('b')])
+    const list = [...tools]
+    const initial = toolCatalogDigest(list)
+    expect(toolCatalogDigest([...list])).toBe(initial)
+    list.pop()
+    expect(toolCatalogDigest(list)).not.toBe(initial)
+    list.push(tool('b'))
+    expect(toolCatalogDigest(list)).toBe(initial)
+    list[1].inputSchema.properties = { changed: true }
+    expect(toolCatalogDigest(list)).not.toBe(initial)
+    list[1] = tools[1]
+    expect(toolCatalogDigest(list)).toBe(initial)
+  })
+
   it('deep-freezes schemas within a turn and reports drift once per live version', () => {
     const freezer = new TurnToolCatalogFreezer()
     const tools = [tool('read', { path: { type: 'string' } })]

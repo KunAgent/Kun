@@ -36,6 +36,25 @@ function toolCall(id: string, argument: string): TurnItem {
 }
 
 describe('applyRequestHistoryHygiene cumulative tool-result budget', () => {
+  it.each([false, true])('honors zero protected results (multiple turns: %s)', multiple => {
+    const items = Array.from({ length: 5 }, (_, i) => ({ ...toolResult(String(i), '汉'.repeat(80)),
+      turnId: multiple ? `turn_${i}` : 'turn_1' }))
+    const result = applyRequestHistoryHygiene(items, { keepRecentToolResults: 0, maxCumulativeToolResultTokens: 100 })
+    expect(JSON.stringify(result[0])).toContain('cache hygiene: older')
+    expect(result.at(-1)).toEqual(items.at(-1))
+    expect(items[0]).toMatchObject({ output: '汉'.repeat(80) })
+  })
+
+  it('keeps the error and final status past an oversized line', () => {
+    const text = '汉'.repeat(900) + '\nerror TS1001\nexit 1'
+    const [result] = applyRequestHistoryHygiene([toolResult('log', text)], {
+      maxToolResultBytes: 512, maxToolResultTokens: 128
+    })
+    if (result.kind !== 'tool_result') throw new Error('missing result')
+    expect(result.output).toContain('error TS1001\nexit 1')
+    expect(Buffer.byteLength(String(result.output))).toBeLessThanOrEqual(512)
+  })
+
   it('preserves the current source page atomically', () => {
     const source = toolResult('read', {
       content: 'x'.repeat(10_000),

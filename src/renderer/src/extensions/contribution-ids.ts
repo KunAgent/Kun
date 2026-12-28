@@ -1,5 +1,6 @@
 import { ContributionIdSchema } from '@kun/extension-api'
 import { isRemoteWeb } from '../lib/remote-mobile'
+import { orcaAvailable } from './orca-available'
 
 export const BUILTIN_RIGHT_PANEL_IDS = {
   plan: 'builtin:right-panel-plan',
@@ -14,6 +15,7 @@ export const BUILTIN_RIGHT_PANEL_IDS = {
   canvas: 'builtin:right-panel-canvas',
   subagents: 'builtin:right-panel-subagents',
   mcpSkills: 'builtin:right-panel-mcp-skills',
+  orca: 'builtin:right-panel-orca',
   providerQuotas: 'builtin:right-panel-provider-quotas',
   agentPerspective: 'builtin:right-panel-agent-perspective',
   graph: 'builtin:right-panel-graph',
@@ -26,6 +28,7 @@ export const BUILTIN_RIGHT_PANEL_IDS = {
   appSurface: 'builtin:right-panel-app-surface',
   colab: 'builtin:right-panel-colab',
   agentMemory: 'builtin:right-panel-agent-memory',
+  kunDaily: 'builtin:right-panel-kun-daily',
   roomAutomations: 'builtin:right-panel-room-automations'
 } as const
 
@@ -83,6 +86,7 @@ export function isRightPanelContributionId(value: unknown): value is RightPanelC
   return typeof value === 'string' &&
     (value !== BUILTIN_RIGHT_PANEL_IDS.wardrobe || isRemoteWeb()) &&
     (value !== BUILTIN_RIGHT_PANEL_IDS.simulator || !isRemoteWeb()) &&
+    (value !== BUILTIN_RIGHT_PANEL_IDS.orca || orcaAvailable()) &&
     (BUILTIN_RIGHT_PANEL_ID_SET.has(value) || isExtensionContributionId(value) || isWorkerSessionTabId(value))
 }
 

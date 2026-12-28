@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { AgentRose } from './AgentRose'
+import { TurnStatusIcon } from './TurnStatusIcon'
 import { ApprovalActions } from './ApprovalActions'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'
@@ -52,7 +52,7 @@ export function TimelineApprovalCard({ block, allowThreadActions }: {
       <div className="flex min-w-0 items-center gap-3">
         <ApprovalKindIcon kind={kind.kind} size="sm" />
         <p className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ds-ink">{title}</p>
-        {live ? <AgentRose state="waiting" motionKey={block.turnId} /> : null}
+        {live ? <TurnStatusIcon state="waiting" /> : null}
         {showActions && !live ? null : (
           <span
             role={live ? 'status' : undefined}

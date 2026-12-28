@@ -180,21 +180,6 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
   text-decoration: var(--shiki-dark-text-decoration, inherit) !important;
 }
 
-.ds-markdown .ds-code-block-fade {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2.6rem;
-  border: 0;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--ds-pre-bg) 0%, transparent) 0%,
-    color-mix(in srgb, var(--ds-pre-bg) 84%, transparent) 68%,
-    var(--ds-pre-bg) 100%
-  );
-}
-
 .ds-markdown table {
   width: 100%;
   border-collapse: collapse;

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RotateCcw } from 'lucide-react'
-import { KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
+import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 import type { Room } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
@@ -112,13 +111,13 @@ export function RoomDirectModelPicker({ room, onSaved, onBusyChange, agentRevisi
       renderFooter={(close) => <div className="direct-model-panel-footer">
         <p>{t('directConversationModelHelp')}</p>
         {onModels ? <button type="button" onClick={() => { close(); onModels() }}>
-          <SlidersHorizontal size={13} aria-hidden="true" />{t('directModelAgentDefaults')}
+          <SlidersHorizontal size={14} aria-hidden="true" />{t('directModelAgentDefaults')}
         </button> : null}
       </div>} />}
     {error ? <div className="direct-composer-model-error" role="alert">
       <span title={error}>{error}</span>
       <button type="button" disabled={busy || loading} aria-label={t('directCreationModelsRefresh')} title={t('directCreationModelsRefresh')}
-        onClick={() => void refresh()}><RotateCcw size={12} aria-hidden="true" /></button>
+        onClick={() => void refresh()}><RotateCcw size={14} aria-hidden="true" /></button>
     </div> : null}
   </div>
 }

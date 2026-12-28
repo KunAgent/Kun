@@ -100,6 +100,10 @@ describe('buildMemoryMarkdownExport', () => {
           disabledAt: '2026-07-03T00:00:00.000Z'
         },
         {
+          id: 'mem_damaged', content: '[unresolved]', scope: 'user', timelineUnresolved: true,
+          createdAt: '2026-07-02T00:00:00.000Z', updatedAt: '2026-07-02T00:00:00.000Z'
+        },
+        {
           id: 'mem_deleted',
           content: '不要导出',
           scope: 'user',
@@ -119,6 +123,7 @@ describe('buildMemoryMarkdownExport', () => {
     expect(markdown).toContain('## 偏好')
     expect(markdown).toContain('[2026-07-02] - 偏好: 喜欢 TypeScript。 [disabled] (workspace: /tmp/kun)')
     expect(markdown).not.toContain('不要导出')
+    expect(markdown).not.toContain('[unresolved]')
   })
 
   it('uses a dated default export filename', () => {

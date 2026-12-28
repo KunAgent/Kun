@@ -8,6 +8,7 @@ describe('Rooms assistant desktop bridge endpoints', () => {
     ['/v1/rooms/room/read', 'POST'],
     ['/v1/rooms/room/result-inbox?limit=30', 'GET'],
     ['/v1/rooms/room/files?legacy_cursor=start', 'GET'],
+    ['/v1/rooms/room/reminders/preview', 'POST'],
     ['/v1/rooms/room/reminders/reminder/pause', 'POST'],
     ['/v1/rooms/room/reminders/reminder/resume', 'POST'],
     ['/v1/agents/agent/commitments', 'POST'],
@@ -19,6 +20,7 @@ describe('Rooms assistant desktop bridge endpoints', () => {
   it.each([
     ['/v1/rooms/room/messages/message/context', 'POST'],
     ['/v1/rooms/room/result-inbox', 'DELETE'],
+    ['/v1/rooms/room/reminders/preview', 'GET'],
     ['/v1/rooms/room/reminders/reminder/pause', 'GET'],
     ['/v1/agents/agent/artifacts/artifact/export', 'POST']
   ])('does not broaden methods for %s', (path, method) => {

@@ -19,6 +19,9 @@ const requestBase = { contractVersion, requestId }
 
 export const AnyComputerUseBridgeRequest = z.discriminatedUnion('operation', [
   z.object({ ...requestBase, operation: z.literal('ready') }).strict(),
+  z.object({ contractVersion: z.literal(COMPUTER_USE_BRIDGE_CONTRACT_VERSION), requestId,
+    operation: z.literal('inspect_controls'), sessionId: z.string().min(1).max(128),
+    app: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(180) }).strict(),
   z.object({ ...requestBase, operation: z.literal('capture'), ...contextFields }).strict(),
   z.object({ ...requestBase, operation: z.literal('screen_size'), ...contextFields }).strict(),
   z.object({ ...requestBase, operation: z.literal('cursor_position'), ...contextFields }).strict(),

@@ -296,9 +296,7 @@ export function assertGrokGrpcStatus(
   if (!Number.isFinite(status) || status === 0) return
   const message = rawMessage?.trim() ?? ''
   if (status === 7 || status === 16) {
-    throw new Error(
-      'Grok billing rejected the existing login. Reconnect Grok or run `grok login`; some accounts also require a grok.com browser session.'
-    )
+    throw new ProviderQuotaAuthorizationError(401)
   }
   if (status === 9 && /^no personal team\.?$/iu.test(message)) {
     throw new Error('Grok team quota is unavailable from the current billing API.')

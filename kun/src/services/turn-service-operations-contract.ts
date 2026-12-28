@@ -45,8 +45,11 @@ export interface TurnServiceOperations {
     runtimeContext?: InternalTurnRuntimeContext
     /** Atomically bind an automatic restart continuation to its proven failed source. */
     expectedLatestFailedTurnId?: string
+    /** Fail closed on changes to the reviewed Agent route or permissions while waiting. */
+    expectedRecoveryRevision?: number
     /** Revalidate delayed goal continuations inside the admission fence. */
     expectedGoalRevision?: string
+    sessionWatch?: { origin: NonNullable<Turn['sessionWatch']>; check: (current: import('../contracts/threads.js').ThreadRecord) => Promise<void> }
     /** Runs only for a newly admitted turn, never for an idempotent replay. */
     onAdmitted?: (response: StartTurnResponse) => void | Promise<void>
   } ): Promise<StartTurnResponse>;

@@ -58,6 +58,8 @@ export type DelegatedSessionPreparation = {
   generation: number
   route: DelegatedSessionRoute
   priorHistoryDigest: string
+  /** Transient receiving-window hint; not route identity or persisted session state. */
+  targetWindowTokens?: number
   synchronizedInstructionDigest?: string
   /** Current instruction digest, committed only after a delivered turn. */
   instructionDigest?: string

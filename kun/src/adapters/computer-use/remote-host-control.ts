@@ -57,6 +57,17 @@ export class RemoteHostController implements HostControlController {
     return asScreenshot(await this.request({ operation: 'capture', ...requestContext(context) }, context?.signal))
   }
 
+  async inspectControls(app: string, title: string, context: HostActionContext) {
+    if (!context.sessionId) throw Error('missing session')
+    const result = await this.request({ operation: 'inspect_controls', app, title, sessionId: context.sessionId }, context.signal)
+    if (!Array.isArray(result) || result.length > 60) throw Error('invalid controls')
+    return result.map(item => {
+      if (typeof item?.label !== 'string' || item.label.length > 100 || typeof item.role !== 'string' ||
+        item.role.length > 48 || typeof item.enabled !== 'boolean') throw Error('invalid control')
+      return { role: item.role as string, label: item.label as string, enabled: item.enabled as boolean }
+    })
+  }
+
   async screenSize(context?: HostActionContext): Promise<{ width: number; height: number }> {
     return asScreenSize(await this.request({ operation: 'screen_size', ...requestContext(context) }, context?.signal))
   }

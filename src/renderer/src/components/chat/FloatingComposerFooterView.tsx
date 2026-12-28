@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { summarizeThreadMoney, type MoneySummaryItem } from '../../hooks/use-thread-usage'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import { CodeTourReplayButton } from '../code-tour/CodeTourReplayButton'
@@ -134,6 +135,22 @@ export function FloatingComposerFooterView({
     locale: usageLocale
   }) : []
 
+  // Only the glanceable numbers stay on the line; the rest is in its tooltip.
+  const hiddenDetails = threadUsage ? [
+    ...moneyItems.map((item) => t(item.kind === 'actual' ? 'usagePanelReportedCost' : 'usagePanelApiEstimate', { value: item.value })),
+    timingThreadUsage?.avgTtftMs != null
+      ? `${t('sessionUsageFooterTtft', { ttft: formatTtftSeconds(timingThreadUsage.avgTtftMs) ?? '-' })} · ${
+          t(agentBilled ? 'agentUpdate.usageTimingByAgent' : 'sessionUsageAvgMetricsTitle')}`
+      : '',
+    moneyItems.length === 0 && threadUsage.totalTokens > 0
+      ? agentBilled
+        ? `${t('agentUpdate.usageBilledByAgent')} · ${t('agentUpdate.usageBilledByAgentTitle')}`
+        : t('sessionUsagePriceUnavailableTitle', {
+            defaultValue: 'The provider did not report a cost and this model has no trusted local price.'
+          })
+      : ''
+  ].filter(Boolean) : []
+
   return (
     <div className="ds-composer-footer ds-no-drag">
       <div className="ds-composer-footer-left">
@@ -141,7 +158,7 @@ export function FloatingComposerFooterView({
           <FloatingComposerUsageHistory
             title={
               threadUsage
-                ? t(
+                ? [t(
                     threadUsage.lastTurnCacheHitRate != null
                       ? 'sessionUsageDetailsTitleWithLatestCache'
                       : 'sessionUsageDetailsTitle',
@@ -154,13 +171,13 @@ export function FloatingComposerFooterView({
                       miss: formatCompactNumber(threadUsage.cacheMissTokens),
                       turns: threadUsage.turns
                     }
-                  )
+                  ), ...hiddenDetails].join('\n')
                 : activeThreadId
                   ? t('sessionUsageUnavailable')
                   : t('usageHistoryOpen')
             }
           >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.9} />
+            <BarChart3 className="h-4 w-4 shrink-0" strokeWidth={2} />
             {threadUsage ? (
               <>
                 <span
@@ -173,25 +190,11 @@ export function FloatingComposerFooterView({
                 </span>
                 {latestCacheHitRate != null ? (
                   <span className="ds-composer-usage-metric ds-composer-usage-cache shrink-0 tabular-nums">
-                    <span className="ds-composer-usage-cache-indicator" aria-hidden="true" />
                     <AnimatedCacheValue
                       value={t('sessionUsageFooterCache', {
                         cache: formatPercent(latestCacheHitRate)
                       })}
                     />
-                  </span>
-                ) : null}
-                <span className="ds-composer-usage-metric ds-composer-usage-turns shrink-0 tabular-nums">
-                  {t('sessionUsageFooterTurns', { turns: threadUsage.turns })}
-                </span>
-                {timingThreadUsage?.avgTtftMs != null ? (
-                  <span
-                    className="ds-composer-usage-metric ds-composer-usage-ttft shrink-0 tabular-nums"
-                    title={t(agentBilled ? 'agentUpdate.usageTimingByAgent' : 'sessionUsageAvgMetricsTitle')}
-                  >
-                    {t('sessionUsageFooterTtft', {
-                      ttft: formatTtftSeconds(timingThreadUsage.avgTtftMs) ?? '-'
-                    })}
                   </span>
                 ) : null}
                 {timingThreadUsage?.avgTokensPerSecond != null ? (
@@ -206,23 +209,6 @@ export function FloatingComposerFooterView({
                 ) : null}
                 {moneyItems.length > 0 ? (
                   <ComposerUsageMoneyMetric items={moneyItems} t={t} />
-                ) : threadUsage.totalTokens > 0 && agentBilled ? (
-                  <span
-                    className="ds-composer-usage-metric ds-composer-usage-money shrink-0"
-                    data-session-usage-agent-billed="true"
-                    title={t('agentUpdate.usageBilledByAgentTitle')}
-                  >
-                    {t('agentUpdate.usageBilledByAgent')}
-                  </span>
-                ) : threadUsage.totalTokens > 0 ? (
-                  <span
-                    className="ds-composer-usage-metric ds-composer-usage-money shrink-0"
-                    title={t('sessionUsagePriceUnavailableTitle', {
-                      defaultValue: 'The provider did not report a cost and this model has no trusted local price.'
-                    })}
-                  >
-                    {t('sessionUsagePriceUnavailable', { defaultValue: 'Price unavailable' })}
-                  </span>
                 ) : null}
               </>
             ) : activeThreadId ? (
@@ -236,6 +222,7 @@ export function FloatingComposerFooterView({
                 {t('usageHistoryTitle')}
               </span>
             )}
+            <ChevronDown className="ds-usage-chevron" size={13} aria-hidden="true" />
           </FloatingComposerUsageHistory>
         ) : null}
         {context.emptyTaskLayout && context.taskSurface === 'code' ? <CodeTourReplayButton /> : null}

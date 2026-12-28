@@ -13,6 +13,7 @@ import { commitProviderConfiguration, loadProviderConfiguration,
   previewProviderConfiguration } from '../lib/provider-configuration-client'
 import { textInputClass, providerSelectControlClass } from './settings-section-providers-controls'
 import { settingsButtonClass } from './settings-button'
+import { deletionErrorDestination, offerProviderReference, type ProviderReferenceDestination } from './provider-deletion'
 
 type T = (key: string, options?: Record<string, unknown>) => string
 
@@ -20,7 +21,11 @@ function modelProviderConnections(snapshot: ProviderConfigurationSnapshot): Prov
   return { ...snapshot, connections: snapshot.connections.filter((connection) => !harnessOwnsAccountKind(connection.kind)) }
 }
 
-export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; activeProviderId?: string }) {
+export function ProviderConfigurationPanel({ t, activeProviderId, openProviderReference }: {
+  t: T
+  activeProviderId?: string
+  openProviderReference: (destination: ProviderReferenceDestination) => void
+}) {
   const [open, setOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<ProviderConfigurationSnapshot>()
   const [search, setSearch] = useState('')
@@ -41,6 +46,22 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
     try { await action() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }
+  const runTransaction = (operations: ProviderConfigurationOperation[], action: () => Promise<void>) => run(async () => {
+    const removal = operations.find((op) => op.kind === 'remove-connection')
+    if (!removal) return action()
+    try {
+      await action()
+    } catch (cause) {
+      // Preview must not mutate product settings. Offer the owner of the
+      // binding, including when a new reference appears just before commit.
+      setPreview(undefined)
+      const destination = deletionErrorDestination(cause instanceof Error ? cause.message : String(cause))
+      if (!destination) return setError(t('modelProviderDeleteFailed'))
+      const name = snapshot?.connections.find((item) => item.id === removal.connectionId)?.name || removal.connectionId
+      await offerProviderReference({ t, name, destination, open: openProviderReference })
+        .catch(() => setError(t('modelProviderDeleteFailed')))
+    }
+  })
   useEffect(() => { if (open) void run(reload) }, [open])
   useEffect(() => {
     if (!snapshot) return
@@ -126,7 +147,7 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
           <ProviderStaleModels key={`stale-${selected}`} snapshot={snapshot} connectionId={selected} disabled={busy} t={t}
             review={(operations) => void run(() => review(operations))} />
           <ProviderRemovalActions key={selected} snapshot={snapshot} connectionId={selected} disabled={busy} t={t}
-            review={(operations) => void run(() => review(operations))} />
+            review={(operations) => void runTransaction(operations, () => review(operations))} />
           <ProviderTemplateActions snapshot={snapshot} connectionId={selected} disabled={busy} review={(operations) => void run(() => review(operations))} />
           <ProviderAdvancedFields kind={connection.kind} draft={draft} edit={edit} baseUrl={connection.baseUrl} sources={snapshot.fieldSources[selected]} disabled={busy} />
           <div><button className={settingsButtonClass()} disabled={busy} onClick={() => void run(() => review([
@@ -161,7 +182,7 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
         {preview.remaps ? <pre className="max-h-32 overflow-auto text-[11px]">{JSON.stringify(preview.remaps, null, 2)}</pre> : null}
         {preview.secretSlots?.length ? <p>{t('providerConfiguration.secretSlots', { count: preview.secretSlots.length })}</p> : null}
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-[11px]">{JSON.stringify(preview.operations, null, 2)}</pre>
-        <button className={settingsButtonClass({ variant: 'primary' })} disabled={busy} onClick={() => void run(apply)}>{t('providerConfiguration.apply')}</button>
+        <button className={settingsButtonClass({ variant: 'primary' })} disabled={busy} onClick={() => void runTransaction(preview.operations, apply)}>{t('providerConfiguration.apply')}</button>
       </div> : null}
       {busy ? <p role="status">{t('providerConfiguration.working')}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}

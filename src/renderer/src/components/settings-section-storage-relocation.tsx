@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import { settingsButtonClass } from './settings-button'
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FolderOpen, HardDrive, LoaderCircle, RotateCcw } from 'lucide-react'
@@ -63,7 +64,7 @@ export function StorageRelocationSettingsSection(): React.JSX.Element {
   }
 
   const restore = async (): Promise<void> => {
-    if (!window.confirm(t('storageRelocationRestoreConfirm'))) return
+    if (!await confirmDialog(t('storageRelocationRestoreConfirm'), undefined, t('storageRelocationRestore'))) return
     setBusy(true)
     setError('')
     try {

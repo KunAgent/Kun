@@ -4,6 +4,9 @@
 // Unified Code + ADE desktop smoke on an isolated profile. Real Electron,
 // preload, main, and Kun runtime are exercised with offline model/Agent stubs.
 //   node scripts/smoke-development-ade.cjs [--compiled-renderer] [--timeout-ms 120000]
+//   --canvas-only exercises the desktop infinite canvas and its PTY/webview.
+//   Add --connections-only to run same-guest authorization and real workspace edits.
+//   --canvas-test-focus is only for the disposable offscreen connection fixture.
 //   --workers-only runs just the Collaboration list + worker tab flow.
 // Screenshots and report.json land under dist/ade-desktop-smoke.
 // The worker fixture exercises cancel and allow in the real protected
@@ -176,12 +179,22 @@ async function main() {
     await writeFile(join(home, '.claude', '.credentials.json'),
       JSON.stringify({ claudeAiOauth: { accessToken: 'ade-smoke' } }))
 
-    modelFixture = await startModelFixture(MODEL, roomsHarnessOnly ? { workspaceRoot } : {})
+    const canvasStyle = process.argv.includes('--canvas-only') && process.argv.includes('--connections-only')
+      ? join(workspaceRoot, 'canvas-preview.css') : undefined
+    if (canvasStyle) await writeFile(canvasStyle, '#details { width: 156px; height: 48px; }\n', { flag: 'wx' })
+    modelFixture = await startModelFixture(MODEL, roomsHarnessOnly ? { workspaceRoot } : { canvasStyle })
     const settings = { ...desktopSmokeSettings(runtimePort, workspaceRoot, realProfile),
       locale: visualLocale, theme: visualTheme, initialSetupCompleted: true }
     settings.agents.kun.baseUrl = modelFixture.baseUrl
     settings.agents.kun.apiKey = 'ade-desktop-offline-fixture'
     settings.agents.kun.model = MODEL
+    if (process.argv.includes('--canvas-only')) {
+      // A disposable profile and loopback-only fixture. Production settings are untouched.
+      settings.agents.kun.browserUse = { enabled: true, mode: 'local-development' }
+      settings.agents.kun.sandboxMode = 'workspace-write'
+      settings.agents.kun.approvalReviewer = 'user'
+      settings.agents.kun.approvalPolicy = 'on-request'
+    }
     if (protectedApprovalOnly) Object.assign(settings.agents.kun, {
       approvalPolicy: 'always', approvalReviewer: 'user', sandboxMode: 'workspace-write'
     })
@@ -303,6 +316,10 @@ async function main() {
       assertions = await runTaskSuggestionFlow({ page, capture, poll, runtimeRequest })
     } else if (rosterOnly) {
       assertions = await runAgentRosterFlow({ page, capture, poll, runtimeRequest, workspaceRoot, modelFixture })
+    } else if (process.argv.includes('--canvas-only')) {
+      const { runInfiniteCanvasFlow } = require('./smoke-development-infinite-canvas.cjs')
+      assertions = await runInfiniteCanvasFlow({ page, capture, poll, workspaceRoot, modelFixture,
+        application: electronApplication, resize: (width, height) => resize(electronApplication, page, width, height) })
     } else if (terminalOnly) {
       assertions = await runTerminalDockFlow({ page, capture, poll })
     } else if (workersOnly) {

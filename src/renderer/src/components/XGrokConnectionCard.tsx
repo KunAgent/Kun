@@ -7,14 +7,12 @@ import { settingsButtonClass } from './settings-button'
 
 const button = settingsButtonClass({ variant: 'secondary', className: 'h-7 px-2 text-[11px]' })
 const primary = settingsButtonClass({ variant: 'primary', className: 'h-7 px-2 text-[11px]' })
-const installGuide = 'https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/01-getting-started.md#installation'
-// The official installers can default to a newer major release.
-const installVersion = '1.0.106'
-const unixInstall = `curl -fsSL https://x.ai/cli/install.sh | bash -s -- ${installVersion}`
+const installGuide = 'https://docs.grok.com/build/overview'
+const unixInstall = 'curl -fsSL https://x.ai/cli/unified/install.sh | bash'
 const installCommands: Partial<Record<string, string>> = {
   darwin: unixInstall,
   linux: unixInstall,
-  win32: `$env:GROK_VERSION = '${installVersion}'; irm https://x.ai/cli/install.ps1 | iex`
+  win32: 'irm https://x.ai/cli/unified/install.ps1 | iex'
 }
 const errorKeys: Record<string, string> = {
   login_timeout: 'roomsXLoginExpired', login_failed: 'roomsXLoginFailed',

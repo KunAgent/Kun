@@ -2,8 +2,12 @@ import { create } from 'zustand'
 import i18n from '../../i18n'
 import { loadWhatsNewContent, releaseNotesLanguage, type WhatsNewContent } from './whats-new-content'
 
+export type WhatsNewWorkbenchTarget = 'scheduled-send' | 'remote-center'
+
 type WhatsNewState = {
   content: WhatsNewContent | null
+  /** Settings unmounts the workbench. Keep the jump until it is ready again. */
+  workbenchTarget: WhatsNewWorkbenchTarget | null
   open: boolean
   /** The one-time "you can reopen this in Settings" hint after closing. */
   hint: boolean
@@ -14,9 +18,10 @@ type WhatsNewState = {
 
 export const useWhatsNewStore = create<WhatsNewState>((set, get) => ({
   content: null,
+  workbenchTarget: null,
   open: false,
   hint: false,
-  show: (content) => set({ content, open: true, hint: false }),
+  show: (content) => set({ content, open: true, hint: false, workbenchTarget: null }),
   close: () => {
     if (!get().open) return
     set({ open: false, hint: true })

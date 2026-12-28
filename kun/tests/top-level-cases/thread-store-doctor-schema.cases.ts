@@ -204,6 +204,17 @@ describe('scanThreadStore', () => {
     }))
   })
 
+  it.each(['', 'REFERENCES threads(id) ON DELETE RESTRICT', 'REFERENCES threads(id) ON UPDATE CASCADE ON DELETE CASCADE'])(
+    'rejects a noncanonical restart cache reference: %s', async (reference) => {
+      const root = await makeRoot()
+      await createSqliteVariant(root, {}, (db) => {
+        db.exec(`DROP TABLE thread_restart_settled;
+          CREATE TABLE thread_restart_settled (thread_id TEXT PRIMARY KEY ${reference}, metadata_stamp TEXT NOT NULL)`)
+      })
+      await expectDoctorSchemaMismatch(root)
+    }
+  )
+
   it('rejects an extra table with an inbound foreign key to threads', async () => {
     const root = await makeRoot()
     await createSqliteVariant(root, {}, (db) => {

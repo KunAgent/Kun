@@ -43,6 +43,16 @@ describe('quota view model', () => {
     for (const item of sections.allowances) expect(quotaUsedPercent(item.metrics[0]!)).toBeUndefined()
   })
 
+  it('shows guidance rather than cached Go meters, account details or low quota alerts', () => {
+    const cached = entry('work', { presetId: 'opencode-go', summary: 'another workspace', metrics: [metric({ usedPercent: 100 })] })
+    const sections = classifyQuotaEntries([cached])
+    expect(sections.allowances).toEqual([])
+    expect(sections.problems).toMatchObject([{ status: 'unsupported', metrics: [], message: expect.stringContaining('cannot verify') }])
+    expect(sections.problems[0]).not.toHaveProperty('summary')
+    expect(collectLowQuotaAlerts([cached])).toEqual([])
+    expect(tightestQuotaMetric(cached)).toBeUndefined()
+  })
+
   it('splits providers into allowances, balances, problems and unsupported', () => {
     const sections = classifyQuotaEntries([
       entry('loose', { metrics: [metric({ id: 'a', usedPercent: 10 })] }),

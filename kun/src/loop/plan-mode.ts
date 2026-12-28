@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+import { collectTurnPaths } from '../domain/turn-change-paths.js'
 import type { ModelToolSpec } from '../ports/model-client.js'
 import type { TurnItem } from '../contracts/items.js'
 import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
@@ -71,53 +73,55 @@ export function resolvePlanModeToolSpecs(
 // those modes are never nudged to run code verification.
 const VERIFIABLE_SOURCE_PATH = /\.[cm]?[jt]sx?$/i
 
-function fileChangeResultPath(item: TurnItem): string | null {
-  if (item.kind !== 'tool_result') return null
-  const output = item.output
-  if (!output || typeof output !== 'object') return null
-  const record = output as Record<string, unknown>
-  const path = record.relative_path ?? record.path
-  return typeof path === 'string' ? path : null
-}
-
-/**
- * Whether this turn changed real source files (.ts/.js family) that a later
- * `verify_changes` run has not yet covered. Only successful, non-plan
- * file-change results with a source-code path count — so writing docs or HTML
- * (write / design / SDD modes) never asks for code verification, and a denied
- * or failed edit never does either. Used only to surface an optional nudge;
- * verification is never forced.
- */
-export function turnHasUnverifiedSourceChanges(
-  items: readonly TurnItem[],
-  turnId: string
-): boolean {
-  let lastSourceChangeIndex = -1
-  let lastVerificationIndex = -1
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index]
-    if (!item || item.turnId !== turnId || item.kind !== 'tool_result') continue
-    if (item.toolName === VERIFY_CHANGES_TOOL_NAME) {
-      lastVerificationIndex = index
+/** An attempted check is enough to stop automatic retries, not to prove coverage. */
+export function turnSourceVerification(items: readonly TurnItem[], turnId: string, workspace = '') {
+  const sources = new Set<string>()
+  let state: 'none' | 'pending' | 'unconfirmed' | 'verified' = 'none'
+  let firstVerified: TurnItem | undefined
+  let latestActivity: TurnItem | undefined
+  for (const item of items) {
+    if (item.turnId !== turnId) continue
+    if (item.kind === 'user_message' || item.kind === 'tool_call' || item.kind === 'tool_result' ||
+        item.kind === 'assistant_text') latestActivity = item
+    if (item.kind !== 'tool_result' || item.toolName === CREATE_PLAN_TOOL_NAME) continue
+    if (item.toolName !== VERIFY_CHANGES_TOOL_NAME) {
+      for (const path of collectTurnPaths([item], turnId)) {
+        if (!VERIFIABLE_SOURCE_PATH.test(path)) continue
+        sources.add(resolve(workspace, path))
+        state = 'pending'
+      }
       continue
     }
-    if (
-      item.toolKind === 'file_change' &&
-      item.toolName !== CREATE_PLAN_TOOL_NAME &&
-      item.isError !== true
-    ) {
-      const path = fileChangeResultPath(item)
-      if (path && VERIFIABLE_SOURCE_PATH.test(path)) lastSourceChangeIndex = index
+    if (!sources.size) continue
+    state = 'unconfirmed'
+    const result = item.output as Record<string, unknown> | null
+    if (item.status !== 'completed' || item.isError || result?.status !== 'passed' || result.error ||
+        !Array.isArray(result.checks) || !result.checks.length || result.checks.some(c => c?.exitCode !== 0)) continue
+    // A Git diff is not evidence of which files a test or typecheck targeted.
+    const covers = (paths: unknown) => {
+      if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string' && path.trim())) return false
+      const observed = new Set(paths.map(path => resolve(workspace, path)))
+      return [...sources].every(path => observed.has(path))
+    }
+    if (covers(result.changed_files) && covers(result.checked_files)) {
+      state = 'verified'
+      firstVerified ??= item
     }
   }
-  return lastSourceChangeIndex >= 0 && lastSourceChangeIndex > lastVerificationIndex
+  return { state, firstVerifiedNow: firstVerified !== undefined && firstVerified === latestActivity }
+}
+
+export function turnHasUnverifiedSourceChanges(items: readonly TurnItem[], turnId: string, workspace?: string): boolean {
+  const { state } = turnSourceVerification(items, turnId, workspace)
+  return state === 'pending' || state === 'unconfirmed'
 }
 
 /**
  * A soft, optional nudge to run acceptance checks after source edits. The loop
  * never forces `verify_changes` — the model decides whether validation applies.
  */
-export function verificationSuggestionInstruction(): string {
+export function verificationSuggestionInstruction(attempted = false): string {
+  if (attempted) return 'The latest check does not establish passing coverage for all source edits. Inspect the results, respect any denial, and disclose unchecked files or failures. Do not repeat an unchanged check.'
   return [
     'You changed source files in this turn.',
     `If these are code changes, consider running \`${VERIFY_CHANGES_TOOL_NAME}\` to run the project's adjacent tests and typecheck before finishing.`,

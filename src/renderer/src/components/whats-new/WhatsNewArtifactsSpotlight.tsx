@@ -62,7 +62,7 @@ export function WhatsNewArtifactsSpotlight({ onOpen }: { onOpen: () => void }): 
         </span>
         <h3 id={titleId} className="kun-wn-spotlight-title">{t('whatsNewArtifactsTitle')}</h3>
         <p className="kun-wn-spotlight-body">{t('whatsNewArtifactsBody')}</p>
-        <button type="button" className="kun-wn-spotlight-switch kun-wn-spotlight-action" data-whats-new-open-artifacts onClick={onOpen}>
+        <button type="button" className="kun-wn-spotlight-action" data-whats-new-open-artifacts onClick={onOpen}>
           <span>{t('whatsNewArtifactsOpen')}</span>
           <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
         </button>

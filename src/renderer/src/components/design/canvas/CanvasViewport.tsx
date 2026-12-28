@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCanvasShapeStore } from '../../../design/canvas/canvas-shape-store'
+import { useCanvasInspectorStore } from '../../../design/canvas/canvas-inspector-store'
 import { useCanvasViewportStore } from '../../../design/canvas/canvas-viewport-store'
 import { useCanvasUiScale } from '../../../design/canvas/canvas-ui-scale'
 import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
@@ -68,6 +69,7 @@ import {
 import { CanvasMotionDock } from './CanvasMotionDock'
 import { PrototypeFlowOverlay } from './PrototypeFlowOverlay'
 import { canvasExportBoards, useCanvasViewportExports } from './canvas-viewport/canvas-viewport-export'
+import { boardGroups } from './board-nav/board-navigation'
 import { CanvasViewportChrome, type CanvasViewportChromeSlots } from './canvas-viewport/CanvasViewportChrome'
 import { CanvasImageAnnotationAction } from './canvas-viewport/CanvasImageAnnotationAction'
 import { CanvasViewControls } from './CanvasViewControls'
@@ -274,6 +276,10 @@ export function CanvasViewport({
     [activeArtifactId, designArtifacts, selectedHtmlArtifactId]
   )
   const loadedDocumentKey = useCanvasShapeStore((s) => s.documentKey)
+  const reviewEnabled = isDesignCanvasSurface(surface) && !readOnly && !designMotionOpen &&
+    !prototypePlayerOpen && containerHeight >= 330 && containerWidth >= 280 && loadedDocumentKey === documentKey
+  const groups = useMemo(() => reviewEnabled ? boardGroups(document, designArtifacts) : [],
+    [reviewEnabled, document, designArtifacts])
   const boards = useMemo(() => (
     isDesignCanvasSurface(surface) && loadedDocumentKey === documentKey
       ? canvasExportBoards(portalFrames, designArtifacts)
@@ -474,7 +480,8 @@ export function CanvasViewport({
   useEffect(() => {
     setCanvasPasteWorkspaceRoot(readOnly ? null : workspaceRoot || null)
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (designMotionPlaying || readOnly) return
+      // The focused board owns its shortcuts. Never delete or undo a frame behind it.
+      if (designMotionPlaying || readOnly || useCanvasInspectorStore.getState().focusedShapeId) return
       if (!shouldHandleCanvasKeyboardEvent(surface, e.target, rootRef.current)) return
       handleCanvasKeyDown(e, {
         workspaceRoot,
@@ -523,9 +530,11 @@ export function CanvasViewport({
           sidebarCollapseLabel={t('sidebarCollapse')}
           minimapEnabled={minimapEnabled}
           uiScale={uiScale}
+          review={groups.length ? { groups, viewport: rootRef, onModify: onUseElementAsContext ? seedComposer : undefined, pageKey: `${documentKey}:${document.activePageId ?? ''}` } : undefined}
           fitDesignTools={isDesignCanvasSurface(surface) && !readOnly}
           bottomInset={designMotionOpen ? 276 : inspector.height}
           toolbar={!readOnly ? <CanvasToolbar
+            iconOnly={groups.length > 0}
             workspaceRoot={workspaceRoot}
             surface={surface}
             documentTitle={chrome?.title}
@@ -536,6 +545,7 @@ export function CanvasViewport({
             onError={onError}
           /> : chrome?.notice}
           viewControls={<CanvasViewControls
+            mode={groups.length ? 'actions' : 'all'}
             showPrototypePlay={designArtifactOverlaysEnabled}
             prototypePlayable={prototypePlayable}
             onOpenPrototypePlayer={() => {
@@ -660,7 +670,7 @@ export function CanvasViewport({
             designTargetDisabled={busy || Boolean(pagesRun)}
           />
         ) : null}
-        {designArtifactOverlaysEnabled ? <CanvasBoardFocusView workspaceRoot={workspaceRoot} /> : null}
+        {designArtifactOverlaysEnabled ? <CanvasBoardFocusView workspaceRoot={workspaceRoot} readOnly={readOnly} /> : null}
         {designArtifactOverlaysEnabled ? (
           <PrototypePlayerOverlay
             open={prototypePlayerOpen}

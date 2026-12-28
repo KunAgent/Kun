@@ -1,0 +1,176 @@
+/* The surface owns the pin/exit bar (12 + 42px) and the rail (14 + 50px).
+   Keep the entire workbench, including the detail view, between them. */
+.bn-pair.bn-comparison {
+  --bc-paper: #fafbf9;
+  --bc-well: #eff0ed;
+  --bc-text: #242724;
+  --bc-soft: #60665f;
+  --bc-line: rgb(28 36 31 / 11%);
+  --bc-hover: rgb(28 36 31 / 7%);
+  --bc-accent: #216549;
+  --bc-ring: #346cdc;
+  --bc-shadow: 0 1px 2px #161d1810, 0 4px 12px #161d1808;
+  position: absolute;
+  inset: 62px clamp(8px, 1.6cqw, 28px) 74px;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  gap: 10px clamp(10px, 1.2cqw, 22px);
+  color: var(--bc-text);
+  line-height: 1.35;
+  isolation: isolate;
+  pointer-events: auto;
+  overflow: clip;
+}
+[data-theme=dark] .bn-comparison {
+  --bc-paper: #252728;
+  --bc-well: #1c1e1f;
+  --bc-text: #f4f6f3;
+  --bc-soft: #b7bcb8;
+  --bc-line: rgb(255 255 255 / 10%);
+  --bc-hover: rgb(255 255 255 / 8%);
+  --bc-accent: #89dfaf;
+  --bc-ring: #8abaff;
+  --bc-shadow: 0 2px 5px #080b0a24;
+  color-scheme: dark;
+}
+.bn-comparison .bn-card {
+  container-type: inline-size;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 15px;
+  border: 1px solid var(--bc-line);
+  color: inherit;
+  background: var(--bc-paper);
+  box-shadow: var(--bc-shadow);
+}
+/* Stack rather than unmount: both preview hosts retain their viewport and scroll range. */
+.bn-comparison[data-single=true] .bn-card { grid-area: 2 / 1 / 3 / -1; }
+.bn-comparison .bn-card[aria-hidden=true] { visibility: hidden; pointer-events: none; }
+.bn-comparison button, .bnc-tools, .bnc-actions, .bn-comparison .bn-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.bn-comparison button {
+  justify-content: center;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+}
+.bn-comparison :is(button span, .bn-decision span, strong) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.bn-comparison button:disabled { opacity: .45; cursor: not-allowed; }
+.bn-comparison button:not(:disabled):hover, .bn-comparison .bn-decision:has(select:enabled):hover { background: var(--bc-hover); }
+.bn-comparison :is(button, .bnc-scroll):focus-visible, .bn-comparison .bn-decision:focus-within {
+  outline: 2px solid var(--bc-ring);
+  outline-offset: -2px;
+}
+.bn-comparison .bnc-tools {
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-width: 100%;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--bc-line);
+  border-radius: 12px;
+  background: var(--bc-paper);
+  box-shadow: var(--bc-shadow);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.bnc-tools hr { margin: 0 4px; border: none; width: 1px; height: 15px; background: var(--bc-line); flex: none; }
+.bn-comparison .bnc-fit { width: 88px; flex: none; gap: 5px; }
+.bn-comparison .bnc-tools button[aria-pressed=true] { color: var(--bc-paper); background: var(--bc-text); }
+.bn-comparison .bnc-tools button[aria-pressed=true]:hover { background: var(--bc-soft); }
+.bn-comparison .bn-caption, .bn-comparison .bnc-actions { padding: 7px 10px; gap: 8px; }
+.bn-comparison .bn-caption b {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--bc-text);
+  background: var(--bc-hover);
+  font-weight: 650;
+  font-size: 12px;
+}
+.bn-comparison [data-side=A] .bn-caption b { background: #80acff33; color: #29579b; }
+[data-theme=dark] .bn-comparison [data-side=A] .bn-caption b { color: #b0ceff; }
+.bn-comparison .bn-caption strong { flex: 1; font-size: 13px; }
+.bn-comparison .bn-decision {
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding: 0 7px;
+  height: 30px;
+  max-width: 46%;
+  color: var(--bc-soft);
+  border-radius: 8px;
+}
+.bn-comparison .bn-decision select:disabled { cursor: not-allowed; }
+.bn-comparison .bn-decision:has(select:disabled):hover { background: transparent; }
+.bn-comparison .bnc-scroll {
+  display: flex;
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bc-well) radial-gradient(var(--bc-line) .75px, transparent 1px) center / 16px 16px;
+  border-block: 1px solid var(--bc-line);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--bc-soft) 45%, transparent) transparent;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.bnc-scroll[data-pan=true] { cursor: grab; }
+.bnc-scroll[data-pan=true]:active { cursor: grabbing; }
+.bnc-art, .bnc-missing { margin: auto; flex: none; }
+.bnc-art { box-shadow: 0 0 0 1px var(--bc-line), 0 3px 14px #101d2014; }
+.bn-comparison .bn-card .bn-thumb { background: white; border-radius: 0; }
+.bnc-missing { max-width: 90%; padding: 8px; background: var(--bc-well); color: var(--bc-soft); text-align: center; }
+.bnc-actions > span { color: var(--bc-soft); font-size: 11px; white-space: nowrap; padding-left: 4px; }
+.bn-comparison .bnc-inspect { margin-left: auto; color: var(--bc-soft); min-width: 30px; }
+.bn-comparison .bnc-accept { color: var(--bc-paper); background: var(--bc-text); padding-inline: 12px; min-width: 44px; }
+.bn-comparison .bnc-accept[data-accepted=true] { background: var(--bc-accent); }
+.bn-comparison .bnc-accept:not(:disabled):hover { background: var(--bc-soft); }
+@container (width < 450px) {
+  .bnc-actions > span { display: none; }
+  .bn-comparison .bnc-inspect { margin-left: 0; margin-right: auto; }
+  .bn-comparison .bn-caption, .bn-comparison .bnc-actions { gap: 4px; padding-inline: 6px; }
+}
+@container (width < 335px) {
+  .bn-comparison .bnc-fit { width: 56px; }
+  .bn-comparison .bnc-fit span, .bn-comparison .bnc-fit[aria-pressed=false] svg { display: none; }
+  .bnc-tools hr { margin: 0 2px; }
+  .bn-comparison .bnc-tools { gap: 0; }
+  .bn-comparison .bnc-inspect span { display: none; }
+}
+@container (height < 480px) {
+  .bn-pair.bn-comparison { row-gap: 5px; inset-block: 58px 68px; }
+  .bn-comparison .bn-caption, .bn-comparison .bnc-actions { padding-block: 2px; }
+  .bn-comparison .bnc-tools { padding-block: 1px; }
+}
+
+.bn-transition img { position: absolute; inset: 0; filter: blur(9px); opacity: .42; }
+.bn-transition span { position: relative; color: var(--bc-text); background: var(--bc-paper); padding: 5px 10px; border-radius: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .bn-transition img { animation: bn-veil .38s ease-out forwards; }
+}
+@keyframes bn-veil { to { opacity: .12; } }

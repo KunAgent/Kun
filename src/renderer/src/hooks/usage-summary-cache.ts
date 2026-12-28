@@ -5,6 +5,8 @@ type UsageSummaryCacheEntry<T> = {
   value: T
   updatedAt: string
   lastAccessedAt: number
+  revision?: number
+  invalidated?: boolean
 }
 
 export type UsageSummaryCacheResult<T> = {
@@ -15,28 +17,46 @@ export type UsageSummaryCacheResult<T> = {
 
 const entries = new Map<string, UsageSummaryCacheEntry<unknown>>()
 
-export function readUsageSummaryCache<T>(
+/** A render-time lookup must not advance the LRU. Revisions invalidate in place, not by adding keys. */
+export function peekUsageSummaryCache<T>(
   path: string,
-  now = Date.now()
+  now = Date.now(),
+  revision?: number
 ): UsageSummaryCacheResult<T> | null {
   const entry = entries.get(path) as UsageSummaryCacheEntry<T> | undefined
   if (!entry) return null
-  entry.lastAccessedAt = now
-  const updatedAtMs = Date.parse(entry.updatedAt)
+  const age = now - Date.parse(entry.updatedAt)
   return {
     value: entry.value,
     updatedAt: entry.updatedAt,
-    stale: !Number.isFinite(updatedAtMs) || now - updatedAtMs >= USAGE_SUMMARY_FRESH_MS
+    stale: Boolean(entry.invalidated) || !Number.isFinite(age) || age < 0 || age >= USAGE_SUMMARY_FRESH_MS ||
+      (revision !== undefined && revision !== (entry.revision ?? 0))
   }
+}
+
+export function readUsageSummaryCache<T>(
+  path: string,
+  now = Date.now(),
+  revision?: number
+): UsageSummaryCacheResult<T> | null {
+  const entry = entries.get(path)
+  if (entry) entry.lastAccessedAt = now
+  return peekUsageSummaryCache<T>(path, now, revision)
+}
+
+export function invalidateUsageSummaryCache(path: string): void {
+  const entry = entries.get(path)
+  if (entry) entry.invalidated = true
 }
 
 export function writeUsageSummaryCache<T>(
   path: string,
   value: T,
-  now = Date.now()
+  now = Date.now(),
+  revision?: number
 ): UsageSummaryCacheResult<T> {
   const updatedAt = new Date(now).toISOString()
-  entries.set(path, { value, updatedAt, lastAccessedAt: now })
+  entries.set(path, { value, updatedAt, lastAccessedAt: now, revision })
   pruneUsageSummaryCache()
   return { value, updatedAt, stale: false }
 }

@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CornerDownRight, Reply, X } from 'lucide-react'
+import { ChevronDown, CornerDownRight, Reply, X } from 'lucide-react'
 import type { DesignComposerContext } from '../../design/design-composer-context'
 import type { MessageQuote, MessageQuoteDisplay } from '../../lib/message-quote'
 import { jumpToMessageQuoteSource } from '../../lib/message-quote-jump'
@@ -50,10 +50,11 @@ export function ComposerMessageQuoteChip({
           {quote.truncated ? (
             <span className="shrink-0 font-medium text-ds-faint">· {t('messageQuoteTruncated')}</span>
           ) : null}
+          <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />
         </span>
         <span
-          className={`mt-0.5 block whitespace-pre-wrap break-words text-[12.5px] font-normal leading-[18px] text-ds-muted [overflow-wrap:anywhere] ${
-            expanded ? 'max-h-44 overflow-y-auto' : 'line-clamp-2'
+          className={`mt-0.5 whitespace-pre-wrap break-words text-[12.5px] font-normal leading-[18px] text-ds-muted [overflow-wrap:anywhere] ${
+            expanded ? 'block max-h-44 overflow-y-auto' : 'line-clamp-2 max-h-[2lh]'
           }`}
         >
           {quote.text}

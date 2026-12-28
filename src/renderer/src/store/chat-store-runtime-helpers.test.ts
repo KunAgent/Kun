@@ -128,6 +128,16 @@ describe('chat store runtime helpers', () => {
     })
   })
 
+  it('does not resume a stale running tool when a reloaded turn ended at its step limit', () => {
+    const blocks: ChatBlock[] = [
+      { kind: 'user', id: 'user-1', text: 'fix and verify' },
+      { kind: 'tool', id: 'check', summary: 'verify_changes', status: 'running', toolKind: 'command_execution' }
+    ]
+    expect(threadHasPendingRuntimeWork(blocks)).toBe(true)
+    blocks.push({ kind: 'system', id: 'limit', severity: 'warning', code: 'turn_step_limit', text: 'Step limit reached' })
+    expect(threadHasPendingRuntimeWork(blocks)).toBe(false)
+  })
+
   it('still settles foreground running subagents after interrupt', () => {
     const foregroundSubagent: ChatBlock = {
       kind: 'tool',

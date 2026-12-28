@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { Bot, Plus, Sparkles, Wrench } from 'lucide-react'
+import { Plus, Sparkles, Wrench } from 'lucide-react'
+import { SubagentIcon } from './SubagentIcon'
 import { SettingsSubTabs, SettingsTabPanel, Toggle } from '../settings-controls'
 import {
   AgentCatalogToolbar,
@@ -39,15 +40,13 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
     variant, className, t, tSettings, settingsTab, setSettingsTab, subagents, patchSubagents,
     dialog, setDialog, selectedSurface, setSelectedSurface, catalogQuery, setCatalogQuery,
     categoryFilter, catalogAgents, selectCategory, categoryCounts, groupedCatalogAgents,
-    normalizedQuery, collapsedCategories, toggleCategory, composerModelGroups, setCategoryModels,
+    collapsedCategories, toggleCategory, composerModelGroups, setCategoryModels,
     setCategoryReasoning, resetCategoryConfiguration, selectedCatalogAgent, selectCatalogAgent,
     filteredCatalogAgents, catalogPage, pageCount, setCatalogPage, setProfileModel,
     setProfileReasoning, toggleSurface, toggleEnabled, removeProfile, compactionSlot,
     persistCompactionSlot, codeReviewSlot, codeReviewReasoning, persistRoleSlot,
     persistRoleReasoning, planSlot, titleSlot, titleReasoning, summarySlot, summaryReasoning,
-    smallModel, saveDialog, isBuiltin, extensionAgentsStatus, enabledExtensionAgentCount,
-    setExtensionAgentsEnabled, delegatable, panelSurface, configuredCount, extensionAgentIds, systemRolesOpen,
-    setSystemRolesOpen
+    smallModel, saveDialog, isBuiltin, createdId
   } = context
   if (variant === 'settings') {
     return (
@@ -61,7 +60,7 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
           ariaLabel={tSettings('subagents')}
           items={[
             { id: 'policy', label: tSettings('subagentsRuntimePolicy'), icon: Wrench },
-            { id: 'profiles', label: tSettings('subagentsDelegatable'), icon: Bot },
+            { id: 'profiles', label: tSettings('subagentsDelegatable'), icon: SubagentIcon },
             { id: 'automatic', label: tSettings('subagentsAutomaticRoles'), icon: Sparkles }
           ]}
           value={settingsTab}
@@ -174,9 +173,7 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
             <div className="min-w-0 border-b border-ds-border-muted px-4 py-3 lg:border-b-0 lg:border-r">
               {groupedCatalogAgents.length > 0 ? groupedCatalogAgents.map(({ category, agents, entries }: { category: AgentCategory; agents: CatalogAgent[]; entries?: ListExitEntry<CatalogAgent>[] }) => {
                 const rowEntries = entries ?? agents.map((item) => ({ item, exiting: false }))
-                const expanded = normalizedQuery.length > 0
-                  || categoryFilter !== 'all'
-                  || !collapsedCategories.has(category)
+                const expanded = !collapsedCategories.has(category)
                 const categoryLabel = agentCategoryLabel(t, category)
                 return (
                   <AgentCategorySection
@@ -210,6 +207,7 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
                           <CatalogAgentRow
                             agent={agent}
                             selected={!exiting && selectedCatalogAgent?.profile.id === agent.profile.id}
+                            reveal={createdId === agent.profile.id}
                             variant="settings"
                             onSelect={() => { if (!exiting) selectCatalogAgent(agent) }}
                             t={t}

@@ -45,7 +45,8 @@ const pendingDesignBoardArtifacts = new Map<string, Promise<DesignBoardArtifact 
 
 export async function ensureDesignBoardArtifact(
   workspaceRoot: string,
-  expectedDocumentId?: string
+  expectedDocumentId?: string,
+  preferredId?: string
 ): Promise<DesignBoardArtifact | null> {
   const normalizedRoot = normalizeDesignWorkspaceRoot(workspaceRoot)
   if (!normalizedRoot) return null
@@ -55,7 +56,7 @@ export async function ensureDesignBoardArtifact(
   const key = `${normalizedRoot}\0${documentId}`
   const pending = pendingDesignBoardArtifacts.get(key)
   if (pending) return pending
-  const creation = createDesignBoardArtifact(normalizedRoot, documentId)
+  const creation = createDesignBoardArtifact(normalizedRoot, documentId, preferredId)
   pendingDesignBoardArtifacts.set(key, creation)
   try {
     return await creation
@@ -66,7 +67,8 @@ export async function ensureDesignBoardArtifact(
 
 async function createDesignBoardArtifact(
   workspaceRoot: string,
-  documentId: string
+  documentId: string,
+  preferredId?: string
 ): Promise<DesignBoardArtifact | null> {
   const store = useDesignWorkspaceStore.getState()
   if (normalizeDesignWorkspaceRoot(store.workspaceRoot) !== workspaceRoot ||
@@ -78,7 +80,7 @@ async function createDesignBoardArtifact(
   }
 
   const createdAt = new Date().toISOString()
-  const artifactId = createDesignArtifactId()
+  const artifactId = preferredId ?? createDesignArtifactId()
   const relativePath = `.kun-design/${documentId}/${artifactId}/canvas.json`
   const artifact: DesignBoardArtifact = {
     id: artifactId,
@@ -90,15 +92,21 @@ async function createDesignBoardArtifact(
     versions: [{ id: `${artifactId}-v1`, relativePath, createdAt, summary: '' }]
   }
 
-  const write = await writeDesignWorkspaceFile({
-    path: relativePath,
-    workspaceRoot,
-    content: serializeCanvasDocument(createEmptyDocument())
-  })
-  if (!write.ok) return null
+  const payload = { path: relativePath, workspaceRoot, content: serializeCanvasDocument(createEmptyDocument()) }
+  if (preferredId) {
+    // A previous window, a migration, or a crash before index publication may
+    // already have populated this deterministic address. Never truncate it.
+    const created = await window.kunGui.createWorkspaceFile(payload)
+    if (!created.ok && created.code !== 'already_exists') throw new Error(created.message)
+  } else {
+    const write = await writeDesignWorkspaceFile(payload)
+    if (!write.ok) return null
+  }
   const latest = useDesignWorkspaceStore.getState()
   if (normalizeDesignWorkspaceRoot(latest.workspaceRoot) !== workspaceRoot ||
     latest.activeDocumentId !== documentId) return null
+  const adopted = findDesignBoardArtifact(latest.artifacts)
+  if (adopted) return adopted
   latest.upsertArtifact(artifact)
   return artifact
 }

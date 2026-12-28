@@ -3,7 +3,10 @@ import { nativeComposerSubscriptionProfile } from './native-composer-subscriptio
 import { ANTIGRAVITY_DEFINITION } from '../harness/providers/antigravity.js'
 import { CODEX_DEFINITION } from '../harness/providers/codex.js'
 import { CLAUDE_CODE_DEFINITION } from '../harness/providers/claude-code.js'
+import { BUILTIN_HARNESSES } from '../harness/builtin-harnesses.js'
 import { homedir } from 'node:os'
+
+const GROK_DEFINITION = BUILTIN_HARNESSES.find((definition) => definition.id === 'grok')!
 
 function files(values: Record<string, unknown>) {
   return vi.fn(async (path: string) => typeof values[path] === 'string' ? values[path] as string : values[path] ? JSON.stringify(values[path]) : '')
@@ -117,6 +120,50 @@ describe('spawn-free native subscription identity', () => {
       .toMatchObject({ presetId: 'codex' })
     expect(await nativeComposerSubscriptionProfile({ definition: { ...CODEX_DEFINITION,
       launch: { ...CODEX_DEFINITION.launch!, args: ['app-server', '--profile', 'unused'] } }, baseEnv: { HOME: '/home' }, readText })).toBeUndefined()
+  })
+
+  it('reads the Grok Build auth.json login without spawning the CLI', async () => {
+    const readText = files({
+      '/grok-home/auth.json': {
+        'https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828': {
+          auth_mode: 'oidc',
+          key: 'fake-grok-access',
+          refresh_token: 'fake-grok-refresh',
+          expires_at: '2030-03-17T17:46:40.000Z',
+          email: 'grok@example.test',
+          user_id: 'user-grok'
+        }
+      }
+    })
+    const profile = await nativeComposerSubscriptionProfile({
+      definition: GROK_DEFINITION,
+      baseEnv: { HOME: '/home', GROK_HOME: '/grok-home' },
+      readText
+    })
+    expect(profile).toMatchObject({
+      id: 'native:grok',
+      presetId: 'grok-subscription',
+      baseUrl: 'https://cli-chat-proxy.grok.com/v1'
+    })
+    expect(JSON.parse(profile!.apiKey)).toMatchObject({
+      kind: 'grok-oauth',
+      accessToken: 'fake-grok-access',
+      refreshToken: 'fake-grok-refresh',
+      userId: 'user-grok'
+    })
+    expect(readText).toHaveBeenCalledWith('/grok-home/auth.json')
+  })
+
+  it('does not claim a Grok Build subscription when an API key override is present', async () => {
+    expect(await nativeComposerSubscriptionProfile({
+      definition: GROK_DEFINITION,
+      baseEnv: { HOME: '/home', XAI_API_KEY: 'fake-api' },
+      readText: files({
+        '/home/.grok/auth.json': {
+          'https://auth.x.ai::client': { auth_mode: 'oidc', key: 'fake-grok-access', refresh_token: 'fake-refresh' }
+        }
+      })
+    })).toBeUndefined()
   })
 
   it('skips native Antigravity login for composer quota', async () => {

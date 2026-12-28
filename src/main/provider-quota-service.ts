@@ -10,6 +10,7 @@ import type {
   ProviderQuotaMetric
 } from '../shared/provider-quota'
 import { fetchWithOptionalProxy } from './proxy-fetch'
+import { isOpenCodeGoQuota, unsupportedGoQuota } from '../../kun/src/contracts/provider-quota-model.js'
 import { ANTIGRAVITY_QUOTA_GUIDANCE } from '../../kun/src/services/antigravity-native-quota-profile.js'
 import {
   ProviderQuotaMissingCredentialError,
@@ -96,6 +97,7 @@ export function classifyProviderQuotaProbe(
 ): ProviderQuotaProbe | null {
   if (provider.kind === 'antigravity-cli') return null
   const presetId = provider.presetSource?.presetId
+  if (isOpenCodeGoQuota({ providerId: provider.id, presetId })) return null
   const stableId = presetId || provider.id
   if (stableId === 'claude-subscription' && provider.kind === 'agent-sdk') {
     return {
@@ -114,7 +116,7 @@ export function classifyProviderQuotaProbe(
   if (stableId === 'grok-subscription' && isHttpQuotaPresetKind(provider.kind)) {
     return {
       kind: 'grok-subscription',
-      source: 'Grok web billing API',
+      source: 'Grok Build billing API',
       dashboardUrl: 'https://grok.com/?_s=usage'
     }
   }
@@ -145,17 +147,6 @@ export function classifyProviderQuotaProbe(
     }
   }
 
-  if (
-    stableId === 'opencode-go' &&
-    isHttpQuotaPresetKind(provider.kind) &&
-    hostname === 'opencode.ai'
-  ) {
-    return {
-      kind: 'opencode-go-local',
-      source: 'OpenCode Go local usage estimate',
-      dashboardUrl: 'https://opencode.ai'
-    }
-  }
   if (
     stableId === 'kimi-code' &&
     isHttpQuotaPresetKind(provider.kind) &&
@@ -242,6 +233,7 @@ export async function refreshProviderQuota(
     providerName: provider.name,
     ...(provider.presetSource?.presetId ? { presetId: provider.presetSource.presetId } : {})
   }
+  if (isOpenCodeGoQuota(baseEntry)) return unsupportedGoQuota(baseEntry)
   if (provider.kind === 'antigravity-cli') return {
     ...baseEntry, presetId: baseEntry.presetId ?? 'gemini-subscription',
     ...ANTIGRAVITY_QUOTA_GUIDANCE, metrics: []

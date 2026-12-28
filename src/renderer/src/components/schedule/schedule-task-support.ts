@@ -10,6 +10,7 @@ import {
   type ScheduleReasoningEffort,
   type ScheduledTaskV1
 } from '@shared/app-settings'
+import { recurringSchedule, watchUrls } from '@shared/web-reader'
 import { getKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
 import {
   getModelProviderSettings,
@@ -293,6 +294,10 @@ export function validateScheduledTaskDraft(
   t: (key: string, values?: Record<string, unknown>) => string,
   now = new Date()
 ): string | null {
+  if (task.webWatch && (task.harness || !recurringSchedule(task.schedule.kind) ||
+      !watchUrls.safeParse(task.webWatch.urls.filter(line => line.trim())).success)) {
+    return t('readerWatchInvalid')
+  }
   if (!task.title.trim()) return t('scheduleTaskNameRequired')
   if (task.title.trim().length > 50) return t('scheduleTaskNameTooLong')
   if (!task.prompt.trim()) return t('scheduleTaskPromptRequired')

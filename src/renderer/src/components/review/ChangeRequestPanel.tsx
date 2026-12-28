@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import {
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -10,9 +11,11 @@ import {
 import { useTranslation } from 'react-i18next'
 import type {
   ChangeRequestCheck,
+  ChangeRequestSnapshot,
   ChangeRequestStatus,
   TaskWorkspaceRecord
 } from '@shared/task-workspace'
+import { ReviewPopover } from './ReviewPopover'
 import { getProvider } from '../../agent/registry'
 import { useReviewStore } from '../../store/review-store'
 import { finishReviewSendAttempt, rejectReviewSendAttempt, reviewSendAttempt } from '../../store/review-send-attempt'
@@ -43,8 +46,9 @@ function formatDuration(ms: number | undefined): string {
  * exists and the panel is mounted.
  */
 export function ChangeRequestPanel({
-  binding
+  binding, onSnapshot
 }: {
+  onSnapshot?: (value: { workspaceId: string; request?: ChangeRequestSnapshot }) => void
   binding: TaskWorkspaceRecord
 }): ReactElement | null {
   const { t } = useTranslation('common')
@@ -65,6 +69,7 @@ export function ChangeRequestPanel({
   useEffect(() => refresh(), [refresh])
 
   const request = status?.request ?? binding.changeRequest
+  useEffect(() => { onSnapshot?.({ workspaceId, request }) }, [workspaceId, request, onSnapshot])
 
   // Poll only while a request exists AND the panel is mounted — closing
   // the panel stops `gh` calls entirely.
@@ -87,10 +92,14 @@ export function ChangeRequestPanel({
   const createRequest = (): void => {
     const provider = getProvider()
     if (!provider.createChangeRequest) return
+    setSendError(null)
     setPending('create')
     void provider.createChangeRequest(workspaceId, {})
-      .then(() => refresh())
-      .catch(() => undefined)
+      .then(({ request: created }) => {
+        if (created) setStatus((current) => ({ available: true, ...current, request: created }))
+        else refresh()
+      })
+      .catch((cause: unknown) => setSendError(formatRuntimeError(cause)))
       .finally(() => setPending(null))
   }
 
@@ -118,13 +127,25 @@ export function ChangeRequestPanel({
       .finally(() => setPending(null))
   }
 
+  const unavailable = unavailableReason ? t(`reviewCrUnavailable_${unavailableReason}`) : status?.error
+  if (!request) return (
+    <div className="rv-pr" data-testid="change-request-panel">
+      {sendError && <span className="rv-del" role="alert" title={sendError}>{sendError}</span>}
+      {unavailable && <span className="rv-unavailable" title={unavailable}>{unavailable}</span>}
+      <button type="button" onClick={createRequest} disabled={pending !== null || status?.available !== true}
+        title={unavailable || t('reviewCrNone')}>
+        {pending === 'create' ? <Loader2 className="animate-spin" /> : <GitPullRequest />}{t('reviewCrCreate')}
+      </button>
+    </div>
+  )
   return (
-    <div
-      className="shrink-0 border-b border-ds-border-muted px-3 py-1.5 text-[11.5px]"
-      data-testid="change-request-panel"
-    >
-      {sendError ? <p role="alert" className="mb-2 text-red-600 dark:text-red-300">{sendError}</p> : null}
-      {request ? (
+    <div className="rv-pr" data-testid="change-request-panel">
+      <ReviewPopover className="rv-pr-menu" label={`#${request.number} ${request.title}`}
+        trigger={<><GitPullRequest />PR #{request.number}
+          {failed.length ? <span className="rv-del">{t('reviewCrChecksFailed', { count: failed.length })}</span>
+            : <span className={request.state === 'open' ? 'rv-add' : ''}>{request.isDraft ? t('reviewCrDraft') : t(`reviewCr_${request.state}`)}</span>}
+          <ChevronDown /></>}>
+        {sendError && <p role="alert" className="rv-del">{sendError}</p>}
         <div className="flex items-center gap-2">
           <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
           <a
@@ -158,32 +179,8 @@ export function ChangeRequestPanel({
             </button>
           ) : null}
         </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
-          <span className="min-w-0 flex-1 text-ds-muted">
-            {unavailableReason
-              ? t(`reviewCrUnavailable_${unavailableReason}`)
-              : status === null
-                ? t('reviewLoading')
-                : t('reviewCrNone')}
-          </span>
-          <button
-            type="button"
-            onClick={createRequest}
-            disabled={pending !== null || status?.available !== true}
-            title={unavailableReason ? t(`reviewCrUnavailable_${unavailableReason}`) : undefined}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 font-medium text-ds-muted hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {pending === 'create'
-              ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-              : null}
-            {t('reviewCrCreate')}
-          </button>
-        </div>
-      )}
 
-      {request && request.checks.length ? (
+      {request.checks.length ? (
         <div className="mt-1 space-y-0.5">
           <div className="text-[10.5px] text-ds-faint">
             {failed.length
@@ -214,6 +211,7 @@ export function ChangeRequestPanel({
           ))}
         </div>
       ) : null}
+      </ReviewPopover>
     </div>
   )
 }

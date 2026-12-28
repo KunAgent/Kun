@@ -246,7 +246,7 @@ describe('sidebar GUI update entry', () => {
     expect(textOf(primary())).toBe('下载并重启')
   })
 
-  it('keeps neutral update surfaces and a usable narrow focus footer', () => {
+  it('keeps neutral update surfaces and a single row of controls in the narrow dock', () => {
     const updateCss = readFileSync(new URL('./sidebar-gui-update.css', import.meta.url), 'utf8')
     const dockCss = readFileSync(new URL('../account/kun-account-dock.css', import.meta.url), 'utf8')
     expect(updateCss).toContain('--ds-update-bg: var(--ds-surface-subtle)')
@@ -258,7 +258,9 @@ describe('sidebar GUI update entry', () => {
     expect(updateCss).toMatch(/\.ds-sidebar-update-button\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere/s)
     expect(updateCss).toMatch(/\.ds-sidebar-update-chip\[data-compact='true'\]\s*\{[^}]*width:\s*32px/s)
     expect(dockCss).toContain('.kun-account-updates:has(> .ds-sidebar-update-chip)')
-    expect(dockCss).toMatch(/@container account-dock [^{]+\{[^@]*\.kun-account-dock-tools\s*\{[^}]*grid-area: 3 \/ 1 \/ 4 \/ -1/)
+    expect(dockCss).toMatch(/\.kun-account-dock-surface\s*\{[^}]*display: flex/)
+    expect(dockCss).toMatch(/@container account-dock [^{]+\{[^@]*\.kun-account-dock-todo span\s*\{[^}]*display: none/)
+    expect(dockCss).not.toContain('flex-wrap: wrap')
     expect(dockCss).toContain('grid-auto-columns: minmax(0, 1fr)')
   })
 

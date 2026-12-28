@@ -15,11 +15,16 @@ it('persists only the protected envelope and round-trips connection identity', a
   expect(await store.load()).toEqual([])
   const connection: PersonalImConnection = { id: 'connection', roomId: 'room', cardId: 'card', agentId: 'agent',
     ownerId: 'owner', provider: 'feishu', enabled: true, appId: 'app', appSecret: 'super-secret-value', domain: 'feishu' }
-  await store.save([connection])
+  const telegram: PersonalImConnection = { id: 'tg-conn', roomId: 'room', cardId: 'direct_telegram_11111111-2222-3333-4444-555555555555',
+    agentId: 'agent', ownerId: '9001', provider: 'telegram', enabled: true,
+    botToken: '123456:super-telegram-secret-token-value-12345', botId: '123456', botUsername: 'kun_bot', telegramOffset: 12 }
+  await store.save([connection, telegram])
   expect(protection.seal).toHaveBeenCalledWith(expect.stringContaining('super-secret-value'))
+  expect(protection.seal).toHaveBeenCalledWith(expect.stringContaining('super-telegram-secret-token-value-12345'))
   expect(await readFile(file, 'utf8')).not.toContain('super-secret-value')
+  expect(await readFile(file, 'utf8')).not.toContain('super-telegram-secret-token-value-12345')
   const encryptedBeforeRead = await readFile(file)
-  expect(await store.load()).toEqual([connection])
+  expect(await store.load()).toEqual([connection, telegram])
   expect(await readFile(file)).toEqual(encryptedBeforeRead)
 })
 it('does not write anything when OS encryption fails', async () => {

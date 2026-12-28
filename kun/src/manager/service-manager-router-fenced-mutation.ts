@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
 import { jsonResponse, type JsonResponse } from '../server/response.js'
 import {
-  ManagerResourceFenceSchema,
+  type ManagerResourceFence,
   RESOURCE_COMMIT_TTL_MS,
+  RESOURCE_LEASE_TICK_MS,
   ResourceFenceStaleError
 } from './resource-lease-state.js'
 import type { ServiceManagerState } from './service-manager-state.js'
@@ -28,40 +28,58 @@ export async function fencedAtomicJsonMutation<T>(
     flushState?: () => Promise<void>
     flushStateForRenewal?: (ttlMs: number) => Promise<void>
   },
-  mutation: { fence?: z.infer<typeof ManagerResourceFenceSchema>; commitId?: string },
-  operation: (commitId?: string) => Promise<T>
+  mutation: { fence?: ManagerResourceFence; commitId?: string },
+  operation: (beforeCommit?: () => void) => Promise<T>
 ): Promise<JsonResponse> {
-  const needsReservation = Boolean(mutation.fence && !mutation.commitId)
-  const commitId = mutation.commitId ?? (needsReservation ? randomUUID() : undefined)
-  if (mutation.fence && commitId && needsReservation) {
-    const lease = input.state.beginResourceCommit(mutation.fence, commitId)
-    if (!lease) return resourceFenceStale()
-    await input.flushState?.()
+  const { fence } = mutation
+  if (!fence) return jsonResponse({ snapshot: await operation() })
+  const commitId = mutation.commitId ?? randomUUID()
+  let renewalFailure: { error: unknown } | undefined
+  const beforeCommit = () => {
+    if (renewalFailure) throw renewalFailure.error
+    input.state.assertResourceCommit(fence, commitId)
   }
+  if (mutation.commitId) {
+    // The caller renews and releases its own reservation.
+    beforeCommit()
+    return jsonResponse({ snapshot: await operation(beforeCommit) })
+  }
+  if (!input.state.beginResourceCommit(fence, commitId)) return resourceFenceStale()
+  let timer: ReturnType<typeof setInterval> | undefined
   let renewalInFlight: Promise<void> | undefined
-  const renewalTimer = needsReservation && mutation.fence && commitId
-    ? setInterval(() => {
-        if (renewalInFlight) return
-        renewalInFlight = Promise.resolve().then(async () => {
-          const lease = input.state.renewResourceCommit(mutation.fence!, commitId)
-          if (!lease) throw new ResourceFenceStaleError()
-          await flushRenewal(input, RESOURCE_COMMIT_TTL_MS)
-        }).finally(() => { renewalInFlight = undefined })
-        void renewalInFlight.catch(() => undefined)
-      }, 3_000)
-    : undefined
-  renewalTimer?.unref?.()
+  let response: JsonResponse
+  let cleanupFailure: { error: unknown } | undefined
   try {
-    if (mutation.fence && commitId) input.state.assertResourceCommit(mutation.fence, commitId)
-    return jsonResponse({ snapshot: await operation(commitId) })
+    await input.flushState?.()
+    beforeCommit()
+    timer = setInterval(() => {
+      if (renewalInFlight || renewalFailure) return
+      renewalInFlight = Promise.resolve().then(async () => {
+        if (!input.state.renewResourceCommit(fence, commitId)) throw new ResourceFenceStaleError()
+        await flushRenewal(input, RESOURCE_COMMIT_TTL_MS)
+      }).catch((error: unknown) => {
+        renewalFailure = { error }
+      }).finally(() => { renewalInFlight = undefined })
+    }, RESOURCE_LEASE_TICK_MS)
+    timer.unref?.()
+    response = jsonResponse({ snapshot: await operation(beforeCommit) })
   } finally {
-    if (renewalTimer) clearInterval(renewalTimer)
+    if (timer) clearInterval(timer)
     if (renewalInFlight) await renewalInFlight
-    if (mutation.fence && commitId && needsReservation) {
-      input.state.endResourceCommit(mutation.fence, commitId)
+    // Always release, but don't replace a failed operation (e.g. revision
+    // conflict) with a secondary error from renewal or persistence.
+    try {
+      input.state.endResourceCommit(fence, commitId)
       await input.flushState?.()
+    } catch (error) {
+      cleanupFailure = { error }
     }
   }
+  // Only reached if the operation succeeded. A failed renewal takes precedence
+  // over the final flush, and neither may be reported as a successful write.
+  if (renewalFailure) throw renewalFailure.error
+  if (cleanupFailure) throw cleanupFailure.error
+  return response
 }
 
 export function resourceFenceStale(): JsonResponse {

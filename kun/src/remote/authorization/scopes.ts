@@ -14,12 +14,18 @@ export function hasRemoteScope(scope: RemoteAuthority, required: RemoteScopeName
 
 const requiredScopes = OPERATION_REQUIRED_SCOPES as Readonly<Record<string, readonly RemoteScopeName[]>>
 
+// The protocol lists approvals as a legacy personal feature, not a scope of its own.
+function canAccessAnswers(scope: RemoteAuthority, method: string) {
+  return !scope.scopes || scope.scopes.includes('personal') || (method !== 'approval.list' && method !== 'input.resolve')
+}
+
 export function authorizeRemoteOperation(scope: RemoteAuthority, method: string, receiptRead = false) {
+  if (!canAccessAnswers(scope, method)) throw new RemoteScopeRequired('personal')
   for (const required of requiredScopes[method] ?? []) {
     if (!receiptRead || !required.endsWith('.write') && !required.endsWith('.control')) requireRemoteScope(scope, required)
   }
 }
 
 export function operationAuthorized(scope: RemoteAuthority, method: string) {
-  return (requiredScopes[method] ?? []).every((required) => hasRemoteScope(scope, required))
+  return canAccessAnswers(scope, method) && (requiredScopes[method] ?? []).every((required) => hasRemoteScope(scope, required))
 }

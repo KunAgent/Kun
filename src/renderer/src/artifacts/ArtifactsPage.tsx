@@ -1,4 +1,5 @@
 import { selectTabByKey } from '../lib/tab-list-navigation'
+import { TermBookPanel } from '../term-learning/TermBookPanel'
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpDown, LayoutGrid, List, Loader2, Plus, RefreshCw, Search, Shapes, X } from 'lucide-react'
@@ -18,6 +19,7 @@ import {
 import { ARTIFACT_KIND_ICONS, ArtifactCard, ArtifactListRow } from './ArtifactCard'
 import { artifactRootKey, projectNameForRoot } from './artifact-index'
 import { ArtifactViewer } from './ArtifactViewer'
+import { DesignModelImportRow } from '../design/DesignModelImportRow'
 import { InstalledAppsSection } from '../app-surfaces/widget-apps/InstalledAppsSection'
 import type { ArtifactChatHost } from './chat/use-artifact-office-session'
 import { WorkArtifactRowMenu } from './WorkArtifactRowMenu'
@@ -55,7 +57,8 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
   const source = useArtifactLibraryStore((state) => state.source)
   const workRoot = useArtifactLibraryStore((state) => state.workRoot)
   const isWork = source === 'work'
-  const [kind, setKind] = useState<ArtifactKindFilter>('all')
+  const [kind, setKind] = useState<ArtifactKindFilter | 'glossary'>('all')
+  const inGlossary = !isWork && kind === 'glossary'
   const [project, setProject] = useState('')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<ArtifactSort>('recent')
@@ -106,7 +109,7 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
   const projects = useMemo(() => projectOptions(scopedItems), [scopedItems])
   const scoped = useMemo(() => filterArtifacts(scopedItems, { kind: 'all', project, query: '', sort }), [scopedItems, project, sort])
   const counts = useMemo(() => countByKind(scoped), [scoped])
-  const visible = useMemo(() => filterArtifacts(scopedItems, { kind, project, query, sort }), [scopedItems, kind, project, query, sort])
+  const visible = useMemo(() => kind === 'glossary' ? [] : filterArtifacts(scopedItems, { kind, project, query, sort }), [scopedItems, kind, project, query, sort])
   const sourceTitle = (artifact: LibraryArtifact): string | undefined => sourceThreadFor(artifact, threads)?.title
   // In Work a whiteboard opens its canvas directly; other kinds keep the viewer.
   const open = (artifact: LibraryArtifact): void => {
@@ -150,7 +153,8 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
     return <ArtifactViewer artifact={openItem} leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={onToggleLeftSidebar} chat={isWork ? undefined : chat} mode={isWork ? 'work' : 'code'} embedded={embedded} />
   }
 
-  const tabs: ArtifactKindFilter[] = ['all', ...LIBRARY_ARTIFACT_KINDS]
+  const tabs: (ArtifactKindFilter | 'glossary')[] = ['all', ...LIBRARY_ARTIFACT_KINDS]
+  if (!isWork) tabs.push('glossary')
   const empty = status === 'ready' && scopedItems.length === 0
   return (
     <div className="ds-drag flex h-full min-h-0 flex-col bg-ds-main" data-artifacts-page>
@@ -161,7 +165,7 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
               <h2 className="text-[28px] font-bold leading-tight text-ds-ink">{isWork ? t('artifactsWorkTitle') : t('artifactsTitle')}</h2>
               <p className="text-[14px] text-ds-muted">{isWork ? t('artifactsWorkSubtitle') : t('artifactsSubtitle')}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            {!inGlossary && <div className="flex flex-wrap items-center gap-2">
               <label className="flex h-9 w-[220px] items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3">
                 <Search className="h-4 w-4 shrink-0 text-ds-muted" aria-hidden />
                 <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t('artifactsSearch')}
@@ -189,11 +193,11 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
                   <List className="h-4 w-4" aria-hidden />
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
 
-          {!isWork && <InstalledAppsSection />}
-          {isWork ? (
+          {!isWork && !inGlossary && <InstalledAppsSection />}
+          {inGlossary ? null : isWork ? (
             <section aria-label={t('artifactsWorkNew')} className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -229,6 +233,7 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
                 )
               })}
             </div>
+            {kind !== 'board' && <DesignModelImportRow key={project} project={project} />}
           </section>
           )}
 
@@ -236,13 +241,15 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
             {tabs.map((tab) => (
               <button key={tab} type="button" role="tab" aria-selected={kind === tab} tabIndex={kind === tab ? 0 : -1} onClick={() => setKind(tab)}
                 className={`h-8 rounded-full border px-3.5 text-[13.5px] ${kind === tab ? 'border-accent bg-ds-card font-semibold text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'}`}>
-                {tab === 'all' ? t('artifactsAll') : t(ARTIFACT_KIND_LABEL_KEYS[tab])}
-                <span className="ml-1.5 text-[12px] text-ds-faint">{counts[tab]}</span>
+                {tab === 'glossary' ? t('learningBook') : tab === 'all' ? t('artifactsAll') : t(ARTIFACT_KIND_LABEL_KEYS[tab])}
+                {tab !== 'glossary' && <span className="ml-1.5 text-[12px] text-ds-faint">{counts[tab]}</span>}
               </button>
             ))}
           </div>
 
-          {status === 'loading' && scopedItems.length === 0 ? (
+          {inGlossary ? (
+            <TermBookPanel project={project} projects={projects} />
+          ) : status === 'loading' && scopedItems.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-24 text-[13.5px] text-ds-muted">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />{t('artifactsLoading')}
             </div>

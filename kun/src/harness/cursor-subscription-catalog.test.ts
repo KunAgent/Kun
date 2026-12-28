@@ -75,6 +75,32 @@ describe('Cursor subscription catalog', () => {
     }).model).toEqual({ id: 'grok-4.6' })
   })
 
+  it('shares a cold Cursor lookup per account without cancelling a second consumer', async () => {
+    const controller = new AbortController()
+    let calls = 0
+    const discover = async () => { calls++; return discovered() }
+    const input = { apiKey: 'fixture-one', discover }
+    const first = loadCursorSubscriptionCatalog({ ...input, signal: controller.signal })
+    const second = loadCursorSubscriptionCatalog(input)
+    const other = loadCursorSubscriptionCatalog({ ...input, apiKey: 'fixture-two' })
+    controller.abort()
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await second).toHaveLength(2)
+    expect(await other).toHaveLength(2)
+    expect(calls).toBe(2)
+  })
+
+  it('never overwrites a fresh listing with a late pre-refresh discovery', async () => {
+    let finish!: (result: ModelDiscoveryResult) => void
+    const apiKey = 'fixture'
+    const old = new Promise<ModelDiscoveryResult>(resolve => { finish = resolve })
+    const first = loadCursorSubscriptionCatalog({ apiKey, discover: () => old })
+    const current = await loadCursorSubscriptionCatalog({ apiKey, refresh: true, discover: async () => discovered() })
+    finish({ ...discovered(), models: ['old'] })
+    await first
+    expect(await loadCursorSubscriptionCatalog({ apiKey, discover: async () => discovered() })).toBe(current)
+  })
+
   it('does not list the account for Auto and survives a failed lookup', async () => {
     let calls = 0
     const discover = async () => { calls += 1; throw new Error('sdk unavailable') }

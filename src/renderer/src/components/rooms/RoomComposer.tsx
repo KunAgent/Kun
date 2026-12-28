@@ -4,6 +4,7 @@ import { RoomPermissionPicker } from './RoomPermissionPicker'
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
+import { KUN_DEFAULT_AGENT_ID } from '@shared/rooms-api'
 import type { AgentDirectActivity, Room, RoomMessage, RoomPeerTopicSummary, RoomTask, SendRoomMessage, RoomContentReference } from '@shared/rooms-api'
 import { useComposerPrediction } from '../chat/composer-prediction'
 import { roomComposerCompletion } from './room-composer-prediction'
@@ -79,11 +80,15 @@ function RoomComposerEditor({
   tasks,
   draftId,
   replyTarget,
+  projectAssistant = false,
   topicChoices = [],
   onSend, onStop, onConnectProject, onClearReply, responding, autoFocus = true, quickTools = false, modelControl, modelUpdating = false, compactControls = true,
   onVoiceSetup,
+  suspended = false,
   predictionSource
 }: {
+  /** Preserve the editor, unsent draft and uploads while a question owns the dock. */
+  suspended?: boolean
   predictionSource?: { messages: readonly RoomMessage[]; ready: boolean; responding: boolean;
     direct?: AgentDirectActivity; topics?: readonly RoomPeerTopicSummary[] }
   onStop?: () => void
@@ -102,6 +107,7 @@ function RoomComposerEditor({
   tasks: RoomTask[]
   draftId?: string
   replyTarget?: { messageId: string; body: string; rootRequestId?: string }
+  projectAssistant?: boolean
   topicChoices?: Array<{ rootRequestId: string; title: string }>
   onSend: (message: SendRoomMessage, attachments?: RoomPendingAttachment[]) => Promise<void>
 }): ReactElement {
@@ -137,12 +143,12 @@ function RoomComposerEditor({
   useEffect(() => setError(''), [draftContentKey])
   const [pollOpen, setPollOpen] = useState(false)
   const editorRef = useRef<RoomRichInputHandle>(null)
-  const voice = useRoomVoiceInput(editorRef, busy || Boolean(room.archivedAt))
+  const voice = useRoomVoiceInput(editorRef, suspended || busy || Boolean(room.archivedAt))
   useEffect(() => {
-    if (!autoFocus) return
+    if (!autoFocus || suspended) return
     const timer = setTimeout(() => editorRef.current?.focus(), 0)
     return () => clearTimeout(timer)
-  }, [autoFocus])
+  }, [autoFocus, suspended])
   const sendMentions = roomSendMentionIds(draft.mentions, room)
   const replyToMessageId = draft.replyToMessageId ?? replyTarget?.messageId
   const rootRequestId = draft.rootRequestId ?? replyTarget?.rootRequestId
@@ -363,14 +369,14 @@ function RoomComposerEditor({
     target: predictionSource?.ready ? JSON.stringify(['room', room.id, storageId, rootRequestId, replyToMessageId]) : null,
     completion,
     value: draft.body,
-    available: Boolean(predictionSource?.ready && !room.archivedAt && !busy && !unavailableMembers.length),
+    available: Boolean(predictionSource?.ready && !suspended && !room.archivedAt && !busy && !unavailableMembers.length),
     blocked: composing || modelUpdating || pollOpen || voice.status !== 'idle' || voice.insertionPending ||
       Boolean(draft.attachments.length || uploads.pending.length || draft.mentions.length || draft.references.length),
     onAccept: (text) => editorRef.current?.insertText(text)
   })
 
   const submit = async (): Promise<void> => {
-    if (modelUpdating) return
+    if (suspended || modelUpdating) return
     if (
       busy || voice.status !== 'idle' || voice.insertionPending ||
       unavailableMembers.length > 0 ||
@@ -380,6 +386,7 @@ function RoomComposerEditor({
     )
       return
     const content = {
+      ...(projectAssistant ? { projectAssistant: true as const } : {}),
       ...(rootRequestId ? { rootRequestId } : {}),
       ...(replyToMessageId
         ? { replyToMessageId }
@@ -426,19 +433,20 @@ function RoomComposerEditor({
     await uploads.add(selected, 20 - draftRef.current.attachments.length)
   }
 
-  const disabled = busy || Boolean(room.archivedAt)
+  const disabled = suspended || busy || Boolean(room.archivedAt)
   const topicTitle = topicChoices.find((topic) => topic.rootRequestId === rootRequestId)?.title
     ?? draft.replyBody ?? rootRequestId
 
   return (
     <form
       className="rooms-composer"
+      hidden={suspended}
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
       }}
     >
-      {responding && room.conversationKind === 'user_agent' ? (
+      {responding && room.conversationKind === 'user_agent' && room.members[0]?.participantAgentId !== KUN_DEFAULT_AGENT_ID ? (
         <p className="rooms-composer-live-hint" role="status" aria-live="polite">
           <span className="rooms-composer-live-dot" aria-hidden="true" />
           <span>{t('directComposerLiveHint', { name: room.members[0]?.displayName ?? room.name })}</span>
@@ -466,7 +474,8 @@ function RoomComposerEditor({
           prediction={predictionSource ? prediction : undefined}
           onComposingChange={predictionSource ? (active) => { setComposing(active); if (active) prediction.dismiss() } : undefined}
           disabled={disabled} placeholder={responding && room.conversationKind === 'user_agent'
-            ? t('directSteerPlaceholder') : t('directPlaceholder', { name: room.name })}
+            ? t('directSteerPlaceholder') : t(room.conversationKind === 'user_agent' &&
+              room.members[0]?.participantAgentId === KUN_DEFAULT_AGENT_ID ? 'directHandoffPlaceholder' : 'directPlaceholder', { name: room.name })}
           onChange={(value) => { if (value.body) prediction.dismiss(); patch(value) }}
           onDictationPendingChange={voice.setInsertionPending}
           onSubmit={() => void submit()} onPasteFiles={(files) => void attach(files)} />

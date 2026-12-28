@@ -1,0 +1,36 @@
+{
+  "id": "design-responsive-strategy",
+  "name": "Design Responsive Strategy",
+  "version": "1.0.0",
+  "description": "Design or audit adaptive pages and components using content-based breakpoints, container queries, fluid type and touch-safe controls.",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": ["/responsive-strategy"],
+    "promptPatterns": [
+      "响应式设计",
+      "响应式布局",
+      "响应式后台",
+      "适配移动端",
+      "移动端适配",
+      "缩小之后布局乱了",
+      "容器查询",
+      "表格转卡片",
+      "检查页面在不同尺寸",
+      "make it responsive",
+      "responsive design",
+      "responsive layout",
+      "responsive audit",
+      "container query",
+      "container queries",
+      "Brief:\n/responsive-strategy"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [
+    "references/breakpoints.md",
+    "references/layout-patterns.md",
+    "references/fluid-typography.md"
+  ],
+  "priority": 0
+}

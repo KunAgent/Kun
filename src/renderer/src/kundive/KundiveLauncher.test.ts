@@ -13,10 +13,8 @@ vi.mock('../store/chat-store', () => ({ useChatStore: { getState: () => ({ openS
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../components/account/KunAccountControl', () => ({ kunAccountAvailable: () => env.account, KunAccountControl: () => null }))
 vi.mock('../components/sidebar/SidebarKunFooter', () => ({
-  useSidebarSceneFooter: () => env.scene, SidebarKunStatus: () => null,
-  SidebarFocusModeSwitch: () => createElement('button', { role: 'switch' })
+  useSidebarSceneFooter: () => env.scene, SidebarKunStatus: () => null
 }))
-vi.mock('../components/sidebar/SidebarFocusModeControl', () => ({ SidebarFocusModeControl: () => createElement('button', { role: 'switch' }) }))
 vi.mock('../components/sidebar/SidebarGuiUpdate', () => ({ SidebarGuiUpdate: () => null }))
 vi.mock('../components/sidebar/SidebarControlPackageUpdate', () => ({ SidebarControlPackageUpdate: () => null }))
 vi.mock('../components/guided-tour/GuidedToursButton', () => ({ GuidedToursButton: () => createElement('button', { 'data-guide': true }) }))
@@ -29,8 +27,8 @@ const offState = vi.fn(), offSettings = vi.fn()
 const launcher = () => host.querySelector<HTMLButtonElement>('.kundive-launcher')!
 const settings = (enabled: boolean) => ({ agents: { kun: { lab: { kundive: { enabled } } } } })
 const change = (enabled: boolean) => act(() => { window.dispatchEvent(new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: settings(enabled) })) })
-const render = async (focus = false) => act(async () => {
-  root.render(createElement(SidebarStandardFooter, { focusModeEnabled: focus, onFocusModeChange: vi.fn(), onOpenSettings: vi.fn(), onToggleTheme: vi.fn() }))
+const render = async () => act(async () => {
+  root.render(createElement(SidebarStandardFooter, { onOpenSettings: vi.fn(), onToggleTheme: vi.fn() }))
 })
 
 beforeEach(() => {
@@ -56,21 +54,16 @@ afterEach(() => {
 it.each([[true, false], [false, false], [true, true], [false, true]])('places one launcher for account=%s scene=%s', async (account, scene) => {
   env.account = account
   env.scene = scene
-  for (const focus of [false, true]) {
-    await render(focus)
-    expect(host.querySelectorAll('.kundive-launcher')).toHaveLength(1)
-    if (account && !scene) expect(host.querySelector('.kun-account-dock-tools')!.firstElementChild).toBe(launcher())
-    if (scene || account) expect(launcher().nextElementSibling).toBe(host.querySelector('[data-guide]'))
-    else {
-      expect(launcher().previousElementSibling).toBe(host.querySelector('[role=switch]'))
-      expect(launcher().nextElementSibling?.getAttribute('aria-label')).toBe('settings')
-    }
-    launcher().focus()
-    expect(document.activeElement).toBe(launcher())
-    expect(launcher().querySelector('svg.lucide-kun-dive')).not.toBeNull()
-    await act(async () => launcher().click())
-  }
-  expect(api.open).toHaveBeenCalledTimes(2)
+  await render()
+  expect(host.querySelectorAll('.kundive-launcher')).toHaveLength(1)
+  if (account && !scene) expect(host.querySelector('.kun-account-dock-tools')!.firstElementChild).toBe(launcher())
+  if (scene || account) expect(launcher().nextElementSibling).toBe(host.querySelector('[data-guide]'))
+  else expect(launcher().nextElementSibling?.getAttribute('aria-label')).toBe('settings')
+  launcher().focus()
+  expect(document.activeElement).toBe(launcher())
+  expect(launcher().querySelector('svg.lucide-kun-dive')).not.toBeNull()
+  await act(async () => launcher().click())
+  expect(api.open).toHaveBeenCalledOnce()
   expect(api.onState).toHaveBeenCalledTimes(1)
 })
 

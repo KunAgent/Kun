@@ -363,6 +363,35 @@ describe('service manager fencing and host liveness', () => {
     )?.expiresAt).not.toBe(firstExpiry)
   })
 
+  it('does not grant a second grace window when the desktop restarts after automatic wake', () => {
+    const state = new ServiceManagerState()
+    const at = (ms: number) => new Date(Date.UTC(2026, 7, 1) + ms)
+    state.register(registration('production'), at(0))
+    const { lease } = state.acquireResource({
+      resource: 'file', ownerFlavor: 'production', ownerInstanceId: 'production-runtime'
+    }, at(0))
+    state.beginResourceCommit(lease, 'pending', at(0))
+    state.expireStale(at(1000))
+    state.expireStale(at(3600000))
+    const before = state.durableSnapshot()
+    expect(before.resourceLeases).toHaveLength(1)
+    expect(before.resourceLeases[0].commitId).toBe('pending')
+    const restored = ServiceManagerState.restore(before)
+    expect(restored.reportHostPower({
+      phase: 'resume', sourceId: 'restarted', sequence: 1, observedAt: at(3600010), receivedAt: at(3600011)
+    })).toBe(true)
+    expect(restored.durableSnapshot().resourceLeases).toEqual(before.resourceLeases)
+    // A new real suspend is independent even when it falls inside the first grace window.
+    expect(restored.reportHostPower({
+      phase: 'suspend', sourceId: 'restarted', sequence: 2, observedAt: at(3600100), receivedAt: at(3600100)
+    })).toBe(true)
+    expect(restored.reportHostPower({
+      phase: 'resume', sourceId: 'restarted', sequence: 3, observedAt: at(3600200), receivedAt: at(3600200)
+    })).toBe(true)
+    expect(restored.durableSnapshot().resourceLeases[0].commitExpiresAt)
+      .not.toBe(before.resourceLeases[0].commitExpiresAt)
+  })
+
   it('rejects a delayed suspend after automatic clock-gap recovery', () => {
     const state = new ServiceManagerState()
     const started = new Date('2026-08-01T00:00:00.000Z')

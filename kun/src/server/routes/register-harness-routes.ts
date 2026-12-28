@@ -1,3 +1,6 @@
+import { registerAcpRegistryRoutes } from './register-acp-registry-routes.js'
+import { registerQuotaCoordination } from './quota-coordination.js'
+import { registerAgentHistoryRoutes } from './register-agent-history-routes.js'
 import { registerHarnessUpdateRoutes } from './register-harness-update-routes.js'
 import { registerHarnessIntegrationRoutes } from './register-harness-integration-routes.js'
 import { registerHarnessAccountRoutes } from './harness-accounts.js'
@@ -19,6 +22,9 @@ import {
 } from './harnesses.js'
 
 export function registerHarnessRoutes(router: Router, runtime: ServerRuntime): void {
+  registerAcpRegistryRoutes(router, runtime)
+  registerAgentHistoryRoutes(router, runtime)
+  registerQuotaCoordination(router, runtime)
   registerHarnessInstallRoutes(router, runtime)
   registerHarnessUpdateRoutes(router, runtime)
   registerHarnessIntegrationRoutes(router, runtime)

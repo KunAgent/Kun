@@ -73,6 +73,27 @@ describe('WorkspaceIntegrations.integrate', () => {
     expect(awaitApproval).not.toHaveBeenCalled()
   })
 
+  it('records a pending_user waiting item for parallel review without integrating', async () => {
+    const record = { ...workspace(), parallelGroupId: 'batch-1' }
+    const patch = vi.fn(async () => ({}))
+    const get = vi.fn(async () => ({ waitingOnYou: [] }))
+    const integrations = await harness({ list: () => [record] })
+    ;(integrations as unknown as { deps: { topicBriefs: { get: typeof get; patch: typeof patch } } }).deps.topicBriefs = {
+      get, patch
+    }
+    const result = await integrations.integrate(
+      managerCtx({ authority: { kunPermissionMode: 'full-access', interactive: true } }),
+      {}
+    )
+    expect(result.refusal).toBe('pending_user')
+    expect(patch).toHaveBeenCalledWith('thr_mgr', {
+      upsertWaiting: [expect.objectContaining({
+        workspaceId: 'tws_1',
+        sourceTurnId: 'turn_mgr_1'
+      })]
+    })
+  })
+
   it('defers to the user when the manager turn is unattended', async () => {
     const integrations = await harness()
     const awaitApproval = vi.fn(async () => 'allow' as const)

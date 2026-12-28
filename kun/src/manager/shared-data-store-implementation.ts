@@ -4,6 +4,8 @@ import { MemoryRelationCommand } from '../contracts/memory-relations.js'
 import { MemoryRelationContextRequest } from '../contracts/memory-working-context.js'
 import { rewriteSessionHistory } from './session-history-rewrite.js'
 import { executeMemoryLifecycleOperation } from './memory-lifecycle-owner.js'
+import { MemoryTimelineInput } from './memory-timeline-input.js'
+import { MemoryTimelineUnavailableError } from './manager-memory-errors.js'
 import { AgentMemoryAccessSchema } from '../memory/agent-memory-scope.js'
 import { PendingMemoryCandidate } from '../contracts/memory-distillation-runtime.js'
 import { MemoryDistillationConflictError } from '../memory/memory-distillation-apply.js'
@@ -123,6 +125,10 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
         const { threadId } = parseThreadId(value)
         return this.threadStore.getMetadata?.(threadId) ?? this.threadStore.get(threadId)
       }
+      case 'settledRestartThreadIds': {
+        const { threadIds } = z.object({ threadIds: ThreadIdSchema.array().max(512) }).strict().parse(value)
+        return this.threadStore.settledRestartThreadIds?.(threadIds) ?? []
+      }
       case 'touch': {
         const body = z.object({ threadId: ThreadIdSchema, updatedAt: z.string() }).strict().parse(value)
         return this.threadStore.touch?.(body.threadId, body.updatedAt) ?? false
@@ -196,6 +202,11 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
         case 'erasureReceipt':
         case 'history':
         case 'isForgotten': return executeMemoryLifecycleOperation(store, operation, body.value)
+        case 'timeline': {
+          const { id, request, access } = MemoryTimelineInput.parse(body.value)
+          if (!store.timeline) throw new MemoryTimelineUnavailableError()
+          return store.timeline(id, request, access, body.config)
+        }
         case 'lifecycle': {
           const result = await executeMemoryLifecycleOperation(store, operation, body.value)
           await this.memoryDistillationPending.scrubForgotten()
@@ -252,6 +263,7 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
             includeDeleted: z.boolean().optional(),
             all: z.boolean().optional(), agent: AgentMemoryAccessSchema.optional(),
             authority: z.enum(['reference', 'directive']).optional(),
+            scopes: z.array(MemoryScope).max(3).optional(),
             type: MemoryType.optional(),
             limit: z.number().int().min(1).max(1000).optional(),
             before: z.object({ updatedAt: z.string(), id: z.string() }).strict().optional()
@@ -268,7 +280,8 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
           return store.listDirectives(access, body.config)
         }
         case 'retrieve': {
-          const request = z.object({
+          const { includePreviewMetadata, ...request } = z.object({
+            includePreviewMetadata: z.boolean().optional(),
             query: z.string(),
             workspace: z.string().optional(),
             project: z.string().optional(), projectIdentity: z.string().optional(),
@@ -281,7 +294,9 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
               authority: z.enum(['reference', 'directive']).optional()
             }).strict().optional()
           }).strict().parse(body.value)
-          return store.retrieve({ ...request, policy: body.config })
+          const records = await store.retrieve({ ...request, policy: body.config })
+          // Earlier runtimes validate this wire response as strict canonical records.
+          return includePreviewMetadata ? records : records.map(({ previewTruncated: _, ...record }) => record)
         }
         case 'diagnostics':
           return store.diagnostics(body.config)
@@ -641,6 +656,7 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
             before: z.string().min(1).max(256).optional(),
             anchorTurnId: z.string().min(1).max(256).optional(),
             turnId: z.string().min(1).max(256).optional(),
+            durableOnly: z.literal(true).optional(),
             callId: z.string().min(1).max(256).optional(),
             itemId: z.string().min(1).max(256).optional(),
             contentOffset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -652,6 +668,13 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
             message: 'tool call history requires turnId'
           })
         }).strict().parse(value) as { threadId: string; options: ItemHistoryPageOptions }
+        if (body.options.durableOnly) {
+          const { turnId, anchorTurnId, itemId, callId } = body.options
+          if (!turnId || anchorTurnId || itemId || callId || !this.sessionStore.loadDurableItemPage) {
+            throw new Error('durable item paging requires an exact turnId')
+          }
+          return this.sessionStore.loadDurableItemPage(body.threadId, body.options)
+        }
         if (this.sessionStore.loadItemPage) {
           return this.sessionStore.loadItemPage(body.threadId, body.options)
         }

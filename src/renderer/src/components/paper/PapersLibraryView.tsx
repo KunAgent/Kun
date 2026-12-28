@@ -1,6 +1,5 @@
-import { selectTabByKey } from '../../lib/tab-list-navigation'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactElement } from 'react'
-import { FileDown, FileWarning, Import, Loader2, RefreshCw, Search, Tag, Trash2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactElement } from 'react'
+import { FileDown, FileWarning, Globe2, Import, Loader2, Plus, SearchX, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PaperLibrarySortKey } from '@shared/paper/paper-library-types'
 import { emptyPaperLibraryFilter, usePaperModeStore } from '../../paper/paper-mode-store'
@@ -12,15 +11,22 @@ import { copyPaperEntryBibtex, downloadMissingPaperPdfs, revealPaperEntry } from
 import { usePaperBatchInterpret } from '../../paper/paper-batch-interpret'
 import { usePaperImportDraft } from '../../paper/paper-import-draft'
 import { usePaperStore } from '../../write/paper/paper-store'
+import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
+import { readSearchSources } from '../../paper/paper-search-prefs'
+import { hasPdfSource } from '../../paper/paper-quick-actions'
 import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { PaperRowMenu, type PaperRowMenuAction } from './library/PaperRowMenu'
 import { PaperMetaEditDialog } from './library/PaperMetaEditDialog'
+import { PaperProjectActions, paperProjectCounts } from './library/PaperProjectActions'
 import { PapersLibraryTable } from './library/PapersLibraryTable'
 import { statusLabelKey } from './library/PaperLibraryTable'
+import { PapersLibraryTools } from './library/PapersLibraryTools'
+import { PaperStackMark } from './PaperStackMark'
 import { PaperLibraryFeedsMenu } from './library/PaperLibraryFeedsMenu'
 import './papers-space.css'
+import './library/papers-library.css'
 
-const STATUSES = ['', 'unread', 'reading', 'read'] as const
+const Comparison = lazy(() => import('./evidence/PaperLibraryComparison').then((mod) => ({ default: mod.PaperLibraryComparison })))
 
 export function PapersLibraryView(): ReactElement {
   const { t } = useTranslation('common')
@@ -36,10 +42,13 @@ export function PapersLibraryView(): ReactElement {
   const [menu, setMenu] = useState<{ item: PaperSpaceItem; x: number; y: number } | null>(null)
   const [editing, setEditing] = useState<PaperSpaceItem | null>(null)
   const [busy, setBusy] = useState(false)
+  const [organizing, setOrganizing] = useState(false)
+  const [comparison, setComparison] = useState<{ roots: string[]; selected: PaperSpaceItem[] } | null>(null)
+  const [showExport, setShowExport] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const rowExits = useListExitMotion<PaperSpaceItem>((item) => item.key, LIST_EXIT_CLEAR_CLEANUP_MS)
   const clearRowExits = rowExits.clear
-  useEffect(() => { clearRowExits() }, [clearRowExits, filter.query, filter.status, filter.tag, filter.recent, sort.key, sort.dir])
+  useEffect(() => { clearRowExits() }, [clearRowExits, filter.query, filter.status, filter.tag, filter.project, filter.researchValue, filter.recent, filter.favoritesOnly, filter.pdf, sort.key, sort.dir])
   const visible = useMemo(() => {
     const byEntry = new Map(items.map((item) => [item.entry, item]))
     return sortPaperEntries(filterPaperEntries(items.map((item) => item.entry), { ...filter, group: '' }), sort)
@@ -48,16 +57,27 @@ export function PapersLibraryView(): ReactElement {
   const renderedVisible = rowExits.merge('papers-space', visible)
   const counts = useMemo(() => ({
     '': items.length,
+    favorites: items.filter((item) => item.entry.favorite).length,
     unread: items.filter((item) => (item.entry.meta.status ?? 'unread') === 'unread').length,
     reading: items.filter((item) => item.entry.meta.status === 'reading').length,
     read: items.filter((item) => item.entry.meta.status === 'read').length
   }), [items])
   const tags = useMemo(() => [...new Set(items.flatMap((item) => item.entry.meta.tags ?? []))].sort((a, b) => a.localeCompare(b)), [items])
-  const selected = items.filter((item) => selection.has(item.key))
+  const selected = visible.filter((item) => selection.has(item.key))
+  const projects = useMemo(() => paperProjectCounts(items), [items])
+  const roots = [...new Set(items.map((item) => item.libraryRoot))]
+  const mixedRoots = selected.some((item) => item.libraryRoot !== selected[0]?.libraryRoot)
+  const missing = (selected.length ? selected : visible).filter((item) => !item.entry.hasPdf && hasPdfSource(item))
+  const searchOnline = (): void => {
+    const query = filter.query.trim()
+    useWriteWorkspaceStore.getState().setPaperResearch({ agentTab: false })
+    if (query) usePaperModeStore.getState().patchDiscover({ quickRun: { query, sources: readSearchSources() } })
+    state.setView('discover:search')
+  }
   const errors = Object.entries(state.errorsByRoot)
   const failed = state.status === 'error' || errors.length > 0
   const countKnown = items.length > 0 || (state.loaded && !failed)
-  const filtered = Boolean(filter.query || filter.status || filter.tag || filter.recent)
+  const filtered = Boolean(filter.query || filter.year || filter.source || filter.status || filter.project || filter.researchValue || filter.tag || filter.recent || filter.favoritesOnly || filter.pdf)
   const importReady = state.status === 'ready'
 
   const run = async (action: () => Promise<void>): Promise<void> => {
@@ -133,33 +153,49 @@ export function PapersLibraryView(): ReactElement {
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false) }} onDrop={onDrop}>
       <div className="papers-library-content">
         <header className="papers-library-heading">
-          <div><h1>{t('workSidebarLibrary')}<span className="papers-library-count">{countKnown ? t('paperSpaceCount', { count: items.length }) : '—'}</span></h1><p className="papers-library-subtitle">{t('paperSpaceSummary')}</p></div>
+          <h1>{t('workSidebarLibrary')}<span className="papers-library-count">{countKnown ? t('paperSpaceCount', { count: items.length }) : '—'}</span></h1>
           <div className="papers-library-actions">
             <PaperLibraryFeedsMenu />
-            <button type="button" className="papers-button" disabled={busy || !items.length} onClick={() => void run(() => exportPaperSpaceCitations(selected.length ? selected : items, t))}><FileDown size={16} />{t('paperSpaceExportCitations')}</button>
-            <button type="button" className="papers-button is-primary" disabled={!importReady} onClick={importing}><Import size={16} />{t('writePaperImport')}</button>
+            {roots.length > 0 && <button type="button" className="papers-button is-quiet" onClick={() => setComparison({ roots, selected: [] })}>
+              {t('paperMatrixTitle')}
+            </button>}
+            {items.length ? <button type="button" className="papers-button is-quiet" disabled={busy}
+              aria-expanded={showExport} onClick={() => setShowExport(!showExport)}>
+              <FileDown size={16} />{t('paperSpaceExportCitations')}
+            </button> : null}
           </div>
+          {items.length || filtered || failed ? <button type="button" className="papers-button is-primary" disabled={!importReady} onClick={importing}>
+            <Plus size={17} />{t('writePaperImport')}
+          </button> : null}
         </header>
-        <div className="papers-search-line">
-          <label className="papers-search"><Search size={16} strokeWidth={1.75} /><input value={filter.query} onChange={(event) => state.setFilter({ query: event.target.value })} placeholder={t('writePaperSearchPlaceholder')} aria-label={t('writePaperSearchPlaceholder')} /></label>
-          <button type="button" className="papers-icon-button" onClick={() => void refreshPaperSpace()} disabled={state.loading} title={t('writeRefreshWorkspace')} aria-label={t('writeRefreshWorkspace')}><RefreshCw size={16} className={state.loading ? 'motion-safe:animate-spin' : ''} /></button>
-          <select className="papers-sort" value={`${sort.key}:${sort.dir}`} aria-label={t('paperSpaceSort')} onChange={(event) => { const [key, dir] = event.target.value.split(':'); state.setSort({ key: key as PaperLibrarySortKey, dir: dir as 'asc' | 'desc' }) }}>
-            <option value="importedAt:desc">{t('paperSpaceRecentlyImported')}</option><option value="importedAt:asc">{t('paperSpaceOldestImported')}</option><option value="lastOpenedAt:desc">{t('paperSpaceRecentlyRead')}</option><option value="title:asc">{t('writePaperColTitle')} A–Z</option><option value="year:desc">{t('writePaperColYear')}</option>
-            {!['importedAt:desc', 'importedAt:asc', 'lastOpenedAt:desc', 'title:asc', 'year:desc'].includes(`${sort.key}:${sort.dir}`) ? <option value={`${sort.key}:${sort.dir}`}>{t(sort.key === 'status' ? 'writePaperColStatus' : 'writePaperColTitle')} {sort.dir === 'asc' ? '↑' : '↓'}</option> : null}
-          </select>
-        </div>
-        <div className="papers-filters">
-          <div className="papers-status-tabs" role="tablist" onKeyDown={selectTabByKey} aria-label={t('writePaperFilterStatus')}>
-            {STATUSES.map((status) => <button type="button" role="tab" key={status} aria-selected={filter.status === status && !filter.recent} tabIndex={(filter.recent ? !status : filter.status === status) ? 0 : -1} className="papers-filter" onClick={() => state.setFilter({ status, recent: false })}>{t(status ? statusLabelKey(status) : 'writePaperFilterAll')}<span className="papers-filter-count">{countKnown ? counts[status] : '—'}</span></button>)}
-          </div>
-          <label className="papers-tag-filter"><Tag size={14} /><select value={filter.tag} aria-label={t('writePaperFilterTag')} onChange={(event) => state.setFilter({ tag: event.target.value })}><option value="">{t('writePaperFilterTagAll')}</option>{tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}</select></label>
-        </div>
+        {showExport && items.length > 0 ? <div role="group" aria-label={t('paperSpaceExportCitations')} className="papers-batch-bar">
+          <strong>BibTeX</strong>
+          {([['paperExportSelected', selected], ['paperExportVisible', visible], ['paperExportAll', items]] as const).map(([label, rows]) => (
+            <button type="button" key={label} className="papers-button" disabled={busy || !rows.length || (label === 'paperExportAll' && (failed || state.loading))}
+              onClick={() => { setShowExport(false); void run(() => exportPaperSpaceCitations(rows, t)) }}>
+              {t(label)} ({rows.length})
+            </button>
+          ))}
+        </div> : null}
+        {items.length || filtered ? <PapersLibraryTools counts={counts} countKnown={countKnown} tags={tags} projects={projects} searchOnline={searchOnline} /> : null}
+        {filtered && visible.length ? <div className="papers-filter-summary">
+          <span role="status">{filter.recent ? t('paperSpaceRecentlyRead') + ' · ' : ''}{t('writePaperLibraryCount', { shown: visible.length, total: items.length })}</span>
+          <button type="button" className="papers-text-button" onClick={() => state.setFilter(emptyPaperLibraryFilter())}>
+            <X size={14} />{t('paperSpaceClearFilters')}
+          </button>
+        </div> : null}
         {selected.length > 0 ? <div className="papers-batch-bar" data-testid="paper-batch-bar"><strong>{t('writePaperSelected', { count: selected.length })}</strong>
+          <button type="button" className="papers-button" aria-expanded={organizing} onClick={() => setOrganizing(!organizing)}>{t('paperProjects')}</button>
+          {selected.length >= 2 && <button type="button" className="papers-button" disabled={busy || mixedRoots || selected.length > 100}
+            onClick={() => setComparison({ roots, selected })}>{t('paperCompare')} ({selected.length})</button>}
+          {(mixedRoots || selected.length > 100) && <span role="status">{t('paperCompareLimit')}</span>}
           <button type="button" className="papers-button" disabled={busy} onClick={() => interpret(selected)}>{t('paperBatchAction', { count: selected.length })}</button>
           {(['unread', 'reading', 'read'] as const).map((status) => <button type="button" className="papers-button" disabled={busy} key={status} onClick={() => void run(() => runRemoving(selected, Boolean(filter.status && filter.status !== status), () => updatePaperSpaceItems(selected, { status }, t)))}>{t(statusLabelKey(status))}</button>)}
-          <button type="button" className="papers-button" disabled={busy} onClick={() => void run(() => exportPaperSpaceCitations(selected, t))}>{t('paperSpaceExportCitations')}</button>
+          <button type="button" className="papers-button" disabled={busy} onClick={() => void run(() => exportPaperSpaceCitations(selected, t))}>{t('paperExportSelected')} ({selected.length})</button>
           <button type="button" className="papers-button is-danger" disabled={busy} onClick={() => void run(() => runRemoving(selected, true, () => trashPaperSpaceItems(selected, t)))}><Trash2 size={14} />{t('writePaperTrash')}</button>
           <button type="button" className="papers-batch-clear" onClick={state.clearSelection}>{t('writePaperClearSelection')}</button></div> : null}
+        {selected.length > 0 && organizing && <PaperProjectActions key={filter.project} selected={selected} projects={projects}
+          initial={filter.project} disabled={busy} onChange={(patch) => void run(() => updatePaperSpaceItems(selected, patch, t))} />}
         {failed ? <div className="papers-library-error" role="alert"><strong>{t(items.length ? 'paperSpacePartialError' : 'paperSpaceLoadError')}</strong><p>{t('paperSpaceLoadErrorHint')}</p>
           <details><summary>{t('paperSpaceErrorDetails')}</summary>{state.error ? <p>{state.error}</p> : null}{errors.map(([root, message]) => <p key={root}><b>{root}</b><br />{message}</p>)}</details>
           <button type="button" className="papers-button" disabled={state.loading} onClick={() => void refreshPaperSpace()}>{t('paperWorkspaceRetry')}</button></div> : null}
@@ -167,16 +203,30 @@ export function PapersLibraryView(): ReactElement {
           <span className="sr-only">{t('loading')}</span>
           {[0, 1, 2].map((row) => <div key={row} className="papers-skeleton-row animate-pulse" aria-hidden><span className="papers-skeleton-thumb" /><div><span /><span /></div><Loader2 size={16} className="motion-safe:animate-spin" /></div>)}
         </div>
-          : !renderedVisible.length && !failed ? <div className="papers-library-state"><FileTextEmpty /><h2>{t(filtered ? 'paperSpaceNoResults' : 'paperSpaceEmpty')}</h2><p>{t(filtered ? 'paperSpaceNoResultsHint' : 'paperSpaceEmptyHint')}</p><button type="button" className="papers-button is-primary" disabled={!filtered && !importReady} onClick={filtered ? () => state.setFilter(emptyPaperLibraryFilter()) : importing}>{t(filtered ? 'paperSpaceClearFilters' : 'writePaperImport')}</button></div>
+          : !renderedVisible.length && !failed ? <div className="papers-library-state">
+            {filtered ? <SearchX size={40} strokeWidth={1.5} aria-hidden /> : <PaperStackMark />}
+            <h2>{t(filtered ? 'paperSpaceNoResults' : 'paperSpaceEmpty')}</h2>
+            <p>{t(filtered ? 'paperSpaceNoResultsHint' : 'paperSpaceEmptyHint')}</p>
+            <div className="papers-state-actions">
+              {!filtered || filter.query.trim() ? <button type="button" className="papers-button" onClick={searchOnline}>
+                <Globe2 size={16} />{t('paperSearchOnline')}
+              </button> : null}
+              <button type="button" className="papers-button is-primary" disabled={!filtered && !importReady}
+                onClick={filtered ? () => state.setFilter(emptyPaperLibraryFilter()) : importing}>
+                {filtered ? <X size={16} /> : <Plus size={16} />}{t(filtered ? 'paperSpaceClearFilters' : 'writePaperImport')}
+              </button>
+            </div>
+          </div>
             : renderedVisible.length > 0 ? <><PapersLibraryTable items={visible} itemEntries={renderedVisible} selection={selection} sort={sort} onToggle={state.toggleSelected} onToggleAll={toggleAll} onSort={toggleSort} onOpen={(item) => void openPaperSpaceItem(item)} onMenu={(item, x, y) => setMenu({ item, x, y })} />
               <div className="papers-list-end"><span>{t('writePaperLibraryCount', { shown: visible.length, total: items.length })}</span><span>{t('paperSpaceOpenHint')}</span></div></> : null}
-        {items.some((item) => !item.entry.hasPdf) ? <button type="button" disabled={busy} className="papers-download-missing" onClick={() => void run(() => download(items))}><FileWarning size={14} />{t('writePaperDownloadMissing', { count: items.filter((item) => !item.entry.hasPdf).length })}</button> : null}
+        {missing.length ? <button type="button" disabled={busy} className="papers-download-missing" onClick={() => void run(() => download(missing))}><FileWarning size={14} />{t('writePaperDownloadMissing', { count: missing.length })}</button> : null}
         {importReady ? <button type="button" className="papers-drop-hint" onClick={importing}><Import size={16} />{t('paperSpaceDropHint')}</button> : null}
       </div>
+      {comparison && <Suspense fallback={<span role="status">{t('loading')}</span>}>
+        <Comparison {...comparison} onClose={() => setComparison(null)} />
+      </Suspense>}
       {menu ? <PaperRowMenu entry={menu.item.entry} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onAction={(action) => void run(() => rowAction(menu.item, action))} /> : null}
       {editing ? <PaperMetaEditDialog entry={editing.entry} libraryRoot={editing.libraryRoot} onClose={() => { setEditing(null); void refreshPaperSpace() }} /> : null}
     </div>
   )
 }
-
-function FileTextEmpty(): ReactElement { return <Import size={32} strokeWidth={1.5} aria-hidden /> }

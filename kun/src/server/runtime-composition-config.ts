@@ -1,3 +1,5 @@
+import { toolGroupProvider } from '../adapters/tool/tool-group-provider.js'
+import { codeModeProvider } from '../adapters/tool/code-mode-tool-provider.js'
 import { buildGitHubAppProvider } from '../adapters/tool/github-app-provider.js'
 import { buildHistoryReferenceToolProvider } from '../adapters/tool/history-reference-tool.js'
 import { buildThreadHistoryToolProviders } from '../adapters/tool/thread-history-tool-provider.js'
@@ -137,6 +139,10 @@ export function createRuntimeConfigController(
   } = agent
   const { extensionPreparations } = extensions
   let activeOptions = core.activeOptions
+  // A short off/on cycle can fit entirely between two room ticks. Never reuse a
+  // revoked capture lifetime, even when the new settings are otherwise identical.
+  let routineMemory = new AbortController()
+  if (activeOptions.capabilities?.memory.enabled === false) routineMemory.abort()
   let modelProfiles = core.modelProfiles
   let providerModelProfiles = core.providerModelProfiles
   let tokenEconomy = core.tokenEconomy
@@ -366,7 +372,7 @@ export function createRuntimeConfigController(
 	      buildGmailToolProvider(services.gmail, core.threadStore, model.gmailDataPolicy),
         ...(model.githubApp ? [buildGitHubAppProvider(model.githubApp.service, core.threadStore, model.githubApp.mcp)] : []),
         ...(model.figma ? [buildFigmaToolProvider(model.figma.service, model.figma.state)] : []),
-	      builtinProvider('execution-tasks', buildExecutionTaskLocalTools(threadService.executionTasks)),
+	      builtinProvider('execution-tasks', buildExecutionTaskLocalTools(threadService.executionTasks, nextOptions.runtime?.executionTaskTools)),
 	      builtinProvider('builtin', withBackgroundShellTools(
 	        buildDefaultLocalTools({}, builtinToolOptionsForOptions(nextOptions)),
 	        nextOptions
@@ -415,6 +421,8 @@ export function createRuntimeConfigController(
 	        () => activeOptions.lab?.conversationVisualization,
 	        delegationRuntime
 	      ),
+	      toolGroupProvider(),
+	      codeModeProvider(() => activeOptions.lab?.codeMode?.enabled),
 	      ...buildConversationVisualizationToolProvider(
 	        () => activeOptions.lab?.conversationVisualization
 	      ),
@@ -622,6 +630,8 @@ export function createRuntimeConfigController(
 	    previousLoop.shutdownGoalResume()
 	    previousLoop.shutdownInterruptedResume()
 	    stagedGenerationCommitted = true
+    if (activeOptions.capabilities?.memory.enabled === false) routineMemory.abort()
+    else if (routineMemory.signal.aborted) routineMemory = new AbortController()
 	    stagedBrowserUseBinding.commit()
 	    if (graphChanged) {
 	      await graphRuntime.reconfigureBackgroundServices().catch((error) => {
@@ -691,6 +701,7 @@ export function createRuntimeConfigController(
     rebuildCapabilities,
     startedAt,
     get activeOptions() { return activeOptions },
+    get routineMemorySignal() { return routineMemory.signal },
     get capabilities() { return capabilities },
     get registry() { return registry },
     get loopOptions() { return loopOptions },

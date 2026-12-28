@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { paperIdsConflict } from '@shared/paper/paper-search'
 
 /**
  * One selection per research session, shared by the recommendation card in
@@ -23,16 +24,16 @@ type SelectionState = {
 
 const NONE: readonly SelectionRecord[] = []
 
-function overlaps(a: SelectionRecord, b: SelectionRecord): boolean {
-  return a.some((key) => b.includes(key))
+export function paperKeysOverlap(a: SelectionRecord, b: SelectionRecord): boolean {
+  return a.some((key) => b.includes(key)) && !paperIdsConflict(a, b)
 }
 
 export function selectionHas(records: readonly SelectionRecord[], keys: SelectionRecord): boolean {
-  return records.some((record) => overlaps(record, keys))
+  return records.some((record) => paperKeysOverlap(record, keys))
 }
 
 function without(records: readonly SelectionRecord[], keys: SelectionRecord): SelectionRecord[] {
-  return records.filter((record) => !overlaps(record, keys))
+  return records.filter((record) => !paperKeysOverlap(record, keys))
 }
 
 function merged(records: readonly SelectionRecord[], groups: readonly SelectionRecord[]): SelectionRecord[] {

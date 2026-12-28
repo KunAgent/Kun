@@ -34,13 +34,16 @@ const run = promisify(execFile)
 const TIMEOUT = 180_000
 const q = (value) => `'${value.replace(/'/g, "''")}'`
 async function ps(command, env = process.env) {
-  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+  // Windows PowerShell otherwise emits non-ASCII executable paths in the OEM code page.
+  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ' + command], {
     env, timeout: 10 * 60_000, maxBuffer: 4 * 1024 * 1024
   })
 }
 
 async function install(executable, parent, env) {
-  const args = ['/S', '/currentuser', `"/D=${parent}"`]
+  // NSIS consumes everything after /D=, including spaces. Quoting this last argument hides it from NSIS.
+  const args = ['/S', '/currentuser', `/D=${parent}`]
   await ps(`$p=Start-Process -FilePath ${q(executable)} -ArgumentList @(${args.map(q).join(',')}) -PassThru; ` +
     '$p.WaitForExit(); $p.Refresh(); if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }', env)
 }
@@ -79,7 +82,7 @@ function parseInstallerJson(text) {
 
 async function startGui(executable, env, userData, launch = electron.launch.bind(electron), observation) {
   const app = await launch({ executablePath: executable, env,
-    args: [], timeout: TIMEOUT })
+    chromiumSandbox: true, args: [], timeout: TIMEOUT })
   try {
     const processInfo = observation ? await attachGuiDiagnostics(app, observation.journal, observation.label) : undefined
     assert.equal(resolve(await app.evaluate(({ app }) => app.getPath('userData'))), resolve(userData),
@@ -115,7 +118,8 @@ async function startGui(executable, env, userData, launch = electron.launch.bind
         observation.journal.record.cleanupErrors.push({ name: 'close-startup-fixture', error: cleanupError.message })
         observation.journal.event('cleanup_failed', { error: cleanupError.message })
       }
-      await stopInstalledGui(executable).catch(() => undefined)
+      // A Linux system package path is shared; never kill processes by name there.
+      if (process.platform !== 'linux') await stopInstalledGui(executable).catch(() => undefined)
     } finally { clearTimeout(timer) }
     throw error
   }
@@ -127,6 +131,8 @@ function createGuiUpgradeEnvironment(environment, paths) {
   // and inspection launches must use the same policy, especially for DPAPI.
   delete result.KUN_PACKAGED_EXTENSION_DESKTOP_SMOKE
   delete result.KUN_DISABLE_OS_CREDENTIAL_STORE
+  delete result.GH_TOKEN
+  delete result.GITHUB_TOKEN
   return result
 }
 
@@ -194,7 +200,8 @@ async function scenario(input, name, record, persistReport) {
   const workspace = join(root, 'workspace')
   const dataDir = join(root, 'runtime-data')
   const controlDir = join(home, '.kun', 'control')
-  const installParent = join(root, 'installed')
+  const latestWindows = process.platform === 'win32' && input.baselineVersion === '0.4.11'
+  const installParent = join(root, latestWindows ? '中文安装 目录' : 'installed')
   const bundle = join(installParent, 'Kun.app')
   const executable = process.platform === 'win32'
     ? join(installParent, 'Kun', 'Kun.exe') : join(bundle, 'Contents', 'MacOS', 'Kun')
@@ -223,6 +230,9 @@ async function scenario(input, name, record, persistReport) {
     workspaceRoot: workspace, baseUrl: model.baseUrl, autoStart: true })
   settings.locale = 'en'
   settings.guiUpdate = { channel: 'stable' }
+  // 0.4.11 defaults to memory off. Opt this disposable profile in before
+  // seeding a real memory so its preservation can be verified after restart.
+  if (latestWindows) settings.agents.kun.memoryEnabled = true
   await writeFile(join(userData, 'kun-settings.json'), JSON.stringify(settings))
   let gui
   let preparedRestart
@@ -245,6 +255,10 @@ async function scenario(input, name, record, persistReport) {
     const selectedProvider = effectiveSettings.provider?.providers?.find(provider => provider.id === 'deepseek')
     assert.equal(selectedProvider?.baseUrl, model.baseUrl,
       'Released GUI must retain the loopback fixture provider URL before sending any dialogue')
+    const memory = latestWindows ? (await request(gui.page, '/v1/memory', 'POST', {
+      workspace, scope: 'workspace', content: `升级保留测试 ${name}`
+    })).memory : null
+    if (latestWindows) assert.ok(memory?.id, 'Baseline must persist the workspace memory')
     const saved = await chat(gui.page, workspace, `upgrade-history-${name}`)
     await settle(gui.page, saved, { modelRequests: () => model.state.requests,
       record: summary => journal.event('baseline_dialogue_failed', summary) })
@@ -421,6 +435,12 @@ async function scenario(input, name, record, persistReport) {
     assert.equal(after.agents.kun.baseUrl, before.agents.kun.baseUrl)
     assert.equal(after.agents.kun.apiKey, before.agents.kun.apiKey)
     assert.equal(after.agents.kun.endpointFormat, before.agents.kun.endpointFormat)
+    if (memory) {
+      const { memories } = await request(gui.page, `/v1/memory?workspace=${encodeURIComponent(workspace)}`)
+      const retained = memories.find(entry => entry.id === memory.id)
+      assert.equal(retained?.content, memory.content, 'Workspace memory lost during upgrade or rollback')
+      record.memoryPreserved = true
+    }
     const history = await request(gui.page, `/v1/threads/${saved.thread.id}`)
     assert.equal(history.id ?? history.thread?.id, saved.thread.id)
     await settle(gui.page, saved)
@@ -626,4 +646,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1 })
 
-module.exports = { startGui, prepareReleasedGuiUpdate, parseInstallerJson, createGuiUpgradeEnvironment, settle }
+module.exports = { startGui, prepareReleasedGuiUpdate, parseInstallerJson, createGuiUpgradeEnvironment, request, chat, settle }

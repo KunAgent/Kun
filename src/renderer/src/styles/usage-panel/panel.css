@@ -42,20 +42,119 @@
   font-family: inherit;
 }
 
-.usage-quota-panel .kq-summary-list,
-.provider-quota-panel .kq-summary-list {
-  --kq-summary-panel: color-mix(in srgb, var(--ds-surface-card) 94%, var(--ds-text));
-  --kq-accent: #678d91;
-  --kq-warn: #935907;
-  --kq-danger: #ad4938;
-  --kq-faint: var(--ds-text-muted);
-  --kq-radius-card: 11px;
+/* One continuous surface, including the lazy-loading state. Keep the card and
+   statistics views on their usual sidebar background. */
+.usage-quota-panel:has([data-quota-view='summary']) {
+  background: var(--kq-card);
 }
 
-:root[data-theme='dark'] .kq-summary-list {
-  --kq-accent: #89babd;
+.usage-quota-panel:has([data-quota-view='summary']) .provider-quota-panel,
+.usage-quota-header:has([data-quota-view='summary']) {
+  background: transparent;
+}
+
+.usage-quota-header:has([data-quota-view='summary']) {
+  --kq-faint: var(--kq-muted);
+  padding: 14px 16px;
+  border-bottom: none;
+}
+
+.usage-quota-header:has([data-quota-view='summary']) .usage-quota-tabs button {
+  padding: 0 13px;
+  font-size: 12px;
+}
+
+.usage-quota-panel:has([data-quota-view='summary']) .usage-panel-scroller {
+  padding: 0 16px 20px;
+}
+
+/* The tray renders the same summary markup with its own palette and cards. */
+.usage-quota-panel .kq-summary-list {
+  --kq-accent: #596fe4;
+  --kq-track: #eceef3;
+  --kq-warn: #935907;
+  --kq-danger: #ad4938;
+  --kq-faint: var(--kq-muted);
+  gap: 0;
+  font-size: 12.5px;
+}
+
+:root[data-theme='dark'] .usage-quota-panel .kq-summary-list {
+  --kq-accent: #98aaff;
+  --kq-track: color-mix(in srgb, var(--kq-text) 13%, transparent);
   --kq-warn: #f6bd72;
   --kq-danger: #ff9989;
+}
+
+.usage-quota-panel .kq-summary-columns {
+  min-height: 27px;
+}
+
+.usage-quota-panel .kq-summary-columns span:first-child {
+  margin-left: 0;
+}
+
+.usage-quota-panel .kq-summary-provider,
+.usage-quota-panel .kq-summary-placeholder {
+  padding: 9px 0 8px;
+  border-bottom: 1px solid var(--kq-border);
+}
+
+.usage-quota-panel .kq-summary-list .kq-summary-name {
+  min-height: 26px;
+  padding: 0;
+}
+
+.usage-quota-panel .kq-summary-name strong {
+  font-size: 14px;
+}
+
+.usage-quota-panel .kq-summary-balance {
+  margin-right: 0;
+}
+
+.usage-quota-panel .kq-summary-rows {
+  margin-top: 2px;
+  padding: 0;
+  background: transparent;
+}
+
+.usage-quota-panel .kq-summary-columns,
+.usage-quota-panel .kq-summary-rows .kq-meter,
+.usage-quota-panel .kq-summary-rows .kq-detail-row {
+  padding-inline: 0;
+}
+
+.usage-quota-panel .kq-summary-rows .kq-meter {
+  min-height: 26px;
+}
+
+/* Match the 384px panel while retaining the shared narrow and wide layouts. */
+@container quota-summary (340px <= width < 445px) {
+  .usage-quota-panel .kq-summary-columns,
+  .usage-quota-panel .kq-summary-rows .kq-meter {
+    grid-template-columns: minmax(0, 1fr) 91px 67px 38px;
+    column-gap: 8px;
+  }
+}
+
+/* A zero remaining balance is critical, not an idle window. */
+.usage-quota-panel .kq-summary-list[data-mode='used'] [aria-valuenow='0'] + .kq-meter-value {
+  color: var(--kq-muted);
+  font-weight: 450;
+}
+
+.usage-quota-panel .kq-summary-list > .kq-section,
+.usage-quota-panel .kq-summary-list > .kq-footnote {
+  margin-top: 12px;
+}
+
+.usage-quota-panel .kq-summary-list .kq-problem {
+  padding: 4px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--kq-border);
+  border-radius: 0;
+  background: transparent;
 }
 
 @media (forced-colors: active) {

@@ -53,6 +53,20 @@ describe('write editor layout', () => {
     expect(layout.groups[0].activePath).toBe('/work/a.md')
   })
 
+  it('persists reading on the intended tab without replacing its unsaved text', () => {
+    vi.stubGlobal('window', { localStorage: new MemoryStorage() })
+    const first = addTabToGroup(emptyWriteEditorLayout(), 'primary', '/work/notes.md', 'rich')
+    const layout = addTabToGroup(first, 'primary', '/work/report.md', 'read')
+    persistWriteEditorLayout('/work', layout)
+    const restored = readWriteEditorLayout('/work')!
+    expect(restored.groups[0].tabs.map((tab) => tab.viewMode)).toEqual(['rich', 'read'])
+    const document = createWriteDocumentSession({ path: '/work/report.md', kind: 'text',
+      fileContent: 'unsaved', persistedContent: 'saved', saveStatus: 'dirty' })
+    expect(projectFocusedDocument(restored, { [document.path]: document })).toMatchObject({
+      previewMode: 'read', fileContent: 'unsaved', saveStatus: 'dirty'
+    })
+  })
+
   it('projects the focused group document and its occurrence view mode', () => {
     const layout = addTabToGroup(emptyWriteEditorLayout(), 'primary', '/work/a.md', 'plain')
     const document = createWriteDocumentSession({

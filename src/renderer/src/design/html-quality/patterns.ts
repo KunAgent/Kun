@@ -40,6 +40,9 @@ export const EMOJI_RE =
   /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu
 
 export const VAGUE_TEMPLATE_COPY_PATTERNS = [
+  /(?:重新定义|颠覆)(?:未来|体验|工作方式|生产力)/,
+  /(?:释放|激发)(?:无限|你的|您的)(?:潜能|可能|创造力)/,
+  /(?:一站式解决方案|全方位赋能|开启全新体验)/,
   /\btransform (your|the) (workflow|business|team|experience)\b/i,
   /\bunleash (your|the)? ?(creative )?potential\b/i,
   /\b(all[- ]in[- ]one|one[- ]stop) (platform|solution|toolkit|workspace)\b/i,
@@ -278,15 +281,6 @@ export const LEAD_FORM_LOADING_RE =
 
 export const HERO_VIEWPORT_LOCK_RE =
   /(?:^|}|,|\s)(?:[#.]?[a-z0-9_-]*hero[a-z0-9_-]*|section\s*(?:[:.#]|\[)[^{,]*)[^{]*{[^}]*\b(?:min-height|height)\s*:\s*(?:100|9[5-9])(?:dvh|vh)\b/i
-
-export const FIXED_DESKTOP_FRAME_RE =
-  /(?:^|[;{]\s*)(?:width|min-width)\s*:\s*(?:1[1-9]\d{2}|[2-9]\d{3})px\b/i
-
-export const VIEWPORT_LOCK_RE =
-  /(?:^|[;{]\s*)height\s*:\s*100(?:dvh|vh)\b[\s\S]{0,160}(?:^|[;{]\s*)overflow\s*:\s*hidden\b|(?:^|[;{]\s*)overflow\s*:\s*hidden\b[\s\S]{0,160}(?:^|[;{]\s*)height\s*:\s*100(?:dvh|vh)\b/i
-
-export const UNBOUNDED_VIEWPORT_FONT_RE =
-  /(?:^|[;{]\s*)font-size\s*:\s*(?!\s*clamp\()[^;{}]*\b\d*\.?\d+\s*(?:vw|vh|vmin|vmax)\b/i
 
 export const NEGATIVE_LETTER_SPACING_RE =
   /(?:^|[;{]\s*)letter-spacing\s*:\s*-\d*\.?\d+(?:px|em|rem|ch|%)?\b/i

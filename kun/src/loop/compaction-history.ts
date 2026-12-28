@@ -1,4 +1,4 @@
-import type { TurnItem } from '../contracts/items.js'
+import type { ContextWindowTurnItem, TurnItem } from '../contracts/items.js'
 import {
   applyModelContextBaseline,
   squashModelContextHistory
@@ -13,12 +13,20 @@ import {
  * boundary stays because the tail is positional, not semantic.
  */
 export function effectiveHistoryAfterLatestCompaction(items: readonly TurnItem[]): TurnItem[] {
+  return projectHistoryAfterCut(items).history
+}
+
+/** Return the actual cut alongside its tail: summary projections can filter
+ * markers, so the original boundary cannot be inferred from the tail length. */
+export function projectHistoryAfterCut(items: readonly TurnItem[]): {
+  history: TurnItem[]; window?: ContextWindowTurnItem
+} {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]
     // A summary compaction keeps its marker in model history (the model reads
     // the summary); a window boundary contributes no text and is excluded.
     if (item.kind === 'compaction' && item.replacedTokens > 0) {
-      return items.slice(index)
+      return { history: items.slice(index) }
     }
     if (item.kind === 'context_window') {
       // A manual-summary boundary is registered AFTER the summary rewrite, so
@@ -29,16 +37,14 @@ export function effectiveHistoryAfterLatestCompaction(items: readonly TurnItem[]
         for (let summaryIndex = index - 1; summaryIndex >= 0; summaryIndex -= 1) {
           const candidate = items[summaryIndex]
           if (candidate?.kind === 'compaction' && candidate.replacedTokens > 0) {
-            return items
-              .slice(summaryIndex)
-              .filter((entry) => entry.kind !== 'context_window')
+            return { history: items.slice(summaryIndex).filter(entry => entry.kind !== 'context_window') }
           }
         }
       }
-      return items.slice(index + 1)
+      return { history: items.slice(index + 1), window: item }
     }
   }
-  return [...items]
+  return { history: [...items] }
 }
 
 /**

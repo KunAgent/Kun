@@ -1,18 +1,19 @@
+import { SubagentIcon } from '../subagents/SubagentIcon'
+import { orcaAvailable } from '../../extensions/orca-available'
 import type { ReactElement } from 'react'
 import { TerminalAttentionBadge, useTerminalButtonTooltip } from '../terminal/TerminalAttentionBadge'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { EditorInfo } from '@shared/editor'
 import { RailCollapseButton, RailReopenButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, WorkbenchSideRailTop, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
+import { SystemResourcesButton } from '../workbench/SystemResourcesButton'
 import {
   Check,
   Ellipsis,
-  Loader2,
   type LucideIcon
 } from 'lucide-react'
 import {
   KubaiBlocks as Blocks,
-  KubaiBot as Bot,
   KubaiClipboardList as ClipboardList,
   KubaiCode as Code2,
   KubaiColumns as Columns3,
@@ -27,7 +28,6 @@ import {
   KubaiPanelRight as PanelRight,
   KubaiPuzzle as Puzzle,
   KubaiRadio as Radio,
-  KubaiRefresh as RefreshCw,
   KubaiSearch as Search,
   KubaiShapes as Shapes,
   KubaiShirt as Shirt,
@@ -51,7 +51,10 @@ import { boundedPlainText } from '../../extensions/safe-text'
 import { useRemoteMobileLayout } from '../../lib/remote-mobile'
 import { useMobilePairings } from '../remote/mobile-pairing-store'
 import { switchRemoteSurface } from '../../mobile/use-remote-surface'
+import { TopbarMoreMenu } from './TopbarMoreMenu'
 import { CollaborationIcon } from '../workers/CollaborationIcon'
+import { useDialogFocus } from '../use-dialog-focus'
+import { contextMenuPoint, contextMenuPointBelow, KunContextMenu, type KunContextMenuEntry, type KunContextMenuPoint } from '../context-menu/KunContextMenu'
 
 export type { RightPanelMode } from '../../extensions/contribution-ids'
 
@@ -102,6 +105,7 @@ type RailEntry = {
 }
 
 type WorkbenchTopActionsProps = {
+  availableWidth?: number
   terminalOpen?: boolean
   onToggleTerminal?: () => void
   rightWorkspaceExpanded?: boolean
@@ -122,6 +126,7 @@ function topbarActionButtonClass(active: boolean, extra?: string): string {
 }
 
 export function WorkbenchTopActions({
+  availableWidth = Infinity,
   terminalOpen = false,
   onToggleTerminal,
   rightWorkspaceExpanded = false,
@@ -132,15 +137,19 @@ export function WorkbenchTopActions({
   const { t } = useTranslation(['common', 'settings'])
   const terminalTooltip = useTerminalButtonTooltip(t('rightPanelTerminal'), terminalOpen)
   const remoteMobile = useRemoteMobileLayout()
+  const compact = availableWidth < 640
+  const narrow = availableWidth < 480
   const [editors, setEditors] = useState<EditorInfo[]>([])
   const [selectedEditorId, setSelectedEditorId] = useState(() => readPreferredEditorId() ?? '')
   const [editorMenuOpen, setEditorMenuOpen] = useState(false)
+  const [editorPoint, setEditorPoint] = useState<KunContextMenuPoint | null>(null)
   const [failedIconIds, setFailedIconIds] = useState<Set<string>>(() => new Set())
   const [restartingKunServe, setRestartingKunServe] = useState(false)
   const [restartKunServeError, setRestartKunServeError] = useState('')
   const restartKunServeAvailable =
     typeof window !== 'undefined' && typeof window.kunGui?.restartKunServe === 'function'
   const editorMenuRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const selectedEditor = useMemo(
     () => editors.find((editor) => editor.id === selectedEditorId) ?? editors[0],
     [editors, selectedEditorId]
@@ -175,6 +184,10 @@ export function WorkbenchTopActions({
 
   useEffect(() => {
     if (!editorMenuOpen) return
+    if (compact) {
+      setEditorMenuOpen(false)
+      return
+    }
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target
       if (target instanceof Node && editorMenuRef.current?.contains(target)) return
@@ -182,7 +195,7 @@ export function WorkbenchTopActions({
     }
     window.addEventListener('pointerdown', onPointerDown)
     return () => window.removeEventListener('pointerdown', onPointerDown)
-  }, [editorMenuOpen])
+  }, [editorMenuOpen, compact])
 
   const chooseEditor = (editor: EditorInfo): void => {
     setSelectedEditorId(editor.id)
@@ -236,9 +249,25 @@ export function WorkbenchTopActions({
     }
   }
 
+  const overflow: KunContextMenuEntry[] = []
+  if (compact && onOpenCommandPalette) {
+    overflow.push({ id: 'palette', label: t('paletteOpenTooltip'), icon: <Search />, onSelect: onOpenCommandPalette })
+  }
+  if (compact && !remoteMobile) {
+    overflow.push({
+      id: 'editor', label: editorButtonTitle, icon: <Code2 />, disabled: !editors.length,
+      onSelect: () => {
+        if (actionsRef.current) setEditorPoint(contextMenuPointBelow(actionsRef.current))
+      }
+    })
+  }
+  if (narrow && onToggleTerminal) {
+    overflow.push({ id: 'terminal', label: t('rightPanelTerminal'), icon: <Terminal />, current: terminalOpen, onSelect: onToggleTerminal })
+  }
+
   return (
-    <div className="ds-workbench-top-actions ds-no-drag relative flex shrink-0 items-center gap-1.5">
-      {onOpenCommandPalette ? (
+    <div ref={actionsRef} className="ds-workbench-top-actions ds-no-drag relative flex shrink-0 items-center gap-1.5">
+      {onOpenCommandPalette && !compact ? (
         <button
           type="button"
           onClick={onOpenCommandPalette}
@@ -252,7 +281,7 @@ export function WorkbenchTopActions({
 
       {/* Host-side affordances (editor picker, runtime restart) are dropped on
           Remote mobile — they operate on the desktop host and crowd the bar. */}
-      {!remoteMobile ? (
+      {!remoteMobile && !compact ? (
       <div ref={editorMenuRef} className="relative">
         <button
           type="button"
@@ -299,7 +328,18 @@ export function WorkbenchTopActions({
       </div>
       ) : null}
 
-      {onToggleTerminal ? (
+      {compact && editorPoint && (
+        <KunContextMenu
+          point={editorPoint}
+          label={t('editorPickerMenuTitle')}
+          onDismiss={() => setEditorPoint(null)}
+          entries={editors.map((editor) => ({
+            id: editor.id, label: editor.label, current: editor.id === selectedEditor?.id,
+            icon: renderEditorIcon(editor, 'h-4 w-4'), onSelect: () => chooseEditor(editor)
+          }))}
+        />
+      )}
+      {onToggleTerminal && !narrow ? (
         <button
           type="button"
           onClick={onToggleTerminal}
@@ -313,9 +353,8 @@ export function WorkbenchTopActions({
         </button>
       ) : null}
 
-      {/* On Remote mobile the right rail opens as the "…" bottom sheet, so
-          the expand-workspace toggle only duplicates it. */}
-      {onToggleRightWorkspace && !(remoteMobile && onOpenMobileRail) ? (
+      {/* A single tool picker replaces both the side rail and its toggle on phones. */}
+      {onToggleRightWorkspace && !onOpenMobileRail ? (
         <button
           type="button"
           onClick={onToggleRightWorkspace}
@@ -328,28 +367,16 @@ export function WorkbenchTopActions({
         </button>
       ) : null}
 
-      {!remoteMobile ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-ds-border" /> : null}
-      {!remoteMobile ? (
-      <button
-        type="button"
-        onClick={() => void restartKunServe()}
-        disabled={restartingKunServe || !restartKunServeAvailable}
-        className={topbarActionButtonClass(false, 'shrink-0 disabled:cursor-not-allowed disabled:opacity-50')}
-        data-tooltip={restartingKunServe
-          ? t('restartKunServeRestarting')
-          : restartKunServeError || t('restartKunServeTooltip')}
-        data-tooltip-wrap="true"
-        aria-label={restartingKunServe
-          ? t('restartKunServeRestarting')
-          : t('restartKunServe')}
-      >
-        {restartingKunServe ? (
-          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
-        ) : (
-          <RefreshCw className="h-4 w-4" strokeWidth={1.85} />
-        )}
-      </button>
-      ) : null}
+      <TopbarMoreMenu
+        vertical={Boolean(onOpenMobileRail)}
+        overflow={overflow}
+        restart={remoteMobile ? undefined : {
+          available: restartKunServeAvailable,
+          restarting: restartingKunServe,
+          error: restartKunServeError,
+          onRestart: () => void restartKunServe()
+        }}
+      />
 
       {onOpenMobileRail ? (
         <button
@@ -360,11 +387,67 @@ export function WorkbenchTopActions({
           aria-label={t('rightPanelMore')}
           aria-haspopup="dialog"
         >
-          <Ellipsis className={TOPBAR_ICON_CLASS} strokeWidth={1.75} />
+          <PanelRight className={TOPBAR_ICON_CLASS} strokeWidth={1.75} />
         </button>
       ) : null}
-      {!remoteMobile ? <RailReopenButton /> : null}
+      {!onOpenMobileRail && !remoteMobile ? <RailReopenButton /> : null}
     </div>
+  )
+}
+
+const MORE_RAIL_PANELS = new Set<string>([
+  BUILTIN_RIGHT_PANEL_IDS.simulator,
+  BUILTIN_RIGHT_PANEL_IDS.subagents,
+  BUILTIN_RIGHT_PANEL_IDS.board,
+  BUILTIN_RIGHT_PANEL_IDS.graph,
+  BUILTIN_RIGHT_PANEL_IDS.canvas
+])
+const MORE_MENU_WIDTH = 192
+
+function RailMoreMenu({ entries }: { entries: RailEntry[] }): ReactElement {
+  const { t } = useTranslation('common')
+  const [point, setPoint] = useState<KunContextMenuPoint | null>(null)
+  const label = t('rightPanelMore')
+  const active = entries.find((entry) => entry.active)
+
+  return (
+    <>
+      <button
+        type="button"
+        className={sideRailButtonClass(Boolean(active || point), point ? 'before:hidden after:hidden' : '')}
+        data-rail-entry="more"
+        data-tooltip={active ? `${label} · ${active.label}` : label}
+        aria-label={label}
+        aria-description={active?.label}
+        aria-haspopup="menu"
+        aria-expanded={point !== null}
+        onPointerDown={(event) => {
+          // Let the click toggle the menu instead of dismissing it on pointerdown and reopening it.
+          if (point) event.stopPropagation()
+        }}
+        onClick={(event) => {
+          if (point) return setPoint(null)
+          const button = event.currentTarget
+          button.focus({ preventScroll: true })
+          const rect = button.getBoundingClientRect()
+          const { x, y } = contextMenuPoint({ clientX: rect.left, clientY: rect.top })
+          setPoint({ x: x - MORE_MENU_WIDTH - 8, y })
+        }}
+      >
+        <Ellipsis className={TOPBAR_ICON_CLASS} strokeWidth={1.75} />
+      </button>
+      {point ? (
+        <KunContextMenu
+          point={point}
+          width={MORE_MENU_WIDTH}
+          label={label}
+          onDismiss={() => setPoint(null)}
+          entries={entries.map(({ key, label, icon: Icon, active, disabled, onClick }) => ({
+            id: key, label, icon: <Icon strokeWidth={1.75} />, current: active, disabled, onSelect: onClick
+          }))}
+        />
+      ) : null}
+    </>
   )
 }
 
@@ -411,7 +494,7 @@ export function WorkbenchSideRail({
   ], [
     ...(onOpenSideChat ? [{ key: 'side-chat', label: t('sidePanelOpen'), icon: MessageCircleMore, active: sideChatOpen,
       disabled: !sideChatEnabled, onClick: onOpenSideChat, running: sideChatRunningCount > 0 }] : []),
-    panel(BUILTIN_RIGHT_PANEL_IDS.subagents, t('rightPanelSubagents'), Bot),
+    panel(BUILTIN_RIGHT_PANEL_IDS.subagents, t('rightPanelSubagents'), SubagentIcon),
     ...(workersEnabled ? [{
       ...panel(
         BUILTIN_RIGHT_PANEL_IDS.workers,
@@ -423,16 +506,18 @@ export function WorkbenchSideRail({
       running: workersRunning,
       ...(workersUnfinished > 0 ? { count: workersUnfinished } : {})
     }] : []),
-    panel(BUILTIN_RIGHT_PANEL_IDS.board, t('rightPanelBoard', { defaultValue: 'Board' }), Columns3),
+    panel(BUILTIN_RIGHT_PANEL_IDS.board, t('rightPanelBoard', { defaultValue: 'Tasks' }), Columns3),
     ...(graphEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.graph, t('rightPanelGraph', { defaultValue: 'Graph' }), GitBranch)] : []),
     ...(canvasEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.canvas, t('rightPanelWhiteboard'), Shapes)] : [])
   ], [
     panel(BUILTIN_RIGHT_PANEL_IDS.mcpSkills, t('rightPanelMcpSkills'), Blocks),
+    ...(orcaAvailable() ? [panel(BUILTIN_RIGHT_PANEL_IDS.orca, t('plugins'), Puzzle)] : []),
     panel(BUILTIN_RIGHT_PANEL_IDS.providerQuotas, t('rightPanelProviderQuotas'), Gauge),
     ...(isRemoteWeb ? [panel(BUILTIN_RIGHT_PANEL_IDS.wardrobe, t('rightPanelWardrobe'), Shirt)] : []),
     ...(isRemoteWeb ? [] : [{ ...panel(BUILTIN_RIGHT_PANEL_IDS.remote, t('rightPanelRemote'), Radio), badge: pairings }])
   ]]
 
+  const sheetDialog = useDialogFocus(onCloseSheet, presentation === 'sheet' && sheetOpen)
   if (presentation === 'sheet') {
     if (!sheetOpen) return null
     const pick = (action: () => void): void => {
@@ -449,7 +534,7 @@ export function WorkbenchSideRail({
         .map((item) => ({ kind: 'item' as const, item }))
     ]
     return (
-      <div className="ds-no-drag fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={t('sidebarTools')}>
+      <div {...sheetDialog} className="ds-no-drag fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={t('sidebarTools')}>
         <button
           type="button"
           className="absolute inset-0 bg-black/45"
@@ -534,6 +619,8 @@ export function WorkbenchSideRail({
 
   if (railCollapsed) return null
 
+  // Only condense the desktop rail. The mobile sheet already lists every available panel by name.
+  const moreEntries = groups.flat().filter((entry) => MORE_RAIL_PANELS.has(entry.key))
   return (
     <WorkbenchSideRailSurface className="code-side-rail">
       <WorkbenchSideRailTop>
@@ -544,7 +631,7 @@ export function WorkbenchSideRail({
         <Fragment key={index}>
           {index === 2 ? <span className="flex-1" aria-hidden="true" /> : null}
           {index > 0 && group.length > 0 ? <WorkbenchSideRailDivider /> : null}
-          {group.map((entry) => {
+          {group.filter((entry) => !MORE_RAIL_PANELS.has(entry.key)).map((entry) => {
             const Icon = entry.icon
             return (
               <button
@@ -567,6 +654,8 @@ export function WorkbenchSideRail({
               </button>
             )
           })}
+          {index === 1 && moreEntries.length > 0 ? <RailMoreMenu entries={moreEntries} /> : null}
+          {index === 2 ? <SystemResourcesButton /> : null}
         </Fragment>
       ))}
 

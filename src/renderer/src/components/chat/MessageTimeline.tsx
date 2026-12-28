@@ -56,9 +56,12 @@ import {
   timelineJumpWaveDistance
 } from './message-timeline-jump-preview'
 import { MemoMessageTurn } from './message-timeline-conversation-turn'
+import { UnplacedDecisionCards } from './InlineDecisionCard'
+import { TimelineDecisionScope } from './TimelineDecisionScope'
 import { TimelineSurfaceProvider } from './timeline-surface'
 import { useMobileJumpLatest } from './use-mobile-jump-latest'
 import type { MessageTimelineProps } from './message-timeline-props'
+import { ReadingSession } from './translation/ReadingSession'
 import { MessageSelectionToolbar } from './MessageSelectionToolbar'
 import { useTurnUsageState } from '../../hooks/use-turn-usage'
 import { RemoteWardrobeDropCard } from '../rooms/RoomWardrobeDropCard'
@@ -101,7 +104,6 @@ export function MessageTimeline({
   onRetryConnection,
   onOpenSettings,
   onSelectSuggestion,
-  focusModeEnabled = false,
   devPreviewCard,
   planActionsBusy,
   graphEnabled = false,
@@ -252,7 +254,7 @@ export function MessageTimeline({
   )
   const visibleTurnAnchors = useMemo(
     () => surface === 'mobile' ? [] : timelineJumpAnchors(
-      turns, hiddenTurnCount, (index) => t('timelineJumpTurn', { index })
+      turns, hiddenTurnCount, (index) => t('timelineJumpTurn', { index }), t('watch.timelineIdentity')
     ),
     [hiddenTurnCount, surface, t, turns]
   )
@@ -293,12 +295,17 @@ export function MessageTimeline({
 
   return (
     <TimelineSurfaceProvider value={surface}>
+    <ReadingSession
+      threadId={messageSelectionToolbar && surface === 'desktop' && threadLoadingId !== activeThreadId ? activeThreadId : null}
+      liveTurnId={busy && !busyUnconfirmed ? currentTurnId : null}
+    >
     <TimelineFilePreviewWorkspaceProvider
       workspaceRoot={filePreviewWorkspaceRoot}
       threadId={activeThreadId}
     >
     <InjectedMemoryLookupProvider workspaceRoot={workspaceRoot} enabled={!activeThreadId || threadLoadingId !== activeThreadId}>
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <TimelineDecisionScope>
       <div ref={containerRef} className="ds-no-drag relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
       {surface !== 'mobile' && <ScrollRail />}
       {visibleTurnAnchors.length > 0 && jumpRailLayout ? (
@@ -319,7 +326,7 @@ export function MessageTimeline({
                   type="button"
                   className={`timeline-jump-rail-button${activeTurnKey === anchor.key ? ' is-active' : ''}`}
                   data-wave-distance={waveDistance ?? undefined}
-                  aria-label={`${t('timelineJumpTurn', { index: anchor.index })}: ${anchor.title}`}
+                  aria-label={anchor.watchFollowUp ? `${anchor.index}: ${anchor.title}` : `${t('timelineJumpTurn', { index: anchor.index })}: ${anchor.title}`}
                   aria-current={activeTurnKey === anchor.key ? 'true' : undefined}
                   onMouseEnter={(event) => showJumpRailPreview(anchor, event.currentTarget)}
                   onFocus={(event) => showJumpRailPreview(anchor, event.currentTarget)}
@@ -386,7 +393,6 @@ export function MessageTimeline({
             onRetry={onRetryConnection}
             onOpenSettings={onOpenSettings}
             onSelectSuggestion={onSelectSuggestion}
-            focusModeEnabled={focusModeEnabled}
           />
         ) : null}
 
@@ -428,7 +434,8 @@ export function MessageTimeline({
             typeof reasoningFirst === 'number' && typeof reasoningLast === 'number'
               ? Math.max(0, reasoningLast - reasoningFirst)
               : undefined
-          const turnContributions = messageContributionsForSurface?.(turnTaskSurface(turn))
+          const taskSurface = turnTaskSurface(turn)
+          const turnContributions = messageContributionsForSurface?.(taskSurface)
           const turnMessageActions = turnContributions?.actions ?? extensionMessageActions
           const turnContextMenus = turnContributions?.contextMenus ?? extensionContextMenus
           const turnAttachmentMenus = turnContributions?.attachmentContextMenus ?? extensionAttachmentContextMenus
@@ -486,7 +493,7 @@ export function MessageTimeline({
                   position: { x: event.clientX, y: event.clientY },
                   context: {
                     surface: attachment ? 'attachment' : 'message',
-                    taskSurface: turnTaskSurface(turn),
+                    taskSurface,
                     threadId: activeThreadId,
                     turnId: turn.user?.turnId ?? null,
                     messageId: turn.user?.id ?? null,
@@ -504,6 +511,7 @@ export function MessageTimeline({
               <MemoMessageTurn
                 turn={turn}
                 isProcessing={turnIsProcessing}
+                isLatestTurn={isLatestTurn && !sourceHistory}
                 allowMainThreadActions={!sourceHistory}
                 liveReasoning={isActiveTurn && !sourceHistory ? liveReasoning : ''}
                 live={isActiveTurn && !sourceHistory ? live : ''}
@@ -592,6 +600,7 @@ export function MessageTimeline({
           <MemoMessageTurn
             turn={{ blocks: [] }}
             isProcessing={busy}
+            isLatestTurn
             liveReasoning={liveReasoning}
             live={live}
             devPreviewCard={devPreviewCard}
@@ -620,9 +629,12 @@ export function MessageTimeline({
             })()}
           />
         ) : null}
+        {activeThreadId ? (
+          <UnplacedDecisionCards threadId={activeThreadId} visibleTurns={visibleTurns} turnBusy={busy} />
+        ) : null}
       </div>
       </TimelinePrependAnchor>
-      {messageSelectionToolbar && surface !== 'mobile' ? <MessageSelectionToolbar containerRef={containerRef} surface="main" /> : null}
+      {messageSelectionToolbar && surface !== 'mobile' ? <MessageSelectionToolbar key={activeThreadId} containerRef={containerRef} surface="main" /> : null}
       {onExtensionCommand ? (
         <DeclarativeContextMenuOverlay
           contributions={messageContextMenu?.context &&
@@ -646,6 +658,7 @@ export function MessageTimeline({
         />
       ) : null}
       </div>
+      </TimelineDecisionScope>
       {surface === 'mobile' && scrolledFarUp ? (
         <button
           type="button"
@@ -663,6 +676,7 @@ export function MessageTimeline({
     </div>
     </InjectedMemoryLookupProvider>
     </TimelineFilePreviewWorkspaceProvider>
+    </ReadingSession>
     </TimelineSurfaceProvider>
   )
 }

@@ -34,14 +34,150 @@ const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
 describe('HarnessAgentPool admission races', () => {
   const pools: HarnessAgentPool<PooledAgent>[] = []
 
-  function createPool() {
-    const pool = new HarnessAgentPool<PooledAgent>({ idleReleaseMs: 60_000 })
+  function createPool(options: ConstructorParameters<typeof HarnessAgentPool>[0] = {}) {
+    const pool = new HarnessAgentPool<PooledAgent>({ idleReleaseMs: 60_000, ...options })
     pools.push(pool)
     return pool
   }
 
   afterEach(async () => {
     await Promise.all(pools.splice(0).map((pool) => pool.dispose()))
+    vi.useRealTimers()
+  })
+
+  it('charges queue time and validation to a single acquire deadline', async () => {
+    vi.useFakeTimers()
+    const pool = createPool({ acquireTimeoutMs: 100 })
+    const gate = deferred<PooledAgent>()
+    const first = outcome(pool.acquire('a', () => gate.promise))
+    const validation = deferred<void>()
+    const waitingFactory = vi.fn(async () => agent())
+    const waiting = outcome(pool.acquire('a', waitingFactory, { validate: () => validation.promise }))
+    await vi.advanceTimersByTimeAsync(80)
+    gate.reject(new Error('connect failed'))
+    expect(await first).toMatchObject({ status: 'rejected' })
+    await vi.advanceTimersByTimeAsync(20)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await waiting).toMatchObject({
+      status: 'rejected', reason: { message: expect.stringMatching(/acquire.*timed out/) }
+    })
+    validation.resolve(undefined)
+    const fresh = await pool.acquire('a', async () => agent())
+    expect(waitingFactory).not.toHaveBeenCalled()
+    fresh.release()
+  })
+
+  it.each(['timeout', 'abort', 'dispose'] as const)('unlocks a hung factory on %s and reaps its late result', async (stop) => {
+    vi.useFakeTimers()
+    const pool = createPool({ factoryTimeoutMs: 50 })
+    const gate = deferred<PooledAgent>()
+    const controller = new AbortController()
+    const late = agent()
+    const started = deferred<void>()
+    const pending = outcome(pool.acquire('a', () => {
+      started.resolve(undefined)
+      return gate.promise
+    }, { signal: controller.signal }))
+    await started.promise
+    const replacement = agent()
+    const next = outcome(pool.acquire('a', async () => replacement))
+    if (stop === 'timeout') await vi.advanceTimersByTimeAsync(50)
+    else if (stop === 'abort') controller.abort(new Error('cancelled'))
+    else await pool.dispose()
+    const result = await pending
+    expect(result.status).toBe('rejected')
+    if (result.status === 'rejected') {
+      expect(String(result.reason)).toMatch({ timeout: /factory.*timed out/, abort: /cancelled/, dispose: /disposed/ }[stop])
+    }
+    const fresh = await next
+    expect(fresh.status).toBe(stop === 'dispose' ? 'rejected' : 'fulfilled')
+    gate.resolve(late)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(late.onExit).not.toHaveBeenCalled()
+    expect(replacement.close).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+    if (fresh.status === 'fulfilled') fresh.value.release()
+  })
+
+  it('does not close a late result already leased by a replacement', async () => {
+    vi.useFakeTimers()
+    const pool = createPool({ factoryTimeoutMs: 50 })
+    const gate = deferred<PooledAgent>()
+    const pending = outcome(pool.acquire('a', () => gate.promise))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(await pending).toMatchObject({ status: 'rejected' })
+    const current = agent()
+    const fresh = await pool.acquire('a', async () => current)
+    gate.resolve(current)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(current.close).not.toHaveBeenCalled()
+    fresh.release()
+  })
+
+  it('cancels post-connect validation even if cleanup hangs, preserving the abort reason', async () => {
+    vi.useFakeTimers()
+    const pool = createPool({ closeTimeoutMs: 10 })
+    const controller = new AbortController()
+    const connected = agent()
+    const closing = deferred<void>()
+    connected.close.mockImplementation(() => closing.promise)
+    const checking = deferred<void>()
+    const validate = vi.fn<() => Promise<void>>().mockResolvedValueOnce(undefined).mockReturnValueOnce(checking.promise)
+    const pending = outcome(pool.acquire('a', async () => connected, { signal: controller.signal, validate }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(validate).toHaveBeenCalledTimes(2)
+    controller.abort(new Error('cancelled'))
+    expect(await pending).toEqual({ status: 'rejected', reason: controller.signal.reason })
+    expect(connected.close).toHaveBeenCalledOnce()
+    const fresh = await pool.acquire('a', async () => agent())
+    await vi.advanceTimersByTimeAsync(10)
+    expect(vi.getTimerCount()).toBe(0)
+    checking.resolve(undefined)
+    closing.reject(new Error('too late'))
+    expect(connected.onExit).not.toHaveBeenCalled()
+    fresh.release()
+  })
+
+  it('does not launch after same-tick abort or a late preflight validation', async () => {
+    const pool = createPool()
+    const factory = vi.fn(async () => agent())
+    const preflight = deferred<void>()
+    for (const validate of [undefined, () => preflight.promise]) {
+      const controller = new AbortController()
+      const pending = pool.acquire('a', factory, { signal: controller.signal, validate })
+      controller.abort(new Error('stop'))
+      await expect(pending).rejects.toBe(controller.signal.reason)
+    }
+    preflight.resolve(undefined)
+    await nextTurn()
+    expect(factory).not.toHaveBeenCalled()
+  })
+
+  it('allows a normal 60s handshake plus setup and does not time out the live lease', async () => {
+    vi.useFakeTimers()
+    const pool = createPool()
+    const connected = agent()
+    const pending = pool.acquire('a', () => new Promise((resolve) => setTimeout(() => resolve(connected), 65_000)))
+    await vi.advanceTimersByTimeAsync(65_000)
+    const lease = await pending
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(lease.agent).toBe(connected)
+    expect(connected.close).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+    lease.release()
+  })
+
+  it('checks elapsed wall time before publication even when the timer has not fired', async () => {
+    vi.useFakeTimers()
+    const pool = createPool({ factoryTimeoutMs: 50 })
+    const late = agent()
+    await expect(pool.acquire('a', async () => {
+      vi.setSystemTime(Date.now() + 51)
+      return late
+    })).rejects.toThrow(/factory.*timed out/)
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(late.onExit).not.toHaveBeenCalled()
   })
 
   it.each(['resolves', 'rejects'] as const)(

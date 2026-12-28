@@ -49,6 +49,7 @@ type Fixture = ReturnType<typeof fixture>
 function fixture(options: {
   scopes?: TerminalAuthority['scopes']
   cwd?: () => string
+  resolveFolder?: (cwd: string, authority: TerminalAuthority) => Promise<{ projectId: string; parentRef?: string } | undefined>
   deferred?: boolean
   supported?: boolean
 } = {}) {
@@ -62,7 +63,7 @@ function fixture(options: {
   const pendingSpawns: Array<() => void> = []
   const screens = fakeScreens()
   const activity = { show: vi.fn(), update: vi.fn(), hide: vi.fn() }
-  const originRequests: Array<{ kind: string; id: string }> = []
+  const originRequests: TerminalSpawnSpec['origin'][] = []
   const authority: TerminalAuthority = {
     accountId: 'account', deviceId: 'phone', authorizationId: 'authorization',
     scopes: options.scopes ?? ['personal', 'desktop.view', 'desktop.control'],
@@ -71,6 +72,7 @@ function fixture(options: {
     emit: (event) => { events.push(event) }
   }
   const service = new RemoteTerminalService({
+    resolveFolder: options.resolveFolder,
     resolveOrigin: async (_authority, origin) => {
       originRequests.push(origin)
       return { cwd: options.cwd ? options.cwd() : '/Users/example/project' }
@@ -114,10 +116,32 @@ describe('remote terminal sessions', () => {
     expect((await f.service.invoke('terminal.list', {}, f.authority) as any).sessions).toHaveLength(1)
   })
 
+  it('resolves only an explicitly selected owned cwd after cd, without caching a file grant', async () => {
+    const folder = { projectId: 'project', parentRef: 'sub' }
+    const resolveFolder = vi.fn(async () => folder)
+    const f = fixture({ resolveFolder })
+    expect(f.service.capabilities(f.authority.scopes)).toContain('terminal.directory.v1')
+    expect(f.service.capabilities(['desktop.view', 'desktop.control'])).not.toContain('terminal.directory.v1')
+    const { session } = await open(f)
+    let cwd = session.cwd
+    f.ptys[0].pty.currentDirectory = async () => cwd
+    const params = { details: true, directoryFor: session.sessionId }
+    await f.service.invoke('terminal.list', { details: true }, f.authority)
+    await f.service.invoke('terminal.list', params, f.other('another'))
+    expect(resolveFolder).not.toHaveBeenCalled()
+    cwd += '/sub'
+    const result = await f.service.invoke('terminal.list', params, f.authority)
+    expect(resolveFolder).toHaveBeenCalledWith(cwd, f.authority)
+    expect(result).toMatchObject({ sessions: [{ cwd: session.cwd, details: { currentCwd: cwd, currentDirectory: folder } }] })
+    expect(f.service.list(f.authority, true).sessions[0].details?.currentDirectory).toBeUndefined()
+    resolveFolder.mockImplementationOnce(async () => { f.revoke(); return folder })
+    await expect(f.service.invoke('terminal.list', params, f.authority)).rejects.toThrow('TERMINAL_AUTHORITY_CHANGED')
+  })
+
   it('advertises terminal.v1 only when supported and authorized', () => {
     const enabled = fixture()
-    expect(enabled.service.capabilities(['personal', 'desktop.view', 'desktop.control'])).toEqual(['terminal.v1'])
-    expect(enabled.service.descriptors(['personal', 'desktop.view', 'desktop.control'])).toHaveLength(6)
+    expect(enabled.service.capabilities(['personal', 'desktop.view', 'desktop.control'])).toEqual(['terminal.v1', 'terminal.standalone.v1', 'terminal.jobs.v1'])
+    expect(enabled.service.descriptors(['personal', 'desktop.view', 'desktop.control'])).toHaveLength(8)
     expect(enabled.service.descriptors(['personal', 'desktop.view'])).toEqual([])
     expect(enabled.service.capabilities(['personal'])).toEqual([])
     expect(fixture({ supported: false }).service.capabilities(['personal', 'desktop.view', 'desktop.control'])).toEqual([])
@@ -302,6 +326,60 @@ describe('remote terminal sessions', () => {
     expect(await f.service.invoke('terminal.attach', { sessionId: snapshot.session.sessionId }, f.authority)).toEqual({ state: 'missing' })
   })
 
+  it('parks only one PTY, captures its output while parked, and ignores a stale park after resume', async () => {
+    const f = fixture()
+    const { session: { sessionId }, epoch } = await open(f, { origin: { kind: 'standalone' } })
+    const second = await open(f, { startId: 'second' })
+    expect(f.spawns[0].spec.origin).toEqual({ kind: 'standalone' })
+    await f.service.invoke('terminal.park', { sessionId, epoch }, f.authority)
+    const write = { sessionId, epoch, sequence: 1, data: 'echo' }
+    await expect(f.service.invoke('terminal.write', write, f.authority)).rejects.toThrow('TERMINAL_SESSION_DETACHED')
+    await f.service.invoke('terminal.write', { ...write, sessionId: second.session.sessionId }, f.authority)
+    expect(f.ptys[1].state.writes).toEqual(['echo'])
+    f.ptys[0].data('background output')
+    await tick()
+    expect(f.events).toEqual([])
+    const name = 'Build log'
+    await expect(f.service.invoke('terminal.rename', { sessionId, name }, f.other('another'))).rejects.toThrow()
+    await f.service.invoke('terminal.rename', { sessionId, name }, f.authority)
+    expect(f.service.list(f.authority).sessions[0].name).toBe(name)
+    const view = await f.service.invoke('terminal.attach', { sessionId }, f.authority)
+    expect(view).toMatchObject({ snapshot: 'SCREEN|background output', session: { name }, epoch: epoch + 1 })
+    await f.service.invoke('terminal.park', { sessionId, epoch }, f.authority)
+    await f.service.invoke('terminal.write', { ...write, epoch: epoch + 1 }, f.authority)
+    expect(f.ptys[0].state.writes).toEqual(['echo'])
+    await f.service.invoke('terminal.close', { sessionId, reason: 'user' }, f.authority)
+    expect(f.ptys.map(p => p.state.killed)).toEqual([1, 0])
+  })
+
+  it('never renews parking with list, rename or duplicate park and enforces expiry before sweep', async () => {
+    const f = fixture()
+    const { session: { sessionId }, epoch } = await open(f)
+    await f.service.invoke('terminal.park', { sessionId, epoch }, f.authority)
+    f.advance(TERMINAL_LIMITS.parkedMs - 1)
+    await f.service.sweep()
+    expect(f.ptys[0].state.killed).toBe(0)
+    await f.service.invoke('terminal.rename', { sessionId, name: 'Shell' }, f.authority)
+    await f.service.invoke('terminal.park', { sessionId, epoch }, f.authority)
+    expect(f.service.list(f.authority).sessions).toHaveLength(1)
+    f.advance(1)
+    expect(await f.service.invoke('terminal.attach', { sessionId }, f.authority)).toEqual({ state: 'missing' })
+    await f.service.sweep()
+    expect(f.ptys[0].state.killed).toBe(1)
+  })
+
+  it('shortens parking on disconnect, and does not reset that deadline on repeated drops', async () => {
+    const f = fixture()
+    const { session: { sessionId }, epoch } = await open(f)
+    await f.service.invoke('terminal.park', { sessionId, epoch }, f.authority)
+    f.service.peerGone('phone')
+    f.advance(TERMINAL_RETENTION - 1)
+    f.service.detachAll()
+    f.advance(1)
+    await f.service.sweep()
+    expect(f.ptys[0].state.killed).toBe(1)
+  })
+
   it('retires a detached session after the retention window', async () => {
     const f = fixture()
     const snapshot = await open(f)
@@ -343,5 +421,61 @@ describe('remote terminal sessions', () => {
     expect(f.ptys[0].state.resizes).toEqual([[90, 20]])
     expect(f.screens.created[0]).toMatchObject({ cols: 90, rows: 20 })
     expect((await f.service.invoke('terminal.list', {}, f.authority) as any).sessions[0]).toMatchObject({ cols: 90, rows: 20 })
+  })
+})
+
+describe('tracked terminal tasks', () => {
+  it('tracks the real exit, suppresses duplicate delivery and retains the result even after a drop', async () => {
+    const f = fixture(), notify = vi.fn()
+    f.authority.notifyTask = notify
+    const options = { details: true, job: { command: 'npm test', watch: true } }
+    const view = await open(f, options), sessionId = view.session.sessionId
+    expect(view.session.details).toMatchObject({ kind: 'job', watching: true, unread: false })
+    expect((await open(f, options)).session.sessionId).toBe(sessionId)
+    await expect(open(f, { ...options, job: { command: 'pwd', watch: true } })).rejects.toThrow('INVALID_REQUEST')
+    expect(f.spawns).toHaveLength(1)
+    expect(f.spawns[0].spec.job).toEqual(options.job)
+    await expect(f.service.invoke('terminal.write', { sessionId, epoch: 1, sequence: 1, data: 'x' }, f.authority)).rejects.toThrow()
+    f.service.peerGone('phone')
+    f.advance(TERMINAL_LIMITS.parkedMs + 1)
+    await f.service.sweep()
+    expect(f.ptys[0].state.killed).toBe(0)
+    f.ptys[0].data('\x1b[31mfailed tests\x1b[0m\r\n')
+    f.ptys[0].exit(7)
+    f.ptys[0].exit(0)
+    expect(notify).toHaveBeenCalledExactlyOnceWith(sessionId, 7)
+    expect(f.service.list(f.authority).sessions[0].details).toBeUndefined()
+    const result = await f.service.invoke('terminal.list', { details: true }, f.authority)
+    expect(result).toMatchObject({ sessions: [{ state: 'exited', exitCode: 7, details: { unread: true, preview: 'failed tests' } }] })
+    expect(JSON.stringify(result)).not.toContain('npm test')
+    f.advance(TERMINAL_LIMITS.retentionMs)
+    const resumed = await f.service.invoke('terminal.attach', { sessionId, details: true }, f.authority)
+    expect(resumed).toMatchObject({ state: 'exited', session: { details: { unread: false } } })
+    f.advance(TERMINAL_LIMITS.resultMs)
+    await f.service.sweep()
+    expect(f.service.list(f.authority).sessions).toHaveLength(0)
+  })
+
+  it('keeps a fixed long-running ceiling across reattachment and never outlives revocation', async () => {
+    const f = fixture()
+    const { session: { sessionId } } = await open(f, { details: true, longRunning: true })
+    f.service.detachAll()
+    f.advance(TERMINAL_LIMITS.longRunningMs - 1)
+    expect(await f.service.invoke('terminal.attach', { sessionId }, f.authority)).toMatchObject({ state: 'running' })
+    f.advance(1)
+    await f.service.sweep()
+    expect(f.ptys[0].state.killed).toBe(1)
+    await open(f, { details: true, startId: 'two', job: { command: 'build', watch: false } })
+    f.service.peerGone('phone')
+    f.revoke()
+    await f.service.sweep()
+    expect(f.ptys[1].state.killed).toBe(1)
+  })
+
+  it('never falls back to home for a project directory when the resolver is unavailable', async () => {
+    const f = fixture()
+    await expect(open(f, { origin: { kind: 'standalone' }, details: true, directory: { projectId: 'p' } }))
+      .rejects.toThrow('TERMINAL_ORIGIN_UNAVAILABLE')
+    expect(f.spawns).toHaveLength(0)
   })
 })

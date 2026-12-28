@@ -128,7 +128,7 @@ async function exists(path: string): Promise<boolean> {
   })
 }
 
-type Registration = { path: string; head?: string; branch?: string; blocked?: boolean; bare?: boolean }
+type Registration = { path: string; head?: string; branch?: string; blocked?: boolean; bare?: boolean; prunable?: boolean }
 
 async function registrations(repo: string, signal?: AbortSignal): Promise<Registration[]> {
   const rows = nul((await git(repo, ['worktree', 'list', '--porcelain', '-z'], { signal })).bytes)
@@ -140,7 +140,8 @@ async function registrations(repo: string, signal?: AbortSignal): Promise<Regist
     else if (entry && field.startsWith('HEAD ')) entry.head = field.slice(5)
     else if (entry && field.startsWith('branch ')) entry.branch = field.slice(7)
     else if (entry && field === 'bare') entry.bare = true
-    else if (entry && /^(?:detached|locked(?: .*|)|prunable(?: .*|))$/s.test(field)) entry.blocked = true
+    else if (entry && /^prunable(?: |$)/.test(field)) entry.prunable = true
+    else if (entry && /^(?:detached|locked(?: .*|))$/s.test(field)) entry.blocked = true
     else demand(false, 'unexpected Git worktree registration')
   }
   demand(!entry && result.length, 'incomplete Git worktree registration')
@@ -188,7 +189,7 @@ async function inspect(record: ReclaimGitRecord, options: ReclaimGitRootOptions,
   }
   demand(await realpath(path) === path && matching.length === 1 && matching[0] !== rows[0], 'not an exact linked worktree registration')
   const row = matching[0]!
-  demand(row.path === path && !row.blocked && !row.bare && row.branch === ref && isOid(row.head) &&
+  demand(row.path === path && !row.blocked && !row.prunable && !row.bare && row.branch === ref && isOid(row.head) &&
     rows.filter((item) => item.branch === ref).length === 1, 'locked, detached or mismatched Git worktree')
   const checkoutFile = await info(path, 'directory')
   const dotGitFile = await info(join(path, '.git'), 'file')
@@ -225,6 +226,47 @@ export async function captureReclaimGitIdentity(record: ReclaimGitRecord, option
   const checkout = await inspect(record, options, true)
   demand(checkout.kind === 'present', 'allocated Git worktree is absent')
   return checkout.identity
+}
+
+/** Only a missing, host-allocated, unchanged checkout. Never prune the repository globally. */
+export async function inspectStaleRegistration(record: ReclaimGitRecord, root: string): Promise<string> {
+  const id = record.reclaimGitIdentity, repo = record.repositoryRoot
+  demand(id && repo && record.isolation === 'worktree' && record.deliveryEvidence?.kind === 'no-change' &&
+    id.workspaceId === record.workspaceId && id.branch === record.branch && id.baseRevision === record.baseRevision &&
+    id.repositoryRoot === repo && id.path === record.path && await realpath(repo) === repo &&
+    id.path === expectedReclaimWorktreePath(root, repo, record.workspaceId) && !await exists(id.path), 'not a missing managed checkout')
+  const common = await line(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const admin = id.gitDir
+  demand(common === id.commonDir && same(await info(common, 'directory'), id.commonFile) &&
+    dirname(admin) === join(common, 'worktrees') && await realpath(admin) === admin &&
+    same(await info(admin, 'directory'), id.adminFile), 'administrative directory changed')
+  const rows = await registrations(repo)
+  const ref = `refs/heads/${id.branch}`
+  const matches = rows.filter(row => row.path === record.path || row.branch === ref)
+  const row = matches[0]
+  demand(matches.length === 1 && row && row !== rows[0] && row.path === record.path && row.branch === ref &&
+    !row.blocked && !row.bare && row.prunable && row.head === id.baseRevision, 'not an isolated stale registration')
+  for (const [name, value] of [['gitdir', join(id.path, '.git')], ['HEAD', `ref: ${ref}`], ['commondir', '../..']] as const) {
+    const file = join(admin, name)
+    demand((await lstat(file)).isFile() && (await readFile(file, 'utf8')) === `${value}\n`, 'unexpected registration file')
+  }
+  demand((await lstat(join(admin, 'index'))).isFile(), 'missing index')
+  await git(repo, [`--git-dir=${admin}`, `--work-tree=${repo}`, 'diff-index', '--quiet', '--cached', '--no-ext-diff', '--no-textconv', id.baseRevision, '--'])
+  return admin
+}
+
+/** Registration recovery must not attach stale administration to a replacement checkout or ref. */
+export async function verifyRegistrationRestore(id: ReclaimGitIdentity, root: string, source: string) {
+  const repo = id.repositoryRoot
+  demand(id.path === expectedReclaimWorktreePath(root, repo, id.workspaceId) &&
+    await realpath(repo) === repo && !(await exists(id.path)) && !await exists(id.gitDir) &&
+    dirname(id.gitDir) === join(id.commonDir, 'worktrees') && await realpath(dirname(id.gitDir)) === dirname(id.gitDir) &&
+    await line(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']) === id.commonDir &&
+    same(await info(id.commonDir, 'directory'), id.commonFile) && same(await info(source, 'directory'), id.adminFile),
+  'workspace registration changed')
+  const ref = `refs/heads/${id.branch}`
+  demand(!(await registrations(repo)).some(row => row.path === id.path || row.branch === ref) &&
+    await line(repo, ['rev-parse', '--verify', ref]) === id.baseRevision, 'workspace branch changed')
 }
 
 export function inspectReclaimCheckout(record: ReclaimGitRecord, options: ReclaimGitRootOptions): ReturnType<typeof inspect> {

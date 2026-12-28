@@ -108,6 +108,18 @@ describe('CodexOAuthCredentialRefresher', () => {
     })
   })
 
+  it('never persists a refresh that changes the workspace or signed-in subject', async () => {
+    const original = encodedCredentials({ userId: 'me' })
+    for (const claims of [{ chatgpt_account_id: 'other' }, { sub: 'not-me' }]) {
+      const store = memoryStore(original)
+      const access_token = `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x`
+      const { fetchImpl } = tokenFetch({ access_token, expires_in: 3600 })
+      const refresher = new CodexOAuthCredentialRefresher(store, { fetchImpl, nowMs: () => NOW })
+      await expect(refresher.resolve(SOURCE_ID)).rejects.toThrow(/different account/)
+      expect(store.current).toBe(original)
+    }
+  })
+
   it('does not wait on its own refresh when the transport lookup resolves the same source', async () => {
     const store = memoryStore(encodedCredentials())
     const { fetchImpl, tokenPosts } = tokenFetch()

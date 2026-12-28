@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { classifyUltraIntent } from './kun-ultra-intent.js'
+import { assessUltraRequest, classifyUltraIntent, ultraRestriction, ultraWorkShape } from './kun-ultra-intent.js'
+
+describe('assessUltraRequest', () => {
+  it.each([
+    '现在怪物攻击的轨迹好丑啊，看看怎么优化一下\n还有我觉得地图还是太粗糙了',
+    '我看我们 Kun 的 Ultra 好像没有调用 subagent 或者 worker，帮我看看怎么回事',
+    '登录按钮有时候没反应，另外侧栏也不更新了',
+    'The queue is not starting, can you take a look?',
+    'The indicator doesn’t work when I switch tabs',
+    '还要优化一下页面，以及检查设置界面',
+    'Also improve the sidebar and the search panel',
+    '文件明明改了，为什么还是不生效？',
+    '帮我整体优化一下启动速度',
+    'Optimize startup performance'
+  ])('gathers scope before proposing disjoint work: %s', prompt => {
+    expect(assessUltraRequest(prompt)).toMatchObject({ complexity: 'medium', uncertainty: 'high', strategy: 'explore' })
+  })
+
+  it.each([
+    'Hi!', '早上好', '谢谢！', 'What does the parser do?', '解释一下什么是任务队列',
+    'Summarize the crash report', 'Translate this error into Chinese', '帮我修改这封邮件',
+    '请把这个按钮改成蓝色', 'Rename the config file'
+  ])('keeps direct work local: %s', prompt => {
+    expect(assessUltraRequest(prompt).strategy).toBe('direct')
+  })
+})
 
 describe('classifyUltraIntent', () => {
   it.each([
@@ -63,5 +88,38 @@ describe('classifyUltraIntent', () => {
   it('does not promote a focused request based on pasted material', () => {
     const pasted = '```\ncompare architecture options for the cache\n```\n[INFO] refactor all modules\n'
     expect(classifyUltraIntent(`${pasted}Fix the button label`)).toBe('focused')
+  })
+})
+
+
+describe('Ultra task shape and constraints', () => {
+  it.each([
+    '对比 Kun 和 Codex 的源码实现，确认是否真正使用了多个 sub agent / worker 并行执行 workflow，还是仅单 agent / 串行执行；不直接改代码。',
+    '对比两个仓库的取消逻辑和子 Agent 并行执行，检查失败处理与重试',
+    '对比两个项目的源码实现，给出差距和改造建议',
+    '只读分析两个仓库中不同的 worker 调度实现',
+    'Compare the single-agent vs multi-agent behavior across two repositories'
+  ])('splits a source comparison and requests an independent audit: %s', prompt => {
+    expect(ultraRestriction(prompt)).toBeUndefined()
+    expect(['complex', 'alternatives']).toContain(classifyUltraIntent(prompt))
+    expect(ultraWorkShape(prompt)).toMatchObject({ roles: ['source', 'counterpart'], researchReview: true })
+  })
+
+  it.each(['不要开 worker', '我不同意派子代理', '只用单 Agent', '本轮串行执行', '别调用工具',
+    '不用并行', '不要拆分', 'No workers', 'work solo', 'No parallelism'])('does not erase restrictions: %s', text => {
+    expect(ultraRestriction(`对比两个仓库是多 Agent 还是单 Agent / 串行执行。${text}`)).toBe('opt_out')
+  })
+
+  it('does not expose credential-like assignments in pasted material', () => {
+    expect(ultraRestriction('Refactor the API module.\n```\nsession_token=example\n```')).toBe('sensitive')
+  })
+
+  it('distinguishes disjoint edits, architecture choices and diagnostics', () => {
+    const prompt = '独立开发多个模块，分别修改前后端并验证'
+    expect(classifyUltraIntent(prompt)).toBe('complex')
+    expect(ultraWorkShape(prompt).independentWrites).toBe(true)
+    expect(ultraWorkShape('设计一个分布式调度架构').roles).toEqual(['explore', 'alternatives', 'risk'])
+    expect(ultraWorkShape('排查登录崩溃').roles).toEqual(['trace', 'tests'])
+    expect(ultraWorkShape('对比两种方案并实现登录模块').researchReview).toBe(false)
   })
 })

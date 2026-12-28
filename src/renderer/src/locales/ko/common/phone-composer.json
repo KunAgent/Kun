@@ -599,6 +599,7 @@
   "conversationExportDocumentSources": "출처",
   "conversationExportDocumentAttachment": "첨부 파일",
   "copySuccess": "복사됨",
+  "copyRetryHint": "복사하지 못했습니다. 다시 눌러 재시도하세요.",
   "copyFailed": "복사 실패",
   "interrupt": "중지",
   "toolCancel": "도구 중지",

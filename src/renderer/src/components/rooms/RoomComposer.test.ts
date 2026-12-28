@@ -101,6 +101,35 @@ describe('RoomComposer', () => {
     )
   }
 
+  it('keeps a draft but blocks submission while a question replaces the composer', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    await render(onSend)
+    input('unsent draft')
+    const toggle = (suspended: boolean) => act(async () => {
+      renderer.update(createElement(RoomComposer, { room, tasks: [], onSend, suspended }))
+    })
+    await toggle(true)
+    expect(renderer.root.findByType('form').props.hidden).toBe(true)
+    await submit()
+    expect(onSend).not.toHaveBeenCalled()
+    await toggle(false)
+    expect(renderer.root.findByType('textarea').props.value).toBe('unsent draft')
+    await submit()
+    expect(onSend).toHaveBeenCalledOnce()
+  })
+
+  it('opts into the assistant projection per message, never by shared conversation id', async () => {
+    const send = vi.fn().mockResolvedValue(undefined)
+    await render(send, { projectAssistant: true })
+    input('Summarize these projects')
+    await submit()
+    expect(send.mock.calls[0][0].projectAssistant).toBe(true)
+    await act(async () => renderer.update(createElement(RoomComposer, { room, tasks: [], onSend: send })))
+    input('Just Code')
+    await submit()
+    expect(send.mock.calls[1][0]).not.toHaveProperty('projectAssistant')
+  })
+
   it('preserves the draft and blocks keyboard and button sends while the model is updating', async () => {
     const send = vi.fn().mockResolvedValue(undefined)
     await render(send, { modelUpdating: true })

@@ -132,10 +132,10 @@ describe('StreamdownAssistant block reuse', () => {
       hideHtmlComments: true
     })))
 
-    // Two closed blocks plus a tail, each parsed with remark-gfm and the
-    // comment filter; without the flag every parse gets remark-gfm alone.
+    // Two closed blocks plus a tail, each parsed with remark-gfm, the CJK
+    // emphasis rule and the comment filter; without the flag only the first two.
     expect(recorder.parses.length).toBeGreaterThan(1)
-    expect(recorder.remarkPluginCounts).toEqual(recorder.parses.map(() => 2))
+    expect(recorder.remarkPluginCounts).toEqual(recorder.parses.map(() => 3))
 
     recorder.parses.length = 0
     recorder.remarkPluginCounts.length = 0
@@ -144,6 +144,6 @@ describe('StreamdownAssistant block reuse', () => {
       streaming: false
     })))
     expect(recorder.parses.length).toBeGreaterThan(1)
-    expect(recorder.remarkPluginCounts).toEqual(recorder.parses.map(() => 1))
+    expect(recorder.remarkPluginCounts).toEqual(recorder.parses.map(() => 2))
   })
 })

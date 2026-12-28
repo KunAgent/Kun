@@ -36,10 +36,28 @@ describe('HybridMemoryStore', () => {
       .resolves.toMatchObject([{ id: 'mem_cjk' }])
     const diagnostics = await store.diagnostics()
     expect(diagnostics).toMatchObject({
-      canonicalCount: 2, indexedCount: 2, staleCount: 0, indexState: 'ready', indexSchemaVersion: 2
+      canonicalCount: 2, indexedCount: 2, staleCount: 0, indexState: 'ready', indexSchemaVersion: 5
     })
     expect(diagnostics.lastRetrieval?.mode).toBe('sqlite-fts5')
     await store.shutdown()
+  })
+
+  it('searches a distinct scoped FTS lane without injecting or tracing its records', async () => {
+    const { store } = await createStore()
+    const workspace = '/workspace-a'
+    try {
+      await store.createWithId('local', { scope: 'workspace', workspace, content: 'I prefer a light theme' })
+      await store.createWithId('elsewhere', { scope: 'workspace', workspace: '/workspace-b', content: 'A dark theme' })
+      await store.waitForBackfill()
+      const request = { query: '按平时的审美设计', workspace, limit: 3 }
+      expect(await store.retrieve(request)).toEqual([])
+      expect(await store.diagnostics()).toMatchObject({ lastInjectedIds: [], lastRetrieval: {
+        mode: 'sqlite-fts5', candidateCount: 0, rankings: [], shadow: { compared: 1, selected: 1, additional: 1 }
+      } })
+      await store.createWithId('conflict', { scope: 'workspace', workspace, content: '我喜欢深色界面' })
+      expect(await store.retrieve(request)).toEqual([])
+      expect((await store.diagnostics()).lastRetrieval?.shadow).toBeUndefined()
+    } finally { await store.shutdown() }
   })
 
   it('filters temporal lifecycle before FTS ranking and candidate limits', async () => {
@@ -91,6 +109,97 @@ describe('HybridMemoryStore', () => {
       .resolves.toMatchObject([{ id: 'mem_crash' }])
     expect(await second.diagnostics()).toMatchObject({ indexState: 'ready', staleCount: 0 })
     await second.shutdown()
+  })
+
+  it('reprojects a v2 index even with current canonical hashes, without rewriting source files', async () => {
+    const { root, store } = await createStore()
+    const id = 'old_index'
+    const workspace = '/workspace-a'
+    const path = join(root, 'memory', `${id}.json`)
+    await store.createWithId(id, { scope: 'workspace', workspace, content: 'Use pnpm.' })
+    await store.shutdown()
+    const original = await readFile(path)
+    // Restore the v2 layout and lexical-only FTS row; keep the canonical hash intact.
+    const { default: Database } = await import('better-sqlite3')
+    const db = new Database(join(root, 'memory-index.sqlite3'))
+    try {
+      db.exec(`
+        DROP INDEX memory_records_fact_idx;
+        ALTER TABLE memory_records DROP COLUMN fact_group;
+        UPDATE memory_index_meta SET value = '2' WHERE key = 'schema_version';
+        DELETE FROM memory_fts;
+        INSERT INTO memory_fts(memory_id, search_tokens) SELECT id, search_tokens FROM memory_records;
+      `)
+      expect(db.prepare('SELECT canonical_hash FROM memory_records').get())
+        .toEqual({ canonical_hash: expect.stringMatching(/.+/) })
+    } finally { db.close() }
+    const upgraded = new HybridMemoryStore({ dataDir: root, config: policy })
+    try {
+      await upgraded.waitForBackfill()
+      const request = { query: '项目的包管理器是什么？', workspace, limit: 3 }
+      expect(await upgraded.retrieve(request)).toMatchObject([{ id }])
+      expect(await upgraded.diagnostics()).toMatchObject({ indexSchemaVersion: 5, staleCount: 0,
+        indexState: 'ready', lastRetrieval: { mode: 'sqlite-fts5' } })
+      await upgraded.createWithId('different', { scope: 'workspace', workspace, content: '使用 yarn。' })
+      expect(await upgraded.retrieve({ ...request, query: 'pnpm' })).toEqual([])
+      expect(await upgraded.diagnostics()).toMatchObject({ lastRetrieval: { mode: 'sqlite-fts5',
+        filtered: { conflicting: 2 } } })
+      expect(await readFile(path)).toEqual(original)
+    } finally { await upgraded.shutdown() }
+  })
+
+  it('reprojects v3 time columns at millisecond precision without changing the original JSON', async () => {
+    const { root, store } = await createStore()
+    const workspace = '/workspace-a', id = 'precision'
+    const bounds = { validFrom: '2026-10-02T00:00:00Z', validTo: '2026-10-03T00:00:00.5Z',
+      expiresAt: '2026-10-04T00:00:00.1239Z' }
+    await store.createWithId(id, { workspace, content: 'Project package manager: yarn', ...bounds })
+    await store.shutdown()
+    const path = join(root, 'memory', `${id}.json`), original = await readFile(path)
+    const { default: Database } = await import('better-sqlite3')
+    const file = join(root, 'memory-index.sqlite3')
+    const old = new Database(file)
+    try {
+      old.exec("UPDATE memory_index_meta SET value = '3' WHERE key = 'schema_version'")
+      old.prepare('UPDATE memory_records SET valid_from=@validFrom, valid_to=@validTo, expires_at=@expiresAt').run(bounds)
+    } finally { old.close() }
+    const upgraded = new HybridMemoryStore({ dataDir: root, config: policy, nowIso: () => '2026-10-02T00:00:00.000Z' })
+    try {
+      await upgraded.waitForBackfill()
+      expect(await upgraded.retrieve({ workspace, query: 'yarn', limit: 3 })).toMatchObject([{ id, ...bounds }])
+      expect(await upgraded.diagnostics()).toMatchObject({ indexSchemaVersion: 5, staleCount: 0,
+        lastRetrieval: { mode: 'sqlite-fts5' } })
+      expect(await readFile(path)).toEqual(original)
+    } finally { await upgraded.shutdown() }
+    const check = new Database(file, { readonly: true })
+    try {
+      expect(check.prepare('SELECT valid_from, valid_to, expires_at FROM memory_records').get()).toEqual({
+        valid_from: '2026-10-02T00:00:00.000Z', valid_to: '2026-10-03T00:00:00.500Z', expires_at: '2026-10-04T00:00:00.123Z'
+      })
+    } finally { check.close() }
+  })
+
+  it('backfills v4 fact groups so a non-lexical conflict still blocks an exact hit', async () => {
+    const { root, store } = await createStore()
+    const workspace = '/workspace-a'
+    await store.createWithId('react', { scope: 'workspace', workspace, content: 'UI framework is React' })
+    await store.createWithId('vue', { scope: 'workspace', workspace, content: '前端框架改用 Vue' })
+    await store.shutdown()
+    const path = join(root, 'memory', 'vue.json'), original = await readFile(path)
+    const { default: Database } = await import('better-sqlite3')
+    const db = new Database(join(root, 'memory-index.sqlite3'))
+    try {
+      db.exec(`UPDATE memory_index_meta SET value='4' WHERE key='schema_version';
+        UPDATE memory_records SET fact_group=NULL`)
+    } finally { db.close() }
+    const upgraded = new HybridMemoryStore({ dataDir: root, config: policy })
+    try {
+      await upgraded.waitForBackfill()
+      expect(await upgraded.retrieve({ workspace, query: 'React', limit: 1 })).toEqual([])
+      expect(await upgraded.diagnostics()).toMatchObject({ indexSchemaVersion: 5, staleCount: 0,
+        lastRetrieval: { mode: 'sqlite-fts5', filtered: { conflicting: 1 } } })
+      expect(await readFile(path)).toEqual(original)
+    } finally { await upgraded.shutdown() }
   })
 
   it('rebuilds a deleted index from canonical files without losing lifecycle state', async () => {

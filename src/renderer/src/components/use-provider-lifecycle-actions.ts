@@ -3,14 +3,12 @@ import type {
   AppSettingsV1,
   ModelProviderModelProfileV1,
   ModelProviderPresetMode,
-  ModelProviderProfileV1,
-  ModelProviderReferenceKind
+  ModelProviderProfileV1
 } from '@shared/app-settings'
 import {
   DEFAULT_MODEL_PROVIDER_ID,
   defaultModelRequestRetrySettings,
   defaultModelProviderSettings,
-  listModelProviderReferences,
   modelProviderFailoverAfterRemoval,
   modelProviderPresetAccountProfile,
   modelProviderPresetProfile,
@@ -44,9 +42,13 @@ import {
   nonEmptyModelId,
   type ProbeState
 } from './settings-section-providers-profile'
+import { loadProviderConfiguration } from '../lib/provider-configuration-client'
 import {
-  deleteSharedModelConnection
-} from './settings-section-providers-shared-api'
+  deleteReviewedConnection,
+  deletionErrorDestination,
+  offerProviderReference,
+  providerDeletionPlan
+} from './provider-deletion'
 import {
   clearPendingSharedProviderDeletionForExplicitAdd,
   connectOrReplaceSharedModelConnectionCredential
@@ -63,7 +65,7 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
   const deletionInFlight = useRef(false)
   const importSequence = useRef(0)
   const [deletingProviderId, setDeletingProviderId] = useState<string | null>(null)
-  const { t, form, kun, provider, setSharedConnections, setSharedConnectionsError, pendingSharedProviderDeletions, pendingSharedProviderNames, pendingSharedProviderCatalogs, pendingSharedProviderCredentials, catalogMutationTimers, credentialMutationTimers, mounted, setCredentialDrafts, enqueueSharedMutation, selectedProviderId, setSelectedProviderId, activeTab, setActiveTab, previousProviderSelectionRef, setProbeStates, setPendingImport, cursorMetadataRepairAttempts, setDraftProvider, activeKunProviderId, confirmAction, updateModelProviders, sharedProjectionInput } = scope
+  const { t, kun, setSharedConnections, setSharedConnectionsError, pendingSharedProviderDeletions, pendingSharedProviderNames, pendingSharedProviderCatalogs, pendingSharedProviderCredentials, catalogMutationTimers, credentialMutationTimers, mounted, setCredentialDrafts, enqueueSharedMutation, selectedProviderId, setSelectedProviderId, activeTab, setActiveTab, previousProviderSelectionRef, setProbeStates, setPendingImport, cursorMetadataRepairAttempts, setDraftProvider, activeKunProviderId, confirmAction, updateModelProviders, sharedProjectionInput } = scope
   const modelProviders = scope.modelProviders as ModelProviderProfileV1[]
   const displayProviders = scope.displayProviders as ModelProviderProfileV1[]
   const draftProvider = scope.draftProvider as ModelProviderProfileV1 | null
@@ -254,40 +256,58 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
   const performProviderDeletion = async (id: string): Promise<void> => {
     const target = modelProviders.find((item) => item.id === id)
     if (!target) return
-    const usedByChat = activeKunProviderId === id
-    const LEGACY_DELETE_KEYS: Partial<Record<ModelProviderReferenceKind, string>> = {
-      image: 'modelProviderDeleteInUseImage',
-      speech: 'modelProviderDeleteInUseSpeech',
-      textToSpeech: 'modelProviderDeleteInUseTextToSpeech',
-      music: 'modelProviderDeleteInUseMusic',
-      video: 'modelProviderDeleteInUseVideo',
-      write: 'modelProviderDeleteInUseWrite'
+    const name = target.name.trim() || id
+    const configuration = await loadProviderConfiguration()
+    if (!mounted.current) return
+    const registry = configuration.schemaVersion === 2 ? configuration : undefined
+    const planDeletion = () => {
+      const current = sharedProjectionInput.current
+      const settings: AppSettingsV1 = {
+        ...current.form, provider: current.provider, agents: { kun: current.kun }
+      }
+      return providerDeletionPlan(settings, id, registry, t)
     }
-    const referenceKinds = [...new Set(
-      listModelProviderReferences(form as AppSettingsV1, id).map((ref) => ref.kind)
-    )]
-    const references = [
-      ...(usedByChat ? [t('modelProviderDeleteInUseChat')] : []),
-      ...referenceKinds
-        .filter((kind) => kind !== 'chat')
-        .map((kind) => LEGACY_DELETE_KEYS[kind]
-          ? t(LEGACY_DELETE_KEYS[kind]!)
-          : t('modelProviderDeleteInUseOther', {
-              surface: t(`modelProviderRefKind_${kind}`)
-            }))
-    ]
-    const confirmed = await confirmAction({
-      message: t('modelProviderDeleteConfirmTitle', { name: target.name.trim() || target.id }),
-      detail: [t('modelProviderDeleteConfirmDetail'), ...references].join('\n'),
-      confirmLabel: t('modelProviderDeleteAction'),
+    const showBlocked = async ({ blocked }: ReturnType<typeof planDeletion>) => {
+      const [destination] = blocked.keys()
+      if (destination) await offerProviderReference({
+        t, name, destination, open: scope.openProviderReference,
+        labels: [...blocked.values()].flatMap((labels) => [...labels])
+      })
+    }
+    const plan = planDeletion()
+    if (plan.blocked.size) return showBlocked(plan)
+    const unlink = Object.keys(plan.patch).length > 0
+    const confirmed = await window.kunGui.confirmDialog({
+      message: t('modelProviderDeleteConfirmTitle', { name }),
+      detail: [...plan.impacts, t('modelProviderDeleteConfirmDetail')].join('\n'),
+      confirmLabel: t(unlink || plan.operations.length ? 'modelProviderUnlinkDelete' : 'modelProviderDeleteAction'),
       cancelLabel: t('modelProviderCancel')
     })
-    if (!confirmed) return
+    if (!confirmed || !mounted.current) return
+    const changed = new Error(t('modelProviderDeleteChanged'))
+    const saveFailed = new Error(t('modelProviderDeleteSaveFailed'))
+    let unlinked = false
     const generation = sharedProviderMutationCoordinator.deletionGeneration + 1
     sharedProviderMutationCoordinator.deletionGeneration = generation
     pendingSharedProviderDeletions.current.set(id, { generation, committedRevision: null })
     try {
-      const snapshot = await enqueueSharedMutation(() => deleteSharedModelConnection(id))
+      const snapshot = await enqueueSharedMutation(async () => {
+        const current = sharedProjectionInput.current
+        const latestPlan = planDeletion()
+        if (!mounted.current || !current.provider.providers.some((item: ModelProviderProfileV1) => item.id === id) ||
+          latestPlan.blocked.size || JSON.stringify(latestPlan.patch) !== JSON.stringify(plan.patch) ||
+          JSON.stringify(latestPlan.operations) !== JSON.stringify(plan.operations) ||
+          JSON.stringify(latestPlan.impacts) !== JSON.stringify(plan.impacts)) {
+          throw changed
+        }
+        // Main and the runtime validate durable settings, not the renderer
+        // draft. Save just the reviewed bindings before removing the profile.
+        if (unlink && !scope.flushPendingSave) throw saveFailed
+        if (unlink) current.update(plan.patch)
+        if (scope.flushPendingSave && !await scope.flushPendingSave()) throw saveFailed
+        unlinked = unlink
+        return deleteReviewedConnection(id, registry, plan.operations)
+      })
       const currentDeletion = pendingSharedProviderDeletions.current.get(id)
       if (currentDeletion?.generation !== generation) return
       pendingSharedProviderDeletions.current.set(id, {
@@ -321,7 +341,8 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
       const latestProviders = latest.provider.providers as ModelProviderProfileV1[]
       const latestKun = latest.kun as typeof kun
       const remainingProviders = latestProviders.filter((item) => item.id !== id)
-      const fallbackProvider = remainingProviders.find((item) => item.id === DEFAULT_MODEL_PROVIDER_ID) ??
+      const fallbackProvider = remainingProviders.find((item) => item.id === snapshot.defaultProviderId) ??
+        remainingProviders.find((item) => item.id === DEFAULT_MODEL_PROVIDER_ID) ??
         remainingProviders[0]
       const kunPatch = modelProviderDeletionKunPatch({
         currentKun: latestKun,
@@ -333,7 +354,7 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
       updateModelProviders(
         remainingProviders,
         Object.keys(kunPatch).length > 0 ? kunPatch : undefined,
-        writePatch,
+        { ...writePatch, ...(plan.patch.design ? { design: plan.patch.design } : {}) },
         // Prune the deleted provider from every failover group in the same
         // write; otherwise recreating a same-id provider revives stale
         // account groups and fallback chains.
@@ -343,13 +364,24 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
         ? fallbackProvider?.id ?? DEFAULT_MODEL_PROVIDER_ID
         : currentId)
     } catch (error) {
-      if (pendingSharedProviderDeletions.current.get(id)?.generation === generation) {
+      const pending = pendingSharedProviderDeletions.current.get(id)
+      if (pending?.generation === generation && pending.committedRevision === null) {
         pendingSharedProviderDeletions.current.delete(id)
       }
-      if (mounted.current) {
-        setSharedConnectionsError(error instanceof Error ? error.message : String(error))
+      if (!mounted.current) return
+      if (error === changed) {
+        const latest = planDeletion()
+        if (latest.blocked.size) return showBlocked(latest)
       }
-      return
+      const message = error instanceof Error ? error.message : String(error)
+      const destination = deletionErrorDestination(message)
+      if (destination) {
+        await offerProviderReference({ t, name, destination, open: scope.openProviderReference, unlinked })
+      } else {
+        const failure = /invoking remote method|runtime:request|ipc|^Error:/i.test(message)
+          ? t('modelProviderDeleteFailed') : message
+        setSharedConnectionsError(unlinked ? t('modelProviderDeletePartial') : failure)
+      }
     }
   }
 
@@ -358,11 +390,10 @@ export function useProviderLifecycleActions(scope: Record<string, any>): Record<
     deletionInFlight.current = true
     setDeletingProviderId(id)
     try {
+      setSharedConnectionsError('')
       await performProviderDeletion(id)
-    } catch (error) {
-      if (mounted.current) {
-        setSharedConnectionsError(error instanceof Error ? error.message : String(error))
-      }
+    } catch {
+      if (mounted.current) setSharedConnectionsError(t('modelProviderDeleteFailed'))
     } finally {
       deletionInFlight.current = false
       if (mounted.current) setDeletingProviderId(null)

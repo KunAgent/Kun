@@ -10,7 +10,7 @@ import type { HarnessSpawnFn } from '../../session/harness-session.js'
 
 export type AcpSpawnFn = HarnessSpawnFn
 
-export type AcpProcess = HarnessProcess
+export type AcpProcess = HarnessProcess & { readonly harnessId?: string }
 
 export async function startAcpProcess(input: {
   harnessId?: string
@@ -35,5 +35,5 @@ export async function startAcpProcess(input: {
   const prepared = await prepareDeepSeekHarnessLaunch(input)
   await input.validateLaunch?.()
   input.signal?.throwIfAborted()
-  return startHarnessProcess(prepared)
+  return Object.assign(await startHarnessProcess(prepared), { harnessId: input.harnessId })
 }

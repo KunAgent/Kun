@@ -35,7 +35,7 @@ namespace KunDive
 
         // Hold the original process object instead of looking up a potentially
         // recycled PID on every watchdog tick. No right to mutate that process.
-        public static int Attach(bool desktop)
+        public static int Attach(bool desktop, bool speaker = false)
         {
             if (!int.TryParse(Environment.GetEnvironmentVariable("KUNDIVE_PARENT_PID"),
                     NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || pid <= 0 ||
@@ -51,7 +51,7 @@ namespace KunDive
                         Exit(0);
                 }
             }) { IsBackground = true }.Start();
-            new Thread(() => ReadInput(desktop ? 16384 : 16)) { IsBackground = true }.Start();
+            new Thread(() => ReadInput(desktop ? 16384 : speaker ? 6144 : 16)) { IsBackground = true }.Start();
             return pid;
         }
 
@@ -140,7 +140,10 @@ namespace KunDive
         {
             try {
                 if (args.Length == 0) Desktop();
-                else if (args.Length == 2 && args[1].Length <= 32 &&
+                else if (args.Length == 2 && args[0] == "--speak" && args[1].Length <= 32) {
+                    Wire.Attach(false, speaker: true);
+                    Speech(() => SpeechHost.Speak(args[1]));
+                } else if (args.Length == 2 && args[1].Length <= 32 &&
                         (args[0] == "--speech-status" || args[0] == "--drive" || args[0] == "--dictate")) {
                     if (args[0] != "--speech-status") Wire.Attach(false);
                     Speech(() => SpeechHost.Run(args[0], args[1]));
@@ -153,7 +156,11 @@ namespace KunDive
                     Speech(SpeechHost.FixtureTest);
                 } else if (args.Length == 1 && args[0] == "--fixture-test") {
                     DesktopSession.FixtureTest();
+#if KUNDIVE_M3_ACCEPTED
+                    Wire.Send(new { status = "passed", verifiedText = true });
+#else
                     Wire.Send(new { status = "passed" });
+#endif
                 } else return 2;
                 return 0;
             } catch {

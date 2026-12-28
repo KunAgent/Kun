@@ -1,3 +1,4 @@
+import { requestKnowledgeSourceNavigation } from '../../../lib/knowledge-source-navigation'
 import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import { useState, type ReactElement } from 'react'
 import { Loader2, RefreshCw, Save } from 'lucide-react'
@@ -6,13 +7,16 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { editPaperNotesDraft, reloadPaperNotesDraft, savePaperNotesDraft, usePaperNotesDraftStore } from '../../../paper/paper-notes-draft'
 
-export function PapersNotesPane({ draftKey, translated }: {
+export function PapersNotesPane({ draftKey, translated, pdfFile, pdfPath }: {
   draftKey: string
+  pdfFile?: string
+  pdfPath?: string
   translated?: { path: string; text: string } | null
 }): ReactElement {
   const { t } = useTranslation('common')
   const draft = usePaperNotesDraftStore((state) => state.drafts[draftKey])
   const [view, setView] = useState<'edit' | 'preview'>('edit')
+  const source = pdfFile?.replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/')
   const dirty = Boolean(draft && draft.text !== draft.saved)
   return (
     <aside className="papers-notes-pane">
@@ -36,7 +40,19 @@ export function PapersNotesPane({ draftKey, translated }: {
         {view === 'edit' ? <textarea className="papers-notes-editor" value={draft.text} spellCheck={false} aria-label={t('paperSpaceNotesEditor')}
           placeholder={t('paperSpaceNotesPlaceholder')} onChange={(event) => editPaperNotesDraft(draftKey, event.target.value)} /> : (
           <div className="papers-notes-preview markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml
-            components={{ img: ({ alt }) => <span>{alt}</span> }}>{draft.text}</ReactMarkdown></div>
+            components={{
+              img: ({ alt }) => <span>{alt}</span>,
+              a: ({ href, title, children }) => {
+                const match = href?.match(/^(.+)#page=([1-9]\d*)$/)
+                if (!match || match[1] !== source) return <a href={href} title={title}>{children}</a>
+                const page = Number(match[2])
+                if (!pdfPath || !Number.isSafeInteger(page)) return <span>{children}</span>
+                return <a href={href} title={title} onClick={(event) => {
+                  event.preventDefault()
+                  requestKnowledgeSourceNavigation({ filePath: pdfPath, location: { kind: 'pdf', pageStart: page, pageEnd: page } })
+                }}>{children}</a>
+              }
+            }}>{draft.text}</ReactMarkdown></div>
         )}
         {translated ? <details className="papers-translation-preview" open><summary>{t('paperSpaceTranslation')}</summary><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => <span>{alt}</span> }}>{translated.text}</ReactMarkdown></div></details> : null}
       </>}

@@ -32,6 +32,37 @@ export const MODEL_USAGE_BREAKDOWN_COLORS = {
 } as const
 export const EMPTY_DAILY_USAGE_BUCKETS: DailyUsageBucket[] = []
 
+type TokenBreakdown = Pick<DailyUsageBucket, 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'cacheMissTokens' | 'totalTokens'>
+
+export function modelUsageBreakdownSummary(
+  label: string,
+  bucket: TokenBreakdown,
+  t: (key: string, values?: Record<string, unknown>) => string,
+  locale: string
+): string {
+  const formatter = new Intl.NumberFormat(locale)
+  const format = (value: number): string => formatter.format(Math.max(0, Math.round(value)))
+  return t('usageHeatmapModelTooltip', {
+    label,
+    total: format(bucket.totalTokens),
+    input: format(bucket.inputTokens),
+    output: format(bucket.outputTokens),
+    cacheHit: format(bucket.cachedTokens),
+    cacheMiss: format(bucket.cacheMissTokens)
+  })
+}
+
+export function modelUsageChartBreakdown(bucket: TokenBreakdown) {
+  const cachedInput = Math.max(0, bucket.cachedTokens)
+  const uncachedInput = Math.max(
+    0,
+    bucket.cacheMissTokens > 0 ? bucket.cacheMissTokens : bucket.inputTokens - cachedInput
+  )
+  const output = Math.max(0, bucket.outputTokens)
+  const total = Math.max(0, bucket.totalTokens, cachedInput + uncachedInput + output)
+  return { cachedInput, uncachedInput, output, total }
+}
+
 export const USAGE_HEATMAP_INTENSITY_CLASSES = [
   'border-ds-border-muted bg-ds-subtle',
   'border-emerald-400 bg-emerald-500 dark:border-emerald-400/35 dark:bg-emerald-700',

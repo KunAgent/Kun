@@ -6,6 +6,7 @@ import {
   reconstructArtifact,
   serializeArtifactMeta
 } from '../design-artifact-persistence'
+import { loadAdmittedArtifact, trackDetachedAdmissions } from './admitted-turns'
 import { documentsIndexPath, parseDocumentsIndex } from '../design-document-persistence'
 import { migrateRegistryToDoc, readDesignThreadRegistry, saveDesignThreadRegistry } from '../design-thread-registry'
 import { hydrateDesignChatMetaForDoc } from '../design-chat-transcript'
@@ -112,28 +113,39 @@ async function loadArtifactDir(
   if (!api || typeof api.readWorkspaceFile !== 'function' || typeof api.listWorkspaceDirectory !== 'function') {
     return null
   }
-  const metaRead = await api.readWorkspaceFile({ path: `${artifactDir}/meta.json`, workspaceRoot }).catch(() => null)
-  if (metaRead && metaRead.ok) {
-    const parsed = parseArtifactMeta(metaRead.content, artifactId, artifactDir)
-    if (parsed) return inferMissingSvgNode(parsed, workspaceRoot, api)
-  }
+  const parsed = await loadAdmittedArtifact(workspaceRoot, artifactDir, artifactId)
+  if (parsed) return inferMissingSvgNode(parsed, workspaceRoot, api)
   const sub = await api.listWorkspaceDirectory({ path: artifactDir, workspaceRoot }).catch(() => null)
   if (sub && sub.ok) {
-    const reconstructed = reconstructArtifact(artifactDir, sub.entries)
-    if (reconstructed?.kind !== 'svg') return reconstructed
-    const svgRead = await api.readWorkspaceFile({
-      path: reconstructed.relativePath,
-      workspaceRoot
-    }).catch(() => null)
-    return svgRead?.ok && !svgRead.truncated
-      ? { ...reconstructed, node: inferSvgArtifactNode(svgRead.content) }
-      : reconstructed
+    // A private reservation looks exactly like a user-edited snapshot. Without
+    // provenance, only a canvas (which has no turn reservations) is discoverable.
+    return reconstructArtifact(artifactDir, sub.entries.filter(entry => entry.name === 'canvas.json'))
   }
   return null
 }
 
+/** Explicit, read-only inspection for manual recovery. These paths may also
+ * be private/rejected copies. Never call this from hydration or publication. */
+export async function listUntrackedDesignSnapshots(
+  workspaceRoot: string, artifactDir: string
+): Promise<string[]> {
+  if (!/^\.kun-design\/(?:[\w.-]+\/)?[\w.-]+$/.test(artifactDir) ||
+      artifactDir.split('/').some(part => part === '.' || part === '..')) return []
+  const api = window.kunGui
+  const read = await api.readWorkspaceFile({ workspaceRoot, path: `${artifactDir}/meta.json` })
+  const id = artifactDir.split('/').at(-1)!
+  const artifact = read.ok && !read.truncated ? parseArtifactMeta(read.content, id, artifactDir) : null
+  if (!artifact && (read.ok || read.code !== 'not_found')) return []
+  const known = new Set(artifact?.versions.map(v => v.relativePath))
+  const sub = await api.listWorkspaceDirectory({ workspaceRoot, path: artifactDir })
+  return sub.ok ? sub.entries
+    .filter(entry => entry.type === 'file' && /^v[1-9]\d*\.(html|svg)$/.test(entry.name))
+    .map(entry => `${artifactDir}/${entry.name}`)
+    .filter(path => !known.has(path)) : []
+}
+
 /** Load every 画布 in a 设计稿 dir (`.kun-design/<docId>/<artifactId>/`). */
-async function loadArtifactsForDoc(workspaceRoot: string, docId: string): Promise<DesignArtifact[]> {
+export async function loadArtifactsForDoc(workspaceRoot: string, docId: string): Promise<DesignArtifact[]> {
   const api = window.kunGui
   if (!api || typeof api.listWorkspaceDirectory !== 'function') return []
   const sub = await api.listWorkspaceDirectory({ path: `${DESIGN_DIR}/${docId}`, workspaceRoot }).catch(() => null)
@@ -142,7 +154,8 @@ async function loadArtifactsForDoc(workspaceRoot: string, docId: string): Promis
   for (const entry of sub.entries) {
     if (entry.type !== 'directory' || wasDesignArtifactRemoved(workspaceRoot, entry.name)) continue
     const artifact = await loadArtifactDir(workspaceRoot, `${DESIGN_DIR}/${docId}/${entry.name}`, entry.name)
-    if (artifact) found.push(artifact)
+    if (wasDesignDocumentRemoved(workspaceRoot, docId)) return []
+    if (artifact && !wasDesignArtifactRemoved(workspaceRoot, entry.name)) found.push(artifact)
   }
   return sortArtifacts(found)
 }
@@ -232,13 +245,9 @@ async function migrateLegacyToDefaultDoc(
     const dir = `${DESIGN_DIR}/${entry.name}`
     const sub = await api.listWorkspaceDirectory({ path: dir, workspaceRoot }).catch(() => null)
     if (!sub || !sub.ok) continue
-    let artifact: DesignArtifact | null = null
-    const metaRead = await api.readWorkspaceFile({ path: `${dir}/meta.json`, workspaceRoot }).catch(() => null)
-    if (metaRead && metaRead.ok) {
-      const parsed = parseArtifactMeta(metaRead.content, entry.name, dir)
-      artifact = parsed ? await inferMissingSvgNode(parsed, workspaceRoot, api) : null
-    }
-    if (!artifact) artifact = reconstructArtifact(dir, sub.entries)
+    const parsed = await loadAdmittedArtifact(workspaceRoot, dir, entry.name)
+    const artifact = parsed ? await inferMissingSvgNode(parsed, workspaceRoot, api)
+      : reconstructArtifact(dir, sub.entries.filter(file => file.name === 'canvas.json'))
     if (artifact) legacy.push({ artifact, entries: sub.entries })
   }
   if (legacy.length === 0) return null
@@ -311,12 +320,14 @@ type RehydrateDesignWorkspaceArtifactsOptions = {
   isCurrent?: (workspaceRoot: string) => boolean
 }
 
-export async function rehydrateDesignWorkspaceArtifacts({
-  get,
-  set,
-  persistIndex,
-  isCurrent
-}: RehydrateDesignWorkspaceArtifactsOptions): Promise<void> {
+export function rehydrateDesignWorkspaceArtifacts(options: RehydrateDesignWorkspaceArtifactsOptions): Promise<void> {
+  return trackDetachedAdmissions(options.get().workspaceRoot, dirty => hydrateArtifacts(options, dirty))
+}
+
+async function hydrateArtifacts(
+  { get, set, persistIndex, isCurrent }: RehydrateDesignWorkspaceArtifactsOptions,
+  dirty: Set<string>
+): Promise<void> {
   const { workspaceRoot } = get()
   const hydrationIsCurrent = (): boolean =>
     (isCurrent ? isCurrent(workspaceRoot) : get().workspaceRoot === workspaceRoot)
@@ -340,7 +351,7 @@ export async function rehydrateDesignWorkspaceArtifacts({
   
   if (index) {
     const docIds = new Set(index.documents.map((d) => d.id))
-    const loaded: DesignDocument[] = []
+    const hydrated: DesignDocument[] = []
     for (const entry of index.documents) {
       if (!hydrationIsCurrent()) return
       if (wasDesignDocumentRemoved(workspaceRoot, entry.id)) continue
@@ -349,7 +360,7 @@ export async function rehydrateDesignWorkspaceArtifacts({
       const activeArtifactId = artifacts.some((a) => a.id === entry.activeArtifactId)
         ? entry.activeArtifactId
         : artifacts[0]?.id ?? null
-      loaded.push({
+      hydrated.push({
         id: entry.id,
         title: entry.title,
         ...(entry.titleOrigin ? { titleOrigin: entry.titleOrigin } : {}),
@@ -363,7 +374,7 @@ export async function rehydrateDesignWorkspaceArtifacts({
       })
     }
     await Promise.all(
-      loaded.map((doc) => hydrateDesignChatMetaForDoc({ workspaceRoot, docId: doc.id }))
+      hydrated.map((doc) => hydrateDesignChatMetaForDoc({ workspaceRoot, docId: doc.id }))
     )
     if (!hydrationIsCurrent()) return
     // Adopt orphan top-level artifact dirs (hand-authored / migration fallback).
@@ -375,8 +386,23 @@ export async function rehydrateDesignWorkspaceArtifacts({
       if (!hydrationIsCurrent()) return
       if (artifact) orphans.push(artifact)
     }
+    // An admission may have completed after this drawing's initial read.
+    for (const id of dirty) {
+      dirty.delete(id)
+      const doc = hydrated.find(d => d.id === id)
+      if (!doc || wasDesignDocumentRemoved(workspaceRoot, id)) continue
+      doc.artifacts = await loadArtifactsForDoc(workspaceRoot, id)
+      if (!hydrationIsCurrent()) return
+    }
     set((state) => {
       if (!hydrationIsCurrent()) return {}
+      // Admission repair and transcript loading may have yielded to deletion.
+      const loaded = hydrated.filter(doc => !wasDesignDocumentRemoved(workspaceRoot, doc.id)).map(doc => {
+        const artifacts = doc.artifacts.filter(a => !wasDesignArtifactRemoved(workspaceRoot, a.id))
+        return artifacts.length === doc.artifacts.length ? doc : {
+          ...doc, artifacts, activeArtifactId: artifacts.find(a => a.id === doc.activeArtifactId)?.id ?? artifacts[0]?.id ?? null
+        }
+      })
       if (state.documents.length === 0) {
         let documents = loaded
         if (orphans.length > 0) {

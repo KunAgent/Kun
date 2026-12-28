@@ -6,6 +6,7 @@ import type { NormalizedThread } from '../../agent/types'
 import { useCodeCanvasDesignSurface } from '../../design/code-canvas-design-surface'
 import { cloneDesignDocumentForFork } from '../../design/design-document-fork'
 import { submitDesignTurn } from '../../design/design-turn-submit'
+import { threadDocumentId } from '../../design/thread-whiteboard'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 import { patternCatalog, selectPatterns } from '../../design/patterns'
 import { useChatStore } from '../../store/chat-store'
@@ -25,7 +26,7 @@ vi.mock('../../design/design-document-fork', async (original) => ({
 
 const brief = '模型来源选择器，展示额度'
 const board = { id: 'board', kind: 'canvas' as const, title: 'Board', relativePath: 'board.json', createdAt: '', updatedAt: '', versions: [] }
-const doc = { id: 'doc', title: 'Design', order: 1, createdAt: '', updatedAt: '', artifacts: [board], activeArtifactId: board.id }
+const doc = { id: threadDocumentId('code'), title: 'Design', order: 1, createdAt: '', updatedAt: '', artifacts: [board], activeArtifactId: board.id }
 const thread: NormalizedThread = { id: 'code', title: 'Code', workspace: '/ws', agentSurface: 'code', model: '', mode: 'agent', updatedAt: '' }
 const profile: DesignTaskProfile = {
   version: 1, target: 'app', outputMedium: 'html', preset: 'none', context: { tone: [] }, lockedAtTurnId: 'turn',

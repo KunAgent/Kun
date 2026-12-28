@@ -1,0 +1,31 @@
+.session-watch-button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px;
+  height: 28px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--ds-border);
+  font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--ds-text);
+  -webkit-app-region: no-drag;
+}
+.session-watch-button:is([data-status='paused'], [data-status='expired']) { color: var(--ds-text-muted); }
+.session-watch-button[data-status='running'] { color: var(--ds-accent); background: var(--ds-accent-soft); border-color: transparent; }
+.session-watch-button:is([data-status='waiting'], [data-status='review'], [data-stage='repairing']) {
+  color: var(--ds-warning); background: var(--ds-warning-soft); border-color: transparent;
+}
+.session-watch-button[data-status='accepted'] { color: var(--ds-success); background: var(--ds-success-soft); border-color: transparent; }
+.session-watch-button:hover:not(:disabled) { cursor: pointer; border-color: currentColor; }
+.session-watch-button:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: 1px; }
+.session-watch-button[data-compact='true'] { width: 28px; padding: 0; }
+.session-watch-button[data-compact='true'] span { display: none; }
+@media (max-width: 980px) {
+  .session-watch-button { width: 28px; padding: 0; }
+  .session-watch-button span { display: none; }
+}
+.rooms-popover-surface.sw-quick { padding: 14px 16px; line-height: 1.55; overflow-y: auto; overflow-wrap: anywhere; }
+.sw-quick :is(header, footer) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sw-quick strong { font-size: 14px; }
+.sw-quick p { margin: 5px 0; color: var(--ds-text-muted); font-size: 12px; }
+.sw-quick .sw-quick-goal { color: var(--ds-text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sw-quick ul { margin: 9px 0; list-style: disc; padding-inline-start: 17px; }
+.sw-quick li::marker { color: var(--ds-accent); }
+.sw-quick footer { flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--ds-border); margin-top: 10px; }
+.sw-quick button { padding: 4px 6px; border-radius: 6px; color: var(--ds-accent); cursor: pointer; }
+.sw-quick header button, .sw-quick footer button + button { color: var(--ds-text-muted); }
+.sw-quick button:hover { background: var(--ds-surface-hover); }

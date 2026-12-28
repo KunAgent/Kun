@@ -180,6 +180,7 @@ describe('design preview file helpers', () => {
     const onRevision = vi.fn()
     const onSkeletonChange = vi.fn()
     const onPreviewStateChange = vi.fn()
+    const onRenderableContent = vi.fn()
     const dispose = startDesignHtmlPreviewWatch({
       api,
       workspaceRoot: '/workspace',
@@ -187,11 +188,13 @@ describe('design preview file helpers', () => {
       onRevision,
       onSkeletonChange,
       onPreviewStateChange,
+      onRenderableContent,
       onError: vi.fn(),
       revisionDebounceMs: 0
     })
     await flushPromises()
 
+    expect(onRenderableContent).not.toHaveBeenCalled()
     expect(onRevision).not.toHaveBeenCalled()
     expect(onSkeletonChange).toHaveBeenCalledWith(true)
     expect(onPreviewStateChange).toHaveBeenCalledWith('transient')
@@ -211,6 +214,8 @@ describe('design preview file helpers', () => {
     expect(onRevision).toHaveBeenNthCalledWith(1, 1)
     expect(onSkeletonChange).toHaveBeenLastCalledWith(false)
     expect(onPreviewStateChange).toHaveBeenLastCalledWith('renderable')
+    expect(onRenderableContent).toHaveBeenCalledTimes(1)
+    expect(onRenderableContent).toHaveBeenCalledWith('<!doctype html><html><body><main><h1>Done</h1></main></body></html>')
 
     dispose()
     expect(off).toHaveBeenCalled()

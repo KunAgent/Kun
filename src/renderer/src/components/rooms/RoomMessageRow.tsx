@@ -4,15 +4,17 @@ import { RoomPopover } from './RoomPopover'
 import { useLayoutEffect, useState } from 'react'
 import {
   ArrowUpRight,
+  BellRing,
   Check,
   Copy,
+  Moon,
   MoreHorizontal,
   Pin,
   Radar,
   Reply,
+  Sun,
   Webhook
 } from 'lucide-react'
-import { KubaiBellRing as BellRing, KubaiMoon as Moon, KubaiSun as Sun } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference, RoomMember, RoomMessage, RoomTask } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
@@ -25,7 +27,7 @@ import { RoomAppConnectionCard } from './RoomAppConnectionCard'
 import { RoomPatrolProposal, RoomPatrolEvent } from './RoomGitHubPatrol'
 import { RoomWorkbenchTaskCard } from './RoomWorkbenchTaskCard'
 import { roomPath, roomRequestId, roomsRequest } from './rooms-client'
-import { useFocusModeStore } from '../../store/focus-mode-store'
+import { KunTurnStatus, type KunActivity } from './KunTurnStatus'
 import { RoomTurnClock, RoomTurnResult, RoomTurnTrail } from './RoomTurnParts'
 import { RoomTurnMemoryPill } from './RoomTurnMemoryPill'
 import type { RoomTurnPosition } from './room-turn-steps'
@@ -80,7 +82,9 @@ export function RoomMessageRow({
   onOpenContent,
   onOpenMemory,
   continuation = false,
-  turn
+  turn,
+  kunTurn, kunActivity, fresh,
+  answeredRequests
 }: {
   message: RoomMessage
   room?: Room
@@ -102,9 +106,12 @@ export function RoomMessageRow({
   continuation?: boolean
   /** Private chat only: this Agent message's place in its turn. */
   turn?: RoomTurnPosition
+  kunTurn?: boolean
+  kunActivity?: KunActivity
+  fresh?: boolean
+  answeredRequests?: ReadonlySet<string>
 }) {
   const { t } = useTranslation('common')
-  const focusMode = useFocusModeStore((state) => state.enabled)
   useLayoutEffect(() => { noteRoomMessageRendered(message); noteAnalyticsRoomRendered(message) }, [message])
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
@@ -118,8 +125,6 @@ export function RoomMessageRow({
     finally { setPinBusy(false) }
   }
   const system = message.authorKind === 'system'
-  // The avatar opens the author's member card; focus mode hides the avatar, so
-  // the name keeps that entry instead of leaving the row without one.
   const authorId = message.authorMemberId && member && !member.removedAt ? message.authorMemberId : undefined
   const openAuthor = authorId && onMember ? () => onMember(authorId, message.rootRequestId) : undefined
   const progressPrefix = message.taskId ? `progress-${message.taskId}-` : ''
@@ -154,6 +159,7 @@ export function RoomMessageRow({
     <article
       id={idPrefix + '-' + message.id}
       data-room-message-id={message.id}
+      data-kun-fresh={fresh || undefined}
       tabIndex={0}
       onContextMenu={(event) => {
         event.preventDefault()
@@ -177,13 +183,7 @@ export function RoomMessageRow({
       ) : null}
       <div className="rooms-message-content">
         <div className="rooms-message-meta">
-          {focusMode && !continuation && openAuthor ? (
-            <button type="button" className="rooms-message-author" onClick={openAuthor}>
-              {message.authorLabelSnapshot}
-            </button>
-          ) : (
-            <strong>{message.authorLabelSnapshot}</strong>
-          )}
+          <strong>{message.authorLabelSnapshot}</strong>
           {member && !system ? (
             <span className="rooms-message-role">{member.agentTitle || t(roles[member.role])}</span>
           ) : null}
@@ -197,9 +197,10 @@ export function RoomMessageRow({
               minute: '2-digit'
             })}
           </time>
-          {turn?.first ? <RoomTurnClock roomId={message.roomId} runId={turn.runId} /> : null}
+          {kunTurn && turn?.first ? <KunTurnStatus roomId={message.roomId} runId={turn.runId} activity={kunActivity} openRunId={openRunId} onRun={onRun} />
+            : turn?.first ? <RoomTurnClock roomId={message.roomId} runId={turn.runId} /> : null}
         </div>
-        {turn ? <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={turn.since} until={message.createdAt} /> : null}
+        {turn && !kunTurn ? <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={turn.since} until={message.createdAt} /> : null}
         <div
           className={`rooms-message-bubble${message.attachmentIds.length ? ' rooms-message-wide' : ''}`}
         >
@@ -210,7 +211,7 @@ export function RoomMessageRow({
               onClick={() => onViewReply(message.replyToMessageId!)}
               aria-label={t('roomsViewReply')}
             >
-              <Reply size={13} aria-hidden="true" />
+              <Reply size={14} aria-hidden="true" />
               <span>
                 <strong>
                   {referencedMessage?.authorLabelSnapshot ??
@@ -231,7 +232,8 @@ export function RoomMessageRow({
             onOpenContent={onOpenContent}
             onMember={onMember ? (id) => onMember(id, message.rootRequestId) : undefined}
             body={message.body}
-            collapsible={message.authorKind === 'member' && message.status !== 'streaming'}
+            streaming={kunTurn && message.status === 'streaming'}
+            collapsible={!kunTurn && message.authorKind === 'member' && message.status !== 'streaming'}
             attachmentIds={message.attachmentIds}
           /> : null}
           {message.presentationKind === 'reminder' ? (() => {
@@ -250,7 +252,7 @@ export function RoomMessageRow({
                   ? badge.tag!
                   : t('roomsReminderFired')
             return <div className={`rooms-reminder-fired is-${badge.kind}`} role="note" aria-label={title}>
-              <Icon size={15} aria-hidden="true" />
+              <Icon size={16} aria-hidden="true" />
               <div>
                 <strong>{title}</strong>
                 <p>{badge.text}</p>
@@ -261,19 +263,19 @@ export function RoomMessageRow({
           {room && message.presentationKind === 'app_connection' ? <RoomAppConnectionCard message={message} /> : null}
           {room && message.presentationKind === 'github_patrol' ? <RoomPatrolProposal message={message} /> : null}
           {room && message.presentationKind === 'github_patrol_event' ? <RoomPatrolEvent room={room} message={message} /> : null}
-          {room && message.presentationKind === 'workbench_task' ? <RoomWorkbenchTaskCard room={room} message={message} /> : null}
+          {room && message.presentationKind === 'workbench_task' ? <RoomWorkbenchTaskCard room={room} message={message} answeredRequests={answeredRequests} /> : null}
           {room ? <RoomMessageInteractions room={room} message={message} onMember={onMember ? (id) => onMember(id, message.rootRequestId) : undefined} /> : null}
         </div>
         <div className="rooms-message-footer">
           {message.handoffId && onHandoff ? <button type="button" className="rooms-run-link" onClick={() => onHandoff(message.handoffId!)}>{t('agentsViewHandoff')}</button> : null}
-          {message.replyCount ? <button type="button" className="rooms-reply-count" onClick={() => (onThread ?? onReply)(message)}><Reply size={13} />{t('roomsReplyCount', { count: message.replyCount })}</button> : null}
+          {message.replyCount ? <button type="button" className="rooms-reply-count" onClick={() => (onThread ?? onReply)(message)}><Reply size={14} />{t('roomsReplyCount', { count: message.replyCount })}</button> : null}
           {message.taskId ? (
             <button
               type="button"
               className="rooms-message-task"
               onClick={() => onTask(message.taskId!)}
             >
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ArrowUpRight size={14} aria-hidden="true" />
               <span>{task?.title ?? t('roomsDetails')}</span>
             </button>
           ) : null}
@@ -301,16 +303,16 @@ export function RoomMessageRow({
             </button>
             <RoomPopover label={t('roomsMoreActions')} trigger={<MoreHorizontal size={14} />} className="rooms-message-more" align="end" width={230}>
               {(close) => <div className="rooms-menu-list">
-                {onThread ? <button type="button" onClick={() => { close(); onThread(message) }}><Reply size={15} />{t('roomsOpenDiscussionThread')}</button> : null}
-                <button type="button" disabled={pinBusy || pinned} onClick={() => { close(); void pin() }}><Pin size={15} />{t(pinned ? 'roomsPinnedAsRule' : 'roomsPinMessage')}</button>
+                {onThread ? <button type="button" onClick={() => { close(); onThread(message) }}><Reply size={16} />{t('roomsOpenDiscussionThread')}</button> : null}
+                <button type="button" disabled={pinBusy || pinned} onClick={() => { close(); void pin() }}><Pin size={16} />{t(pinned ? 'roomsPinnedAsRule' : 'roomsPinMessage')}</button>
                 {onRun && canInspectRun ? <RoomMessageRunButton message={message} onRun={(id) => { close(); onRun(id) }} /> : null}
               </div>}
             </RoomPopover>
           </div>
         </div>
         {turn?.last ? <>
-          <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={message.createdAt} />
-          <RoomTurnResult roomId={message.roomId} runId={turn.runId} openRunId={openRunId} onRun={onRun} />
+          {!kunTurn && <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={message.createdAt} />}
+          {!kunTurn && <RoomTurnResult roomId={message.roomId} runId={turn.runId} openRunId={openRunId} onRun={onRun} />}
           <RoomTurnMemoryPill roomId={message.roomId} runId={turn.runId}
             agentId={room?.members[0]?.participantAgentId} onOpenMemory={onOpenMemory} />
         </> : null}

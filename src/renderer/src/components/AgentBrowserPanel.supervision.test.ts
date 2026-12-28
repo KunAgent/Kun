@@ -40,7 +40,7 @@ function text(node: ReactTestInstance): string {
   return node.children.map((child) => typeof child === 'string' ? child : text(child)).join('')
 }
 
-it('completes the real first-origin supervision handshake before any browser tab exists', async () => {
+it.each(['public', 'local-development'])('completes first-origin supervision before a tab exists: %s', async (mode) => {
   await i18n.changeLanguage('en')
   vi.useFakeTimers()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -78,6 +78,20 @@ it('completes the real first-origin supervision handshake before any browser tab
       createNodeMock: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0, width: 500, height: 300 }) })
     })
   })
+  if (mode === 'local-development') {
+    const origin = 'http://localhost:4173'
+    let pending!: ReturnType<BrowserUseManager['execute']>
+    await act(async () => {
+      pending = currentManager.execute('thread-1', 'turn-1', { action: 'open', url: origin })
+    })
+    expect(text(renderer!.root)).toContain('Dev Preview')
+    expect(text(renderer!.root)).toContain(origin)
+    const deny = renderer!.root.findAllByType('button').find((button) => text(button) === 'Deny')!
+    await act(async () => deny.props.onClick())
+    await expect(pending).resolves.toMatchObject({ code: 'origin_denied' })
+    expect(currentManager.stateForThread('thread-1')).toMatchObject({ mode: 'public', tabs: [] })
+    return
+  }
   let result: boolean | Error | undefined
   await act(async () => {
     void currentManager.requestFirstOrigin().then((value) => { result = value }).catch((error: Error) => { result = error })

@@ -294,11 +294,17 @@ export function createDesignWorkspaceArtifactActions({
       persistIndex()
     },
 
-    duplicateArtifact: (artifactId) => {
+    duplicateArtifact: async (artifactId, options) => {
       const artifact = get().artifacts.find((item) => item.id === artifactId)
-      return artifact?.kind === 'svg'
-        ? duplicateSvgArtifact(artifactId, get)
-        : duplicateHtmlArtifact(artifactId, get)
+      const { activeDocumentId, workspaceRoot, activeArtifactId } = get()
+      const existing = new Set(get().artifacts.map(a => a.id))
+      if (artifact?.kind === 'svg') await duplicateSvgArtifact(artifactId, get, options)
+      else await duplicateHtmlArtifact(artifactId, get, options)
+      if (options?.keepBoard && get().activeDocumentId === activeDocumentId && get().workspaceRoot === workspaceRoot) {
+        const copy = get().activeArtifactId
+        if (!copy || existing.has(copy)) throw new Error('Could not copy design')
+        if (activeArtifactId && get().artifacts.some(a => a.id === activeArtifactId)) get().setActiveArtifact(activeArtifactId)
+      }
     },
 
     selectArtifactVersion: (artifactId, versionId) => {

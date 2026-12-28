@@ -76,7 +76,7 @@ export function sessionInfo(row: JsonObject): JsonObject {
     time: { created: row.time_created, updated: row.time_updated, archived: row.time_archived },
     revert: typeof row.revert === 'string' ? JSON.parse(row.revert) : row.revert }
 }
-function normalizedMessage(info: JsonObject, parts: JsonObject[], sessionId: string): OpenCodeMessage {
+export function normalizedMessage(info: JsonObject, parts: JsonObject[], sessionId: string): OpenCodeMessage {
   const id = sourceId(info.id)
   if (info.sessionID && info.sessionID !== sessionId) throw sourceError('OpenCode message belongs to another session.')
   return { info: { ...info, id, sessionID: sessionId }, parts: parts.map((part) => {
@@ -85,7 +85,13 @@ function normalizedMessage(info: JsonObject, parts: JsonObject[], sessionId: str
   }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0) }
 }
 
-export async function readOpenCodeSnapshot(source: OpenCodeSource, manifest?: OpenCodeRecordPointer[]): Promise<OpenCodeSnapshot> {
+/** Fingerprint the exact SQLite record without retaining or projecting its body in a preview. */
+export function sqliteRecordDigest(data: string | Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+export async function readOpenCodeSnapshot(source: OpenCodeSource, manifest?: OpenCodeRecordPointer[],
+  sqliteDigests?: Map<string, string>): Promise<OpenCodeSnapshot> {
   let info: JsonObject
   let bytes = 0, recordCount = 0
   const budget = (size: number) => {
@@ -113,6 +119,7 @@ export async function readOpenCodeSnapshot(source: OpenCodeSource, manifest?: Op
       }
       for (const r of messageRows()) {
         const data = decode(r.data)
+        sqliteDigests?.set(`message:${r.id}`, sqliteRecordDigest(String(r.data)))
         function* partRows() {
           if (manifest) for (const p of manifest.filter((p) => p.kind === 'part' && p.messageId === r.id)) {
             const row = db.prepare('SELECT * FROM part WHERE session_id = ? AND message_id = ? AND id = ?').get(source.sessionId, r.id!, p.id)
@@ -121,7 +128,10 @@ export async function readOpenCodeSnapshot(source: OpenCodeSource, manifest?: Op
           else yield* db.prepare('SELECT * FROM part WHERE session_id = ? AND message_id = ? ORDER BY id LIMIT 10001').iterate(source.sessionId, r.id!)
         }
         const parts: JsonObject[] = []
-        for (const p of partRows()) parts.push({ ...decode(p.data), id: p.id })
+        for (const p of partRows()) {
+          parts.push({ ...decode(p.data), id: p.id })
+          sqliteDigests?.set(`part:${p.id}`, sqliteRecordDigest(String(p.data)))
+        }
         messages.push(normalizedMessage({ ...data, id: r.id }, parts, source.sessionId))
       }
       return finishSnapshot(source, sessionInfo(row), messages, manifest)
@@ -162,7 +172,7 @@ function finishSnapshot(source: OpenCodeSource, info: JsonObject, messages: Open
     messages = messages.filter((m) => selected.has(`message:${m.info.id}`)).map((m) => ({ ...m, parts: m.parts.filter((p) => selected.has(`part:${p.id}`)) }))
     const actual = recordManifest(messages)
     if (digest(actual) !== digest(manifest)) throw new HistorySourceError('changed', 'OpenCode records before this branch changed or were removed.')
-  } else if (recordManifest(messages).length > 10000) throw sourceError('This OpenCode source exceeds the 10,000-record reference limit.')
+  } else if (identities.length > 10000) throw sourceError('This OpenCode source exceeds the 10,000-record reference limit.')
   return { source, info, messages }
 }
 export function recordManifest(messages: OpenCodeMessage[]): OpenCodeRecordPointer[] {

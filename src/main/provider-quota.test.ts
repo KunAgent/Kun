@@ -13,6 +13,7 @@ import {
   parseClaudeSubscriptionQuota,
   parseCodexSubscriptionQuota,
   parseCursorSubscriptionQuota,
+  parseGrokCreditsQuota,
   parseGrokSubscriptionQuota,
   parseGoogleCodeAssistQuota
 } from './provider-subscription-quota'
@@ -349,6 +350,22 @@ describe('provider quota parsers', () => {
       usedPercent: 42.5,
       resetsAt: '2030-03-17T17:46:40.000Z'
     }])
+  })
+
+  it('normalizes official Grok Build credits JSON', () => {
+    expect(parseGrokCreditsQuota({
+      config: {
+        creditUsagePercent: 18,
+        currentPeriod: {
+          start: '2030-03-10T17:46:40.000Z',
+          end: '2030-03-17T17:46:40.000Z'
+        },
+        prepaidBalance: {}
+      }
+    }, new Date('2030-03-12T00:00:00Z'))).toEqual([
+      expect.objectContaining({ id: 'credits', usedPercent: 18, windowSeconds: 604_800 }),
+      expect.objectContaining({ id: 'prepaid', remaining: 0 })
+    ])
   })
 
   it('normalizes Claude and Codex subscription usage windows', () => {

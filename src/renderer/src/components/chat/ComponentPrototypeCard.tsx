@@ -315,19 +315,16 @@ export function ComponentPrototypeCard({
   }
   const openInCanvas = (): void => {
     if (openingCanvas || !workspaceRoot) return
+    const threadId = useChatStore.getState().activeThreadId
+    if (!threadId) return
     setOpeningCanvas(true)
     void importComponentPrototypeToDesignCanvas({ workspaceRoot, prototype })
       .then((imported) => {
-        if (!imported) return
-        // Open the imported 设计稿 in the Code whiteboard panel instead of
-        // switching the whole workbench to Design mode. The surface is scoped
-        // to the active thread so the panel falls back to the thread canvas
-        // on any other thread.
-        const threadId = useChatStore.getState().activeThreadId
-        if (!threadId) return
+        if (!imported || useChatStore.getState().activeThreadId !== threadId) return
         useCodeCanvasDesignSurface.getState().showDesignDocument(threadId, workspaceRoot, imported.documentId)
-        requestCodeCanvasPanelOpen()
+        requestCodeCanvasPanelOpen({ threadId })
       })
+      .catch((error) => console.warn('Unable to import the component into this whiteboard', error))
       .finally(() => setOpeningCanvas(false))
   }
   const copyCode = async (): Promise<void> => {

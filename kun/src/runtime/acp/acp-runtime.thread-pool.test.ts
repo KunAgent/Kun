@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { expect, it, vi } from 'vitest'
 import type { TurnItem } from '../../contracts/items.js'
 import type { AcpSpawnFn } from './acp-process.js'
+import { turnPoolSample } from '../harness-turn-timing.js'
 import { AcpConnectionPool } from './acp-connection-pool.js'
 import { makeHarness } from '../../../tests/helpers/acp-runtime-test-support.js'
 
@@ -35,6 +36,9 @@ it('isolates single-session ACP connections by thread while continuing later tur
     expect(await first.runtime.runTurn('thread_1', 'turn_2', new AbortController().signal)).toBe('completed')
     expect(spawnAgent).toHaveBeenCalledTimes(2)
     expect(first.requests('session/new')).toHaveLength(2)
+    expect(turnPoolSample('thread_1', 'turn_1')).toEqual({ poolState: 'new', acquireMs: expect.any(Number) })
+    expect(turnPoolSample('thread_2', 'turn_1')?.poolState).toBe('new')
+    expect(turnPoolSample('thread_1', 'turn_2')?.poolState).toBe('reused')
     expect(first.requests('session/load')).toHaveLength(0)
     expect(first.requests('session/prompt')).toHaveLength(3)
     expect(first.recorded.filter((event) => event.kind === 'delegated_runtime').at(-1)).toMatchObject({

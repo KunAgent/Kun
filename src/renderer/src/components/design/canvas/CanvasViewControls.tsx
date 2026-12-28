@@ -35,6 +35,7 @@ const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith(
 const MOD = isMac ? '⌘' : 'Ctrl+'
 
 type Props = {
+  mode?: 'all' | 'actions' | 'zoom'
   /** Prototype playback only exists on the Design canvas. */
   showPrototypePlay?: boolean
   prototypePlayable?: boolean
@@ -54,6 +55,7 @@ function zoomAroundCenter(factor: number): void {
 
 /** Top-right canvas controls: prototype playback, inspector drawer and zoom. */
 function CanvasViewControlsInner({
+  mode = 'all',
   showPrototypePlay = false,
   prototypePlayable = false,
   onOpenPrototypePlayer,
@@ -63,8 +65,7 @@ function CanvasViewControlsInner({
 }: Props) {
   const { t } = useTranslation('common')
   const rootRef = useRef<HTMLDivElement | null>(null)
-  const vbox = useCanvasViewportStore((s) => s.vbox)
-  const containerWidth = useCanvasViewportStore((s) => s.containerWidth)
+  const zoomPercent = useCanvasViewportStore(s => mode === 'actions' ? 0 : Math.round(s.containerWidth / s.vbox.width * 100))
   const gridVisible = useCanvasViewportStore((s) => s.gridVisible)
   const snapEnabled = useCanvasViewportStore((s) => s.snapEnabled)
   const inspectorOpen = useCanvasInspectorStore((s) => s.open)
@@ -77,7 +78,6 @@ function CanvasViewControlsInner({
   const closeMenu = useCallback(() => setMenuOpen(false), [])
   useCanvasChromeDismiss(menuOpen, rootRef, closeMenu)
 
-  const zoomPercent = Math.round((containerWidth / vbox.width) * 100)
   const playDisabled = !prototypePlayable || !onOpenPrototypePlayer
   const playLabel = prototypePlayable ? t('designPrototypePlay') : t('designPrototypePlayUnavailable')
   const inspectorLabel = t(inspectorOpen ? 'canvasInspectorHide' : 'canvasInspectorShow')
@@ -89,7 +89,7 @@ function CanvasViewControlsInner({
   return (
     <div ref={rootRef} className="relative pointer-events-auto">
       <div className={`design-canvas-zoom-bar ${CANVAS_CHROME_PILL}`} role="toolbar" aria-label={t('canvasViewControls')}>
-        {showPrototypePlay ? (
+        {mode !== 'zoom' && showPrototypePlay ? (
           <button
             type="button"
             className={canvasChromeButtonClass(false, compact)}
@@ -101,7 +101,7 @@ function CanvasViewControlsInner({
             <Play className="h-4 w-4" strokeWidth={1.9} />
           </button>
         ) : null}
-        {inspectorAvailable ? <button
+        {mode !== 'zoom' && inspectorAvailable ? <button
           type="button"
           className={canvasChromeButtonClass(inspectorOpen, compact)}
           onClick={toggleCanvasInspector}
@@ -112,7 +112,7 @@ function CanvasViewControlsInner({
         >
           <PanelBottom className="h-4 w-4" strokeWidth={1.9} />
         </button> : null}
-        <button
+        {mode !== 'actions' && <button
           type="button"
           className={`${canvasChromeButtonClass(menuOpen, compact)} w-auto gap-1 text-[12.5px] font-medium tabular-nums ${compact ? 'min-w-[3.25rem] px-1.5' : 'min-w-[3.75rem] px-2'}`}
           onClick={() => setMenuOpen((open) => !open)}
@@ -123,7 +123,7 @@ function CanvasViewControlsInner({
         >
           <span className="text-ds-ink">{zoomPercent}%</span>
           <ChevronDown className="h-3 w-3 text-ds-faint" strokeWidth={2} />
-        </button>
+        </button>}
         {extraActions ? (
           <>
             <div className={CANVAS_CHROME_DIVIDER} />
@@ -131,8 +131,8 @@ function CanvasViewControlsInner({
           </>
         ) : null}
       </div>
-      {menuOpen ? (
-        <div role="menu" aria-label={t('canvasZoomMenu')} className={`${CANVAS_CHROME_MENU} right-0 top-full mt-2 w-60`}>
+      {mode !== 'actions' && menuOpen ? (
+        <div role="menu" aria-label={t('canvasZoomMenu')} className={`${CANVAS_CHROME_MENU} right-0 ${mode === 'zoom' ? 'bottom-full mb-4' : 'top-full mt-2'} w-60`}>
           <CanvasChromeMenuItem
             icon={<ZoomIn className="h-3.5 w-3.5" strokeWidth={1.8} />}
             label={t('canvasZoomIn')}

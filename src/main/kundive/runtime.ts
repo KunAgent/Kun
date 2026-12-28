@@ -4,7 +4,8 @@ import { isModelConnectionProfileUsable, ModelConnectionSnapshotSchema } from '.
 import { capabilityFieldKnown } from '../../../kun/src/contracts/model-metadata-evidence'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID, NESTED_ROUTE_PROVIDER_ID } from '../../../kun/src/contracts/model-route-pool'
 import { isComposerChatModelId } from '../../shared/app-settings-provider-core'
-import type { KundiveModel, KundiveSelection } from '../../shared/kundive'
+import { KUNDIVE_LIVE_MODELS, type KundiveLiveAccount, type KundiveModel, type KundiveSelection } from '../../shared/kundive'
+import { directLiveModel } from './live'
 import type { RuntimeRequestLease } from '../runtime/kun-adapter'
 
 const identifier = (limit: number) => z.string().min(1).max(limit).refine(id => id === id.trim() && !/[\p{Cc}\p{Cf}]/u.test(id))
@@ -20,13 +21,21 @@ export function catalogFromSnapshot(input: unknown) {
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   const models: KundiveModel[] = []
+  const liveAccounts: KundiveLiveAccount[] = []
   for (const provider of providers) {
     const { id, name, kind, accountId } = provider
     const key = id.toLowerCase()
     if (counts.get(key) !== 1 || key === LOCAL_MODEL_GATEWAY_PROVIDER_ID || key === NESTED_ROUTE_PROVIDER_ID ||
         (kind !== 'http' && kind !== 'gemini-code-assist') || !isModelConnectionProfileUsable(provider)) continue
+    // Live is not a chat model. Do not infer availability from vision or ASR.
+    const liveModel = directLiveModel(provider)
+    if (liveModel && provider.authType === 'api-key' && provider.credentialStatus === 'ready' &&
+        !provider.customHeaderNames?.length && !provider.generatedHeaderNames?.length &&
+        selectionSchema.safeParse({ providerId: id, accountId, model: liveModel }).success) {
+      liveAccounts.push({ providerId: id, accountId, name, model: liveModel })
+    }
     for (const model of new Set([provider.selectedModel, ...provider.models])) {
-      if (!model || model === '*' || !isComposerChatModelId(model) || /(^|[/_.:-])transcrib(e|ing)([/_.:-]|$)/i.test(model)) continue
+      if (!model || model === '*' || !isComposerChatModelId(model, [...KUNDIVE_LIVE_MODELS]) || /(^|[/_.:-])transcrib(e|ing)([/_.:-]|$)/i.test(model)) continue
       const selected = selectionSchema.safeParse({ providerId: id, accountId, model })
       if (!selected.success) continue
       const cap = provider.modelCapabilities?.[model]
@@ -37,7 +46,7 @@ export function catalogFromSnapshot(input: unknown) {
       models.push({ ...selected.data, name, vision })
     }
   }
-  return { models, revision, metadataRevision }
+  return { models, liveAccounts, revision, metadataRevision }
 }
 
 // Unlike the general bridge, never follow redirects, retry, rebind, or include a response body in errors.

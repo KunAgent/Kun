@@ -8,7 +8,7 @@ import { privateWorkspace } from '../../agents/agent-direct-service.js'
 import type { Router } from '../../server/router.js'
 import { readJsonBody } from '../../server/read-json-body.js'
 import { jsonResponse } from '../../server/response.js'
-import { authorize } from '../../server/routes/route-auth.js'
+import { isRuntimeTokenAuthorized } from '../../server/auth.js'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import { requireRemoteScope } from '../authorization/scopes.js'
 import { requireCode } from '../code/access.js'
@@ -128,13 +128,68 @@ export async function resolveTerminalOrigin(
   return { kind: origin.kind, id: origin.id, cwd }
 }
 
+const DirectoryRequest = TerminalOriginRequest.omit({ origin: true }).extend({
+  projectId: RemoteId, parentRef: RemoteId.optional()
+}).strict()
+
+export async function resolveTerminalDirectory(facade: Pick<RemoteFacade, 'execute' | 'projectFiles'>, input: unknown) {
+  const { accountId, deviceId, authorizationId, scopes, projectId, parentRef } = DirectoryRequest.parse(input)
+  const authority = { accountId, deviceId, authorizationId, scopes }
+  if (!scopes.includes('personal')) unavailable()
+  requireRemoteScope(authority, 'desktop.view')
+  requireRemoteScope(authority, 'desktop.control')
+  await facade.execute(Envelope.parse({ ...authority,
+    scopes: scopes.filter(scope => scope !== 'desktop.view' && scope !== 'desktop.control'),
+    call: { method: 'project.files.list', requestId: 'terminal-file-' + randomUUID(),
+      expiresAt: Date.now() + ORIGIN_DEADLINE_MS, params: { projectId, parentRef, limit: 1 } }
+  }))
+  const cwd = await facade.projectFiles.terminalDirectory(authority, projectId, parentRef)
+  return { projectId, parentRef, cwd: await absoluteDirectory(cwd) }
+}
+
+// Only the local, authenticated PTY host supplies the observed path. No public call accepts it.
+const FolderRequest = TerminalOriginRequest.omit({ origin: true }).extend({ cwd: z.string() }).strict()
+
+export async function resolveTerminalFolder(facade: Pick<RemoteFacade, 'execute' | 'projectFiles'>, input: unknown) {
+  const { cwd, ...authority } = FolderRequest.parse(input)
+  if (!authority.scopes.includes('personal')) unavailable()
+  requireRemoteScope(authority, 'desktop.view')
+  requireRemoteScope(authority, 'desktop.control')
+  const path = await absoluteDirectory(cwd)
+  const folder = await facade.projectFiles.terminalFolder(authority, path)
+  // Reuse the same authorized listing and scoped handle validation as terminal startup.
+  const verified = await resolveTerminalDirectory(facade, { ...authority, ...folder })
+  if (verified.cwd !== path) unavailable()
+  return folder
+}
+
 export function registerTerminalOriginRoute(
   router: Router,
   runtime: ServerRuntime,
   facade: RemoteFacade
 ): void {
+  router.add('POST', '/v1/remote/terminal-folder', async request => {
+    if (!isRuntimeTokenAuthorized(request.headers, runtime.runtimeToken)) return jsonResponse({ code: 'unauthorized' }, 401)
+    const body = await readJsonBody(request, 8192)
+    if (!body.ok) return body.response
+    try {
+      return jsonResponse(await resolveTerminalFolder(facade, body.value))
+    } catch {
+      return jsonResponse({ code: TERMINAL_ORIGIN_UNAVAILABLE }, 403)
+    }
+  })
+  router.add('POST', '/v1/remote/terminal-directory', async request => {
+    if (!isRuntimeTokenAuthorized(request.headers, runtime.runtimeToken)) return jsonResponse({ code: 'unauthorized' }, 401)
+    const body = await readJsonBody(request, 4096)
+    if (!body.ok) return body.response
+    try {
+      return jsonResponse(await resolveTerminalDirectory(facade, body.value))
+    } catch {
+      return jsonResponse({ code: TERMINAL_ORIGIN_UNAVAILABLE }, 403)
+    }
+  })
   router.add('POST', ORIGIN_PATH, async (request) => {
-    if (!authorize(request, runtime)) return jsonResponse({ code: 'unauthorized' }, 401)
+    if (!isRuntimeTokenAuthorized(request.headers, runtime.runtimeToken)) return jsonResponse({ code: 'unauthorized' }, 401)
     const body = await readJsonBody(request, 4_096)
     if (!body.ok) return body.response
     try {

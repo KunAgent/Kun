@@ -1,3 +1,5 @@
+import { isLookupWord } from '@shared/chat-translation'
+import { selectedSentence, SKIP } from './translation/reading-text'
 import type { MessageQuoteRole } from '../../lib/message-quote'
 
 export type RectLike = {
@@ -11,6 +13,7 @@ export type RectLike = {
 
 export type TimelineSelectionSnapshot = {
   text: string
+  translation?: { sentence?: string }
   role: MessageQuoteRole
   sourceBlockId: string | null
   /** Client rects of the selected line boxes, in document order (visual px). */
@@ -26,6 +29,7 @@ const EXCLUDED_CONTENT = [
   'select',
   '[contenteditable="true"]',
   '[role="dialog"]',
+  '[data-reading-output]',
   '[data-message-selection-toolbar]'
 ].join(', ')
 
@@ -73,8 +77,14 @@ export function readTimelineSelection(
     if (bounding.width <= 0 && bounding.height <= 0) return null
     lineRects.push(toRectLike(bounding))
   }
+  const prose = start.closest('.ds-markdown, .ds-user-message-bubble')
+  const word = isLookupWord(text.trim())
+  const skipTranslation = `${SKIP}, code, .ds-process-prose, [data-timeline-block-id="live-assistant"]`
+  const translatable = prose && prose.contains(end) && !start.closest(skipTranslation) && !end.closest(skipTranslation) &&
+    (range.startContainer === range.endContainer || !range.cloneContents().querySelector(skipTranslation))
   return {
     text,
+    translation: translatable ? { sentence: word ? selectedSentence(range, text.trim()) : undefined } : undefined,
     role,
     sourceBlockId: block?.getAttribute('data-timeline-block-id') ?? null,
     lineRects

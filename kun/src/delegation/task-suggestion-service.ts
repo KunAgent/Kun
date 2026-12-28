@@ -105,6 +105,7 @@ export class TaskSuggestionService {
     const updated = await this.mutate(intentId, (intent) => {
       if (intent.requestIds.includes(action.requestId)) return null
       if (intent.revision !== action.expectedRevision) throw new TaskSuggestionConflictError(intent.revision)
+      if (action.taskIds?.length === 0) throw new Error('No tasks selected')
       const next = structuredClone(intent)
       next.requestIds = [...next.requestIds, action.requestId].slice(-MAX_REQUEST_IDS)
       const row = (): TaskSuggestionTask => {
@@ -134,10 +135,23 @@ export class TaskSuggestionService {
           break
         }
         case 'update': {
-          const task = row()
-          if (task.state !== 'suggested' && task.state !== 'start_failed') throw new Error(`Cannot edit a ${task.state} task`)
-          if (!action.changes) throw new Error('update needs changes')
-          next.tasks[next.tasks.indexOf(task)] = applyTaskChanges(task, action.changes)
+          const changes = action.changes
+          if (!changes) throw new Error('update needs changes')
+          if (action.taskIds) {
+            // One revision for the whole selection. Role and brief belong to the individual session.
+            const rows = startableTasks(next, action.taskIds)
+            if (action.taskId || rows.length !== action.taskIds.length || !changes.route ||
+                changes.route.profileId || Object.keys(changes).length !== 1) {
+              throw new Error('Cannot apply this route to the selected tasks')
+            }
+            for (const task of rows) {
+              task.route = task.route.profileId ? { ...changes.route, profileId: task.route.profileId } : changes.route
+            }
+          } else {
+            const task = row()
+            if (task.state !== 'suggested' && task.state !== 'start_failed') throw new Error(`Cannot edit a ${task.state} task`)
+            next.tasks[next.tasks.indexOf(task)] = applyTaskChanges(task, changes)
+          }
           // Every edit restarts the no-response window for the new choice.
           if (next.state === 'countdown') next.deadline = this.iso(this.policy().autoStartMs)
           break

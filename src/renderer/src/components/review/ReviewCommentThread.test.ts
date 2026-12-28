@@ -47,7 +47,7 @@ function seed(comments: ReviewComment[]): void {
         viewMode: 'unified',
         details: {},
         comments,
-        requests: [{ requestId: 'rvq_9', round: 3, target: { kind: 'manager' }, commentIds: [], sentAt: '2026-01-01T00:00:00Z' }],
+        requests: [{ requestId: 'rvq_9', round: 3, target: { kind: 'worker', workerId: 'worker-1' }, commentIds: [], sentAt: '2026-01-01T00:00:00Z' }],
         commentsLoaded: true,
         dirtyComments: {},
         sending: false
@@ -63,7 +63,7 @@ async function renderThread(comments: ReviewComment[]): Promise<ReactTestRendere
     renderer = create(createElement(ReviewCommentThread, {
       workspaceId: WS,
       comments,
-      requests: [{ requestId: 'rvq_9', round: 3 }]
+      requests: useReviewStore.getState().workspaces[WS].requests
     }))
   })
   return renderer

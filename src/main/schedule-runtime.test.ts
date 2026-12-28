@@ -25,6 +25,9 @@ import {
   scheduledThreadTitle
 } from './schedule-runtime'
 
+const webReader = vi.hoisted(() => vi.fn())
+vi.mock('./web-reader-service', () => ({ readerPolicy: async () => ({}), runReaderJob: webReader }))
+
 let testWorkspaceRoot = ''
 let clawWorkspaceRoot = ''
 
@@ -173,6 +176,84 @@ describe('ScheduleRuntime', () => {
       testWorkspaceRoot = ''
       clawWorkspaceRoot = ''
     }
+  })
+
+  it('watches pages before creating a thread, persists only fingerprints, and retries failed changes', async () => {
+    const url = 'https://example.com/news'
+    const task = makeTask({ webWatch: { urls: [url] }, schedule: { ...makeTask().schedule, kind: 'interval' } })
+    const page = (version: string, link = '/first') => ({
+      url, finalUrl: url, sourceId: 'ref1', retrievedAt: '2026-06-02', text: `Introduction\nContent ${version}`,
+      reading: { contentHash: version.repeat(64), links: [`https://example.com${link}`] }
+    })
+    webReader.mockReset().mockResolvedValue(page('a'))
+    const prompts: string[] = []
+    const requests = vi.fn(async (_settings, path, init) => {
+      if (path.endsWith('/turns')) prompts.push(JSON.parse(init.body).prompt)
+      return { ok: true, status: 200, body: JSON.stringify({ id: 'thr_watch', turnId: 'turn_watch' }) }
+    })
+    const { runtime, store } = createRuntime(settingsWith([task]), requests)
+    const wait = vi.fn().mockResolvedValue('summary')
+    ;(runtime as unknown as { waitForAssistantText: () => Promise<string> }).waitForAssistantText = wait
+    const current = () => store.read().schedule.tasks[0]
+    const poll = () => (runtime as unknown as { runTaskInternal: (task: ScheduledTaskV1, scheduled: boolean) => Promise<unknown> })
+      .runTaskInternal(current(), true)
+    await expect(poll()).resolves.toMatchObject({ ok: true, threadId: 'thr_watch' })
+    await vi.waitFor(() => expect(current().lastStatus).toBe('success'))
+    expect(prompts[0]).toContain('Content a')
+    expect(prompts[0]).toContain('untrusted')
+    expect(wait.mock.calls[0].at(-1)).toBe(true)
+    const baseline = current().webWatch?.baseline
+    expect(baseline?.pages).toHaveLength(1)
+    expect(JSON.stringify(baseline)).not.toMatch(/Content|Introduction|example\.com/)
+    // Round-trip the normalizer as at restart. No model or thread request on no change.
+    store.replace(settingsWith(JSON.parse(JSON.stringify([current()]))))
+    requests.mockClear()
+    await expect(runtime.runTask(task.id)).resolves.toMatchObject({ ok: true, completed: true, threadId: '' })
+    expect(requests).not.toHaveBeenCalled()
+    expect(current().nextRunAt).toBeTruthy()
+    expect(current().lastThreadId).toBe('thr_watch')
+    expect(current().lastMessage).toContain('skipped')
+    webReader.mockResolvedValueOnce({ ...page('b'), truncated: true })
+    await expect(poll()).resolves.toMatchObject({ ok: false })
+    expect(requests).not.toHaveBeenCalled()
+    expect(current().webWatch?.baseline).toEqual(baseline)
+    webReader.mockResolvedValue(page('b'))
+    wait.mockRejectedValueOnce(new Error('agent failed'))
+    await poll()
+    await vi.waitFor(() => expect(current().lastStatus).toBe('error'))
+    expect(current().webWatch?.baseline).toEqual(baseline)
+    await poll()
+    await vi.waitFor(() => expect(current().lastStatus).toBe('success'))
+    expect(prompts).toHaveLength(3)
+    expect(prompts[2]).toContain('Content b')
+    expect(prompts[2]).not.toContain('Introduction')
+    expect(current().webWatch?.baseline).not.toEqual(baseline)
+    webReader.mockResolvedValue(page('b', '/new-link'))
+    await poll()
+    await vi.waitFor(() => expect(current().lastStatus).toBe('success'))
+    expect(prompts[3]).toContain('https://example.com/new-link')
+    expect(prompts[3]).not.toContain('https://example.com/first')
+    await runtime.stop()
+  })
+
+  it('fails closed for invalid watches, edits during reads and partially failed batches', async () => {
+    const task = makeTask({ webWatch: { urls: ['https://one.example', 'https://two.example'] },
+      schedule: { ...makeTask().schedule, kind: 'daily' } })
+    for (const invalid of [{ ...task, webWatch: { urls: ['file:///tmp/test'] } }, { ...task, schedule: makeTask().schedule }]) {
+      expect(settingsWith([invalid]).schedule.tasks[0].enabled).toBe(false)
+    }
+    const { runtime, store, runtimeRequest } = createRuntime(settingsWith([task]))
+    const page = { text: 'read', reading: { contentHash: 'f'.repeat(64) } }
+    webReader.mockReset().mockResolvedValueOnce(page).mockRejectedValueOnce(new Error('not available'))
+    await expect(runtime.runTask(task.id)).resolves.toMatchObject({ ok: false, message: 'not available' })
+    expect(store.read().schedule.tasks[0].webWatch?.baseline).toBeUndefined()
+    webReader.mockImplementationOnce(async () => {
+      store.replace(settingsWith([{ ...task, enabled: false }]))
+      return page
+    }).mockResolvedValue(page)
+    await expect(runtime.runTask(task.id)).resolves.toMatchObject({ ok: false, message: expect.stringMatching(/paused/) })
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    await runtime.stop()
   })
 
   it('computes nextRunAt for supported schedule kinds', () => {

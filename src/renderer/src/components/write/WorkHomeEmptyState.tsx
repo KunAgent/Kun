@@ -3,8 +3,6 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronRight, FilePlus2, Folder, Import, Shapes } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
-import { useFocusModeStore } from '../../store/focus-mode-store'
-import kunLaptopUrl from '../../../../asset/img/kun_laptop.png'
 import { RoomAvatarPortrait } from '../rooms/RoomAvatar'
 import { RoomPopover } from '../rooms/RoomPopover'
 import { useWriteWorkspaceStore, writeBasenameFromPath } from '../../write/write-workspace-store'
@@ -13,13 +11,11 @@ import { useWorkWhiteboardCreation } from './use-work-whiteboard-creation'
 import { WorkWhiteboardTitleDialog } from './WorkWhiteboardTitleDialog'
 import { WorkPaperSearchChip } from './WorkPaperSearchChip'
 
-/** Kun's face for the Work assistant (quill) and paper contexts (glasses); hidden in Focus mode. */
+/** Kun's face for the Work assistant (quill) and paper contexts (glasses). */
 export function WorkKunAvatar({ variant = 'writer', size = 22 }: {
   variant?: 'writer' | 'researcher'
   size?: number
-}): ReactElement | null {
-  const focusMode = useFocusModeStore((state) => state.enabled)
-  if (focusMode) return null
+}): ReactElement {
   return (
     <span className="work-kun-avatar rooms-avatar" aria-hidden="true"
       style={{ '--rooms-avatar-size': `${size}px` } as CSSProperties}>
@@ -30,22 +26,10 @@ export function WorkKunAvatar({ variant = 'writer', size = 22 }: {
 
 export function WorkHomeHero(): ReactElement {
   const { t } = useTranslation('common')
-  const focusMode = useFocusModeStore((state) => state.enabled)
   return (
     <div className="work-home-intro" data-work-home>
-      <div className="min-w-0">
-        <h1>{t('workHomeTitle')}</h1>
-        <WorkHomeSpaceChip />
-      </div>
-      {focusMode ? null : (
-        <div className="work-home-art" aria-hidden="true">
-          <svg viewBox="0 0 150 85" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="m12 36 7 3M22 23l5 6M127 40l7-5M134 50l8-1" />
-            <path d="M119 12v10m-5-5h10M8 57v6m-3-3h6" />
-          </svg>
-          <img src={kunLaptopUrl} alt="" draggable={false} />
-        </div>
-      )}
+      <h1>{t('workHomeTitle')}</h1>
+      <WorkHomeSpaceChip />
     </div>
   )
 }

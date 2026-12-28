@@ -110,3 +110,51 @@ describe('Scoped project browsing and protected export', () => {
     } finally { await f.cleanup() }
   })
 })
+
+it('admits terminal roots and folders only with the same scoped authorized project listing', async () => {
+  const { resolveTerminalDirectory } = await import('../terminal/origin-workspace.js')
+  const f = await fixture()
+  try {
+    const projectId = f.projectId
+    await mkdir(join(f.workspace, 'app'))
+    await writeFile(join(f.workspace, 'readme.txt'), 'test')
+    const list = await f.files.page(f.scope, { projectId, limit: 20 })
+    const input = { ...f.scope, projectId, scopes: ['personal', 'desktop.view', 'desktop.control'] }
+    const parentRef = list.entries.find(x => x.name === 'app')!.fileRef
+    expect((await resolveTerminalDirectory(f.facade, input)).cwd).toBe(f.workspace)
+    expect((await resolveTerminalDirectory(f.facade, { ...input, parentRef })).cwd).toBe(join(f.workspace, 'app'))
+    for (const change of [{ authorizationId: 'other' }, { accountId: 'other' }, { deviceId: 'other' },
+      { parentRef: list.entries.find(x => x.name === 'readme.txt')!.fileRef }, { cwd: '/tmp' },
+      ...input.scopes.map(s => ({ scopes: input.scopes.filter(k => k !== s) }))])
+      await expect(resolveTerminalDirectory(f.facade, { ...input, parentRef, ...change })).rejects.toThrow()
+    await rename(join(f.workspace, 'app'), join(f.workspace, 'old'))
+    await symlink(tmpdir(), join(f.workspace, 'app'))
+    await expect(resolveTerminalDirectory(f.facade, { ...input, parentRef })).rejects.toThrow()
+  } finally { await f.cleanup() }
+})
+
+it('only maps a real terminal cwd to an accessible project and issues a fresh grant-scoped handle', async () => {
+  const { resolveTerminalFolder, resolveTerminalDirectory } = await import('../terminal/origin-workspace.js')
+  const f = await fixture()
+  try {
+    const authority = { ...f.scope, scopes: ['personal', 'desktop.view', 'desktop.control'] }
+    const current = join(f.workspace, 'sub')
+    await mkdir(current)
+    const folder = (cwd: string) => resolveTerminalFolder(f.facade, { ...authority, cwd })
+    expect(await folder(f.workspace)).toEqual({ projectId: f.projectId })
+    const mapped = await folder(current)
+    expect(mapped).toEqual({ projectId: f.projectId, parentRef: expect.stringMatching(/^file_/) })
+    expect((await resolveTerminalDirectory(f.facade, { ...authority, ...mapped })).cwd).toBe(current)
+    await expect(resolveTerminalDirectory(f.facade, { ...authority, ...mapped, authorizationId: 'rotated' })).rejects.toThrow()
+    for (const denied of authority.scopes) {
+      await expect(resolveTerminalFolder(f.facade, { ...authority, cwd: current,
+        scopes: authority.scopes.filter(scope => scope !== denied) })).rejects.toThrow()
+    }
+    await mkdir(join(f.workspace, '.ssh'))
+    await symlink(tmpdir(), join(f.workspace, 'outside'))
+    for (const cwd of ['sub', join(f.workspace, '.ssh'), join(f.workspace, 'outside'), join(f.workspace, 'gone')])
+      await expect(folder(cwd)).rejects.toThrow()
+    await rename(current, join(f.workspace, 'renamed'))
+    await expect(resolveTerminalDirectory(f.facade, { ...authority, ...mapped })).rejects.toThrow()
+  } finally { await f.cleanup() }
+})

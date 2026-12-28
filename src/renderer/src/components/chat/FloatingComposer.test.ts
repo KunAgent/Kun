@@ -14,6 +14,7 @@ import { FloatingComposerQueuedMessages } from './FloatingComposerQueuedMessages
 import { FloatingComposerAboveInputStack } from './FloatingComposerAboveInputStack'
 import { useChatStore } from '../../store/chat-store'
 import { useGraphStore } from '../../graph/graph-store'
+import { graphTestCorrection } from './composer-tray/graph-tray-test-fixtures'
 import i18n from '../../i18n'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 
@@ -319,6 +320,47 @@ describe('FloatingComposer Graph entry', () => {
           renderer.unmount()
         })
       }
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows the Swarm planning phase only for the current Graph turn', async () => {
+    const previousChat = useChatStore.getState()
+    const { drafts, refreshThread } = useGraphStore.getState()
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal('document', createComposerTestDocument())
+    vi.stubGlobal('HTMLElement', class {})
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1,
+      cancelAnimationFrame: vi.fn(), setInterval: () => 1, clearInterval: vi.fn(),
+      kunGui: { getSettings: async () => ({ composerSendKey: 'enter' }), runtimeRequest: async () => ({
+        ok: true, status: 200, body: JSON.stringify({ sessions: [], running: 0 })
+      }) }
+    })
+    const view = graphTestCorrection()
+    view.draft.goal = '/swarm check frontend and API'
+    view.draft.status = 'planning'
+    view.draft.issues = []
+    let renderer!: ReturnType<typeof createRenderer>
+    const element = createElement(FloatingComposer, {
+      input: '', setInput: vi.fn(), mode: 'agent', setMode: vi.fn(), taskSurface: 'code',
+      orchestration: 'direct', currentTurnOrchestration: 'graph', graphEnabled: true,
+      busy: true, runtimeReady: true, hasActiveThread: true, composerModel: 'test-model',
+      composerPickList: ['test-model'], onComposerModelChange: vi.fn(), queuedMessages: [],
+      onRemoveQueuedMessage: vi.fn(), onSend: vi.fn(), onInterrupt: vi.fn()
+    })
+    try {
+      useChatStore.setState({ route: 'chat', activeThreadId: view.draft.threadId, currentTurnId: view.draft.sourceTurnId })
+      useGraphStore.setState({ drafts: [view], refreshThread: vi.fn(async () => undefined) })
+      await act(async () => { renderer = createRenderer(element) })
+      const planning = () => renderer.root.findAllByProps({ 'data-swarm-phase': 'planning' })
+      expect(planning()).toHaveLength(1)
+      await act(async () => useChatStore.setState({ currentTurnId: 'different-turn' }))
+      expect(planning()).toHaveLength(0)
+    } finally {
+      if (renderer) await act(async () => renderer.unmount())
+      useGraphStore.setState({ drafts, refreshThread })
+      useChatStore.setState(previousChat)
       vi.unstubAllGlobals()
     }
   })

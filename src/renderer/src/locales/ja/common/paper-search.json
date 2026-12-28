@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "複数回の検索と引用の追跡のあと、推薦リストを作成",
   "paperSearchModeHint_direct": "1 回のクエリで複数ソースを検索し、すぐに結果を表示",
   "paperSearchModeLabel": "検索方法",
-  "paperSearchSeedAgent": "シードとしてエージェントに渡す",
-  "paperSearchSeedAgentHint": "選択した論文を出発点にエージェント検索を開始",
+  "paperSearchSeedAgent": "選択した論文から調査",
+  "paperSearchSeedAgentHint": "現在の結果で選択した論文から調査の下書きを作成",
   "paperSearchSeedPrompt": "シード論文（これらから出発して関連研究を探す）:",
   "paperToolInPool": "{{count}} 件 · プールに新規 {{fresh}} 件"
 }

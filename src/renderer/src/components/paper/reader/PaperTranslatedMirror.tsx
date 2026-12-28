@@ -31,6 +31,7 @@ export function PaperTranslatedMirror({
   onPageText,
   pdfHasText,
   statusByPage,
+  onPageTranslateToggle,
   t
 }: {
   readerServices: PaperReaderServices
@@ -45,6 +46,7 @@ export function PaperTranslatedMirror({
   onPageText: (page: PageText) => void
   pdfHasText: boolean
   statusByPage: ReadonlyMap<number, PageTranslateStatus>
+  onPageTranslateToggle: (page: number) => void
   t: TFunction
 }): ReactElement {
   return (
@@ -69,7 +71,7 @@ export function PaperTranslatedMirror({
               {t('writePdfLoadFailed', { message: error })}
             </div>
           ) : pdfDocument ? (
-            <div className="mx-auto flex w-max max-w-full flex-col items-center gap-5">
+            <div className="mx-auto flex w-max min-w-full flex-col items-center gap-5">
               <PaperPageStack
                 pdfDocument={pdfDocument}
                 scale={scale}
@@ -81,6 +83,7 @@ export function PaperTranslatedMirror({
                 onDeleteMark={() => undefined}
                 pdfHasText={pdfHasText}
                 layers={MIRROR_LAYERS}
+                onPageTranslateToggle={onPageTranslateToggle}
                 pageTranslateStatus={(p) => statusByPage.get(p) ?? 'idle'}
                 t={t}
               />

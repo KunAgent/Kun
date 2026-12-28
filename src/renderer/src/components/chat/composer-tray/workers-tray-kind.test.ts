@@ -171,11 +171,16 @@ describe('workers and dispatch tray kinds', () => {
 
   it('stops team members through the team and child agents through their turn', async () => {
     seed({
-      team: workerRow({ unitId: 'team', threadId: 'team', teamId: 'team_1', state: 'working' }),
-      child: workerRow({ unitId: 'child', threadId: 'thr_child', turnId: 'turn_1', state: 'working' })
+      team: workerRow({ unitId: 'team', threadId: 'team', childLauncher: 'manager-worker', state: 'working' }),
+      child: workerRow({ unitId: 'child', threadId: 'thr_child', childLauncher: 'delegate_task', turnId: 'turn_1', state: 'working' }),
+      search: workerRow({ unitId: 'search', childLauncher: 'fast_context', state: 'working' })
     })
     await render()
+    expect(segment()!.dataset.backgroundTaskUnfinished).toBe('2')
+    expect(segment()!.title).toContain('Worker 1 · Subagent 1')
     await click(segment())
+    expect(host.querySelectorAll('[data-worker-tray-row]')).toHaveLength(2)
+    expect(host.querySelector('[data-workers-tray-sheet]')?.textContent).toContain('Worker 1 · Subagent 1')
     await click(host.querySelector('[data-workers-tray-stop="team"] button'))
     expect(provider.controlTeamWorker).toHaveBeenCalledWith('team', 'stop')
     await click(host.querySelector('[data-workers-tray-stop="child"] button'))

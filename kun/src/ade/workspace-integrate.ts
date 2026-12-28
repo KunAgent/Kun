@@ -7,6 +7,9 @@ import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
 import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 import type { ManagerRuntimeDeps, ManagerToolContext } from './manager-runtime.js'
 import { reportLanguage } from './user-report.js'
+import { integrationQuality, verifyUltraIntegration, type QualityBlock } from './ultra-quality.js'
+import { WorkspaceIntegrationBlocked } from '../workspace-tasks/task-workspace-integration.js'
+import { pendingUserWaitingUpsert, waitingItemMatchesWorkspace } from '../services/topic-brief-workspace-waiting.js'
 
 /**
  * `workspace_integrate`: merging a task worktree back into
@@ -80,39 +83,57 @@ export class WorkspaceIntegrations {
     }
     // A parallel batch requires the user's choice in the workspace preview UI.
     if ('parallelGroupId' in record && record.parallelGroupId !== undefined) {
-      return this.refuse('pending_user', zh
+      const userReport = zh
         ? `请在任务工作区中选择并预览并行结果，再手动确认是否合入 ${record.workspaceId}。`
-        : `Choose and review the parallel result in Task Workspaces before manually integrating ${record.workspaceId}.`,
-        { workspaceId: record.workspaceId })
+        : `Choose and review the parallel result in Task Workspaces before manually integrating ${record.workspaceId}.`
+      await this.recordPendingUserWaiting(ctx, record, userReport)
+      return this.refuse('pending_user', userReport, { workspaceId: record.workspaceId })
     }
     const autopilot = Boolean(
       await Promise.resolve(
         this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)
       ).catch(() => false)
     )
-    if (autopilot) {
+    if (!autopilot && !ctx.authority.interactive) {
+      const userReport = zh
+        ? `工作区 ${record.workspaceId} 已准备好合入 ${record.sourceRoot}；无人值守模式不能替你合入，待你确认。`
+        : `Workspace ${record.workspaceId} is ready to integrate into ${record.sourceRoot}; unattended mode cannot merge for you — pending your confirmation.`
+      await this.recordPendingUserWaiting(ctx, record, userReport)
+      return this.refuse('pending_user', userReport, { workspaceId: record.workspaceId })
+    }
+    const workspaceId = record.workspaceId
+    const quality = await this.verifyUltra(record, zh)
+    if ('refusal' in quality) return { ok: false, workspaceId, ...quality }
+    // Ultra already enforces the Autopilot gate plus approved checks and a complete live revision.
+    if (autopilot && !quality.ultra) {
       const gate = await this.verifyAutopilotQualityGate(ctx.threadId, record, zh)
       if (gate) return gate
-    } else {
-      if (!ctx.authority.interactive) {
-        return this.refuse('pending_user', zh
-          ? `工作区 ${record.workspaceId} 已准备好合入 ${record.sourceRoot}；无人值守模式不能替你合入，待你确认。`
-          : `Workspace ${record.workspaceId} is ready to integrate into ${record.sourceRoot}; unattended mode cannot merge for you — pending your confirmation.`,
-          { workspaceId: record.workspaceId })
-      }
-      const approved = ctx.authority.kunPermissionMode === 'full-access' ||
-        await this.askUser(ctx, record, input.mode)
-      if (!approved) {
+    } else if (!autopilot && ctx.authority.kunPermissionMode !== 'full-access') {
+      if (!await this.askUser(ctx, record, input.mode)) {
         return this.refuse('user_declined', zh
           ? '你已拒绝合入；工作区保持原样。'
           : 'Integration declined; the workspace is unchanged.',
           { workspaceId: record.workspaceId })
       }
+      // A decision can be revoked, or a different worker bound, while the prompt is open.
+      const fresh = this.deps.taskWorkspaces.get(workspaceId)
+      if (fresh && fresh.ownerThreadId === ctx.threadId && fresh.unitId === record.unitId) {
+        const after = await this.verifyUltra(fresh, zh)
+        if ('refusal' in after) return { ok: false, workspaceId, ...after }
+        if (after.ultra !== quality.ultra || after.previewToken !== quality.previewToken || after.dispatchId !== quality.dispatchId) {
+          return this.refuse('verdict_required', zh ? '审批期间工作区已变化，请重新审查。' : 'Workspace changed during approval; review it again.', { workspaceId })
+        }
+      } else {
+        return this.refuse('workspace_not_found', zh ? '工作区已变化，请刷新后重试。' : 'Workspace changed; refresh and retry.', { workspaceId })
+      }
     }
     let result
     try {
-      result = await this.deps.taskWorkspaces.integrate(record.workspaceId, input.mode)
+      result = quality.previewToken
+        ? await this.deps.taskWorkspaces.integrate(workspaceId, input.mode, quality.previewToken)
+        : await this.deps.taskWorkspaces.integrate(workspaceId, input.mode)
     } catch (error) {
+      if (error instanceof WorkspaceIntegrationBlocked) return { ok: false, workspaceId, ...error.block }
       return this.refuse('integrate_failed', zh
         ? `合入失败：${(error as Error).message}`
         : `Integration failed: ${(error as Error).message}`,
@@ -148,6 +169,28 @@ export class WorkspaceIntegrations {
       ...(result.recovery ? { recovery: result.recovery } : {}),
       userReport
     }
+  }
+
+  private async verifyUltra(record: TaskWorkspaceRecord, zh: boolean): Promise<
+    QualityBlock | { ultra: boolean; dispatchId?: string; previewToken?: string }
+  > {
+    const quality = await integrationQuality(this.deps, record, zh)
+    if (!quality) return { ultra: false }
+    if ('refusal' in quality) return quality
+    // The real service validates this token again under its repository write lock.
+    const service = this.deps.taskWorkspaces!
+    const preview = await service.integratePreview?.(record.workspaceId).catch(() => undefined)
+    const previewToken = preview?.previewToken
+    // A preview can take seconds. Do not use a decision revoked during the scan.
+    const fresh = service.get(record.workspaceId)
+    if (!fresh || fresh.ownerThreadId !== record.ownerThreadId || fresh.unitId !== record.unitId || fresh.parallelGroupId) {
+      return { refusal: 'verdict_required', userReport: zh
+        ? '预览期间派发已变化，请重新审查最新结果。'
+        : 'Dispatch changed during preview; review the latest result again.' }
+    }
+    const dispatchId = quality.latest.dispatchId
+    const blocked = await verifyUltraIntegration(this.deps, fresh, previewToken ? preview?.targetRevision : undefined, zh, dispatchId)
+    return blocked ?? { ultra: true, dispatchId, previewToken }
   }
 
   /**
@@ -232,6 +275,20 @@ export class WorkspaceIntegrations {
     const candidates = svc.list({ ownerThreadId: ctx.threadId })
       .filter((entry) => INTEGRABLE.has(entry.state))
     return candidates.length === 1 ? candidates[0] : candidates.length ? candidates : undefined
+  }
+
+  private async recordPendingUserWaiting(
+    ctx: ManagerToolContext,
+    record: TaskWorkspaceRecord,
+    detail: string
+  ): Promise<void> {
+    if (!this.deps.topicBriefs) return
+    const brief = await this.deps.topicBriefs.get(ctx.threadId).catch(() => null)
+    const alreadyWaiting = brief?.waitingOnYou.some((item) => waitingItemMatchesWorkspace(item, record))
+    if (alreadyWaiting) return
+    await this.deps.topicBriefs.patch(ctx.threadId, {
+      upsertWaiting: [pendingUserWaitingUpsert({ record, turnId: ctx.turnId, detail })]
+    }).catch(() => undefined)
   }
 
   /** User-only approval: file envelope pinned to the source checkout. */

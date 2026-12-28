@@ -5,7 +5,7 @@ import { useChatStore } from '../../store/chat-store'
 import { useKunAccount, type KunAccountAction } from './useKunAccount'
 import { KunAccountPanel, KunAccountPanelClose } from './KunAccountPanel'
 import { KunAccountGuestMenu, KunAccountMenu } from './KunAccountMenu'
-import { SidebarAccountCard } from './SidebarAccountCard'
+import { SidebarAccountCard, type SidebarAccountCardProps } from './SidebarAccountCard'
 import { kunAccountPanelPlacement, kunAccountView } from './kun-account-view'
 import './kun-account.css'
 import './kun-account-card.css'
@@ -19,10 +19,10 @@ export function kunAccountAvailable(): boolean {
 
 /**
  * The sidebar's Kun account menu also follows the browser sign-in live.
- * `compact` is the one-line form for theme packs with their own sidebar scene.
+ * The desktop dock uses `mini`; scene themes have their own `compact` row.
  */
 export function KunAccountControl({ variant = 'card', onOpenSettings }: {
-  variant?: 'card' | 'compact' | 'mini'
+  variant?: SidebarAccountCardProps['variant']
   onOpenSettings?: () => void
 }): ReactElement | null {
   const { state, busy, welcome, notice, dismissWelcome, run, api } = useKunAccount()
@@ -43,8 +43,7 @@ export function KunAccountControl({ variant = 'card', onOpenSettings }: {
   const panelId = useId()
   const titleId = useId()
   const view = kunAccountView(state, welcome, failure)
-  const hidden = variant === 'mini' && !state.user
-  const visible = !hidden && open && view !== 'none'
+  const visible = open && view !== 'none'
 
   const close = useCallback((refocus = true) => {
     setOpen(false)
@@ -71,8 +70,7 @@ export function KunAccountControl({ variant = 'card', onOpenSettings }: {
 
   useEffect(() => {
     if (!visible) { setHovered(false); setFocused(false) }
-    if (hidden && open) close(false)
-  }, [visible, hidden, open, close])
+  }, [visible])
 
   useLayoutEffect(() => {
     if (!visible) return
@@ -86,7 +84,6 @@ export function KunAccountControl({ variant = 'card', onOpenSettings }: {
       setPlacement({ ...next, transformOrigin: `${origin}px bottom` })
     }
     place()
-    // The dock can still be folding when the avatar opens the menu.
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
     if (card.current) observer?.observe(card.current)
     window.addEventListener('resize', place)
@@ -123,7 +120,7 @@ export function KunAccountControl({ variant = 'card', onOpenSettings }: {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [visible, close])
 
-  if (!api || window.kunGui?.isRemoteWeb || hidden) return null
+  if (!api || window.kunGui?.isRemoteWeb) return null
 
   const act = (action: KunAccountAction) => {
     if (action === 'reopenLogin') setReopened(true)

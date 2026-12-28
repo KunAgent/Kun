@@ -1,0 +1,15 @@
+/* Only activity is ellipsized. Longer localized outcomes can take a second
+   line; a narrow recap keeps the time available to assistive technology. */
+[data-work-meta-row] {
+  container-type: inline-size;
+}
+
+@container (max-width: 26rem) {
+  [data-work-outcomes] ~ [data-work-duration] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

@@ -33,11 +33,13 @@ export type DesignTurnSendOptions = DesignAssistantModelOptions & {
   designDocumentTarget?: DesignDocumentTarget
   designImagePlacementTarget?: DesignImagePlacementTarget
   waitForRuntimeAdmission?: boolean
+  beforeRuntimeAdmission?: SendMessageOverrides['beforeRuntimeAdmission']
   canvasEngine?: 'kun' | 'excalidraw'
   messageSource?: 'design_continuation'
 }
 
 export type CodeCanvasSendOptions = {
+  expectedThreadId?: string
   displayText?: string
   reasoningEffort?: string
   canvasEngine?: 'kun' | 'excalidraw'
@@ -79,6 +81,7 @@ export function buildDesignTurnSendOverrides(options: DesignTurnSendOptions): Se
     ...(options.designImagePlacementTarget
       ? { designImagePlacementTarget: options.designImagePlacementTarget }
       : {}),
+    ...(options.beforeRuntimeAdmission ? { beforeRuntimeAdmission: options.beforeRuntimeAdmission } : {}),
     ...(options.waitForRuntimeAdmission ? { waitForRuntimeAdmission: true } : {}),
     ...(options.messageSource ? { messageSource: options.messageSource } : {}),
     ...(options.target === 'canvas' && options.canvasEngine !== 'excalidraw'
@@ -102,6 +105,7 @@ export function buildCodeCanvasSendOverrides(options: CodeCanvasSendOptions): Se
       ? { guiExcalidrawCanvas: true }
       : { guiDesignCanvas: true }),
     agentSurface: 'code',
+    ...(options.expectedThreadId ? { expectedThreadId: options.expectedThreadId } : {}),
     ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {})
   }
 }

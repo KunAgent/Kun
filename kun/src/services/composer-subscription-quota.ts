@@ -8,7 +8,7 @@ import { parseStoredCodexOAuthCredentials } from './codex-oauth-credential-refre
 import { isAntigravitySubscriptionProfile } from './antigravity-native-quota-profile.js'
 import { CURSOR_SUBSCRIPTION_METER_IDS } from './cursor-subscription-quota.js'
 
-export type NativeSubscriptionProfileResolver = (harnessId: 'claude-code' | 'codex' | 'devin') => Promise<ProviderQuotaProbeProfile | undefined>
+export type NativeSubscriptionProfileResolver = (harnessId: 'claude-code' | 'codex' | 'devin' | 'grok') => Promise<ProviderQuotaProbeProfile | undefined>
 type Selection = { profile: ProviderQuotaProbeProfile; supported: boolean }
 
 /** The composer's exact billing route, with no model-name/preset-first account inference. */
@@ -20,64 +20,9 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
   publicScopeKey: (identity: string) => string
 }): Promise<ComposerSubscriptionQuotaResponse> {
   const empty = (): ComposerSubscriptionQuotaResponse => ({ entry: null, refreshedAt: deps.nowIso() })
-  if (!['kun', 'claude-code', 'codex', 'devin', 'antigravity', 'cursor'].includes(query.harnessId) ||
+  if (!['kun', 'claude-code', 'codex', 'devin', 'antigravity', 'cursor', 'grok'].includes(query.harnessId) ||
     query.gatewayBinding || query.credentialMode === 'kun-gateway') return empty()
-  const select = async (): Promise<Selection | undefined> => {
-    const source = await deps.loadSource()
-    const mode = query.credentialMode ?? (query.harnessId === 'kun' ? 'provider' : 'native-login')
-    const native = mode === 'native-login'
-    const id = query.providerId?.trim() ?? ''
-    let profile: ProviderQuotaProbeProfile | undefined
-    if (native && query.harnessId === 'antigravity' && (!id || id === 'default' || id === 'native:antigravity' ||
-      (id === 'antigravity-cli' && !source.profiles.some((item) => item.id === id)))) {
-      if (query.accountId) return undefined
-      profile = source.nativeAntigravityProfile
-    } else if (native && (!id || id === 'default' || (query.harnessId === 'devin' && id === 'native:devin'))) {
-      if ((query.harnessId !== 'claude-code' && query.harnessId !== 'codex' && query.harnessId !== 'devin') || query.accountId) return undefined
-      // The SDK uses the runtime default token only when that default itself
-      // is the matching subscription route; otherwise it launches the system login.
-      const defaultProfile = source.profiles.find((item) => item.id === (source.defaultProviderId ?? 'default'))
-      if (query.harnessId === 'claude-code' && source.legacyClaudeDefault) {
-        const legacyId = source.legacyClaudeDefault.id
-        profile = source.profiles.find((item) => item.id === legacyId && item.kind === 'agent-sdk')
-      } else {
-        profile = query.harnessId === 'claude-code' && source.legacyClaudeDefault === undefined && defaultProfile?.kind === 'agent-sdk'
-          ? defaultProfile
-          : await deps.native(query.harnessId)
-      }
-    } else {
-      if (!id || (native && (query.harnessId === 'codex' || query.harnessId === 'devin'))) return undefined
-      profile = source.profiles.find((item) => item.id === id)
-      if (query.accountId && profile?.accountId !== query.accountId) return undefined
-      if (native && query.harnessId === 'claude-code' && profile?.kind !== 'agent-sdk') return undefined
-    }
-    if (query.harnessId === 'antigravity' && profile?.kind !== 'antigravity-cli') return undefined
-    if (query.harnessId === 'cursor' && profile?.kind !== 'cursor-sdk') return undefined
-    // Legacy single-engine defaults predate preset metadata. Their SDK kind
-    // and OAuth credential still identify the exact official account route.
-    if (profile?.kind === 'agent-sdk' && !profile.presetId) profile = { ...profile, presetId: 'claude-subscription' }
-    if (profile?.kind === 'cursor-sdk' && !profile.presetId) profile = { ...profile, presetId: 'cursor-subscription' }
-    // A configured SDK route without an explicit/protected credential uses
-    // the local Claude login, exactly as the turn factory does. A missing
-    // managed credential must never fall through to another account.
-    if (native && query.harnessId === 'claude-code' && profile?.configured !== false &&
-      profile && officialSubscriptionProfile(profile) && !profile.apiKey.trim() && !profile.credentialSourceId) {
-      const ambient = await deps.native('claude-code')
-      if (ambient) profile = { ...ambient, id: profile.id, name: profile.name, accountId: profile.accountId,
-        proxyUrl: profile.proxyUrl || ambient.proxyUrl }
-    }
-    if (profile && (profile.presetId || profile.id) === 'codex') {
-      const stored = parseStoredCodexOAuthCredentials(profile.apiKey)
-      if (stored) {
-        const headers = new Headers(profile.headers)
-        if (!headers.has('chatgpt-account-id')) headers.set('chatgpt-account-id', stored.accountId)
-        // This read follows the selected account exactly. Expired credentials
-        // become missing rather than consulting an ambient/refresh-token cache.
-        profile = { ...profile, apiKey: stored.accessToken, headers: Object.fromEntries(headers) }
-      }
-    }
-    return profile ? { profile, supported: officialSubscriptionProfile(profile) } : undefined
-  }
+  const select = () => selectSubscriptionProfile(query, deps)
   // A credential/default route can change during a slow vendor request. Verify
   // it again before publishing; one bounded retry follows the new identity.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -128,6 +73,9 @@ function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolea
   ) {
     return Boolean(profile.apiKey.trim())
   }
+  if (preset === 'grok-subscription' && profile.kind === 'http' && officialHost(profile.baseUrl, 'cli-chat-proxy.grok.com')) {
+    return Boolean(profile.apiKey.trim())
+  }
   if (preset === 'cursor-subscription' && profile.kind === 'cursor-sdk') {
     if (profile.baseUrl &&
       !officialHost(profile.baseUrl, 'cursor.com') &&
@@ -141,4 +89,70 @@ function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolea
 function officialHost(value: string | undefined, host: string): boolean {
   try { const url = new URL(value ?? ''); return url.protocol === 'https:' && url.host === host && !url.username && !url.password }
   catch { return false }
+}
+
+/** Shared identity resolution for monitoring and admission. Never probes the vendor. */
+export async function selectSubscriptionProfile(query: ComposerSubscriptionQuotaQuery, deps: {
+  loadSource: () => Promise<ProviderQuotaSourceSnapshot>
+  native: NativeSubscriptionProfileResolver
+}): Promise<Selection | undefined> {
+  const mode = query.credentialMode ?? (query.harnessId === 'kun' ? 'provider' : 'native-login')
+  const native = mode === 'native-login'
+  const id = query.providerId?.trim() ?? ''
+  // These native logins never use a registry fallback. Still resolve the
+  // workspace login both before and after probing, without loading all providers.
+  const nativeOnly = native && (query.harnessId === 'codex' || query.harnessId === 'devin' || query.harnessId === 'grok')
+  const source: ProviderQuotaSourceSnapshot = nativeOnly ? { profiles: [] } : await deps.loadSource()
+  let profile: ProviderQuotaProbeProfile | undefined
+  if (native && query.harnessId === 'antigravity' && (!id || id === 'default' || id === 'native:antigravity' ||
+    (id === 'antigravity-cli' && !source.profiles.some((item) => item.id === id)))) {
+    if (query.accountId) return undefined
+    profile = source.nativeAntigravityProfile
+  } else if (native && (!id || id === 'default' || (query.harnessId === 'devin' && id === 'native:devin') ||
+    (query.harnessId === 'grok' && id === 'native:grok'))) {
+    if ((query.harnessId !== 'claude-code' && query.harnessId !== 'codex' && query.harnessId !== 'devin' &&
+      query.harnessId !== 'grok') || query.accountId) return undefined
+    // The SDK uses the runtime default token only when that default itself
+    // is the matching subscription route; otherwise it launches the system login.
+    const defaultProfile = source.profiles.find((item) => item.id === (source.defaultProviderId ?? 'default'))
+    if (query.harnessId === 'claude-code' && source.legacyClaudeDefault) {
+      const legacyId = source.legacyClaudeDefault.id
+      profile = source.profiles.find((item) => item.id === legacyId && item.kind === 'agent-sdk')
+    } else {
+      profile = query.harnessId === 'claude-code' && source.legacyClaudeDefault === undefined && defaultProfile?.kind === 'agent-sdk'
+        ? defaultProfile
+        : await deps.native(query.harnessId)
+    }
+  } else {
+    if (!id || (native && (query.harnessId === 'codex' || query.harnessId === 'devin' || query.harnessId === 'grok'))) return undefined
+    profile = source.profiles.find((item) => item.id === id)
+    if (query.accountId && profile?.accountId !== query.accountId) return undefined
+    if (native && query.harnessId === 'claude-code' && profile?.kind !== 'agent-sdk') return undefined
+  }
+  if (query.harnessId === 'antigravity' && profile?.kind !== 'antigravity-cli') return undefined
+  if (query.harnessId === 'cursor' && profile?.kind !== 'cursor-sdk') return undefined
+  // Legacy single-engine defaults predate preset metadata. Their SDK kind
+  // and OAuth credential still identify the exact official account route.
+  if (profile?.kind === 'agent-sdk' && !profile.presetId) profile = { ...profile, presetId: 'claude-subscription' }
+  if (profile?.kind === 'cursor-sdk' && !profile.presetId) profile = { ...profile, presetId: 'cursor-subscription' }
+  // A configured SDK route without an explicit/protected credential uses
+  // the local Claude login, exactly as the turn factory does. A missing
+  // managed credential must never fall through to another account.
+  if (native && query.harnessId === 'claude-code' && profile?.configured !== false &&
+    profile && officialSubscriptionProfile(profile) && !profile.apiKey.trim() && !profile.credentialSourceId) {
+    const ambient = await deps.native('claude-code')
+    if (ambient) profile = { ...ambient, id: profile.id, name: profile.name, accountId: profile.accountId,
+      proxyUrl: profile.proxyUrl || ambient.proxyUrl }
+  }
+  if (profile && (profile.presetId || profile.id) === 'codex') {
+    const stored = parseStoredCodexOAuthCredentials(profile.apiKey)
+    if (stored) {
+      const headers = new Headers(profile.headers)
+      if (!headers.has('chatgpt-account-id')) headers.set('chatgpt-account-id', stored.accountId)
+      // This read follows the selected account exactly. Expired credentials
+      // become missing rather than consulting an ambient/refresh-token cache.
+      profile = { ...profile, apiKey: stored.accessToken, headers: Object.fromEntries(headers) }
+    }
+  }
+  return profile ? { profile, supported: officialSubscriptionProfile(profile) } : undefined
 }

@@ -77,12 +77,12 @@
 }
 
 /* Stop: a quiet neutral circle with an ink square (sending stays dark). */
-.ds-composer-primary-action.ds-composer-stop-action {
+.ds-composer-toolbar .ds-composer-stop-action {
   background: var(--ds-surface-hover);
   color: var(--ds-text);
 }
 
-.ds-composer-primary-action.ds-composer-stop-action:hover {
+.ds-composer-toolbar .ds-composer-stop-action:hover {
   background: color-mix(in srgb, var(--ds-text) 9%, var(--ds-surface-hover));
 }
 

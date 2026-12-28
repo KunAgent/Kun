@@ -9,7 +9,7 @@ import { readThreadComposerSelection } from '../../store/chat-store-helpers'
 import { useHarnessStore } from '../../store/harness-store'
 import type { ComposerSource } from './composer-source-types'
 import { useAdeComposerControls } from './use-ade-composer-controls'
-import { selectComposerSource } from './use-composer-sources'
+import { selectComposerSource, useComposerSources } from './use-composer-sources'
 
 vi.mock('../../store/harness-store', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../store/harness-store')>(),
@@ -75,6 +75,35 @@ afterEach(async () => {
 })
 
 describe('ADE source picker persistence boundary', () => {
+  it('updates ACP sources when a draft adds and removes a second repository', async () => {
+    const agents = ['devin', 'cursor-cli'].map((id) => {
+      const row = withHarnessReadiness({ ...rows[0]!, definition: { ...rows[0]!.definition, id,
+        displayName: id, transport: 'acp' }, workspaceSupport: { additionalRoots: id === 'devin' } })
+      for (const profile of row.readyProfiles ?? []) profile.readiness = { profileKey: id, usable: true,
+        checks: [], authentication: 'verified', checkedAt: '', additionalDirectories: id === 'devin' }
+      return row
+    })
+    useHarnessStore.setState({ rows: agents, models: Object.fromEntries(agents.map(({ definition }) =>
+      [definition.id, { models: ['demo'], loading: false }])) })
+    let sources: ComposerSource[] = []
+    function Picker() {
+      controls = useAdeComposerControls({ enabled: true, activeThreadId: null, workspaceRoot: '/repo',
+        threadHarnessId: undefined, threadTaskWorkspaceId: undefined, threadHasUserMessages: false, hasConfiguredProvider: true })
+      sources = useComposerSources({ context: { adeComposer: controls, effectiveWorkspaceRoot: '/repo' }, open: true }).sources
+      return null
+    }
+    const source = (id: string) => sources.find((s) => s.harnessId === id)
+    await act(async () => root.render(createElement(Picker)))
+    expect(source('cursor-cli')?.models).toContain('demo')
+    await act(async () => useChatStore.setState({ codeWorkspaceFolderSets: { version: 1, sets: [{ primary: '/repo', extraRoots: ['/api'] }] } }))
+    expect(controls.workspaceRoots).toEqual(['/repo', '/api'])
+    expect(source('devin')?.quota.kind).toBe('subscription')
+    expect(source('cursor-cli')?.disabledReason).toMatch(/多仓库|Multi-root/)
+    expect(controls.selectHarness('cursor-cli')).toBe(false)
+    await act(async () => useChatStore.setState({ codeWorkspaceFolderSets: { version: 1, sets: [] } }))
+    expect(controls.workspaceRoots).toEqual(['/repo'])
+    expect(source('cursor-cli')?.models).toContain('demo')
+  })
   it('changes the Kun provider and model through the source picker without writing global defaults', async () => {
     await render()
     const writeStorage = vi.spyOn(Storage.prototype, 'setItem')

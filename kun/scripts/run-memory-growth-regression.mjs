@@ -8,10 +8,13 @@ const result = spawnSync(process.execPath, [
   '--max-old-space-size=512',
   vitest,
   'run',
+  '--pool=forks', '--maxWorkers=1', '--execArgv=--expose-gc', '--execArgv=--max-old-space-size=512',
+  'src/services/runtime-retention.test.ts',
+  'src/server/runtime-memory-soak.test.ts',
   'src/loop/tool-execution-memory-regression.test.ts'
 ], {
   cwd: kunDir,
-  env: process.env,
+  env: { ...process.env, KUN_VITEST_ISOLATE: '1', KUN_VITEST_POOL: 'forks', KUN_MEMORY_SOAK: '1' },
   stdio: 'inherit'
 })
 

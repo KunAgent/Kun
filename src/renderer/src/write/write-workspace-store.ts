@@ -1,4 +1,6 @@
+import { snapshotEncoding } from './write-file-watch'
 import { create } from 'zustand'
+import { snapshotWorkText } from './work-local-history'
 import {
   DEFAULT_WRITE_INLINE_COMPLETION_DEBOUNCE_MS,
   DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS,
@@ -21,7 +23,7 @@ import { createWriteFileActions } from './write-workspace-file-actions'
 import { createWriteEditorGroupActions } from './write-editor-group-actions'
 import { createWritePresentationViewActions } from './write-presentation-view-state'
 import { createWorkWhiteboardActions } from './work-whiteboard'
-import { writeDocumentKey } from './write-editor-layout'
+import { captureFocusedDocument, writeDocumentKey } from './write-editor-layout'
 import { createWriteSpreadsheetActions } from './write-workspace-spreadsheet-actions'
 import { createWriteSurfaceActions } from './write-workspace-surface-actions'
 import {
@@ -213,6 +215,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
     }
 
     let content = options.content
+    let encoding = options.encoding
     let resolvedPath = options.path ?? snapshot.activeFilePath
     let size = options.size
     let truncated = options.truncated
@@ -239,6 +242,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
         return false
       }
       content = result.content
+      encoding = result.encoding
       resolvedPath = result.path
       size = result.size
       truncated = result.truncated
@@ -270,6 +274,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       return true
     }
 
+    const fileEncoding = snapshotEncoding(latest.fileEncoding, encoding, content)
     const hasLocalDraft = latest.fileContent !== latest.persistedContent
     if (!force && hasLocalDraft) {
       if (content === latest.persistedContent) {
@@ -288,6 +293,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
         cancelExternalSyncAnimation()
         set({
           persistedContent: content,
+          fileEncoding,
           saveStatus: 'saved',
           fileError: null,
           fileLoading: false,
@@ -314,6 +320,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       latest.fileTruncated === nextTruncated
     ) {
       set({
+        fileEncoding,
         saveStatus: 'saved',
         fileError: null,
         fileLoading: false,
@@ -335,14 +342,21 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       content.length <= MAX_ANIMATED_EXTERNAL_SYNC_CHARS &&
       latest.fileContent !== content
     ) {
-      set({
-        persistedContent: content,
-        pendingAgentReview: { ...context, nextContent: content },
-        reviewActive: true,
-        fileSize: nextSize,
-        fileTruncated: nextTruncated,
-        fileError: null,
-        fileLoading: false
+      set((state) => {
+        const patch = {
+          persistedContent: content,
+          fileEncoding,
+          pendingAgentReview: { ...context, nextContent: content },
+          reviewActive: true,
+          fileSize: nextSize,
+          fileTruncated: nextTruncated,
+          fileError: null,
+          fileLoading: false
+        }
+        // A standalone editor has no tab to project. Do not create a phantom
+        // session and route its next flush through the group save path.
+        if (!state.documentsByPath[writeDocumentKey(context.filePath)]) return patch
+        return { ...patch, documentsByPath: captureFocusedDocument({ ...state, ...patch }) }
       })
       return true
     }
@@ -359,6 +373,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       set({
         fileContent: content.slice(0, prefix),
         persistedContent: content,
+        fileEncoding,
         fileSize: nextSize,
         fileTruncated: nextTruncated,
         saveStatus: 'saved',
@@ -392,6 +407,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
     set({
       fileContent: content,
       persistedContent: content,
+      fileEncoding,
       fileSize: nextSize,
       fileTruncated: nextTruncated,
       saveStatus: 'saved',
@@ -454,6 +470,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       return get().saveDocument(workspaceRoot, activePath, options)
     }
     if (!activePath) return true
+    const approved = options.resolveExternalConflict === 'keep-local' ? get().pendingAgentReview : null
     return enqueueWriteDocumentOperation(workspaceRoot, activePath, async () => {
     for (;;) {
       const state = get()
@@ -461,7 +478,8 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       if (state.fileTruncated) return false
       const context = captureWriteDocumentContext(state)
       if (!context || !pathsEqual(context.workspaceRoot, workspaceRoot)) return false
-      const resolveExternalConflict = options.resolveExternalConflict === 'keep-local'
+      if (approved && state.pendingAgentReview !== approved) return false
+      const resolveExternalConflict = !!approved
       if (state.reviewActive && !state.pendingAgentReview) {
         // A live source-editor diff must be resolved through its accept/reject
         // controls; Save cannot safely infer the user's chosen result.
@@ -516,6 +534,8 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
         result = await enqueueWriteWorkspaceSave({
           path: context.filePath,
           workspaceRoot: context.workspaceRoot,
+          expectedContent: state.persistedContent,
+          ...(state.fileEncoding ? { expectedEncoding: state.fileEncoding } : {}),
           content
         })
       } catch (error) {
@@ -528,12 +548,23 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
         return false
       }
       if (!result.ok) {
-        if (writeDocumentContextMatches(get(), context)) {
-          set({ saveStatus: 'error', fileError: result.message })
+        const disk = result.code === 'modified_on_disk'
+          ? await window.kunGui.readWorkspaceFile?.({ workspaceRoot, path: context.filePath }).catch(() => null) : null
+        if (writeDocumentContextMatches(get(), context) && get().pendingAgentReview === state.pendingAgentReview) {
+          const external = disk?.ok && !disk.truncated && pathsEqual(disk.path, context.filePath) && disk.content !== state.persistedContent ? disk.content : null
+          set({
+            saveStatus: 'error', fileError: result.message,
+            ...(external !== null ? {
+              fileEncoding: disk?.ok ? disk.encoding : undefined,
+              persistedContent: external, pendingAgentReview: { ...context, nextContent: external }, reviewActive: true
+            } : {})
+          })
         }
         return false
       }
+      void snapshotWorkText(workspaceRoot, context.filePath, state.persistedContent, resolveExternalConflict).catch(() => undefined)
       if (!writeDocumentContextMatches(get(), context)) return true
+      if (get().pendingAgentReview !== state.pendingAgentReview) return false
 
       set((current) => {
         if (!writeDocumentContextMatches(current, context)) return {}

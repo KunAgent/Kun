@@ -4,6 +4,7 @@ import type { ThreadRecord } from '../contracts/threads.js'
 import type { WorkbenchLink } from '../contracts/workbench-links.js'
 import type { WorkbenchBridge } from './bridge.js'
 import { buildTaskPlanPrompt, executionMode, validateExecution } from './execution.js'
+import { withTaskSource } from './task-source.js'
 import { workbenchTurnSource } from './turn-source.js'
 import { updateWorkbenchLink } from './link-store.js'
 import { claimWorkbenchAdmission, reconcileWorkbenchCancellation, recordWorkbenchAdmission } from './task-admission.js'
@@ -70,6 +71,7 @@ export async function admitBuildPhase(bridge: WorkbenchBridge, link: WorkbenchLi
     await failBuild(bridge, link, error instanceof Error ? error.message : String(error))
     return
   }
+  prompt = await withTaskSource(bridge, link, thread, model, prompt)
   if (!await claimWorkbenchAdmission(bridge, link, key)) return
   const admitted = await bridge.deps.turns.enqueueTurn({ threadId: thread.id, request: {
     prompt, displayText: `Build plan: ${link.planPath}`, clientRequestId: key,

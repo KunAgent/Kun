@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs'
+import { win32 } from 'node:path'
 import { TERMINAL_LIMITS } from '@kun/remote-protocol'
+import { WINDOWS_POWERSHELL_COMMAND_ARGS, windowsSystemRoot } from '../../../kun/src/adapters/tool/windows-shell-resolver.js'
+import { ptyCurrentDirectory } from './pty-current-directory'
 import { spawnPtyBehindGate } from '../terminal/pty-launch-gate'
 import { buildShellEnv, loadNodePty, resolveTerminalShellCandidates } from '../terminal/pty-environment'
 import { registerOwnedProcessGroup } from '../../../kun/src/process/owned-process.js'
@@ -12,6 +16,7 @@ type PtyLaunchOptions = {
   cols: number
   rows: number
   env?: NodeJS.ProcessEnv
+  tmuxClient?: boolean
 }
 
 const KILL_TIMEOUT_MS = Math.min(TERMINAL_LIMITS.closeTimeoutMs, 2_000)
@@ -29,12 +34,15 @@ export async function spawnPty(options: PtyLaunchOptions, receive: TerminalRecei
     env: options.env ?? buildShellEnv('native'), useConpty: true
   }, cancelled)
 
+  let exited = false
   let ownership = launch.ownership
   let stopping: Promise<void> | undefined
   const stop = async () => {
     // Without ownership the POSIX gate has not been released; only that gate ran.
     if (ownership) await ownership.stop()
-    try { launch.pty.kill() } catch { /* gate or owned tree already exited */ }
+    if (!exited) {
+      try { launch.pty.kill() } catch { /* gate or owned tree already exited */ }
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([launch.exited, new Promise<void>((_, reject) => {
@@ -43,6 +51,12 @@ export async function spawnPty(options: PtyLaunchOptions, receive: TerminalRecei
     } finally { clearTimeout(timer) }
   }
   const handle: TerminalPty = {
+    currentDirectory: async () => {
+      // A tmux client's cwd is not the shell's cwd in the attached pane.
+      if (options.tmuxClient || exited || stopping) return undefined
+      const path = await ptyCurrentDirectory(launch.pty.pid)
+      return exited || stopping ? undefined : path
+    },
     write: (data) => { launch.pty.write(data) },
     resize: (cols, rows) => { launch.pty.resize(cols, rows) },
     pause: () => launch.pty.pause(),
@@ -61,7 +75,10 @@ export async function spawnPty(options: PtyLaunchOptions, receive: TerminalRecei
     launch.pty.onData((data) => receive.data(data))
     const initial = launch.takeInitialOutput()
     if (initial) receive.data(initial)
-    launch.pty.onExit(({ exitCode, signal }) => receive.exit(exitCode, signal ? String(signal) : undefined))
+    launch.pty.onExit(({ exitCode, signal }) => {
+      exited = true
+      receive.exit(exitCode, signal ? String(signal) : undefined)
+    })
     launch.release()
   } catch (error) {
     try { await handle.kill() }
@@ -71,8 +88,45 @@ export async function spawnPty(options: PtyLaunchOptions, receive: TerminalRecei
   return handle
 }
 
-/** The phone never chooses a program; fallback is allowed only after proven cleanup. */
+// Never resolve the client through a project directory or the shell's PATH.
+export function tmuxExecutable(): string | undefined {
+  if (process.platform === 'win32') return undefined
+  return ['/usr/bin/tmux', '/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/opt/local/bin/tmux', '/bin/tmux'].find(existsSync)
+}
+
+function jobProgram(command: string) {
+  if (process.platform !== 'win32') return { file: '/bin/sh', args: ['-c', command] }
+  const file = win32.join(windowsSystemRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  if (!/^[a-z]:\\/i.test(file)) throw new Error('TERMINAL_UNSUPPORTED')
+  return { file, args: [...WINDOWS_POWERSHELL_COMMAND_ARGS, command] }
+}
+
+/** Only ordinary interactive shells may fall back, and only after proven cleanup. */
 export const spawnRemoteTerminal: TerminalHost['spawn'] = async (spec, receive, cancelled) => {
+  const { job, tmux, cwd, cols, rows } = spec
+  if (job !== undefined || tmux !== undefined) {
+    if (cancelled()) throw new Error('TERMINAL_START_CANCELLED')
+    try {
+      if (tmux !== undefined) {
+        if (job !== undefined || typeof tmux !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(tmux)) throw new Error('TERMINAL_UNSUPPORTED')
+        const file = tmuxExecutable()
+        if (!file) throw new Error('TERMINAL_UNSUPPORTED')
+        const env = buildShellEnv('native')
+        delete env.TMUX
+        delete env.TMUX_PANE
+        // -N forbids server startup (including sessions created by tmux.conf).
+        // Only this client belongs to the PTY group, never the existing server.
+        const args = ['-N', 'attach-session', '-t', `=${tmux}`]
+        return await spawnPty({ file, args, cwd, cols, rows, env, tmuxClient: true }, receive, cancelled)
+      }
+      if (!job?.command || job.command.includes('\0')) throw new Error('TERMINAL_UNSUPPORTED')
+      return await spawnPty({ ...jobProgram(job.command), cwd, cols, rows }, receive, cancelled)
+    } catch (error) {
+      // The service logs startup errors. Native errors can include the entire argv.
+      if (error instanceof TerminalSpawnError) throw new TerminalSpawnError(error.pty, undefined)
+      throw new Error(cancelled() ? 'TERMINAL_START_CANCELLED' : 'TERMINAL_UNSUPPORTED')
+    }
+  }
   const failures: string[] = []
   for (const candidate of resolveTerminalShellCandidates()) {
     if (cancelled()) throw new Error('TERMINAL_START_CANCELLED')

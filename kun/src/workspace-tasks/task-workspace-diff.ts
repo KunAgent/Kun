@@ -18,6 +18,8 @@ export type TaskWorkspaceDiffFile = {
   path: string
   oldPath?: string
   status: PatchFileSection['status']
+  /** Identity of the reviewed patch, independent of other files in the capture. */
+  patchDigest: string
   insertions: number
   deletions: number
   binary: boolean
@@ -84,6 +86,7 @@ export async function taskWorkspaceDiffList(
   return {
     files: sections.map(({ patch, ...section }) => ({
       ...section,
+      patchDigest: createHash('sha256').update(patch).digest('hex'),
       tooLarge: bytes(patch) > DIFF_TEXT_LIMIT_BYTES
     })),
     ...(record.headRevision ? { headRevision: record.headRevision } : {}),
@@ -110,6 +113,7 @@ export async function taskWorkspaceDiffFile(
     path: section.path,
     ...(section.oldPath ? { oldPath: section.oldPath } : {}),
     status: section.status,
+    patchDigest: createHash('sha256').update(section.patch).digest('hex'),
     insertions: section.insertions,
     deletions: section.deletions,
     binary: section.binary,

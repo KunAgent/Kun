@@ -154,7 +154,8 @@ describe('prepareDesignTurnFiles', () => {
       promptText: 'Tighten hierarchy',
       resolvedTarget: resolvedTarget(),
       artifacts: [artifact('home')],
-      api: { writeWorkspaceFile: vi.fn(async () => ({ ok: false as const, message: 'disk full' })) }
+      api: { readWorkspaceFile: async () => ({ ok: true, path: 'base', content: '<html>Base</html>', size: 17, truncated: false }),
+        writeWorkspaceFile: vi.fn(async () => ({ ok: false as const, message: 'disk full' })) }
     })
 
     expect(result).toEqual({

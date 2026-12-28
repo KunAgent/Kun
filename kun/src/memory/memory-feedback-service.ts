@@ -43,6 +43,7 @@ type CorrectionReceipt = z.infer<typeof CorrectionReceipt>
 const CORRECTION_RECEIPT_LIMIT = 64
 
 export type MemoryFeedbackLedgerPort = {
+  assessmentWeight?(id: string, revision: number): number
   append(event: MemoryFeedbackEventValue): Promise<'appended' | 'replayed'>
   event(eventId: string): Promise<MemoryFeedbackEventValue | undefined>
 }
@@ -65,7 +66,12 @@ export class MemoryFeedbackService {
     afterReceiptPrepared?: () => Promise<void>
     afterCanonicalMutation?: () => Promise<void>
     afterFeedbackAppend?: () => Promise<void>
-  }) {}
+  }) {
+    // Both the Manager and standalone runtimes bind the local projection here.
+    // Retrieval uses the calling runtime's policy, not the last ledger client's.
+    const ledger = options.feedbackStore
+    if (ledger.assessmentWeight) options.memoryStore.bindAssessmentWeight?.(ledger.assessmentWeight.bind(ledger))
+  }
 
   async ready(): Promise<void> {
     await withMemoryMutation(this.receiptRoot(), async () => {

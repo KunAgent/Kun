@@ -20,6 +20,7 @@ import {
   Minimize2,
   Network,
   Palette,
+  PanelsTopLeft,
   PencilLine,
   Pin,
   Plus,
@@ -40,6 +41,7 @@ import type { AppRoute, SettingsRouteSection } from '../store/chat-store-types'
 import {
   CANONICAL_SLASH_COMMAND_TEXT,
   type BuiltinSlashCommandId,
+  type SwarmCommandHint,
   type SlashCommand
 } from '../components/chat/floating-composer-commands'
 import {
@@ -70,10 +72,12 @@ export type PaletteSourcesInput = {
   runtimeReady: boolean
   busy: boolean
   activeThreadId: string | null
+  readOnlyPreview?: boolean
   activeThreadArchived: boolean
   canOpenGoalPanel: boolean
   canCreateNewThread: boolean
   hasPlanCommand: boolean
+  swarmHint?: SwarmCommandHint
   hasBtwCommand: boolean
   hideBtwCommand: boolean
   hasReviewCommand: boolean
@@ -115,6 +119,7 @@ const ROUTE_LABEL_KEYS: Record<AppRoute, string> = {
   ade: 'workspaceModeAdeLabel',
   wardrobe: 'roomsWardrobeMine',
   artifacts: 'artifactsNav',
+  canvas: 'workspaceModeCanvasLabel',
   colab: 'colabNb.navLabel'
 }
 
@@ -135,6 +140,7 @@ const ROUTE_ICONS: Record<AppRoute, LucideIcon> = {
   ade: Network,
   wardrobe: Shirt,
   artifacts: Layers,
+  canvas: PanelsTopLeft,
   colab: Cloud
 }
 
@@ -159,6 +165,7 @@ const SETTINGS_SECTION_LABEL_KEYS: Record<SettingsRouteSection, string> = {
   speak: 'mediaGeneration',
   speechToText: 'settingsIaSpeechInput',
   agents: 'settingsIaAssistant',
+  termLearning: 'kunTermLearning',
   agentsHarnesses: 'settingsIaHarnesses',
   agentsCollaboration: 'settingsIaCollaboration',
   projects: 'settingsIaProjects',
@@ -187,6 +194,7 @@ const SETTINGS_SECTION_LABEL_KEYS: Record<SettingsRouteSection, string> = {
 
 const SETTINGS_SECTION_DESCRIPTION_KEYS: Partial<Record<SettingsRouteSection, string>> = {
   cloudCompute: 'settingsIaCloudComputeDesc',
+  termLearning: 'kunTermLearningDesc',
   general: 'settingsIaGeneralDesc',
   appearance: 'settingsIaAppearanceDesc',
   notifications: 'settingsIaNotificationsDesc',
@@ -229,6 +237,7 @@ const BUILTIN_SLASH_ICONS: Record<BuiltinSlashCommandId, LucideIcon> = {
   new: Plus,
   plan: ListTodo,
   goal: Target,
+  swarm: Network,
   research: Search,
   review: SearchCode,
   compact: Minimize2,
@@ -274,6 +283,7 @@ function shortcutCommandEntries(input: PaletteSourcesInput): PaletteEntry[] {
   const entries: PaletteEntry[] = []
   for (const command of KEYBOARD_SHORTCUT_COMMANDS) {
     if (PALETTE_HIDDEN_SHORTCUT_COMMANDS.has(command.id)) continue
+    if (input.readOnlyPreview && (command.id === 'find-in-chat' || command.id === 'toggle-plan-mode')) continue
     // A command with no chord is exactly the one a palette is most useful
     // for, so it is listed without a binding badge rather than skipped.
     const binding = shortcutBindings[command.id]?.[0]
@@ -297,6 +307,7 @@ function routeEntries(input: PaletteSourcesInput): PaletteEntry[] {
     // Conversations are opened from the Code sidebar; Rooms is no longer a mode.
     .filter((route) => route !== 'agent-chat' && route !== 'rooms')
     .filter((route) => route !== 'wardrobe' || isRemoteWeb())
+    .filter((route) => route !== 'canvas' || !isRemoteWeb())
     .filter((route) => route !== 'board' || input.projectBoardEnabled === true)
     .filter((route) => route !== 'ade' || input.adeEnabled === true)
     .map((route) => {
@@ -388,6 +399,7 @@ function slashCommandEntries(input: PaletteSourcesInput): PaletteEntry[] {
     canCreateNewThread,
     workspaceRoot,
     hasPlanCommand,
+    swarmHint: input.swarmHint,
     hasBtwCommand,
     hideBtwCommand,
     hasReviewCommand,
@@ -444,12 +456,12 @@ function extensionEntries(input: PaletteSourcesInput): PaletteEntry[] {
 export function collectPaletteSources(input: PaletteSourcesInput): PaletteEntry[] {
   return [
     ...shortcutCommandEntries(input),
-    ...slashCommandEntries(input),
+    ...(input.readOnlyPreview ? [] : slashCommandEntries(input)),
     ...routeEntries(input),
     ...settingsEntries(input),
-    ...activeThreadActionEntries(input),
+    ...(input.readOnlyPreview ? [] : activeThreadActionEntries(input)),
     ...threadEntries(input),
-    ...modelEntries(input),
+    ...(input.readOnlyPreview ? [] : modelEntries(input)),
     ...workspaceEntries(input),
     ...extensionEntries(input)
   ]

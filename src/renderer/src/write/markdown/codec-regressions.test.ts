@@ -115,7 +115,94 @@ describe('signature-fallback source reuse', () => {
   })
 })
 
+describe('GitHub alert edits', () => {
+  it.each(['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'])('keeps %s literal and tight on a body edit', (type) => {
+    const md = `> [!${type}]\n> 注意事项\n`
+    const { doc, ctx } = parseWorkDocument(md)
+    doc.content![0].content![0].content![0].text = '修改后'
+    const out = serializeWorkDocument(doc, ctx)
+    expect(out).toBe(md.replace('注意事项', '修改后'))
+    expect(parseWorkDocument(out).doc.content![0]).toMatchObject({
+      type: 'callout', attrs: { calloutType: type.toLowerCase(), calloutTypeRaw: type, title: null }
+    })
+  })
+
+  it.each(['Watch out', '**Bold** and [link](url)', '检查 `code`', 'A &amp; B'])('retains title %s and formatted body on CRLF edits', (title) => {
+    const md = `> [!Warning] ${title}\r\n> **Body**\r\n>\r\n> More\r\n`
+    const { doc, ctx } = parseWorkDocument(md)
+    const alert = doc.content![0]
+    expect(alert.attrs?.title).toBe(title)
+    alert.content![1].content![0].text = 'Edited'
+    const out = serializeWorkDocument(doc, ctx)
+    expect(out).toBe(md.replace('More', 'Edited'))
+    expect(parseWorkDocument(out).doc.content![0].attrs?.title).toBe(title)
+  })
+
+  it('adds, renames and removes a title and changes the alert type', () => {
+    const { doc, ctx } = parseWorkDocument('> [!NOTE]\n> Body\n')
+    const attrs = doc.content![0].attrs!
+    for (const title of ['New', 'See **this**', null]) {
+      attrs.title = title
+      const out = serializeWorkDocument(doc, ctx)
+      expect(out).toBe(`> [!NOTE]${title ? ` ${title}` : ''}\n> Body\n`)
+      expect(parseWorkDocument(out).doc.content![0].attrs?.title).toBe(title)
+    }
+    attrs.calloutType = 'tip'
+    expect(serializeWorkDocument(doc, ctx)).toBe('> [!TIP]\n> Body\n')
+  })
+
+  it('edits a title-only alert with an editable empty body', () => {
+    const { doc, ctx } = parseWorkDocument('> [!CAUTION] Title\n')
+    const alert = doc.content![0]
+    expect(alert.content![0].type).toBe('paragraph')
+    alert.attrs!.title = 'Edited'
+    expect(serializeWorkDocument(doc, ctx)).toBe('> [!CAUTION] Edited\n')
+    alert.content![0].content = [{ type: 'text', text: 'Body' }]
+    expect(serializeWorkDocument(doc, ctx)).toBe('> [!CAUTION] Edited\n> Body\n')
+  })
+
+  it('keeps nested alert markers and excludes hard breaks from titles', () => {
+    const { doc, ctx } = parseWorkDocument('> [!TIP] Foo\\\n> Body\n>\n> > [!NOTE]\n> > text\n')
+    const alert = doc.content![0]
+    expect(alert.attrs?.title).toBe('Foo')
+    expect(alert.content![1].type).toBe('callout')
+    alert.content![0].content![0].text = 'Edited'
+    expect(serializeWorkDocument(doc, ctx)).toBe('> [!TIP] Foo\n> Edited\n>\n> > [!NOTE]\n> > text\n')
+  })
+
+  it('keeps escaped markers and ordinary quotes literal', () => {
+    const { doc, ctx } = parseWorkDocument('> \\[!NOTE]\n> text\n')
+    expect(blockTypes(doc)).toEqual(['blockquote'])
+    doc.content![0].content![0].content![0].text = '[!NOTE]\nchanged'
+    expect(blockTypes(parseWorkDocument(serializeWorkDocument(doc, ctx)).doc)).toEqual(['blockquote'])
+  })
+})
+
 describe('separator safety for inserted blocks', () => {
+  it.each(['## A\nOld.\n## B\n', '## A\r\nOld.\r\n## B\r\n', '## A\nOld.\n- item\n', 'a\n\n\nOld.\n\n\nb\n', 'a  \nOld.\\\nb\n'])('preserves separators on a text edit in %j', (md) => {
+    const { doc, ctx } = parseWorkDocument(md)
+    doc.content!.find((block) => block.content?.[0]?.text === 'Old.')!.content![0].text = 'New.'
+    expect(serializeWorkDocument(doc, ctx)).toBe(md.replace('Old.', 'New.'))
+  })
+
+  it('does not reuse a tight separator when a heading becomes a paragraph', () => {
+    const { doc, ctx } = parseWorkDocument('## A\nOld.\n')
+    doc.content![0].type = 'paragraph'
+    expect(serializeWorkDocument(doc, ctx)).toBe('A\n\nOld.\n')
+  })
+
+  it('does not merge a renumbered list into its preceding paragraph', () => {
+    const { doc, ctx } = parseWorkDocument('intro\n1. first\n')
+    doc.content![1].attrs!.start = 3
+    expect(serializeWorkDocument(doc, ctx)).toBe('intro\n\n3. first\n')
+  })
+
+  it('separates newly filled blank blocks from both neighbours', () => {
+    const { doc, ctx } = parseWorkDocument('a\n\n\nb\n')
+    doc.content![1].content = [{ type: 'text', text: 'filled' }]
+    expect(serializeWorkDocument(doc, ctx)).toBe('a\n\nfilled\n\nb\n')
+  })
+
   it('a new block after a tight-adjacent block still parses separately', () => {
     const { doc, ctx } = parseWorkDocument('b\n- x\n')
     const content = [...(doc.content ?? [])]
@@ -234,6 +321,30 @@ describe('schema constraints', () => {
 })
 
 describe('table cells', () => {
+  it.each(['| a |b  |\n|:--|--:|\n| __keep__ |  Old  |\n| a\\|b | `x` |\n', 'a|b\r\n---|---\r\nx|Old\r\n'])('edits only one cell in %j, escaping pipes', (md) => {
+    const { doc, ctx } = parseWorkDocument(md)
+    doc.content![0].content![1].content![1].content![0].content![0].text = 'New|value'
+    const out = serializeWorkDocument(doc, ctx)
+    expect(out).toBe(md.replace('Old', 'New\\|value'))
+    expect(parseWorkDocument(out).doc.content![0].content![1].content).toHaveLength(2)
+  })
+
+  it('fills an empty cell without touching other cell padding', () => {
+    const { doc, ctx } = parseWorkDocument('|a |b|\n|--|--|\n|  x ||\n')
+    doc.content![0].content![1].content![1].content![0].content = [{ type: 'text', text: 'filled' }]
+    expect(serializeWorkDocument(doc, ctx)).toBe('|a |b|\n|--|--|\n|  x |filled|\n')
+  })
+
+  it('falls back to full table serialization for structural edits', () => {
+    const { doc, ctx } = parseWorkDocument('|a|b|\n|:-|-:|\n|one|two|\n')
+    const rows = doc.content![0].content!
+    rows.push(rows[1])
+    rows[0].content![0].attrs!.align = 'center'
+    const again = parseWorkDocument(serializeWorkDocument(doc, ctx)).doc.content![0]
+    expect(again.content).toHaveLength(3)
+    expect(again.content![0].content![0].attrs?.align).toBe('center')
+  })
+
   it('multi-paragraph cells join with <br>', () => {
     const cell: JSONContent = {
       type: 'table',

@@ -4,7 +4,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import { isNodeRangeSelection } from '@tiptap/extension-node-range'
 import type { JSONContent } from '@tiptap/core'
 import { serializeWorkDocument, type WorkDocContext } from '../../markdown/document-codec'
-import { workHeadingSlug } from '../../work-link'
+import { encodeWorkPath, workHeadingSlug } from '../../work-link'
 
 /** A draggable/selectable block: position of the node in the document. */
 export type BlockTarget = {
@@ -172,12 +172,14 @@ export function moveBlockTransaction(state: EditorState, target: BlockTarget, di
 }
 
 /** `相对路径#slug` for heading blocks; null for anything else. */
-export function blockLinkForNode(node: PmNode, filePath: string, workspaceRoot: string): string | null {
+export function blockLinkForNode(node: PmNode, filePath: string, workspaceRoot: string, slug?: string): string | null {
   if (node.type.name !== 'heading') return null
   const text = node.textContent.trim()
-  if (!text) return null
+  const anchor = slug ?? workHeadingSlug(text)
+  if (!text || !anchor) return null
   const root = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '')
   const path = filePath.replace(/\\/g, '/')
-  const relative = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
-  return `${relative}#${workHeadingSlug(text)}`
+  if (root && !path.startsWith(`${root}/`)) return null
+  const relative = root ? `/${encodeWorkPath(path.slice(root.length + 1))}` : encodeWorkPath(path)
+  return `${relative}#${anchor}`
 }

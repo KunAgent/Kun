@@ -82,6 +82,9 @@ export function useWriteWorkspaceLifecycle({
       if (!documentHandleRef.current?.isDiffReviewActive()) setReviewActive(false)
       return
     }
+    // Keep dirty disk conflicts in the guarded side-by-side resolver.
+    // Starting an inline review would discard the watcher identity.
+    if (current.saveStatus !== 'saved') return
     const baseline = current.fileContent
     const started = documentHandleRef.current?.beginDiffReview({
       original: baseline,

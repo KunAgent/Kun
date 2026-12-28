@@ -1,7 +1,7 @@
 import { capabilityFieldKnown } from '../../../../kun/src/contracts/model-metadata-evidence'
 import { isComposerChatModelId } from '@shared/app-settings-provider-core'
 import { NESTED_ROUTE_PROVIDER_ID } from '@shared/app-settings-types-provider'
-import type { KundiveModel } from '@shared/kundive'
+import { KUNDIVE_LIVE_MODELS, type KundiveModel } from '@shared/kundive'
 import type { SharedModelConnection } from '../components/settings-section-providers-shared-api'
 import { sharedModelConnectionHasUsableCredential } from '../lib/provider-credential-readiness'
 
@@ -25,7 +25,7 @@ export function kundiveModels(connections: SharedModelConnection[]): KundiveMode
       (kind !== 'http' && kind !== 'gemini-code-assist') || connection.enabled === false ||
       connection.configured !== true || !sharedModelConnectionHasUsableCredential(connection)) continue
     for (const model of new Set([connection.selectedModel, ...connection.models])) {
-      if (!validId(model, 512) || model === '*' || !isComposerChatModelId(model) ||
+      if (!validId(model, 512) || model === '*' || !isComposerChatModelId(model, [...KUNDIVE_LIVE_MODELS]) ||
         /(^|[/_.:-])transcrib(e|ing)([/_.:-]|$)/i.test(model)) continue
       const cap = connection.modelCapabilities?.[model]
       if (cap && cap.id !== model) continue

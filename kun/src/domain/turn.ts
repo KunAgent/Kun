@@ -1,4 +1,5 @@
 import type { AttachmentAliases } from '../contracts/attachment-aliases.js'
+import { graphSource } from '../shared/ultra-routing.js'
 import { createHash } from 'node:crypto'
 import { PaperTurnContextSchema, type PaperTurnContext } from '../contracts/paper-turn-context.js'
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
@@ -67,6 +68,8 @@ export function createTurnRecord(input: {
   guiDesignCanvas?: boolean
   guiExcalidrawCanvas?: boolean
   guiDesignMode?: boolean
+  guiBlender?: boolean
+  guiCodeLearning?: boolean
   agentSurface?: 'code' | 'write' | 'design'
   designProfile?: DesignTaskProfile
   designDocumentTarget?: DesignDocumentTarget
@@ -114,6 +117,7 @@ export function createTurnRecord(input: {
     ...(input.subagentResume ? { subagentResume: { ...input.subagentResume } } : {}),
     ...(input.interruptedResume ? { interruptedResume: { ...input.interruptedResume } } : {}),
     orchestration: input.orchestration ?? 'direct',
+    ...(input.orchestration === 'graph' ? { orchestrationSource: graphSource(input) } : {}),
     steering: [],
     items: [],
     attachmentIds: [...(input.attachmentIds ?? [])],
@@ -147,6 +151,9 @@ export function createTurnRecord(input: {
     ...(input.guiDesignCanvas ? { guiDesignCanvas: true } : {}),
     ...(input.guiExcalidrawCanvas ? { guiExcalidrawCanvas: true } : {}),
     ...(input.guiDesignMode ? { guiDesignMode: true } : {}),
+    ...(input.clientSurface === 'gui' && input.guiBlender ? { guiBlender: true } : {}),
+    ...(input.clientSurface === 'gui' && input.guiCodeLearning !== undefined
+      ? { guiCodeLearning: input.guiCodeLearning } : {}),
     ...(input.agentSurface ? { agentSurface: input.agentSurface } : {}),
     ...(input.designProfile ? { designProfile: input.designProfile } : {}),
     ...(input.designDocumentTarget ? { designDocumentTarget: input.designDocumentTarget } : {}),

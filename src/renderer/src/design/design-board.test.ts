@@ -6,6 +6,8 @@ import {
   syncHtmlArtifactsToBoardDocument,
   syncHtmlFrameNodesToArtifacts
 } from './design-board'
+import { syncDesignArtifactsToBoardDocument } from './design-board-svg'
+import { activePageIdOf, addPage, claimUnpagedShapes, switchPage } from './canvas/canvas-pages'
 import { useCanvasSelectionStore } from './canvas/canvas-selection-store'
 import { useCanvasShapeStore } from './canvas/canvas-shape-store'
 import { createDefaultShape, createEmptyDocument, createHtmlFrameShape, isHtmlFrame } from './canvas/canvas-types'
@@ -32,6 +34,124 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('HTML version pages', () => {
+  const board = () => useCanvasShapeStore.getState().document
+  const screen = artifact('home', 'html')
+  const version = (n: number, base: number) => ({
+    id: `home-v${n}`, baseVersionId: `home-v${base}`, relativePath: `v${n}.html`, createdAt, summary: ''
+  })
+  const branch = { ...screen, relativePath: 'v2.html', versions: [version(2, 1), ...screen.versions] }
+
+  it('publishes to the source page after a switch, without moving a separate copy or revealing manual hides', () => {
+    const first = syncDesignArtifactsToBoardDocument(board(), [screen])
+    const [baseId] = first.addedFrameIds
+    useCanvasShapeStore.getState().loadDocument(first.document)
+    const source = activePageIdOf(board())
+    const other = addPage()
+    const before = board()
+    const copy = artifact('home-copy', 'html')
+    const published = syncDesignArtifactsToBoardDocument(before, [branch, copy])
+    const [newId, copyId] = published.addedFrameIds
+    expect(before.pageHidden).toEqual([baseId])
+    expect(published.document.pageHidden).toEqual([baseId, newId])
+    expect(published.document.objects[newId]).toMatchObject({ pageId: source, visible: false })
+    useCanvasShapeStore.getState().loadDocument(published.document)
+    claimUnpagedShapes()
+    expect(board().objects[copyId]).toMatchObject({ pageId: other, visible: true })
+    switchPage(source)
+    expect(board().objects[newId]).toMatchObject({ pageId: source, visible: true })
+    expect(board().objects[baseId].visible).toBe(true)
+    expect(board().pageHidden).toEqual([copyId])
+    const base = board().objects[baseId]
+    const added = board().objects[newId]
+    expect(Math.abs(added.x - base.x) >= base.width || Math.abs(added.y - base.y) >= base.height).toBe(true)
+
+    useCanvasShapeStore.getState().updateShape(newId, { visible: false }, true)
+    switchPage(other)
+    const again = syncDesignArtifactsToBoardDocument(board(), [branch, copy])
+    expect(again.addedFrameIds).toEqual([])
+    expect(again.document.pageHidden).toEqual([baseId])
+    useCanvasShapeStore.getState().loadDocument(again.document)
+    switchPage(source)
+    expect(board().objects[newId].visible).toBe(false)
+  })
+
+  it('follows a batch of branches through an unmounted intermediate version and respects an existing frame’s own page', () => {
+    const first = syncHtmlArtifactsToBoardDocument(board(), [screen])
+    useCanvasShapeStore.getState().loadDocument(first.document)
+    const source = activePageIdOf(board())
+    const other = addPage()
+    const chain = {
+      ...branch, relativePath: 'v4.html', versions: [version(4, 3), version(3, 2), ...branch.versions],
+      node: { ...defaultDesignArtifactNode(0), boardHiddenVersionIds: ['home-v2'] }
+    }
+    const batch = syncHtmlArtifactsToBoardDocument(board(), [chain])
+    const [third, fourth] = batch.addedFrameIds
+    expect(batch.addedFrameIds).toHaveLength(2)
+    expect(batch.document.pageHidden).toEqual([...first.addedFrameIds, third, fourth])
+    expect(batch.document.objects[third]).toMatchObject({ pageId: source, visible: false })
+    expect(batch.document.objects[fourth]).toMatchObject({ pageId: source, visible: false })
+
+    // A moved, manually hidden frame owns its page independently of its ancestors.
+    batch.document.objects[third].pageId = other
+    batch.document.pageHidden = [...first.addedFrameIds, fourth]
+    const fork = { ...chain, relativePath: 'v5.html', versions: [version(5, 3), ...chain.versions] }
+    const result = syncHtmlArtifactsToBoardDocument(batch.document, [fork])
+    expect(result.document.objects[third]).toMatchObject({ pageId: other, visible: false })
+    expect(result.document.objects[fourth].pageId).toBe(source)
+    expect(result.document.objects[result.addedFrameIds[0]]).toMatchObject({ pageId: other, visible: true })
+    expect(result.document.pageHidden).toEqual([...first.addedFrameIds, fourth])
+  })
+
+  it('ignores a removed duplicate’s page and drops its pageHidden entry', () => {
+    const first = syncHtmlArtifactsToBoardDocument(board(), [screen])
+    const [baseId] = first.addedFrameIds
+    useCanvasShapeStore.getState().loadDocument(first.document)
+    const active = addPage()
+    const doc = board()
+    const duplicate = doc.objects[baseId]
+    const kept = { ...duplicate, id: 'kept', pageId: active, visible: true }
+    doc.objects[kept.id] = kept
+    doc.objects[doc.rootId].children.unshift(kept.id)
+    const result = syncHtmlArtifactsToBoardDocument(doc, [branch])
+    expect(result.removedFrameIds).toEqual([baseId])
+    expect(result.document.pageHidden).toBeUndefined()
+    expect(result.document.objects[result.addedFrameIds[0]]).toMatchObject({ pageId: active, visible: true })
+    expect(doc.pageHidden).toEqual([baseId])
+  })
+
+  it('never assigns a deleted page or loops on circular ancestry', () => {
+    const other = addPage()
+    const first = syncHtmlArtifactsToBoardDocument(board(), [screen])
+    first.document.objects[first.addedFrameIds[0]].pageId = 'deleted'
+    const cyclic = { ...branch, versions: [version(4, 3), version(3, 4), ...branch.versions] }
+    const result = syncHtmlArtifactsToBoardDocument(first.document, [cyclic])
+    expect(result.addedFrameIds).toHaveLength(3)
+    expect(result.document.pageHidden).toBeUndefined()
+    useCanvasShapeStore.getState().loadDocument(result.document)
+    claimUnpagedShapes()
+    for (const id of result.addedFrameIds) {
+      expect(board().objects[id]).toMatchObject({ pageId: other, visible: true })
+    }
+  })
+
+  it('keeps the normal claim path without a valid mounted source or materialized pages', () => {
+    const unpaged = syncHtmlArtifactsToBoardDocument(board(), [branch])
+    expect(unpaged.document.pages).toBeUndefined()
+    expect(unpaged.document.pageHidden).toBeUndefined()
+    for (const id of unpaged.addedFrameIds) expect(unpaged.document.objects[id].pageId).toBeUndefined()
+
+    const other = addPage()
+    const orphan = { ...branch, node: { ...defaultDesignArtifactNode(0), boardHiddenVersionIds: ['home-v1'] } }
+    const result = syncHtmlArtifactsToBoardDocument(board(), [orphan])
+    expect(result.addedFrameIds).toHaveLength(1)
+    useCanvasShapeStore.getState().loadDocument(result.document)
+    claimUnpagedShapes()
+    expect(board().objects[result.addedFrameIds[0]]).toMatchObject({ pageId: other, visible: true })
+    expect(board().pageHidden).toBeUndefined()
+  })
 })
 
 describe('design board helpers', () => {

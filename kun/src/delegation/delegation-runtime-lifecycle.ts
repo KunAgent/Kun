@@ -257,6 +257,7 @@ export class DelegationRuntime extends DelegationRuntimeRun {
     const preserveDetached = input.detach === true || (input.proactive === true && previous.detached === true)
     const record = ChildRunRecord.parse({
       ...previous,
+      childSeq: this.stableChildSeq(previous),
       parentModelRoute: input.parentModelRoute ?? previous.parentModelRoute,
       prompt: input.prompt,
       source,
@@ -283,9 +284,7 @@ export class DelegationRuntime extends DelegationRuntimeRun {
       lastResumeAt: queuedAt,
       updatedAt: queuedAt
     })
-    this.ownedChildIds.add(record.id)
-    await this.options.store.upsert(record)
-    await this.recordChildEvent(record)
+    await this.persistQueuedChild(record)
     await notifyLifecycle(input.onQueued, record)
 
     const state: ChildExecutionState = { record, commits: Promise.resolve() }
@@ -416,6 +415,12 @@ export class DelegationRuntime extends DelegationRuntimeRun {
     return true
   }
 
+  /** Detached children remain tracked through their handoff to the parent. */
+  hasDetachedChildrenForThread(parentThreadId: string): boolean {
+    for (const id of this.detachedParentThreads.values()) if (id === parentThreadId) return true
+    return this.detachedHandoffs.hasPendingHandoff(parentThreadId)
+  }
+
   /**
    * Abort all live detached children launched from a parent thread. Foreground
    * children already inherit the parent turn signal; detached children do not,
@@ -451,11 +456,17 @@ export class DelegationRuntime extends DelegationRuntimeRun {
   async reconcileOrphanedChildRuns(): Promise<number> {
     const records = await this.options.store.list()
     let reconciled = 0
-    for (const record of records) {
-      if (record.status !== 'queued' && record.status !== 'running') continue
+    for (const snapshot of records) {
+      if (snapshot.status !== 'queued' && snapshot.status !== 'running') continue
+      if (this.ownedChildIds.has(snapshot.id) || this.detachedAborts.has(snapshot.id)) continue
+      // A live run may have settled (and released its ownership) since list().
+      // Never overwrite its terminal record with the old running snapshot.
+      const record = await this.options.store.get(snapshot.id).catch(() => undefined)
+      if (!record || (record.status !== 'queued' && record.status !== 'running')) continue
       if (this.ownedChildIds.has(record.id) || this.detachedAborts.has(record.id)) continue
       const updated = ChildRunRecord.parse({
         ...record,
+        childSeq: this.stableChildSeq(record),
         status: 'failed',
         terminationReason: 'runtime_restart',
         resumable: hasResumableChildSnapshot(record),

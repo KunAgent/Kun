@@ -25,6 +25,15 @@ it('preserves exact turn and item content across Manager request and remote resp
     return shared.executeSession(operation, value)
   })
   const remote = new ManagerRemoteSessionStore({} as ServiceManagerConnection)
+  const durable = vi.spyOn(shared.sessionStore, 'loadDurableItemPage')
+  const bounds = { turnId: 'old', maxItems: 64, maxBytes: 65536 }
+  const evidence = await remote.loadDurableItemPage(threadId, bounds)
+  expect(durable).toHaveBeenCalledWith(threadId, { ...bounds, durableOnly: true })
+  expect(evidence.items).toEqual([expect.objectContaining({ id: 'old', text })])
+  expect(evidence.hasMore).toBe(false)
+  await expect(remote.loadDurableItemPage(threadId, { maxItems: 1, maxBytes: 4096 })).rejects.toThrow('turnId')
+  durable.mockRejectedValueOnce(new Error('durable index unavailable'))
+  await expect(remote.loadDurableItemPage(threadId, bounds)).rejects.toThrow('durable index unavailable')
   const page = await remote.loadItemPage(threadId, { turnId: 'old', maxItems: 1, maxBytes: 4096 })
   expect(page.items.map((item) => item.id)).toEqual(['old'])
   const content = await remote.loadItemPage(threadId, {

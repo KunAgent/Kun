@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { workspacePreference } from '../../shared/workspace-cleanup'
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -15,11 +16,11 @@ export async function shouldStartStorageCleanupInBackground(paths: {
   const configPath = join(paths.userDataDir, 'storage-cleanup.json')
   try {
     const raw = await readFile(configPath, 'utf8')
-    const parsed = JSON.parse(raw) as { enabled?: unknown; pendingRunAt?: unknown } | null
+    const parsed = JSON.parse(raw) as { enabled?: unknown; pendingRunAt?: unknown; workspaceCleanup?: unknown } | null
     if (
       parsed &&
       typeof parsed === 'object' &&
-      (parsed.enabled === true || (typeof parsed.pendingRunAt === 'string' && parsed.pendingRunAt.length > 0))
+      (workspacePreference(parsed.workspaceCleanup)?.consent || parsed.enabled === true || (typeof parsed.pendingRunAt === 'string' && parsed.pendingRunAt.length > 0))
     ) {
       return true
     }

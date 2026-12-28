@@ -1,3 +1,4 @@
+import { HostBridgeBrowserController } from '../adapters/browser-use/browser-controller.js'
 import { workerCapacity } from '../ade/team-execution-policy.js'
 import { configuredHarnessModel } from '../harness/harness-route-resolution.js'
 import { freezeHarnessGatewayAliases } from '../harness/gateway-alias-binding.js'
@@ -440,6 +441,7 @@ export async function createRuntimeAgentComposition(
       approvalReview: approvalReviewService,
     userInputGate,
     model: timedModelClient,
+    canvasBrowserController: () => services.browserUseProviders.available ? new HostBridgeBrowserController() : undefined,
     toolHost,
     sdkRuntime,
     harnessRouter,

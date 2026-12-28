@@ -52,18 +52,19 @@ const FAST_CONTEXT_SYSTEM_PROMPT = [
   'Emit no more than four source tool calls in one model round; continue a larger investigation in the next retrieval round.',
   'Keep source inspection narrow and return concise task conclusions with file-and-line evidence.'
 ].join(' ')
+const FAST_CONTEXT_STOP_RULE = 'Finish as soon as the evidence is sufficient. Continue only for new locations or missing tasks. Do not repeat equivalent calls. When tools are disabled, return task conclusions without calling tools.'
 const FAST_CONTEXT_PROMPT_PREAMBLE = [
   'You are Kun’s budgeted repository retrieval agent.',
-  'Use only grep, glob, and read. Use rounds 1-3 to locate candidates, target those paths, and read small relevant ranges.',
+  'Use only grep, glob, and read. Locate candidates, target those paths, and read small relevant ranges.',
   'Emit no more than four source tool calls in one model round. Continue remaining independent lookups in the next retrieval round.',
-  'Round 4 is final synthesis only: do not call a tool during that round.',
+  FAST_CONTEXT_STOP_RULE,
   'Do not use shell, web, repo maps, skills, or any mutation. Do not dump raw tool output.',
   'Finish with concise sections headed “Task 1:”, “Task 2:”, and so on. State uncertainty when source evidence is incomplete.'
 ].join(' ')
 
 const FAST_CONTEXT_DESCRIPTION = [
   'Run a Fast Context repository retrieval before broad code exploration. Submit 1-4 scoped tasks together; one budgeted child investigates them as a single retrieval run.',
-  'The child can only use grep, glob, and read, has at most four model steps, executes at most four source calls concurrently, and returns compact file-and-line evidence instead of raw search output.',
+  'The child uses only grep, glob, and read, adapts retrieval rounds to evidence gained, executes at most four source calls concurrently, and returns compact file-and-line evidence. If evidencePack.partialReason is set, verify the partial results and any gaps.',
   'Use a later fast_context call for questions that depend on this evidence. 即使后续需要修改文件，也必须先调用 fast_context；复杂问题请在一个批次中提交 2-4 个互不重叠的任务。',
   'Pass hintPaths with files or directories you already know are relevant (mentioned by the user, open or selected, recently edited, or cited by earlier evidence); the child searches them first instead of the whole workspace.'
 ].join(' ')
@@ -364,9 +365,9 @@ function buildFastContextInlineProfile(cfg: FastContextToolConfig): { id: string
 function fastContextPrompt(tasks: readonly FastContextTask[], preparation: FastContextRunPreparation): string {
   return [
     'Investigate this batch as one Fast Context retrieval run.',
-    'Use rounds 1-3 only for retrieval: locate candidate files, grep only candidate paths, then read necessary local ranges.',
+    'Locate candidate files, grep candidate paths, then read necessary local ranges.',
     'Emit no more than four grep, glob, or read calls in one model round. Continue any remaining lookup in the next retrieval round.',
-    'Round 4 is final synthesis only. Do not call a tool in round 4; write the task conclusions instead.',
+    FAST_CONTEXT_STOP_RULE,
     `Every grep, glob, and read call must include a non-empty task_indexes array of 1-based task numbers (1-${tasks.length}); include every task supported by shared evidence.`,
     'Use the minimum source calls needed. Do not request broad recursive scans after candidates are known.',
     'Give grep a path or a glob whenever the overview, the priority scope, or an earlier result suggests one. Results are ranked by relevance, so the first matches are the most likely files.',

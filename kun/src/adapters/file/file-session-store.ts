@@ -1,3 +1,4 @@
+import { assertLegacyStoreRoot } from '../../shared/native-store-boundary.js'
 import { appendFile, mkdir, stat } from 'node:fs/promises'
 import { bindItemHistoryVersion, advanceItemHistoryVersion } from './file-session-history-version.js'
 import type { FileSessionStoreOptions } from './file-session-store-options.js'
@@ -38,6 +39,7 @@ import { loadSingleDurableTurnProof } from './file-session-native-proof.js'
 import { FileSessionLiveItems, overlayLiveItems, readRecoveredLiveItems, readRecoveredLiveSnapshot, serializeItemRecord, serializeItemRecords } from './file-session-live-items.js'
 import { FileSessionLiveCheckpointCoordinator } from './file-session-live-checkpoint-coordinator.js'
 import { FileSessionItemIndex } from './file-session-item-index.js'
+import { readRecentItemForUpdate } from './file-session-item-tail.js'
 import { compactFileSessionItems } from './file-session-item-compaction.js'
 import { loadFileSessionHighestSeq } from './file-session-highest-seq.js'
 import { makeHighestSeqCacheWriter } from './file-session-highest-seq-cache-writer.js'
@@ -88,6 +90,7 @@ export class FileSessionStore implements SessionStore {
   private readonly cacheHighestSeq = makeHighestSeqCacheWriter(this.highestSeqCache)
   private readonly eventsSizeTracker = new FileSessionEventsSizeTracker((threadId) => this.eventsPath(threadId))
   private readonly writeQueues = new Map<string, Promise<unknown>>()
+  private readonly pendingItemReads = new Map<string, Promise<TurnItem[]>>()
   private readonly compactionScheduler: SessionCompactionScheduler
   private readonly usageIndex: FileSessionUsageIndex
   private readonly fileAccess: JsonlFileAccessCoordinator
@@ -102,6 +105,7 @@ export class FileSessionStore implements SessionStore {
   private readonly usageMaintenance: FileSessionUsageMaintenance
 
   constructor(options: FileSessionStoreOptions) {
+    assertLegacyStoreRoot(options.dataDir)
     this.dataDir = resolve(options.dataDir, 'threads')
     this.fileAccess = options.fileAccess ?? new JsonlFileAccessCoordinator()
     this.liveCheckpoints = new FileSessionLiveCheckpointCoordinator(this)
@@ -231,12 +235,13 @@ export class FileSessionStore implements SessionStore {
       statePath: this.itemIndexStatePath(threadId), evidencePath: this.itemTailEvidencePath(threadId),
       threadId, item, record
     }).catch((error) => {
-      // The failed write may even have committed a complete record. Cold-load
-      // it before allowing a stale snapshot to overwrite the recovered history.
+      // A failed append may still have committed a complete record.
       this.itemsCache.remove(threadId)
+      throw error
+    }).finally(() => {
+      // Fence stale snapshots even if subsequent live-sidecar cleanup fails.
       this.bumpItemsVersion(threadId)
       this.bumpItemHistoryRevision(threadId)
-      throw error
     })
   }
 
@@ -248,9 +253,7 @@ export class FileSessionStore implements SessionStore {
       this.itemsCache.beforeDurableWrite(threadId, item.id)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
       await this.appendIndexedItem(threadId, item, record)
-      this.bumpItemsVersion(threadId)
       this.applyItemToCache(threadId, item)
-      this.bumpItemHistoryRevision(threadId)
     }))
   }
 
@@ -271,8 +274,6 @@ export class FileSessionStore implements SessionStore {
       await this.appendIndexedItem(threadId, item, record)
       await this.liveItems.remove(this.liveItemsPath(threadId), threadId, item.id)
       this.itemsCache.completePromotion(threadId, snapshot, item)
-      this.bumpItemsVersion(threadId)
-      this.bumpItemHistoryRevision(threadId)
     }))
   }
 
@@ -282,15 +283,22 @@ export class FileSessionStore implements SessionStore {
     this.liveCheckpoints.clearThread(threadId, checkpointGeneration)
     const path = this.messagesPath(threadId)
     await this.withThreadWrite(threadId, () => this.fileAccess.withReplacement(path, async () => {
-      await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
-      await advanceItemHistoryVersion(path)
-      await atomicWriteFile(path, serializeItemRecords(items))
-      await this.liveItems.reconcileAfterRewrite(this.liveItemsPath(threadId), threadId, items)
-      await this.refreshItemIndex(threadId, items)
-      this.bumpItemsVersion(threadId)
-      this.itemsCache.set(threadId, [...items])
-      this.bumpItemHistoryRevision(threadId)
+      await this.replaceItemsUnlocked(threadId, path, items)
     }))
+  }
+
+  private async replaceItemsUnlocked(threadId: string, path: string, items: TurnItem[]): Promise<number> {
+    await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
+    await advanceItemHistoryVersion(path)
+    const jsonl = serializeItemRecords(items)
+    await atomicWriteFile(path, jsonl)
+    this.itemsCache.remove(threadId)
+    this.bumpItemsVersion(threadId)
+    const revision = this.bumpItemHistoryRevision(threadId)
+    const hasLive = await this.liveItems.reconcileAfterRewrite(this.liveItemsPath(threadId), threadId, items)
+    await this.refreshItemIndex(threadId, items)
+    if (!hasLive) this.itemsCache.setRewritten(threadId, items, jsonl)
+    return revision
   }
 
   async loadItemSnapshot(threadId: string): Promise<ItemHistorySnapshot> {
@@ -322,14 +330,7 @@ export class FileSessionStore implements SessionStore {
       if (revision !== expectedRevision) {
         return { applied: false, reason: 'conflict', revision }
       }
-      await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
-      await advanceItemHistoryVersion(path)
-      await atomicWriteFile(path, serializeItemRecords(items))
-      await this.liveItems.reconcileAfterRewrite(this.liveItemsPath(threadId), threadId, items)
-      await this.refreshItemIndex(threadId, items)
-      this.bumpItemsVersion(threadId)
-      this.itemsCache.set(threadId, [...items])
-      return { applied: true, revision: this.bumpItemHistoryRevision(threadId) }
+      return { applied: true, revision: await this.replaceItemsUnlocked(threadId, path, items) }
     }))
   }
 
@@ -337,8 +338,13 @@ export class FileSessionStore implements SessionStore {
     assertSafeThreadId(threadId)
     await this.liveCheckpoints.remove(threadId, itemId)
     return this.withThreadWrite(threadId, () => this.fileAccess.withRead(this.messagesPath(threadId), async () => {
-      const items = await this.loadItemsUnlocked(threadId)
-      const current = items.find((item) => item.id === itemId)
+      const recent = this.itemsCache.get(threadId) ? undefined
+        : await readRecentItemForUpdate(this.messagesPath(threadId), itemId)
+      const current = recent
+        ? overlayLiveItems([recent], await readRecoveredLiveItems(
+          this.liveItemsPath(threadId), (seq) => this.loadEventsSince(threadId, seq), itemId
+        ))[0]
+        : (await this.loadItemsUnlocked(threadId)).find((item) => item.id === itemId)
       if (!current) return null
       const updated = { ...current, ...patch } as TurnItem
       const record = serializeItemRecord(updated)
@@ -346,11 +352,12 @@ export class FileSessionStore implements SessionStore {
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
       await this.appendIndexedItem(threadId, updated, record)
       if (updated.kind === 'assistant_text' || updated.kind === 'assistant_reasoning') {
-        await this.liveItems.remove(this.liveItemsPath(threadId), threadId, itemId)
+        await this.liveItems.remove(this.liveItemsPath(threadId), threadId, itemId).catch((error) => {
+          this.itemsCache.remove(threadId)
+          throw error
+        })
       }
-      this.bumpItemsVersion(threadId)
       this.applyItemToCache(threadId, updated)
-      this.bumpItemHistoryRevision(threadId)
       return updated
     }))
   }
@@ -372,7 +379,7 @@ export class FileSessionStore implements SessionStore {
       readRevision: () => this.itemHistoryRevision(threadId),
       bumpRevision: () => { this.bumpItemHistoryRevision(threadId) },
       bumpItemsVersion: () => this.bumpItemsVersion(threadId),
-      cacheItems: () => this.itemsCache.remove(threadId), // Cold reload also recovers newer durable deltas.
+      invalidateItems: () => this.itemsCache.remove(threadId), // Cold reload also recovers newer durable deltas.
       liveItemsPath: this.liveItemsPath(threadId),
       refreshIndex: (items) => this.refreshItemIndex(threadId, items),
       scheduleRetry: () => this.scheduleItemHistoryCompaction(threadId),
@@ -445,9 +452,19 @@ export class FileSessionStore implements SessionStore {
 
   async loadItems(threadId: string): Promise<TurnItem[]> {
     if (!isSafeThreadId(threadId)) return []
-    return this.withThreadWrite(threadId, () => this.fileAccess.withRead(
+    // Only adjacent reads can share a scan. Queueing any subsequent write
+    // detaches it immediately, even before that write starts running.
+    const pending = this.pendingItemReads.get(threadId)
+    if (pending) return [...await pending]
+    const read = this.withThreadWrite(threadId, () => this.fileAccess.withRead(
       this.messagesPath(threadId), () => this.loadItemsUnlocked(threadId)
     ))
+    this.pendingItemReads.set(threadId, read)
+    try {
+      return await read
+    } finally {
+      if (this.pendingItemReads.get(threadId) === read) this.pendingItemReads.delete(threadId)
+    }
   }
 
   /**
@@ -484,7 +501,7 @@ export class FileSessionStore implements SessionStore {
       options,
       fileAccess: this.fileAccess,
       cachedItems: () => this.itemsCache.get(threadId),
-      touchCache: (items) => this.itemsCache.set(threadId, items),
+      touchCache: () => this.itemsCache.touch(threadId),
       withThreadWrite: (operation) => this.withThreadWrite(threadId, operation),
       scheduleCompaction: () => this.scheduleItemHistoryCompaction(threadId),
       compactionMinBytes: this.itemHistoryCompactionMinBytes,
@@ -505,16 +522,18 @@ export class FileSessionStore implements SessionStore {
   private async loadItemsUnlocked(threadId: string, recoveredLive?: readonly LiveItemCheckpoint[]): Promise<TurnItem[]> {
     const cached = this.itemsCache.get(threadId)
     if (cached) {
-      this.itemsCache.set(threadId, cached)
+      this.itemsCache.touch(threadId)
       return [...cached]
     }
     const info = await stat(this.messagesPath(threadId)).catch(() => null)
-    if (info && info.size >= this.itemHistoryCompactionMinBytes) {
+    const startedAt = performance.now()
+    const { items: ordered, rawCount, malformedCount, incompleteTrailingRecord } =
+      await readLatestItemsFromJsonl(this.messagesPath(threadId))
+    const elapsedMs = performance.now() - startedAt
+    if (info && info.size >= this.itemHistoryCompactionMinBytes &&
+      (rawCount > ordered.length || malformedCount > 0 || incompleteTrailingRecord)) {
       this.scheduleItemHistoryCompaction(threadId)
     }
-    const startedAt = performance.now()
-    const { items: ordered, rawCount } = await readLatestItemsFromJsonl(this.messagesPath(threadId))
-    const elapsedMs = performance.now() - startedAt
     if (elapsedMs >= SLOW_LOAD_ITEMS_LOG_MS) {
       // A slow cold read points at an oversized thread log as the likely
       // event-loop staller behind a watchdog restart (#621); counts show the bloat.
@@ -523,11 +542,11 @@ export class FileSessionStore implements SessionStore {
           `for ${rawCount} raw → ${ordered.length} items`
       )
     }
-    const overlaid = overlayLiveItems(ordered, recoveredLive ?? await readRecoveredLiveItems(
+    const live = recoveredLive ?? await readRecoveredLiveItems(
       this.liveItemsPath(threadId), (seq) => this.loadEventsSince(threadId, seq)
-    ))
-    this.itemsCache.set(threadId, overlaid, ordered.length)
-    return [...overlaid]
+    )
+    const overlaid = live.length ? overlayLiveItems(ordered, live) : ordered
+    return this.itemsCache.set(threadId, overlaid, ordered.length) ? [...overlaid] : overlaid
   }
 
   loadSession(threadId: string): Promise<AgentSession | null> {
@@ -556,6 +575,7 @@ export class FileSessionStore implements SessionStore {
   }
 
   async resetMemory(): Promise<void> {
+    this.pendingItemReads.clear()
     await this.compactionScheduler.cancelPending().catch(() => undefined)
     this.itemsCache.clear()
     this.itemHistoryRevisions.clear()
@@ -572,6 +592,7 @@ export class FileSessionStore implements SessionStore {
   }
 
   clearThreadMemory(threadId: string): void {
+    this.pendingItemReads.delete(threadId)
     this.itemsCache.removeAll(threadId)
     this.itemHistoryRevisions.clear(threadId)
     this.eventHistoryRevisions.clear(threadId)
@@ -655,6 +676,7 @@ export class FileSessionStore implements SessionStore {
   // Release event-index mutation before waiting on usage queues: cold usage
   // recovery needs that lock to replay events while it holds its own queue.
   async withThreadWrite<T>(threadId: string, operation: () => Promise<T>): Promise<T> {
+    this.pendingItemReads.delete(threadId)
     const previous = this.writeQueues.get(threadId) ?? Promise.resolve()
     const run = previous.catch(() => undefined).then(operation)
     const guard = run.then(() => undefined, () => undefined)

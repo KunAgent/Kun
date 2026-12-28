@@ -58,6 +58,23 @@ describe('WriteInlineAgent', () => {
     await act(async () => renderer!.unmount())
   })
 
+  it('offers non-editing actions on a read-only selection', async () => {
+    const mark = vi.fn(), ask = vi.fn()
+    let renderer: ReactTestRenderer
+    await act(async () => { renderer = create(createElement(WriteInlineAgent, {
+      action, readingActions: true, editEnabled: false, onHighlight: mark, onQuoteSelection: ask,
+      onAnnotate: vi.fn(), onAskEdit: vi.fn(), onAskChat: vi.fn()
+    })) })
+    expect(renderer!.root.findAllByProps({ 'data-selection-action': 'rewrite' })).toHaveLength(0)
+    const quote = renderer!.root.findByProps({ 'data-selection-action': 'quote' })
+    expect(quote.props.title).toBe('workAskKun')
+    renderer!.root.findByProps({ 'data-selection-action': 'highlight' }).props.onClick()
+    quote.props.onClick()
+    expect(mark).toHaveBeenCalledOnce()
+    expect(ask).toHaveBeenCalledOnce()
+    await act(async () => renderer!.unmount())
+  })
+
   it('keeps quote and configured selection actions available', async () => {
     const onQuoteSelection = vi.fn()
     const onReleaseSelection = vi.fn()

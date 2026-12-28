@@ -148,6 +148,7 @@ export async function createRuntimeCore(
       const provider = Object.entries(activeOptions.providers ?? {}).find(([id]) => id.toLowerCase() === key)?.[1]
       const scoped = providerModelProfiles.get(key)
       merged = modelContextProfilesForProvider({ providerId: key, presetSource: provider?.presetSource, kind: provider?.kind,
+        presetMode: provider?.presetMode,
         endpointFormat: provider?.endpointFormat, endpoints: provider?.endpoints,
         baseUrl: provider?.baseUrl ?? (!providerId || key === activeOptions.activeProviderId?.toLowerCase() ? activeOptions.baseUrl : undefined) },
       scoped ? mergeModelContextProfiles(scoped, modelProfiles) : modelProfiles)
@@ -394,6 +395,7 @@ export async function createRuntimeCore(
   })
   const taskWorkspaces = new TaskWorkspaceService({
     store: taskWorkspaceStore,
+    pressureOnly: activeOptions.launchMode === 'gui' || activeOptions.clientOwnerKind === 'gui',
     lifecycle: createWorktreeLifecycle({
       git: workspaceGit,
       commitGit: workspaceCommitGit,
@@ -426,6 +428,7 @@ export async function createRuntimeCore(
     runtimeEvents: events,
     threadStore,
     sessionStore,
+    steering,
     ids,
     nowIso,
     ...(activeOptions.serviceManager ? { serviceManager: activeOptions.serviceManager } : {})
@@ -556,6 +559,7 @@ export async function createRuntimeCore(
     get activeOptions() { return activeOptions },
     set activeOptions(value: KunServeRuntimeOptions) {
       if (value.providers !== activeOptions.providers) providerModelProfiles = modelContextProfilesByProvider(value.providers)
+      if (value.lab?.claudeCodeReferenceBranches?.enabled !== true) historyReferences.stopProjectWatch()
       activeOptions = value; optionsRevision += 1
     },
     get optionsRevision() { return optionsRevision },

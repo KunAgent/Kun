@@ -2,7 +2,7 @@ import { findDesignBoardArtifact } from '../design-board'
 import { useDesignWorkspaceStore } from '../design-workspace-store'
 import { useChatStore } from '../../store/chat-store'
 import { useCanvasSelectionStore } from './canvas-selection-store'
-import { CODE_CANVAS_DIR } from './code-canvas'
+import { CODE_CANVAS_DIR } from '../legacy-thread-whiteboard'
 import { useCanvasShapeStore } from './canvas-shape-store'
 import {
   buildImageAnnotationPrompt,
@@ -106,6 +106,10 @@ export async function applyImageAnnotationResult(
     return 'unsupported-save'
   }
 
+  const initiatingThreadId = options.initiatingThreadId?.trim() || null
+  const getActiveThreadId = options.getActiveThreadId ?? (() => useChatStore.getState().activeThreadId)
+  const isCurrent = () => (!initiatingThreadId || getActiveThreadId() === initiatingThreadId) &&
+    (!options.currentDocumentKey || (options.getCanvasShapeState ?? useCanvasShapeStore.getState)().documentKey === options.currentDocumentKey)
   options.setAnnotationBusy(true)
   try {
     const saved = await saveWorkspaceImageBytes({
@@ -118,13 +122,8 @@ export async function applyImageAnnotationResult(
       return 'save-failed'
     }
 
+    if (!isCurrent()) return 'document-changed'
     const shapeStore = (options.getCanvasShapeState ?? useCanvasShapeStore.getState)()
-    if (
-      options.currentDocumentKey &&
-      shapeStore.documentKey !== options.currentDocumentKey
-    ) {
-      return 'document-changed'
-    }
     const shape = shapeStore.document.objects[shapeId]
     if (!shape) return 'shape-missing'
 
@@ -153,16 +152,8 @@ export async function applyImageAnnotationResult(
     })
     const setTimer =
       options.setTimeout ?? ((callback: () => void, delayMs: number) => window.setTimeout(callback, delayMs))
-    const initiatingThreadId = options.initiatingThreadId?.trim() || null
-    const getActiveThreadId = options.getActiveThreadId ?? (() => useChatStore.getState().activeThreadId)
     const sendIfDocumentUnchanged = (send: () => void): void => {
-      if (
-        options.currentDocumentKey &&
-        (options.getCanvasShapeState ?? useCanvasShapeStore.getState)().documentKey !==
-          options.currentDocumentKey
-      ) return
-      if (initiatingThreadId && getActiveThreadId() !== initiatingThreadId) return
-      send()
+      if (isCurrent()) send()
     }
     if (isCodeCanvasAnnotation) {
       setTimer(() => {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkAnnotation } from '@shared/work-annotations'
 import type { WorkAnnotationAnchor } from '@shared/work-annotation-anchor'
-import { createWorkAnnotation, replyWorkAnnotation, resolveWorkAnnotation, retryWorkAnnotation } from './work-annotations'
+import { createWorkAnnotation, highlightWorkSelection, replyWorkAnnotation, resolveWorkAnnotation, retryWorkAnnotation } from './work-annotations'
 import * as runtime from './work-annotation-runtime'
 
 const rows = new Map<string, WorkAnnotation>()
@@ -26,6 +26,17 @@ const anchor: WorkAnnotationAnchor = { kind: 'markdown', quote: 'word', source: 
 beforeEach(() => { rows.clear(); vi.clearAllMocks() })
 
 describe('annotation delivery', () => {
+  it('stores highlights locally and supports discussing or resolving them without a model', async () => {
+    await highlightWorkSelection(doc, anchor)
+    const [mark] = rows.values()
+    expect(mark).toMatchObject({ ...doc, anchor, messages: [], highlight: true, resolved: false })
+    await replyWorkAnnotation(doc, mark.id, 'keep for the minutes')
+    await resolveWorkAnnotation(doc, mark.id, true)
+    expect(rows.get(mark.id)).toMatchObject({ resolved: true, messages: [{ text: 'keep for the minutes' }] })
+    expect(runtime.createAnnotationThread).not.toHaveBeenCalled()
+    expect(runtime.startAnnotationTurn).not.toHaveBeenCalled()
+  })
+
   it('saves notes and idempotent draft submissions with zero model requests', async () => {
     await createWorkAnnotation(doc, anchor, 'local note', false, 'first')
     await createWorkAnnotation(doc, anchor, 'local note', false, 'first')

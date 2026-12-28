@@ -5,7 +5,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import { noteThreadLiveActivity, resetThreadLiveActivityForTests } from '../../store/thread-live-activity'
-import { LIVE_SILENCE_NOTICE_MS, LiveSilenceText, liveSilenceMinutes } from './LiveElapsedText'
+import { LIVE_SILENCE_NOTICE_MS, LiveElapsedText, formatLiveElapsed, liveSilenceMinutes } from './LiveElapsedText'
+
+it('formats the elapsed time without rounding up or wrapping at one hour', () => {
+  expect(formatLiveElapsed(-10)).toBe('00:00')
+  expect(formatLiveElapsed(18_999)).toBe('00:18')
+  expect(formatLiveElapsed(3_599_999)).toBe('59:59')
+  expect(formatLiveElapsed(3_600_000)).toBe('01:00:00')
+})
 
 describe('live turn silence', () => {
   it('counts from the later of turn start and the last event, after two minutes', () => {
@@ -16,7 +23,7 @@ describe('live turn silence', () => {
     expect(liveSilenceMinutes(10 * 60_000, 6 * 60_000, 1_000)).toBe(4)
   })
 
-  describe('LiveSilenceText', () => {
+  describe('LiveElapsedText', () => {
     let container: HTMLDivElement
     let root: Root
 
@@ -36,7 +43,9 @@ describe('live turn silence', () => {
     })
 
     it('appears after two quiet minutes and clears when an event arrives', async () => {
-      await act(async () => root.render(createElement(LiveSilenceText, { threadId: 't1', sinceMs: 0 })))
+      const before = vi.getTimerCount()
+      await act(async () => root.render(createElement(LiveElapsedText, { threadId: 't1', sinceMs: 0 })))
+      expect(vi.getTimerCount()).toBe(before + 1)
       const label = () => container.querySelector('[data-live-silence]')?.textContent
       expect(label()).toBe('')
       await act(async () => { vi.advanceTimersByTime(LIVE_SILENCE_NOTICE_MS) })
@@ -47,6 +56,8 @@ describe('live turn silence', () => {
       noteThreadLiveActivity('other-thread', Date.now() + 10 * 60_000)
       await act(async () => { vi.advanceTimersByTime(3 * 60_000) })
       expect(label()).toMatch(/3/)
+      await act(async () => root.render(null))
+      expect(vi.getTimerCount()).toBe(before)
     })
   })
 })

@@ -243,6 +243,13 @@ export const AcpInitializeResultSchema = MetaSchema.extend({
 })
 export type AcpInitializeResult = z.infer<typeof AcpInitializeResultSchema>
 
+// ACP declares additionalDirectories by object presence. A malformed extension
+// must not grant access or break an otherwise valid single-directory agent.
+const AdditionalDirectoriesSchema = z.object({ additionalDirectories: z.object({}) })
+export function acpSupportsAdditionalDirectories(caps: AcpInitializeResult['agentCapabilities']): boolean {
+  return AdditionalDirectoriesSchema.safeParse(caps?.sessionCapabilities).success
+}
+
 const ConfigOptionValueSchema = MetaSchema.extend({
   value: z.string(),
   name: z.string()

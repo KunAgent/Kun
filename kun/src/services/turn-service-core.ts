@@ -48,6 +48,7 @@ import { turnServiceItemPersistenceOperations } from './turn-service-item-persis
 import type { TurnServiceOperations } from './turn-service-operations-contract.js'
 
 export type TurnServiceDeps = {
+  quotaCoordinator?: import('./quota-coordinator.js').QuotaCoordinator
   /** Hold workspace admission until the queued or running turn is durable. */
   withWorkspaceAdmission?: <T>(threadId: string, operation: () => Promise<T>) => Promise<T>
   /** Manager serializes this operation against stop/takeover, not just a preflight read. */
@@ -417,6 +418,10 @@ export class TurnService {
   }
 
   /** Install the host-owned follow-up fence once the Rooms coordinator exists. */
+  setQuotaCoordinator(coordinator: NonNullable<TurnServiceDeps['quotaCoordinator']>) {
+    this.deps.quotaCoordinator = coordinator
+  }
+
   setFollowUpAdmissionGuard(guard: NonNullable<TurnServiceDeps['withFollowUpAdmission']>): void {
     if (this.deps.withFollowUpAdmission) throw new Error('follow-up admission guard is already configured')
     this.deps.withFollowUpAdmission = guard

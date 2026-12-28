@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
-import { KubaiFilePlus as FilePlus2 } from '../icons/kubai-main-icons'
+import { FilePlus2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomTask, RoomContentReference } from '@shared/rooms-api'
 import { RoomPopover } from './RoomPopover'

@@ -51,10 +51,36 @@ async function fixture(executor = original) {
       if (row.value.turnId) return row.value
       await runner.tick(row)
     }
-    throw new Error('The request was not admitted')
+    const { status, error } = (await request(id)).value
+    throw new Error(`The request was not admitted: ${status} ${error ?? ''}`)
   }
   return { h, rooms, runner, store, resolve, call, agent, room, request, admit }
 }
+
+it('continues a failed private Agent once through the same room queue, without resending the message', async () => {
+  const f = await fixture()
+  const roomId = f.room.id
+  const sent = await f.rooms.service.send(roomId, { clientRequestId: 'failed', body: 'Original command' })
+  const source = await f.admit(sent.requestId)
+  await f.h.turns.startNextQueuedTurn(source.threadId)
+  await f.h.turns.finishTurn({ threadId: source.threadId, turnId: source.turnId!, status: 'failed',
+    code: 'harness_crashed', error: 'lost connection' })
+  await f.runner.tick(await f.request(sent.requestId))
+  const { recovery } = await directActivity(f.rooms, roomId)
+  expect(recovery).toMatchObject({ reason: 'disconnect', sourceTurnId: source.turnId })
+  const resume = () => f.call('POST', '/v1/rooms/:roomId/direct/recover', { action: 'continue',
+    requestId: sent.requestId, roomRevision: recovery!.roomRevision, revision: recovery!.revision,
+    sourceTurnId: recovery!.sourceTurnId }, { roomId })
+  await expect(resume()).resolves.toEqual({ accepted: true })
+  await expect(resume()).rejects.toThrow()
+  const rows = await f.store.list<RoomRequestState>('request', { roomId })
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.value.privateInput).not.toContain('Original command')
+  expect(rows[0]!.value.message.attachmentIds).toEqual([])
+  const next = await f.admit(rows[0]!.id)
+  expect(next.threadId).toBe(source.threadId)
+  expect((await f.h.threads.getMetadata(next.threadId))!.turns.at(-1)).toMatchObject({ harnessId: 'codex', model: 'gpt-old' })
+})
 
 it('reports the external Agent model instead of the Kun default and preserves its own account', async () => {
   const f = await fixture({ ...original, credentialMode: 'kun-gateway', providerId: 'gateway-provider', accountId: 'gateway-account' })

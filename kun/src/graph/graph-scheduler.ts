@@ -144,6 +144,11 @@ export class GraphScheduler extends GraphAttemptScheduler {
             b.node.priority - a.node.priority ||
             a.node.id.localeCompare(b.node.id))
           .slice(0, capacity)
+        if (ready.length && this.options.canDelegate && !await this.options.canDelegate(run)) {
+          // Do not abort work already in flight or pause under the run lock.
+          if (!perRunActive) await this.options.pauseRestricted?.(run)
+          continue
+        }
         for (const node of ready) {
           if (this.active.size >= this.options.config().scheduler.maxConcurrentNodes) break
           if (!this.retryReady(run.id, node.node.id)) continue
@@ -400,8 +405,9 @@ export class GraphScheduler extends GraphAttemptScheduler {
     await this.releaseWrite(attempt.id, 'failed')
     return this.maybeRetry(run, node.node.id)
   }
-  protected override maybeRetry(run: GraphRunV1, nodeId: string): Promise<GraphRunV1> {
-    if (loopGateHandlesNodeOutcome(run, nodeId)) return Promise.resolve(run)
+  protected override async maybeRetry(run: GraphRunV1, nodeId: string): Promise<GraphRunV1> {
+    if (loopGateHandlesNodeOutcome(run, nodeId)) return run
+    if (this.options.canDelegate && !await this.options.canDelegate(run, 'retry')) return run
     return super.maybeRetry(run, nodeId)
   }
   private async holdRequiredFailure(
@@ -456,6 +462,7 @@ export class GraphScheduler extends GraphAttemptScheduler {
         })).state
         continue
       }
+      if (this.options.canDelegate && !await this.options.canDelegate(run)) continue
       this.peerReviews.launch(run, node, attempt, this.options.supervision?.())
     }
     return run

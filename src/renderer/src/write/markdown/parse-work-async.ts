@@ -47,14 +47,15 @@ function scheduleIdleTerminate(): void {
  * immediate teardown once in-flight parse requests finish so callers never
  * see a stalled promise.
  */
-export function disposeIdleWorkParseWorker(): void {
-  if (!worker) return
+export function disposeIdleWorkParseWorker(): boolean {
+  if (!worker) return false
   if (pending.size === 0) {
     terminateWorkParseWorker()
-    return
+    return true
   }
   cancelIdleTerminate()
   terminateWhenIdle = true
+  return false
 }
 
 export function terminateWorkParseWorker(): void {

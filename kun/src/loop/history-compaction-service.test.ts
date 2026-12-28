@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { MultiProviderModelClient } from '../adapters/model/multi-provider-model-client.js'
+import { projectCompatMessages } from '../adapters/model/compat-message-projector.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
-import { makeUserItem } from '../domain/item.js'
+import { makeToolCallItem, makeToolResultItem, makeUserItem } from '../domain/item.js'
 import { makeInternalTurnRuntimeContextSource } from '../domain/internal-turn-runtime-context.js'
 import { SequentialIdGenerator } from '../ports/id-generator.js'
 import type { ModelClient, ModelRequest } from '../ports/model-client.js'
@@ -446,6 +447,69 @@ describe('HistoryCompactionService', () => {
     expect(continuation).toContain('Provide a detailed summary of our conversation above')
     expect(continuation).not.toContain('Active Skill: retained-auto-tail-only')
     expect(history[0]).toMatchObject({ kind: 'compaction', summary: expect.stringContaining('summary from live config') })
+  })
+
+  it('bounds the projected summary messages, retaining the outline and recent complete tool round', async () => {
+    const sessionStore = new InMemorySessionStore()
+    const requests: ModelRequest[] = []
+    const model: ModelClient = {
+      ...silentModel(),
+      async *stream(request) {
+        requests.push(request)
+        yield { kind: 'assistant_text_delta', text: 'bounded handoff' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+    const bytes = 96 * 1024
+    const service = modelCompactionService(sessionStore, model, { summaryMode: 'model', summaryInputMaxBytes: bytes })
+    const append = (id: string, text: string) => sessionStore.appendItem(threadId, makeUserItem({ id, threadId, turnId, text }))
+    await append('initial', 'Keep search.ts compatible.\nActive Skill: search-test')
+    for (let i = 0; i < 32; i++) await append(`log_${i}`, `Earlier search log ${i}: ${'x'.repeat(23_500)}`)
+    // Text length alone misses both multibyte characters and JSON escaping in tool arguments/results.
+    const tool = { threadId, turnId, callId: 'read1', toolName: 'read' }
+    await sessionStore.appendItem(threadId, makeToolCallItem({ ...tool, id: 'call', arguments: { path: '搜索.ts' }, status: 'completed' }))
+    await sessionStore.appendItem(threadId, makeToolResultItem({ ...tool, id: 'result', output: { content: '细节🔎\n"'.repeat(1400) } }))
+    for (let i = 0; i < 4; i++) await append(`tail_${i}`, `verbatim-tail-only ${i}`)
+    const reserveModelRequest = vi.fn(async () => ({ allowed: true }))
+    const { history } = await service.compactIfNeeded({
+      items: await sessionStore.loadItems(threadId), model: 'main', threadId, turnId,
+      signal: new AbortController().signal, reserveModelRequest, force: { reason: 'test', keepRecent: 4 }
+    })
+    expect(reserveModelRequest).toHaveBeenCalledTimes(1)
+    expect(requests).toHaveLength(1)
+    const messages = projectCompatMessages(requests[0], { thinkingMode: false, supportsImages: true })
+    const encoded = JSON.stringify(messages)
+    expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(bytes)
+    expect(encoded).toContain('Keep search.ts compatible.')
+    expect(encoded).not.toContain('verbatim-tail-only')
+    expect(messages.at(-1)?.content).toContain('search-test')
+    expect(messages.filter(m => m.tool_calls)).toHaveLength(1)
+    expect(messages.filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read1'])
+    expect(history[0]).toMatchObject({ kind: 'compaction', summary: expect.stringContaining('bounded handoff') })
+    expect(await sessionStore.loadItems(threadId)).toContainEqual(expect.objectContaining({
+      id: 'log_0', text: `Earlier search log 0: ${'x'.repeat(23_500)}`
+    }))
+  })
+
+  it('falls back locally without reserving a request when the required summary input cannot fit', async () => {
+    const sessionStore = new InMemorySessionStore()
+    await seedLongHistory(sessionStore, 'small_cap')
+    const reserveModelRequest = vi.fn(async () => ({ allowed: true }))
+    const model = silentModel()
+    const stream = vi.spyOn(model, 'stream')
+    const service = modelCompactionService(sessionStore, model, { summaryMode: 'model', summaryInputMaxBytes: 1024 })
+    const result = await service.compactIfNeeded({
+      items: await sessionStore.loadItems(threadId), model: 'main', threadId, turnId,
+      signal: new AbortController().signal, reserveModelRequest
+    })
+    expect(reserveModelRequest).not.toHaveBeenCalled()
+    expect(stream).not.toHaveBeenCalled()
+    expect(result.history[0]).toMatchObject({ kind: 'compaction', summary: expect.stringContaining('small_cap') })
+    const events = await sessionStore.loadEventsSince(threadId, 0)
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'compaction_completed', summaryModelAttempted: false }))
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: 'error', code: 'compaction_summary_fallback', message: expect.stringContaining('summaryInputMaxBytes')
+    }))
   })
 
   it('uses the heuristic summary when folded source ids are unavailable instead of sending the retained tail', async () => {

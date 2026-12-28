@@ -9,10 +9,11 @@ import type {
   TurnTerminalEvent
 } from '../agent/types'
 import { DEFAULT_KUN_MODEL, TurnReasoningEffortSchema } from '@shared/app-settings'
+import { resolveUserInputBlocks } from './user-input-resolution'
 import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import type { ChatState, SideConversation, SidePanelState } from './chat-store-types'
 import { providerIdForComposerModel } from './chat-store-helpers'
-import { threadSnapshotLooksRunning, upsertUserBlock } from './chat-store-runtime-helpers'
+import { isTurnMetadataUpdate, patchTurnMetadata, threadSnapshotLooksRunning, upsertUserBlock } from './chat-store-runtime-helpers'
 import { createBatchedStoreAccess } from './chat-store-batch'
 import { liveBufferMatchesTurn, monotonicToolStatus } from './chat-projection-reducer'
 import {
@@ -23,6 +24,7 @@ import {
 import { unseenDeltaText } from './chat-projection-reducer-support'
 
 export type SideContext = {
+  subscribe?: import('./turn-stop').SubscribeToTurns
   set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void
   get: () => ChatState
   getProvider: () => AgentProvider
@@ -50,7 +52,7 @@ function isOwnedSideController(sideId: string, ac: AbortController): boolean {
   return !ac.signal.aborted && sideAbortControllers.get(sideId) === ac
 }
 
-function recordCompletedSideTurn(sideId: string, turnId: string | null | undefined): void {
+export function recordCompletedSideTurn(sideId: string, turnId: string | null | undefined): void {
   const trimmed = turnId?.trim()
   if (!trimmed) return
   let turns = completedSideTurns.get(sideId)
@@ -123,6 +125,11 @@ function scheduleSideReconnect(sideId: string, ac: AbortController, ctx: SideCon
   sideReconnectTimers.set(sideId, timer)
 }
 
+export async function checkSideTurn(sideId: string, ctx: SideContext): Promise<void> {
+  const ac = sideAbortControllers.get(sideId)
+  if (ac && ctx.get().sideConversations[sideId]?.turnId) await recoverSideFromDetail(sideId, ac, ctx, 'eof')
+}
+
 async function recoverSideFromDetail(
   sideId: string,
   ac: AbortController,
@@ -130,10 +137,16 @@ async function recoverSideFromDetail(
   mode: 'replay_reset' | 'eof'
 ): Promise<void> {
   try {
+    const before = ctx.get().sideConversations[sideId]
+    if (!before) return
     const detail = await ctx.getProvider().getThreadDetail(sideId)
     if (!isOwnedSideController(sideId, ac)) return
     const current = ctx.get().sideConversations[sideId]
-    if (!current) return
+    if (!current || current.turnId !== before.turnId || current.turnStop !== before.turnStop) return
+    if (current.turnStop && detail.activeTurn === undefined && !(detail.latestTurnId === current.turnId &&
+      ['running', 'completed', 'aborted', 'failed'].includes(detail.latestTurnStatus ?? ''))) {
+      throw new Error('Runtime did not confirm the turn status')
+    }
     const { busy, turnId } = sideBusyStateFromDetail(detail, current.turnId)
     if (!busy) {
       if (current.turnId) {
@@ -161,6 +174,8 @@ async function recoverSideFromDetail(
         liveAssistantCreatedAt: undefined,
         busy,
         turnId,
+        disconnected: false,
+        turnStop: busy && turnId === side.turnId && side.turnStop?.phase === 'stopping' ? side.turnStop : null,
         error: null
       }))
       if (mode === 'eof' && current.busy && !busy) {
@@ -193,7 +208,8 @@ async function recoverSideFromDetail(
     if (!isOwnedSideController(sideId, ac)) return
     ctx.set((state) => patchSide(state, sideId, (side) => ({
       ...side,
-      busy: false,
+      disconnected: true,
+      busy: side.busy || Boolean(side.turnId),
       error: ctx.formatRuntimeError(error)
     })))
   }
@@ -267,7 +283,7 @@ export function setSidePanel(panel: SidePanelState, patch: Partial<SidePanelStat
   return { ...panel, ...patch }
 }
 
-function flushSideLiveBlocks(side: SideConversation): { side: SideConversation; blocks: ChatBlock[] } {
+export function flushSideLiveBlocks(side: SideConversation): { side: SideConversation; blocks: ChatBlock[] } {
   let nextBlocks = side.blocks
   let nextLiveReasoning = side.liveReasoning
   let nextLiveAssistant = side.liveAssistant
@@ -351,7 +367,7 @@ function buildSideSink(
     onSeq: (seq) => {
       if (!isCurrentStream()) return
       if (seq > sinceSeq) resetSideReconnectBackoff(sideId)
-      set((s) => patchSide(s, sideId, (side) => ({ ...side, lastSeq: Math.max(side.lastSeq, seq) })))
+      set((s) => patchSide(s, sideId, (side) => ({ ...side, disconnected: false, lastSeq: Math.max(side.lastSeq, seq) })))
     },
     onHeartbeat: (seq) => {
       if (!isCurrentStream()) return
@@ -363,12 +379,8 @@ function buildSideSink(
       resetSideReconnectBackoff(sideId)
       set((s) =>
         patchSide(s, sideId, (side) => {
+          if (isTurnMetadataUpdate(ev)) return { ...side, blocks: patchTurnMetadata(side.blocks, ev) }
           const flushed = flushSideLiveBlocks(side)
-          if (ev.meta?.turnChangedPaths) {
-            return { ...side, blocks: side.blocks.map(block => block.kind === 'user' && block.id === ev.itemId
-              ? { ...block, meta: { ...block.meta, turnChangedPaths: ev.meta?.turnChangedPaths } }
-              : block) }
-          }
           const blocks = upsertUserBlock(flushed.blocks, ev)
           return {
             ...flushed.side,
@@ -676,10 +688,11 @@ function buildSideSink(
           )
           if (existingIndex >= 0) {
             const current = side.blocks[existingIndex]
-            if (current.kind !== 'user_input') return side
+            if (current.kind !== 'user_input' || current.status !== 'pending') return side
             const blocks = [...side.blocks]
             blocks[existingIndex] = {
               ...current,
+              live: true,
               turnId: req.turnId ?? current.turnId,
               questions: req.questions,
               ...(req.timeoutSeconds !== undefined ? { timeoutSeconds: req.timeoutSeconds } : {})
@@ -711,16 +724,7 @@ function buildSideSink(
       set((s) =>
         patchSide(s, sideId, (side) => ({
           ...side,
-          blocks: side.blocks.map((block) =>
-            block.kind === 'user_input' && block.id === ev.itemId
-              ? {
-                  ...block,
-                  status: ev.status,
-                  live: false,
-                  ...(ev.answers ? { answers: ev.answers } : {})
-                }
-              : block
-          )
+          blocks: resolveUserInputBlocks(side.blocks, ev)
         }))
       )
     },
@@ -738,6 +742,10 @@ function buildSideSink(
       const side = get().sideConversations[sideId]
       const activeSideTurnId = side?.turnId
       if (event?.turnId && activeSideTurnId && event.turnId !== activeSideTurnId) return
+      if (side?.turnStop && !event?.turnId) {
+        void checkSideTurn(sideId, ctx)
+        return
+      }
       const completedTurnId = event?.turnId ?? activeSideTurnId
       const predictionTurnId = event?.status === 'completed' && event.turnId &&
         (activeSideTurnId === event.turnId || side?.busy || side?.submitting) &&
@@ -746,7 +754,7 @@ function buildSideSink(
       set((s) => {
         const sidePatch = patchSide(s, sideId, (side) => {
           const flushed = flushSideLiveBlocks(side)
-          return { ...flushed.side, busy: false, turnId: null }
+          return { ...flushed.side, busy: false, turnId: null, turnStop: null, disconnected: false, error: null }
         })
         return {
           ...sidePatch,
@@ -762,6 +770,16 @@ function buildSideSink(
     },
     onError: (err, options) => {
       if (!isCurrentStream()) return
+      if (options?.threadId && options.threadId !== sideId) return
+      const active = get().sideConversations[sideId]
+      if (options?.turnId && active?.turnId && options.turnId !== active.turnId) return
+      if (active?.turnStop && options?.terminal && !options.turnId) {
+        void checkSideTurn(sideId, ctx)
+        return
+      }
+      if (!options?.terminal && active?.busy) {
+        set((s) => patchSide(s, sideId, (side) => ({ ...side, disconnected: true })))
+      }
       onTerminalHandled?.()
       const reset = err as Error & { code?: unknown; threadId?: unknown; floorSeq?: unknown }
       const isReplayReset =
@@ -786,15 +804,14 @@ function buildSideSink(
         scheduleSideReconnect(sideId, ac, ctx)
         return
       }
-      const completedTurnId = options?.turnId ?? get().sideConversations[sideId]?.turnId
+      const completedTurnId = options?.turnId ?? active?.turnId
       if (options?.terminal && completedTurnId) {
         recordCompletedSideTurn(sideId, completedTurnId)
       }
       set((s) =>
         patchSide(s, sideId, (side) => ({
           ...side,
-          busy: false,
-          ...(options?.terminal ? { turnId: null } : {}),
+          ...(options?.terminal ? { busy: false, turnId: null, turnStop: null } : {}),
           error: ctx.formatRuntimeError(err)
         }))
       )

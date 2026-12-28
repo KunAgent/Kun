@@ -295,6 +295,7 @@ export type ApprovalReviewCompletedEvent = z.infer<typeof ApprovalReviewComplete
 
 export const UserInputEvent = RuntimeEventBase.extend({
   kind: z.enum(['user_input_requested', 'user_input_resolved']),
+  answeredBy: z.enum(['kun_watch', 'watch_user', 'mobile', 'remote']).optional(),
   inputId: z.string().min(1),
   status: z.enum(['pending', 'submitted', 'cancelled', 'timeout']),
   prompt: z.string().optional(),
@@ -386,6 +387,9 @@ export type ToolCatalogEvent = z.infer<typeof ToolCatalogEvent>
 
 export const CompactionEvent = RuntimeEventBase.extend({
   kind: z.enum(['compaction_started', 'compaction_completed']),
+  /** Optional on older events. A model attempt can still fall back to a heuristic. */
+  summaryModelAttempted: z.boolean().optional(),
+  initiatedByTool: z.boolean().optional(),
   summary: z.string().optional(),
   replacedTokens: z.number().int().nonnegative().optional(),
   // Whether the compaction was triggered automatically by the loop
@@ -534,6 +538,7 @@ export const HandoffInjectedEvent = RuntimeEventBase.extend({
     branch: z.string().max(256).optional()
   }).strict().optional(),
   stats: z.object({
+    totalCap: z.number().int().nonnegative().optional(),
     recentTurns: z.number().int().nonnegative(),
     digestLines: z.number().int().nonnegative(),
     files: z.number().int().nonnegative(),
@@ -568,6 +573,10 @@ export const UsageCheckpointSchema = z.discriminatedUnion('mode', [
 ])
 
 export const UsageEvent = RuntimeEventBase.extend({
+  /** Auxiliary summary usage shares the thread ledger but is not an agent send. */
+  summaryFor: z.string().min(1).optional(),
+  /** Auxiliary calls have no main-loop response_received stage. */
+  summaryGaps: z.object({ incompleteUsage: z.boolean(), incompleteCache: z.boolean(), incompleteCost: z.boolean() }).optional(),
   kind: z.literal('usage'),
   model: z.string().optional(),
   providerId: z.string().min(1).optional(),

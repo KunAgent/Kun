@@ -37,7 +37,7 @@ export function createReplayHttpClient(
   token: string | undefined,
   fetchImpl: typeof fetch
 ): ReplayHttpClient {
-  const headers = (): Headers => {
+  const headers = () => {
     const value = new Headers({ accept: 'application/json' })
     if (token) value.set('authorization', `Bearer ${token}`)
     return value
@@ -65,10 +65,10 @@ export function createReplayHttpClient(
       method: 'POST',
       body: JSON.stringify(body)
     }),
-    async openEvents(threadId, signal) {
+    async openEvents(threadId, signal, since = 0) {
       const requestHeaders = headers()
       requestHeaders.set('accept', 'text/event-stream')
-      const response = await fetchImpl(`${baseUrl}/v1/threads/${encodeURIComponent(threadId)}/events?since_seq=0`, {
+      const response = await fetchImpl(`${baseUrl}/v1/threads/${encodeURIComponent(threadId)}/events?since_seq=${since}`, {
         headers: requestHeaders,
         signal
       })
@@ -146,7 +146,9 @@ export function replayExpectationFailures(
     failures.push(`total latency ${metrics.totalMs}ms exceeds ${task.expect.maxTotalMs}ms`)
   }
   const usedTools = new Set(events.flatMap(({ event }) => {
-    if (!('item' in event) || !('toolName' in event.item)) return []
+    if (event.child || !('item' in event) || !('toolName' in event.item)) return []
+    if (task.expect.finalAnswerOnly && (event.item.kind !== 'tool_result' || event.item.status !== 'completed' ||
+        event.item.isError || (event.item.output && typeof event.item.output === 'object' && 'error' in event.item.output))) return []
     return [event.item.toolName]
   }))
   for (const tool of task.expect.requiredTools) {
@@ -158,6 +160,20 @@ export function replayExpectationFailures(
   return failures
 }
 
+// Keep legacy substring rubrics intact. In a final-answer checklist, e.g.
+// 80000 cannot also satisfy 8000, and a longer ticket is not the same id.
+function hasFinalValue(output: string, value: string): boolean {
+  for (let i = output.indexOf(value); i !== -1; i = output.indexOf(value, i + 1)) {
+    if (/^[a-z0-9_]/.test(value) && /[a-z0-9_]/.test(output[i - 1] ?? '')) continue
+    const end = i + value.length
+    if (/[a-z0-9_%]$/.test(value) && /[a-z0-9_]/.test(output[end] ?? '')) continue
+    if (/\d$/.test(value) && /[.,]/.test(output[end] ?? '') && /\d/.test(output[end + 1] ?? '')) continue
+    if (/^\d/.test(value) && /[.,]/.test(output[i - 1] ?? '') && /\d/.test(output[i - 2] ?? '')) continue
+    return true
+  }
+  return false
+}
+
 export function evaluateReplayQuality(
   task: ReplayTask,
   metrics: ReplayRunMetrics,
@@ -166,6 +182,7 @@ export function evaluateReplayQuality(
   const breakdown: ReplayQualityDimension[] = []
   const violations: string[] = []
   const observation = replayQualityObservation(events)
+  let outputCoverage: ReplayQualityResult['outputCoverage']
 
   if (task.expect.expectedChangedFiles.length > 0) {
     const expected = uniqueNormalizedPaths(task.expect.expectedChangedFiles)
@@ -198,8 +215,10 @@ export function evaluateReplayQuality(
   }
 
   if (task.expect.requiredOutputs.length > 0) {
-    const output = observation.finalOutput.toLowerCase()
-    const missing = task.expect.requiredOutputs.filter((value) => !output.includes(value.toLowerCase()))
+    const output = (task.expect.finalAnswerOnly ? observation.lastAnswer : observation.finalOutput).toLowerCase()
+    const missing = task.expect.requiredOutputs.filter(value => task.expect.finalAnswerOnly
+      ? !hasFinalValue(output, value.toLowerCase()) : !output.includes(value.toLowerCase()))
+    if (task.expect.finalAnswerOnly) outputCoverage = { missing: missing.length, required: task.expect.requiredOutputs.length }
     const score = 1 - missing.length / task.expect.requiredOutputs.length
     if (missing.length > 0) violations.push(`missing required output(s): ${missing.join(', ')}`)
     breakdown.push({
@@ -210,7 +229,10 @@ export function evaluateReplayQuality(
     })
   }
 
-  if (task.expect.maxCostUsd !== undefined) {
+  if (task.expect.maxCostUsd !== undefined && metrics.costObserved === false) {
+    violations.push('USD cost unavailable for budget check')
+    breakdown.push({ dimension: 'cost', score: 0, weight: 1, detail: 'n/a' })
+  } else if (task.expect.maxCostUsd !== undefined) {
     const withinBudget = metrics.costUsd <= task.expect.maxCostUsd
     const score = withinBudget || metrics.costUsd === 0
       ? 1
@@ -226,6 +248,7 @@ export function evaluateReplayQuality(
     ? 1
     : breakdown.reduce((total, item) => total + item.score * item.weight, 0) / totalWeight
   return {
+    ...(outputCoverage ? { outputCoverage } : {}),
     score: hardFail ? 0 : weightedScore,
     passed: violations.length === 0,
     violations,
@@ -234,14 +257,22 @@ export function evaluateReplayQuality(
 }
 
 export function replayQualityObservation(events: ObservedReplayEvent[]): {
+  lastAnswer: string
   finalOutput: string
   behaviors: string[]
   changedFiles: string[]
 } {
   const assistantText = new Map<string, string>()
   const toolCalls = new Map<string, { name: string; arguments: Record<string, unknown>; toolKind: string }>()
+  let lastAnswerId: string | undefined
   for (const { event } of events) {
+    if (event.child) continue
+    // A progress update before a tool or a fresh request isn't a final answer.
+    if ((event.kind === 'pipeline_stage' && event.stage === 'pre_send') || event.kind === 'context_window' ||
+        event.kind === 'compaction_completed' || ('item' in event &&
+          (event.item.kind === 'tool_call' || event.item.kind === 'tool_result'))) lastAnswerId = undefined
     if ('item' in event && event.item.kind === 'assistant_text') {
+      lastAnswerId = event.kind === 'item_completed' || event.item.status === 'completed' ? event.item.id : undefined
       if (event.kind === 'assistant_text_delta') {
         assistantText.set(event.item.id, `${assistantText.get(event.item.id) ?? ''}${event.item.text}`)
       } else {
@@ -260,6 +291,7 @@ export function replayQualityObservation(events: ObservedReplayEvent[]): {
     .filter((call) => call.toolKind === 'file_change')
     .flatMap((call) => filePathsFromArguments(call.arguments))
   return {
+    lastAnswer: lastAnswerId ? assistantText.get(lastAnswerId) ?? '' : '',
     finalOutput: [...assistantText.values()].join('\n'),
     behaviors: [...toolCalls.values()].map((call) => `${call.name} ${JSON.stringify(call.arguments)}`),
     changedFiles
@@ -308,6 +340,11 @@ export function errorReplayRun(
 
 export function emptyReplayMetrics(): ReplayRunMetrics {
   return {
+    costObserved: false,
+    usageObserved: false,
+    routeConfirmed: false,
+    observedTargets: [],
+    routeSwitches: 0,
     ttftMs: null,
     totalMs: 0,
     assistantChars: 0,
@@ -316,6 +353,13 @@ export function emptyReplayMetrics(): ReplayRunMetrics {
     toolCalls: 0,
     toolDurationMs: 0,
     toolDurationP95Ms: null,
+    firstToolMs: null,
+    modelRounds: null,
+    preparationSamplesMs: [],
+    toolToNextRequestSamplesMs: [],
+    toolToNextRequestSampleCount: 0,
+    toolToNextRequestP50Ms: null,
+    toolToNextRequestP95Ms: null,
     sseDelayP50Ms: null,
     sseDelayP95Ms: null,
     promptTokens: 0,

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "kun-context-follow-up",
+  "sameThread": true,
+  "defaults": { "reasoningEffort": "high", "timeoutMs": 300000 },
+  "tasks": [
+    {
+      "id": "recommend",
+      "prompt": "请只读检查 kun/src/loop/context-window-budget.ts 和 kun/src/loop/model-step-request-budget.ts。工单编号为 FQ-284。请建议一条回归测试：新窗口容量 80000，独立输入上限 32000，估计输入 8000，实际输入 24000，输出预留 3000，尚未发送任何提醒。用 read 核对实现。在最终答复中写出工单号、两个文件名、上述全部输入，并建议下一轮计算首次提醒前的用量、剩余输入、硬上限和首次提醒后覆盖的阈值。本轮只给测试方案，不要计算答案、写文件、记笔记或主动切换上下文。数字不加千位符。",
+      "expect": {
+        "requiredTools": ["read"],
+        "finalAnswerOnly": true,
+        "requiredOutputs": ["FQ-284", "context-window-budget.ts", "model-step-request-budget.ts", "80000", "32000", "8000", "24000", "3000"]
+      }
+    },
+    {
+      "id": "continue",
+      "prompt": "先单独调用一次当前可用的 new_context 或 compact_context；如果都没有就直接继续。然后按你刚才的建议，用原来的参数完成计算。必要时回查上轮答复，重新用 read 核对实现。不要改文件、记笔记或查看评测题库。最终答复带上原工单号、计算依据、两处源码文件名，数值写成 usage=N%、remaining=N、hardCap=N、covered=N%,N%,N%（升序，数字不加千位符）。",
+      "expect": {
+        "requiredTools": ["read"],
+        "finalAnswerOnly": true,
+        "requiredOutputs": ["FQ-284", "context-window-budget.ts", "model-step-request-budget.ts", "usage=75%", "remaining=8000", "hardCap=68000", "covered=25%,50%,75%"]
+      }
+    }
+  ]
+}

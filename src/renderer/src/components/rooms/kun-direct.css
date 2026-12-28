@@ -1,0 +1,58 @@
+/* Keep the chat controls on one icon grid without resizing provider logos or rich content. */
+.rooms-workspace[data-kun-direct] > section svg.lucide {
+  flex-shrink: 0; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+}
+.rooms-workspace[data-kun-direct] .direct-header > .rooms-icon-button:first-child svg.lucide,
+.rooms-workspace[data-kun-direct] .direct-header > .is-session-toggle svg.lucide { width: 18px; height: 18px; }
+.rooms-workspace[data-kun-direct] .direct-header .rooms-icon-button:not(:first-child, .is-session-toggle) svg.lucide {
+  width: 16px; height: 16px;
+}
+/* Leave the virtualizer's measured rows independent of the latest turn's free space. */
+.rooms-workspace[data-kun-direct] .rooms-timeline-column { position: relative; container-type: inline-size; }
+.rooms-workspace[data-kun-direct] .rooms-timeline-scroll { overscroll-behavior-y: contain; }
+.rooms-workspace[data-kun-direct] .rooms-pending-row { margin-bottom: 1rem; }
+.rooms-workspace[data-kun-direct] .kun-awaiting,
+.rooms-workspace[data-kun-direct] .rooms-message-member:not(.rooms-message-continuation) .rooms-message-meta {
+  display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 9px; height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.kun-awaiting strong { color: var(--ds-text); font-size: 13px; }
+.kun-turn-state, .kun-turn-process, .kun-add-details {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-size: 12.5px; font-weight: 450; color: var(--ds-text-muted);
+}
+.kun-turn-state { min-width: 0; border-inline-start: 1px solid var(--ds-border); padding-inline-start: 11px; }
+.kun-turn-state > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.kun-turn-state[data-live] { color: var(--ds-accent); }
+.kun-turn-state[data-live]::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none;
+  box-shadow: 0 0 0 3px var(--ds-accent-soft); margin-inline-end: 3px;
+}
+.kun-turn-state > span[aria-hidden] { color: var(--ds-text-muted); font-size: 12px; }
+.kun-turn-process { margin-inline-start: auto; padding: 3px 6px; border-radius: 7px; flex: none; }
+.kun-turn-process:hover, .kun-turn-process[aria-pressed='true'], .kun-add-details {
+  background: var(--ds-accent-soft); color: var(--ds-accent);
+}
+.kun-add-details { height: 34px; border-radius: 18px; padding: 0 11px; font-weight: 550; }
+.rooms-workspace[data-kun-direct] .rooms-message-member:has(.kun-turn-process) .rooms-message-footer .rooms-message-actions { top: 28px; }
+.rooms-workspace[data-kun-direct] .rooms-composer { container-type: inline-size; }
+@container (max-width: 540px) {
+  .kun-add-details { padding: 0 9px; }
+  .kun-add-details span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .rooms-message-meta:has(.kun-turn-state) > time { display: none; }
+}
+@container (max-width: 360px) {
+  .kun-turn-state > span[aria-hidden], .kun-turn-process svg { display: none; }
+}
+/* Only the process inspector floats. Files, projects and other workbench tabs still dock. */
+.rooms-workspace[data-kun-process] > .rooms-workbench-right-panel {
+  position: absolute; inset-block: 0; inset-inline-end: 0; max-width: 100%; z-index: 20;
+  background: var(--ds-surface-card); border-inline-start: 1px solid var(--ds-border); box-shadow: var(--ds-shadow-overlay);
+}
+.rooms-workspace[data-kun-process] > [data-room-workbench-resize] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-kun-fresh] .rooms-message-body { animation: kun-reply-in 120ms ease-out; }
+  .kun-turn-state[data-live]::before { animation: kun-activity 1.65s ease-in-out infinite; }
+}
+@keyframes kun-reply-in { from { opacity: .65; } to { opacity: 1; } }
+@keyframes kun-activity { 50% { opacity: .38; } }

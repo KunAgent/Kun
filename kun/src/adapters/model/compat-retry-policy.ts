@@ -31,14 +31,20 @@ export function retryDelayMs(
   return exponentialRetryDelayMs(initialDelayMs, attempt, options)
 }
 
+const DEFAULT_MAX_BACKOFF_MS = 30_000
+
 export function exponentialRetryDelayMs(
   initialDelayMs: number,
   attempt: number,
   options: { random?: () => number } = {}
 ): number {
-  const exponential = Math.min(600_000, initialDelayMs * 2 ** attempt)
-  if (exponential <= 0) return 0
-  return Math.round(exponential * (0.8 + (options.random?.() ?? Math.random()) * 0.4))
+  if (initialDelayMs <= 0) return 0
+  // Explicitly longer initial delays override the normal cap, but never grow further.
+  const cap = Math.min(600_000, Math.max(DEFAULT_MAX_BACKOFF_MS, initialDelayMs))
+  // Keep jitter active at the plateau without letting it exceed the cap.
+  const base = Math.min(cap, initialDelayMs * 2 ** attempt)
+  const jitter = 0.8 + (options.random?.() ?? Math.random()) * 0.4
+  return Math.min(cap, Math.round(base * jitter))
 }
 
 export function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {

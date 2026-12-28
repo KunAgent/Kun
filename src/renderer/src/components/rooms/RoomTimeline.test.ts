@@ -187,6 +187,24 @@ describe('RoomTimeline conversation interactions', () => {
     )
   })
 
+  it('keeps a 28px Kun scrollback during growth and only saves the settled anchor', async () => {
+    const kun = { ...room, conversationKind: 'user_agent', members: [{ ...member, participantAgentId: 'agent-default-kun' }] } as Room
+    await render({ room: kun })
+    scroll(572)
+    expect(storage.has('kun.rooms.anchor.room')).toBe(false)
+    api.request.mockClear()
+    scroller.scrollHeight += 120
+    await render({ messages: [message('one'), message('own', 2, { authorKind: 'user' }), message('two', 3)] })
+    expect(scroller.scrollTop).toBe(572)
+    expect(api.request).not.toHaveBeenCalled()
+    expect(button('Back to latest messages').children).toContain(i18n.t('roomsNewMessages', { ns: 'common', count: 1 }))
+    await act(async () => button('Back to latest messages').props.onClick())
+    expect(api.request).toHaveBeenCalledWith('/v1/rooms/room/read', 'POST', expect.objectContaining({ seq: 3 }))
+    act(() => renderer.unmount())
+    renderer = undefined!
+    expect(JSON.parse(storage.get('kun.rooms.anchor.room')!)).toMatchObject({ atBottom: true })
+  })
+
   it('does not pull a reader away from history or mark incoming messages read until returning to latest', async () => {
     await render()
     scroll(150)

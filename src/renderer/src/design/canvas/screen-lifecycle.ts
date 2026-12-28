@@ -1,6 +1,6 @@
 import { artifactDesignMdPath, artifactDirPath } from '../design-artifact-persistence'
 import { defaultDevicePresetForDesignTarget, defaultFrameSizeForDesignTarget } from '../design-context'
-import { prepareDesignPreviewFile } from '../design-preview-file'
+import { deferScreenPreview, prepareDesignPreviewFile } from '../design-preview-file'
 import { createDesignArtifactId } from '../design-types'
 import { useDesignWorkspaceStore } from '../design-workspace-store'
 import {
@@ -145,6 +145,8 @@ export function createLinkedHtmlScreen(
       }
     : resolveLinkedHtmlScreenGeometry(options)
 
+  const initial = { id: `${artifactId}-v1`, relativePath, createdAt, summary: options.brief?.trim() ?? '' }
+  if (options.preparePreview === false) deferScreenPreview(initial)
   state.upsertArtifact({
     id: artifactId,
     kind: 'html',
@@ -152,7 +154,7 @@ export function createLinkedHtmlScreen(
     relativePath,
     createdAt,
     updatedAt: createdAt,
-    versions: [{ id: `${artifactId}-v1`, relativePath, createdAt, summary: options.brief?.trim() ?? '' }],
+    versions: [initial],
     designMdPath,
     previewStatus: 'pending',
     node: {

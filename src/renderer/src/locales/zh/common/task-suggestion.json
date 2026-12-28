@@ -1,34 +1,34 @@
 {
   "taskSuggestion": {
-    "loading": "正在加载建议任务…",
+    "loading": "正在加载推荐任务…",
     "kicker": "建议任务 · 可并行",
-    "title": "{{count}} 个后续任务，互不依赖",
+    "title": "推荐任务",
     "status": {
       "pending": "待启动 {{count}} 项",
-      "progress": "已启动 {{started}} / {{total}}",
-      "countdown": "{{time}} 内无回应将全部启动",
+      "progress": "已完成 {{done}} / {{total}}",
+      "countdown": "{{time}} 后自动启动 {{count}} 项",
       "paused": "已暂停 · 不会自动启动",
       "settled": "{{count}} 个建议任务已结束"
     },
     "summary": {
-      "done": "{{count}} 完成",
+      "done": "{{count}} 项已完成",
       "live": "{{count}} 运行",
-      "failed": "{{count}} 未完成",
-      "startFailed": "{{count}} 无法启动",
-      "ignored": "{{count}} 已忽略"
+      "failed": "{{count}} 项未完成",
+      "startFailed": "{{count}} 项无法启动",
+      "ignored": "{{count}} 项已忽略"
     },
     "row": {
       "suggested": "等待启动",
       "starting": "正在启动…",
       "running": "运行中",
-      "runningFor": "运行中 · {{minutes}} 分钟",
+      "runningFor": "已运行 {{minutes}} 分钟",
       "waiting": "需要你处理",
       "done": "已完成",
       "failed": "未能完成",
       "cancelled": "已停止",
       "ignored": "已忽略",
       "here": "已在此对话继续",
-      "start_failed": "无法启动"
+      "start_failed": "启动失败"
     },
     "failure": {
       "disk_space": "磁盘空间不足",
@@ -43,14 +43,21 @@
       "startNow": "立即启动",
       "pause": "暂停",
       "resume": "继续倒计时",
-      "dismiss": "忽略",
-      "open": "打开",
+      "dismiss": "忽略全部",
+      "open": "打开会话",
       "viewResult": "查看结果",
       "retry": "重试",
-      "noWorktree": "不用工作树",
-      "more": "更多启动方式",
+      "noWorktree": "不用工作树重试",
+      "more": "更多操作",
       "details": "查看简报",
-      "hideDetails": "收起简报"
+      "hideDetails": "收起简报",
+      "changeRoute": "更改所选任务的 Agent 和模型",
+      "apply": "应用",
+      "collapse": "收起推荐任务",
+      "pauseToEdit": "暂停倒计时以编辑",
+      "select": "请选择任务",
+      "startOne": "启动 1 项",
+      "startSelected": "并行启动 {{count}} 项"
     },
     "menu": {
       "session": "新会话启动",
@@ -61,24 +68,27 @@
     },
     "brief": {
       "goal": "目标",
-      "scope": "范围",
-      "done": "完成标准",
+      "scope": "修改范围",
+      "done": "验收标准",
       "edit": "编辑简报",
       "save": "保存简报",
       "cancel": "取消",
       "copied": "已复制简报",
-      "listHint": "每行一项"
+      "listHint": "每行一项",
+      "title": "任务简报"
     },
     "options": {
       "worktree": "独立工作树",
-      "inheritContext": "带上本对话上下文"
+      "inheritContext": "继承会话上下文"
     },
     "meta": {
       "worktreeOn": "每个任务用独立工作树",
-      "worktreeOff": "任务共用当前代码目录",
-      "hint": "启动后每个任务成为本对话下的子会话，第一条消息就是任务简报。",
+      "worktreeOff": "当前工作区",
+      "hint": "每项在独立子会话中运行",
       "routeHint": "可为每个任务切换 Agent 和模型，修改后重新计时。",
-      "autoStarted": "无人回应，已按推荐自动启动"
+      "autoStarted": "无人回应，已按推荐自动启动",
+      "mixedWorktrees": "部分使用独立工作树",
+      "mixedRoutes": "多种配置"
     },
     "report": {
       "done": "子任务 {{index}} 已完成 · {{title}}",
@@ -86,9 +96,9 @@
       "cancelled": "子任务 {{index}} 已停止 · {{title}}",
       "open": "打开子会话",
       "dismiss": "收起",
-      "changedFiles": "{{count}} 个文件有改动",
+      "changedFiles": "修改了 {{count}} 个文件",
       "branch": "分支 {{branch}}",
-      "duration": "{{minutes}} 分钟",
+      "duration": "用时 {{minutes}} 分钟",
       "noSummary": "会话结束时没有留下总结。"
     },
     "session": {

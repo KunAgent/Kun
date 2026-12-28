@@ -37,6 +37,33 @@ const base = {
   attachmentIds: []
 }
 
+describe('TrajectoryInspector request timing', () => {
+  it.each(['running', 'completed'] as const)('shows Codex diagnostics for a %s request', async status => {
+    const record: TrajectoryRecord = {
+      ...base, status, id: 'request:r1', kind: 'llm_request', requestId: 'r1', attempt: 1,
+      attemptReason: 'initial', purpose: 'assistant', provider: 'test', model: 'model',
+      endpointFormat: 'responses', optionsAvailable: false, preview: ''
+    }
+    const loadDetail: typeof fetchTrajectoryDetail = async (_thread, recordId, section) => ({
+      schemaVersion: 2, recordId, section, state: 'available', truncated: false,
+      content: { codexTransfer: { strategy: 'http-fallback', reason: 'handshake_failed',
+        fullBytes: 920, sentBytes: 230, prepareMs: 0, connectMs: 125, compressMs: 4 } }
+    })
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(TrajectoryInspector, {
+        threadId: base.threadId, cell: null, request: deriveHarnessLayout([record]).requests[0]!,
+        parentRequest: null, width: null, onWidthChange: vi.fn(), onClose: vi.fn(),
+        onSelectParentRequest: vi.fn(), loadDetail
+      }))
+    })
+    await openTab(renderer, 'trajectorySection_timing')
+    const values = renderer.root.findAllByType('dd').map(row => row.children.join(''))
+    expect(values).toEqual(['http-fallback · handshake_failed', '230 / 920 B', '0 ms', '125 ms', '4 ms'])
+    await act(async () => renderer.unmount())
+  })
+})
+
 describe('TrajectoryInspector Raw and Source', () => {
   it('loads distinct sections and renders content blocks separately from provenance', async () => {
     const record: TrajectoryRecord = {

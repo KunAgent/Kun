@@ -588,9 +588,7 @@ export class MobileLinkService {
   }
   private peerAuthority(peer: string) {
     const grantId = [...this.grantPeers].find(([, controllerId]) => controllerId === peer)?.[0]
-    return { grantId, id: this.authorities.identity(this.authorizationId, peer, grantId),
-      purpose: this.authorities.purpose(peer, grantId),
-      syncKey: this.authorities.identity('', peer, grantId), scopes: this.authorities.scopes(peer, grantId) }
+    return this.authorities.peerAuthority(this.authorizationId, peer, grantId)
   }
   private permissionsChanged(peer: string) {
     this.deps.desktop?.authorityChanged(peer)

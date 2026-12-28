@@ -12,6 +12,7 @@ export type WorkAnnotationView = {
   quote: string
   resolved: boolean
   messages: WorkAnnotationMessageView[]
+  highlight?: boolean
   detached?: boolean
   busy?: boolean
   error?: string

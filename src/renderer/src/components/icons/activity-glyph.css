@@ -1,0 +1,33 @@
+.ds-activity-glyph {
+  flex: none;
+  display: block;
+  color: color-mix(in srgb, var(--ds-accent) 80%, var(--ds-text));
+  --kl-fill: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.ds-activity-glyph[data-activity-icon='working'] {
+  color: color-mix(in srgb, var(--ds-accent) 42%, var(--ds-text-muted));
+}
+
+.ds-activity-glyph[data-activity-icon='model'] {
+  color: var(--ds-text-muted);
+}
+
+.ds-activity-glyph[data-activity-icon='waiting'] {
+  color: color-mix(in srgb, var(--ds-warning) 78%, var(--ds-text));
+}
+
+.ds-activity-glyph[data-activity-icon='error'] { color: var(--ds-danger); }
+.ds-activity-glyph[data-activity-icon='done'] { color: var(--ds-success); }
+
+/* Only keyed tool changes in the live row move, never the list or decisions. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-turn-rose='working'] .ds-activity-glyph:not([data-activity-icon='working']) {
+    animation: ds-activity-enter 180ms ease-out;
+  }
+}
+
+@keyframes ds-activity-enter {
+  from { opacity: .5; transform: translateY(1px); }
+  to { opacity: 1; transform: translateY(0); }
+}

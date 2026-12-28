@@ -102,6 +102,61 @@ afterEach(() => {
 })
 
 describe('write editor group actions', () => {
+  it.each(['cancel', 'discard'] as const)('uses one desktop prompt for %s', async choice => {
+    const choose = vi.fn().mockResolvedValue(choice)
+    window.kunGui.chooseUnsaved = choose
+    useWriteWorkspaceStore.setState({ autoSaveEnabled: false })
+    const closed = await useWriteWorkspaceStore.getState().closeTab('primary', '/work/a.md')
+    expect(closed).toBe(choice === 'discard')
+    expect(choose).toHaveBeenCalledExactlyOnceWith(['/work/a.md'])
+    expect(window.kunGui.writeWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('does not discard a draft that changed during the desktop confirmation', async () => {
+    const path = '/work/a.md'
+    const decision = deferred<boolean>()
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(decision.promise)
+    window.kunGui.confirmDialog = confirm
+    useWriteWorkspaceStore.setState({ autoSaveEnabled: false })
+    const closing = useWriteWorkspaceStore.getState().closeTab('primary', path)
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ detail: path }))
+    useWriteWorkspaceStore.getState().setFileContent('newer unsaved draft')
+    decision.resolve(true)
+    await expect(closing).resolves.toBe(false)
+    expect(useWriteWorkspaceStore.getState()).toMatchObject({ activeFilePath: path, fileContent: 'newer unsaved draft' })
+    expect(window.kunGui.writeWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps a checked-save conflict visible and only overwrites the exact version reviewed', async () => {
+    const path = '/work/a.md'
+    const write = vi.mocked(window.kunGui.writeWorkspaceFile)
+    write.mockResolvedValueOnce({ ok: false, code: 'modified_on_disk', message: 'changed' })
+      .mockResolvedValueOnce({ ok: true, path, savedAt: 'now', mtimeMs: 2 })
+    window.kunGui.readWorkspaceFile = vi.fn().mockResolvedValue({ ok: true, path, content: 'external', truncated: false })
+    const store = useWriteWorkspaceStore.getState
+    await expect(store().flushSave('/work')).resolves.toBe(false)
+    expect(store().documentsByPath[path]).toMatchObject({ fileContent: 'draft a', saveStatus: 'error', reviewActive: true,
+      persistedContent: 'external', pendingAgentReview: { nextContent: 'external' } })
+    await expect(store().flushSave('/work')).resolves.toBe(false)
+    expect(write).toHaveBeenCalledTimes(1)
+    await expect(store().flushSave('/work', { resolveExternalConflict: 'keep-local' })).resolves.toBe(true)
+    expect(write).toHaveBeenLastCalledWith({ workspaceRoot: '/work', path, expectedContent: 'external', content: 'draft a' })
+    expect(store()).toMatchObject({ pendingAgentReview: null, reviewActive: false, saveStatus: 'saved', fileError: null })
+  })
+
+  it('never resolves a pending disk conflict by auto-saving on tab close', async () => {
+    const path = '/work/a.md'
+    useWriteWorkspaceStore.setState({
+      autoSaveEnabled: true, reviewActive: true,
+      pendingAgentReview: { workspaceRoot: '/work', filePath: path, documentEpoch: 1, nextContent: 'external' },
+      persistedContent: 'external'
+    })
+    await expect(useWriteWorkspaceStore.getState().closeTab('primary', path)).resolves.toBe(false)
+    expect(window.kunGui.writeWorkspaceFile).not.toHaveBeenCalled()
+    expect(useWriteWorkspaceStore.getState()).toMatchObject({ activeFilePath: path, fileContent: 'draft a', persistedContent: 'external' })
+  })
+
   it('does not apply a split ratio while the layout still has one group', () => {
     useWriteWorkspaceStore.getState().setSplitRatio(0.25)
     expect(useWriteWorkspaceStore.getState().editorLayout).toMatchObject({

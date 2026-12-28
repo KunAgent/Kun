@@ -99,7 +99,7 @@ export function AgentSoulQuickPanel({
         expectedRevision: agent.revision,
         instructions,
         workbench: nextWorkbench,
-        memory: { readEnabled: readMemory, captureEnabled: captureMemory }
+        memory: { ...agent.memory, readEnabled: readMemory, captureEnabled: captureMemory }
       })
       onAgentUpdated?.(res.agent)
       if (!initialAgent) loaded.refresh()

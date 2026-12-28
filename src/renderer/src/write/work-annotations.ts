@@ -43,6 +43,16 @@ function commit(record: WorkAnnotation, askKun: boolean): void {
   notifyAnnotationChange(record)
 }
 
+export async function highlightWorkSelection(document: WorkAnnotationDocument, anchor: WorkAnnotationAnchor): Promise<void> {
+  const id = crypto.randomUUID()
+  const now = new Date().toISOString()
+  const record = await mutateAnnotation(id, () => ({
+    ...normalizeAnnotationDocument(document), id, anchor, createdAt: now, updatedAt: now,
+    resolved: false, highlight: true, messages: []
+  }))
+  notifyAnnotationChange(record)
+}
+
 export async function createWorkAnnotation(document: WorkAnnotationDocument, anchor: WorkAnnotationAnchor, text: string,
   askKun = false, id: string = crypto.randomUUID()): Promise<WorkAnnotation> {
   const doc = normalizeAnnotationDocument(document)

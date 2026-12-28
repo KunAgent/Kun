@@ -5,7 +5,10 @@ import { Check, ChevronDown, History, Loader2 } from 'lucide-react'
 import { KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
+import type { ComposerSubscriptionQuotaRequest } from '@shared/composer-subscription-quota'
+import { harnessProfileKey, harnessProfileReady } from '@shared/harness-enablement'
 import { AgentIcon } from '../agent-icon'
+import { ComposerLocalAgents } from './ComposerLocalAgents'
 import { bodyZoom } from '../../lib/body-zoom'
 import { harnessConnectionPresentation } from '../../lib/harness-connection-presentation'
 import { harnessRowUnavailableDetail, harnessRowAvailable } from '../../store/harness-store'
@@ -23,7 +26,11 @@ export type ComposerAgentModeControls = {
   credentialMode?: string
   /** Selected account/provider id of the executing Agent (used for multi-account Cursor quota). */
   providerId?: string
+  /** Share the composer's exact account and workspace rather than a default login. */
+  quotaSelection?: ComposerSubscriptionQuotaRequest
   rows: AdeHarnessRow[]
+  /** Only the main desktop composer may offer a new local connection. */
+  discoverLocalAgents?: boolean
   loading: boolean
   /** The active thread's full scope, primary first (host-resolved mirror). */
   workspaceRoots?: string[]
@@ -38,7 +45,7 @@ export type ComposerAgentModeControls = {
 
 /** Kun's surfaces: Code offers Code and Design, Work offers Work. */
 export type AgentModeSurface = ComposerTaskSurface | 'write'
-type Selection = { harnessId: string; label: string; surface: AgentModeSurface }
+type Selection = { harnessId: string; label: string; surface: AgentModeSurface; localLogin?: boolean }
 const MENU_WIDTH = 288
 
 /** Agent identity and Kun's next-turn surface share one entry; Kun has a single mode so it shows as plain "Kun". */
@@ -93,7 +100,13 @@ export function FloatingComposerAgentModePicker({
   )
   const selectionAvailable = (selection: Selection): boolean => {
     const row = controls.rows.find((entry) => entry.definition.id === selection.harnessId)
-    return row ? harnessConnectionPresentation(row).code === null : selection.harnessId === 'kun'
+    if (!row) return selection.harnessId === 'kun'
+    // A confirmation may outlive the account that initiated the switch.
+    if (selection.localLogin) {
+      const profile = { harnessId: selection.harnessId, credentialMode: 'native-login' as const }
+      return harnessProfileReady(row, profile) && row.enabledProfiles?.every((entry) => harnessProfileKey(entry) === harnessProfileKey(profile)) === true
+    }
+    return harnessConnectionPresentation(row).code === null
   }
 
   useEffect(() => { close() }, [close, controls.contextKey, controls.harnessId, disabled])
@@ -273,6 +286,8 @@ export function FloatingComposerAgentModePicker({
               )
             })}
           </div>
+          {controls.discoverLocalAgents ? <ComposerLocalAgents key={controls.contextKey} controls={controls} onClose={close}
+            onReady={(row) => select({ harnessId: row.definition.id, surface: surface === 'write' ? 'write' : 'code', label: row.definition.displayName, localLogin: true })} /> : null}
           <div className="mt-1 border-t border-ds-border-muted pt-1">
             {controls.onContinueLocalSession ? (
               <button type="button" role="menuitem" tabIndex={-1} data-continue-local-session onClick={() => { close(); controls.onContinueLocalSession?.() }}

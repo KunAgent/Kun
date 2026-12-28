@@ -1,3 +1,4 @@
+import { HistorySourceError } from '../../history/codex-jsonl.js'
 import { OpenCodeSourceKindSchema } from '../../contracts/history-reference.js'
 import { z } from 'zod'
 import {
@@ -22,8 +23,11 @@ const SourcePageSchema = PageSchema.extend({
 }).strict().refine((value) => value.contentOffset === undefined || Boolean(value.itemId), {
   message: 'contentOffset requires an itemId'
 })
-const PreviewSchema = PathSchema.extend(PageSchema.shape)
+const PreviewSchema = PathSchema.extend({ ...PageSchema.shape,
+  previewId: z.string().min(1).max(128).optional(), cutoffStart: z.number().int().nonnegative().optional()
+})
 const DiscoverySchema = z.object({
+  recent: z.literal('true').transform(() => true).optional(),
   cwd: z.string().min(1).optional(), query: z.string().max(512).optional(),
   after: z.string().datetime().optional(), before: z.string().datetime().optional(),
   includeArchived: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
@@ -51,6 +55,9 @@ export function registerHistoryReferenceRoutes(router: Router, runtime: ServerRu
       } catch (error) {
         if (error instanceof HistoryBodyError) return error.response
         if (error instanceof z.ZodError) return ERRORS.validation('Invalid history request', error.issues)
+        if (error instanceof HistorySourceError && error.status === 'changed') {
+          return jsonResponse({ code: 'history_source_changed', message: error.message }, 409)
+        }
         if (error instanceof HistoryReferenceError) return jsonResponse({
           code: error.code, message: error.message
         }, error.statusCode)
@@ -71,18 +78,18 @@ export function registerHistoryReferenceRoutes(router: Router, runtime: ServerRu
     sessions: await history.discover(DiscoverySchema.parse(Object.fromEntries(new URL(request.url).searchParams)))
   }))
   add('POST', '/v1/history-sources/codex/preview', async (history, request) =>
-    history.preview(PreviewSchema.parse(await readBody(request))))
+    history.preview(PreviewSchema.parse(await readBody(request)), 'codex', request.signal))
   add('GET', '/v1/history-sources/claude-code/sessions', async (history, request) => ({
     sessions: await history.discover(DiscoverySchema.parse(Object.fromEntries(new URL(request.url).searchParams)), 'claude-code')
   }))
   add('POST', '/v1/history-sources/claude-code/preview', async (history, request) =>
-    history.preview(PreviewSchema.parse(await readBody(request)), 'claude-code'))
+    history.preview(PreviewSchema.parse(await readBody(request)), 'claude-code', request.signal))
   add('GET', '/v1/history-sources/opencode/sessions', async (history, request) => ({
     sessions: await history.discover(DiscoverySchema.extend({ path: z.string().min(1).optional(), sourceKind: OpenCodeSourceKindSchema.optional() })
       .parse(Object.fromEntries(new URL(request.url).searchParams)), 'opencode')
   }))
   add('POST', '/v1/history-sources/opencode/preview', async (history, request) => history.preview(
-    PreviewSchema.extend({ sessionId: z.string().min(1).optional(), sourceKind: OpenCodeSourceKindSchema.optional() }).parse(await readBody(request)), 'opencode'))
+    PreviewSchema.extend({ sessionId: z.string().min(1).optional(), sourceKind: OpenCodeSourceKindSchema.optional() }).parse(await readBody(request)), 'opencode', request.signal))
   add('POST', '/v1/threads/reference-branches', async (history, request) =>
     history.createBranch(CreateReferenceBranchSchema.parse(await readBody(request))))
   add('GET', '/v1/history-sources/:id/timeline', async (history, request, context) => {

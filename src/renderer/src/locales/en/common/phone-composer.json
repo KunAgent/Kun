@@ -651,6 +651,7 @@
   "conversationExportDocumentSources": "Sources",
   "conversationExportDocumentAttachment": "Attachment",
   "copySuccess": "Copied",
+  "copyRetryHint": "Copy failed. Select again to retry.",
   "copyFailed": "Copy failed",
   "interrupt": "Stop",
   "toolCancel": "Stop tool",

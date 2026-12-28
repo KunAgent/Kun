@@ -40,6 +40,7 @@ export type ModelStepServiceDeps = {
   toolArgumentRepair?: { maxStringBytes?: number }
   turnLimits?: TurnLimitsConfig
   finalAnswerOnlyStep?: number
+  fastContextTasks?: readonly import('../delegation/fast-context-evidence.js').FastContextTask[]
   readOnlyChild?: boolean
   modelRouting: ModelRoutingService
   budgetGate: TurnBudgetGate
@@ -80,11 +81,11 @@ export type ModelStepServiceDeps = {
    * ADE manager turn context: bounded per-turn block for
    * `workspaceMode === 'ade'` Kun-harness manager turns, never prefix.
    */
-  adeManagerContext?: (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined>
+  adeManagerContext?: import('../ade/manager-context.js').ManagerContextResolver
   /** Suggestion cards owned by the thread: bounded per-turn block, never prefix. */
   taskSuggestionContext?: (input: { threadId: string }) => Promise<string | undefined>
-  /** Dispatch ladder + role ownership block for top-level native conversations. */
-  delegationContext?: (input: { threadId: string; workspace?: string; surface?: 'code' | 'write' | 'design' }) => Promise<string | undefined>
+  /** Role ownership hints for top-level native conversations. */
+  delegationContext?: (input: import('../delegation/delegation-context.js').DelegationContextRequest) => Promise<string | undefined>
   awaitWorkspaceCheckpoint?: (
     checkpointRequestId: string,
     signal: AbortSignal

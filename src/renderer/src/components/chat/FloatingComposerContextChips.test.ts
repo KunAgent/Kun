@@ -63,6 +63,43 @@ describe('FloatingComposerContextChips', () => {
     expect(onRemove).toHaveBeenCalledWith(quoteChip.id)
   })
 
+  it('clamps long reply quotes without overriding the clamp display and scrolls only when expanded', async () => {
+    const text = 'A long reply\n\n'.repeat(60) + 'x'.repeat(700)
+    const chip: DesignComposerContext = {
+      id: 'quote-1',
+      kind: 'message-quote',
+      label: 'assistant',
+      removable: true,
+      messageQuote: { text, role: 'assistant', truncated: false }
+    }
+    const onRemove = vi.fn()
+    await act(async () => {
+      renderer = create(createElement(FloatingComposerContextChips, {
+        chips: [chip], onRemove, t: (key) => key
+      }))
+    })
+
+    const toggle = renderer!.root.findByProps({ title: 'messageQuoteExpand' })
+    const previewClasses = (): string[] => toggle.find(
+      node => node.type === 'span' && node.children[0] === text
+    ).props.className.split(/\s+/)
+    const collapsed = previewClasses()
+    expect(toggle.props['aria-expanded']).toBe(false)
+    expect(collapsed).toContain('line-clamp-2')
+    expect(collapsed).not.toContain('block')
+    expect(collapsed).toContain('max-h-[2lh]')
+
+    await act(async () => toggle.props.onClick())
+    expect(toggle.props['aria-expanded']).toBe(true)
+    expect(previewClasses()).toEqual(expect.arrayContaining(['block', 'max-h-44', 'overflow-y-auto']))
+    expect(previewClasses()).not.toContain('line-clamp-2')
+
+    await act(async () => toggle.props.onClick())
+    expect(previewClasses()).toEqual(collapsed)
+    await act(async () => renderer!.root.findByProps({ 'aria-label': 'messageQuoteRemove' }).props.onClick())
+    expect(onRemove).toHaveBeenCalledWith(chip.id)
+  })
+
   it('renders tray reference chips and reveals their hover preview card', async () => {
     const onRemove = vi.fn()
     const trayChip: DesignComposerContext = {

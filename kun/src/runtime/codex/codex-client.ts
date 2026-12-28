@@ -9,7 +9,7 @@
 import { KUN_VERSION } from '../../version.js'
 import { bindTurnMutationContext } from '../../manager/turn-mutation-context.js'
 import type { HarnessProcess } from '../../session/harness-process.js'
-import { JsonlTransport } from '../../session/jsonl-transport.js'
+import { type JsonlCloseHandler, JsonlCloseSignal, JsonlTransport } from '../../session/jsonl-transport.js'
 import {
   JsonRpcPeer,
   type JsonRpcRequestHandler,
@@ -65,6 +65,7 @@ export type CodexClientOptions = {
 export class CodexClient {
   readonly process: HarnessProcess
   private readonly peer: JsonRpcPeer
+  private readonly closure: JsonlCloseSignal
   private readonly debug?: CodexDebugLog
   private readonly notificationHandlers = new Map<
     string,
@@ -74,12 +75,16 @@ export class CodexClient {
   constructor(options: CodexClientOptions) {
     this.process = options.process
     this.debug = options.debug
-    this.peer =
-      options.peer ??
-      new JsonRpcPeer(new JsonlTransport(this.process), {
-        diagnostic: (summary) =>
-          this.debug?.({ direction: 'note', summary })
+    if (options.peer) {
+      this.peer = options.peer
+      this.closure = new JsonlCloseSignal(this.process)
+    } else {
+      const transport = new JsonlTransport(this.process)
+      this.closure = transport.closure
+      this.peer = new JsonRpcPeer(transport, {
+        diagnostic: (summary) => this.debug?.({ direction: 'note', summary })
       })
+    }
     this.peer.onNotification((method, params) => {
       this.debug?.({
         direction: 'in',
@@ -322,7 +327,12 @@ export class CodexClient {
     await this.request(CODEX_CLIENT_METHODS.accountLoginCancel, { loginId })
   }
 
+  onClose(listener: JsonlCloseHandler): () => void {
+    return this.closure.onClose(listener)
+  }
+
   async close(): Promise<void> {
+    this.closure.close()
     await this.peer.close()
     await this.process.stop()
   }

@@ -55,12 +55,13 @@ const description = [
   'Use it when the user benefits from seeing or manipulating something: parameter explorers, simulations,',
   'algorithm step-throughs, interactive charts, calculators, or UI mockups with design alternatives.',
   'Do not use it for plain tables (Markdown), static diagrams (Mermaid), simple structured charts (render_chart when available),',
-  'or for requests to change project files, websites or components (edit the project instead).',
+  'or as a substitute for editing project files. For project work, only render a widget when it serves the requested deliverable,',
+  'such as a requested interactive preview or republishing an edited widget. Never spend a step on a bonus demonstration.',
   'The fragment runs in an isolated page with no network access except static libraries from cdn.jsdelivr.net,',
   'cdnjs.cloudflare.com, unpkg.com and esm.sh (d3@7.9.0, echarts@5.6.0 and lucide@0.544.0 load offline).',
   'Use theme CSS variables (--foreground, --muted-foreground, --card, --border, --brand, --viz-series-1..6) instead of fixed colors.',
   'The page API is window.kun: widgetState (saved snapshot or null), setWidgetState({ modelContent, privateContent }) to',
-  'remember choices (16 KiB; only modelContent is shared with you on the next user message),',
+  'remember choices (16 KiB; prefer privateContent, Code does not attach state to messages automatically),',
   'sendFollowUpMessage({ prompt, title }) to ask a follow-up from a user click, and the "kun:set_globals" window event.',
   'Afterwards, give at most a short conclusion in text; never describe the HTML or say a widget was created.'
 ].join(' ')

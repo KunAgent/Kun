@@ -13,6 +13,7 @@ vi.mock('./agent-permission-snapshot.js', () => ({ freezeAgentPermissions: vi.fn
 vi.mock('../rooms/room-store.js', () => ({ RoomStoreConflictError: class extends Error {} }))
 vi.mock('../rooms/room-service.js', () => ({ roomFingerprint: JSON.stringify }))
 vi.mock('./agent-direct-runner.js', () => ({ agentWorkspace: vi.fn() }))
+vi.mock('./agent-direct-recovery.js', () => ({ directRecovery: vi.fn() }))
 vi.mock('./agent-identity-service.js', () => ({ agentStableId: vi.fn() }))
 
 describe.each([

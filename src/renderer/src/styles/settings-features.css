@@ -44,14 +44,23 @@
   opacity: 1;
 }
 
-/* A closed reveal must not add a second divider line inside divide-y card bodies. */
-.ds-settings-surface .ds-settings-reveal[data-open='false'] {
-  border-top-width: 0 !important;
-}
-
 .ds-settings-reveal-inner {
   min-block-size: 0;
   overflow: hidden;
+}
+
+/* The first dependent field belongs to the switch above it. Indent the
+   label side only so controls still share a common trailing edge. */
+.ds-settings-surface .ds-setting-row + .ds-settings-reveal > .ds-settings-reveal-inner > .ds-setting-row {
+  padding-inline-start: 1.75rem;
+}
+
+.ds-settings-surface .ds-setting-row + .ds-settings-reveal > .ds-settings-reveal-inner > .ds-setting-row:first-child {
+  padding-block-start: 0.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-settings-reveal { transition: none; }
 }
 
 /* ---------- Feature cards (Labs) ---------- */
@@ -74,7 +83,7 @@
   display: flex;
   align-items: center;
   gap: 0.875rem;
-  padding: 0.875rem 1.125rem;
+  padding: 0.75rem 1.125rem;
 }
 
 .ds-settings-feature-title {
@@ -83,9 +92,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.35;
   color: var(--ds-text);
 }
 
@@ -94,9 +100,9 @@
   border-radius: 9999px;
   background: color-mix(in srgb, var(--ds-success) 13%, transparent);
   color: color-mix(in srgb, var(--ds-success) 82%, var(--ds-text));
-  font-size: 0.625rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: var(--kun-type-micro);
+  line-height: var(--kun-leading-micro);
+  font-weight: 500;
   opacity: 0;
   transform: scale(0.85);
   transition:
@@ -107,13 +113,6 @@
 .ds-settings-feature[data-enabled='true'] .ds-settings-feature-badge {
   opacity: 1;
   transform: none;
-}
-
-.ds-settings-feature-description {
-  margin-top: 0.1875rem;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--ds-text-muted);
 }
 
 /* Indented under the title, on a soft well, so it reads as "settings of this feature". */

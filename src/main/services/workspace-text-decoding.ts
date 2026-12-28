@@ -1,3 +1,4 @@
+import iconv from 'iconv-lite'
 import type { WorkspaceTextEncoding } from '../../shared/workspace-file'
 
 export type DecodedWorkspaceText = {
@@ -8,6 +9,8 @@ export type DecodedWorkspaceText = {
 type DecodeOptions = {
   /** Reopen with this encoding instead of detecting one. */
   forced?: WorkspaceTextEncoding
+  /** Open editor's decoder, advisory only for a new revision lacking a BOM. */
+  preferred?: WorkspaceTextEncoding
   /** The bytes are a head slice, so a trailing multi-byte sequence may be cut. */
   truncated?: boolean
 }
@@ -136,7 +139,10 @@ export function scanUtf8(bytes: Uint8Array): { invalid: number; multibyte: numbe
 }
 
 function decodeWith(encoding: WorkspaceTextEncoding, bytes: Uint8Array, fatal = false): string {
-  return new TextDecoder(DECODER_LABELS[encoding], { fatal, ignoreBOM: false }).decode(bytes)
+  // Some Node/Electron builds decode Windows-1252 as Latin-1 (notably € and smart quotes).
+  if (encoding === 'windows-1252') return iconv.decode(Buffer.from(bytes), encoding)
+  // The caller already consumed the file BOM. A second U+FEFF belongs to the text.
+  return new TextDecoder(DECODER_LABELS[encoding], { fatal, ignoreBOM: true }).decode(bytes)
 }
 
 function tryDecode(encoding: WorkspaceTextEncoding, bytes: Uint8Array): string | null {
@@ -179,6 +185,14 @@ export function decodeWorkspaceText(
   const utf16 = guessUtf16WithoutBom(bytes)
   if (utf16) return { text: decodeWith(utf16, evenLength(bytes)), encoding: utf16 }
 
+  const preferred = options.preferred
+  // Short UTF-16 may have too few pairs for the general-purpose detector.
+  // Never reinterpret a new, ordinary UTF-8 file as pairs of UTF-16 bytes.
+  if ((preferred === 'utf-16le' || preferred === 'utf-16be') && bytes.length % 2 === 0 &&
+      (bytes.includes(0) || scanUtf8(bytes).invalid > 0)) {
+    const text = tryDecode(preferred, bytes)
+    if (text && looksLikeText(text)) return { text, encoding: preferred }
+  }
   if (isProbablyBinary(bytes)) return null
 
   const body = options.truncated ? trimIncompleteUtf8Tail(bytes) : bytes
@@ -187,10 +201,41 @@ export function decodeWorkspaceText(
     return { text: decodeWith('utf-8', body), encoding: 'utf-8' }
   }
 
+  if (preferred && !preferred.startsWith('utf-') && !options.truncated) {
+    const text = tryDecode(preferred, bytes)
+    if (text !== null && iconv.encode(text, preferred).equals(bytes)) return { text, encoding: preferred }
+  }
+
   // A cut head may end inside a 2- or 4-byte GB18030 sequence.
   for (let cut = 0; cut <= (options.truncated ? 3 : 0) && cut < bytes.length; cut += 1) {
     const gb18030 = tryDecode('gb18030', bytes.subarray(0, bytes.length - cut))
     if (gb18030 !== null) return { text: gb18030, encoding: 'gb18030' }
   }
   return { text: decodeWith('windows-1252', bytes), encoding: 'windows-1252' }
+}
+
+/** Preserve the original BOM and encoding, or refuse the checked write before staging it. */
+export function encodeCheckedWorkspaceText(
+  bytes: Buffer, expected: string, content: string, expectedEncoding?: WorkspaceTextEncoding, convertToUtf8 = false
+): { bytes: Buffer; encoding: WorkspaceTextEncoding } | 'modified_on_disk' | 'encoding_error' {
+  const bom = detectTextBom(bytes)
+  if (bom && expectedEncoding && bom.encoding !== expectedEncoding) return 'modified_on_disk'
+  const decoded = decodeWorkspaceText(bytes, { forced: expectedEncoding })
+  if (!decoded || decoded.text !== expected) return 'modified_on_disk'
+  const encoding = decoded.encoding
+  const prefix = bytes.subarray(0, bom?.length ?? 0)
+  const body = bytes.subarray(prefix.length)
+  const encode = (text: string): Buffer => encoding === 'utf-8' ? Buffer.from(text) : iconv.encode(text, encoding)
+  // A tolerant preview may contain replacement characters. Never write those
+  // back over unknown bytes or silently substitute '?' for unsupported edits.
+  if (!encode(expected).equals(body)) return 'encoding_error'
+  const target = convertToUtf8 ? 'utf-8' : encoding
+  const next = convertToUtf8 ? Buffer.from(content) : encode(content)
+  if (tryDecode(target, next) !== content) return 'encoding_error'
+  let header = convertToUtf8 ? Buffer.alloc(0) : prefix
+  // If U+FEFF is part of the text, a reader must not discard it as the BOM.
+  if (!header.length && content.startsWith('\ufeff') && target.startsWith('utf-')) {
+    header = iconv.encode('\ufeff', target)
+  }
+  return { bytes: header.length ? Buffer.concat([header, next]) : next, encoding: target }
 }

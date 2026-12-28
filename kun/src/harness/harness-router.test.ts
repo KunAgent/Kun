@@ -41,6 +41,17 @@ const makeRouter = (over: Partial<ConstructorParameters<typeof HarnessRouter>[0]
   })
 
 describe('HarnessRouter', () => {
+  it.each(['gemini-cli', 'qwen-code', 'kiro', 'muse', 'kilo-code', 'auggie'])(
+    'routes %s through ACP only after explicit native profile enablement', (harnessId) => {
+      const profile = { harnessId, credentialMode: 'native-login' as const }
+      const request = turn({ ...profile, providerId: undefined, model: 'default' })
+      const router = makeRouter({ runtimes: () => ({ acp: stubRuntime() }) })
+      expect(router.resolve(thread(), request).ok).toBe(false)
+      const enabled = makeRouter({ catalog: new HarnessCatalog({ enabledProfiles: () => [profile] }),
+        runtimes: () => ({ acp: stubRuntime() }) })
+      expect(enabled.resolve(thread(), request)).toMatchObject({ ok: true, resolved: { route: profile } })
+    })
+
   it('routes OpenCode2 through ACP without borrowing V1 consent', () => {
     const runtime = stubRuntime()
     const router = makeRouter({ catalog: new HarnessCatalog({ custom: () => [], enabledProfiles: () => [

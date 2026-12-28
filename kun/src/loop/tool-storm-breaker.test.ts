@@ -12,6 +12,22 @@ function result(isError: boolean, output: unknown = {}) {
 }
 
 describe('ToolStormBreaker', () => {
+  it('routes identical timed-out Fast Context requests to local fallback, never a revised question', () => {
+    const breaker = new ToolStormBreaker()
+    const call = { ...noteCall, toolName: 'fast_context', arguments: { tasks: [{ query: 'where is the router?' }] } }
+    const record = (category: string) => breaker.recordResult(call, { approved: true, item: makeToolResultItem({
+      id: 'r', threadId: 'thread', turnId: 'turn', callId: 'note', toolName: call.toolName, isError: true,
+      output: { status: 'failed', launcher: 'fast_context', failure: { category } }
+    }) })
+    record('validation')
+    expect(breaker.inspect(call).suppress).toBe(false)
+    record('timeout')
+    expect(breaker.inspect({ ...call, callId: 'retry' })).toMatchObject({ suppress: true, reason: expect.stringContaining('repo_map') })
+    expect(breaker.inspect({ ...call, arguments: { ...call.arguments, hintPaths: ['src/routes'] } }).suppress).toBe(false)
+    breaker.reset()
+    expect(breaker.inspect(call).suppress).toBe(false)
+  })
+
   it('bounds actual failures, ignoring call IDs and object key order', () => {
     const breaker = new ToolStormBreaker()
     for (let i = 0; i < 3; i++) {

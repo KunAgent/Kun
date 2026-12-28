@@ -1,5 +1,32 @@
 import type { TurnItem } from '../contracts/items.js'
 
+function pairManagedInvestigations(items: TurnItem[]): TurnItem[] {
+  const managed = (item: TurnItem): item is Extract<TurnItem, { kind: 'tool_call' | 'tool_result' }> => (item.kind === 'tool_call' || item.kind === 'tool_result') &&
+    item.toolName === 'delegate_task' && typeof item.callId === 'string' && item.callId.startsWith('call_kun_ultra_')
+  if (!items.some(managed)) return items
+  const pairs = new Map<string, { call?: TurnItem; result?: TurnItem; duplicate?: boolean }>()
+  for (const item of items) {
+    if (!managed(item)) continue
+    const key = `${item.turnId}:${item.callId}`
+    const pair = pairs.get(key) ?? {}
+    const field = item.kind === 'tool_call' ? 'call' : 'result'
+    if (pair[field] || (field === 'result' && !pair.call)) pair.duplicate = true
+    pair[field] = item
+    pairs.set(key, pair)
+  }
+  const projected: TurnItem[] = []
+  for (const item of items) {
+    if (!managed(item)) { projected.push(item); continue }
+    if (item.kind !== 'tool_call') continue
+    const pair = pairs.get(`${item.turnId}:${item.callId}`)!
+    if (!pair.duplicate && pair.result && item.threadId === pair.result.threadId &&
+        isTerminalToolStatus(item.status) && isTerminalToolStatus(pair.result.status)) {
+      projected.push(item, pair.result)
+    }
+  }
+  return projected.length === items.length && projected.every((item, i) => item === items[i]) ? items : projected
+}
+
 /**
  * Repairs persisted turn items into a model-sendable history shape.
  *
@@ -11,6 +38,17 @@ import type { TurnItem } from '../contracts/items.js'
  * fail-closed.
  */
 export function repairModelHistoryItems(items: TurnItem[]): TurnItem[] {
+  const projected = pairManagedInvestigations(items)
+  const repaired = repairAtomicGroups(projected)
+  // Session healing may remove incomplete calls, but must not rewrite the
+  // chronology of valid interleaved results on disk or in a cloned thread.
+  if (projected === items) return repaired
+  if (repaired.length === items.length) return items
+  const kept = new Set(repaired)
+  return items.filter(item => kept.has(item))
+}
+
+function repairAtomicGroups(items: TurnItem[]): TurnItem[] {
   const keptIndexes = new Set<number>()
   const droppedAssistantRoundIndexes = new Set<number>()
 
@@ -63,7 +101,8 @@ export function repairModelHistoryItems(items: TurnItem[]): TurnItem[] {
  * the compatibility boundary for model requests only.
  */
 export function repairModelHistoryItemsForModel(items: TurnItem[]): TurnItem[] {
-  const repaired = repairModelHistoryItems(items)
+  // Only the provider view moves independent host results to their call sites.
+  const repaired = repairAtomicGroups(pairManagedInvestigations(items))
   const legacyInvalidCallIds = new Set(
     repaired.flatMap((item) =>
       isLegacyInvalidBrowserUseCall(item) ? [item.callId] : [])

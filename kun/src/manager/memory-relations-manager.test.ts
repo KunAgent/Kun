@@ -30,6 +30,17 @@ async function fixture() {
   return { root, dataDir, owner, server, connection }
 }
 
+it('answers empty projections without a Manager connection and still validates the request', async () => {
+  const offline = {} as ServiceManagerConnection
+  const request = { purpose: 'injection' as const, selected: [], access: {}, remainingCharacters: 0 }
+  const live = new ManagerRemoteMemoryStore(offline, MemoryCapabilityConfig.parse({ enabled: true, relationContextEnabled: true }))
+  const off = new ManagerRemoteMemoryStore(offline, MemoryCapabilityConfig.parse({ enabled: true }))
+  await expect(live.relationContext(request)).resolves.toMatchObject({ state: 'ready', automaticEnabled: true })
+  await expect(off.relationContext(request)).resolves.toMatchObject({ state: 'disabled' })
+  await expect(off.relationContext({ ...request, purpose: 'preview' })).resolves.toMatchObject({ state: 'ready', automaticEnabled: false })
+  await expect(live.relationContext({ ...request, remainingCharacters: -1 })).rejects.toThrow()
+})
+
 it('round-trips relation review through the Manager owner and scrubs erased endpoints', async () => {
   const { root, owner, server, connection } = await fixture()
   try {

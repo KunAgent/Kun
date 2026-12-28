@@ -16,7 +16,8 @@ import {
   ChevronRight,
   CircleAlert,
   Copy,
-  Lock
+  Lock,
+  Search
 } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import { AssistantMarkdown } from './AssistantMarkdown'
@@ -34,6 +35,7 @@ import {
   type ParsedFastContextOutput
 } from './fast-context-view-model'
 import { isTerminal, subagentStatusText, useOnScreen, type CardStatus, type FastContextEvidencePack } from './subagent-call-card-support'
+import { useTimelineRowState } from './timeline-row-state'
 import { useFastContextSteps } from './use-fast-context-steps'
 import './fast-context-card.css'
 
@@ -53,12 +55,13 @@ export type FastContextAcpView = {
 }
 
 export function FastContextCallCard({
-  childId, status, onOpenChild, inGroup, title, query, summary, error, activity, pack, rawDetail, rawMeta, inputTasks, acp, model, elapsed, durationMs, stepCount, t
+  childId, status, onOpenChild, inGroup, portrait, title, query, summary, error, activity, pack, rawDetail, rawMeta, inputTasks, acp, model, elapsed, durationMs, stepCount, t
 }: {
   childId?: string
   status: CardStatus
   onOpenChild: () => void
   inGroup: boolean
+  portrait?: ReactElement
   title: string
   query?: string
   summary?: string
@@ -79,7 +82,7 @@ export function FastContextCallCard({
   const awaitingApproval = Boolean(acp && status === 'awaiting-permission')
   const active = !isTerminal(status) || returning
 
-  const [cardOpen, setCardOpen] = useState(true)
+  const [cardOpenOverride, setCardOpenOverride] = useTimelineRowState<boolean | undefined>(`fastContextOpen:${childId ?? title}`, undefined)
   const [settledStepsOpen, setSettledStepsOpen] = useState<boolean>()
   const [rawOpenOverride, setRawOpenOverride] = useState<boolean>()
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -96,6 +99,9 @@ export function FastContextCallCard({
     }),
     [rawDetail, pack, summary, error, acp?.rawOutput]
   )
+  // A settled retrieval folds to one line. Anything the user may need to act on
+  // (failure, cancellation, unreadable output) stays open until they close it.
+  const cardOpen = cardOpenOverride ?? (active || status !== 'done' || parsed.kind === 'fallback' || Boolean(parsed.error))
   const liveMetaBatch = useMemo(
     () => (active ? parseFastContextLiveMetadata(rawMeta, !returning) : undefined),
     [active, rawMeta, returning]
@@ -337,21 +343,20 @@ export function FastContextCallCard({
       statusHiddenText = statusLabel
     }
   } else if (hasEvidence) {
-    if (isPartial && !cardOpen) {
-      visiblePrimaryMeta = (
-        <span className="ds-fc-meta-badge ds-fc-meta-warn" data-testid="fast-context-status">{statusLabel}</span>
-      )
-    } else {
-      statusHiddenText = statusLabel
-      visiblePrimaryMeta = (
+    if (!isPartial || cardOpen) statusHiddenText = statusLabel
+    visiblePrimaryMeta = (
+      <>
         <span data-testid="fast-context-file-count">
           {t('fastContextOpFiles', {
             count: fileCount,
             defaultValue: fileCount === 1 ? '{{count}} file' : '{{count}} files'
           })}
         </span>
-      )
-    }
+        {isPartial && !cardOpen ? (
+          <span className="ds-fc-meta-badge ds-fc-meta-warn ds-fc-meta-partial" data-testid="fast-context-status">{statusLabel}</span>
+        ) : null}
+      </>
+    )
   } else if (isNoMatches) {
     statusHiddenText = statusLabel
     visiblePrimaryMeta = (
@@ -384,12 +389,13 @@ export function FastContextCallCard({
           aria-expanded={cardOpen}
           aria-label={cardToggleLabel}
           aria-describedby={tipOpen && fullQueryTooltip && typeof document !== 'undefined' ? queryTipId : undefined}
-          onClick={() => setCardOpen((value) => !value)}
+          onClick={() => setCardOpenOverride(!cardOpen)}
           onFocus={tipHandlers.onTriggerFocus}
           onBlur={tipHandlers.onTriggerBlur}
           data-testid="fast-context-card-toggle"
         >
-          <span className="ds-fc-brand">Fast Context</span>
+          {portrait ?? <Search size={14} className="ds-fc-head-icon" aria-hidden="true" />}
+          <span className={taskTitle ? 'sr-only' : 'ds-fc-brand'}>Fast Context</span>
           {taskTitle ? (
             <span
               ref={queryRef}

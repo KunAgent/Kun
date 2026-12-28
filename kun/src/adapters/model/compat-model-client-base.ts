@@ -1,6 +1,7 @@
-import { kunAgentTransfer } from '../../ports/model-client.js'
+import { kunAgentTransfer, kunUltraMode, kunWireTiming } from '../../ports/model-client.js'
+import { capabilityFieldKnown } from '../../contracts/model-metadata-evidence.js'
 import { beforeGenerationRefusal } from './codex-socket.js'
-import { CodexTransport, compressCodexHttpBody } from './codex-transport.js'
+import { CodexTransport, codexHttpDispatcher, compressCodexHttpBody, isCodexAgentRequest } from './codex-transport.js'
 import { codexHttpRecoveryResponse } from './codex-http-recovery.js'
 import { fitModelRequestOutput } from './model-request-capacity.js'
 import { modelInputHasNoTextBound } from './model-input-bound.js'
@@ -35,7 +36,7 @@ import {
   requiresReasoningRoundTrip
 } from './compat-request-builder.js'
 import type { CompatModelClientConfig, ChatMessage, CompatPostResult } from './compat-model-types.js'
-import { isCodexEndpoint, ignoreModelTraceFailure, normalizeModelStreamLimits, normalizeStreamIdleTimeoutMs } from './compat-model-support.js'
+import { isCodexEndpoint, normalizeCodexResponsesUrl, ignoreModelTraceFailure, normalizeModelStreamLimits, normalizeStreamIdleTimeoutMs } from './compat-model-support.js'
 import { isDeepSeekHost } from './model-error-probe.js'
 import { GatewayBudgetError } from '../../services/gateway-token-budget.js'
 import { budgetRefusalChunk } from './model-attempt-observer.js'
@@ -196,13 +197,15 @@ export class CompatModelClientBase {
       return { kind: 'error', code: 'provider_secret_scope_denied', message: error instanceof ProviderSecretScopeError ? error.message : 'Provider authentication profile is invalid',
         failure: { category: 'request', reason: 'request', httpStatus: 403, failoverAllowed: false } }
     }
-    const bodyText = JSON.stringify(body)
-    const transfer = trace.endpointFormat === 'responses' && this.codexSessionId
+    const prepareStart = trace.codexWait ? performance.now() : 0
+    if (trace.codexWait) headers = { ...headers }
+    const transfer = trace.endpointFormat === 'responses' && this.codexSessionId && trace.codexWait
       ? await this.codexTransport.prepare(this.config, trace.request, url, headers, body,
-          Buffer.byteLength(bodyText), trace.retryWebSocket ? 'reconnect' : trace.reason === 'initial' ? 'initial' : 'disabled',
-          trace.codexFallbackReason)
+          trace.retryWebSocket ? 'reconnect' : trace.reason === 'initial' ? 'initial' : 'disabled',
+          trace.codexFallbackReason, trace.codexWait.headersUntil)
       : undefined
-    if (transfer?.metrics.reason === 'handshake_failed' && !trace.codexFallbackReason) {
+    if (!trace.codexFallbackReason && (this.config.codexTransport === 'websocket' || trace.retryWebSocket) &&
+        transfer?.metrics.reason === 'handshake_failed') {
       transfer.finish(false)
       return { kind: 'response', response: beforeGenerationRefusal('handshake_failed') }
     }
@@ -216,6 +219,14 @@ export class CompatModelClientBase {
     // A recovery can only commit a streamed Responses result. Explicitly
     // negotiate SSE on this HTTP attempt, not on the WebSocket upgrade.
     if (trace.codexFallbackReason) headers = mergeHeadersCaseInsensitive(headers, { Accept: 'text/event-stream' })
+    // Never stringify the entire transcript again on a proven delta. Admission
+    // still sees the size of the full logical request, not the smaller frame.
+    const bodyText = socket?.text ?? JSON.stringify(body)
+    if (transfer && !socket) {
+      const metrics = transfer.metrics
+      metrics.fullBytes = metrics.sentBytes = Buffer.byteLength(bodyText)
+      metrics.prepareMs ??= Math.round(performance.now() - prepareStart)
+    }
     const compressed = transfer?.directHttp && !signal.aborted
       ? await compressCodexHttpBody(bodyText, headers, transfer.metrics) : undefined
     if (compressed) headers = { ...headers, 'Content-Encoding': 'zstd' }
@@ -228,7 +239,7 @@ export class CompatModelClientBase {
           reason: trace.reason,
           url: socket?.url ?? url,
           headers: socket?.headers ?? headers,
-          bodyText: socket?.text ?? bodyText,
+          bodyText,
           codexTransfer: transfer?.metrics,
           secretValues: [trace.apiKey]
         }))
@@ -259,7 +270,7 @@ export class CompatModelClientBase {
         await trace.beforeWireDispatch({ providerId: this.config.providerId ?? 'default', model,
           protocol: trace.endpointFormat, maxOutputTokens,
           ...(!unbounded && this.config.inputTokenUpperBound ? { inputUpperBound: this.config.inputTokenUpperBound } : {}),
-          estimatedTokens: Math.ceil(Buffer.byteLength(bodyText) / 3) + (maxOutputTokens ?? 4096) })
+          estimatedTokens: Math.ceil((transfer?.metrics.fullBytes ?? Buffer.byteLength(bodyText)) / 3) + (maxOutputTokens ?? 4096) })
       }
       if (trace.gatewayRouting?.beforeDispatch) await trace.gatewayRouting.beforeDispatch()
       trace.paperReadOnly?.assertCurrent()
@@ -282,7 +293,10 @@ export class CompatModelClientBase {
       trace.onWireDispatch?.()
       // The observer is synchronous but can revoke consent or replace credentials itself.
       trace.googleWorkspaceData?.assertCurrent()
-      const options: RequestInit = { method: 'POST', redirect: 'error', headers, body: compressed ?? bodyText, signal }
+      const options: RequestInit = { method: 'POST', redirect: 'error', headers, body: compressed ?? bodyText, signal,
+        // Only a verified direct connection may bypass the ambient dispatcher.
+        ...(transfer?.directHttp ? { dispatcher: codexHttpDispatcher() } : {}) } as RequestInit
+      const markResponse = trace.request[kunWireTiming]?.(transfer?.metrics.connectMs)
       const pending = socket ? socket.send(headersMs) : trace.codexWait || trace.codexFallbackReason
         ? this.postCodexHttp(url, options, signal, headersMs, !!trace.codexFallbackReason)
         : this.fetchImpl(url, options)
@@ -291,6 +305,7 @@ export class CompatModelClientBase {
         if (!signal.aborted) trace.request[kunAgentTransfer]?.(socket ? 'WebSocket' : 'HTTP')
       }, 1_500)
       let response = await (waiting ? pending.finally(() => clearTimeout(waiting)) : pending)
+      markResponse?.()
       if (traceRound && traceSink && traceRecord) {
         ignoreModelTraceFailure(() => {
           traceSink.captureHttpResponse(traceRound, traceRecord, response)
@@ -471,10 +486,19 @@ export class CompatModelClientBase {
     const reasoning = this.modelReasoningFor(model)
     const isCodex = isCodexEndpoint(this.config.baseUrl)
     const isCodexLite = isCodex && this.capabilitiesForModel(model).responsesMode === 'lite'
-    const codecs = createCompatRequestCodecs()
+    const codexAgent = isCodex && endpointFormat === 'responses' &&
+      isCodexAgentRequest(this.config, request, normalizeCodexResponsesUrl(this.config.baseUrl))
+    const codecs = createCompatRequestCodecs(codexAgent)
     const wireModel = this.capabilitiesForModel(model).wireModelId
+    // A direct subscription can have more specific metadata than the composer.
+    // Never infer consent from tools alone or override a pool decision.
+    const capability = codexAgent && !isCodexLite && !request.routeSelection && tools.length &&
+      request[kunUltraMode]?.allowParallelTools && !request.requiredToolName && request.parallelToolCalls === undefined
+      ? this.config.modelCapabilities?.(model) : undefined
+    const parallel = capability?.supportsToolCalling && capability.parallelTools === true &&
+      capabilityFieldKnown(capability, 'supportsToolCalling') && capabilityFieldKnown(capability, 'parallelTools')
     return codecs.build({
-      request,
+      request: parallel ? { ...request, parallelToolCalls: true } : request,
       model,
       ...(wireModel && wireModel !== model ? { wireModel } : {}),
       messages,

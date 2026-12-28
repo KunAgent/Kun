@@ -18,6 +18,7 @@
 }
 
 .ds-composer-subscription {
+  --kq-meter-motion: 240ms ease;
   min-width: 0;
   padding: 14px;
   color: var(--ds-text);
@@ -119,3 +120,8 @@
 .ds-composer-subscription-ring-fill { fill: none; stroke: #4c9f50; stroke-width: 2.25; stroke-linecap: round; }
 .ds-composer-subscription-window[data-severity='warn'] .ds-composer-subscription-ring-fill { stroke: #d9920f; }
 .ds-composer-subscription-window[data-severity='danger'] .ds-composer-subscription-ring-fill { stroke: #d9544e; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-composer-subscription-track > span { transition: width var(--kq-meter-motion); }
+  .ds-composer-subscription-ring-fill { transition: stroke-dasharray var(--kq-meter-motion); }
+}

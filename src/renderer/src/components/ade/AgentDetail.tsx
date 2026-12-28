@@ -21,7 +21,7 @@ import { AgentSetupSteps } from './AgentSetupSteps'
 import { AgentVersionTab } from './AgentVersionTab'
 import { agentDiagnosticsText } from './agent-diagnostics-text'
 import { setAgentFlag, setAgentLastCheck, useAgentActivityStore } from './agent-center-activity-store'
-import { checkFromProof, newestCheck, type LastCheck } from './agent-last-check'
+import { checkFromProof, newestCheck, handshakeEvidence, type LastCheck } from './agent-last-check'
 import { agentPresentationFor, type AgentNextAction } from './agent-center-presentation'
 import type { AgentSetupIssue } from './agent-setup-help'
 import { useAgentEnablement } from './use-agent-enablement'
@@ -88,7 +88,8 @@ export function AgentDetail({ row, settings, probing, platform, t, tSettings, re
   const storedCheck = useAgentActivityStore((state) => state.lastCheck[id])
   useEffect(() => {
     if (gate.checking || (!gate.result && !gate.error)) return
-    setAgentLastCheck(id, { ...(gate.result?.readiness ? { readiness: gate.result.readiness } : {}), error: gate.error,
+    setAgentLastCheck(id, { ...(gate.result?.readiness ? { readiness: gate.result.readiness,
+      evidence: handshakeEvidence(gate.result, id, profileKey) } : {}), error: gate.error,
       errorDetail: gate.errorDetail, at: Date.now(), profileKey })
   }, [id, gate.checking, gate.result, gate.error, gate.errorDetail, profileKey])
   const proof = row.readyProfiles?.find((candidate) => harnessProfileKey(candidate) === profileKey)?.readiness

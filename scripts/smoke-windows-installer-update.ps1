@@ -28,6 +28,23 @@ function Initialize-SmokeDesktopModulePath {
 
 Initialize-SmokeDesktopModulePath
 
+function Invoke-SmokeUninstaller {
+  $installedUninstaller = Join-Path $script:installLocation 'Uninstall Kun.exe'
+  if (-not (Test-Path -LiteralPath $installedUninstaller -PathType Leaf)) { return }
+  $uninstallerCopy = Join-Path $script:root 'Uninstall Kun smoke.exe'
+  Copy-Item -LiteralPath $installedUninstaller -Destination $uninstallerCopy -Force
+  try {
+    # _?= makes this process represent the full NSIS uninstall lifecycle.
+    Invoke-CheckedProcess 'uninstall' $uninstallerCopy @(
+      '/S',
+      '/currentuser',
+      ('_?={0}' -f $script:installLocation)
+    )
+  } finally {
+    Remove-Item -LiteralPath $uninstallerCopy -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Resolve-SmokeExpectedVersion([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:DEEPSEEK_GUI_APP_VERSION }
@@ -210,7 +227,8 @@ function Move-SmokeInstallationToActiveStageName {
   }
   $originalBin = Join-Path $original 'bin'
   $activeBin = Join-Path $active 'bin'
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $pathSnapshot = Read-SmokeUserPath
+  $userPath = $pathSnapshot.Value
   $pathParts = @($userPath -split ';')
   $ownedPathParts = @($pathParts | Where-Object {
     [string]::Equals($_.Trim().TrimEnd('\'), $originalBin, [StringComparison]::OrdinalIgnoreCase)
@@ -229,7 +247,7 @@ function Move-SmokeInstallationToActiveStageName {
     $updated = $value.Substring(0, $offset) + $active + $value.Substring($offset + $original.Length)
     Set-ItemProperty -LiteralPath $script:uninstallRegistryPath -Name $name -Value $updated
   }
-  Assert-True ([string]::Equals([Environment]::GetEnvironmentVariable('Path', 'User'), $userPath, [StringComparison]::Ordinal)) `
+  Assert-True ([string]::Equals((Read-SmokeUserPath).Value, $userPath, [StringComparison]::Ordinal)) `
     'User PATH changed while preparing the fixture.'
   $updatedPathParts = @($pathParts | ForEach-Object {
     if ([string]::Equals($_.Trim().TrimEnd('\'), $originalBin, [StringComparison]::OrdinalIgnoreCase)) {
@@ -238,7 +256,7 @@ function Move-SmokeInstallationToActiveStageName {
       $_
     }
   })
-  [Environment]::SetEnvironmentVariable('Path', ($updatedPathParts -join ';'), 'User')
+  Set-SmokeUserPath @{ Kind = $pathSnapshot.Kind; Value = ($updatedPathParts -join ';') }
   $shell = New-Object -ComObject WScript.Shell
   foreach ($folder in @('DesktopDirectory', 'Programs')) {
     $shortcutRoot = [Environment]::GetFolderPath($folder)

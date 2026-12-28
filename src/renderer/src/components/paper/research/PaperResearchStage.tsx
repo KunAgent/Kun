@@ -8,7 +8,7 @@ import type { WriteAssistantStageProps } from '../../write/WriteAssistantStageCo
 import { useChildThreadViewer } from '../../write/useChildThreadViewer'
 import { useWriteWorkspaceStore } from '../../../write/write-workspace-store'
 import { useWorkComposerReferenceProps } from '../../write/use-work-composer-references'
-import { setComposerDraft, useComposerDraftText } from '../../../store/composer-draft-store'
+import { useActiveComposerDraft, useDraftField } from '../../../store/composer-draft-store'
 import {
   useWorkbenchLiveAssistant,
   useWorkbenchLiveReasoning
@@ -29,10 +29,11 @@ export function PaperResearchStage({
   const { t } = useTranslation('common')
   const workspaceRoot = useWriteWorkspaceStore((s) => s.workspaceRoot)
   const child = useChildThreadViewer(assistant.activeThreadId ?? '')
-  const referenceProps = useWorkComposerReferenceProps(workspaceRoot)
-  const draftInput = useComposerDraftText()
+  const draft = useActiveComposerDraft()
+  const referenceProps = useWorkComposerReferenceProps(workspaceRoot, draft)
+  const [draftInput, setDraftInput] = useDraftField(draft, 'text')
   const input = assistant.input ?? draftInput
-  const setInput: (value: string) => void = assistant.setInput ?? setComposerDraft
+  const setInput: (value: string) => void = assistant.setInput ?? setDraftInput
   const liveAssistantFromStore = useWorkbenchLiveAssistant()
   const liveReasoningFromStore = useWorkbenchLiveReasoning()
   const liveAssistant = assistant.liveAssistant ?? liveAssistantFromStore

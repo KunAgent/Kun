@@ -1,6 +1,11 @@
+import { useContext } from 'react'
+import { UltraTurn } from './UltraRunStatus'
+import { inlineAgentSection } from './inline-agent-section'
 import { GitHubRequestedCards } from './github-tool-card'
 import type { ComponentProps, ReactElement, RefObject } from 'react'
 import type { ToolBlock } from '../../agent/types'
+import { useTranslation } from 'react-i18next'
+import { turnWorkSummary } from './message-timeline-process-summary'
 import type {
   TurnProcessTimelineEntry,
   TurnTimelineEntry
@@ -15,6 +20,7 @@ import { AgentDispatchGroup } from './AgentDispatchCard'
 
 export type OrderedTurnTimelineProps = {
   entries: readonly TurnTimelineEntry[]
+  answerContent?: ReactElement
   isProcessing: boolean
   expanded: boolean
   onToggle: () => void
@@ -44,6 +50,7 @@ function isProcessEntry(
  */
 export function OrderedTurnTimeline({
   entries,
+  answerContent,
   isProcessing,
   expanded,
   onToggle,
@@ -61,6 +68,8 @@ export function OrderedTurnTimeline({
   forkAction,
   rollbackAction
 }: OrderedTurnTimelineProps): ReactElement {
+  const { t } = useTranslation('common')
+  const inline = useContext(UltraTurn)
   const foldableSegmentIds = entries.flatMap((entry) =>
     entry.kind === 'process' && entry.segment.entries.some(isProcessEntry)
       ? [entry.segment.id]
@@ -98,10 +107,10 @@ export function OrderedTurnTimeline({
             />
           )
         }
-        if (entry.kind === 'user') {
+        if (entry.kind === 'user' || entry.kind === 'user_input') {
           return (
             <MessageBubble
-              key={`user-${entry.block.id}`}
+              key={`${entry.kind}-${entry.block.id}`}
               block={entry.block}
               allowThreadActions={allowThreadActions}
             />
@@ -114,6 +123,7 @@ export function OrderedTurnTimeline({
           return (
             <MessageBubble
               key={`answer-${entry.block.id}`}
+              answerContent={entry === lastResult ? answerContent : undefined}
               turnUsage={turnUsage}
               turnUsageStale={turnUsageStale}
               block={entry.block}
@@ -131,21 +141,23 @@ export function OrderedTurnTimeline({
         const { segment } = entry
         const sections = segment.entries.filter(isProcessEntry)
         const showFold = !isProcessing && sections.length > 0
-        const showSections = sections.length > 0 && (isProcessing || expanded)
+        const visible = isProcessing || expanded ? sections : inline ? sections.filter(item => inlineAgentSection(item.section)) : []
 
         return (
-          <div key={segment.id} className="flex min-w-0 flex-col gap-1">
+          <div key={segment.id} className="ds-process-segment flex min-w-0 flex-col gap-1">
             {showFold ? (
               <WorkMetaRow
+                summary={turnWorkSummary(segment.blocks, t)}
                 processing={false}
                 durationMs={segment.id === lastFoldableSegmentId ? durationMs : undefined}
                 expanded={expanded}
                 onToggle={onToggle}
               />
             ) : null}
-            {showSections ? (
+            {visible.length > 0 ? (
+              <div className={isProcessing || !expanded ? 'contents' : 'ds-work-steps'}>
               <VirtualProcessTimeline
-                entries={sections}
+                entries={visible}
                 processing={isProcessing}
                 showTrajectory={entry === entries.at(-1)}
                 reasoningDurationMs={reasoningDurationMs}
@@ -156,6 +168,7 @@ export function OrderedTurnTimeline({
                 onCancelToolCall={onCancelToolCall}
                 allowThreadActions={allowThreadActions}
               />
+              </div>
             ) : null}
             {!isProcessing && !expanded ? <><GmailRequestedCards blocks={segment.blocks} /><GitHubRequestedCards blocks={segment.blocks} /></> : null}
             {!isProcessing && !expanded

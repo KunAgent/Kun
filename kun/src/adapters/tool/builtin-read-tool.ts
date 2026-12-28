@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import { formatSize } from './truncate.js'
+import { contentDigest, retrievalScope, sourceLines, splitSourceLines } from './local-retrieval-cache.js'
 import {
   DEFAULT_READ_MAX_FILE_BYTES,
   FAST_CONTEXT_READ_MAX_CONTENT_BYTES,
@@ -86,20 +87,22 @@ export function createReadLocalTool(options: ReadLocalToolOptions = {}): LocalTo
       const effectiveMaxFileBytes = fastContext
         ? Math.min(maxFileBytes ?? FAST_CONTEXT_READ_MAX_FILE_BYTES, FAST_CONTEXT_READ_MAX_FILE_BYTES)
         : maxFileBytes
-      const revision = `${String(fileStat.size)}:${String(fileStat.mtimeMs)}`
+      const statRevision = `${String(fileStat.size)}:${String(fileStat.mtimeMs)}`
       const expectedRevision = typeof args.expected_revision === 'string' ? args.expected_revision : undefined
-      if (expectedRevision && expectedRevision !== revision) {
-        return {
-          output: {
-            code: 'file_revision_mismatch',
-            error: 'file changed since the previous page; restart the read without expected_revision',
-            path: absolutePath,
-            relative_path: relativePath,
-            expected_revision: expectedRevision,
-            revision
-          },
-          isError: true
-        }
+      const revisionMismatch = (revision: string) => ({
+        output: {
+          code: 'file_revision_mismatch',
+          error: 'file changed since the previous page; restart the read without expected_revision',
+          path: absolutePath,
+          relative_path: relativePath,
+          expected_revision: expectedRevision,
+          revision
+        },
+        isError: true
+      })
+      const stream = !fastContext && !options.operations?.readFile && fileSize > DEFAULT_READ_MAX_FILE_BYTES
+      if (expectedRevision && (stream ? expectedRevision !== statRevision : !expectedRevision.startsWith(`${statRevision}:`))) {
+        return revisionMismatch(statRevision)
       }
       if (effectiveMaxFileBytes !== undefined && fileSize > effectiveMaxFileBytes) {
         return {
@@ -120,8 +123,8 @@ export function createReadLocalTool(options: ReadLocalToolOptions = {}): LocalTo
       }
       // Fast Context has already rejected files over its fixed 512 KiB input
       // ceiling. It must never stream a giant file solely to count its lines.
-      if (!fastContext && !options.operations?.readFile && fileSize > DEFAULT_READ_MAX_FILE_BYTES) {
-        return readLargeTextPage({ absolutePath, relativePath, classification: getReadClassification(absolutePath, context.workspace), args, context, revision, byteSize: fileSize, maxLines: fastContextLineLimit(options.maxLines, context.fastContext), maxBytes: options.maxBytes })
+      if (stream) {
+        return readLargeTextPage({ absolutePath, relativePath, classification: getReadClassification(absolutePath, context.workspace), args, context, revision: statRevision, byteSize: fileSize, maxLines: fastContextLineLimit(options.maxLines, context.fastContext), maxBytes: options.maxBytes })
       }
       const fileBuffer = await readFileOp(absolutePath)
       // A file can grow between stat() and readFile(). Never continue to
@@ -142,6 +145,12 @@ export function createReadLocalTool(options: ReadLocalToolOptions = {}): LocalTo
           },
           isError: true
         }
+      }
+      // Check a continuation before image/binary dispatch, even when a file
+      // changed type without a change in length or mtime.
+      const expectedDigest = expectedRevision ? contentDigest(fileBuffer) : undefined
+      if (expectedRevision && expectedRevision !== `${statRevision}:${expectedDigest}`) {
+        return revisionMismatch(`${statRevision}:${expectedDigest}`)
       }
       const classification = getReadClassification(absolutePath, context.workspace)
       const image = detectImageMimeTypeOp(fileBuffer)
@@ -230,8 +239,13 @@ export function createReadLocalTool(options: ReadLocalToolOptions = {}): LocalTo
         }
         return { output: { error: 'read only supports text files in Kun serve mode', path: absolutePath }, isError: true }
       }
-      const text = fileBuffer.toString('utf8').replace(/\r\n/g, '\n')
-      const allLines = text.split('\n')
+      // A same-size rewrite may restore mtime. Pin buffered continuations to
+      // the actual bytes, including when the split lines were evicted.
+      const digest = expectedDigest ?? contentDigest(fileBuffer)
+      const revision = `${statRevision}:${digest}`
+      const allLines = options.operations?.readFile || options.operations?.stat
+        ? splitSourceLines(fileBuffer)
+        : sourceLines(retrievalScope(context, workspaceRoot), absolutePath, fileBuffer, digest)
       const offset = Math.max(1, normalizePositiveInteger(args.offset, 1))
       const requestedLimit = typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.max(1, Math.floor(args.limit))

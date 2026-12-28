@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { ProviderQuotaMetric } from '../shared/provider-quota'
 import { parseAntigravityQuotaSummary } from '../../kun/src/services/antigravity-quota-pools.js'
 import { parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl } from '../../kun/src/services/cursor-subscription-quota.js'
+import { parseGrokCreditsQuota as parseGrokCreditsQuotaImpl } from '../../kun/src/services/provider-subscription-quota-service.js'
 
 import {
   ProtobufScan,
@@ -135,6 +136,13 @@ export function parseCursorSubscriptionQuota(payload: unknown): {
   summary?: string
 } {
   return parseCursorSubscriptionQuotaImpl(payload)
+}
+
+export function parseGrokCreditsQuota(
+  payload: unknown,
+  now: Date = new Date()
+): ProviderQuotaMetric[] {
+  return parseGrokCreditsQuotaImpl(payload, now)
 }
 
 export function parseGrokSubscriptionQuota(

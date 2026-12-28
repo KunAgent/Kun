@@ -123,6 +123,7 @@ export type ModelProfileConfigSource = {
 
 export type ProviderModelCapabilityInput = {
   providerId?: string
+  presetMode?: 'api' | 'token-plan'
   presetSource?: string
   baseUrl?: string
   endpointFormat?: ModelEndpointFormat

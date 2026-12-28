@@ -173,9 +173,16 @@ export type CreateReviewCommentRequest = z.infer<typeof CreateReviewCommentSchem
 export const UpdateReviewCommentSchema = z
   .object({
     body: z.string().min(1).max(4_000).optional(),
-    state: z.enum(['draft', 'resolved']).optional()
+    state: z.enum(['draft', 'resolved']).optional(),
+    restoreSent: z.literal(true).optional(),
+    move: z.object({
+      line: z.number().int().positive().safe(),
+      lineText: z.string().max(2_000),
+      expectedRevision: ReviewRevisionSchema
+    }).strict().optional()
   })
   .strict()
+  .refine((patch) => !(patch.move || patch.restoreSent) || Object.keys(patch).length === 1)
 export type UpdateReviewCommentRequest = z.infer<typeof UpdateReviewCommentSchema>
 
 /** Send target for a pending review batch. */

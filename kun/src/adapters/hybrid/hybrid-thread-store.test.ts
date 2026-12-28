@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HybridThreadStore } from './hybrid-thread-store.js'
+import { HybridThreadDocumentRepository } from './hybrid-thread-documents.js'
 import type { UsageEvent } from '../../contracts/events.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { ThreadRecord } from '../../contracts/threads.js'
@@ -24,6 +25,59 @@ async function createStore(): Promise<{ root: string; store: HybridThreadStore }
   roots.push(root)
   return { root, store: new HybridThreadStore({ dataDir: root }) }
 }
+
+describe('HybridThreadStore metadata queue', () => {
+  it('orders touch behind the entire revision commit, including metadata compaction', async () => {
+    const { root, store } = await createStore()
+    try {
+      await store.waitForBackfill()
+      const original = await store.upsert(createThreadRecord({
+        id: 'queued', title: 'before', model: 'test', workspace: root
+      }))
+      const path = join(root, 'threads', original.id, 'metadata.jsonl')
+      const internals = store as unknown as { metadataCompactFloor: Map<string, number> }
+      internals.metadataCompactFloor.set(original.id, 1)
+      const updatedAt = '2026-12-22T12:00:00.000Z'
+      const [commit, touched] = await Promise.all([
+        store.upsertIfRevision({ ...original, title: 'after' }, original.revision!),
+        store.touch(original.id, updatedAt)
+      ])
+      expect(commit).toMatchObject({ applied: true, revision: 1 })
+      expect(touched).toBe(true)
+      const lines = (await readFile(path, 'utf8')).trim().split('\n')
+      expect(lines).toHaveLength(2)
+      expect(JSON.parse(lines[1]!).thread).toMatchObject({ title: 'after', updatedAt, revision: 1 })
+      expect(await store.upsertIfRevision(original, 0)).toEqual({ applied: false, revision: 1 })
+      expect(await store.list()).toMatchObject([{ title: 'after', updatedAt }])
+      expect(await store.touch(original.id, updatedAt)).toBe(true)
+      expect((await readFile(path, 'utf8')).trim().split('\n')).toHaveLength(2)
+    } finally { await store.shutdown() }
+  })
+
+  it('reads one snapshot per upsert and does not resurrect a queued deletion', async () => {
+    const { root, store } = await createStore()
+    const read = vi.spyOn(HybridThreadDocumentRepository.prototype, 'readMetadata')
+    try {
+      await store.waitForBackfill()
+      const original = await store.upsert(createThreadRecord({
+        id: 'deleted', title: 'before', model: 'test', workspace: root
+      }))
+      expect(read).toHaveBeenCalledTimes(1)
+      read.mockClear()
+      const [, deleted, touched] = await Promise.all([
+        store.upsertIfRevision({ ...original, title: 'after' }, 0),
+        store.delete(original.id),
+        store.touch(original.id, '2026-12-22T12:00:00.000Z')
+      ])
+      expect(read).toHaveBeenCalledTimes(2)
+      expect([deleted, touched]).toEqual([true, false])
+      expect(await store.getMetadata(original.id)).toBeNull()
+    } finally {
+      read.mockRestore()
+      await store.shutdown()
+    }
+  })
+})
 
 function backfillInternals(store: HybridThreadStore): {
   db: {

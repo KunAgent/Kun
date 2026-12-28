@@ -101,6 +101,7 @@ export type CoreThreadSummaryJson = {
   nextScheduledTurnAt?: string
   missedScheduledTurnCount?: number
   createdAt: string
+  activityAt?: string
   updatedAt: string
 }
 
@@ -140,6 +141,7 @@ export type CoreThreadRuntimeStateJson = {
   latestTurn: {
     id: string
     status: string
+    finishedAt?: string
     orchestration: 'direct' | 'graph'
   } | null
 }
@@ -202,6 +204,12 @@ export type CoreAttachmentDiagnosticsJson = {
 }
 
 export type CoreMemoryRecordJson = {
+  timelineManaged?: true
+  timelinePending?: number
+  timelineUnresolved?: true
+  timelineBodyUnavailable?: true
+  timelineFrom?: number
+  timelineUntil?: number
   schemaVersion?: 2
   revision?: number
   history?: CoreMemoryHistoryJson[]
@@ -363,6 +371,7 @@ export type CoreMemoryDiagnosticsJson = {
   activeCount: number
   tombstoneCount: number
   lastInjectedIds?: string[]
+  recentFeedback?: { memoryId: string; retrieved: number; confirmed: number; corrected: number; signals?: Record<string, number> }[]
   canonicalCount?: number
   malformedCount?: number
   indexState?: 'disabled' | 'ready' | 'backfilling' | 'degraded' | 'filesystem'
@@ -390,17 +399,20 @@ export type CoreMemoryDiagnosticsJson = {
     characters: number
   }
   lastRetrieval?: {
+    shadow?: { compared: number; selected: number; overlap: number; additional?: number; topChanged: boolean; characters: number; elapsedMs: number }
     timestamp: string
     mode: 'sqlite-fts5' | 'filesystem-fallback'
     queryTokenCount: number
     queryTokensTruncated: boolean
     candidateCount: number
-    filtered: { scope: number; lifecycle: number; irrelevant: number }
+    filtered: { scope: number; lifecycle: number; irrelevant: number; duplicate?: number; conflicting?: number }
     rankings: Array<{
       memoryId: string
+      revision?: number
       channel: 'fts5' | 'type-affinity' | 'filesystem'
       features: {
         lexical: number
+        concept?: number
         scopeAffinity: number
         typeAffinity: number
         freshness: number

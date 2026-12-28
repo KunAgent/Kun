@@ -32,6 +32,7 @@ export const paperImportPayloadSchema = z
     localPdfPath: defaultPathSchema.optional(),
     /** Search-card metadata that seeds the DOI/OA path (plan P3.2). */
     meta: importHintMetaSchema.optional(),
+    metadataOnly: z.boolean().optional(),
     parentDir: z.string().trim().max(240).optional(),
     requestId: requestIdSchema
   })

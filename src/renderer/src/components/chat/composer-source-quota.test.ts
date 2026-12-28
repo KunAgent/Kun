@@ -52,6 +52,22 @@ describe('useSourceQuota', () => {
     host.remove(); vi.useRealTimers(); vi.unstubAllGlobals()
   })
 
+  it('shares a partial answer for the exact provider and account, without changing list freshness', async () => {
+    const full = deferred<ProviderQuotaListResult>()
+    list.mockReturnValueOnce(full.promise).mockResolvedValueOnce(response(quota('p', 'a', 25)))
+    const panel = readProviderQuotaList()
+    await show(source(), source('other'))
+    await act(async () => vi.advanceTimersByTimeAsync(350))
+    expect(buttons()[0].textContent).toBe('75% left')
+    expect(buttons()[1].textContent).not.toBe('75% left')
+    expect(providerQuotaListCache.peek(PROVIDER_QUOTA_LIST_KEY)).toBeUndefined()
+    expect(list).toHaveBeenCalledTimes(2)
+    await show(source())
+    await act(async () => { full.resolve(response(quota('p', 'a', 30))); await panel })
+    expect(buttons()[0].textContent).toBe('70% left')
+    expect(providerQuotaListCache.preview(PROVIDER_QUOTA_LIST_KEY)).toBeUndefined()
+  })
+
   it('waits for the panel request and reuses its exact provider and account result', async () => {
     const pending = deferred<ProviderQuotaListResult>()
     list.mockReturnValueOnce(pending.promise)

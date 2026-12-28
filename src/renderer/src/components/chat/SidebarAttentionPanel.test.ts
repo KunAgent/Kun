@@ -1,7 +1,10 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createInstance } from 'i18next'
 import type { NormalizedThread } from '../../agent/types'
+import en from '../../locales/en/common/sidebar.json'
+import zh from '../../locales/zh/common/sidebar.json'
 import type { AttentionReadUndo } from '../../store/attention-read-actions'
 import { resetToasts, useToastStore } from '../../toast/toast-store'
 import { SidebarAttentionPanel } from './SidebarAttentionPanel'
@@ -55,7 +58,8 @@ describe('SidebarAttentionPanel', () => {
     ids: string[],
     onSelectThread = vi.fn(),
     onMarkRead: (threadIds: readonly string[]) => AttentionReadUndo | null = vi.fn(() => null),
-    activityContext = context(ids)
+    activityContext = context(ids),
+    translate = t
   ): ReturnType<typeof vi.fn> {
     act(() => {
       renderer = create(
@@ -64,7 +68,7 @@ describe('SidebarAttentionPanel', () => {
           activityContext,
           onSelectThread,
           onMarkRead,
-          t
+          t: translate
         })
       )
     })
@@ -81,8 +85,46 @@ describe('SidebarAttentionPanel', () => {
       (child): child is ReactTestInstance =>
         typeof child !== 'string' && child.type === 'span' && child.props.className.includes('tabular-nums')
     )
-    expect(count?.props.children).toBe(3)
+    expect(count?.props.children).toBe('attentionConversationCount:3')
     expect(renderer!.root.findAllByProps({ title: 'Thread a' })).toHaveLength(1)
+  })
+
+  it('labels each conversation once by reason and only marks new results as read', () => {
+    const ids = ['result', 'failed', 'asked', 'asked']
+    const activity = context(ids)
+    activity.unreadThreadIds = { result: 'completed', failed: 'failed', asked: 'completed' }
+    activity.awaitingUserInputThreadIds = { asked: true }
+    const mark = vi.fn(() => null)
+    renderPanel(ids, vi.fn(), mark, activity)
+    const labels = renderer!.root.findAllByType('span').map((node) => node.props.children)
+    expect(labels.filter((label) => typeof label === 'string' && label.startsWith('attentionPanel')))
+      .toEqual(['attentionPanelAwaitingReply', 'attentionPanelFailed', 'attentionPanelNewResult'])
+    expect(labels).toContain('attentionConversationCount:3')
+    act(() => renderer!.root.findByProps({ 'aria-label': 'attentionMarkAllReadTooltip:1' }).props.onClick())
+    expect(mark).toHaveBeenCalledWith(['result'])
+  })
+
+  it.each([
+    ['zh', 3, '需关注', '3 个会话', '一键已读', '有新结果'],
+    ['en', 1, 'Needs attention', '1 conversation', 'Mark all read', 'New result'],
+    ['en', 3, 'Needs attention', '3 conversations', 'Mark all read', 'New result']
+  ] as const)('keeps the %s count and read action accessible when collapsing %i conversations', async (lng, count, name, unit, action, reason) => {
+    const i18n = createInstance()
+    await i18n.init({ lng, resources: { en: { translation: en }, zh: { translation: zh } }, fallbackLng: false })
+    const ids = Array.from({ length: count }, (_, i) => String(i))
+    renderPanel(ids, undefined, undefined, context(ids), (key, options) => i18n.t(key, options))
+    expect(renderer!.root.findByType('section').props['aria-label']).toBe(name)
+    expect(buttons()[0]!.findAllByType('span').map(buttonText)).toEqual([name, unit])
+    expect(buttons()[1]!.findByType('span').props.children).toBe(action)
+    expect(buttons()[1]!.props['aria-label']).toContain(String(count))
+    expect(buttons()[3]!.findAllByType('span').map(buttonText)).toContain(reason)
+    act(() => buttons()[0]!.props.onClick())
+    expect(buttons()[0]!.props['aria-expanded']).toBe(false)
+    expect(renderer!.root.findAllByType('ul')).toHaveLength(0)
+    expect(buttons()[0]!.findAllByType('span').map(buttonText)).toContain(unit)
+    act(() => buttons()[2]!.props.onClick())
+    expect(buttons()[0]!.props['aria-expanded']).toBe(true)
+    expect(renderer!.root.findAllByType('li')).toHaveLength(count)
   })
 
   it('renders nothing when nothing needs the user', () => {

@@ -43,7 +43,7 @@ function fixture(records: MemoryRecord[]) {
     return value
   })
   const retrieve = vi.fn(async () => ordered)
-  const store = { list, getById, retrieve } as unknown as MemoryStore
+  const store = { list, getById, retrieve, memoryToolPolicy: () => context.memoryPolicy } as unknown as MemoryStore
   const tools = buildMemoryReadTools(store)
   const tool = (name: string) => tools.find((candidate) => candidate.name === name)!
   return { list, getById, retrieve, tool }
@@ -174,12 +174,15 @@ describe('bounded memory recall', () => {
     const source = record(1, { content: '\u0000\\"\n漢字🙂'.repeat(4_000), tags: ['x'.repeat(50_000)] })
     const { tool } = fixture([source])
     let offset: number | undefined = 0
+    let expectedReadToken: string | undefined
     let content = ''
     do {
-      const result = await tool('memory_read').execute({ id: source.id, offset, length: 6_000 }, context)
+      const result = await tool('memory_read').execute({ id: source.id, offset, expectedReadToken, length: 6_000 }, context)
       expect(result.isError).not.toBe(true)
       expect(JSON.stringify(result.output).length).toBeLessThanOrEqual(MEMORY_TOOL_RESULT_CHARACTER_BUDGET)
-      const chunk = result.output as { memory: { content: string }; offset: number; totalCharacters: number; nextOffset?: number }
+      const chunk = result.output as { memory: { content: string }; readToken: string; offset: number; totalCharacters: number; nextOffset?: number }
+      expectedReadToken ??= chunk.readToken
+      expect(chunk.readToken).toBe(expectedReadToken)
       expect(chunk.offset).toBe(offset)
       expect(chunk.totalCharacters).toBe(source.content.length)
       content += chunk.memory.content
@@ -187,8 +190,29 @@ describe('bounded memory recall', () => {
       offset = chunk.nextOffset
     } while (offset !== undefined)
     expect(content).toBe(source.content)
-    expect((await tool('memory_read').execute({ id: source.id, offset: 1, expectedRevision: 999 }, context)).isError)
+    expect((await tool('memory_read').execute({ id: source.id, offset: 1, expectedReadToken, expectedRevision: 999 }, context)).isError)
       .toBe(true)
+  })
+
+  it('binds continuations to ID, revision and the full effective body even when the first chunk matches', async () => {
+    const source = record(1, { timelineManaged: true, content: 'same-start-A' })
+    const other = record(2, { content: source.content })
+    const read = fixture([source, other]).tool('memory_read')
+    const start = await read.execute({ id: source.id, length: 4 }, context)
+    const { readToken, nextOffset } = start.output as { readToken: string; nextOffset: number }
+    expect(readToken).toMatch(/^[0-9a-f]{64}$/)
+    const next = { id: source.id, offset: nextOffset, expectedReadToken: readToken }
+    for (const args of [{ id: source.id, offset: 4 }, { id: source.id, offset: 4, expectedRevision: source.revision },
+      { ...next, id: other.id }, { ...next, expectedReadToken: 'bad' }]) {
+      expect(await read.execute(args, context)).toMatchObject({ isError: true, output: { error: expect.stringContaining('offset 0') } })
+    }
+    source.content = 'same-start-B'
+    expect(await read.execute({ ...next, expectedRevision: source.revision }, context)).toMatchObject({ isError: true })
+    source.content = other.content
+    source.revision++
+    expect(await read.execute(next, context)).toMatchObject({ isError: true })
+    expect(await read.execute({ id: source.id, offset: 0, expectedRevision: source.revision }, context))
+      .toMatchObject({ output: { readToken: expect.not.stringMatching(readToken) } })
   })
 
   it('checks lifecycle, workspace, policy and agent ownership before returning any by-ID metadata', async () => {

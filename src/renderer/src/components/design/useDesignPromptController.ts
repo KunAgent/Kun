@@ -1,3 +1,4 @@
+import { focusedBoardOwner, type FocusedBoard } from '../../design/focused-board-turn'
 import { selectPatterns } from '../../design/patterns'
 import type { Dispatch, SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,6 +48,7 @@ import { deriveDrawingTitleFromPrompt } from '../../design/design-drawing-title'
 import { removePersistedDesignDocument } from '../../design/design-document-persistence'
 import { designDocKey, readDesignThreadRegistry } from '../../design/design-thread-registry'
 import { normalizeDesignWorkspaceRoot } from '../../design/design-workspace-lifecycle'
+import { resolveThreadWhiteboard } from '../../design/thread-whiteboard'
 import type { DesignDocument } from '../../design/design-types'
 import { designDocumentResolvedEngine } from '../../design/design-types'
 import {
@@ -92,9 +94,13 @@ export type DesignPromptControllerOptions = {
 }
 
 export type SendDesignPromptOptions = {
+  /** Only supplied by the main chat composer for this user submission. */
+  termReference?: import('../../term-learning/term-reference').TermReference
   displayText?: string
   source?: DesignPromptSource
   screenShapeId?: string
+  focusedBoard?: FocusedBoard
+  printBrief?: boolean
   svgArtifactId?: string
   imageEditReferencePath?: string
   /** Profile for a pass the Code agent requested; the composer has no Design selection then. */
@@ -243,11 +249,17 @@ export function useDesignPromptController({
   }
 
   const matchingOpenBoard = (state: ReturnType<typeof useDesignWorkspaceStore.getState>): boolean => {
-    const surface = useCodeCanvasDesignSurface.getState().surface
-    return Boolean(surface && surface.threadId === expectedThreadId && surface.documentId === state.activeDocumentId &&
-      surface.workspaceRoot === state.workspaceRoot && !surface.readOnly &&
-      (surface.surfaceKind ?? 'kun-design') === 'kun-design' && !state.drawingCreationOpen &&
-      state.designIntentMode !== 'preview' && state.documents.some(doc => doc.id === surface.documentId && designDocumentResolvedEngine(doc) !== 'excalidraw'))
+    if (!expectedThreadId || state.drawingCreationOpen || state.designIntentMode === 'preview') return false
+    const chat = useChatStore.getState()
+    if (chat.activeThreadId !== expectedThreadId) return false
+    const target = resolveThreadWhiteboard({
+      activeThreadId: expectedThreadId,
+      workspaceRoot: chat.threads.find((thread) => thread.id === expectedThreadId)?.workspace || workspaceRoot,
+      surface: useCodeCanvasDesignSurface.getState().surface
+    })
+    return Boolean(target && !target.readOnly && target.documentId === state.activeDocumentId &&
+      normalizeDesignWorkspaceRoot(state.workspaceRoot) === target.workspaceRoot &&
+      state.documents.some(doc => doc.id === target.documentId && designDocumentResolvedEngine(doc) !== 'excalidraw'))
   }
 
   const prepareDrawingForFirstPrompt = (
@@ -400,6 +412,7 @@ export function useDesignPromptController({
 
   async function generateDesignPages(
     brief: string,
+    sendPromptMessage: DesignTurnSubmitSendMessage,
     resolvedProfileSelection?: ResolvedDesignTaskProfileSelection,
     profileLock: DesignTaskProfile | null = null,
     keepOpenBoard = false
@@ -470,7 +483,7 @@ export function useDesignPromptController({
       void runDesignPagesDispatch({
         brief,
         workspaceRoot: designWorkspaceRoot,
-        sendMessage,
+        sendMessage: sendPromptMessage,
         promptState: useDesignWorkspaceStore.getState(),
         resolveProviderId: (model) => providerIdForComposerModel(composerModelGroups, model),
         ...(composerModel ? { model: composerModel } : {}),
@@ -515,15 +528,30 @@ export function useDesignPromptController({
   async function sendDesignPrompt(value: string, options: SendDesignPromptOptions = {}): Promise<boolean> {
     const source = options.source ?? 'user'
     const authoritativeProfile = await resolveSubmitDesignProfile()
+    if (expectedThreadId && useChatStore.getState().activeThreadId !== expectedThreadId) return false
+    const view = options.focusedBoard
+    const boardId = view && focusedBoardOwner(view, options.screenShapeId)
+    const pinned = Boolean(view || options.printBrief)
+    const changed = () => { setError(t('designAskChanged')); return false }
+    if (pinned && (!expectedThreadId || (view && !boardId) || authoritativeProfile?.outputMedium === 'image' ||
+        (view && authoritativeProfile && (authoritativeProfile.documentTarget.documentId !== view.documentId ||
+          authoritativeProfile.documentTarget.boardArtifactId !== boardId)))) return changed()
     // A file-tree preview is never an implicit retarget. Existing Design tasks
     // always return to their immutable whiteboard before routing or admission.
     if (!(await activateLockedDesignDocument(authoritativeProfile))) return false
     const initialDesignState = useDesignWorkspaceStore.getState()
     const context = initialDesignState.designContext
-    const keepOpenBoard = Boolean(!authoritativeProfile && !options.profileSelection && !designTaskProfileSelection &&
-      !options.svgArtifactId && !options.imageEditReferencePath && source === 'user' && matchingOpenBoard(initialDesignState) &&
-      context.patternChoice && selectPatterns(value, context.patternChoice))
-    const selection = options.profileSelection ?? designTaskProfileSelection ?? (keepOpenBoard
+    // An explicit profile changes how the current board is edited, not who owns
+    // it. A new task or the new-drawing launcher still gets a fresh document.
+    const requestedProfile: DesignTaskProfileSelection | undefined = pinned && !authoritativeProfile
+      ? { outputMedium: 'html', target: context.designTarget ?? 'web', preset: 'none' }
+      : options.profileSelection ?? designTaskProfileSelection
+    const keepOpenBoard = Boolean(!authoritativeProfile && matchingOpenBoard(initialDesignState) && (
+      requestedProfile || (!options.svgArtifactId && !options.imageEditReferencePath && source === 'user' &&
+        context.patternChoice && selectPatterns(value, context.patternChoice))
+    ))
+    if (pinned && !authoritativeProfile && !keepOpenBoard) return changed()
+    const selection = requestedProfile ?? (keepOpenBoard
       ? { outputMedium: 'html' as const, target: context.designTarget ?? 'web', preset: context.designSystemPreset ?? 'none' }
       : undefined)
     if (selection?.outputMedium === 'image' && !imageGenerationAvailable) {
@@ -551,7 +579,7 @@ export function useDesignPromptController({
       selectedCount: useCanvasSelectionStore.getState().selectedIds.size,
       imageOnlyDisplay: t('composerImageOnlyDisplay'),
       imageOnlyPrompt: t('composerImageOnlyPrompt'),
-      allowMultiPage: options.allowMultiPage !== false && !options.screenShapeId && !options.svgArtifactId &&
+      allowMultiPage: !pinned && options.allowMultiPage !== false && !options.screenShapeId && !options.svgArtifactId &&
         authoritativeProfile?.canvasEngine !== 'excalidraw' && (authoritativeProfile ?? selection)?.outputMedium !== 'image'
     })
     if (promptRoute.kind === 'ignore') return false
@@ -582,10 +610,18 @@ export function useDesignPromptController({
         return false
       }
     }
+    // The pages runner also sends internal follow-ups. Never pass the user's
+    // one-turn authorization to those, to repairs, or to a generated prompt.
+    const { termReference } = options
+    const sendPromptMessage: DesignTurnSubmitSendMessage = termReference && source === 'user' && !options.messageSource
+      ? (text, mode, overrides) => sendMessage(text, mode,
+          overrides?.messageSource ? overrides : { ...overrides, termReference })
+      : sendMessage
     setDesignAssistantOpen(true)
     if (promptRoute.kind === 'multi-page') {
       const started = await generateDesignPages(
         promptRoute.brief,
+        sendPromptMessage,
         resolvedProfileSelection,
         authoritativeProfile,
         keepOpenBoard
@@ -610,6 +646,7 @@ export function useDesignPromptController({
     try {
       // The drawing title comes from the user's raw description. Attachment-only
       // creation intentionally falls back to the localized untitled placeholder.
+      if (view && focusedBoardOwner(view, options.screenShapeId) !== boardId) return changed()
       const drawing = prepareDrawingForFirstPrompt(options.drawingTitle?.trim() || routeText, authoritativeProfile, selection, keepOpenBoard)
       if (!drawing) return false
       const docId = drawing.docId
@@ -637,12 +674,15 @@ export function useDesignPromptController({
         setError(message)
         return false
       }
+      if (pinned && (threadId !== expectedThreadId || useChatStore.getState().activeThreadId !== threadId ||
+          (view && focusedBoardOwner(view, options.screenShapeId) !== boardId))) return changed()
       const result = await submitDesignTurn({
+        ...(view ? { focusedBoard: view, boardArtifactId: boardId, focusError: t('designAskChanged') } : {}),
         promptText,
         displayText,
         workspaceRoot: designWorkspaceRoot,
         source,
-        sendMessage,
+        sendMessage: sendPromptMessage,
         resolveProviderId: (model) => providerIdForComposerModel(composerModelGroups, model),
         ...(composerModel ? { model: composerModel } : {}),
         ...(composerProviderId ? { providerId: composerProviderId } : {}),
@@ -658,8 +698,8 @@ export function useDesignPromptController({
         attachments,
         // A launcher submission starts from an empty canvas. Do not leak a
         // suppressed chip or DOM element captured from the previously open drawing.
-        suppressedIds: drawing.created ? new Set<string>() : designContextSuppressedIds,
-        htmlElementContext: drawing.created ? null : designHtmlElementContext,
+        suppressedIds: drawing.created || pinned ? new Set<string>() : designContextSuppressedIds,
+        htmlElementContext: drawing.created || pinned ? null : designHtmlElementContext,
         explicitScreenShapeId: options.screenShapeId,
         explicitSvgArtifactId: options.svgArtifactId,
         imageEditReferencePath: options.imageEditReferencePath,

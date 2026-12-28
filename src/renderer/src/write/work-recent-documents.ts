@@ -31,6 +31,20 @@ export function recordWorkRecentDocument(workspaceRoot: string, path: string, at
   writeBrowserStorageItem(WORK_RECENT_DOCUMENTS_KEY, JSON.stringify(Object.fromEntries(spaces)))
 }
 
+/** Only forget the shortcut. Reading positions, tabs, drafts and files are independent. */
+export function removeWorkRecentDocument(workspaceRoot: string, path: string): void {
+  const root = normalizePath(workspaceRoot)
+  const file = normalizePath(path)
+  const stored = readAll()
+  const list = stored[root]
+  if (!root || !file || !Array.isArray(list)) return
+  const remaining = list.filter((entry) => typeof entry?.path === 'string' && normalizePath(entry.path) !== file)
+  if (remaining.length === list.length) return
+  if (remaining.length) stored[root] = remaining
+  else delete stored[root]
+  writeBrowserStorageItem(WORK_RECENT_DOCUMENTS_KEY, JSON.stringify(stored))
+}
+
 export function readWorkRecentDocuments(workspaceRoot: string): WorkRecentDocument[] {
   const list = readAll()[normalizePath(workspaceRoot)]
   return Array.isArray(list) ? list.filter((entry) => typeof entry?.path === 'string') : []

@@ -65,6 +65,30 @@ function dispatchInput(calls: ToolCallLike[]): ToolDispatchInput {
 }
 
 describe('ToolCallDispatcher', () => {
+  it('scopes each check to prior edits and successfully settled writes, not proposed or later ones', async () => {
+    const scopes: Array<readonly string[] | undefined> = []
+    const dispatcher = new ToolCallDispatcher({
+      executeSafely: async ({ call: entry, context: current }) => {
+        const result = resultFor(entry)
+        if (entry.toolName === 'verify_changes') scopes.push(current.verificationPaths)
+        if (entry.toolName === 'write' && result.item.kind === 'tool_result') {
+          result.item.toolKind = 'file_change'
+          result.item.output = { path: `${entry.callId}.ts` }
+          result.item.isError = entry.callId === 'denied'
+        }
+        return result
+      },
+      persistResult: async () => undefined,
+      persistSuppressed: async () => undefined
+    })
+    const calls = [call('write', 'first'), call('write', 'denied'), call('verify_changes', 'check1'),
+      call('write', 'second'), call('verify_changes', 'check2')]
+    const seed = ['previous.ts']
+    await dispatcher.dispatch({ dispatch: dispatchInput(calls), context: { ...context, verificationPaths: seed } })
+    expect(scopes).toEqual([['previous.ts', 'first.ts'], ['previous.ts', 'first.ts', 'second.ts']])
+    expect(seed).toEqual(['previous.ts'])
+  })
+
   it.each(['notes_read_file', 'read'])('bounds repeated failures in a large %s batch and pairs every result', async (toolName) => {
     const persisted: string[] = []
     const suppressed: string[] = []
@@ -110,6 +134,25 @@ describe('ToolCallDispatcher', () => {
     })).toBe('some_suppressed')
     expect(stormBreaker.inspect(call('grep', 'g4')).suppress).toBe(true)
   })
+  it('admits four small pages together but never crosses a write or admits a fifth page', async () => {
+    const started: string[] = []
+    const persisted: string[] = []
+    const executeSafely = vi.fn(async (input: ToolExecutionInput) => {
+      started.push(`${input.call.callId}:${persisted.length}`)
+      return resultFor(input.call)
+    })
+    const dispatcher = new ToolCallDispatcher({ executeSafely,
+      persistResult: async (_thread, _turn, entry) => { persisted.push(entry.callId) },
+      persistSuppressed: async () => undefined })
+    const pages = Array.from({ length: 6 }, (_, i) => ({ ...call('read', String(i)), arguments: { path: `${i}.ts`, limit: 50 } }))
+    const calls: ToolCallLike[] = [...pages.slice(0, 5), call('edit', 'w'), pages[5]]
+    await dispatcher.dispatch({ dispatch: dispatchInput(calls), context: { ...context, sourceResultBudgetTokens: 100 },
+      stormBreaker: new ToolStormBreaker() })
+    expect(started).toEqual(['0:0', '1:0', '2:0', '3:0', '4:4', 'w:5', '5:6'])
+    expect(persisted).toEqual(calls.map(c => c.callId))
+    expect(executeSafely.mock.calls.slice(0, 4).map(([c]) => c.context.sourceResultBudgetTokens)).toEqual([25, 25, 25, 25])
+  })
+
   it('shares the source result budget across a parallel source batch', async () => {
     const observed: number[] = []
     const dispatcher = new ToolCallDispatcher({

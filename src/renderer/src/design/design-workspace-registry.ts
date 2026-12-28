@@ -4,6 +4,7 @@ const MAX_IDS_PER_BUCKET = 2_048
 type WorkspaceRegistry = {
   removedArtifactIds: Set<string>
   removedDocumentIds: Set<string>
+  removedFolderIds: Set<string>
   userCreatedDocumentIds: Set<string>
 }
 
@@ -26,6 +27,7 @@ function registryFor(workspaceRoot: string, create: boolean): WorkspaceRegistry 
   const registry: WorkspaceRegistry = {
     removedArtifactIds: new Set(),
     removedDocumentIds: new Set(),
+    removedFolderIds: new Set(),
     userCreatedDocumentIds: new Set()
   }
   registries.set(key, registry)
@@ -57,6 +59,15 @@ export function markDesignArtifactRemoved(workspaceRoot: string, artifactId: str
 export function markDesignDocumentRemoved(workspaceRoot: string, documentId: string): void {
   const registry = registryFor(workspaceRoot, true)
   if (registry) boundedAdd(registry.removedDocumentIds, documentId)
+}
+
+export function markDesignFolderRemoved(workspaceRoot: string, folderId: string): void {
+  const registry = registryFor(workspaceRoot, true)
+  if (registry) boundedAdd(registry.removedFolderIds, folderId)
+}
+
+export function wasDesignFolderRemoved(workspaceRoot: string, folderId: string): boolean {
+  return registryFor(workspaceRoot, false)?.removedFolderIds.has(folderId) === true
 }
 
 export function markDesignDocumentUserCreated(workspaceRoot: string, documentId: string): void {

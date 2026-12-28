@@ -1,23 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import i18n from '../../i18n'
-import { approvalOptionRows, approvalOptionScope } from './approval-card-options'
-
-describe('approval option scopes', () => {
-  it('reads the prefix or path an always-allow option is scoped to', () => {
-    expect(approvalOptionScope('Always allow `npx vitest:*`')).toBe('npx vitest …')
-    expect(approvalOptionScope('Always allow Bash(npm test:*)')).toBe('npm test …')
-    expect(approvalOptionScope('Allow edits in "src/main/" for this session')).toBe('src/main/')
-    expect(approvalOptionScope('Always Allow')).toBeNull()
-    expect(approvalOptionScope('`*`')).toBeNull()
-    expect(approvalOptionScope(undefined)).toBeNull()
-  })
-
-  it('shortens long scopes for the inline chip', () => {
-    const scope = approvalOptionScope(`\`${'pnpm --filter @kun/renderer exec vitest run '.repeat(2)}\``)!
-    expect(scope.length).toBeLessThanOrEqual(36)
-    expect(scope.endsWith(' …')).toBe(true)
-  })
-})
+import { approvalOptionRows } from './approval-card-options'
 
 describe('approval option rows (rendered copy)', () => {
   beforeAll(async () => {
@@ -32,19 +15,27 @@ describe('approval option rows (rendered copy)', () => {
       { optionId: 'always', name: 'Always Allow `npx vitest:*`', kind: 'allow_always' },
       { optionId: 'no', name: 'Reject', kind: 'reject_once' }
     ], zh)
-    expect(rows.map((row) => row.label)).toEqual(['允许', '始终允许'])
-    expect(rows[0].description).toEqual({ text: '仅这一次' })
-    expect(rows[1].description).toEqual({ before: '本次会话里 ', code: 'npx vitest …', after: ' 不再询问' })
-    expect(deny).toMatchObject({ label: '拒绝', description: { text: '这次先拒绝' }, choice: { optionId: 'no' } })
+    expect(rows.map((row) => row.label)).toEqual(['仅允许这一次', '始终允许'])
+    expect(rows[1].description).toEqual({ code: 'npx vitest:*' })
+    expect(deny).toMatchObject({ label: '拒绝', choice: { optionId: 'no' } })
   })
 
-  it('phrases edit scopes as paths and keeps specific runtime wording', () => {
-    const { rows } = approvalOptionRows('edit', [
-      { optionId: 'always', name: 'Always allow `src/main/`', kind: 'allow_always' },
-      { optionId: 'yes-session', name: "Yes, and don't ask again for this command", kind: 'allow_always' }
+  it('keeps the full subject, whitespace, tool qualifier and wildcard syntax', () => {
+    const scopes = ['npm test:*', 'npm test:**', '*', 'pnpm  --filter @kun/renderer exec vitest run '.repeat(2)]
+    const { rows } = approvalOptionRows('command', [
+      ...scopes.map((scope) => ({ optionId: scope, name: 'Always allow `' + scope + '`', kind: 'allow_always' as const })),
+      { optionId: 'bash', name: 'Always allow Bash(npm test:*)', kind: 'allow_always' }
     ], en)
-    expect(rows[0].description).toEqual({ before: "Don't ask again for edits in ", code: 'src/main/', after: ' this session' })
-    expect(rows[1].description).toEqual({ text: "Yes, and don't ask again for this command" })
+    expect(rows.map(row => row.description)).toEqual([...scopes, 'Bash(npm test:*)'].map(code => ({ code })))
+  })
+
+  it('localizes explicit session lifetimes without dropping unknown qualifications', () => {
+    const names = ['Allow edits in "src/main/" for this session', 'Allow `npm test` for this session',
+      'Always allow `a` except `b`', 'Allow edits in "src/main/" for 24 hours', 'Allow `a` and `b`']
+    const { rows } = approvalOptionRows('edit', names.map(name => ({ optionId: name, name, kind: 'allow_always' })), zh)
+    expect(rows[0]).toMatchObject({ label: '本次会话内允许修改，不再询问', description: { code: 'src/main/' } })
+    expect(rows[1]).toMatchObject({ label: '本次会话内允许，不再询问', description: { code: 'npm test' } })
+    expect(rows.slice(2).map(row => row.description)).toEqual(names.slice(2).map(text => ({ text })))
   })
 
   it('puts allow once first whatever order the runtime lists, keeping deny last', () => {
@@ -59,8 +50,9 @@ describe('approval option rows (rendered copy)', () => {
     expect(deny.choice).toEqual({ optionId: 'no' })
   })
 
-  it('falls back to the session copy for an unscoped always option', () => {
+  it('does not promise a session boundary for an unscoped always option', () => {
     const { rows } = approvalOptionRows('command', [{ optionId: 'a', name: 'Always Allow', kind: 'allow_always' }], zh)
-    expect(rows[0].description).toEqual({ text: '本次会话里不再询问' })
+    expect(rows[0].label).toBe('始终允许')
+    expect(rows[0].description).toBeUndefined()
   })
 })

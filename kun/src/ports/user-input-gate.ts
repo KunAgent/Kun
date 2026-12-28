@@ -23,6 +23,8 @@ export type UserInputQuestion = {
 }
 
 export type UserInputRequest = {
+  /** Host only. External forms and unmarked requests may not be delegated. */
+  nativeQuestion?: true
   id: string
   threadId: string
   turnId: string
@@ -36,7 +38,7 @@ export type UserInputRequest = {
 }
 
 export type UserInputResolution =
-  | { status: 'submitted'; answers: UserInputAnswer[] }
+  | { status: 'submitted'; answers: UserInputAnswer[]; answeredBy?: 'kun_watch' | 'watch_user' | 'mobile' | 'remote' }
   | { status: 'cancelled'; answers?: UserInputAnswer[] }
   | { status: 'timeout'; answers?: UserInputAnswer[] }
 

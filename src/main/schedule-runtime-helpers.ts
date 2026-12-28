@@ -459,7 +459,8 @@ export async function waitForAssistantTextViaRuntime(
   threadId: string,
   turnId: string,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireCompleted = false
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs
   let lastText = ''
@@ -488,6 +489,6 @@ export async function waitForAssistantTextViaRuntime(
     }
     if (targetTurn.status === 'completed' && lastText) return lastText
   }
-  if (lastText) return lastText
+  if (lastText && !requireCompleted) return lastText
   throw new Error('Timed out waiting for agent response.')
 }

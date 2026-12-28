@@ -11,6 +11,8 @@ import {
   BrowserUseZoomInputSchema,
   BrowserUseThreadInputSchema
 } from '../../shared/browser-use'
+import { CanvasBrowserCommand } from '../../shared/canvas-browser'
+import type { CanvasBrowserHost } from './canvas-browser-host'
 import type { BrowserUseManager } from './browser-use-manager'
 import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
@@ -30,9 +32,18 @@ const CHANNELS = [
 export function registerBrowserUseIpc(options: {
   ipcMain: IpcMain
   manager: BrowserUseManager
+  canvas?: CanvasBrowserHost
   getMainWindow: () => BrowserWindow | null
 }): () => void {
   const { ipcMain, manager, getMainWindow } = options
+  const { canvas } = options
+  if (canvas) ipcMain.handle('browser-use:canvas', (event, raw) => {
+    const owner = assertTrustedWorkbenchSender(event, getMainWindow)
+    if (event.sender !== owner.webContents || event.senderFrame !== owner.webContents.mainFrame) {
+      throw new Error('Canvas requires the owning workbench.')
+    }
+    return canvas.command(owner, CanvasBrowserCommand.parse(raw))
+  })
   ipcMain.handle('browser-use:state:get', (event, raw) => {
     assertTrustedWorkbenchSender(event, getMainWindow)
     const input = BrowserUseThreadInputSchema.parse(raw)
@@ -96,6 +107,7 @@ export function registerBrowserUseIpc(options: {
     return manager.stateForThread(input.threadId, input.expectedTurnId)
   })
   return () => {
+    if (canvas) ipcMain.removeHandler('browser-use:canvas')
     for (const channel of CHANNELS) ipcMain.removeHandler(channel)
   }
 }

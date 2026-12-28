@@ -12,10 +12,13 @@ export function FloatingComposerModeBadges({
     activeThreadGoal, autopilotEnabled, autopilotLabel, autopilotToggling,
     draft, goalInputMode, graphEnabled, graphPlanningNeedsCorrection,
     handleAutopilotToolbarClick, handleAutoPlanBuildToolbarClick, handlePlanToolbarClick,
-    busy, mode, orchestration, runningGraphTurn, runtimeReady, setGoalInputMode,
+    busy, mode, orchestration, runningGraphTurn, swarmPhase, runtimeReady, setGoalInputMode,
     showAutopilotMenuOption, showCodeExecutionControls, t
   } = context
 
+  const graphLabel = swarmPhase
+    ? swarmPhase === 'committed' ? t('swarm.title') : `${t('swarm.title')} · ${t(`graphPlanningStatus_${swarmPhase}`)}`
+    : t('graphModeRunning', { defaultValue: 'Running: Graph' })
   const resolvedAutopilotLabel = autopilotLabel || t('autopilotMenuLabel', { defaultValue: 'Autopilot' })
 
   return (
@@ -79,12 +82,13 @@ export function FloatingComposerModeBadges({
         <span
           data-composer-graph-running
           className="ds-composer-mode-badge inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-indigo-500/10 px-2.5 text-[13px] font-medium text-indigo-700 dark:text-indigo-200"
-          title={t('graphModeRunning', { defaultValue: 'Running: Graph' })}
-          aria-label={t('graphModeRunning', { defaultValue: 'Running: Graph' })}
+          data-swarm-phase={swarmPhase ?? undefined}
+          title={graphLabel}
+          aria-label={graphLabel}
         >
           <Share2 className="h-3.5 w-3.5" strokeWidth={1.9} />
           <span className="ds-composer-mode-label">
-            {t('graphModeRunning', { defaultValue: 'Running: Graph' })}
+            {graphLabel}
           </span>
         </span>
       ) : showCodeExecutionControls && graphEnabled && !busy && mode === 'agent' && orchestration === 'graph' ? (

@@ -243,7 +243,7 @@ const releaseWorkflow = await text('.github/workflows/release.yml')
 const releaseWorkflowDocument = parseYaml(releaseWorkflow)
 requirePublishDependencies(releaseWorkflowDocument, 'Stable release workflow')
 for (const marker of [
-  'runs-on: macos-latest',
+  'runs-on: macos-15',
   'runs-on: windows-latest',
   'runs-on: ubuntu-latest',
   'npm run dist:mac:signed',
@@ -325,7 +325,7 @@ check(
   'Linux release and PR package workflows must install xvfb, util-linux, and FFmpeg'
 )
 
-const releaseMacJob = workflowJob(releaseWorkflowDocument, 'build-macos', 'macos-latest')
+const releaseMacJob = workflowJob(releaseWorkflowDocument, 'build-macos', 'macos-15')
 requireBoundedJobTimeout(releaseMacJob, 'build-macos', 90)
 requireOrderedCommands(releaseMacJob, 'build-macos', [
   'npm run dist:mac:signed',

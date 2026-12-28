@@ -405,6 +405,10 @@ export class ManagerRemoteSessionStore implements SessionStore {
     return ItemPageSchema.parse(await this.call('loadItemPage', { threadId, options }))
   }
 
+  async loadDurableItemPage(threadId: string, options: ItemHistoryPageOptions): Promise<ItemHistoryPage> {
+    return this.loadItemPage(threadId, { ...options, durableOnly: true })
+  }
+
   async searchItemText(
     threadId: string,
     query: string,

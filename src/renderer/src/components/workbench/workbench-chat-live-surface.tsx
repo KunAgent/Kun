@@ -6,7 +6,7 @@ import { useTaskReportSlot } from '../chat/TaskReportCards'
 import { DevPreviewLaunchCard } from '../DevPreviewLaunchCard'
 import { useDevPreviewRequestStore } from '../../lib/dev-preview-request'
 import { extractLatestTurnDevPreviewUrls } from '../../lib/dev-preview-detection'
-import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import { useActiveComposerDraft, useDraftField } from '../../store/composer-draft-store'
 import {
   useWorkbenchLiveAssistant,
   useWorkbenchLiveReasoning
@@ -25,12 +25,12 @@ export function ChatComposerSurface({
   composerProps: LiveComposerProps
   emptyTaskLayout: boolean
 }): ReactElement {
-  const input = useComposerDraftText()
+  const [input, setInput] = useDraftField(useActiveComposerDraft(), 'text')
   return (
     <FloatingComposer
       {...composerProps}
       input={input}
-      setInput={setComposerDraft}
+      setInput={setInput}
       emptyTaskLayout={emptyTaskLayout}
     />
   )

@@ -77,6 +77,8 @@ export function PaperFloatingControls({
   onTranslateDocument,
   onCancelTranslate,
   onToggleMirror,
+  comparing,
+  onOpenTranslateSettings,
   pageTranslating,
   pageTranslateProgress,
   onTranslatePagesToggle,
@@ -115,6 +117,8 @@ export function PaperFloatingControls({
   onCancelTranslate: () => void
   /** R2.3: toggle the side-by-side translated mirror in the secondary group. */
   onToggleMirror: () => void
+  comparing: boolean
+  onOpenTranslateSettings: () => void
   /** R2.2: sequential per-page overlay translation running (click = stop). */
   pageTranslating: boolean
   /** "done/total" for the running page sweep. */
@@ -156,7 +160,7 @@ export function PaperFloatingControls({
 
   return (
     <>
-      <div className="pointer-events-none absolute right-3 top-3 z-20 flex items-start gap-1.5">
+      <div className="paper-reading-controls pointer-events-none absolute right-3 top-3 z-20 flex items-start gap-1.5">
         <div className={PILL}>
           <button
             type="button"
@@ -276,8 +280,8 @@ export function PaperFloatingControls({
               <button
                 type="button"
                 className={`${ICON} ${translateMenuOpen ? 'bg-accent-tint/15 text-accent' : ''}`}
-                title={t('writePaperReaderTranslateDoc')}
-                aria-label={t('writePaperReaderTranslateDoc')}
+                title={t('chatTr.translate')}
+                aria-label={t('chatTr.translate')}
                 aria-expanded={translateMenuOpen}
                 onClick={() => setTranslateMenuOpen((open) => !open)}
               >
@@ -308,8 +312,8 @@ export function PaperFloatingControls({
                     {t('writePaperReaderTranslateMarkdown')}
                   </button>
                   <button
-                    type="button"
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover"
+                    type="button" aria-pressed={comparing}
+                    className="flex w-full aria-pressed:bg-ds-hover aria-pressed:text-accent items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover"
                     onClick={() => {
                       setTranslateMenuOpen(false)
                       onToggleMirror()
@@ -317,6 +321,10 @@ export function PaperFloatingControls({
                   >
                     <Columns2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
                     {t('writePaperReaderMirror')}
+                  </button>
+                  <button type="button" className="flex w-full items-center rounded-lg px-2.5 py-2 text-[12.5px] text-ds-muted hover:bg-ds-hover"
+                    onClick={() => { setTranslateMenuOpen(false); onOpenTranslateSettings() }}>
+                    {t('writePaperTranslateSettingsTitle')}
                   </button>
                 </div>
               ) : null}

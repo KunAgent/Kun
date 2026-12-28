@@ -499,7 +499,9 @@ export type KunRuntimeSettingsV1 = {
   speak: KunSpeakSettingsV1
   /** Text-to-speech provider exposed to agents as generate_speech. */
   textToSpeech: KunTextToSpeechSettingsV1
+  learningObserver: import('./learning-observer').ObserverSettings
   composerPrediction: KunComposerPredictionSettingsV1
+  chatTranslation: import('./chat-translation').ChatTranslationSettings
   /** Model + prompt used by the composer prompt optimization button. */
   promptOptimization: KunPromptOptimizationSettingsV1
   /** Music generation provider exposed to agents as generate_music. */
@@ -510,6 +512,8 @@ export type KunRuntimeSettingsV1 = {
   modelProfiles: Record<string, ModelProviderModelProfileV1>
   /** Whether long-term memory is enabled in the Kun runtime. */
   memoryEnabled: boolean
+  /** Unset preserves an existing runtime feedback policy. Fresh installs default to off. */
+  memoryFeedbackEnabled?: boolean
   /** Opt-in post-turn Memory candidate extraction; approval remains mandatory. */
   memoryDistillationEnabled: boolean
   /** Whether user-approved long-term directives are injected into every turn. */

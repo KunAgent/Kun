@@ -42,7 +42,11 @@ function useProviderQuota(target?: ProviderTarget): SourceQuotaState {
   const key = providerId ? providerQuotaKey(providerId) : ''
   // Subscribe to both snapshots: the panel may already know this provider.
   const targeted = useQuotaCacheEntry(cache, key)
-  const list = useQuotaCacheEntry(cache, key ? PROVIDER_QUOTA_LIST_KEY : '')
+  const complete = useQuotaCacheEntry(cache, key ? PROVIDER_QUOTA_LIST_KEY : '')
+  const preview = useSyncExternalStore(cache.subscribe,
+    () => key ? cache.preview(PROVIDER_QUOTA_LIST_KEY) : undefined, () => undefined)
+  // A missing provider in a partial list says nothing about its availability.
+  const list = complete ?? (exactProviderQuotaEntry(preview?.value, providerId, accountId) ? preview : undefined)
   const activity = useSyncExternalStore(cache.subscribe, () => cache.readState(key), () => undefined)
   const listFetching = useSyncExternalStore(cache.subscribe,
     () => Boolean(key && cache.readState(PROVIDER_QUOTA_LIST_KEY)?.fetching), () => false)

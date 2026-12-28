@@ -1,4 +1,5 @@
 import type WebSocket from 'ws'
+import { createRequire } from 'node:module'
 import type { Socket } from 'node:net'
 import type { ModelStreamLimits } from './model-stream-resource-budget.js'
 
@@ -38,13 +39,15 @@ function maintain(socket: WebSocket): void {
 }
 
 export async function openCodexSocket(
-  url: string, headers: Record<string, string>, maxPayload: number, signal: AbortSignal
+  url: string, headers: Record<string, string>, maxPayload: number, signal: AbortSignal, handshakeTimeout = 4_000
 ): Promise<WebSocket> {
-  const { WebSocket: Client } = await import('ws')
+  // Start DNS/TCP before the caller hashes and serializes the request. Keep
+  // ws off the startup path for other providers; import() would yield first.
+  const { WebSocket: Client } = createRequire(import.meta.url)('ws') as typeof import('ws')
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     const socket = new Client(url, {
-      headers, maxPayload, followRedirects: false, handshakeTimeout: 4_000,
+      headers, maxPayload, followRedirects: false, handshakeTimeout,
       // Optional lossless framing for large full inputs. Never share a
       // compression dictionary across requests.
       perMessageDeflate: { clientNoContextTakeover: true, serverNoContextTakeover: true, threshold: 16_384 }

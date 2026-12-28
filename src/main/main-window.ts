@@ -104,7 +104,8 @@ export function createWindow(options: {
   const window = new BrowserWindow({
     width: 1280,
     height: 840,
-    minWidth: 960,
+    // Allow the normal workbench to reach the single-column layout without entering mini mode.
+    minWidth: 360,
     minHeight: 640,
     title: windowTitle,
     icon: appIcon.isEmpty() ? undefined : appIcon,

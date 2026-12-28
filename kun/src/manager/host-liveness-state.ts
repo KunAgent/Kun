@@ -104,8 +104,15 @@ export class ManagerHostLivenessState {
     const reconcileGapMs = this.lastReconcileAtMs === null
       ? Number.POSITIVE_INFINITY
       : observedAtMs - this.lastReconcileAtMs
+    // Automatic recovery can run before Electron starts (or restarts). Its
+    // first resume should advance the source watermark, not extend a second
+    // time. A missing sequence, a new suspend or a new gap still wins.
+    const sameSource = input.sourceId === this.lastReportSourceId
+    const duringWake = this.lastReportObservedAtMs !== null &&
+      observedAtMs >= this.lastReportObservedAtMs &&
+      observedAtMs - this.lastReportObservedAtMs <= HOST_RESUME_GRACE_MS
     const duplicateResume = input.phase === 'resume' && this.lastReportPhase === 'resume' &&
-      input.sourceId === this.lastReportSourceId && input.sequence === previous + 1 &&
+      input.sequence === previous + 1 && (sameSource || duringWake) &&
       this.suspendedAtMs === null && reconcileGapMs <= HOST_CLOCK_GAP_THRESHOLD_MS
     this.sequences.set(input.sourceId, input.sequence)
     this.lastReportObservedAtMs = observedAtMs

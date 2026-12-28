@@ -1,8 +1,9 @@
 import { mkdir } from 'node:fs/promises'
 import { OutputAccumulator } from './output-accumulator.js'
+import { captureBashStreams } from './builtin-bash-streams.js'
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from './truncate.js'
 import type { TextSlice } from './builtin-tool-types.js'
-import { createShellCommandRunner, type ShellCommandRunner, waitForSpawnExit } from './builtin-tool-utils.js'
+import { createShellCommandRunner, type ShellCommandRunner } from './builtin-tool-utils.js'
 import { bashProcessTreeIsAlive, terminateBashProcessTree } from './builtin-bash-session-state.js'
 
 export class BashTimeoutError extends Error {
@@ -33,6 +34,7 @@ export async function bashExecute(
   shell: string
   truncated: TextSlice
   fullOutputPath?: string
+  outputError?: string
 }> {
   await mkdir(cwd, { recursive: true })
   let resultShell = shellRunner.runtime.name
@@ -48,17 +50,17 @@ export async function bashExecute(
         })
   const child = started?.child ?? null
   if (started) resultShell = started.runtime.name
-  if (!execOperation && signal.aborted) {
-    if (child) await terminateBashProcessTree(child)
-    throw new Error('command aborted')
-  }
+  if (!child && signal.aborted) throw new Error('command aborted')
+  child?.on('error', () => undefined)
+  child?.stdin?.on('error', () => undefined)
   let timedOut = false
   let settled = false
   let termination: Promise<void> | undefined
   const output = new OutputAccumulator({
     maxLines: outputLimits.maxLines,
     maxBytes: outputLimits.maxBytes,
-    tempFilePrefix: 'kun-bash'
+    tempFilePrefix: 'kun-bash',
+    synchronousSpill: Boolean(execOperation)
   })
   const startedAtMs = Date.now()
   let lastOutputAtMs: number | undefined
@@ -72,9 +74,10 @@ export async function bashExecute(
   const handleData = (chunk: Buffer) => {
     if (settled) return
     lastOutputAtMs = Date.now()
-    output.append(chunk)
+    const pressure = output.append(chunk)
     armLiveness()
     scheduleUpdate()
+    return pressure
   }
   const flushUpdate = async () => {
     if (!onUpdate || (!updateDirty && !livenessDirty)) return
@@ -170,19 +173,27 @@ export async function bashExecute(
   }
   const requestStop = (): Promise<void> | undefined => {
     if (!child) return undefined
-    termination ??= terminateBashProcessTree(child)
+    if (!termination) {
+      termination = terminateBashProcessTree(child)
+      // Abort/timeout callbacks cannot await; observe immediately and rethrow
+      // at the normal completion boundary, inside the spill cleanup guard.
+      void termination.catch(() => undefined)
+    }
     return termination
   }
   const operationTimeout = new AbortController()
+  const onAbort = () => {
+    output.abortTempFile()
+    if (!settled && child && (child.exitCode === null && child.signalCode === null || bashProcessTreeIsAlive(child))) {
+      void requestStop()
+    }
+  }
   const timer = setTimeout(() => {
     timedOut = true
     operationTimeout.abort(new BashTimeoutError(timeoutSeconds))
-    void requestStop()
+    onAbort()
   }, timeoutSeconds * 1000)
   timer.unref?.()
-  const onAbort = () => {
-    void requestStop()
-  }
   if (child) {
     signal.addEventListener('abort', onAbort, { once: true })
     if (signal.aborted) onAbort()
@@ -206,13 +217,27 @@ export async function bashExecute(
       resultShell = result.shell ?? resultShell
     } else {
       if (!child) throw new Error('shell process failed to start')
-      child.stdout?.on('data', (chunk: Buffer | string) => {
-        handleData(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const finishCapture = captureBashStreams(child, handleData, error => {
+        executionError ??= error
+        onAbort()
       })
-      child.stderr?.on('data', (chunk: Buffer | string) => {
-        handleData(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-      })
-      exitCode = await waitForSpawnExit(child)
+      try {
+        // waitForSpawnExit destroys inherited pipes after a wall-clock grace
+        // period, even when a slow disk has paused them. Drain before destroy.
+        exitCode = await new Promise<number | null>((resolve, reject) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resolve(child.exitCode)
+          child.once('error', reject)
+          child.once('exit', resolve)
+          child.once('close', resolve)
+        })
+      } catch (error) {
+        output.abortTempFile()
+        throw error
+      } finally {
+        await finishCapture()
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      }
     }
   } catch (error) {
     executionError = error
@@ -227,21 +252,21 @@ export async function bashExecute(
       clearTimeout(updateTimer)
       updateTimer = undefined
     }
-    signal.removeEventListener('abort', onAbort)
   }
 
-  if (executionError && child && bashProcessTreeIsAlive(child)) {
-    await requestStop()
-  }
-
+  let published = false
   try {
+    if (executionError && child && bashProcessTreeIsAlive(child)) void requestStop()
     await termination
     if (signal.aborted) throw new Error('command aborted')
     if (timedOut) throw new BashTimeoutError(timeoutSeconds)
     if (executionError) throw executionError
 
     output.finish()
+    await output.closeTempFile()
+    if (signal.aborted) throw new Error('command aborted')
     await drainUpdates()
+    if (signal.aborted) throw new Error('command aborted')
     const snapshot = output.snapshot({ persistIfTruncated: true })
     const truncated: TextSlice = {
       text: snapshot.content,
@@ -254,20 +279,30 @@ export async function bashExecute(
       truncatedBy: snapshot.truncation.truncatedBy ?? undefined,
       lastLinePartial: snapshot.truncation.lastLinePartial
     }
+    published = true
     return {
       output: snapshot.content,
       exitCode,
       shell: resultShell,
       truncated,
-      fullOutputPath: snapshot.fullOutputPath
+      fullOutputPath: snapshot.fullOutputPath,
+      ...(snapshot.outputError ? { outputError: snapshot.outputError } : {})
     }
   } finally {
     if (updateTimer) {
       clearTimeout(updateTimer)
       updateTimer = undefined
     }
-    output.finish()
-    await output.closeTempFile()
+    signal.removeEventListener('abort', onAbort)
+    if (!published) {
+      output.abortTempFile()
+      try {
+        output.finish()
+      } finally {
+        await output.closeTempFile()
+        await output.discardTempFile()
+      }
+    }
   }
 }
 

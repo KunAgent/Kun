@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Brain, Radar, Users } from 'lucide-react'
+import { Brain, ListChecks, Radar, Users } from 'lucide-react'
 import {
   KubaiFileDiff as FileEdit,
   KubaiFolders as Folders,
@@ -21,10 +21,11 @@ import type { ChatFileTreeReference } from '../chat/ChatFileTreePanel'
 import type { WorkbenchFileTreeSidePanelView } from '../workbench/useWorkbenchFileTreeController'
 import { WorkbenchRightSidebar } from '../workbench/WorkbenchRightSidebar'
 import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
+import { SystemResourcesButton } from '../workbench/SystemResourcesButton'
 import { RailPortal } from '../workbench/rail-slot'
 import { RailCollapseButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { useRoomWorkbenchLayout } from './useRoomWorkbenchLayout'
-import { AGENT_MEMORY_TAB, CONVERSATION_INFO_TAB, ROOM_AUTOMATIONS_TAB, ROOM_COLLABORATION_TAB, type RoomWorkbenchPanel } from './useRoomWorkbenchPanel'
+import { AGENT_MEMORY_TAB, CONVERSATION_INFO_TAB, KUN_DAILY_TAB, ROOM_AUTOMATIONS_TAB, ROOM_COLLABORATION_TAB, type RoomWorkbenchPanel } from './useRoomWorkbenchPanel'
 import { useRoomRun } from './useRoomRun'
 import { presentRoomRunItems } from './room-run-presentation'
 import { RoomAgentBrowser } from './RoomAgentBrowser'
@@ -56,6 +57,7 @@ export type RoomWorkbenchRightPanelProps = {
   memory?: ReactNode
   memoryTitle?: string
   memoryBadgeCount?: number
+  daily?: ReactNode
   automations?: ReactNode
   automationsTitle?: string
   contentPreview?: ReactNode
@@ -70,7 +72,7 @@ export type RoomWorkbenchRightPanelProps = {
 export function RoomWorkbenchRightPanel({
   room, directWorkspace, directActivity, directError, selectedRunId, onRefreshDirect, onCurrentBrowser, onOpenContent, runId, messages, collaboration, panel,
   onCollaborationOpen, onCollaborationClose, onAddReference, collaborationTitle, contentPreview, contentPreviewTitle, info, infoTitle,
-  memory, memoryTitle, memoryBadgeCount = 0, automations, automationsTitle
+  memory, memoryTitle, memoryBadgeCount = 0, daily, automations, automationsTitle
 }: RoomWorkbenchRightPanelProps) {
   const { t } = useTranslation('common')
   const [privateFiles, setPrivateFiles] = useState<{ roomId?: string; workspace: boolean }>({ workspace: false })
@@ -110,6 +112,7 @@ export function RoomWorkbenchRightPanel({
     { id: BUILTIN_RIGHT_PANEL_IDS.changes, label: t('rightPanelChanges'), icon: FileEdit },
     { id: BUILTIN_RIGHT_PANEL_IDS.browser, label: t('rightPanelBrowserTool'), icon: Globe2 }
   ], [
+    ...(room && daily ? [{ id: KUN_DAILY_TAB, label: t('kunDailyTitle'), icon: ListChecks }] : []),
     ...(room?.conversationKind === 'user_agent' ? [{ id: ROOM_COLLABORATION_TAB, label: t('roomsAgentSession'), icon: MessagesSquare }]
       : [{ id: ROOM_COLLABORATION_TAB, label: t('roomsWorkbenchCollaboration', { defaultValue: 'Collaboration' }), icon: Users }]),
     ...(room && memory ? [{ id: AGENT_MEMORY_TAB, label: memoryTitle ?? t('rightPanelAgentMemory'), icon: Brain, badge: memoryBadgeCount }] : []),
@@ -165,6 +168,7 @@ export function RoomWorkbenchRightPanel({
             <Suspense fallback={<div className="grid h-full place-content-center text-xs text-ds-muted">{t('roomsLoading')}</div>}>
               {id === BUILTIN_RIGHT_PANEL_IDS.wardrobe ? <RoomWardrobePanel active={active} />
                 : id === AGENT_MEMORY_TAB ? <MemoryToolsHost.Provider value={memoryToolsHost}>{memory}</MemoryToolsHost.Provider>
+                  : id === KUN_DAILY_TAB ? daily ?? null
                   : id === ROOM_AUTOMATIONS_TAB ? automations ?? null
                     : id === CONVERSATION_INFO_TAB ? info ?? null : id === ROOM_COLLABORATION_TAB ? collaboration ?? <div className="grid h-full place-content-center p-5 text-center text-xs text-ds-muted">
                 <button className="rooms-workbench-empty-action" onClick={onCollaborationOpen}>{titles[ROOM_COLLABORATION_TAB]}</button>
@@ -212,7 +216,7 @@ export function RoomWorkbenchRightPanel({
           {index > 0 ? <WorkbenchSideRailDivider /> : null}
           {group.map(({ id, label, icon: Icon, badge }) => <button key={id} type="button"
             className={sideRailButtonClass(tabs.expanded && tabs.activeId === id)} aria-label={label} data-tooltip={label}
-            data-room-tool={id === BUILTIN_RIGHT_PANEL_IDS.browser ? 'browser' : id === AGENT_MEMORY_TAB ? 'memory' : id === ROOM_AUTOMATIONS_TAB ? 'automations'
+            data-room-tool={id === KUN_DAILY_TAB ? 'kun-daily' : id === BUILTIN_RIGHT_PANEL_IDS.browser ? 'browser' : id === AGENT_MEMORY_TAB ? 'memory' : id === ROOM_AUTOMATIONS_TAB ? 'automations'
               : id === CONVERSATION_INFO_TAB ? 'info' : id === ROOM_COLLABORATION_TAB ? 'session'
               : id === BUILTIN_RIGHT_PANEL_IDS.wardrobe ? 'wardrobe' : undefined}
             aria-pressed={tabs.expanded && tabs.activeId === id}
@@ -223,6 +227,8 @@ export function RoomWorkbenchRightPanel({
             </span> : null}
           </button>)}
         </Fragment>)}
+        {showWardrobe ? null : <span className="flex-1" aria-hidden="true" />}
+        <SystemResourcesButton />
       </WorkbenchSideRailSurface>
     </RailPortal>}
   </>

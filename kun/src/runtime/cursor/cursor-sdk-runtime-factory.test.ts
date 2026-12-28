@@ -138,7 +138,7 @@ describe('Cursor SDK runtime factory', () => {
       defaultApprovalPolicy: 'auto',
       defaultSandboxMode: 'danger-full-access',
       threadStore: { get: async () => thread } as never,
-      sessionStore: {} as never,
+      sessionStore: { loadItems: async () => [] } as never,
       turns: { updateTurnMetadata: async () => undefined } as never,
       events: { record: async () => undefined } as never,
       ids: { next: (prefix) => `${prefix}_1` }

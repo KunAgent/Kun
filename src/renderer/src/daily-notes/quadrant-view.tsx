@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
-import { ChevronDown, Inbox } from 'lucide-react'
+import { ChevronDown, Inbox, LayoutGrid } from 'lucide-react'
 import { ListExitRow } from '../components/sidebar/ListExitRow'
 import { useListExitMotion } from '../components/sidebar/use-list-exit-motion'
 import type { DailyNotesCopy } from './copy'
-import { TaskAdder, TaskTitleRow, type OpenTask } from './task-list'
+import { QuadrantMark, TaskAdder, TaskTitleRow, type OpenTask } from './task-list'
 import {
   QUADRANT_NUMERALS, QUADRANTS, type NoteTask, type Quadrant
 } from './tasks'
 import './calendar-quadrant.css'
 
 type Props = {
+  agenda?: boolean
   tasks: readonly NoteTask[]
   copy: DailyNotesCopy
   disabled: boolean
@@ -20,16 +21,17 @@ type Props = {
 }
 
 function noteTaskKey(task: NoteTask): string {
-  return task.taskId ?? String(task.line)
+  const key = task.taskId ?? String(task.line)
+  return 'day' in task ? `${task.day}:${key}` : key
 }
 
-export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, onMoveTask, onAddTask }: Props) {
+export function QuadrantView({ agenda, tasks, copy, disabled, onOpenTask, onToggleTask, onMoveTask, onAddTask }: Props) {
   const draggingTask = useRef<NoteTask | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<Quadrant | 'unsorted' | null>(null)
   const [incompleteOnly, setIncompleteOnly] = useState(true)
   const taskExits = useListExitMotion<NoteTask>(noteTaskKey)
-  const visibleTasks = incompleteOnly ? tasks.filter(task => !task.done) : tasks
+  const visibleTasks = !agenda && incompleteOnly ? tasks.filter(task => !task.done) : tasks
   const unsorted = visibleTasks.filter(task => task.quadrant === null)
   // Use the supplied copy as the locale source for both docked and standalone views.
   const zh = copy.unsorted === '未分类'
@@ -80,9 +82,10 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
     }
   })
 
-  const renderItem = (task: NoteTask, exiting = false) => (
+  const renderItem = (task: NoteTask & { dateLabel?: string; progress?: string }, exiting = false) => (
     <ListExitRow key={noteTaskKey(task)} exiting={exiting}>
-      <TaskTitleRow task={task} copy={copy} disabled={disabled || exiting}
+      <div className={agenda ? 'agenda-tile-row' : undefined}>
+      <TaskTitleRow dateLabel={task.dateLabel} progress={task.progress} task={task} copy={copy} disabled={disabled || exiting}
         onOpen={onOpenTask} onToggle={done => onToggleTask(task, done)} drag={exiting ? undefined : {
           active: dragging === noteTaskKey(task),
           onStart: event => {
@@ -93,6 +96,14 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
           },
           onEnd: endDrag
         }} />
+      {agenda && <label className="agenda-classify"><LayoutGrid size={14} />
+        <select aria-label={`${task.text}: ${copy.changeQuadrant}`} disabled={disabled || exiting} value={task.quadrant ?? ''}
+          onChange={e => onMoveTask(task, e.target.value ? Number(e.target.value) as Quadrant : null)}>
+          <option value="">{copy.unsorted}</option>
+          {QUADRANTS.map(q => <option key={q} value={q}>{copy[`q${q}`]}</option>)}
+        </select>
+      </label>}
+      </div>
     </ListExitRow>
   )
 
@@ -101,8 +112,8 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
   )
 
   return (
-    <div className="note-quadrants-view">
-      <label className="note-quadrant-filter">
+    <div className="note-quadrants-view" data-unclassified={agenda && unsorted.length > 0 && unsorted.length === visibleTasks.length}>
+      {!agenda && <label className="note-quadrant-filter">
         <select aria-label={zh ? '筛选待办' : 'Filter tasks'} disabled={disabled || dragging !== null}
           value={incompleteOnly ? 'incomplete' : 'all'} onChange={event => {
             taskExits.clear()
@@ -112,7 +123,7 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
           <option value="all">{zh ? '全部待办' : 'All tasks'}</option>
         </select>
         <ChevronDown size={13} aria-hidden />
-      </label>
+      </label>}
       <div className="note-quadrants-grid">
         {QUADRANTS.map(quadrant => {
           const title = copy[`q${quadrant}`]
@@ -125,13 +136,13 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
                 renderCompact={(trigger, composer) => (
                   <>
                     <header className="note-quadrant-head">
-                      <span className="note-quadrant-number" aria-hidden>{QUADRANT_NUMERALS[quadrant]}</span>
+                      <span className="note-quadrant-number" aria-hidden>{agenda ? <QuadrantMark value={quadrant} /> : QUADRANT_NUMERALS[quadrant]}</span>
                       <h2>{title}</h2>
                       <span className="note-quadrant-count">{items.length}</span>
-                      {items.length > 0 && trigger}
+                      {(agenda || items.length > 0) && trigger}
                     </header>
                     {renderedItems.map(({ item, exiting }) => renderItem(item, exiting))}
-                    {items.length === 0 && <div className="note-quadrant-empty-add">{trigger}</div>}
+                    {!agenda && items.length === 0 && <div className="note-quadrant-empty-add">{trigger}</div>}
                     {composer}
                     {dropTarget === quadrant && dropHint(title)}
                   </>
@@ -145,10 +156,11 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
           className={'note-unsorted-tray' + (dropTarget === 'unsorted' ? ' is-drop-target' : '')} {...dropZone('unsorted')}>
           <header className="note-quadrant-head">
             <Inbox size={16} aria-hidden />
-            <h2>{copy.unsorted}</h2>
+            <h2>{agenda && zh ? '待分类' : copy.unsorted}</h2>
             <span>{unsorted.length}</span>
           </header>
           {renderedUnsorted.map(({ item, exiting }) => renderItem(item, exiting))}
+          {agenda && unsorted.length === visibleTasks.length && <div className="agenda-hint">{zh ? '拖入象限，或点任务右侧的图标分类' : 'Drag into a quadrant or use the grid icon'}</div>}
           {dropTarget === 'unsorted' && dropHint(copy.unsorted)}
         </section>
       )}

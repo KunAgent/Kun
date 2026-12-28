@@ -302,7 +302,7 @@ export function FloatingComposerContextCapacity({
                 agentName={agentName}
                 embedded
               /> : null}
-              {hasQuota && quotaEntry ? <ComposerSubscriptionQuota entry={quotaEntry}
+              {hasQuota && quotaEntry ? <ComposerSubscriptionQuota key={subscription.result?.scopeKey} entry={quotaEntry}
                 refreshedAt={subscription.result?.refreshedAt} refreshing={subscription.refreshing} onRefresh={subscription.refresh} /> : null}
               {checkingQuota ? <section className="ds-composer-subscription" data-composer-subscription-checking role="status">
                 <div className="ds-composer-subscription-header"><h3>{t('subscriptionQuota.title')}</h3></div>

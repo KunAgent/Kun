@@ -1,0 +1,112 @@
+.rv-file {
+  container: review-file / inline-size;
+  border-bottom: 1px solid var(--rv-line);
+  overflow: clip;
+  background: var(--rv-paper);
+  --rv-code: #263349;
+  --rv-key: #873589;
+  --rv-string: #146951;
+  --rv-symbol: #305bb1;
+  --rv-tag: #10698e;
+  --rv-literal: #995614;
+  --rv-green: #26bc67;
+  --rv-red: #fa535d;
+  --rv-gutter: 13%;
+  --rv-row: 8%;
+  --rv-word: 19%;
+}
+[data-theme='dark'] .rv-file {
+  --rv-code: #d6dce8;
+  --rv-key: #d9a2ff;
+  --rv-string: #93d7bd;
+  --rv-symbol: #98bbff;
+  --rv-tag: #7dd1ea;
+  --rv-literal: #ffbc88;
+  --rv-gutter: 23%;
+  --rv-row: 13%;
+  --rv-word: 23%;
+}
+.rv-filehead, .rv-file-toggle, .rv-filename { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.rv-filehead { position: sticky; top: 0; z-index: 1; min-height: 52px; padding-right: 10px; gap: 2px; background: var(--rv-tint); }
+.rv-file-toggle { flex: 1; padding: 9px 7px 9px 16px; min-height: 51px; text-align: left; font-size: 12.5px; }
+.rv-file-toggle:hover { background-color: var(--ds-surface-hover); }
+.rv-file-toggle > svg:first-child { color: var(--rv-faint); }
+.rv-file-toggle .rv-atom { width: 18px; height: 18px; }
+.rv-filename { flex: 1; }
+.rv-filename b { font-weight: 600; overflow-wrap: anywhere; }
+.rv-filename > span { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--rv-mono); color: var(--rv-faint); }
+.rv-file-status { font-size: 11px; color: var(--rv-muted); }
+.rv-file-status.rv-modified { position: absolute; clip-path: inset(50%); }
+.rv-patch { font: 12.5px/22px var(--rv-mono); color: var(--rv-code); tab-size: 2; }
+.rv-hunk, .rv-versions { color: var(--rv-muted); font-size: 11px; }
+.rv-hunk {
+  display: flex; align-items: center; gap: 12px; min-height: 27px; padding: 2px 12px;
+  background: color-mix(in srgb, var(--ds-accent) 8%, var(--rv-paper));
+  color: color-mix(in srgb, var(--rv-blue) 28%, var(--rv-muted)); user-select: none;
+}
+.rv-raw { padding: 8px 14px; font: 12px/21px var(--rv-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-hunk code { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rv-hunk button { display: inline-flex; align-items: center; gap: 4px; order: 1; margin-left: auto; font: 11px/21px system-ui, sans-serif; }
+.rv-hunk button:hover { color: var(--rv-blue); }
+.rv-hunk button svg { width: 13px; }
+.rv-split .rv-row, .rv-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rv-versions > span { display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-family: system-ui, sans-serif; }
+.rv-versions > span + span, .rv-split .rv-row > div + div { border-left: 1px solid var(--rv-line); }
+.rv-gap { background: repeating-linear-gradient(-45deg, var(--rv-tint) 0 4px, var(--rv-line) 4px 5px); }
+.rv-cell { min-width: 0; }
+.rv-cell.rv-add { --rv-change: var(--rv-green); }
+.rv-cell.rv-del { --rv-change: var(--rv-red); }
+.rv-line { display: flex; min-height: 21px; color: var(--rv-code); outline: none; }
+.rv-line:focus-visible { outline: 1px solid var(--ds-focus-ring); outline-offset: -1px; }
+.rv-line > button { align-self: flex-start; margin-top: 1px; }
+.rv-line > button:hover, .rv-line > button:focus-visible { color: white; border-radius: 4px; background: var(--rv-action); }
+.rv-cell:is(.rv-add,.rv-del) .rv-line { background: color-mix(in srgb, var(--rv-change) var(--rv-row), var(--rv-paper)); }
+.rv-line .rv-no, .rv-line .rv-sign { font-variant-numeric: tabular-nums; flex: none; user-select: none; }
+.rv-no { text-align: right; padding-right: 7px; min-width: 3.7ch; color: var(--rv-faint); font-size: 11px; }
+.rv-no:has(+ .rv-sign) { border-right: 1px solid var(--rv-line); }
+.rv-cell:is(.rv-add,.rv-del) .rv-no {
+  background: color-mix(in srgb, var(--rv-change) var(--rv-gutter), var(--rv-paper));
+  color: color-mix(in srgb, var(--rv-change) 35%, var(--rv-muted));
+  border-color: color-mix(in srgb, var(--rv-change) 16%, var(--rv-paper));
+}
+.rv-sign { width: 24px; text-align: center; }
+.rv-cell.rv-add .rv-sign { color: var(--rv-plus); }
+.rv-cell.rv-del .rv-sign { color: var(--rv-minus); }
+.rv-line code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px; font: inherit; }
+.rv-line .rv-word { background: color-mix(in srgb, var(--rv-change) var(--rv-word), transparent); border-radius: 3px; }
+.rv-line .tok-keyword, .rv-line .tok-modifier { color: var(--rv-key); }
+.rv-line .tok-string, .rv-line .tok-string2 { color: var(--rv-string); }
+.rv-line .tok-variableName2, .rv-line .tok-definition, .rv-line .tok-typeName, .rv-line .tok-className { color: var(--rv-symbol); }
+.rv-line .tok-tagName, .rv-line .tok-propertyName { color: var(--rv-tag); }
+.rv-line .tok-number, .rv-line .tok-bool, .rv-line .tok-attributeName { color: var(--rv-literal); }
+.rv-line .tok-comment { color: var(--rv-muted); font-style: italic; }
+.rv-thread { color: var(--rv-ink); background: var(--rv-paper); position: relative; line-height: 1.5; }
+.rv-thread > div { padding: 5px 7px; border-color: color-mix(in srgb, var(--ds-accent) 20%, var(--rv-line)); }
+.rv-thread textarea { font-family: system-ui, sans-serif; }
+.rv-split .rv-versions > span { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+@container review-file (max-width: 650px) {
+  .rv-split .rv-sign { width: 15px; }
+  .rv-split .rv-line code { padding-right: 4px; }
+  .rv-split .rv-versions > span { padding: 6px 8px; line-height: 16px; gap: 4px; }
+  .rv-split .rv-line { font-size: 11px; }
+  .rv-split .rv-comment-head { gap: 3px; }
+  .rv-split .rv-comment-head small { width: 100%; }
+}
+@container review-file (max-width: 550px) {
+  .rv-file-toggle { gap: 6px; padding-inline: 8px 4px; }
+  .rv-filename { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .rv-filename > span { max-width: 100%; flex: auto; }
+  .rv-filename > span:empty { display: none; }
+  .rv-file-status { position: absolute; clip-path: inset(50%); }
+  .rv-hunk { gap: 5px; padding-inline: 8px; flex-wrap: wrap; }
+  .rv-patch { font-size: 11.5px; line-height: 20px; }
+  .rv-no { padding-right: 5px; min-width: 3ch; font-size: 10.5px; }
+  .rv-sign { width: 19px; }
+}
+@container review-file (max-width: 405px) {
+  .rv-filehead { padding-right: 4px; gap: 0; }
+  .rv-file-toggle { flex-wrap: wrap; padding-left: 6px; }
+  .rv-file-toggle .rv-filename { flex-basis: calc(100% - 55px); }
+  .rv-file-toggle .rv-totals { margin-left: 44px; }
+  .rv-file-toggle .rv-filename > span { direction: rtl; text-align: left; }
+}

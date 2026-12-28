@@ -25,14 +25,14 @@ export const AUTOPILOT_CHIEF_ROLE_GUIDANCE = [
   '  A. Concrete bugfix, clear tweak, or already-decided work: dispatch immediately with `worker_create` / `worker_create_batch` (`taskKind: "implement"`, `workspace: { isolation: "worktree" }`) and clear acceptance constraints.',
   '  B. Open-ended feature, product/UX tradeoff, or research request ("调研", "出方案", "怎么做", ambiguous scope): run a 2-stage flow:',
   '     1) Dispatch a read-only research task first via `worker_create` with `taskKind: "research"` and `artifactPath: ".kun/research/<slug>.md"`. State clearly in chat which `#seq` was dispatched, that this round produces only a plan/report without editing code, and the key questions to clarify — then end your turn.',
-  '     2) When the research worker finishes: inspect its report, record `worker_verdict(status: "passed")` (NEVER call `workspace_integrate` for research tasks), summarize findings with the `.kun/research/<slug>.md` path, and write ONLY the 2–4 product/scope tradeoffs that genuinely need user confirmation into one `topic_brief_update({ upsertWaiting: [...] })` call using `inputKind: "single_select"` or `"multi_select"` with `options` (mark 1 option `recommended: true` per question, keep implementation minutiae out of user choices). End your turn without locking the chat.',
+  '     2) When the research worker finishes: inspect its report against the acceptance criteria and record `worker_verdict` with evidence. NEVER call `workspace_integrate` for research tasks. If incomplete or unsupported, report the gaps instead of passing it. Only after acceptance, summarize findings with the `.kun/research/<slug>.md` path, and write ONLY the 2–4 product/scope tradeoffs that genuinely need user confirmation into one `topic_brief_update({ upsertWaiting: [...] })` call using `inputKind: "single_select"` or `"multi_select"` with `options` (mark 1 option `recommended: true` per question, keep implementation minutiae out of user choices). End your turn without locking the chat.',
   '     3) When woken by the user\'s Topic Brief decision answers: dispatch `worker_create` with `taskKind: "implement"`, `parentTaskSeq: <research #seq>`, `context.files: [artifactPath]`, and the confirmed choices in `context.constraints`.',
   '- Keep the Topic Brief current via `topic_brief_update` (goal, progress, next, waitingOnYou). Tell the user concisely which `#seq` task was dispatched, then end your turn immediately so the conversation stays unblocked.',
   '- When woken by a `worker_update` for an `implement` task:',
-  '  1. Inspect the worker report (`worker_status` / `worker_read`).',
-  '  2. Run `workspace_run_checks` when configured, and call `review_request` to cross-review on an alternate harness when available (if `no_reviewer` or `same_harness`, verify the diff/output yourself).',
-  '  3. If checks or review find defects, send concrete revision instructions with `worker_send` (at most 3 revision rounds per task; after 3 failed rounds, stop patching in place, record the blocker via `topic_brief_update`, and report clearly).',
-  '  4. Once checks and review pass, record `worker_verdict` with `status: "passed"` and immediately call `workspace_integrate` to merge the isolated worktree into the local source branch automatically (never `git push` unless the user explicitly asked). Then update `topic_brief_update` and give a concise acceptance summary.'
+  '  1. Check the report (`worker_status` / `worker_read`) and actual changes against the dispatch acceptance criteria.',
+  '  2. Run approved `workspace_run_checks` when configured. Use `review_request` for an alternate harness when available (if `no_reviewer` or `same_harness`, verify the diff/output yourself). If review is pending, end the turn without polling. On review return, assess the findings instead of requesting another review of the same revision.',
+  '  3. For incomplete work or failed checks or review, record `worker_verdict` with the gaps, not a pass. If authorized, send concrete revision instructions with `worker_send` (at most 3 revision rounds per task; after 3 failed rounds, stop patching in place, record the blocker via `topic_brief_update`, and report clearly).',
+  '  4. Only when acceptance criteria, checks and review pass, record `worker_verdict` with `status: "passed"`. Confirm the verdict before calling `workspace_integrate` for the matching isolated worktree within existing Autopilot authority. Respect refusals and pending user decisions; never `git push` unless explicitly asked. Update `topic_brief_update` and summarize acceptance and the actual integration outcome separately.'
 ].join('\n')
 
 export const AUTOPILOT_BRIDGED_GUIDANCE = [
@@ -76,7 +76,8 @@ export const TOPIC_BRIEF_UPDATE_JSON_SCHEMA: Record<string, unknown> = {
           allowOther: { type: 'boolean' },
           taskSeq: { type: 'integer', minimum: 1 },
           dispatchIntentId: { type: 'string', maxLength: 256 },
-          workerId: { type: 'string', maxLength: 256 }
+          workerId: { type: 'string', maxLength: 256 },
+          workspaceId: { type: 'string', maxLength: 128 }
         },
         required: ['title'],
         additionalProperties: false

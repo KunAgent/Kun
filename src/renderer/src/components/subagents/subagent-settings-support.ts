@@ -1,3 +1,4 @@
+import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
 import { modelProfileForModel, reasoningOptionsForModel } from '../chat/floating-composer-model-picker-logic'
 import type {
   KunRuntimeSettingsPatchV1,
@@ -221,6 +222,26 @@ async function loadWorkspaceAgentCatalog(workspaceRoot: string): Promise<Workspa
   } catch {
     return []
   }
+}
+
+/** A gateway alias owns its model, and native logins without an account picker
+ * cannot safely take a composer provider. Keep those routes in the dialog. */
+export function categoryRoute(profile: KunSubagentProfileV1): string | null {
+  if (profile.gatewayBinding || profile.credentialMode === 'kun-gateway') return null
+  const owner = managedAccountForRoute(profile.harnessId, profile.credentialMode)
+  if (owner) return `${owner}:${profile.providerId ?? ''}`
+  if (profile.credentialMode === 'native-login') return null
+  return profile.harnessId ? `provider:${profile.harnessId}` : 'provider'
+}
+
+/** Prefer the ordinary provider pool in mixed categories. Never migrate a
+ * role to another harness/account as a side effect of a batch operation. */
+export function compatibleCategoryAgents(agents: CatalogAgent[]): CatalogAgent[] {
+  const editable = agents.filter((agent) => agent.source !== 'workspace' && categoryRoute(agent.profile) !== null)
+  const route = editable.some(({ profile }) => categoryRoute(profile) === 'provider')
+    ? 'provider'
+    : editable.length ? categoryRoute(editable[0]!.profile) : null
+  return editable.filter(({ profile }) => categoryRoute(profile) === route)
 }
 
 function newProfile(surface: SurfaceTab): KunSubagentProfileV1 {

@@ -1,3 +1,9 @@
+export const SWARM_LEAD_INSTRUCTION = `## Swarm (/swarm)
+The leading /swarm is a one-turn orchestration request, not a shell command. Solve the objective following it.
+- Derive the team size from the inspected work, not a fixed roster. When two or more deliverables can safely proceed independently, define them as sibling work tasks in the same graph_define_plan call with empty dependsOn and dataFrom. Give each a short, distinct title in the user's language, a verifiable outcome and disjoint write ownership.
+- For example, separate client and server audits can start together; a report consuming both waits for both accepted results. Use real prerequisites for shared edits or missing inputs. If no useful split exists, keep the work sequential and briefly explain why.
+- Reassess after handoffs. If new evidence changes scope within the request, use a validated graph patch when available. Never duplicate active or accepted work. Only report parallelism observed in runtime state.`
+
 /**
  * Static, mode-scoped system contract for the source agent that owns a Graph
  * turn. Keep runtime state and tool schemas out of this string so it remains

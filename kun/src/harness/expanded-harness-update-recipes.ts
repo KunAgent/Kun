@@ -2,6 +2,10 @@ import type { HarnessUpdateRecipe } from './harness-update-recipes.js'
 
 /** Fixed publisher identities. Native installers and Python packages need their own update adapters. */
 export const EXPANDED_HARNESS_UPDATE_RECIPES: Readonly<Record<string, HarnessUpdateRecipe>> = {
+  'gemini-cli': { command: 'gemini', packageName: '@google/gemini-cli' },
+  'qwen-code': { command: 'qwen', packageName: '@qwen-code/qwen-code' },
+  'kilo-code': { command: 'kilo', packageName: '@kilocode/cli' },
+  auggie: { command: 'auggie', packageName: '@augmentcode/auggie' },
   copilot: { command: 'copilot', packageName: '@github/copilot' },
   cline: { command: 'cline', packageName: 'cline' },
   crush: { command: 'crush', packageName: '@charmland/crush' },

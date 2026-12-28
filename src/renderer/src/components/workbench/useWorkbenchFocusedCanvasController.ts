@@ -1,4 +1,6 @@
-import { useCallback } from 'react'
+import { requestCodeCanvasPanelFocus } from '../../lib/code-canvas-panel-event'
+import { usePrintLaunch } from '../../design/print-launch'
+import { useCallback, useEffect } from 'react'
 import { useChatStore } from '../../store/chat-store'
 
 export type WorkbenchFocusedCanvasController = {
@@ -22,6 +24,18 @@ export function useWorkbenchFocusedCanvasController(layout: {
 }): WorkbenchFocusedCanvasController {
   const { canvasFocusMode, exitCanvasFocusMode } = layout
   const { designWorkspaceRoot, workspaceRoot, designActiveDocumentId, lockedDesignDocumentId } = options
+  const launch = usePrintLaunch(s => s.pending)
+  const activeThread = useChatStore(s => launch ? s.activeThreadId : null)
+  const route = useChatStore(s => launch ? s.route : null)
+  useEffect(() => {
+    if (!launch || usePrintLaunch.getState().pending !== launch) return
+    if (route !== 'chat' || activeThread !== launch.threadId) {
+      usePrintLaunch.setState({ pending: null })
+      return
+    }
+    // Run after the layout has restored the new thread's tabs, not during navigation.
+    requestCodeCanvasPanelFocus()
+  }, [launch, activeThread, route])
   const startNewDesignCanvasConversation = useCallback(async (): Promise<void> => {
     // New conversation for the SAME drawing: append and activate another
     // registered design thread without clearing history or the canvas.

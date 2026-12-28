@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { RoomNotificationQueue } from './room-notification-queue'
 import { privateRoomNotice } from './room-private-notices'
+import { deliverRoomDigest } from './room-message-digest'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
 import {
@@ -96,12 +97,22 @@ export function useRoomEvents() {
       if (stopped) return
       applyAttentionResult(result)
     }
+    let composingUntil = 0
+    const noteTyping = () => { composingUntil = Date.now() + 1800 }
+    window.addEventListener('input', noteTyping, true)
+    const show = async (roomId: string, notice: { key: string; threadId: string; body: string }) => {
+      if (stopped) throw new Error('room notification subscription stopped')
+      const result = await window.kunGui.showTurnCompleteNotification({ roomId, threadId: notice.threadId,
+        dedupeKey: 'room:' + roomId + ':' + notice.key,
+        source: 'main-agent', title: 'Kun · ' + i18n.t('roomsLabel', { ns: 'common' }), body: notice.body.slice(0, 500) })
+      if (!result.ok) throw new Error(result.message)
+    }
     const deliver = async (event: Event, known: (key: string) => boolean): Promise<string | null> => {
       if (stopped) throw new Error('room notification subscription stopped')
       const integrationEvent = event.kind.startsWith('integration.')
       let notice: { key: string; threadId: string; body: string } | null = null
       try {
-        if (event.kind.startsWith('message.') || event.kind === 'notification.requested') {
+        if (event.kind === 'notification.requested') {
           notice = await privateRoomNotice(event)
         } else if (event.kind.startsWith('request.')) {
           const result = await roomsRequest<{ request: { id: string; status: string; threadId: string; continuation?: number; stepAttempt?: number; clarification?: string; error?: string; message: { body: string } } }>(
@@ -131,10 +142,7 @@ export function useRoomEvents() {
       if (stopped) throw new Error('room notification subscription stopped')
       if (roomNotificationSuppressed(preference, event.payload?.occurredAt ?? event.createdAt)) return roomNotificationsMuted(preference) ? notice.key : null
       if (isFocusedRoomConversation(event.roomId)) return notice.key
-      const result = await window.kunGui.showTurnCompleteNotification({ roomId: event.roomId, threadId: notice.threadId,
-        dedupeKey: 'room:' + event.roomId + ':' + notice.key,
-        source: 'main-agent', title: 'Kun · ' + i18n.t('roomsLabel', { ns: 'common' }), body: notice.body.slice(0, 500) })
-      if (!result.ok) throw new Error(result.message)
+      await show(event.roomId, notice)
       return notice.key
     }
     const consume = async (event: Event) => {
@@ -195,7 +203,11 @@ export function useRoomEvents() {
         const storage = browserStorage()
         if (!storage) throw new Error('notification persistence unavailable')
         storage.setItem(queueKey, value)
-      }, saved)
+      }, saved, {
+        composing: () => Date.now() < composingUntil,
+        deliver: (events, known) => deliverRoomDigest(events, known, { focused: isFocusedRoomConversation, show,
+          summary: count => i18n.t('roomsReplyDigest', { ns: 'common', count }) })
+      })
       cursor = queue.cursor
       void queue.drain(deliver)
       await Promise.allSettled([
@@ -230,6 +242,7 @@ export function useRoomEvents() {
     }, 10000)
     return () => {
       stopped = true
+      window.removeEventListener('input', noteTyping, true)
       notificationNavigation.dispose()
       live = false
       clearTimeout(refreshTimer)

@@ -1,6 +1,9 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildDesign3dBoardHtml } from '@shared/design-3d'
+import { BLENDER_RECHECK_EVENT, BLENDER_STARTER } from '@shared/design-blender'
+import { SCULTA_ENABLED_EVENT } from '../../../../design/sculta-parameters'
 import { createHtmlFrameShape, type CanvasShape } from '../../../../design/canvas/canvas-types'
 import { useDesignWorkspaceStore } from '../../../../design/design-workspace-store'
 import { useChatStore } from '../../../../store/chat-store'
@@ -93,6 +96,46 @@ describe('thumbnail source lifecycle', () => {
     expect(watches.size).toBe(0)
     await act(async () => renderer?.update(createElement(Harness, { frames: [frame] })))
     expect(output.thumbnails.get(frame.id)?.pending).toBe(true)
+  })
+
+  it('retries a missed Sculta thumbnail after enablement, not a regular HTML capture', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    try {
+      await act(async () => { renderer = create(createElement(Harness, {})) })
+      const watch = watches.get('board.html')!
+      watch.onRenderableContent?.(buildDesign3dBoardHtml({ version: 1, sculta: 'plate=box(2,4,8)' }, 'Plate'))
+      const old = output.thumbnails.get(frame.id)!.key
+      await act(async () => output.onCapture(frame.id, old, null))
+      expect(output.thumbnails.get(frame.id)?.failed).toBe(true)
+      await act(async () => { window.dispatchEvent(new Event(SCULTA_ENABLED_EVENT)) })
+      const next = output.thumbnails.get(frame.id)!
+      expect(next.key).not.toBe(old)
+      expect(next.pending).toBe(true)
+      watch.onRenderableContent?.('<html><body>Page</body></html>')
+      await act(async () => { window.dispatchEvent(new Event(SCULTA_ENABLED_EVENT)) })
+      expect(output.thumbnails.get(frame.id)?.key).toBe(next.key)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('invalidates a cached WebGL fallback when Blender is detected, not when another engine changes', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    try {
+      await act(async () => { renderer = create(createElement(Harness, {})) })
+      const watch = watches.get('board.html')!
+      watch.onRenderableContent?.(buildDesign3dBoardHtml(BLENDER_STARTER, 'Studio'))
+      const old = output.thumbnails.get(frame.id)!.key
+      await act(async () => output.onCapture(frame.id, old, 'fallback'))
+      await act(async () => { window.dispatchEvent(new Event(SCULTA_ENABLED_EVENT)) })
+      expect(output.thumbnails.get(frame.id)?.image).toBe('fallback')
+      await act(async () => { window.dispatchEvent(new Event(BLENDER_RECHECK_EVENT)) })
+      const next = output.thumbnails.get(frame.id)!
+      expect(next.key).not.toBe(old)
+      expect(next.pending).toBe(true)
+      await act(async () => output.onCapture(frame.id, old, 'late fallback'))
+      expect(output.thumbnails.get(frame.id)?.image).toBeUndefined()
+      await act(async () => output.onCapture(frame.id, next.key, 'cycles'))
+      expect(output.thumbnails.get(frame.id)?.image).toBe('cycles')
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('never reuses cached images across workspaces', async () => {

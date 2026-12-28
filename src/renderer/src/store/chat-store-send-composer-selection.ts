@@ -3,6 +3,8 @@ import type { AdeDraftSendSnapshot } from './chat-store-ade-send-snapshot'
 import { activeClawChannel, accountIdForComposerSelection } from './chat-store-helpers'
 import { fallbackComposerProviderIdForSend } from './chat-store-thread-action-helpers'
 import { resolveSendHarnessSelection } from '../lib/ade-composer-harness'
+import { useHarnessStore } from './harness-store'
+import { managedAccountForRoute } from '../../../../kun/src/contracts/harness-accounts'
 
 /** Resolve one direct turn from its captured ADE draft or current thread state. */
 export function resolveDirectSendComposerSelection(input: {
@@ -35,8 +37,12 @@ export function resolveDirectSendComposerSelection(input: {
   // An omitted provider inherits the thread account at admission. Explicitly
   // address the system profile while retaining the empty ID in UI state.
   const composerProviderId = composerGatewayBinding ? '' : nativeLogin ? selectedProviderId || 'default' : selectedProviderId
-  const composerAccountId = composerGatewayBinding ? '' : nativeLogin ? '' : queued ? queued.accountId ?? '' : overrides?.accountId?.trim() ??
-    accountIdForComposerSelection(state.composerModelGroups, composerProviderId, composerModel)
+  const managed = composerProviderId && composerProviderId !== 'default' && managedAccountForRoute(composerHarnessId, composerCredentialMode)
+  const composerAccountId = composerGatewayBinding || (nativeLogin && !managed) ? ''
+    : queued ? queued.accountId ?? '' : overrides?.accountId?.trim() ?? (
+      managed === 'claude-code' ? useHarnessStore.getState().claudeAccounts?.find((a) => a.id === composerProviderId)?.accountId ?? ''
+        : managed === 'cursor' ? useHarnessStore.getState().providerGroups.cursor?.groups.find((g) => g.providerId === composerProviderId)?.accountId ?? ''
+          : accountIdForComposerSelection(state.composerModelGroups, composerProviderId, composerModel))
   return { composerModel, composerProviderId, composerAccountId,
     composerHarnessId, composerCredentialMode, ...(composerGatewayBinding ? { composerGatewayBinding } : {}) }
 }

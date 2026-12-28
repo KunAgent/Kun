@@ -13,6 +13,7 @@ import { FileMemoryFeedbackStore, type MemoryFeedbackStore } from '../memory/mem
 import { MemoryFeedbackService, MemoryFeedbackServiceError } from '../memory/memory-feedback-service.js'
 import { FileMemoryStore, type MemoryStore } from '../memory/memory-store.js'
 import { startNodeHttpServer } from '../server/node-http-server.js'
+import { assessMemory, memoryDiagnostics } from '../server/routes/memory.js'
 import type { ServiceManagerConnection } from './manager-client.js'
 import { ManagerRemoteMemoryStore } from './remote-data-stores.js'
 import { ManagerRemoteMemoryFeedback } from './remote-memory-feedback.js'
@@ -29,6 +30,38 @@ afterEach(async () => {
 })
 
 describe('Manager memory feedback ownership', () => {
+  it('rates only a selected revision, replays safely and nudges only that item for opted-in clients', async () => {
+    const manager = await managerHarness()
+    try {
+      const config = MemoryCapabilityConfig.parse({ enabled: true, feedback: feedbackConfig })
+      const memory = new ManagerRemoteMemoryStore(manager.connection, config)
+      const off = new ManagerRemoteMemoryStore(manager.connection, memoryConfig)
+      const feedback = new ManagerRemoteMemoryFeedback(manager.connection, config, feedbackConfig)
+      await feedback.ready()
+      for (const id of ['a', 'b']) await memory.createWithId(id, { scope: 'workspace', workspace: '/a', content: `Falcon ${id}` })
+      const query = { workspace: '/a', query: 'Falcon', limit: 2 }
+      const [first, second] = await memory.retrieve(query)
+      const timestamp = (await memory.diagnostics()).lastRetrieval!.timestamp
+      const rate = (signal: string, workspace = '/a', expectedRevision = second.revision) =>
+        assessMemory(memory, feedback, second.id, new Request('http://localhost/', { method: 'POST',
+          body: JSON.stringify({ timestamp, signal, expectedRevision, access: { workspace } }) }))
+      expect((await rate('used', '/b')).status).toBe(404)
+      expect((await rate('used', '/a', second.revision + 1)).status).toBe(409)
+      expect((await rate('taskSuccess')).status).toBe(200)
+      expect((await memory.retrieve({ ...query, purpose: 'preview' }))[0].id).toBe(first.id)
+      expect((await rate('helpful')).status).toBe(200)
+      expect((await rate('helpful')).status).toBe(200)
+      expect((await rate('stale')).status).toBe(409)
+      expect((await rate('used')).status).toBe(200)
+      expect(await feedback.aggregate(first.id)).toBeUndefined()
+      const diagnostics = JSON.parse((await memoryDiagnostics(memory, feedback)).body)
+      expect(diagnostics.recentFeedback).toMatchObject([{ memoryId: second.id, signals: { used: 1, taskSuccess: 1, helpful: 1 } }])
+      expect((await memory.retrieve(query))[0].id).toBe(second.id)
+      expect((await off.retrieve(query))[0].id).toBe(first.id)
+      expect((await rate('used')).status).toBe(409)
+    } finally { await manager.close() }
+  })
+
   it('keeps duplicate remote clients on one Manager-owned ledger', async () => {
     const manager = await managerHarness()
     try {

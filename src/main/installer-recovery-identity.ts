@@ -2,8 +2,7 @@ import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import * as path from 'node:path'
-import { readPackagedAppFlavor } from './app-identity'
-import { appIdentityForFlavor } from '../shared/app-environment'
+import { resolveDesktopAppIdentity } from './app-identity'
 
 /** electron-builder NSIS derives APP_GUID with UUID v5 from its appId. */
 export function installerAppGuid(appId: string): string {
@@ -16,7 +15,7 @@ export function installerAppGuid(appId: string): string {
 }
 
 export function installerRecoveryIdentity() {
-  const identity = appIdentityForFlavor(readPackagedAppFlavor(app.getAppPath()) ?? 'production')
+  const identity = resolveDesktopAppIdentity({ appPath: app.getAppPath() })
   return { appGuid: installerAppGuid(identity.appId), executable: app.getPath('exe'), productName: identity.appName }
 }
 

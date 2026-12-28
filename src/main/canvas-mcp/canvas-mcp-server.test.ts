@@ -80,6 +80,36 @@ describe('canvas MCP server', () => {
     expect(committed.structuredContent).toMatchObject({ revision: 3, elementCount: 1 })
   })
 
+  it('reads, replaces, retries and clears animation without editing elements', async () => {
+    const elements = [{ id: 'api', type: 'rectangle', x: 0, y: 0 }]
+    const animation = { autoFocus: true, particles: false, steps: [{ targets: ['api'], durationMs: 400 }] }
+    const created = await client.callTool({ name: 'canvas_create', arguments: { title: 'Flow', elements, animation } })
+    const { boardId } = created.structuredContent as { boardId: string }
+    const read = await client.callTool({ name: 'canvas_read', arguments: { boardId } })
+    expect(read.structuredContent).toMatchObject({ animation, revision: 1 })
+    expect(read.content).toEqual([{ type: 'text', text: JSON.stringify(read.structuredContent) }])
+    await client.callTool({ name: 'canvas_commit', arguments: { boardId, expectedRevision: 1, elements } })
+    const apply = (args: Record<string, unknown>) => client.callTool({
+      name: 'canvas_apply', arguments: { boardId, expectedRevision: 2, ...args }
+    })
+    for (const invalid of [{}, { operations: [] }, { animation: { ...animation, loop: true } },
+      { animation: { ...animation, autoFocus: 1 } }, { animation: { ...animation, particles: 'yes' } },
+      { animation: { steps: [{ targets: ['api'], durationMs: 500, script: 'no' }] } }]) {
+      expect((await apply(invalid)).isError).toBe(true)
+    }
+    const replacement = { steps: [{ targets: ['api'], durationMs: 900 }] }
+    const input = { operationId: 'animate', animation: replacement }
+    expect((await apply(input)).structuredContent).toMatchObject({ revision: 3 })
+    expect((await apply(input)).structuredContent).toMatchObject({ revision: 3 })
+    expect((await apply({ animation })).structuredContent).toMatchObject({ code: 'conflict', revision: 3 })
+    const loaded = await client.callTool({ name: 'canvas_get', arguments: { boardId } })
+    expect(loaded.structuredContent).toMatchObject({ board: { animation: replacement, pending: false, elements } })
+    const cleared = await apply({ expectedRevision: 3, operations: [], animation: { steps: [] } })
+    expect(cleared.structuredContent).toMatchObject({ revision: 4 })
+    const final = await client.callTool({ name: 'canvas_read', arguments: { boardId } })
+    expect(final.structuredContent).not.toHaveProperty('animation')
+  })
+
   it('exports native scenes only to absolute .excalidraw paths without silent overwrite', async () => {
     const created = await client.callTool({ name: 'canvas_create', arguments: { title: 'Out' } })
     const { boardId } = created.structuredContent as { boardId: string }

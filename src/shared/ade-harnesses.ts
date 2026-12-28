@@ -149,7 +149,14 @@ export type AdeHarnessRow = {
   status: AdeHarnessStatus
   enabled?: boolean
   enabledProfiles?: import('./app-settings-types-kun-runtime').KunHarnessEnabledProfileV1[]
-  readyProfiles?: (import('./app-settings-types-kun-runtime').KunHarnessEnabledProfileV1 & { expiresAt?: string; readiness?: AdeHarnessReadiness })[]
+  /** In-flight refresh of display evidence, not a reason to hide a picker entry. */
+  readinessRefreshing?: boolean
+  readyProfiles?: (import('./app-settings-types-kun-runtime').KunHarnessEnabledProfileV1 & {
+    expiresAt?: string; readiness?: AdeHarnessReadiness
+    /** Absent for display-only results restored from disk. */
+    verifiedUntil?: string
+    negotiated?: { protocolVersion?: number; nativeResume?: boolean; imageInput?: boolean }
+  })[]
   /**
    * Host-derived capability (never read from a custom manifest). When
    * `additionalRoots` is false the Agent keeps its single-directory scope and
@@ -161,6 +168,7 @@ export type AdeHarnessRow = {
 /** Per-provider model group for `provider`/`kun-gateway` credential modes. */
 export type AdeHarnessProviderModelGroup = {
   providerId: string
+  accountId?: string
   label: string
   models: string[]
   modelInfo?: import('../../kun/src/contracts/harness-models').HarnessModelInfo[]
@@ -214,6 +222,7 @@ export type AdeHarnessTestHandshake = {
   protocolVersion?: number
   agent?: { name?: string; version?: string }
   capabilities?: {
+    additionalDirectories?: boolean
     sessionResume?: boolean
     imageInput?: boolean
     mcpTransports?: string[]
@@ -241,6 +250,7 @@ export type AdeHarnessTestTrial = {
 }
 
 export type AdeHarnessReadiness = {
+  additionalDirectories?: boolean
   profileKey: string
   usable: boolean
   authentication: 'verified' | 'unverified' | 'missing'

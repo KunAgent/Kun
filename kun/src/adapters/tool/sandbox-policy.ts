@@ -1,3 +1,4 @@
+import { watchImplementationPath } from '../../contracts/watch-files.js'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { BigIntStats } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -356,10 +357,17 @@ export async function assertWritePathPhysicalBoundary(
   context: Pick<
     ToolHostContext,
     'workspace' | 'additionalWorkspaces' | 'sandboxMode' | 'approvedExternalWriteTargets' | 'allowedWritePaths' |
-      'guiDesignArtifact'
+      'guiDesignArtifact' | 'watchSourceOnly'
   >
 ): Promise<void> {
   await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+  if (context.watchSourceOnly) {
+    const root = await resolveExistingWorkspaceRoot(context.workspace)
+    const local = relative(root.lexicalRoot, absolutePath)
+    if (!watchImplementationPath(local) || !sameFilesystemPath(resolve(root.physicalRoot, local), await resolvePathThroughSymlinks(absolutePath))) {
+      throw new Error('Automatic follow-up may change local implementation sources only')
+    }
+  }
   if (effectiveSandboxMode(context) !== 'workspace-write') return
   const roots = await resolvedWorkspaceRoots(context)
   const physicalTarget = await resolvePathThroughSymlinks(absolutePath)

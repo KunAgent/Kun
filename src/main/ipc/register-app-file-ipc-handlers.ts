@@ -16,6 +16,17 @@ import {
   stat
 } from 'node:fs/promises'
 import {
+  designModelExportPayloadSchema,
+  designModelImportFinishSchema,
+  designModelPickPayloadSchema,
+  designModelReadPayloadSchema,
+  designModelStagePayloadSchema,
+  blenderExportSchema,
+  blenderPreviewSchema,
+  blenderStatusSchema,
+  scultaExportSchema,
+  scultaPrintSchema,
+  scultaPreviewSchema,
   localImagePreviewTargetPayloadSchema,
   localPdfTextTargetPayloadSchema,
   localOfficeDocumentTargetPayloadSchema,
@@ -26,12 +37,14 @@ import {
   workspaceImageBytesSavePayloadSchema,
   workspaceImagePickPayloadSchema,
   workspaceDirectoryTargetPayloadSchema,
+  workspaceFileListPayloadSchema,
   workspaceEntryDeletePayloadSchema,
   workspaceEntryRenamePayloadSchema,
   workspaceFileCreatePayloadSchema,
   workspaceFileReadPayloadSchema,
   workspaceFileRevealTargetPayloadSchema,
   workspaceFileTargetPayloadSchema,
+  workspacePdfReadTargetPayloadSchema,
   workspaceFileWatchPayloadSchema,
   workspaceFileWritePayloadSchema,
   workspaceOfficePreviewTargetPayloadSchema,
@@ -56,6 +69,9 @@ import {
   saveWorkspaceImageBytes,
   writeWorkspaceFile
 } from '../services/workspace-service'
+import {
+  exportDesignModel, finishDesignModelImport, pickDesignModel, readDesignModel, stageDesignModelVersion
+} from '../services/design-model-file'
 import { listWorkspaceFiles } from '../services/workspace-file-listing'
 import {
   expandLocalImagePreviewPath,
@@ -87,6 +103,7 @@ import {
 } from './app-ipc-handler-utils'
 import type {
   LocalImagePreviewResult,
+  WorkspaceTextEncoding,
   WorkspaceFileWatchMode,
   WorkspaceFileWatchPayload
 } from '../../shared/workspace-file'
@@ -95,6 +112,8 @@ import { registerOfficeVersionIpcHandlers } from './register-office-version-ipc-
 import { registerExtensionArtifactIpcHandlers } from './register-extension-artifact-ipc-handlers'
 import { registerArtifactThumbnailIpcHandlers } from './register-artifact-thumbnail-ipc-handlers'
 import { isRemoteClientSender } from '../remote/remote-sender'
+import { join } from 'node:path'
+import { WorkspaceEncodingHints } from '../services/workspace-encoding-hints'
 
 type WorkspaceFileWatchRecord = {
   watcher: WorkspaceFileWatcherHandle
@@ -102,6 +121,7 @@ type WorkspaceFileWatchRecord = {
   path: string
   workspaceRoot: string
   mode: WorkspaceFileWatchMode
+  preferredEncoding?: WorkspaceTextEncoding
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -157,6 +177,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
   registerOfficeVersionIpcHandlers({ getMainWindow })
   registerExtensionArtifactIpcHandlers(options)
   registerArtifactThumbnailIpcHandlers(options)
+  const encodingHints = new WorkspaceEncodingHints(join(app.getPath('userData'), 'workspace-text-encodings.json'))
   const workspaceFileWatchers = new Map<string, WorkspaceFileWatchRecord>()
   const workspaceFileWatchSenders = new Map<number, WorkspaceFileWatchSenderRecord>()
   const releaseWorkspaceFileWatchSender = (sender: WebContents): void => {
@@ -247,7 +268,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       const result = await readWorkspaceFile({
         path: record.path,
         workspaceRoot: record.workspaceRoot
-      })
+      }, encodingHints, record.preferredEncoding)
       const latest = workspaceFileWatchers.get(watchId)
       if (!latest || latest.sender.isDestroyed()) return
       if (result.ok) {
@@ -257,6 +278,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
           workspaceRoot: latest.workspaceRoot,
           path: result.path,
           content: result.content,
+          encoding: result.encoding,
           size: result.size,
           truncated: result.truncated,
           changedAt
@@ -327,13 +349,13 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
   handleTrusted('file:list-workspace-files', async (_, payload: unknown) =>
     listWorkspaceFiles(parseIpcPayload(
       'file:list-workspace-files',
-      workspaceDirectoryTargetPayloadSchema.pick({ workspaceRoot: true }).strict(),
+      workspaceFileListPayloadSchema,
       payload
     ))
   )
   handleTrusted('file:read-workspace', async (_, payload: unknown) =>
     readWorkspaceFile(
-      parseIpcPayload('file:read-workspace', workspaceFileReadPayloadSchema, payload)
+      parseIpcPayload('file:read-workspace', workspaceFileReadPayloadSchema, payload), encodingHints
     )
   )
   handleTrusted('file:read-workspace-image', async (_, payload: unknown) =>
@@ -397,7 +419,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
   })
   handleTrusted('file:read-workspace-pdf', async (_, payload: unknown) =>
     readWorkspacePdf(
-      parseIpcPayload('file:read-workspace-pdf', workspaceFileTargetPayloadSchema, payload)
+      parseIpcPayload('file:read-workspace-pdf', workspacePdfReadTargetPayloadSchema, payload)
     )
   )
   handleTrusted('file:open-workspace-preview', async (event, payload: unknown) => {
@@ -522,7 +544,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
   )
   handleTrusted('file:write-workspace', async (_, payload: unknown) =>
     writeWorkspaceFile(
-      parseIpcPayload('file:write-workspace', workspaceFileWritePayloadSchema, payload)
+      parseIpcPayload('file:write-workspace', workspaceFileWritePayloadSchema, payload), encodingHints
     )
   )
   handleTrusted('file:create-workspace', async (_, payload: unknown) =>
@@ -544,6 +566,85 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       )
     )
   )
+  function runModelDialog<T>(
+    event: IpcMainInvokeEvent,
+    operation: (parent: BrowserWindow, current: () => boolean) => Promise<T>
+  ): Promise<T> {
+    const mainWindow = getMainWindow()
+    const parent = mainWindow?.webContents.id === event.sender.id
+      ? mainWindow
+      : BrowserWindow.fromWebContents(event.sender)
+    const current = () => Boolean(parent && !parent.isDestroyed() && !event.sender.isDestroyed() &&
+      parent.webContents.id === event.sender.id && trustedWorkbenchSenderIsCurrent(event, getMainWindow()))
+    const run = async () => {
+      if (!parent || !current()) throw new Error('Design model window closed.')
+      return operation(parent, current)
+    }
+    return options.nativeDialogs ? options.nativeDialogs.run(event.sender, run) : run()
+  }
+  handleTrusted('design:blender-status', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Blender requires a local window.')
+    const { refresh } = parseIpcPayload('design:blender-status', blenderStatusSchema, payload)
+    const { blenderStatus } = await import('../services/blender-installation')
+    return blenderStatus(refresh)
+  })
+  handleTrusted('design:preview-blender', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Blender requires a local window.')
+    const { scene } = parseIpcPayload('design:preview-blender', blenderPreviewSchema, payload)
+    const { previewBlender } = await import('../services/design-blender')
+    return previewBlender(scene)
+  })
+  handleTrusted('design:export-blender', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Blender requires a local window.')
+    const request = parseIpcPayload('design:export-blender', blenderExportSchema, payload)
+    return runModelDialog(event, (parent, current) => exportDesignModel(request, parent, current))
+  })
+  handleTrusted('design:enable-sculta', async (event) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Sculta requires a local window.')
+    const { enableSculta } = await import('../services/design-sculta')
+    return runModelDialog(event, async (parent, current) => enableSculta(parent, current, await options.store.load()))
+  })
+  handleTrusted('design:preview-sculta', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Sculta requires a local window.')
+    const { source } = parseIpcPayload('design:preview-sculta', scultaPreviewSchema, payload)
+    const { buildSculta } = await import('../services/design-sculta')
+    return buildSculta(source)
+  })
+  handleTrusted('design:export-sculta', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Sculta requires a local window.')
+    const request = parseIpcPayload('design:export-sculta', scultaExportSchema, payload)
+    return runModelDialog(event, (parent, current) => exportDesignModel(request, parent, current))
+  })
+  handleTrusted('design:handoff-sculta', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Sculta requires a local window.')
+    const request = parseIpcPayload('design:handoff-sculta', scultaPrintSchema, payload)
+    const { handoffSculta } = await import('../services/bambu-studio')
+    return runModelDialog(event, (parent, current) => handoffSculta(request, parent, current))
+  })
+  handleTrusted('file:pick-design-model', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('file:pick-design-model', designModelPickPayloadSchema, payload)
+    return runModelDialog(event, (parent, current) => pickDesignModel(request, parent, current, event.sender.id))
+  })
+  handleTrusted('file:export-design-model', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('file:export-design-model', designModelExportPayloadSchema, payload)
+    return runModelDialog(event, (parent, current) => exportDesignModel(request, parent, current))
+  })
+  handleTrusted('file:stage-design-model-version', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('file:stage-design-model-version', designModelStagePayloadSchema, payload)
+    return stageDesignModelVersion(request, () => trustedWorkbenchSenderIsCurrent(event, getMainWindow()), event.sender.id)
+  })
+  handleTrusted('file:finish-design-model-import', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    const request = parseIpcPayload('file:finish-design-model-import', designModelImportFinishSchema, payload)
+    return finishDesignModelImport(request, event.sender.id)
+  })
+  handleTrusted('file:read-design-model', async (event, payload: unknown) => {
+    if (isRemoteClientSender(event.sender)) throw new Error('Design models require a local window.')
+    return readDesignModel(parseIpcPayload('file:read-design-model', designModelReadPayloadSchema, payload))
+  })
   handleTrusted('file:pick-workspace-image', async (_, payload: unknown) =>
     pickAndSaveWorkspaceImage(
       parseIpcPayload('file:pick-workspace-image', workspaceImagePickPayloadSchema, payload),
@@ -576,6 +677,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     const mode = request.mode ?? 'content'
     let watchedPath: string
     let initialContent = ''
+    let initialEncoding: WorkspaceTextEncoding | undefined
     let initialSize = 0
     let initialMtimeMs = 0
     let initialTruncated = false
@@ -587,7 +689,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       initialSize = initial.size
       initialMtimeMs = initial.mtimeMs
     } else {
-      const initial = await readWorkspaceFile(request)
+      const initial = await readWorkspaceFile(request, encodingHints, request.preferredEncoding)
       if (initial.ok) {
         watchedPath = initial.path
         initialContent = initial.content
@@ -662,6 +764,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
         sender: event.sender,
         path: watchedPath,
         workspaceRoot: request.workspaceRoot,
+        preferredEncoding: request.preferredEncoding,
         mode,
         timer: null
       })
@@ -679,12 +782,13 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
         initialSize = refreshed.size
         initialMtimeMs = refreshed.mtimeMs
       } else if (!isImageWatch) {
-        const refreshed = await readWorkspaceFile(request)
+        const refreshed = await readWorkspaceFile(request, encodingHints, request.preferredEncoding)
         if (!refreshed.ok) {
           disposeWorkspaceFileWatch(watchId)
           return refreshed
         }
         initialContent = refreshed.content
+        initialEncoding = refreshed.encoding
         initialSize = refreshed.size
         initialTruncated = refreshed.truncated
       } else {
@@ -718,6 +822,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
         watchId,
         path: watchedPath,
         content: initialContent,
+        ...(initialEncoding ? { encoding: initialEncoding } : {}),
         size: initialSize,
         truncated: initialTruncated,
         startedAt: new Date().toISOString()

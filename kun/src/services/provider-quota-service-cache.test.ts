@@ -26,6 +26,34 @@ const deepseekBalance = (balance: string) =>
   })
 
 describe('ProviderQuotaService cache', () => {
+  it('previews completed observations while another probe and local costs are pending, without extra probes', async () => {
+    let clock = 1_000_000
+    let current = profile()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetcher = vi.fn(async () => deepseekBalance('40'))
+      .mockImplementationOnce(async () => deepseekBalance('20'))
+      .mockImplementationOnce(async () => { await gate; return deepseekBalance('30') })
+    const loadLocalCosts = vi.fn(async () => { await gate; return {} })
+    const service = new ProviderQuotaService({
+      loadSource: async () => ({ profiles: [current, profile({ id: 'slow' })] }),
+      fetcher, loadLocalCosts, now: () => clock
+    })
+    const preview = () => service.list({ cachedOnly: true })
+    expect((await preview()).entries).toEqual([])
+    const full = service.list()
+    try {
+      await vi.waitFor(async () => expect((await preview()).entries.map(entry => entry.providerId)).toEqual(['deepseek']))
+      current = profile({ apiKey: 'another-account' })
+      expect((await preview()).entries).toEqual([])
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(loadLocalCosts).toHaveBeenCalledTimes(1)
+    } finally { release() }
+    expect((await full).entries).toHaveLength(2)
+    clock += QUOTA_CACHE_TTL_MS
+    expect((await preview()).entries).toEqual([])
+  })
+
   it('reuses a cached entry inside the TTL instead of re-probing', async () => {
     let clock = 1_000_000
     const fetcher = vi.fn(async () => deepseekBalance('40'))

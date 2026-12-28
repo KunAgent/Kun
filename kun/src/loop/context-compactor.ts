@@ -272,7 +272,7 @@ export class ContextCompactor {
         const turnId = history[candidate - 1]?.turnId
         let boundary = candidate - 1
         while (boundary > tailStart && history[boundary - 1]?.turnId === turnId) boundary -= 1
-        const turnTokens = this.estimator.estimateItems(history.slice(boundary, candidate))
+        const turnTokens = this.estimator.estimateItems(history, boundary, candidate)
         if (used > 0 && used + turnTokens > input.tailTokenBudget) break
         used += turnTokens
         candidate = boundary
@@ -303,7 +303,8 @@ export class ContextCompactor {
     const instruction = activeTurnInstructionItem(history, input.turnId)
     const head: TurnItem[] = []
     const lifted: TurnItem[] = []
-    for (const item of history.slice(0, tailStart)) {
+    for (let index = 0; index < tailStart; index++) {
+      const item = history[index]
       if (item === instruction || (item.kind === 'model_context' && item.turnId === input.turnId)) {
         lifted.push(item)
       } else {

@@ -367,6 +367,8 @@ export type ClawImTelegramConnectResult =
   | { ok: false; code: ClawImTelegramConnectErrorCode; message: string }
 
 export type ConfirmDialogOptions = {
+  presentation?: 'delete' | 'revoke' | 'overwrite' | 'discard' | 'backup-failed' | 'file'
+  comparison?: { before: string; after: string }
   message: string
   detail?: string
   confirmLabel?: string
@@ -374,6 +376,7 @@ export type ConfirmDialogOptions = {
 }
 
 export type AlertDialogOptions = {
+  workspaceMissing?: boolean
   message: string
   detail?: string
   buttonLabel?: string

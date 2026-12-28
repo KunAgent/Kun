@@ -86,13 +86,13 @@ export function useAgentDesignAutoOpen(options: {
         normalizeWorkspaceRoot(latestThread?.workspace || latest.workspaceRoot) === workspaceRoot
     }
     void (async () => {
-      // Register every arrived design in order, then show the newest one.
+      // Apply the incremental results in order and reveal the thread board once.
       for (const item of ready.slice(0, -1)) {
         if (!isCurrent()) return
-        await ingestAgentDesign({ workspaceRoot, request: item.request, isCurrent })
+        await ingestAgentDesign({ threadId: activeThreadId, live: true, workspaceRoot, request: item.request, isCurrent })
       }
       if (!isCurrent()) return
-      await openAgentDesignCanvas({ threadId: activeThreadId, workspaceRoot, request: ready[ready.length - 1].request, isCurrent })
+      await openAgentDesignCanvas({ live: true, threadId: activeThreadId, workspaceRoot, request: ready[ready.length - 1].request, isCurrent })
     })().catch((error) => { console.warn('Unable to reveal the agent design canvas', error) })
   }, [activeThreadId, blocks, busy, busyUnconfirmed, currentTurnId, threadLoadingId])
 }

@@ -45,10 +45,11 @@ export function SubagentConclusionBody({
   return (
     <div className="px-4 pb-3.5 pl-[58px]" data-testid="subagent-conclusion-body">
       {detail.error?.trim() ? (
-        <pre className="max-h-[320px] overflow-y-auto whitespace-pre-wrap break-words rounded-[10px] border border-red-200/80 bg-red-50/80 px-3 py-2.5 font-mono text-[12px] leading-5 text-ds-danger dark:border-red-800/40 dark:bg-red-500/10">
+        <pre className="mb-1.5 max-h-[240px] overflow-y-auto whitespace-pre-wrap break-words font-sans text-[13.5px] font-medium leading-5 text-ds-danger">
           {detail.error}
         </pre>
-      ) : summary ? (
+      ) : null}
+      {summary && summary !== detail.error?.trim() ? (
         isFastContext ? (
           <div className="max-h-[360px] overflow-y-auto text-[13.5px] leading-6 text-ds-ink">
             <AssistantMarkdown text={summary} streaming={false} className="ds-markdown text-[13.5px] leading-6 text-ds-ink" />
@@ -72,9 +73,9 @@ export function SubagentConclusionBody({
         {typeof totalTokens === 'number' && totalTokens > 0 ? (
           <MetaChip>{t('subagentTokensChip', { count: totalTokens })}</MetaChip>
         ) : null}
-        {detail.toolPolicy ? (
+        {detail.toolPolicy === 'inherit' ? (
           <MetaChip>
-            {detail.toolPolicy === 'readOnly' ? t('subagentPolicyReadOnly') : t('subagentPolicyFull')}
+            {t('subagentPolicyFull')}
           </MetaChip>
         ) : null}
         {proactiveRetry ? <ProactiveRetryBadge retry={proactiveRetry} t={t} remaining /> : null}

@@ -9,11 +9,13 @@ export type TimelineJumpAnchor = TimelineJumpPreviewMetadata & {
   key: string
   index: number
   title: string
+  watchFollowUp?: boolean
   prompt: string
 }
 
 export function timelineJumpAnchors(
-  turns: readonly Turn[], hiddenTurnCount: number, questionLabel: (index: number) => string
+  turns: readonly Turn[], hiddenTurnCount: number, questionLabel: (index: number) => string,
+  watchIdentity?: string
 ): TimelineJumpAnchor[] {
   const anchors: TimelineJumpAnchor[] = []
   let index = 0
@@ -22,10 +24,14 @@ export function timelineJumpAnchors(
     index++
     if (turnIndex < hiddenTurnCount) return
     const key = stableTurnKey(turn, turnIndex)
-    const fallback = questionLabel(index)
+    const watchFollowUp = Boolean(turn.user.meta?.watchAction)
+    const fallback = watchFollowUp && watchIdentity ? watchIdentity : questionLabel(index)
+    const summary = turn.user.meta?.displayText?.trim()
     anchors.push({
       key, index,
-      title: turnPreview(turn, fallback), prompt: turnResponsePreview(turn, fallback),
+      ...(watchFollowUp ? { watchFollowUp } : {}),
+      title: watchFollowUp ? fallback : turnPreview(turn, fallback),
+      prompt: turnResponsePreview(turn, watchFollowUp && summary ? summary : fallback),
       ...timelineJumpPreviewMetadata(turn)
     })
   })

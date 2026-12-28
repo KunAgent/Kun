@@ -3,8 +3,8 @@
  *
  * Custom constructs stay as their mdast-shaped nodes (`callout`, `wikiLink`,
  * `workRaw`); `to-markdown.ts` expands/serializes them. Inline marks are
- * applied outermost-first in a canonical order (link → bold → italic →
- * strike → underline → code on the text) so signatures stay stable.
+ * wrapped inside-out in a canonical order. The link must be outermost
+ * so styled runs in one label stay within a single Markdown link.
  */
 import type { JSONContent } from '@tiptap/core'
 import type { BlockContent, DefinitionContent, List, ListItem, PhrasingContent, RootContent, Table, TableCell, TableRow, TopLevelContent } from 'mdast'
@@ -12,7 +12,7 @@ import type { BlockContent, DefinitionContent, List, ListItem, PhrasingContent, 
 type MdastBlock = TopLevelContent | BlockContent | DefinitionContent | RootContent
 
 const MARK_ORDER: Record<string, number> = {
-  link: 0,
+  link: 6,
   bold: 1,
   italic: 2,
   strike: 3,
@@ -79,7 +79,18 @@ function inlineNodes(content: JSONContent[] | undefined, inTableCell = false): P
           if (mark.type === 'code') continue
           inner = applyMark(inner, mark)
         }
-        out.push(...inner)
+        const previous = out.at(-1)
+        const current = inner[0]
+        if (previous?.type === 'link' && current.type === 'link' &&
+            previous.url === current.url && previous.title === current.title) {
+          previous.children.push(...current.children)
+        } else if (previous?.type === 'linkReference' && current.type === 'linkReference' &&
+            previous.identifier === current.identifier && previous.label === current.label &&
+            previous.referenceType === current.referenceType) {
+          previous.children.push(...current.children)
+        } else {
+          out.push(...inner)
+        }
         break
       }
       case 'hardBreak':
@@ -245,7 +256,9 @@ export function pmBlockToMdast(node: JSONContent): MdastBlock {
         calloutType: String(node.attrs?.calloutType ?? 'note'),
         calloutTypeRaw: String(node.attrs?.calloutTypeRaw ?? node.attrs?.calloutType ?? 'note'),
         ...(node.attrs?.title ? { title: String(node.attrs.title) } : {}),
-        children: pmBlocks(node.content) as BlockContent[]
+        // A sole empty paragraph is the editor placeholder for a bare marker.
+        children: node.content?.length === 1 && node.content[0].type === 'paragraph' && !node.content[0].content?.length
+          ? [] : pmBlocks(node.content) as BlockContent[]
       } as unknown as MdastBlock
     case 'rawMarkdownBlock':
       return { type: 'workRaw', raw: String(node.attrs?.raw ?? '') } as unknown as MdastBlock

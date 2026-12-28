@@ -251,6 +251,10 @@ export type CanvasShape = {
   agentNote?: CanvasAgentNote
   /** Present on sticky-note text shapes. */
   sticky?: CanvasSticky
+  /** Per-board decision, independent of the entire exploration direction. */
+  reviewStatus?: 'active' | 'accepted' | 'archived'
+  /** Decisions by rendered revision, independent of the frame's current pin. */
+  reviewVersions?: Array<{ id: string; status: 'active' | 'accepted' | 'archived' }>
   /** Root-level shapes only: the page this shape lives on (unset = first page). */
   pageId?: string
   /**

@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { AgentSdkRuntime, type SdkRuntimeDeps, type SdkTurnContext } from './agent-sdk-runtime.js'
+import { SdkAssistantDeltaEventCoalescer } from './agent-sdk-runtime-stream.js'
 import type { SdkApi, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'
@@ -166,6 +167,29 @@ describe('AgentSdkRuntime.runTurn', () => {
     expect(rejectResume).toHaveBeenCalledWith('th', 'tn')
   })
 
+  test('persists the preceding SDK explanation before asking to run a native tool', async () => {
+    const order: string[] = []
+    const sdk = fakeSdk([])
+    sdk.query = ({ options }) => {
+      async function* gen(): AsyncGenerator<SdkMessage> {
+        yield STREAM[0]!
+        yield STREAM[1]!
+        await options?.canUseTool?.('Bash', { command: 'pwd' })
+        yield* STREAM.slice(2)
+      }
+      const it = gen() as SdkQueryResult
+      it.interrupt = async () => {}
+      return it
+    }
+    const { deps } = makeDeps({
+      loadSdk: async () => sdk,
+      applyAssistantDelta: async (_t, _item, text) => { order.push(text) },
+      decideToolApproval: async () => { order.push('approval'); return { allow: false } }
+    })
+    expect(await new AgentSdkRuntime(deps).runTurn('th', 'tn', new AbortController().signal)).toBe('completed')
+    expect(order).toEqual(['Hi', 'approval'])
+  })
+
   test('coalesces token-granular SDK deltas before durable recording', async () => {
     const text = 'x'.repeat(1_000)
     const messages: SdkMessage[] = [
@@ -309,7 +333,32 @@ describe('AgentSdkRuntime.runTurn', () => {
     )
   })
 
-  test('flushes a low-volume SDK delta after the live-update delay', async () => {
+  test('keeps SDK reasoning and text independent and still batches later tokens', async () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
+    const queue = new SdkAssistantDeltaEventCoalescer(async event => {
+      writes.push(`${event.itemId}@${event.textOffset}:${event.text}`)
+    })
+    try {
+      await queue.append({ kind: 'assistant_reasoning_delta', itemId: 'r', text: '想', textOffset: 0 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writes).toEqual(['r@0:想'])
+      await queue.append({ kind: 'assistant_text_delta', itemId: 'a', text: 'A', textOffset: 0 })
+      await queue.append({ kind: 'assistant_text_delta', itemId: 'a', text: '😀', textOffset: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writes).toEqual(['r@0:想', 'a@0:A😀'])
+      await queue.append({ kind: 'assistant_text_delta', itemId: 'a', text: 'B', textOffset: 3 })
+      await vi.advanceTimersByTimeAsync(39)
+      expect(writes).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(writes.at(-1)).toBe('a@3:B')
+    } finally {
+      queue.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  test('publishes the first SDK burst on the next tick even when the upstream stalls', async () => {
     vi.useFakeTimers()
     try {
       let release!: () => void
@@ -345,7 +394,7 @@ describe('AgentSdkRuntime.runTurn', () => {
       await waiting
 
       expect(events.filter((event) => event.kind === 'assistant_text_delta')).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(40)
+      await vi.advanceTimersByTimeAsync(0)
       expect(events).toContainEqual(expect.objectContaining({
         kind: 'assistant_text_delta', item: expect.objectContaining({ text: 'live' })
       }))

@@ -149,6 +149,26 @@ describe('image annotation dispatch', () => {
     expect(designState.setActiveArtifact).not.toHaveBeenCalled()
   })
 
+  it('uses the same document for an annotation in chat, even before a thread switch unmounts the viewport', async () => {
+    const canvas = fakeCanvasState()
+    const design = fakeDesignState()
+    const key = `/design\0${boardArtifact.relativePath}`
+    canvas.documentKey = key
+    const options = { ...baseOptions(), route: 'chat', currentDocumentKey: key, initiatingThreadId: 'a',
+      getCanvasShapeState: () => canvas, getDesignState: () => design }
+    let active = 'a'
+    const apply = () => applyImageAnnotationResult({ ...options, getActiveThreadId: () => active })
+    expect(await apply()).toBe('sent-design')
+    expect(design.setActiveArtifact).toHaveBeenCalledWith(boardArtifact.id)
+    const pending = apply()
+    active = 'b'
+    expect(await pending).toBe('document-changed')
+    expect(options.selectCanvasShapes).toHaveBeenCalledTimes(1)
+    expect(options.sendDesignPrompt).toHaveBeenCalledTimes(1)
+    expect(options.sendCodeCanvasPrompt).not.toHaveBeenCalled()
+    expect(canvas.updateShape).not.toHaveBeenCalled()
+  })
+
   it('does not apply a saved annotation after the active canvas changes', async () => {
     const canvasState = fakeCanvasState()
     const options = baseOptions()

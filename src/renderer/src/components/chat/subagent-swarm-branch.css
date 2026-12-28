@@ -1,8 +1,8 @@
 .ds-swarm-branch {
   position: absolute;
-  inset-block: 0 -1px;
+  inset-block: 0;
   inset-inline-start: 0;
-  width: 12px;
+  width: 24px;
   pointer-events: none;
   color: var(--ds-text-faint);
 }
@@ -12,7 +12,7 @@
   inset: 0;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1;
+  stroke-width: 1.4;
   stroke-linecap: round;
 }
 
@@ -23,16 +23,24 @@
   opacity: 0.3;
 }
 
-.ds-swarm-branch .ds-swarm-arm { opacity: 0.65; }
+.ds-swarm-branch .ds-swarm-arm { opacity: .8; }
+.ds-swarm-branch:is([data-swarm-branch='queued'],[data-swarm-branch='unrecorded']) .ds-swarm-arm { stroke-dasharray: .08 .12; }
 .ds-swarm-branch .ds-swarm-node { fill: currentColor; }
 .ds-swarm-branch[data-swarm-branch='queued'] .ds-swarm-node { fill: var(--ds-surface-card); }
 .ds-swarm-branch[data-swarm-branch='unrecorded'] svg:not(.ds-swarm-trunk) { opacity: 0.4; }
 .ds-swarm-branch[data-swarm-branch='running'] { color: var(--ds-accent); }
-.ds-swarm-branch[data-swarm-branch='awaiting-permission'] { color: var(--ds-warning); }
+.ds-swarm-branch:is([data-swarm-branch='attention'],[data-swarm-branch='awaiting-permission']) { color: var(--ds-warning); }
 .ds-swarm-branch[data-swarm-branch='failed'] { color: var(--ds-danger); }
-.ds-swarm-branch[data-swarm-branch='done'] { color: color-mix(in srgb, var(--ds-accent) 38%, var(--ds-text-faint)); }
+.ds-swarm-branch[data-swarm-branch='done'] { color: var(--ds-success); }
+
+@keyframes ds-swarm-flow { to { stroke-dashoffset: -1; } }
 
 @media (prefers-reduced-motion: no-preference) {
+  .ds-swarm-branch[data-swarm-branch='running']:not([data-branch-motion]) .ds-swarm-arm {
+    stroke-dasharray: .18 .07;
+    animation: ds-swarm-flow 2.4s linear infinite;
+  }
+
   .ds-swarm-branch[data-branch-motion='dispatch'] .ds-swarm-arm {
     stroke-dasharray: 1;
     animation: ds-swarm-branch-grow 175ms ease-out both;
@@ -65,4 +73,20 @@
 @keyframes ds-swarm-branch-fade {
   from { opacity: 1; }
   to { opacity: 0; }
+}
+
+/* The inspector and mobile shell can narrow the transcript independently of the viewport. */
+.ds-subagent-card { container: subagent / inline-size; }
+.ds-subagent-card [data-subagent-actions]:empty { display: none; }
+.ds-subagent-card [data-subagent-header] > button[aria-expanded] { cursor: pointer; }
+.ds-subagent-card [data-subagent-status='failed'] [data-subagent-header] { background: color-mix(in srgb, var(--ds-danger) 4%, transparent); }
+@container subagent (max-width: 485px) {
+  [data-subagent-header] { flex-wrap: wrap; row-gap: 6px; }
+  [data-subagent-header] > [data-subagent-title] { flex-basis: calc(100% - 80px); }
+  [data-subagent-header] > [data-subagent-trailing] { flex-direction: row; align-items: center; gap: 7px; }
+  [data-subagent-header] > [data-subagent-actions] { margin-inline-start: auto; }
+  [data-subagent-header] > svg:last-child { position: absolute; top: 19px; right: 10px; pointer-events: none; }
+  [data-testid='subagent-conclusion-body'] { padding-inline: 14px; }
+  [data-subagent-group-header] { flex-wrap: wrap; }
+  [data-subagent-group-header] > button:first-child { flex-basis: 240px; gap: 6px; }
 }

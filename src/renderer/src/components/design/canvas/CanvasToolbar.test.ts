@@ -52,6 +52,7 @@ describe('CanvasToolbar', () => {
   it('shows pages, the board group, stickies and agent actions on the design canvas', () => {
     const html = renderToStaticMarkup(createElement(CanvasToolbar, { workspaceRoot: '/workspace' }))
 
+    expect(html).toContain('aria-orientation="horizontal"')
     expect(html).toContain('aria-label="Pages"')
     expect(html).toContain('aria-label="Board tools"')
     expect(html).toContain('aria-label="Sticky note"')
@@ -64,6 +65,34 @@ describe('CanvasToolbar', () => {
     expect(html).toContain('aria-label="Rectangle"')
     expect(html).not.toContain('aria-label="Ellipse"')
     expect(html).not.toContain('aria-label="Line"')
+  })
+
+  it('keeps each review rail tool and its menu trigger independently operable', async () => {
+    const viewport = useCanvasViewportStore.getState()
+    viewport.setActiveTool('select')
+    let view!: ReactTestRenderer
+    await act(async () => {
+      view = create(createElement(CanvasToolbar, { workspaceRoot: '/workspace', iconOnly: true }))
+    })
+    try {
+      const rail = view.root.findByProps({ role: 'toolbar', 'aria-orientation': 'vertical' })
+      for (const [group, tool] of [['board', 'frame'], ['pen', 'draw'], ['shape', 'rect'], ['image', 'image']]) {
+        const row = rail.findByProps({ 'data-canvas-tool-group': group })
+        const primary = row.findByProps({ 'aria-pressed': false })
+        const trigger = row.findByProps({ 'aria-haspopup': 'menu' })
+        const previous = useCanvasViewportStore.getState().activeTool
+        await act(async () => trigger.props.onClick())
+        expect(trigger.props['aria-expanded']).toBe(true)
+        expect(useCanvasViewportStore.getState().activeTool).toBe(previous)
+        await act(async () => primary.props.onClick())
+        expect(trigger.props['aria-expanded']).toBe(false)
+        expect(primary.props['aria-pressed']).toBe(true)
+        expect(useCanvasViewportStore.getState().activeTool).toBe(tool)
+      }
+    } finally {
+      await act(async () => view.unmount())
+      viewport.setActiveTool(viewport.activeTool)
+    }
   })
 
   it('puts the drawing title on the menu button for hosts without a header', () => {

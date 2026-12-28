@@ -1,0 +1,26 @@
+[data-sculta-viewer] { container: sculta / inline-size; }
+.sculta-stage { position: absolute; inset: 0; }
+[data-sculta-viewer][data-panel=true] > .sculta-stage { right: 306px; }
+[data-sculta-viewer] > .model-inspector { overflow: auto; line-height: 1.55; }
+[data-sculta-viewer] > .model-inspector > :is(header,footer) { flex: none; }
+[data-sculta-viewer] > .model-inspector > div { min-height: 124px; }
+[data-sculta-viewer] .model-inspector footer button { min-height: 32px; border-radius: 8px; }
+[data-sculta-viewer] .model-inspector footer button.primary { min-height: 36px; font-weight: 600; }
+.sculta-field { display: grid; grid-template-columns: minmax(0,1fr) minmax(78px,34%) auto; gap: 8px; align-items: center; }
+.sculta-field input { text-align: right; }
+.sculta-print section { border-top: 1px solid #8883; margin-top: 16px; padding-top: 14px; }
+.sculta-print h4 { font-weight: 600; font-size: 12.5px; margin-bottom: 9px; }
+.sculta-print .print-line { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; margin: 6px 0; }
+.sculta-print .print-line b { display: flex; align-items: center; gap: 5px; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.sculta-print .print-line svg { flex: none; color: #159466; }
+.model-inspector.sculta-print .print-format { margin-top: 7px; justify-content: space-between; width: 100%; border: 1px solid #8884; text-align: left; padding: 9px 11px; border-radius: 10px; }
+.model-inspector.sculta-print .print-format[aria-pressed=true] { border-color: var(--accent, #4569cd); }
+.sculta-print .print-format strong { font-size: 13px; }
+@container sculta (width < 680px) {
+  [data-sculta-viewer][data-panel=true] > .sculta-stage { right: 0; bottom: 58%; }
+  [data-sculta-viewer] > .model-inspector { inset: 42% 0 0; width: 100%; border-left: 0; border-top: 1px solid #8883; }
+}
+@container sculta (420px <= width < 680px) {
+  [data-sculta-viewer] .model-inspector:not(.sculta-print) footer { grid-template-columns: 1fr auto; }
+  [data-sculta-viewer] .model-inspector:not(.sculta-print) footer > :is(p, div:last-child) { grid-column: 1 / -1; }
+}

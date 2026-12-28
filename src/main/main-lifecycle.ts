@@ -56,6 +56,7 @@ import { widgetAppForContents } from './widget-apps/activation'
 import { appSandboxRegistry, notifyAppSandboxClosed, registerAppSandboxShellRelay } from './app-sandbox/app-sandbox-host'
 import {
   beginBrowserUseHostShutdown,
+  canvasBrowserHost,
   stopBrowserUseHost,
   waitForBrowserUseHostLifecycle
 } from './browser-use/browser-use-host'
@@ -324,6 +325,7 @@ export function installDevPreviewWebviewGuards(options: {
       ? [mainState.mainWindow.webContents]
       : [],
     sessions: extensionViewSessions,
+    canvas: canvasBrowserHost.guests,
     extensionPreloadPath: resolveNamedPreloadPath(app.getAppPath(), 'extension-view'),
     assertExtensionPartitionPrepared: (record) => options.viewProtocols.assertPrepared(record),
     isPreparedExtensionNavigation: (contents, url) =>

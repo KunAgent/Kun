@@ -8,7 +8,7 @@ import { SidebarAgentChatsSection } from './SidebarAgentChatsSection'
 const mocks = vi.hoisted(() => ({
   route: 'chat',
   activeThreadId: 'thread' as string | null,
-  navigation: { roomId: 'dm-alpha' as string | null, pending: false, error: '' },
+  navigation: { roomId: 'dm-alpha' as string | null, pending: false, error: '', codeEntry: false },
   page: { entries: [] as RoomSidebarEntry[], busy: false, error: '', nextCursor: undefined as string | undefined },
   request: vi.fn(), refresh: vi.fn(), more: vi.fn(), query: vi.fn(), openRoom: vi.fn(), openAgent: vi.fn(),
   pin: vi.fn(), archive: vi.fn(), remove: vi.fn(), restore: vi.fn(), setRoute: vi.fn(), setNavigation: vi.fn(),
@@ -105,7 +105,7 @@ beforeEach(() => {
   })
   mocks.route = 'chat'
   mocks.activeThreadId = 'thread'
-  mocks.navigation = { roomId: 'dm-alpha', pending: false, error: '' }
+  mocks.navigation = { roomId: 'dm-alpha', pending: false, error: '', codeEntry: false }
   mocks.page = { entries: ['alpha', 'beta', 'gamma', 'delta', 'epsilon'].map((id) => entry(id)), busy: false, error: '', nextCursor: undefined }
   mocks.request.mockReset().mockResolvedValue({ initialized: true, roomId: 'dm-alpha', seen: false })
   for (const mock of [mocks.refresh, mocks.more, mocks.query, mocks.openRoom, mocks.pin, mocks.openDialog, mocks.publish]) mock.mockReset()
@@ -143,6 +143,23 @@ describe('Code conversations sidebar', () => {
       ['/v1/agents/chat-entry', 'POST', { action: 'initialize', clientRequestId: 'initialize-request' }]
     ])
     expect(mocks.refresh).toHaveBeenCalledOnce()
+  })
+
+  it('keeps one priority-ordered, collapsible group only in Conversations', async () => {
+    mocks.route = 'agent-chat'
+    mocks.page.entries = [entry('alpha'), entry('later', { projectPriority: 3 }), entry('first', { projectPriority: 1 })]
+    await render()
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('projectGroup'))!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(rows()).toHaveLength(3)
+    expect(button('first').compareDocumentPosition(button('later')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    act(() => toggle.click())
+    expect(button('first')).toBeNull()
+    expect(button('alpha')).toBeTruthy()
+    mocks.navigation.codeEntry = true
+    await render()
+    expect(host.textContent).not.toContain('projectGroup')
+    expect(rows()).toHaveLength(3)
   })
 
   it('keeps the selected conversation visible and highlights it only on the conversation route', async () => {

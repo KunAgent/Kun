@@ -21,6 +21,7 @@ $installParent = Join-Path $root 'installed app'
 $installLocation = Join-Path $installParent 'Kun'
 $diagnosticPath = Join-Path $root 'installer-diagnostics.log'
 $previousDiagnosticPath = [Environment]::GetEnvironmentVariable('KUN_INSTALLER_DIAGNOSTIC_PATH', 'Process')
+$userPathOwned = $false
 $installRegistryPath = $null
 $uninstallRegistryPath = $null
 
@@ -41,23 +42,6 @@ function Invoke-CheckedProcess(
     throw "[$Scenario] Process $($process.Id) timed out after $TimeoutSeconds seconds."
   }
   Assert-True ($process.ExitCode -eq 0) "[$Scenario] Process exited with $($process.ExitCode)."
-}
-
-function Invoke-SmokeUninstaller {
-  $installedUninstaller = Join-Path $script:installLocation 'Uninstall Kun.exe'
-  if (-not (Test-Path -LiteralPath $installedUninstaller -PathType Leaf)) { return }
-  $uninstallerCopy = Join-Path $script:root 'Uninstall Kun smoke.exe'
-  Copy-Item -LiteralPath $installedUninstaller -Destination $uninstallerCopy -Force
-  try {
-    # _?= makes this process represent the full NSIS uninstall lifecycle.
-    Invoke-CheckedProcess 'uninstall' $uninstallerCopy @(
-      '/S',
-      '/currentuser',
-      ('_?={0}' -f $script:installLocation)
-    )
-  } finally {
-    Remove-Item -LiteralPath $uninstallerCopy -Force -ErrorAction SilentlyContinue
-  }
 }
 
 try {
@@ -87,6 +71,12 @@ try {
   })
   Assert-True ($existingKun.Count -eq 0) 'The smoke requires a clean Kun/DeepSeek GUI installation.'
 
+  . (Join-Path $PSScriptRoot 'smoke-windows-installer-path.ps1')
+  $originalPath = Read-SmokeUserPath
+  $fixturePath = '%USERPROFILE%\tools;;%JAVA_HOME%\bin; C:\path with spaces ;'
+  if ($null -ne $originalPath) { $fixturePath = $originalPath.Value + ';' + $fixturePath }
+  $userPathOwned = $true
+  Set-SmokeUserPath @{ Kind = 'ExpandString'; Value = $fixturePath }
   Invoke-CheckedProcess 'install' $script:InstallerPath @(
     '/S',
     '/currentuser',
@@ -118,12 +108,20 @@ try {
     '--resources' (Join-Path $installLocation 'resources')
   Assert-True ($LASTEXITCODE -eq 0) 'The installed Kun CLI smoke failed.'
 
+  & node (Join-Path $PSScriptRoot 'smoke-installed-kundive.cjs') (Join-Path $installLocation 'resources')
+  Assert-True ($LASTEXITCODE -eq 0) 'Installed KunDive smoke failed.'
+  Assert-SmokeUserPath ExpandString
   Invoke-SmokeManualOverwriteWithRestrictedParent
+  Assert-SmokeUserPath ExpandString
   Invoke-SmokeAutomaticUpdate 'same-version-automatic-update'
+  Assert-SmokeUserPath ExpandString
+  Set-SmokeUserPath @{ Kind = 'String'; Value = (Read-SmokeUserPath).Value }
   Move-SmokeInstallationToActiveStageName
   Invoke-SmokeAutomaticUpdate 'active-stage-source-automatic-update'
+  Assert-SmokeUserPath String
 
   Invoke-SmokeUninstaller
+  Assert-SmokeUserPath String -Uninstalled
   Assert-True (-not (Test-Path -LiteralPath (Join-Path $installLocation 'Kun.exe'))) `
     'Kun.exe remains after uninstall.'
   Assert-True (-not (Test-Path -LiteralPath $installRegistryPath)) `
@@ -143,6 +141,7 @@ try {
   } catch {
     Write-Warning "Unable to clean up the smoke installation: $($_.Exception.Message)"
   }
+  if ($userPathOwned) { Set-SmokeUserPath $originalPath }
   [Environment]::SetEnvironmentVariable('KUN_INSTALLER_DIAGNOSTIC_PATH', $previousDiagnosticPath, 'Process')
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

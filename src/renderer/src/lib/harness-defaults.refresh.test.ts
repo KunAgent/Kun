@@ -34,7 +34,7 @@ it('does not discard ready Agents for theme/workspace updates, but invalidates c
     })))
     // Only the Agent whose launch settings changed loses its readiness proof.
     expect(fixture.invalidate).toHaveBeenCalledExactlyOnceWith(harnesses, ['devin'])
-    expect(fixture.load).toHaveBeenCalledExactlyOnceWith(true)
+    expect(fixture.load).toHaveBeenCalledExactlyOnceWith(true, { cachedOnly: true })
   } finally {
     await act(async () => root.unmount())
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false

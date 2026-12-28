@@ -119,6 +119,7 @@ export type MemoryCandidateAssessmentInput = z.input<typeof MemoryCandidateAsses
 
 export const DistillationSkipReason = z.enum([
   'duplicate',
+  'conflict',
   'low-confidence',
   'non-durable',
   'sensitive',

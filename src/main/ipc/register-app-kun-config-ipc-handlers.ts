@@ -1,7 +1,6 @@
 import {
   dialog,
   ipcMain,
-  type BrowserWindow,
   type IpcMainInvokeEvent
 } from 'electron'
 import {
@@ -61,8 +60,10 @@ import {
   assertTrustedWorkbenchSender,
   parseIpcPayload,
   sameProjectWorkspace,
+  trustedWorkbenchSenderIsCurrent,
   validateMcpConfigContent
 } from './app-ipc-handler-utils'
+import { confirmWorkbenchAction, settingsDialogDefaults } from '../workbench-confirmation'
 import { isRemoteClientSender } from '../remote/remote-sender'
 
 export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
@@ -85,13 +86,6 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     })
   }
   const nativeDialogs = options.nativeDialogs ?? new NativeDialogCoordinator()
-  const showMainWindowMessageBox = (
-    parent: BrowserWindow,
-    messageBoxOptions: Electron.MessageBoxOptions
-  ): Promise<Electron.MessageBoxReturnValue> => nativeDialogs.run(parent.webContents, async () => {
-    if (parent.isDestroyed()) throw new Error('Native dialog parent window is unavailable.')
-    return dialog.showMessageBox(parent, messageBoxOptions)
-  })
   handleTrusted('kun:config:read', async () => {
     const path = resolveKunConfigPath()
     try {
@@ -218,48 +212,36 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     const canonicalRoot = loaded.workspaceRoot
     const currentState = await readProjectConfigState(current, canonicalRoot)
     const enabledServers = currentState.serverSummaries.filter((server) => server.enabled)
-    const isChinese = current.locale.toLowerCase().startsWith('zh')
-    const detail = request.trusted
-      ? [
-          isChinese ? `工作区：${canonicalRoot}` : `Workspace: ${canonicalRoot}`,
-          isChinese ? '将启用的 MCP：' : 'Enabled MCP servers:',
-          enabledServers.length > 0
-            ? enabledServers.map((server) => `${server.id}: ${server.target}`).join('\n')
-            : isChinese ? '（无）' : '(none)',
-          loaded.status === 'valid' ? `SHA-256: ${loaded.digest}` : '',
-          isChinese
-            ? '仅批准你已审查且信任的项目配置。批准后，Kun 可以启动其中声明的命令。'
+    // Remote clients already review the grant in their own UI. Do not show
+    // an invisible second prompt on the host or change their consent path.
+    if (!isRemoteClientSender(event.sender)) {
+      const parent = getMainWindow()
+      if (!parent || parent.isDestroyed()) return projectConfigFileResult(canonicalRoot, current)
+      const active = () => getMainWindow() === parent && !parent.isDestroyed() && trustedWorkbenchSenderIsCurrent(event, parent)
+      const defaults = settingsDialogDefaults(current)
+      const zh = defaults.language === 'zh'
+      const approved = await nativeDialogs.run(parent.webContents, () => confirmWorkbenchAction(parent, {
+        ...defaults,
+        kind: 'mcp', danger: !request.trusted, width: 560,
+        section: zh ? '项目授权' : 'Project access',
+        warning: request.trusted ? zh ? '请核对项目和命令' : 'Review the project and commands' : undefined,
+        workspace: canonicalRoot,
+        title: request.trusted
+          ? zh ? '批准项目 MCP？' : 'Approve project MCP?'
+          : zh ? '撤销项目 MCP 授权？' : 'Revoke project MCP access?',
+        description: request.trusted
+          ? zh ? '仅批准你已审查且信任的项目配置。批准后，Kun 可以启动其中声明的命令。'
             : 'Approve only a project configuration you reviewed and trust. Kun may start its declared commands.'
-        ].filter(Boolean).join('\n\n')
-      : isChinese
-        ? `工作区：${canonicalRoot}\n\n撤销后，项目 MCP 将在下一次配置应用时被移除。`
-        : `Workspace: ${canonicalRoot}\n\nProject MCP will be removed on the next configuration apply.`
-    const confirmationOptions: Electron.MessageBoxOptions = {
-      type: 'warning',
-      title: request.trusted
-        ? isChinese ? '批准项目 MCP' : 'Approve project MCP'
-        : isChinese ? '撤销项目 MCP' : 'Revoke project MCP',
-      message: request.trusted
-        ? isChinese ? '批准当前项目 MCP 配置？' : 'Approve the current project MCP configuration?'
-        : isChinese ? '撤销当前项目 MCP 授权？' : 'Revoke the current project MCP grant?',
-      detail,
-      buttons: request.trusted
-        ? [isChinese ? '批准' : 'Approve', isChinese ? '取消' : 'Cancel']
-        : [isChinese ? '撤销' : 'Revoke', isChinese ? '取消' : 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true
-    }
-    const mainWindow = getMainWindow()
-    // Remote clients review and confirm inside their own UI; a host-side
-    // native prompt would be invisible, so their invoke is the consent.
-    const confirmation = isRemoteClientSender(event.sender)
-      ? { response: 0, checkboxChecked: false }
-      : mainWindow && !mainWindow.isDestroyed()
-        ? await showMainWindowMessageBox(mainWindow, confirmationOptions)
-        : await dialog.showMessageBox(confirmationOptions)
-    if (confirmation.response !== 0) {
-      return projectConfigFileResult(canonicalRoot, current)
+          : zh ? '撤销后，项目 MCP 将在下一次配置应用时被移除。' : 'Project MCP will be removed on the next configuration apply.',
+        bodyLabel: zh ? '将启用的 MCP 服务' : 'MCP servers to enable',
+        facts: request.trusted ? enabledServers.map(server => ({ label: server.id, value: server.target })) : [],
+        body: request.trusted
+          ? enabledServers.map((server) => `${server.id}: ${server.target}`).join('\n') || (zh ? '无' : 'None') : '',
+        detailsLabel: zh ? '配置校验值' : 'Configuration checksum',
+        details: request.trusted && loaded.status === 'valid' ? `SHA-256: ${loaded.digest}` : undefined,
+        confirmLabel: request.trusted ? zh ? '批准' : 'Approve' : zh ? '撤销' : 'Revoke'
+      }, active))
+      if (!approved || !active()) return projectConfigFileResult(canonicalRoot, current)
     }
     let confirmedDigest: string | undefined
     if (request.trusted) {

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { STREAMING_TEXT_EFFECTS } from '../../../shared/streaming-text-effect'
+import { webWatchSchema } from '../../../shared/web-reader'
 import {
   MAX_WRITE_AUTOSAVE_DELAY_MS,
   MIN_WRITE_AUTOSAVE_DELAY_MS,
@@ -423,6 +424,7 @@ const scheduledTaskPatchSchema = z.object({
   priority: z.number().int().min(0).max(100).optional(),
   dependsOn: z.array(z.string().trim().min(1).max(MAX_ID_LENGTH)).max(32).optional(),
   useWorktree: z.boolean().optional(),
+  webWatch: webWatchSchema.optional(),
   harness: z.object({
     id: z.string().trim().min(1).max(128),
     credentialMode: z.string().trim().max(32).optional(),

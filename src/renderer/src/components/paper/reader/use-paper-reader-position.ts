@@ -25,36 +25,61 @@ export function usePaperReaderPosition({
   enabled?: boolean
   publishContext?: boolean
 }): void {
-  const lastRecordedPage = useRef('')
-
+  const session = useRef<{ move: (page: number) => void } | null>(null)
+  const initialPage = useRef(currentPage)
+  initialPage.current = currentPage
   useEffect(() => {
-    if (!enabled || !pdfDocument) return
+    if (!enabled || !pdfDocument || !pageCount) return
+    let page = initialPage.current
+    let moved = false
+    let pending = false
     let active = true
+    let timer: number | undefined
+    const flush = (): void => {
+      window.clearTimeout(timer)
+      if (!pending) return
+      pending = false
+      void paperReaderRecordPage(unitDir, page, pageCount, workspaceRoot)
+    }
+    const schedule = (): void => {
+      if (page < 1 || page > pageCount) return
+      pending = true
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flush, PAGE_RECORD_DEBOUNCE_MS)
+    }
+    session.current = { move(next) {
+      if (next === page) return
+      moved = true
+      page = next
+      schedule()
+    } }
     void paperReaderRecordOpened(unitDir, workspaceRoot)
     if (typeof window.kunGui?.paperLocalStateRead === 'function') {
       void window.kunGui.paperLocalStateRead({ libraryRoot: workspaceRoot }).then((state) => {
-        if (!active) return
+        // Neither a late read nor the initial page-1 placeholder may replace a deliberate jump.
+        if (!active || moved) return
         const lastPage = state.units[unitDir]?.lastPage
-        if (lastPage && lastPage > 1) scrollToPage(lastPage)
+        if (lastPage && lastPage > 1) {
+          page = Math.min(lastPage, pageCount)
+          scrollToPage(page)
+        }
+        schedule()
       }).catch(() => undefined)
+    } else schedule()
+    window.addEventListener('pagehide', flush)
+    return () => {
+      active = false
+      session.current = null
+      window.removeEventListener('pagehide', flush)
+      flush()
     }
-    return () => { active = false }
-  }, [enabled, pdfDocument, scrollToPage, unitDir, workspaceRoot])
+  }, [enabled, pdfDocument, scrollToPage, unitDir, workspaceRoot, pageCount])
 
   useEffect(() => {
     if (enabled && pdfDocument && libraryEntry) void paperReaderAutoMarkReading(libraryEntry, workspaceRoot)
   }, [enabled, pdfDocument, libraryEntry, workspaceRoot])
 
-  useEffect(() => {
-    if (!enabled || !pdfDocument || !currentPage) return
-    const key = JSON.stringify([workspaceRoot, unitDir, currentPage, pageCount])
-    if (key === lastRecordedPage.current) return
-    const timer = window.setTimeout(() => {
-      lastRecordedPage.current = key
-      void paperReaderRecordPage(unitDir, currentPage, pageCount, workspaceRoot)
-    }, PAGE_RECORD_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [enabled, pdfDocument, currentPage, pageCount, unitDir, workspaceRoot])
+  useEffect(() => { session.current?.move(currentPage) }, [currentPage])
 
   useEffect(() => {
     if (!enabled || !publishContext || !currentPage) return

@@ -16,6 +16,24 @@ afterEach(async () => {
 })
 
 describe('detached child handoff', () => {
+  it('bounds restart recovery across parents and drains all notices', async () => {
+    const fixture = await createFixture()
+    for (let i = 0; i < 12; i++) {
+      await fixture.first.prepare(childRecord({ id: `child-${i}`, parentThreadId: `parent-${i}` }))
+    }
+    const list = fixture.store.list.bind(fixture.store)
+    let active = 0
+    let peak = 0
+    vi.spyOn(fixture.store, 'list').mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      try { return await list() } finally { active-- }
+    })
+    expect(await fixture.second.replayPending()).toBe(12)
+    expect(peak).toBe(4)
+    expect(fixture.startTurn).toHaveBeenCalledTimes(12)
+    expect(await list()).toEqual([])
+  })
+
   it('replays a durable obligation after coordinator restart', async () => {
     const fixture = await createFixture()
     await fixture.first.prepare(childRecord())
@@ -36,9 +54,12 @@ describe('detached child handoff', () => {
     await fixture.second.replayPending()
     expect(fixture.startTurn).not.toHaveBeenCalled()
     expect(await fixture.store.list()).toHaveLength(1)
+    expect(fixture.second.hasPendingHandoff('parent-thread')).toBe(true)
+    expect(fixture.second.hasPendingHandoff('other')).toBe(false)
 
     status = 'idle'
     await fixture.second.replayPending()
+    expect(fixture.second.hasPendingHandoff('parent-thread')).toBe(false)
     expect(fixture.startTurn).toHaveBeenCalledOnce()
     expect(await fixture.store.list()).toEqual([])
   })
@@ -79,6 +100,27 @@ describe('detached child handoff', () => {
     expect(request.displayText).toBe('Background subagent research completed\nBackground subagent review failed')
     expect(fixture.runTurn).toHaveBeenCalledOnce()
     expect(await fixture.store.list()).toEqual([])
+  })
+
+  it('settles waiting siblings immediately when their parent is cleaned up', async () => {
+    const fixture = await createFixture(() => 'idle', 60_000)
+    const child = childRecord()
+    await fixture.first.prepare(child)
+    const list = vi.spyOn(fixture.store, 'list').mockResolvedValue(await fixture.store.list())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pending = Promise.all([fixture.first.deliverRecord(child), fixture.first.deliverRecord(child)])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(1)
+      list.mockRestore()
+      await fixture.first.cleanupParent(child.parentThreadId)
+      expect(vi.getTimerCount()).toBe(0)
+      await pending
+      expect(fixture.startTurn).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      list.mockRestore()
+    }
   })
 
   it('shares one parent turn between siblings that settle inside the merge window', async () => {

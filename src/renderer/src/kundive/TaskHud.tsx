@@ -1,5 +1,5 @@
 import { ArrowRight, Check, Folder, LoaderCircle, Mic, X } from 'lucide-react'
-import type { KundiveState, KundiveWindow } from '@shared/kundive'
+import type { KundiveState, KundiveTask, KundiveWindow } from '@shared/kundive'
 import type { PanelLabels } from './panel-copy'
 import { targetLabel } from './PanelSetup'
 
@@ -25,12 +25,19 @@ export function DraftHud({ t, target, draft, change, collapse, record, preview, 
   </section>
 }
 
-export function ProgressHud({ t, state, stop, stopping }: {
+export function ProgressHud({ t, state, stop, stopping, task, target }: {
   t: PanelLabels; state: KundiveState; stop: () => void; stopping: boolean
+  task?: KundiveTask; target?: KundiveWindow
 }) {
+  const current = task?.desktop ? state.desktopTarget : target && target.id === task?.windowId ? target : undefined
+  const position = state.script ? `${state.script.position}/${state.script.total}` : state.step
   return <section className="glass hud hud-progress">
-    <div className="line"><LoaderCircle className="hud-spin"/><strong role="status">{t[state.phase]}{state.step > 0 && ` · ${state.step}`}</strong>
+    <div className="line"><LoaderCircle className="hud-spin"/><strong role="status">{t[state.phase]}{state.step > 0 && ` · ${position}`}</strong>
       <button onClick={stop} disabled={stopping}>{t.stop}</button></div>
+    {task && current && <div className="hud-context">
+      <bdi title={targetLabel(current)}>{targetLabel(current)}</bdi>
+      <bdi title={task.instruction}>{task.instruction}</bdi>
+    </div>}
     <div className="hud-track" aria-hidden="true"/>
   </section>
 }
@@ -40,6 +47,6 @@ export function ResultHud({ t, state, expand, collapse }: {
 }) {
   return <section className="glass hud-result">
     <Check/><strong role="status" dir="auto" title={state.message}>{state.message || t.done}</strong>
-    <button onClick={expand}>{t.details}</button><button className="close" aria-label={t.collapse} onClick={collapse}><X/></button>
+    <button className="hud-details" onClick={expand}>{t.details}<ArrowRight/></button><button className="close" aria-label={t.collapse} onClick={collapse}><X/></button>
   </section>
 }

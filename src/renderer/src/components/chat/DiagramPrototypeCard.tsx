@@ -61,17 +61,19 @@ export function DiagramPrototypeCard({ block, workspaceRoot }: {
 
   const openInCanvas = (): void => {
     if (running || openingCanvas || !workspaceRoot) return
+    const threadId = useChatStore.getState().activeThreadId
+    if (!threadId) return
     setOpeningCanvas(true)
     void importConversationHtmlToDesignCanvas({
       workspaceRoot,
       source: diagram,
       allowedPath: DIAGRAM_PATH_RE
     }).then((imported) => {
-      const threadId = useChatStore.getState().activeThreadId
-      if (!imported || !threadId) return
+      if (!imported || useChatStore.getState().activeThreadId !== threadId) return
       useCodeCanvasDesignSurface.getState().showDesignDocument(threadId, workspaceRoot, imported.documentId)
-      requestCodeCanvasPanelOpen()
-    }).finally(() => setOpeningCanvas(false))
+      requestCodeCanvasPanelOpen({ threadId })
+    }).catch((error) => console.warn('Unable to import the diagram into this whiteboard', error))
+      .finally(() => setOpeningCanvas(false))
   }
 
   return (

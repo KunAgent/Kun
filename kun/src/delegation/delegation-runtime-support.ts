@@ -263,6 +263,7 @@ export async function notifyLifecycle(
 
 export function childLifecycleMetadata(record: ChildRunRecord): ChildRunLifecycleMetadata {
   return {
+    ...(record.status === 'running' && record.startedAt ? { attemptStartedAt: record.startedAt } : {}),
     ...(record.model ? { model: record.model } : {}),
     ...(record.providerId ? { providerId: record.providerId } : {}),
     ...(record.accountId ? { accountId: record.accountId } : {}),

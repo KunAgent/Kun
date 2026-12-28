@@ -14,7 +14,7 @@ export { captureReclaimGitIdentity, expectedReclaimWorktreePath, type ReclaimGit
 
 type DeliveryMode = 'apply-patch' | 'merge-branch'
 type Mode = 'reclaim' | 'discard'
-export type ReclaimGitOptions = ReclaimGitRootOptions & { mode: Mode }
+export type ReclaimGitOptions = ReclaimGitRootOptions & { mode: Mode; deleteMergedBranch?: boolean }
 export type ReclaimGitEvaluation = {
   classification: 'safe' | 'attention' | 'in-use'
   reason: string
@@ -367,7 +367,8 @@ export async function executeReclaimGit(record: ReclaimGitRecord, evaluation: Re
     await git(repositoryRoot, ['worktree', 'remove', '--', path], { signal })
     demand((await inspectReclaimCheckout(record, opts)).kind === 'absent', 'Git did not remove the expected managed checkout')
     // Keep the branch if deletion is disallowed or even one Git check fails.
-    const deleted = options.mode === 'reclaim' && await deleteContainedBranch(plan, head, signal).catch(() => false)
+    const deleted = options.deleteMergedBranch === true && options.mode === 'reclaim' &&
+      record.deliveryEvidence?.kind === 'merge-branch' && await deleteContainedBranch(plan, head, signal).catch(() => false)
     return { branchKept: !deleted, ...(!deleted ? { reason: 'managed checkout removed; task branch retained' } : {}) }
   })
 }

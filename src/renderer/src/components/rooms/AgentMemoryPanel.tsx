@@ -19,7 +19,7 @@ import { AgentMarkdownModal } from './AgentMarkdownModal'
 import { AgentSoulQuickPanel } from './AgentSoulQuickPanel'
 
 type Page = { memories: AgentMemoryListEntry[]; nextCursor?: string; available: boolean }
-type TidyUpResponse = { reviewedCount: number; proposalsCreated: number; candidateIds: string[] }
+type TidyUpResponse = { reviewedCount: number; proposalsCreated: number; candidateIds: string[]; staleEvidenceCount?: number }
 type Tab = 'overview' | 'pending' | 'history' | 'soul' | 'code'
 type KindFilter = 'all' | 'preference' | 'decision' | 'knowledge'
 type QuickTeachType = 'preference' | 'decision' | 'fact'
@@ -124,12 +124,12 @@ export function AgentMemoryPanel({
       const res = await roomsRequest<TidyUpResponse>(agentPath(agentId) + '/memories/tidy-up', 'POST', {
         clientRequestId: roomRequestId()
       })
-      if (res.proposalsCreated > 0) {
-        setTidyNote(t('agentsMemoryTidyUpCreated', { count: res.proposalsCreated }))
-        setTab('pending')
-      } else {
-        setTidyNote(t('agentsMemoryTidyUpClean', { count: res.reviewedCount }))
-      }
+      const summary = res.proposalsCreated > 0
+        ? t('agentsMemoryTidyUpCreated', { count: res.proposalsCreated })
+        : res.reviewedCount > 0 ? t('agentsMemoryTidyUpClean', { count: res.reviewedCount }) : t('agentsMemoryTidyUpNoChanges')
+      setTidyNote(res.staleEvidenceCount
+        ? `${summary} ${t('agentsMemoryTidyUpEvidenceSkipped', { count: res.staleEvidenceCount })}` : summary)
+      if (res.proposalsCreated > 0) setTab('pending')
       onMemoriesChanged?.()
     } catch (cause) {
       setTidyError(cause instanceof Error ? cause.message : String(cause))

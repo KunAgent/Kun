@@ -12,6 +12,8 @@ type ExtractionInput = {
   client?: ModelClient
   binding: MemoryExtractionBinding
   signal: AbortSignal
+  /** Recheck the source's live capture permission on every route and physical send. */
+  assertCaptureEnabled?: () => void
   request: Pick<ModelRequest, 'threadId' | 'turnId' | 'systemPrompt' | 'history' | 'stream' | 'serviceTier' | 'maxTokens' | 'topP'>
   maxOutputChars: number
   timeoutMs?: number
@@ -49,13 +51,20 @@ async function attempt(input: ExtractionInput, target?: MemoryExtractionTarget):
   const binding = target ? memoryTargetBinding(target) : input.binding
   let usage: UsageSnapshot | undefined, retryAfterMs: number | undefined
   const collect = async () => {
+    const { assertCaptureEnabled } = input
+    assertCaptureEnabled?.()
     const { client, beforeProviderDispatch } = await memoryModel(input.deps, input.binding, target, signal, input.client)
     signal.throwIfAborted()
+    assertCaptureEnabled?.()
     const { threadId, turnId, systemPrompt, history, maxTokens } = input.request
     const request: ModelRequest = {
       threadId, turnId, systemPrompt, history, contextInstructions: [], prefix: [], tools: [],
       model: binding.model, providerId: binding.providerId, accountId: binding.accountId,
-      responseFormat: 'json_object', beforeProviderDispatch, abortSignal: signal,
+      responseFormat: 'json_object', abortSignal: signal,
+      beforeProviderDispatch: assertCaptureEnabled ? async () => {
+        await beforeProviderDispatch()
+        assertCaptureEnabled()
+      } : beforeProviderDispatch,
       ...(target ? {
         stream: true, privateModelUtility: true, maxRetryAttempts: 0,
         maxTokens: target.reasoningEffort === 'off' ? maxTokens : 8192,

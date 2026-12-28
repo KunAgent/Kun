@@ -35,6 +35,14 @@ function initialSettings() {
 }
 
 describe('independent memory extraction settings', () => {
+  it('defaults fresh desktop settings to routine memory without turning on model suggestions or overriding a saved opt-out', () => {
+    const fresh = normalizeAppSettings({} as AppSettingsV1)
+    expect(resolveKunRuntimeSettings(fresh)).toMatchObject({ memoryEnabled: true, memoryDistillationEnabled: false })
+    expect(resolveKunRuntimeSettings(normalizeAppSettings(initialSettings()))).toMatchObject({
+      memoryEnabled: false, memoryDistillationEnabled: false
+    })
+  })
+
   it('defaults missing and malformed stored routes to auto without retaining credentials', () => {
     const stored = JSON.parse(JSON.stringify(initialSettings()))
     delete stored.agents.kun.memoryExtraction
@@ -60,6 +68,21 @@ describe('independent memory extraction settings', () => {
   ])('rejects invalid extraction at both IPC and runtime boundaries: %j', (memoryExtraction) => {
     expect(settingsPatchSchema.safeParse({ agents: { kun: { memoryExtraction } } }).success).toBe(false)
     expect(RuntimeConfigApplyRequest.safeParse({ capabilities: { memory: { extraction: memoryExtraction } } }).success).toBe(false)
+  })
+
+  it('preserves runtime feedback until opted in, and supports hot opt-out without resetting the ledger limits', () => {
+    const initial = initialSettings()
+    const config = KunConfigSchema.parse({ capabilities: { memory: { feedback: { enabled: false, maxSegmentBytes: 131072 } } } })
+    let current = initial
+    for (const enabled of [true, false]) {
+      const patch = settingsPatchSchema.parse({ agents: { kun: { memoryFeedbackEnabled: enabled } } })
+      const next = applyKunRuntimePatch(current, { memoryFeedbackEnabled: patch.agents?.kun?.memoryFeedbackEnabled })
+      expect(runtimeSettingsApplyMode(current, next)).toBe('hot')
+      const body = RuntimeConfigApplyRequest.parse(buildManagedRuntimeHotApplyBody(next, config))
+      expect(body.capabilities?.memory?.feedback).toMatchObject({ enabled, maxSegmentBytes: 131072 })
+      current = next
+    }
+    expect(resolveKunRuntimeSettings(initial).memoryFeedbackEnabled).toBeUndefined()
   })
 
   it('hot replaces the complete route in Kun options, even with Code memory off and a stale config', () => {

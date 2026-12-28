@@ -10,8 +10,10 @@ struct ControlState: Equatable {
     let enabled: Bool
     let actions: [String]
 
-    func json(_ ref: Int) -> JSON {
-        ["ref": ref, "role": role, "label": label, "enabled": enabled, "actions": actions]
+    func json(_ ref: Int, toggle: Bool? = nil) -> JSON {
+        var view: JSON = ["ref": ref, "role": role, "label": label, "enabled": enabled, "actions": actions]
+        if let toggle, actions.contains("press") { view["toggle"] = toggle }
+        return view
     }
 }
 
@@ -98,7 +100,7 @@ enum AX {
         let identifier = try string(node, "AXIdentifier")
         let labels = try ["AXTitle", "AXDescription", "AXPlaceholderValue"].map { try string(node, $0) }
         let metadata = labels + [identifier, try string(node, "AXHelp")]
-        guard !metadata.contains(where: Policy.sensitive) else { throw Failure.unsafe }
+        guard !metadata.contains(where: Policy.sensitive), !labels.contains(where: Policy.containsCode) else { throw Failure.unsafe }
         guard Policy.roles.contains(role), let frame = try frame(node), location.frame.contains(frame),
               let parent = try attr(node, "AXWindow"), CFEqual(parent, window) else { return nil }
         // Never use AXValue (document contents, input values) as a label.
@@ -109,7 +111,7 @@ enum AX {
         var toggle: Bool?
         if ["AXButton", "AXCheckBox", "AXDisclosureTriangle", "AXSwitch"].contains(role),
            let value = try attr(node, "AXValue") as? NSNumber, value == 0 || value == 1 { toggle = value.boolValue }
-        let actions = Policy.actions(role: role, label: label, enabled: enabled && !metadata.contains(where: Policy.dangerous),
+        let actions = Policy.actions(role: role, label: label, enabled: enabled && !metadata.contains(where: Policy.dangerousMetadata),
             canFocus: text && writable(node, "AXFocused"), canWrite: text && writable(node, "AXValue"),
             canPress: toggle != nil && pressable(node))
         let state = ControlState(role: role, subrole: sub, label: label, identifier: identifier, frame: frame,

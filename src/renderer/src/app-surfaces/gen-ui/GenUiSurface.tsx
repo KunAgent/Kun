@@ -14,6 +14,7 @@ export function GenUiSurface({
   widgetId,
   title,
   appId,
+  canvas = false,
   fill = false,
   onInstance
 }: {
@@ -21,6 +22,7 @@ export function GenUiSurface({
   widgetId: string
   title: string
   appId?: string
+  canvas?: boolean
   fill?: boolean
   onInstance?: (instance: AppSandboxInstanceInfo | null) => void
 }): ReactElement {
@@ -61,10 +63,11 @@ export function GenUiSurface({
       threadId,
       widgetId,
       title: titleRef.current,
+      canvas,
       onHeight: setHeight,
       onPageError: setPageError
     })
-  }, [appId, instance, threadId, widgetId])
+  }, [appId, canvas, instance, threadId, widgetId])
 
   return (
     <div ref={anchorRef} className={fill ? 'flex h-full min-h-0 flex-col' : 'relative'}>

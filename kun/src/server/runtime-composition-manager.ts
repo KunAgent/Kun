@@ -8,6 +8,8 @@ import type { ManagerRuntimeDeps } from '../ade/manager-runtime.js'
 import { createManagerToolProvider } from '../adapters/tool/manager-tool-provider.js'
 import { TeamBudgetGate } from '../ade/team-budget.js'
 import { ManagerRuntime } from '../ade/manager-runtime.js'
+import { verifyUltraIntegration } from '../ade/ultra-quality.js'
+import { reportLanguage } from '../ade/user-report.js'
 import { ActivityHibernation } from '../services/activity-hibernation.js'
 import { createQuotaSnapshot } from '../ade/quota-snapshot.js'
 import { costTierFromPricing } from '../ade/worker-selector.js'
@@ -158,7 +160,7 @@ export function createManagerRuntime(input: {
   } = input
   // AI line attribution: file-change items feed the ledger.
   wireAttributionObserver(core, services, runtimeDeps.threads, runtimeDeps.nowIso)
-  return new ManagerRuntime({
+  const deps: ManagerRuntimeDeps = {
     ...runtimeDeps,
     ...services.adeStores,
     // The raw notice store in adeStores only persists; the caller's sink is
@@ -206,7 +208,11 @@ export function createManagerRuntime(input: {
       modelCostTier: (route) =>
         costTierFromPricing(core.modelCapabilities(route.model, route.providerId).pricing)
     }
-  })
+  }
+  // HTTP/UI and the manager share the service, stores and live approval resolver.
+  core.taskWorkspaces.setIntegrationGate((record, reviewed) =>
+    verifyUltraIntegration(deps, record, reviewed, reportLanguage(deps.language?.()) === 'zh'))
+  return new ManagerRuntime(deps)
 }
 
 /**

@@ -22,6 +22,8 @@ export type NormalizedThread = {
   }
   /** Whether the title is auto/provisional (true) vs user-set/locked (false); absent = legacy. */
   titleAuto?: boolean
+  /** Last user input or turn settlement, independent of metadata updates. */
+  activityAt?: string
   updatedAt: string
   model: string
   mode: string

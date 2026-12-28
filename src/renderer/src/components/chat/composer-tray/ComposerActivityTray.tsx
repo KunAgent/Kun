@@ -129,7 +129,6 @@ export function ComposerActivityTray({
   )
   const startKinds = resolved.filter((kind) => kind.align !== 'end')
   const endKinds = resolved.filter((kind) => kind.align === 'end')
-  const floatingPill = !sheetOpen && !hasQueue
 
   return (
     <div
@@ -137,8 +136,6 @@ export function ComposerActivityTray({
       className="ds-composer-tray ds-no-drag"
       data-composer-tray
       data-compact={compact ? 'true' : undefined}
-      data-floating-pill={floatingPill ? 'true' : undefined}
-      data-docked={!floatingPill ? 'true' : undefined}
     >
       {sheetOpen && openKind ? (
         <section

@@ -12,6 +12,8 @@ import { paperUnitMetaV1Schema, type PaperUnitMetaV1 } from './paper-types'
 export const PAPER_META_MAX_TAGS = 32
 export const PAPER_META_TAG_MAX_CHARS = 40
 
+export const PAPER_RESEARCH_VALUES = ['pending', 'relevant', 'core', 'excluded'] as const
+export const paperProjectSchema = z.string().trim().min(1).max(80).refine((name) => name.split('/').every((part) => part.trim().length > 0))
 export const paperReadingStatusSchema = z.enum(['unread', 'reading', 'read'])
 export type PaperReadingStatus = z.infer<typeof paperReadingStatusSchema>
 
@@ -35,6 +37,10 @@ export const paperUnitMetaV2Schema = paperUnitMetaV1Schema
     pdfFile: z.string().min(1).optional(),
     // ---- v2 library fields -------------------------------------------------
     tags: z.array(z.string().min(1).max(PAPER_META_TAG_MAX_CHARS)).max(PAPER_META_MAX_TAGS).optional(),
+    projects: z.array(paperProjectSchema).max(64).optional(),
+    researchValue: z.enum(PAPER_RESEARCH_VALUES).optional(),
+    researchNote: z.string().max(1000).optional(),
+    usedInWriting: z.boolean().optional(),
     status: paperReadingStatusSchema.optional(),
     readAt: z.string().optional(),
     rating: z.number().int().min(1).max(5).optional(),

@@ -1,3 +1,5 @@
+import { initialVersionBusy } from './version-claims'
+import { svgArtifactStatusForSource } from '../svg/svg-artifact-status'
 import {
   artifactDesignMdPath,
   artifactDesignMdPathOf,
@@ -14,13 +16,14 @@ import {
 } from '../design-types'
 import type { DesignArtifact, DesignArtifactVersion } from '../design-types'
 import type { DesignWorkspaceState } from '../design-workspace-store-types'
-import { svgArtifactStatusForSource } from '../svg/svg-artifact-status'
+import { discardUnchangedCopy, reserveTurnVersion, type TurnReservation } from './turn-reservation'
+import { isSvgArtifactSkeleton } from '../svg/svg-skeleton'
 import { buildSvgArtifactSkeleton } from '../svg/svg-skeleton'
 import {
   applyToContextDocument,
-  assertSvgPrepareContext,
-  type SvgPrepareContext
-} from './svg-turn-context'
+  assertTurnPrepareContext,
+  type TurnPrepareContext
+} from './turn-context'
 import {
   deleteDesignWorkspaceEntry,
   writeDesignWorkspaceFile
@@ -33,11 +36,13 @@ type SetDesignWorkspaceState = (
 ) => void
 
 export type PrepareSvgTurnOptions = {
+  baseVersionId?: string
   forceNew?: boolean
   /** Stable id supplied by design_svg_create for replay-safe creation. */
   artifactId?: string
   activate?: boolean
   reusePendingInitial?: boolean
+  deferCommit?: boolean
   width?: number
   height?: number
   title?: string
@@ -52,6 +57,7 @@ type PrepareSvgTurnArgs = {
 }
 
 export type PreparedSvgTurn = {
+  reservation?: TurnReservation
   artifactId: string
   relativePath: string
   basePath?: string
@@ -158,6 +164,7 @@ async function readExistingMeta(workspaceRoot: string, relativePath: string): Pr
 async function readSvgFile(workspaceRoot: string, relativePath: string): Promise<string> {
   const result = await requireSvgFileApi().readWorkspaceFile({ path: relativePath, workspaceRoot })
   if (!result.ok) throw new Error(`Could not read SVG source ${relativePath}: ${result.message}`)
+  if (!result.content.trim()) throw new Error(`The selected SVG is empty: ${relativePath}`)
   if (result.truncated) throw new Error(`SVG source ${relativePath} is too large to version safely.`)
   return result.content
 }
@@ -214,7 +221,7 @@ async function createNextSvgVersion(options: {
         }
       }
     }
-    if (!/already exists/i.test(created.message)) {
+    if (created.code !== 'already_exists' && !/already exists/i.test(created.message)) {
       throw new Error(`Could not create SVG version ${relativePath}: ${created.message}`)
     }
   }
@@ -224,12 +231,12 @@ async function createNextSvgVersion(options: {
 async function commitInitialArtifact(options: {
   artifact: DesignArtifact
   activate: boolean
-  context: SvgPrepareContext
+  context: TurnPrepareContext
   get: () => DesignWorkspaceState
   set: SetDesignWorkspaceState
   persistIndex: () => void
 }): Promise<void> {
-  const state = assertSvgPrepareContext(options.get, options.context)
+  const state = assertTurnPrepareContext(options.get, options.context)
   const previousActiveId = state.documents.find(
     (document) => document.id === options.context.documentId
   )?.activeArtifactId ?? null
@@ -243,7 +250,7 @@ async function commitInitialArtifact(options: {
   )
   try {
     await persistMetaStrict(options.context.workspaceRoot, options.artifact)
-    assertSvgPrepareContext(options.get, options.context)
+    assertTurnPrepareContext(options.get, options.context)
     options.persistIndex()
   } catch (error) {
     options.set((current) =>
@@ -262,12 +269,12 @@ async function commitExistingArtifact(options: {
   before: DesignArtifact
   after: DesignArtifact
   activate: boolean
-  context: SvgPrepareContext
+  context: TurnPrepareContext
   get: () => DesignWorkspaceState
   set: SetDesignWorkspaceState
   persistIndex: () => void
 }): Promise<void> {
-  const state = assertSvgPrepareContext(options.get, options.context)
+  const state = assertTurnPrepareContext(options.get, options.context)
   const previousActiveId = state.documents.find(
     (document) => document.id === options.context.documentId
   )?.activeArtifactId ?? null
@@ -281,7 +288,7 @@ async function commitExistingArtifact(options: {
   )
   try {
     await persistMetaStrict(options.context.workspaceRoot, options.after)
-    assertSvgPrepareContext(options.get, options.context)
+    assertTurnPrepareContext(options.get, options.context)
     options.persistIndex()
   } catch (error) {
     options.set((current) =>
@@ -301,7 +308,8 @@ function preparedVersionRollback(options: {
   before: DesignArtifact
   after: DesignArtifact
   createdPath: string
-  context: SvgPrepareContext
+  content: string
+  context: TurnPrepareContext
   get: () => DesignWorkspaceState
   set: SetDesignWorkspaceState
   persistIndex: () => void
@@ -314,7 +322,8 @@ function preparedVersionRollback(options: {
       ? state.documents.find((candidate) => candidate.id === options.context.documentId)
       : undefined
     const current = document?.artifacts.find((artifact) => artifact.id === options.after.id)
-    if (current && current.relativePath !== options.createdPath) {
+    const file = await requireSvgFileApi().readWorkspaceFile({ path: options.createdPath, workspaceRoot: options.context.workspaceRoot })
+    if (!file.ok || file.truncated || file.content !== options.content || current !== options.after || state !== options.get()) {
       finished = true
       return
     }
@@ -347,7 +356,7 @@ function preparedVersionRollback(options: {
       }
       throw error
     }
-    await deleteEntryBestEffort(options.context.workspaceRoot, options.createdPath)
+    await discardUnchangedCopy(options.context.workspaceRoot, options.createdPath, options.content)
     if (
       options.get().workspaceRoot === options.context.workspaceRoot &&
       options.get().documents.some((candidate) => candidate.id === options.context.documentId)
@@ -369,15 +378,21 @@ async function prepareDesignSvgTurnImpl({
 }: PrepareSvgTurnArgs & {
   options: PrepareSvgTurnOptions
   artifactId: string
-  context: SvgPrepareContext
+  context: TurnPrepareContext
 }): Promise<PreparedSvgTurn> {
   const text = brief.trim()
-  const state = assertSvgPrepareContext(get, context)
+  const state = assertTurnPrepareContext(get, context)
   const target = state.artifacts.find((item) => item.id === artifactId) ?? null
   if (target && target.kind !== 'svg') {
     throw new Error(`Artifact id ${artifactId} is already used by a non-SVG artifact.`)
   }
   const activeSvg = target?.kind === 'svg' ? target : null
+
+  // Resolve inside the per-artifact queue: the current revision may already
+  // have advanced by the time this reservation reaches the front.
+  const base = activeSvg?.versions.find(v => options.baseVersionId
+    ? v.id === options.baseVersionId : v.relativePath === activeSvg.relativePath)
+  if (options.baseVersionId && !base) throw new Error('The selected SVG version is no longer available.')
 
   if (activeSvg && options.forceNew && options.artifactId) {
     return {
@@ -397,7 +412,8 @@ async function prepareDesignSvgTurnImpl({
     activeSvg.versions[0]?.relativePath === activeSvg.relativePath
   ) {
     const source = await readSvgFile(context.workspaceRoot, activeSvg.relativePath)
-    if (svgArtifactStatusForSource(source) === 'pending') {
+    if (isSvgArtifactSkeleton(source) && base && !activeSvg.importedFromPath &&
+        designArtifactVersionNumber(base) === 1 && !initialVersionBusy(context.workspaceRoot, base)) {
       const createdAt = new Date().toISOString()
       const designMdPath = activeSvg.designMdPath ?? artifactDesignMdPathOf(activeSvg.relativePath)
       const after: DesignArtifact = {
@@ -406,8 +422,13 @@ async function prepareDesignSvgTurnImpl({
         designMdPath,
         previewStatus: 'pending',
         versions: activeSvg.versions.map((version) =>
-          version.id === activeSvg.versions[0]?.id ? { ...version, summary: text } : version
+          version.id === activeSvg.versions[0]?.id ? { ...version, summary: text, initialClaimed: true } : version
         )
+      }
+      if (options.deferCommit) {
+        return { artifactId, relativePath: after.relativePath, designMdPath, newlyCreated: false, versionCreated: false,
+          reservation: reserveTurnVersion({ before: activeSvg, after, context, get, set, persistIndex,
+            content: source, activate: options.activate !== false }) }
       }
       await commitExistingArtifact({
         before: activeSvg,
@@ -429,13 +450,20 @@ async function prepareDesignSvgTurnImpl({
   }
 
   if (activeSvg) {
-    const source = await readSvgFile(state.workspaceRoot, activeSvg.relativePath)
+    const basePath = base?.relativePath ?? activeSvg.relativePath
+    const source = await readSvgFile(state.workspaceRoot, basePath)
+    const placeholder = isSvgArtifactSkeleton(source)
+    const waitingForInitial = !!(placeholder && base && initialVersionBusy(context.workspaceRoot, base))
+    if (options.deferCommit && ((placeholder && !waitingForInitial) || svgArtifactStatusForSource(source) === 'error')) {
+      throw new Error(`The selected SVG is incomplete: ${basePath}`)
+    }
     const created = await createNextSvgVersion({
       workspaceRoot: context.workspaceRoot,
       artifact: activeSvg,
       content: source
     })
     created.version.summary = text
+    created.version.baseVersionId = base?.id
     const designMdPath = activeSvg.designMdPath ?? artifactDesignMdPathOf(activeSvg.relativePath)
     const after: DesignArtifact = {
       ...activeSvg,
@@ -444,6 +472,11 @@ async function prepareDesignSvgTurnImpl({
       versions: [created.version, ...activeSvg.versions],
       designMdPath,
       previewStatus: 'pending'
+    }
+    if (options.deferCommit) {
+      return { artifactId, relativePath: after.relativePath, basePath, designMdPath, newlyCreated: false, versionCreated: true,
+        reservation: reserveTurnVersion({ before: activeSvg, after, context, get, set, persistIndex,
+          basePath, waitingForInitial, content: source, activate: options.activate !== false }) }
     }
     try {
       await commitExistingArtifact({
@@ -456,13 +489,13 @@ async function prepareDesignSvgTurnImpl({
         persistIndex
       })
     } catch (error) {
-      await deleteEntryBestEffort(context.workspaceRoot, created.relativePath)
+      await discardUnchangedCopy(context.workspaceRoot, created.relativePath, source)
       throw error
     }
     return {
       artifactId: activeSvg.id,
       relativePath: created.relativePath,
-      basePath: activeSvg.relativePath,
+      basePath,
       designMdPath,
       newlyCreated: false,
       versionCreated: true,
@@ -470,6 +503,7 @@ async function prepareDesignSvgTurnImpl({
         before: activeSvg,
         after,
         createdPath: created.relativePath,
+        content: source,
         context,
         get,
         set,
@@ -538,7 +572,7 @@ export function prepareDesignSvgTurn({
 }: PrepareSvgTurnArgs): Promise<PreparedSvgTurn> {
   const docId = get().ensureActiveDocument()
   const state = get()
-  const context: SvgPrepareContext = { workspaceRoot: state.workspaceRoot, documentId: docId }
+  const context: TurnPrepareContext = { workspaceRoot: state.workspaceRoot, documentId: docId }
   const active = state.artifacts.find((item) => item.id === state.activeArtifactId) ?? null
   const requested = options.artifactId?.trim()
   const target = requested
@@ -591,10 +625,14 @@ export function prepareDesignSvgTurn({
 
 export async function duplicateSvgArtifact(
   artifactId: string,
-  get: () => DesignWorkspaceState
+  get: () => DesignWorkspaceState,
+  options?: Parameters<DesignWorkspaceState['duplicateArtifact']>[1]
 ): Promise<void> {
   const state = get()
-  const source = state.artifacts.find((item) => item.id === artifactId)
+  const original = state.artifacts.find((item) => item.id === artifactId)
+  const version = options?.versionId && original?.versions.find(v => v.id === options.versionId)
+  if (options?.versionId && !version) return
+  const source = original && version ? { ...original, relativePath: version.relativePath } : original
   const workspaceRoot = state.workspaceRoot
   if (
     !source ||
@@ -660,6 +698,6 @@ export async function duplicateSvgArtifact(
     }],
     designMdPath,
     previewStatus,
-    node: { ...sourceNode, x: sourceNode.x + 44, y: sourceNode.y + 44, boardHidden: false }
+    node: { ...sourceNode, x: sourceNode.x + 44, y: sourceNode.y + 44, ...options?.position, boardHidden: false }
   })
 }

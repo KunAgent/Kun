@@ -1,103 +1,125 @@
-import { useMemo, useState, type ReactElement } from 'react'
-import { ChevronDown, ChevronRight, FileCode2, FolderClosed, FolderOpen } from 'lucide-react'
+import { useMemo, useRef, useState, type ReactElement } from 'react'
+import { ChevronDown, ChevronRight, CircleCheck, Folder, MessageSquare, Search, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { TaskWorkspaceDiffFile } from '@shared/task-workspace'
+import type { WorkspaceReview } from '../../store/review-store'
+import { ReviewFileIcon } from './ReviewFileIcon'
 
-/**
- * Directory-collapsed file list for the review panel: each file row
- * carries its +N −M counts and scrolls the matching diff block into view.
- */
-
-type TreeDir = {
-  name: string
-  dirs: Map<string, TreeDir>
+type Props = {
   files: TaskWorkspaceDiffFile[]
+  active?: string
+  onPick?: (path: string) => void
+  review?: WorkspaceReview
+  filter?: string
+  onFilter?: (value: string) => void
+  unviewed?: boolean
+  onUnviewed?: (value: boolean) => void
 }
 
-function buildTree(files: TaskWorkspaceDiffFile[]): TreeDir {
-  const root: TreeDir = { name: '', dirs: new Map(), files: [] }
-  for (const file of files) {
-    const parts = file.path.split('/')
-    let dir = root
-    for (const part of parts.slice(0, -1)) {
-      let next = dir.dirs.get(part)
-      if (!next) {
-        next = { name: part, dirs: new Map(), files: [] }
-        dir.dirs.set(part, next)
-      }
-      dir = next
-    }
-    dir.files.push(file)
+/** Keep keyboard order identical to the directory list. Rank basename hits before directory hits. */
+export function reviewFileGroups(files: TaskWorkspaceDiffFile[], filter: string, viewed?: ReadonlySet<string>): [string, TaskWorkspaceDiffFile[]][] {
+  const tokens = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const result = new Map<string, TaskWorkspaceDiffFile[]>()
+  const score = (file: TaskWorkspaceDiffFile): number => tokens.reduce((n, token) =>
+    n + Number(file.path.split('/').at(-1)?.toLowerCase().includes(token)), 0)
+  const matches = files.filter(f => !viewed?.has(f.path) && tokens.every(token =>
+    f.path.toLowerCase().includes(token) || f.oldPath?.toLowerCase().includes(token)))
+  if (tokens.length) matches.sort((a, b) => score(b) - score(a))
+  for (const file of matches) {
+    const parent = file.path.split('/').slice(0, -1).join('/')
+    const group = result.get(parent)
+    if (group) group.push(file)
+    else result.set(parent, [file])
   }
-  return root
+  return [...result]
 }
 
-function scrollToFile(path: string): void {
-  if (typeof document === 'undefined') return
-  document
-    .getElementById(`review-file-${encodeURIComponent(path)}`)
-    ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-}
-
-function FileRow({ file, depth }: { file: TaskWorkspaceDiffFile; depth: number }): ReactElement {
-  return (
-    <button
-      type="button"
-      onClick={() => scrollToFile(file.path)}
-      title={file.path}
-      className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11.5px] hover:bg-ds-hover"
-      style={{ paddingLeft: `${depth * 12 + 6}px` }}
-    >
-      <FileCode2 className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={1.8} />
-      <span className="min-w-0 flex-1 truncate font-mono text-ds-ink">
-        {file.path.split('/').at(-1)}
-      </span>
-      <span className="shrink-0 font-mono text-[10.5px]">
-        <span className="text-emerald-600 dark:text-emerald-400">+{file.insertions}</span>{' '}
-        <span className="text-red-600 dark:text-red-400">−{file.deletions}</span>
-      </span>
-    </button>
-  )
-}
-
-function DirNode({ dir, depth }: { dir: TreeDir; depth: number }): ReactElement {
-  const [open, setOpen] = useState(true)
-  return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-[11.5px] text-ds-muted hover:bg-ds-hover"
-        style={{ paddingLeft: `${depth * 12 + 6}px` }}
-      >
-        {open
-          ? <ChevronDown className="h-3 w-3 shrink-0" />
-          : <ChevronRight className="h-3 w-3 shrink-0" />}
-        {open
-          ? <FolderOpen className="h-3 w-3 shrink-0" strokeWidth={1.8} />
-          : <FolderClosed className="h-3 w-3 shrink-0" strokeWidth={1.8} />}
-        <span className="truncate">{dir.name}</span>
-      </button>
-      {open ? <DirChildren dir={dir} depth={depth + 1} /> : null}
+export function ReviewFileTree({ files, active, onPick, review, filter, onFilter, unviewed, onUnviewed }: Props): ReactElement {
+  const { t } = useTranslation('common')
+  const [local, setLocal] = useState('')
+  const [cursor, setCursor] = useState(-1)
+  const [collapsed, setCollapsed] = useState(new Set<string>())
+  const list = useRef<HTMLDivElement>(null)
+  const query = filter ?? local
+  const viewed = review?.progress?.viewed
+  const groups = useMemo(() => reviewFileGroups(files, query, unviewed ? viewed : undefined), [files, query, unviewed, viewed])
+  const visible = groups.flatMap(([name, entries]) => collapsed.has(name) ? [] : entries)
+  const counts = new Map<string, number>()
+  for (const comment of review?.comments ?? []) {
+    if (comment.state !== 'resolved') counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1)
+  }
+  const change = (value: string): void => {
+    setCollapsed(new Set())
+    setCursor(-1)
+    ;(onFilter ?? setLocal)(value)
+  }
+  const toggleFilter = (pending: boolean): void => {
+    change(query)
+    onUnviewed?.(pending)
+  }
+  return <>
+    <div className="rv-filter"><Search />
+      <input type="search" aria-label={t('reviewFindFile')} placeholder={t('reviewFindFile')} value={query}
+        onChange={event => change(event.target.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape' && query) {
+            event.preventDefault()
+            event.stopPropagation()
+            change('')
+          }
+          if (!visible.length) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            onPick?.((visible[cursor] ?? visible[0]).path)
+          }
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const down = event.key === 'ArrowDown'
+            const next = (cursor < 0 ? down ? 0 : visible.length - 1 : cursor + (down ? 1 : -1) + visible.length) % visible.length
+            setCursor(next)
+            list.current?.querySelectorAll('.rv-entry')[next]?.scrollIntoView?.({ block: 'nearest' })
+          }
+        }} />
+      {query ? <button type="button" aria-label={t('reviewClearFilter')} onClick={() => change('')}><X /></button> : <kbd>/</kbd>}
     </div>
-  )
-}
-
-function DirChildren({ dir, depth }: { dir: TreeDir; depth: number }): ReactElement {
-  const dirs = [...dir.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))
-  const files = [...dir.files].sort((a, b) => a.path.localeCompare(b.path))
-  return (
-    <>
-      {dirs.map((child) => <DirNode key={child.name} dir={child} depth={depth} />)}
-      {files.map((file) => <FileRow key={file.path} file={file} depth={depth} />)}
-    </>
-  )
-}
-
-export function ReviewFileTree({ files }: { files: TaskWorkspaceDiffFile[] }): ReactElement {
-  const root = useMemo(() => buildTree(files), [files])
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-2">
-      <DirChildren dir={root} depth={0} />
+    {review && <div className="rv-filters">
+      <button type="button" aria-pressed={!unviewed} onClick={() => toggleFilter(false)}>{t('reviewAll')} {files.length}</button>
+      <button type="button" aria-pressed={!!unviewed} onClick={() => toggleFilter(true)}>{t('reviewUnviewed')} {files.length - (viewed?.size ?? 0)}</button>
+    </div>}
+    <div className="rv-dirs" ref={list}>
+      {groups.map(([path, entries]) => <div className="rv-dir" key={path}>
+        {path && <button type="button" aria-expanded={!collapsed.has(path)} title={path} onClick={() => {
+          const next = new Set(collapsed)
+          if (!next.delete(path)) next.add(path)
+          setCollapsed(next)
+          setCursor(-1)
+        }}>
+          {collapsed.has(path) ? <ChevronRight /> : <ChevronDown />}<Folder />
+          <span>{path.split('/').map((part, i) => <span key={i}>{i > 0 && ' / '}{part}</span>)}</span>
+          <small>{entries.length}</small>
+        </button>}
+        {!collapsed.has(path) && entries.map(file => {
+          const status = t(`review${file.status[0].toUpperCase()}${file.status.slice(1)}`)
+          return <button type="button" key={file.path} className="rv-entry" aria-current={active === file.path ? 'true' : undefined}
+            data-cursor={visible[cursor] === file || undefined} title={`${file.path} · ${status}`} onClick={() => { setCursor(-1); onPick?.(file.path) }}>
+            <ReviewFileIcon path={file.path} />
+            <span className="rv-entry-info"><span>{file.path.split('/').at(-1)}</span>
+              <span className="rv-totals"><span className="rv-add">+{file.insertions}</span><span className="rv-del">−{file.deletions}</span>
+                {counts.has(file.path) && <span className="rv-ncomments"><MessageSquare />{counts.get(file.path)}</span>}
+              </span>
+            </span>
+            {viewed?.has(file.path) ? <CircleCheck className="rv-add" aria-label={t('reviewViewed')} /> :
+              <small className={`rv-kind rv-${file.status}`} aria-label={status}>{file.status[0].toUpperCase()}</small>}
+          </button>
+        })}
+      </div>)}
+      {!groups.length && <div className="rv-note" role="status">
+        {t(unviewed && viewed?.size === files.length ? 'reviewComplete' : 'reviewNoMatches')}
+        <button type="button" className="rv-outline" onClick={() => { change(''); onUnviewed?.(false) }}>{t('reviewAll')}</button>
+      </div>}
     </div>
-  )
+    {review && <div className="rv-progress"><span>{t('reviewProgress')}</span><b>{viewed?.size ?? 0} / {files.length}</b>
+      <progress value={viewed?.size ?? 0} max={files.length} aria-label={t('reviewProgress')} /></div>}
+  </>
 }

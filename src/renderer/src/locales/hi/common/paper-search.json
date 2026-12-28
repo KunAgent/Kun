@@ -89,8 +89,8 @@
   "paperSearchModeHint_agent": "कई दौर की खोज और उद्धरण-अनुसरण, फिर सुझावों की सूची",
   "paperSearchModeHint_direct": "एक क्वेरी कई स्रोतों पर, परिणाम तुरंत",
   "paperSearchModeLabel": "खोज का तरीका",
-  "paperSearchSeedAgent": "बीज के रूप में एजेंट को दें",
-  "paperSearchSeedAgentHint": "चुने हुए पत्रों को शुरुआती बिंदु मानकर एजेंट खोज शुरू करें",
+  "paperSearchSeedAgent": "चयनित शोधपत्रों से शोध करें",
+  "paperSearchSeedAgentHint": "इन परिणामों में चुने गए शोधपत्रों से शोध का मसौदा बनाएँ",
   "paperSearchSeedPrompt": "बीज पत्र (इनसे शुरू करके संबंधित कार्य खोजें):",
   "paperToolInPool": "{{count}} पत्र · पूल में {{fresh}} नए"
 }

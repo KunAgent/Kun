@@ -5,9 +5,9 @@ import i18n from '../../i18n'
 import type { Room, RoomReminderEntry } from '@shared/rooms-api'
 import { RoomReminderList } from './RoomReminderList'
 
-const mocks = vi.hoisted(() => ({ resource: vi.fn(), pause: vi.fn(), cancel: vi.fn(), refresh: vi.fn() }))
+const mocks = vi.hoisted(() => ({ preview: vi.fn(), resource: vi.fn(), pause: vi.fn(), cancel: vi.fn(), refresh: vi.fn() }))
 vi.mock('./agent-client', () => ({ useAgentResource: mocks.resource }))
-vi.mock('./rooms-client', () => ({ roomPath: (id: string) => `/v1/rooms/${id}`,
+vi.mock('./rooms-client', () => ({ roomsRequest: mocks.preview, roomPath: (id: string) => `/v1/rooms/${id}`,
   roomsClient: { setRoomReminderPaused: mocks.pause, cancelRoomReminder: mocks.cancel } }))
 const room = { id: 'private', conversationKind: 'user_agent' } as Room
 const entry = { reminderId: 'reminder', roomId: room.id, note: 'Review current progress',
@@ -22,6 +22,7 @@ describe('Room reminder controls', () => {
     await i18n.changeLanguage('en')
     Object.values(mocks).forEach((mock) => mock.mockReset())
     mocks.resource.mockReturnValue({ data: { reminders: [entry] }, refresh: mocks.refresh })
+    mocks.preview.mockResolvedValue({ over: false })
     mocks.pause.mockResolvedValue(undefined); mocks.cancel.mockResolvedValue(undefined)
   })
   afterEach(() => { if (renderer) act(() => renderer?.unmount()) })
@@ -43,6 +44,19 @@ describe('Room reminder controls', () => {
     expect(mocks.pause).toHaveBeenCalledWith(room.id, paused, false)
     await act(async () => { button('Cancel').props.onClick() })
     expect(mocks.cancel).toHaveBeenCalledWith(room.id, paused)
+  })
+  it('requires confirmation before resuming above the rolling limit and lists recent checks', async () => {
+    const paused = { ...entry, status: 'paused', history: [{ at: entry.updatedAt, status: 'unchanged' }] }
+    mocks.resource.mockReturnValue({ data: { reminders: [paused] }, refresh: mocks.refresh })
+    mocks.preview.mockResolvedValue({ planned: 30, limit: 24, used: 12, over: true })
+    await act(async () => { renderer = create(createElement(RoomReminderList, { room })) })
+    await act(async () => { button('Resume').props.onClick() })
+    expect(mocks.pause).not.toHaveBeenCalled()
+    expect(mocks.preview).toHaveBeenCalledWith('/v1/rooms/private/reminders/preview', 'POST', { reminderId: 'reminder' })
+    expect(JSON.stringify(renderer!.toJSON())).toContain('30 wakes')
+    expect(JSON.stringify(renderer!.toJSON())).toContain('No change')
+    await act(async () => { button('Resume').props.onClick() })
+    expect(mocks.pause).toHaveBeenCalledOnce()
   })
   it('blocks repeated clicks during a mutation and exposes errors for retry', async () => {
     let reject!: (error: Error) => void

@@ -263,6 +263,13 @@ export class KunRuntimeThreadServices extends KunRuntimeProviderServices {
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'failed to interrupt turn'))
     }
+    // HTTP acceptance alone is not confirmation that this turn stopped.
+    const receipt = readRuntimeJson<{ threadId?: unknown; turnId?: unknown; status?: unknown }>(
+      response.body, 'runtime returned an invalid interrupt response'
+    )
+    if (receipt?.threadId !== threadId || receipt?.turnId !== turnId || receipt?.status !== 'aborted') {
+      throw new Error('runtime did not confirm interruption of the requested turn')
+    }
   }
 
   async cancelToolCall(
@@ -645,6 +652,7 @@ function runtimeStateFromCore(state: CoreThreadRuntimeStateJson): ThreadRuntimeS
     ...(state.latestTurn
       ? {
           latestTurnId: state.latestTurn.id,
+          ...(state.latestTurn.finishedAt ? { latestTurnFinishedAt: state.latestTurn.finishedAt } : {}),
           latestTurnStatus: state.latestTurn.status,
           latestTurnOrchestration: state.latestTurn.orchestration
         }

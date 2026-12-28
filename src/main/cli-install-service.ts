@@ -1,10 +1,6 @@
-import {
-  app,
-  dialog,
-  type BrowserWindow,
-  type IpcMain,
-  type MessageBoxOptions
-} from 'electron'
+import { app, type BrowserWindow, type IpcMain } from 'electron'
+import type { NativeDialogCoordinator } from './native-dialog-coordinator'
+import type { AppSettingsV1 } from '../shared/app-settings'
 import { execFile } from 'node:child_process'
 import {
   appendFile,
@@ -33,15 +29,14 @@ const LINUX_REAL_EXECUTABLE_SUFFIX = '.electron-bin'
 const PATH_BLOCK_START = '# >>> Kun CLI >>>'
 const PATH_BLOCK_END = '# <<< Kun CLI <<<'
 
-export function terminalCommandPromptOptions(): MessageBoxOptions {
+export function terminalCommandPromptOptions(zh: boolean) {
   return {
-    type: 'question',
-    title: 'Enable Kun terminal command',
-    message: 'Enable the `kun` command?',
-    detail: 'The TUI is already included with Kun. Enable the terminal command to launch it by running `kun` in a new terminal.',
-    buttons: ['Enable', 'Later'],
-    defaultId: 0,
-    cancelId: 1
+    title: zh ? '启用 kun 终端命令？' : 'Enable the kun command?',
+    description: zh
+      ? 'Kun 已内置终端界面（TUI）。启用后，在新终端输入 kun 即可打开。'
+      : 'The TUI is already included with Kun. Enable the command to launch it by running kun in a new terminal.',
+    confirmLabel: zh ? '启用命令' : 'Enable command',
+    cancelLabel: zh ? '以后再说' : 'Later'
   }
 }
 
@@ -59,7 +54,11 @@ export function registerCliInstallIpc(
   })
 }
 
-export async function maybePromptCliInstall(getWindow: () => BrowserWindow | null): Promise<void> {
+export async function maybePromptCliInstall(
+  getWindow: () => BrowserWindow | null,
+  settings: Pick<AppSettingsV1, 'locale' | 'theme'>,
+  dialogs: NativeDialogCoordinator
+): Promise<void> {
   if (!app.isPackaged || (process.platform !== 'darwin' && process.platform !== 'linux')) return
   const marker = join(app.getPath('userData'), '.cli-install-prompted')
   try {
@@ -70,13 +69,23 @@ export async function maybePromptCliInstall(getWindow: () => BrowserWindow | nul
   }
   const status = await cliInstallStatus()
   if (status.state === 'installed' || status.state === 'conflict') return
-  await writeFile(marker, `${new Date().toISOString()}\n`, { mode: 0o600 }).catch(() => undefined)
   const parent = getWindow()
-  const options = terminalCommandPromptOptions()
-  const result = parent
-    ? await dialog.showMessageBox(parent, options)
-    : await dialog.showMessageBox(options)
-  if (result.response === 0) await runCliInstallAction(status.state === 'stale' ? 'repair' : 'install')
+  if (!parent || parent.isDestroyed() || parent.webContents.isDestroyed()) return
+  const frame = parent.webContents.mainFrame
+  const current = () => getWindow() === parent && !parent.isDestroyed() && !parent.webContents.isDestroyed() &&
+    parent.webContents.mainFrame === frame && !frame.detached
+  const { confirmWorkbenchAction, settingsDialogDefaults } = await import('./workbench-confirmation')
+  const accepted = await dialogs.run(parent.webContents, async () => {
+    if (!current()) return false
+    await writeFile(marker, `${new Date().toISOString()}\n`, { mode: 0o600 }).catch(() => undefined)
+    const defaults = settingsDialogDefaults(settings)
+    return confirmWorkbenchAction(parent, {
+      ...defaults, kind: 'command', ...terminalCommandPromptOptions(defaults.language === 'zh'),
+      bodyLabel: defaults.language === 'zh' ? '命令路径' : 'Command path',
+      body: status.commandPath ?? 'kun'
+    }, current)
+  })
+  if (accepted && current()) await runCliInstallAction(status.state === 'stale' ? 'repair' : 'install')
 }
 
 export async function cliInstallStatus(): Promise<CliInstallStatus> {

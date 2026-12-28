@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   chat: { route: 'chat', activeThreadId: 'thread' as string | null },
-  navigation: { roomId: 'dm-alpha' as string | null },
+  navigation: { roomId: 'dm-alpha' as string | null, codeEntry: false },
   openRoom: vi.fn(), openAgent: vi.fn(),
   picker: [] as Array<{ selectionMode: string; initialGroup: boolean }>
 }))
@@ -20,12 +20,12 @@ vi.mock('./agent-chat-navigation', () => ({
   openAgentConversation: mocks.openAgent
 }))
 vi.mock('./RoomNewChat', () => ({
-  RoomNewChat: ({ selectionMode, initialGroup, onAgent, onOpen, onFill, onClose }: {
-    selectionMode: string; initialGroup: boolean; onAgent: (id: string) => void; onOpen: (id: string) => void
+  RoomNewChat: ({ allowProject, selectionMode, initialGroup, onAgent, onOpen, onFill, onClose }: {
+    allowProject: boolean; selectionMode: string; initialGroup: boolean; onAgent: (id: string) => void; onOpen: (id: string) => void
     onFill: () => void; onClose: () => void
   }) => {
     mocks.picker.push({ selectionMode, initialGroup })
-    return createElement('div', { 'data-new-chat': selectionMode },
+    return createElement('div', { 'data-new-chat': selectionMode, 'data-project': String(allowProject) },
       createElement('button', { onClick: () => { onAgent('agent-a'); onClose() } }, 'Choose agent'),
       createElement('button', { onClick: () => { onFill(); onClose() } }, 'Fill agent profile'),
       createElement('button', { onClick: () => { onOpen('group-room'); onClose() } }, 'Created room'))
@@ -58,7 +58,7 @@ async function render(): Promise<void> {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   mocks.chat = { route: 'chat', activeThreadId: 'thread' }
-  mocks.navigation = { roomId: 'dm-alpha' }
+  mocks.navigation = { roomId: 'dm-alpha', codeEntry: false }
   mocks.openRoom.mockReset(); mocks.openAgent.mockReset().mockResolvedValue(undefined); mocks.picker = []
   useAgentChatPicker.setState({ dialog: null, group: false, origin: null, serial: 0 })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
@@ -73,6 +73,21 @@ describe('Code conversation picker host', () => {
     await render()
     expect(host.querySelector('[data-new-chat="all"]')).not.toBeNull()
     expect(mocks.picker.at(-1)).toEqual({ selectionMode: 'all', initialGroup: true })
+  })
+
+  it('only offers a project on the Conversations route, not Code’s view of the same room', async () => {
+    mocks.chat.route = 'agent-chat'
+    act(() => openAgentChatDialog('picker'))
+    await render()
+    expect(host.querySelector('[data-project=true]')).not.toBeNull()
+    mocks.navigation.codeEntry = true
+    await click('Created room')
+    expect(mocks.openRoom).not.toHaveBeenCalled()
+    act(() => openAgentChatDialog('picker'))
+    expect(host.querySelector('[data-project=false]')).not.toBeNull()
+    mocks.navigation.codeEntry = false
+    act(() => openAgentChatDialog('picker', { group: true }))
+    expect(host.querySelector('[data-project=false]')).not.toBeNull()
   })
 
   it('opens a chosen Agent and closes the picker', async () => {

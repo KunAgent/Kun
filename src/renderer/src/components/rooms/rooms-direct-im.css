@@ -1,0 +1,73 @@
+.direct-header:has(.direct-im-trigger, .session-watch-entry) { container: im-header / inline-size; flex-wrap: wrap; }
+.direct-im-trigger, .direct-im-logos, .direct-im-bar, .direct-im-row,
+.direct-im-bar button, .direct-im .im-primary, .direct-im .im-buttons, .direct-im .im-progress,
+.direct-im .im-info, .direct-im .im-foot, .direct-im .im-modes { display: flex; align-items: center; }
+.direct-header .direct-im-trigger {
+  flex: none; gap: 7px; padding: 0 9px; height: 32px; border-radius: 10px; white-space: nowrap;
+  color: var(--ds-text-muted); font-size: 13px; -webkit-app-region: no-drag;
+}
+.direct-header .direct-im-trigger:is(:hover,[aria-expanded='true']) { background: var(--ds-surface-hover); color: var(--ds-text); }
+.direct-im-logos { gap: 4px; }
+.direct-im-logo { flex: none; width: 18px; height: 18px; }
+.direct-im-logo > svg { width: 95%; height: 95%; }
+.direct-im-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ds-success); }
+/* Keep the Agent identity and right-hand tools usable at every width. */
+.rooms-workspace[data-rooms-workspace] .direct-header:has(.direct-im-trigger, .session-watch-entry) .direct-chat-title { min-width: 56px; max-width: 210px; }
+@container im-header (max-width: 695px) {
+  .direct-im-text { display: none; }
+  .direct-header .direct-im-trigger { padding-inline: 7px; }
+  .direct-header .direct-connectors-pill > span { display: none; }
+}
+@container im-header (max-width: 575px) {
+  .direct-header .direct-workspace-control { display: none; }
+  .rooms-workspace[data-room-surface='agent-chat'] .direct-header .rooms-icon-button { width: 26px; }
+}
+@container im-header (max-width: 480px) {
+  .direct-header .direct-chat-title > .rooms-avatar { display: none; }
+  .rooms-workspace[data-rooms-workspace] .direct-header:has(.direct-im-trigger, .session-watch-entry) .direct-chat-title { min-width: 48px; max-width: 80px; }
+}
+.rooms-popover-surface:has(> .direct-im) { border-radius: 17px; padding: 0; }
+.direct-im { padding: 13px 18px 15px; overflow-wrap: anywhere; line-height: 1.55; font-size: 13px; }
+.direct-im button { cursor: pointer; }
+.direct-im button:disabled { color: var(--ds-text-faint); cursor: default; }
+.direct-im :is(button, input, summary):focus-visible, .direct-im-trigger:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.direct-im-bar { gap: 5px; min-height: 36px; font-size: 16px; }
+.direct-im-bar button { width: 36px; height: 36px; justify-content: center; color: var(--ds-text-muted); border-radius: 9px; margin-left: -9px; }
+.direct-im-bar button:last-child { margin-left: auto; margin-right: -8px; }
+.direct-im :is(.direct-im-bar button, .direct-im-row, .im-link):hover:not(:disabled) { background: var(--ds-surface-hover); }
+.direct-im p, .direct-im small { color: var(--ds-text-muted); margin: 2px 0; }
+.direct-im small { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+.direct-im .im-ok { color: color-mix(in srgb, #10b981 66%, var(--ds-text)); }
+.direct-im .direct-im-notice { margin-top: 10px; background: color-mix(in srgb, #10b981 10%, transparent); border-radius: 9px; padding: 9px 12px; }
+.direct-im-list { margin: 12px -7px; }
+.direct-im-row { width: 100%; text-align: start; gap: 12px; padding: 10px 9px; border-radius: 10px; }
+.direct-im-row + .direct-im-row { margin-top: 3px; }
+.direct-im-row b { font-size: 14px; font-weight: 600; }
+.direct-im-row .direct-im-logo { width: 32px; height: 32px; }
+.direct-im .im-action, .direct-im .im-danger, .direct-im .im-link, .direct-im details button { font-weight: 550; color: var(--ds-accent); border-radius: 8px; padding: 7px 13px; }
+.direct-im .im-action, .direct-im details button { background: var(--ds-accent-soft); margin-left: auto; }
+.direct-im .im-info { padding: 10px 12px; border-radius: 10px; background: var(--ds-surface-subtle); color: var(--ds-text-muted); align-items: flex-start; gap: 8px; font-size: 12px; text-align: start; }
+.direct-im .im-info svg, .direct-im .im-foot svg { flex: none; margin-top: 2px; }
+.direct-im .im-info svg { color: var(--ds-accent); }
+.direct-im .im-foot { color: var(--ds-text-muted); font-size: 11.5px; gap: 6px; justify-content: center; margin-top: 13px; }
+.direct-im-pair { text-align: center; display: grid; justify-items: center; gap: 13px; padding-top: 14px; }
+.direct-im-pair > .direct-im-logo { width: 46px; height: 46px; }
+.direct-im-pair :is(label, .im-info, .im-modes, .im-primary) { width: 100%; }
+.direct-im-pair label { text-align: start; font-weight: 550; }
+.direct-im input:not([type='checkbox']), .direct-im select { width: 100%; padding: 9px; border: 1px solid var(--ds-border); background: var(--ds-bg-main); border-radius: 8px; color: var(--ds-text); margin-top: 5px; font-weight: 400; }
+.direct-im .im-modes { background: var(--ds-surface-subtle); border-radius: 10px; padding: 3px; }
+.direct-im .im-modes button { flex: 1; padding: 7px; border-radius: 8px; color: var(--ds-text-muted); }
+.direct-im .im-modes button[aria-pressed='true'] { background: var(--ds-surface-card); color: var(--ds-accent); box-shadow: 0 1px 4px #18417e21; }
+.direct-im .im-primary { height: 39px; justify-content: center; gap: 7px; border-radius: 9px; background: var(--ds-accent); color: var(--ds-control-foreground, white); font-weight: 600; }
+.direct-im .im-primary:disabled { background: var(--ds-surface-subtle); }
+.direct-im .im-code { background: white; border-radius: 13px; padding: 5px; border: 1px solid var(--ds-border); max-width: 100%; }
+.direct-im .im-code svg { max-width: 100%; height: auto; }
+.direct-im .im-buttons, .direct-im .im-progress { justify-content: space-between; margin-top: 14px; }
+.direct-im .im-progress input { accent-color: var(--ds-accent); width: 18px; height: 18px; }
+.direct-im .im-times { display: grid; grid-template-columns: 1fr 1fr; background: var(--ds-surface-subtle); border-radius: 12px; padding: 12px; margin: 12px 0 4px; font-size: 12px; color: var(--ds-text-muted); gap: 10px; }
+.direct-im .im-times b { color: var(--ds-text); display: block; font-weight: 500; }
+.direct-im details { padding: 13px 0; margin: 14px 0; border-block: 1px solid var(--ds-border); }
+.direct-im summary { cursor: pointer; }
+.direct-im details button { font-size: 12px; padding: 6px 8px; margin-top: 6px; }
+.direct-im .im-danger, .direct-im [role='alert'] { color: color-mix(in srgb, #e34448 75%, var(--ds-text)); }
+.direct-im .im-danger { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); }

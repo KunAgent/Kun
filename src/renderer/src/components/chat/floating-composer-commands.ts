@@ -1,7 +1,15 @@
 import type { ReactElement } from 'react'
 import type { ReviewTarget } from '../../agent/types'
+import { SWARM_PREFIX } from '../../../../../kun/src/shared/swarm-command'
 
-export type BuiltinSlashCommandId = 'new' | 'plan' | 'goal' | 'research' | 'review' | 'compact' | 'fork' | 'archive' | 'restore' | 'btw'
+export function swarmCommandHint(graphEnabled: boolean, mode: 'agent' | 'plan' | 'auto') {
+  if (!graphEnabled) return 'swarm.enableGraph'
+  if (mode !== 'agent') return 'swarm.requireAgent'
+  return 'swarm.description'
+}
+export type SwarmCommandHint = ReturnType<typeof swarmCommandHint>
+
+export type BuiltinSlashCommandId = 'new' | 'plan' | 'goal' | 'swarm' | 'research' | 'review' | 'compact' | 'fork' | 'archive' | 'restore' | 'btw'
 
 /**
  * Window event dispatched when another surface (such as the command
@@ -19,6 +27,7 @@ export const CANONICAL_SLASH_COMMAND_TEXT: Record<BuiltinSlashCommandId, string>
   new: '/new',
   plan: '/plan',
   goal: '/goal ',
+  swarm: SWARM_PREFIX,
   research: '/research ',
   review: '/review',
   compact: '/compact',

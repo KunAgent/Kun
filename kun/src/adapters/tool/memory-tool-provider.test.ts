@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryCapabilityConfig } from '../../contracts/capabilities.js'
 import { FileMemoryStore } from '../../memory/memory-store.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
@@ -27,6 +27,72 @@ describe('memory tool provider', () => {
     expect(tool.shouldAdvertise?.({ ...context(), memoryPolicy: { enabled: true } })).toBe(true)
     expect(tool.shouldAdvertise?.({ ...context(), memoryPolicy: { enabled: false } })).toBe(false)
     expect(tool.shouldAdvertise?.({ ...context(), memoryPolicy: undefined })).toBe(false)
+  })
+
+  it('isolates pending changes and returns only the selected dated answer after review', async () => {
+    const id = 'mem_temporal'
+    const store = await createStore(id)
+    const access = { workspace: context().workspace }
+    await store.create({ ...access, scope: 'workspace', content: 'Stable package manager pnpm' })
+    const propose = memoryTool(store, 'memory_propose_change')
+    const read = memoryTool(store, 'memory_as_of')
+    const effectiveAt = '2026-09-15T12:00:00Z'
+    const args = { id, kind: 'override', expectedRevision: 1, operationId: 'propose_1', reason: 'Private review reason',
+      content: 'Temporary package manager bun', effectiveFrom: '2026-09-01T00:00:00Z', effectiveTo: '2026-10-01T00:00:00Z' }
+    expect(propose.requiresExplicitApproval).toBe(true)
+    expect(propose.requiresApprovalInFullAccess).toBe(true)
+    expect(read.sideEffect).toBe('read-only')
+    for (const restricted of [{ ...context(), memoryPolicy: { enabled: false } },
+      { ...context(), memoryPolicy: { enabled: true, scopes: ['user'] } }, { ...context(), workspace: '/workspace-b' }]) {
+      expect((await propose.execute(args, restricted)).isError).toBe(true)
+      expect((await read.execute({ id, effectiveAt }, restricted)).isError).toBe(true)
+    }
+    expect((await propose.execute({ ...args, action: 'commit' }, context())).isError).toBe(true)
+    expect((await read.execute({ id, effectiveAt, project: 'forged' }, context())).isError).toBe(true)
+    expect((await store.get(id))?.revision).toBe(1)
+    const receipt = await propose.execute(args, context())
+    expect(receipt.output).toMatchObject({ outcome: 'pending', revision: 2, pending: true })
+    expect((await propose.execute(args, context())).output).toMatchObject({ outcome: 'replay', revision: 2 })
+    const before = (await read.execute({ id, effectiveAt }, context())).output
+    expect(before).toMatchObject({ content: 'Stable package manager pnpm', selectedRevision: 1 })
+    const search = await memoryTool(store, 'memory_search').execute({ query: 'package manager' }, context())
+    expect(JSON.stringify([receipt.output, before, search.output])).not.toMatch(/Temporary package manager|Private review reason/)
+    expect((await memoryTool(store, 'memory_update').execute({ id, content: 'Bypass' }, context())).isError).toBe(true)
+    await store.timeline(id, { action: 'accept', expectedRevision: 2, proposalId: args.operationId, operationId: 'review' }, access)
+    const after = (await read.execute({ id, effectiveAt }, context())).output
+    expect(after).toMatchObject({ content: args.content, selectedRevision: 3, source: 'approved-proposal' })
+    expect(JSON.stringify(after)).not.toMatch(/pnpm|Private review reason|workspace-a/)
+    expect((await read.execute({ id, effectiveAt: args.effectiveTo }, context())).output).toMatchObject({ selectedRevision: 1 })
+    const forget = memoryTool(store, 'memory_delete')
+    const forgotten = await forget.execute({ id, expectedRevision: 3 }, context())
+    expect(forgotten).toEqual({ output: { memory: { id, scope: 'workspace', revision: 4, deletedAt: expect.any(String) } } })
+    expect(await forget.execute({ id, expectedRevision: 3 }, context())).toEqual(forgotten)
+    expect((await read.execute({ id, effectiveAt }, context())).isError).toBe(true)
+  })
+
+  it('refuses a continuation when a scheduled override takes effect without another write', async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), 'kun-memory-effective-'))
+    roots.push(rootDir)
+    let now = '2026-08-28T00:00:00.000Z'
+    const store = new FileMemoryStore({ rootDir, config: policy, nowIso: () => now })
+    const access = { workspace: context().workspace }
+    const { id } = await store.create({ ...access, scope: 'workspace', content: 'shared prefix original' })
+    const effectiveFrom = '2026-09-01T00:00:00.000Z'
+    await store.timeline(id, { action: 'commit', operationId: 'schedule', expectedRevision: 1, reason: 'synthetic',
+      change: { kind: 'override', content: 'shared prefix override', effectiveFrom, effectiveTo: '2026-10-01T00:00:00Z' }
+    }, access)
+    const read = memoryTool(store, 'memory_read')
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => Date.parse(now))
+    try {
+      const first = await read.execute({ id, length: 6 }, context())
+      expect(first.output).toMatchObject({ memory: { content: 'shared', revision: 2 }, nextOffset: 6 })
+      const { readToken } = first.output as { readToken: string }
+      now = effectiveFrom
+      expect(await read.execute({ id, offset: 6, expectedRevision: 2, expectedReadToken: readToken }, context()))
+        .toMatchObject({ isError: true, output: { error: expect.stringContaining('memory changed') } })
+      expect((await read.execute({ id }, context())).output)
+        .toMatchObject({ memory: { revision: 2, content: 'shared prefix override' } })
+    } finally { clock.mockRestore() }
   })
 
   it('creates an approved memory with validated V2 fields', async () => {
@@ -57,7 +123,7 @@ describe('memory tool provider', () => {
       }]
     }, context())
 
-    expect(result.isError).not.toBe(true)
+    expect(result).toEqual({ output: { memory: { id: 'mem_tool_create', scope: 'workspace', revision: 1 } } })
     await expect(store.list({ all: true })).resolves.toMatchObject([{
       id: 'mem_tool_create',
       content: 'Use pnpm for this workspace',
@@ -112,7 +178,7 @@ describe('memory tool provider', () => {
       }]
     }, context())
 
-    expect(result.isError).not.toBe(true)
+    expect(result).toEqual({ output: { memory: { id: 'mem_existing', scope: 'workspace', revision: 2 } } })
     await expect(store.list({ all: true })).resolves.toMatchObject([{
       id: 'mem_existing',
       content: 'Updated memory',
@@ -195,8 +261,14 @@ describe('memory tool provider', () => {
     await expect(memoryTool(store, 'memory_delete').execute({ id: original.id,
       expectedRevision: original.revision }, context())).rejects.toThrow('memory changed')
     expect((await store.getById(original.id)).deletedAt).toBeUndefined()
-    const result = await memoryTool(store, 'memory_delete').execute({ id: original.id }, context())
-    expect(result.output).toMatchObject({ memory: { id: original.id, deletedAt: expect.any(String) } })
+    const forget = memoryTool(store, 'memory_delete')
+    const args = { id: original.id, expectedRevision: 2 }
+    const result = await forget.execute(args, context())
+    expect(result).toEqual({ output: { memory: { id: original.id, scope: 'workspace', revision: 3,
+      deletedAt: expect.any(String) } } })
+    expect(await forget.execute(args, context())).toEqual(result)
+    expect(await forget.execute({ id: original.id }, context())).toEqual(result)
+    expect((await store.getById(original.id)).revision).toBe(3)
   })
 
   it('requires the observed revision for supersession and rejects a racing replacement', async () => {
@@ -207,12 +279,14 @@ describe('memory tool provider', () => {
     const create = memoryTool(store, 'memory_create')
     expect((await create.execute({ content: 'No revision', supersedes: original.id }, context())).isError).toBe(true)
     expect((await store.list({ all: true })).length).toBe(1)
-    const results = await Promise.allSettled(['First replacement', 'Racing replacement'].map((content) =>
+    const contenders = ['First replacement', 'Racing replacement']
+    const results = await Promise.allSettled(contenders.map((content) =>
       create.execute({ content, supersedes: original.id, supersedesExpectedRevision: original.revision }, context())))
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
     const active = (await store.list({ all: true })).filter((record) => !record.supersededAt && !record.deletedAt)
-    expect(active.map((record) => record.content)).toEqual(['First replacement'])
+    const winner = results.findIndex(result => result.status === 'fulfilled')
+    expect(active.map((record) => record.content)).toEqual([contenders[winner]])
   })
 
   it('advertises read-only memory_search and memory_list without approval', async () => {

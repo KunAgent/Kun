@@ -1,4 +1,5 @@
 import type { TurnItem } from '../../contracts/items.js'
+import { touchBoundedMap } from '../../shared/bounded-collection.js'
 import { serializedArrayBytesUpTo, serializedBytes } from './file-session-jsonl.js'
 
 export type ItemCacheWrite =
@@ -46,18 +47,37 @@ export class ItemsCache {
     this.versions.set(threadId, this.versionOf(threadId) + 1)
   }
 
-  set(threadId: string, items: TurnItem[], canonicalCount?: number): void {
-    // Touching a cached overlay must not promote its live suffix to durable.
-    const count = canonicalCount ?? (this.items.get(threadId) === items
-      ? this.canonicalCount(threadId) : items.length)
+  /** A hit only changes recency, never the byte count or durable/live boundary. */
+  touch(threadId: string): void {
+    if (touchBoundedMap(this.items, threadId)) this.lastAccessedAt.set(threadId, this.now())
+  }
+
+  set(threadId: string, items: TurnItem[], canonicalCount?: number): boolean {
+    if (canonicalCount === undefined && this.items.get(threadId) === items) {
+      this.touch(threadId)
+      return true
+    }
     this.remove(threadId)
     const bytes = serializedArrayBytesUpTo(items, this.maxBytes / 2)
-    if (bytes > this.maxBytes / 2 || bytes > this.maxBytes) return
+    return this.admit(threadId, items, bytes, canonicalCount ?? items.length)
+  }
+
+  setRewritten(threadId: string, items: TurnItem[], jsonl: string): void {
+    this.remove(threadId)
+    // Each JSONL newline becomes a comma except the last; add the brackets.
+    const bytes = items.length === 0 ? 2 : Buffer.byteLength(jsonl, 'utf8') + 1
+    if (bytes > this.maxBytes / 2) return
+    this.admit(threadId, [...items], bytes, items.length)
+  }
+
+  private admit(threadId: string, items: TurnItem[], bytes: number, canonicalCount: number): boolean {
+    if (bytes > this.maxBytes / 2 || bytes > this.maxBytes) return false
     this.items.set(threadId, items)
     this.bytes.set(threadId, bytes)
-    this.canonicalCounts.set(threadId, Math.max(0, Math.min(count, items.length)))
+    this.canonicalCounts.set(threadId, Math.max(0, Math.min(canonicalCount, items.length)))
     this.lastAccessedAt.set(threadId, this.now())
     this.evictOverflow()
+    return this.items.has(threadId)
   }
 
   /** Invalidate before promotion, including an append that succeeds but cleanup fails. */
@@ -85,7 +105,7 @@ export class ItemsCache {
     item: TurnItem
   ): void {
     if (!snapshot || this.items.has(threadId)) return
-    const next = [...snapshot.items]
+    const next = snapshot.items
     let canonicalCount = snapshot.canonicalCount
     const index = next.findIndex((existing) => existing.id === item.id)
     if (index < 0) {
@@ -120,8 +140,10 @@ export class ItemsCache {
       const at = this.canonicalCount(threadId)
       this.replaceOrAppend(threadId, cached, -1, item)
       if (this.items.get(threadId) !== cached) return
-      cached.splice(cached.length - 1, 1)
-      cached.splice(at, 0, item)
+      if (at < cached.length - 1) {
+        cached.pop()
+        cached.splice(at, 0, item)
+      }
       this.canonicalCounts.set(threadId, at + 1)
       return
     }
@@ -208,12 +230,8 @@ export class ItemsCache {
     }
     if (index >= 0) cached[index] = item
     else cached.push(item)
-    // Refresh LRU order without rebuilding the array.
-    this.items.delete(threadId)
-    this.items.set(threadId, cached)
-    this.bytes.delete(threadId)
     this.bytes.set(threadId, nextBytes)
-    this.lastAccessedAt.set(threadId, this.now())
+    this.touch(threadId)
     this.evictOverflow()
   }
 

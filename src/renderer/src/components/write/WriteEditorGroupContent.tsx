@@ -1,3 +1,5 @@
+import { hasWorkConflict } from '../../write/work-conflicts'
+import { WorkDiskConflict } from './project/WorkDiskConflict'
 import { WorkAnnotationHost } from './annotations/WorkAnnotationHost'
 import { useMemo, useRef, type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import type { WriteInlineCompletionSettingsV1 } from '@shared/app-settings'
@@ -14,6 +16,7 @@ import type {
 } from '../../write/write-workspace-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { getWriteRenderSafety } from '../../write/write-render-safety'
+import { useMarkdownBookmark } from './use-markdown-bookmark'
 import { resolveWriteEditorSurface } from '../../write/write-editor-layout'
 import type { WriteRecentEdit } from '../../write/recent-edits'
 import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
@@ -126,7 +129,7 @@ export function WriteEditorGroupContent({
   onboarding,
   workspaceLoading
 }: Props): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const annotationPane = useRef<HTMLDivElement | null>(null)
   const localRichRef = useRef<WriteRichEditorHandle | null>(null)
   const localMarkdownRef = useRef<WriteMarkdownEditorHandle | null>(null)
@@ -144,15 +147,18 @@ export function WriteEditorGroupContent({
     truncated: document?.fileTruncated ?? false
   })
   const documentEditorV2 = useWriteWorkspaceStore((s) => s.documentEditorV2)
+  const conflict = kind === 'text' && markdown && hasWorkConflict(content)
   const { surface } = resolveWriteEditorSurface({
     path: path ?? '',
-    viewMode,
+    viewMode: conflict ? 'plain' : viewMode,
     contentLength: content.length,
     truncated: document?.fileTruncated ?? false,
     isMarkdown: markdown,
     documentEditorV2
   })
-  const effectiveReadOnly = readOnly || renderSafety.readOnly
+  useMarkdownBookmark(annotationPane, workspaceRoot, kind === 'text' && markdown && path ? path : '', surface)
+  const reading = kind === 'text' && markdown && viewMode === 'read'
+  const effectiveReadOnly = readOnly || renderSafety.readOnly || reading
   const fileGuardMessage = renderSafety.notice === 'truncated'
     ? t('writeLargeFileTruncated')
     : renderSafety.notice === 'large-file' ? t('writeLargeFileSafeMode') : ''
@@ -206,7 +212,9 @@ export function WriteEditorGroupContent({
     : kind === 'pdf' && !pdfView ? 'pdf'
     : kind === 'office' && document?.officePreview?.viewer === 'word' ? 'word' : null
   return (
-    <div ref={annotationPane} data-annotation-split={split || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${annotationKind ? 'work-annotation-pane' : ''}`} onPointerDown={onFocus}>
+    <div ref={annotationPane} data-reading={reading || undefined} data-annotation-split={split || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${annotationKind ? 'work-annotation-pane' : ''}`} onPointerDown={onFocus}>
+      {conflict && <div role="status" className="shrink-0 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">{i18n.language?.startsWith('zh') ? '发现 Git 冲突标记，已切换到源码以保护原文。' : 'Git conflict markers detected. Showing source to preserve the original text.'}</div>}
+      {focused && document?.pendingAgentReview && <WorkDiskConflict key={document.path} document={document} root={workspaceRoot} />}
       <WriteWorkspaceDocumentPane
         activeFilePath={path}
         documentEpoch={document?.documentEpoch ?? 0}

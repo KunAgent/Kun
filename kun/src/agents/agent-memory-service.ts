@@ -70,13 +70,16 @@ export class AgentMemoryService {
   private scrubFailures = 0
   private scrubRetryAt = 0
   constructor(readonly agents: AgentIdentityService, private readonly storage: () => MemoryStore | undefined,
-    private readonly enabled: () => boolean = () => true, private readonly now: () => number = Date.now) {}
+    readonly enabled: (agentId?: string) => boolean = () => true, private readonly now: () => number = Date.now) {}
   store(): MemoryStore {
     const store = this.storage()
     if (!store) throw new Error('agent memory storage is unavailable')
     return store
   }
-  async available(): Promise<boolean> { return Boolean(this.storage()) && this.enabled() && (await this.agents.features()).memory }
+  /** Management remains available even when automatic learning/recall is off for one agent. */
+  async available(agentId?: string): Promise<boolean> {
+    return Boolean(this.storage()) && this.enabled(agentId) && (await this.agents.features()).memory
+  }
   async list(agentId: string, raw: unknown, conversationId?: string) {
     await this.agents.get(agentId)
     const input = AgentMemoryPage.parse(raw)
@@ -209,19 +212,20 @@ export class AgentMemoryService {
       if (!(await rooms.workbench.directory.get()).codeProjects.some((path) => normalizeCodeProject(path) === root)) return undefined
       if (normalizeCodeProject(await rooms.workbench.resolveDirectory(root)) !== root) return undefined
       const agent = await this.agents.active(agentId)
-      if (!agent.executor && agent.memory.readEnabled && await this.available()) return root
+      if (!agent.executor && agent.memory.readEnabled && await this.available(agentId)) return root
     } catch { /* Missing room, workspace or live grant: never infer one from a snapshot. */ }
     return undefined
   }
   async context(agentId: string, conversationId: string, query: string, project?: string, handoffId?: string, byteBudget = 4000, taskId?: string) {
     const agent = await this.agents.get(agentId)
-    if (!agent.memory.readEnabled || !await this.available()) return { records: [], text: '' }
+    if (!agent.memory.readEnabled || !await this.available(agentId)) return { records: [], text: '' }
     const access: AgentMemoryAccess = { agentId, conversationId, handoffId, taskId,
       excludeCode: !await this.authorizedCodeProject(agentId, conversationId, project) }
     const records = await this.store().retrieve({ agent: access, project, query: query.slice(0, 4096),
       limit: 8, promptCharacterBudget: 4000 })
     while (records.length && Buffer.byteLength(formatMemoryReferenceBlock(records, Date.now())) > byteBudget) records.pop()
-    return { records, text: formatMemoryReferenceBlock(records, Date.now()),
-      topics: buildMemoryTopicIndex(records, await resolveMemoryProjectAccess({ agent: access, project })) }
+    const scope = await resolveMemoryProjectAccess({ agent: access, project })
+    if (!this.enabled(agentId)) return { records: [], text: '' }
+    return { records, text: formatMemoryReferenceBlock(records, Date.now()), topics: buildMemoryTopicIndex(records, scope) }
   }
 }

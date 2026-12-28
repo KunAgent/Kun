@@ -1,3 +1,4 @@
+import { WINDOW_DISPLAY } from '../remote-desktop/window-share'
 import type { RpcPeer } from '@kun/control-host'
 import type { DesktopAuthority, DesktopEngineDependencies, DesktopInputPort } from '../remote-desktop/session-service'
 import type { DesktopCapturePort } from '../remote-desktop/capture-host'
@@ -25,12 +26,15 @@ export class DesktopPorts {
     private allowDesktopMicrophone: () => boolean = () => false,
     private allowPhoneMicrophone: () => boolean = () => false,
     private allowDesktopFiles: () => boolean = () => false) {}
+  private get windowOnly() {
+    return [...this.resources.values()].some(r => r.kind === 'capture' && r.displayId === WINDOW_DISPLAY)
+  }
   private filesAllowed(authority: DesktopAuthority) {
-    return authority.purpose === 'desktop' && authority.scopes.includes('desktop.view') &&
+    return !this.windowOnly && authority.purpose === 'desktop' && authority.scopes.includes('desktop.view') &&
       authority.scopes.includes('desktop.control') && this.allowDesktopFiles()
   }
   private microphoneAllowed(authority: DesktopAuthority) {
-    if (!authority.scopes.includes('desktop.control')) return false
+    if (this.windowOnly || !authority.scopes.includes('desktop.control')) return false
     return authority.purpose === 'desktop' ? this.allowDesktopMicrophone() :
       authority.purpose === undefined && this.allowPhoneMicrophone()
   }
@@ -104,6 +108,7 @@ export class DesktopPorts {
       return
     }
     if (operation === 'arbiter.acquire') {
+      if (this.windowOnly) throw Error('DESKTOP_CONTROL_REQUIRED')
       this.require(undefined, true)
       if (performance.now() - this.healthAt > 2000 || performance.now() >= this.foregroundUntil) throw Error('DESKTOP_CONTROL_REQUIRED')
       await this.deps.arbiter.acquire(value.session); this.session = value.session; return
@@ -166,11 +171,18 @@ export class DesktopPorts {
       } else if (kind === 'input' && method === 'start') {
         if (!this.admittedDisplay(args[0], authority)) throw Error('DESKTOP_SOURCE_CHANGED')
         const capture = [...this.resources.entries()].find(([, entry]) => entry.kind === 'capture')
-        if (!capture) throw Error('DESKTOP_CAPTURE_NOT_ISOLATED')
+        if (!capture || capture[1].displayId !== args[0]) throw Error('DESKTOP_CAPTURE_NOT_ISOLATED')
         const identity = await (capture[1].port as DesktopCapturePort).identity()
         if (identity.pid !== args[1] || identity.birth !== args[2]) throw Error('DESKTOP_CAPTURE_NOT_ISOLATED')
         this.require(authority)
         if (this.resources.get(capture[0]) !== capture[1] || capture[1].stopping || this.authority !== authority) throw Error('DESKTOP_START_CANCELLED')
+        // Keep the native watchdog for capture isolation and process cleanup. Never
+        // map a window pointer to this monitor or permit injection on it.
+        if (args[0] === WINDOW_DISPLAY) {
+          const monitor = this.deps.windowGuardDisplay?.()
+          if (!Number.isSafeInteger(monitor)) throw Error('DESKTOP_SOURCE_CHANGED')
+          args[0] = monitor
+        }
         resource = { kind, authority, capture: capture[0], port: this.deps.input(() => {
           const active = this.resources.get(resourceId)
           if (!this.closing && active && active === resource && !active.stopping &&
@@ -179,6 +191,8 @@ export class DesktopPorts {
       } else throw Error('CONTROL_RPC_REJECTED')
       this.resources.set(resourceId, resource)
     }
+    if (this.windowOnly && (method === 'privacy' || method === 'input' || method === 'ready' ||
+      kind === 'capture' && method === 'start' && (args[1] === 'game60' || args[2]))) throw Error('DESKTOP_CONTROL_REQUIRED')
     if (resource.kind !== kind) throw Error('CONTROL_RPC_REJECTED')
     if (resource.stopping && !cleanup) throw Error('DESKTOP_SESSION_EXPIRED')
     if (method === 'stop') {

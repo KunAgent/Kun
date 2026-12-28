@@ -252,6 +252,7 @@ export async function loadThreadRuntimeState(
       ? {
           id: latestTurn.id,
           status: latestTurn.status,
+          finishedAt: latestTurn.finishedAt,
           orchestration: latestTurn.orchestration === 'graph' ? 'graph' : 'direct'
         }
       : null

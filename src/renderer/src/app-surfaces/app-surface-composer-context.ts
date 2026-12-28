@@ -4,6 +4,7 @@ import {
   type JsonObject
 } from '@kun/extension-api'
 import { useChatStore } from '../store/chat-store'
+import { composerThread, composerWorkspaceRoot } from '../store/chat-store-composer-context-actions'
 
 const MAX_CHUNK_CHARS = 1_800
 const MAX_CHUNKS = 7
@@ -29,11 +30,7 @@ function safeReference(kind: string, label: string, data: unknown): JsonObject {
   return { kind, source: label, json: chunks, truncated: serialized.length > MAX_CHUNK_CHARS * MAX_CHUNKS }
 }
 
-/**
- * Attach (or replace) one app-surface context chip for the next message in a
- * thread. `key` identifies the producer so later updates replace the chip.
- */
-export async function attachAppSurfaceContext(input: {
+type AppSurfaceContextInput = {
   threadId: string
   workspaceRoot: string
   key: string
@@ -42,7 +39,10 @@ export async function attachAppSurfaceContext(input: {
   summary: string
   label: string
   data: unknown
-}): Promise<boolean> {
+}
+
+/** Validate page data without touching the draft. */
+export async function buildAppSurfaceContext(input: AppSurfaceContextInput): Promise<ComposerContextAttachment | null> {
   const workspaceId = await sha256Hex(input.workspaceRoot.trim() || '__default__')
   const identity = await sha256Hex(JSON.stringify({ workspaceId, threadId: input.threadId, key: input.key }))
   const parsed = ComposerContextAttachmentSchema.safeParse({
@@ -56,8 +56,13 @@ export async function attachAppSurfaceContext(input: {
     attachmentId: `workspace-view-context:${identity}`,
     provenance: { source: 'workspace-view', workspaceId }
   })
-  if (!parsed.success) return false
-  const attachment: ComposerContextAttachment = parsed.data
+  return parsed.success ? parsed.data : null
+}
+
+/** Attach or replace the producer's chip for the next composer submission. */
+export async function attachAppSurfaceContext(input: AppSurfaceContextInput): Promise<boolean> {
+  const attachment = await buildAppSurfaceContext(input)
+  if (!attachment) return false
   useChatStore.getState().attachComposerContext({
     workspaceRoot: input.workspaceRoot,
     threadId: input.threadId,
@@ -66,8 +71,13 @@ export async function attachAppSurfaceContext(input: {
   return true
 }
 
+/** Code (including legacy and not-yet-loaded threads) keeps widget snapshots out of the draft. */
+export function canAttachWidgetState(threadId: string): boolean {
+  const thread = composerThread(useChatStore.getState(), threadId)
+  const surface = thread?.lockedTaskSurface ?? thread?.agentSurface
+  return surface === 'write' || surface === 'design' || thread?.workspaceMode === 'ade'
+}
+
 export function threadWorkspaceRoot(threadId: string): string {
-  const state = useChatStore.getState()
-  return state.threads.find((thread) => thread.id === threadId)?.workspace?.trim() ||
-    state.workspaceRoot?.trim() || ''
+  return composerWorkspaceRoot(useChatStore.getState(), threadId)
 }

@@ -67,6 +67,8 @@ export function ScheduleTaskDetailPanel(props: Props): ReactElement {
             <dl className={styles.metadata}>
               <dt>{t('scheduleWorkspace')}</dt><dd>{task.workspaceRoot || t('scheduleWorkspacePlaceholder')}</dd>
               <dt>{t('scheduleModel')}</dt><dd>{props.modelLabel}</dd>
+                {task.webWatch && <><dt>{t('readerWatch')}</dt>
+                  <dd className="whitespace-pre-wrap break-all">{task.webWatch.urls.join('\n')}</dd></>}
               {task.schedule.timeZone ? <><dt>{t('scheduleTimeZone')}</dt><dd>{task.schedule.timeZone}</dd></> : null}
               {props.clawLabel ? <><dt>{t('scheduleClientModeIm')}</dt><dd>{props.clawLabel}</dd></> : null}
             </dl>

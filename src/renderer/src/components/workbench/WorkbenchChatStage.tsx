@@ -1,3 +1,6 @@
+import { ProjectPreviewPane } from '../../history-reference/ProjectPreviewPane'
+import { selectProjectPreview, useProjectPreview } from '../../history-reference/project-preview-state'
+import { SessionWatchButton } from '../rooms/SessionWatchButton'
 import {
   lazy,
   Suspense,
@@ -5,7 +8,8 @@ import {
   useRef,
   type ComponentProps,
   type PointerEventHandler,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock, RuntimeConnectionStatus } from '../../agent/types'
@@ -16,6 +20,8 @@ import { ConversationFileDropZone } from '../chat/ConversationFileDropZone'
 import { MessageEditAssistProvider } from '../chat/UserMessageEditField'
 import { EMPTY_SKILL_COMMANDS } from '../chat/floating-composer-policy'
 import { ThreadHydrationLoading } from '../chat/ThreadHydrationLoading'
+import { DelegatedSessionHeader } from '../chat/DelegatedSessionHeader'
+import { delegatedSession } from '../chat/subagent-session-progress'
 import { TaskSessionBar } from '../chat/TaskSessionBar'
 import { PlanBuildSessionCard, useIsPlanBuildSession } from '../plan/PlanBuildSessionCard'
 import {
@@ -24,10 +30,10 @@ import {
   type GraphChildSessionContext
 } from '../chat/message-timeline-empty'
 import { WorkbenchTopActions } from '../chat/WorkbenchTopBar'
-import { IkunCameoLayer, KunCelebrationLayer } from '../chat/AnimatedWorkLogo'
 import { ActiveUiPluginStagePresentation } from '../chat/UiPluginStagePresentation'
 import { AgentBrowserFloatingPreview } from '../AgentBrowserFloatingPreview'
 import { SessionHeader } from '../SessionHeader'
+import { CONVERSATION_MIN } from './responsive-layout'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import type { JsonValue } from '@kun/extension-api'
 import type { RegisteredContribution } from '../../extensions/contribution-registry'
@@ -64,11 +70,12 @@ type FloatingComposerProps = ComponentProps<typeof FloatingComposer>
 type LiveComposerProps = Omit<FloatingComposerProps, 'input' | 'setInput'>
 
 export type WorkbenchChatStageProps = {
+  mainWidth?: number
+  workspaceSwitch?: ReactNode
+  compactToolOpen?: boolean
   stageInsetClass: string
   leftSidebarCollapsed: boolean
   busy: boolean
-  focusModeEnabled: boolean
-  uiModeCameosEnabled: boolean
   blocks: ChatBlock[]
   activeThreadId: string | null
   runtimeConnection: RuntimeConnectionStatus
@@ -112,7 +119,7 @@ export type WorkbenchChatStageProps = {
   onOpenRequirementDraft?: () => void
   /** Code home only: opens a task like the sidebar does, for the resume card under the composer. */
   onOpenThread?: (threadId: string) => unknown
-  /** Remote-mobile only: opens the bottom-sheet version of the right rail. */
+  /** Opens the tool picker when the rail is no longer docked. */
   onOpenMobileRail?: () => void
   /** Windows fused 52px topbar replaces the inner chat-topbar row. */
   windowsFusedTopBar?: boolean
@@ -140,8 +147,6 @@ export function WorkbenchChatStage({
   stageInsetClass,
   leftSidebarCollapsed,
   busy,
-  focusModeEnabled,
-  uiModeCameosEnabled,
   blocks,
   activeThreadId,
   runtimeConnection,
@@ -181,6 +186,9 @@ export function WorkbenchChatStage({
   onOpenRequirementDraft,
   onOpenThread,
   onOpenMobileRail,
+  mainWidth,
+  workspaceSwitch,
+  compactToolOpen,
   windowsFusedTopBar = false,
   extensionTopBarActions = [],
   extensionComposerActions = [],
@@ -193,13 +201,21 @@ export function WorkbenchChatStage({
   onExtensionCommand
 }: WorkbenchChatStageProps): ReactElement {
   const { t } = useTranslation('common')
+  const selection = useProjectPreview()
+  const preview = runtimeConnection === 'ready' && onOpenThread ? selection : undefined
+  useEffect(() => {
+    if (selection && !preview) selectProjectPreview()
+  }, [selection, preview])
   const terminalDockLayout = useTerminalDockStore((state) => state.layout)
+  const childSession = useChatStore((state) => showReturnBar && activeThreadId
+    ? delegatedSession(state.threads.find((thread) => thread.id === activeThreadId), returnBarVariant, Boolean(graphChildContext))
+    : undefined)
   const threadLoadingId = useChatStore((state) => state.threadLoadingId)
   const threadRefreshingId = useChatStore((state) => state.threadRefreshingId)
   const trajectoryByThread = useTrajectoryUiStore((state) => state.byThread)
   const updateTrajectoryUi = useTrajectoryUiStore((state) => state.update)
   const trajectoryUi = trajectoryUiState(trajectoryByThread, activeThreadId)
-  const trajectoryOpen = trajectoryUi.view === 'trajectory' && Boolean(activeThreadId)
+  const trajectoryOpen = !preview && trajectoryUi.view === 'trajectory' && Boolean(activeThreadId)
   const hasLiveText = useWorkbenchHasLiveText()
   const trajectoryData = useTrajectoryData({
     threadId: activeThreadId,
@@ -236,7 +252,8 @@ export function WorkbenchChatStage({
     runtimeReady: runtimeConnection === 'ready',
     hasWorkspace: Boolean(effectiveConversationDropWorkspaceRoot)
   })
-  useComposerDockHandoff(composerDockRef, emptyTaskLayout)
+  const centerNewTask = emptyTaskLayout && !compactToolOpen && (mainWidth === undefined || mainWidth >= 560)
+  useComposerDockHandoff(composerDockRef, centerNewTask)
   // Warm the new-thread model defaults while a first message is being typed,
   // so Enter does not wait on that runtime read before creating the task.
   const draftStarted = useComposerDraftStarted()
@@ -262,8 +279,9 @@ export function WorkbenchChatStage({
     getPathForFile: (file: File) => window.kunGui.getPathForFile(file)
   }
 
-  const terminalBeside = terminalOpen && terminalDockLayout.position === 'right'
-  const terminalMaximized = terminalOpen && !terminalBeside && terminalDockLayout.maximized
+  const terminalBeside = terminalOpen && terminalDockLayout.position === 'right' &&
+    (mainWidth === undefined || mainWidth >= terminalDockLayout.rightWidth + CONVERSATION_MIN + 6)
+  const terminalMaximized = !preview && terminalOpen && !terminalBeside && terminalDockLayout.maximized
   const terminalDrawer = terminalOpen ? (
     <Suspense fallback={null}>
       <TerminalDrawer
@@ -286,18 +304,22 @@ export function WorkbenchChatStage({
       <div
         className={`${stageInsetClass} ds-ui-plugin-stage-content relative z-[3] flex min-h-0 min-w-0 flex-1 flex-col`}
       >
-        {graphChildContext ? (
+        {workspaceSwitch}
+        {!preview && graphChildContext ? (
           <GraphChildSessionBar context={graphChildContext} onBack={onBackToParent} />
         ) : null}
-        <TaskSessionBar />
-        <PlanBuildSessionCard />
+        {!preview && <TaskSessionBar />}
+        {!preview && <PlanBuildSessionCard />}
         {terminalMaximized ? <TerminalChatCollapsedStrip busy={busy} /> : null}
         {/* Keep the same mounted drawer and xterm host when changing dock position. */}
         <div className={`flex min-h-0 min-w-0 flex-1 ${terminalBeside ? 'flex-row' : 'flex-col'}`}>
+        {preview && onOpenThread ? <ProjectPreviewPane onOpenThread={onOpenThread} /> : null}
         <div
           ref={mainStackRef}
-          className={`ds-chat-main-stack relative ${terminalMaximized ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-1 flex-col ${
-            emptyTaskLayout
+          inert={Boolean(preview)}
+          aria-hidden={preview ? true : undefined}
+          className={`ds-chat-main-stack relative ${terminalMaximized || preview ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-1 flex-col ${
+            centerNewTask
               ? 'justify-center overflow-y-auto pb-[clamp(4rem,12vh,8rem)]'
               : ''
           }`}
@@ -305,12 +327,21 @@ export function WorkbenchChatStage({
           {onOpenThread ? (
             <HomeGlyphRipple
               hostRef={mainStackRef}
-              active={emptyTaskLayout && !focusModeEnabled && !trajectoryOpen}
+              active={emptyTaskLayout && !trajectoryOpen && !preview}
             />
           ) : null}
+          {childSession && !trajectoryOpen && (
+            <DelegatedSessionHeader
+              thread={childSession}
+              parentTitle={returnParentTitle}
+              onBack={onBackToParent}
+              blocks={blocks}
+              busy={busy}
+            />
+          )}
           <ChatFindBar activeThreadId={activeThreadId} blocks={blocks} />
           <ConversationFileDropZone
-            className={`${trajectoryOpen ? 'hidden' : 'flex'} relative min-h-0 min-w-0 flex-col ${emptyTaskLayout ? 'flex-none' : 'flex-1'}`}
+            className={`${trajectoryOpen ? 'hidden' : 'flex'} relative min-h-0 min-w-0 flex-col ${centerNewTask ? 'flex-none' : 'flex-1'}`}
             options={conversationFileDropOptions}
           >
             <MessageEditAssistProvider
@@ -329,7 +360,6 @@ export function WorkbenchChatStage({
                 onRetryConnection={onRetryConnection}
                 onOpenSettings={onOpenSettings}
                 onSelectSuggestion={onSelectSuggestion}
-                focusModeEnabled={focusModeEnabled}
                 messageSelectionToolbar
                 planActionsBusy={planActionsBusy}
                 graphEnabled={graphEnabled}
@@ -350,9 +380,7 @@ export function WorkbenchChatStage({
                 onExtensionCommand={onExtensionCommand}
               />
             </MessageEditAssistProvider>
-            {uiModeCameosEnabled && !focusModeEnabled && !emptyTaskLayout ? <IkunCameoLayer /> : null}
-            {!focusModeEnabled ? <KunCelebrationLayer active={busy} suppressed={Boolean(runtimeError)} /> : null}
-            <AgentBrowserFloatingPreview activeThreadId={trajectoryOpen || terminalMaximized ? null : activeThreadId} onOpenInPanel={onOpenDevPreview} />
+            <AgentBrowserFloatingPreview activeThreadId={trajectoryOpen || terminalMaximized || preview ? null : activeThreadId} onOpenInPanel={onOpenDevPreview} />
           </ConversationFileDropZone>
           {trajectoryOpen && activeThreadId ? (
             <TrajectoryView threadId={activeThreadId} data={trajectoryData} />
@@ -368,7 +396,7 @@ export function WorkbenchChatStage({
             data-primary-floating-composer
             data-usage-history-boundary
           >
-            {showReturnBar ? (
+            {childSession ? null : showReturnBar ? (
               <SubagentReturnBar
                 parentTitle={returnParentTitle}
                 onBack={onBackToParent}
@@ -386,7 +414,7 @@ export function WorkbenchChatStage({
                 ) : null}
                 <ChatComposerSurface
                   composerProps={{ ...composerProps, predictionContext: {
-                    threadId: trajectoryOpen || terminalMaximized ? null : activeThreadId, blocks
+                    threadId: trajectoryOpen || terminalMaximized || preview ? null : activeThreadId, blocks
                   } }}
                   emptyTaskLayout={emptyTaskLayout}
                 />
@@ -415,7 +443,9 @@ export function WorkbenchChatStage({
                 title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
                 ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
               />
-              <SessionHeader
+              {preview ? <span className="min-w-0 flex-1 truncate text-sm font-medium text-ds-ink" title={preview.row.session.title}>
+                {preview.row.session.title || preview.row.session.sessionId}
+              </span> : <SessionHeader
                 compact
                 className="min-w-0 flex-1"
                 onOpenRequirementDraft={onOpenRequirementDraft}
@@ -434,10 +464,10 @@ export function WorkbenchChatStage({
                         timelineRange: null
                       })
                 }}
-              />
+              />}
             </div>
             <div className="chat-topbar-actions flex min-w-0 flex-wrap items-center justify-end gap-2 self-center">
-              {extensionTopBarActions.length && onExtensionCommand ? (
+              {!preview && extensionTopBarActions.length && onExtensionCommand ? (
                 <DeclarativeActionBar
                   contributions={extensionTopBarActions}
                   context={{ surface: 'topBar', threadId: activeThreadId }}
@@ -445,29 +475,28 @@ export function WorkbenchChatStage({
                   compact
                 />
               ) : null}
-              {isActiveThreadRefreshing(threadRefreshingId, activeThreadId) ? (
+              {!preview && isActiveThreadRefreshing(threadRefreshingId, activeThreadId) ? (
                 <span
-                  className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground"
+                  className="ds-refresh-status inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground"
                   role="status"
                   aria-label={t('threadRefreshing')}
                 >
                   <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
-                  {t('threadRefreshing')}
+                  <span>{t('threadRefreshing')}</span>
                 </span>
               ) : null}
-              {busy ? (
-                hasLivePendingUserInput(blocks) ? (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/25 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 motion-safe:animate-pulse dark:text-amber-100">
-                    <CircleHelp className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
-                    {t('awaitingYourInput')}
-                  </span>
-                ) : (
-                  <span className="inline-flex shrink-0 rounded-full bg-amber-500/16 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
-                    {t('running')}
-                  </span>
-                )
+              {/* A plain running turn is already shown by its own status row and the stop button. */}
+              {!preview && busy && hasLivePendingUserInput(blocks) ? (
+                <span role="status" aria-label={t('awaitingYourInput')} data-tooltip={t('awaitingYourInput')} className="ds-pending-input inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/25 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 motion-safe:animate-pulse dark:text-amber-100">
+                  <CircleHelp className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+                  <span>{t('awaitingYourInput')}</span>
+                </span>
               ) : null}
+              {!preview && activeThreadId && (
+                <SessionWatchButton key={activeThreadId} threadId={activeThreadId} compact={mainWidth !== undefined && mainWidth < 760} />
+              )}
               <WorkbenchTopActions
+                availableWidth={mainWidth}
                 terminalOpen={terminalOpen}
                 onToggleTerminal={onToggleTerminal}
                 rightWorkspaceExpanded={rightWorkspaceExpanded}

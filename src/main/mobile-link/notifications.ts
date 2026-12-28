@@ -15,7 +15,8 @@ function intent(raw: unknown): Intent {
     !/^[A-Za-z0-9_-]{1,128}$/.test(p.eventId) || !/^[A-Za-z0-9_-]{1,128}$/.test(p.resourceId) ||
     !['agent', 'code'].includes(String(p.resourceKind)) || !['completed', 'failed', 'approval', 'input'].includes(String(p.kind)) ||
     (Object.hasOwn(p, 'title') && p.title !== undefined && !validTitle(p.title))) throw new Error('INVALID_NOTIFICATION')
-  const title = typeof p.title === 'string' ? p.title.trim() : undefined
+  const question = p.resourceKind === 'code' && p.kind === 'input'
+  const title = !question && typeof p.title === 'string' ? p.title.trim() : undefined
   return { eventId: p.eventId, resourceKind: p.resourceKind as Intent['resourceKind'], resourceId: p.resourceId,
     kind: p.kind as Intent['kind'], ...(title ? { title } : {}) }
 }

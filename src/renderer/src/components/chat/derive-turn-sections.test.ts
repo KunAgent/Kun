@@ -40,6 +40,14 @@ describe('deriveTurnSections', () => {
     }
   })
 
+  it('leaves the model wait notice to the live status row', () => {
+    const wait: ChatBlock = { kind: 'system', id: 'runtime_status_turn_1_tool_upload_wait', text: 'Received 19 tool results' }
+    const retry: ChatBlock = { kind: 'system', id: 'runtime_status_turn_1_model_retry', text: 'Retrying' }
+    for (const result of [sections([wait, retry]), processingSections({ blocks: [wait, retry] })]) {
+      expect(result.processBlocks.map((block) => block.id)).not.toContain(wait.id)
+    }
+  })
+
   it('surfaces show_diagram metadata in its dedicated timeline section', () => {
     const result = sections([{
       kind: 'tool',

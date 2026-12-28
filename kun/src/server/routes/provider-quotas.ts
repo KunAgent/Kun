@@ -12,6 +12,10 @@ export async function listProviderQuotas(
   const params = new URL(request.url).searchParams
   const forceRefresh = params.get('refresh') === '1'
   const targets = params.getAll('providerId')
+  if (params.get('cachedOnly') === '1') {
+    if (forceRefresh || targets.length) return ERRORS.validation('A cached preview cannot refresh or target a provider.')
+    return jsonResponse(await service.list({ cachedOnly: true }))
+  }
   if (targets.length > 0) {
     const target = ProviderQuotaTargetIdSchema.safeParse(targets[0])
     if (targets.length !== 1 || !target.success) {

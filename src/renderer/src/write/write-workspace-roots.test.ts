@@ -116,7 +116,7 @@ describe('Work root settings and real store initialization', () => {
     useWriteWorkspaceStore.setState({ activeFilePath: path, activeFileKind: 'text', fileContent: 'draft',
       persistedContent: '', contentRevision: 1, saveStatus: 'dirty' })
     await expect(useWriteWorkspaceStore.getState().flushSave(expected)).resolves.toBe(true)
-    expect(write).toHaveBeenCalledExactlyOnceWith({ workspaceRoot: expected, path, content: 'draft' })
+    expect(write).toHaveBeenCalledExactlyOnceWith({ workspaceRoot: expected, path, content: 'draft', expectedContent: '' })
     expect(useWriteWorkspaceStore.getState()).toMatchObject({ persistedContent: 'draft', saveStatus: 'saved' })
   })
 

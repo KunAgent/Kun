@@ -23,6 +23,7 @@ import { readPaperEvidenceIdentity } from './paper-evidence-identity'
 import { pathExists } from '../workspace-paths'
 import {
   PaperUnitError,
+  buildPaperNotesShell,
   importPaperUnitFromMeta,
   listPaperUnits,
   paperMetaPath,
@@ -94,7 +95,18 @@ async function scanDir(
       hasPdf = meta.pdfFile
         ? entries.some((entry) => entry.isFile() && entry.name === meta.pdfFile)
         : entries.some((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.pdf'))
-      hasNotes = entries.some((entry) => entry.isFile() && entry.name === 'NOTES.md')
+      if (entries.some((entry) => entry.isFile() && entry.name === 'NOTES.md')) {
+        const path = join(dirAbs, 'NOTES.md')
+        const info = await lstat(path)
+        if (info.isFile()) {
+          // Never load a large notebook into the index. Imported templates fit comfortably under this bound.
+          if (info.size > 256 * 1024) hasNotes = true
+          else {
+            const content = (await readFile(path, 'utf8')).replace(/\r\n/g, '\n').trim()
+            hasNotes = Boolean(content && content !== buildPaperNotesShell(meta).trim())
+          }
+        }
+      }
     } catch {
       // Unreadable unit dirs still surface with metadata only.
     }
@@ -179,6 +191,18 @@ function applyMetaPatch(meta: PaperUnitMetaV2, patch: PaperLibraryMetaPatch): Pa
   if (patch.arxivId !== undefined) next.arxivId = patch.arxivId?.trim() || undefined
   if (patch.doi !== undefined) next.doi = patch.doi?.trim() || undefined
   if (patch.tags !== undefined) next.tags = normalizePaperTags(patch.tags)
+  if (patch.projectChange) {
+    // Apply one membership change to the latest record. Never replace other projects or move the unit.
+    const projects = new Set(meta.projects)
+    const name = patch.projectChange.name.split('/').map((part) => part.trim()).join('/')
+    if (patch.projectChange.add) projects.add(name)
+    else projects.delete(name)
+    if (projects.size > 64) throw new PaperUnitError('invalid-unit', 'A paper may belong to at most 64 projects.')
+    next.projects = [...projects]
+  }
+  if (patch.researchNote !== undefined) next.researchNote = patch.researchNote?.trim() || undefined
+  if (patch.researchValue !== undefined) next.researchValue = patch.researchValue
+  if (patch.usedInWriting !== undefined) next.usedInWriting = patch.usedInWriting || undefined
   if (patch.status !== undefined) {
     next.status = patch.status
     if (patch.status === 'read' && !next.readAt) next.readAt = new Date().toISOString()
@@ -341,7 +365,7 @@ export type { PaperLibraryEntry }
 
 export function scannedUnitToEntry(
   unit: ScannedPaperUnit,
-  local?: { lastOpenedAt?: string; lastPage?: number; pageCount?: number }
+  local?: { favoriteFor?: string | null; lastOpenedAt?: string; lastPage?: number; pageCount?: number }
 ): PaperLibraryEntry {
   return {
     unitDir: unit.unitDir,
@@ -350,6 +374,7 @@ export function scannedUnitToEntry(
     hasNotes: unit.hasNotes,
     interpretationCount: unit.interpretationCount,
     group: unit.group,
+    ...(local?.favoriteFor === unit.meta.importedAt ? { favorite: true } : {}),
     ...(local?.lastOpenedAt ? { lastOpenedAt: local.lastOpenedAt } : {}),
     ...(local?.lastPage ? { lastPage: local.lastPage } : {}),
     ...(local?.pageCount ? { pageCount: local.pageCount } : {})
@@ -366,16 +391,19 @@ async function metaForPaperBibtexExport(unitDirAbs: string, meta: PaperUnitMetaV
 }
 
 /** `.bib` text for one unit dir or the whole scanned library. */
+/** Resolve stable evidence identities on the same read used for a single-paper export. */
+export async function readPaperExportMeta(unitDirAbs: string): Promise<PaperUnitMetaV2> {
+  const meta = await readPaperUnitMetaV2(unitDirAbs)
+  if (!meta) throw new PaperUnitError('invalid-unit', 'paper.json is missing or invalid.')
+  return metaForPaperBibtexExport(unitDirAbs, meta)
+}
+
 export async function exportPaperBibtex(
   rootAbs: string,
   papersDirAbs: string,
   unitDirAbs?: string
 ): Promise<string> {
-  if (unitDirAbs) {
-    const meta = await readPaperUnitMetaV2(unitDirAbs)
-    if (!meta) throw new PaperUnitError('invalid-unit', 'paper.json is missing or invalid.')
-    return generatePaperBibtex([await metaForPaperBibtexExport(unitDirAbs, meta)])
-  }
+  if (unitDirAbs) return generatePaperBibtex([await readPaperExportMeta(unitDirAbs)])
   const units = await scanPaperLibrary(rootAbs, papersDirAbs)
   const metas = await Promise.all(units.map((unit) => metaForPaperBibtexExport(unit.dirAbs, unit.meta)))
   return generatePaperBibtex(metas)
@@ -505,7 +533,7 @@ async function importPaperBibtexUnlocked(
     })
     const unitDir = workspaceRelativeDir(rootAbs, created.unitDir)
     entries.push({ citeKey, ok: true, unitDir, workspaceRoot: rootAbs, meta: created.meta, reused: false })
-    existing.push({ dirAbs: created.unitDir, unitDir, meta: created.meta, workspaceRoot: rootAbs, group: '', hasPdf: false, hasNotes: true, interpretationCount: 0 })
+    existing.push({ dirAbs: created.unitDir, unitDir, meta: created.meta, workspaceRoot: rootAbs, group: '', hasPdf: false, hasNotes: false, interpretationCount: 0 })
     imported += 1
   }
   return { imported, skipped, entries }

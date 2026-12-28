@@ -134,6 +134,72 @@
   font-weight: 500;
 }
 
+.ds-input-waiting .ds-timeline-record-label {
+  color: var(--ds-status-warning);
+  font-weight: 500;
+}
+
+.ds-input-receipt {
+  min-width: 0;
+  container-type: inline-size;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.ds-input-receipt summary {
+  align-items: center;
+  min-height: 40px;
+  padding: 8px;
+  border-radius: 10px;
+  font-size: inherit;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ds-input-receipt summary::-webkit-details-marker { display: none; }
+.ds-input-receipt[open] .ds-timeline-record-pair,
+.ds-input-receipt:not([open]) .ds-input-receipt-title {
+  display: none;
+}
+
+.ds-input-receipt summary:hover { background: var(--ds-surface-hover); }
+.ds-input-receipt summary:focus-visible { outline: 2px solid var(--ds-accent); }
+.ds-input-receipt strong { color: var(--ds-text); font-weight: 600; }
+.ds-input-receipt small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ds-input-receipt[open] small svg:last-child { transform: rotate(180deg); }
+.ds-input-receipt time { font-variant-numeric: tabular-nums; }
+.ds-input-receipt dl {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  gap: 10px 15px;
+  margin: 2px 0 0 14px;
+  padding: 7px 14px 9px 19px;
+  border-left: 2px solid var(--ds-border-muted);
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+.ds-input-receipt dt, .ds-input-receipt-result time {
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+.ds-input-receipt dd { margin: 0; white-space: pre-wrap; }
+.ds-input-receipt-result { color: var(--ds-status-success); }
+.ds-input-receipt-result time { margin-left: 10px; }
+
+@container (max-width: 360px) {
+  .ds-input-receipt summary { gap: 4px; padding-inline: 0; }
+  .ds-input-receipt dl { grid-template-columns: minmax(0, 1fr); gap: 3px; padding-inline: 10px; }
+  .ds-input-receipt dt:not(:first-child) { margin-top: 6px; }
+  .ds-input-receipt small time { display: none; }
+}
+
 .ds-timeline-record-danger {
   color: var(--ds-status-danger);
 }

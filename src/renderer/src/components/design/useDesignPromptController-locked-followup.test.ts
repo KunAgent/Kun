@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesignTaskProfile } from '../../agent/design-task-profile'
+import { threadDocumentId } from '../../design/thread-whiteboard'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 import { useCodeCanvasDesignSurface } from '../../design/code-canvas-design-surface'
 import type { DesignDocument } from '../../design/design-types'
@@ -55,6 +56,33 @@ describe('useDesignPromptController locked follow-up', () => {
     useCanvasShapeStore.getState().resetDocument()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('keeps the current conversation document when a profile is selected without a cached view', async () => {
+    const id = threadDocumentId('thr_locked')
+    const board = { id: 'board', kind: 'canvas' as const, title: 'Board', createdAt: '', updatedAt: '',
+      relativePath: `.kun-design/${id}/board/canvas.json`, versions: [] }
+    const doc = { id, title: 'First design', order: 0, createdAt: '', updatedAt: '', artifacts: [board], activeArtifactId: board.id }
+    useDesignWorkspaceStore.setState({ workspaceRoot: '/workspace', documents: [doc], activeDocumentId: id,
+      artifacts: doc.artifacts, activeArtifactId: board.id, designIntentMode: 'modify', drawingCreationOpen: false,
+      drawingHistoryMutation: null, multiPageMode: false })
+    registryMock.getProvider.mockReturnValue({ getThreadDetail: vi.fn(async () => ({})) })
+    vi.mocked(submitDesignTurn).mockResolvedValue({ status: 'sent', target: 'canvas', clearAttachments: false })
+    const ensure = vi.fn(async () => 'thr_locked')
+    const controller = useDesignPromptController({
+      route: 'chat', runtimeConnection: 'ready', busy: false, workspaceRoot: '/workspace', expectedThreadId: 'thr_locked',
+      composerAttachments: [], attachmentUploadEnabled: true, composerReasoningEffort: 'auto', composerFastMode: false,
+      composerModelGroups: [], designContextSuppressedIds: new Set(), designHtmlElementContext: null,
+      setInput: vi.fn(), setAttachmentUploadError: vi.fn(), setError: vi.fn(), setDesignAssistantOpen: vi.fn(),
+      ensureDesignThreadForWorkspace: ensure, clearDesignHistory: vi.fn(), sendMessage: vi.fn(),
+      getAttachmentScope: () => 'chat', clearComposerAttachments: vi.fn(), clearHtmlElementContext: vi.fn()
+    })
+    await expect(controller.sendDesignPrompt('Refine the first screen', {
+      profileSelection: { outputMedium: 'html', target: 'web', preset: 'none' }
+    })).resolves.toBe(true)
+    expect(ensure).toHaveBeenCalledWith('/workspace', id)
+    expect(useDesignWorkspaceStore.getState().documents).toHaveLength(1)
+    expect(submitDesignTurn).toHaveBeenCalledWith(expect.objectContaining({ expectedThreadId: 'thr_locked' }))
   })
 
   it('reuses the authoritative lock instead of creating a new drawing', async () => {

@@ -25,6 +25,7 @@ import {
 import type { DesignArtifact } from '../../../design/design-types'
 import { DesignTargetToggle } from '../DesignTargetToggle'
 import { useDesignHtmlPreview } from '../DesignHtmlPreviewHost'
+import { PrototypeFlowReview, type FlowReviewHandle } from './PrototypeFlowReview'
 
 type WebviewNavigateEvent = Event & {
   url?: string
@@ -170,6 +171,7 @@ function PrototypePlayerOverlayInner({
   const [previewTarget, setPreviewTarget] = useState<DesignTarget>(() => normalizeDesignTarget(designTarget))
   const [viewportScale, setViewportScale] = useState(1)
   const viewportHostRef = useRef<HTMLDivElement | null>(null)
+  const flowReviewRef = useRef<FlowReviewHandle>(null)
   const wasOpenRef = useRef(false)
   const lastInitialCurrentIdRef = useRef<string | null>(null)
 
@@ -224,6 +226,7 @@ function PrototypePlayerOverlayInner({
   const preview = useDesignHtmlPreview({
     workspaceRoot,
     relativePath: currentArtifactPath,
+    allow3d: true,
     enabled: Boolean(open && workspaceRoot && currentArtifact),
     partition: 'kun-proto'
   })
@@ -307,8 +310,9 @@ function PrototypePlayerOverlayInner({
     [activeCurrentId, history, missingHref]
   )
 
-  const goBack = useCallback((steps = 1): void => {
+  const goBack = useCallback((steps = 1, fromPrototype = false): void => {
     const next = prototypePlayerGoBack({ currentId: activeCurrentId, history, missingHref }, steps)
+    if (fromPrototype) flowReviewRef.current?.route('back', history.length ? next.currentId ?? undefined : undefined)
     setHistory([...next.history])
     setMissingHref(next.missingHref)
     setCurrentId(next.currentId)
@@ -351,13 +355,16 @@ function PrototypePlayerOverlayInner({
       const backSteps = prototypeBackNavigationSteps(navigationUrl)
       if (backSteps !== null) {
         ;(event as WebviewNavigateEvent).preventDefault?.()
-        goBack(backSteps)
+        goBack(backSteps, true)
         return
       }
       const target = resolvePrototypeNavigationTarget(navigationUrl, fileUrl, links)
       const capturedHref = extractPrototypeNavigationHref(navigationUrl) ?? extractPrototypeHashRouteHref(navigationUrl)
       if (!target && !capturedHref) return
       ;(event as WebviewNavigateEvent).preventDefault?.()
+      // Only navigation from the guest is evidence. Sidebar shortcuts must not
+      // make a missing prototype transition appear to work.
+      flowReviewRef.current?.route('navigate', target?.targetArtifactId)
       if (target) {
         goTo(target.targetArtifactId)
         return
@@ -468,7 +475,7 @@ function PrototypePlayerOverlayInner({
             <button
               type="button"
               onClick={openInBrowser}
-              disabled={!currentArtifactPath}
+              disabled={!currentArtifactPath || preview.state.is3d}
               className="flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-40"
               title={t('designPrototypeOpenBrowser', 'Open in browser')}
               aria-label={t('designPrototypeOpenBrowser', 'Open in browser')}
@@ -518,7 +525,15 @@ function PrototypePlayerOverlayInner({
             </div>
           </div>
         </main>
-        <aside className="flex w-[270px] shrink-0 flex-col border-l border-ds-border bg-white/90 p-3 dark:bg-ds-card/88">
+        <aside className="flex w-[270px] shrink-0 flex-col overflow-y-auto border-l border-ds-border bg-white/90 p-3 dark:bg-ds-card/88">
+          <PrototypeFlowReview
+            key={workspaceRoot}
+            ref={flowReviewRef}
+            currentId={activeCurrentId}
+            path={currentArtifactPath}
+            screens={htmlArtifacts}
+            preview={preview}
+          />
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ds-faint">
             <Layers3 className="h-3.5 w-3.5" strokeWidth={1.8} />
             <span>{t('designPrototypeAllScreens', 'All screens')}</span>
@@ -526,7 +541,7 @@ function PrototypePlayerOverlayInner({
               {htmlArtifacts.length}
             </span>
           </div>
-          <div className="mb-3 flex max-h-48 min-h-0 flex-col gap-1 overflow-y-auto border-b border-ds-border pb-3">
+          <div className="mb-3 flex max-h-48 min-h-14 flex-col gap-1 overflow-y-auto border-b border-ds-border pb-3">
             {htmlArtifacts.map((artifact) => {
               const active = artifact.id === activeCurrentId
               return (
@@ -579,7 +594,7 @@ function PrototypePlayerOverlayInner({
               </button>
             </div>
           ) : null}
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+          <div className="flex min-h-16 flex-1 flex-col gap-1 overflow-y-auto">
             {links.length > 0 ? (
               links.map((link) => (
                 <button

@@ -27,6 +27,8 @@ export type BashSession = {
   error?: string
   stopRequested: boolean
   finalized: boolean
+  finishCapture?: () => Promise<void>
+  stdinError?: Error
   finalization?: Promise<void>
   settlement?: Promise<void>
   stopCleanup?: Promise<void>
@@ -42,6 +44,7 @@ export type BashPayload = {
   exit_code: number | null
   output: string
   full_output_path?: string | null
+  output_truncated?: boolean
   truncation?: null | {
     total_lines: number
     output_lines: number

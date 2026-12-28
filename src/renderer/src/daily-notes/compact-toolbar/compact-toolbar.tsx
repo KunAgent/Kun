@@ -1,5 +1,5 @@
 import './compact-toolbar.css'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle, BookOpen, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight,
   Cloud, CloudCheck, CloudOff, Ellipsis, LayoutGrid, List, ListChecks, Maximize2, Minimize2,
@@ -11,6 +11,8 @@ import {
 } from './cloud-status'
 import { compactToolbarCopy } from './copy'
 import { SyncStatusPopover } from './sync-status-popover'
+
+export const TaskBar = createContext<{ title: ReactNode; tail: ReactNode } | null>(null)
 
 export type CompactToolbarViewMode = 'page' | 'quadrants' | 'calendar'
 
@@ -67,7 +69,8 @@ export function CompactToolbar({
   const { toolbar: copy } = compactToolbarCopy(locale)
   const pinLabel = pinned ? copy.unpin : copy.pin
   const isToday = selectedDay === today
-  const showDate = !detailOpen && (originalOpen || viewMode !== 'calendar')
+  const bar = useContext(TaskBar)
+  const showDate = !detailOpen && (bar || originalOpen || viewMode !== 'calendar')
   const localMessage = localSaveLabel(localSave, locale)
   const showLocal = localSave !== 'idle' && (originalOpen || localSave !== 'saved')
   const modes = [
@@ -81,14 +84,14 @@ export function CompactToolbar({
 
   return (
     <section className={'compact-notes-toolbar ct-compact' + (surface === 'docked' ? ' is-docked' : '')}
-      data-surface={surface} data-phase={buildCloudView(cloud, cloudCapabilities, locale).phase} aria-label={copy.toolbarLabel}>
+      data-agenda={bar ? true : undefined} data-surface={surface} data-phase={buildCloudView(cloud, cloudCapabilities, locale).phase} aria-label={copy.toolbarLabel}>
       <header className="ct-chrome">
         <div className="ct-sections" role="group" aria-label={copy.sectionGroup}>
           <button type="button" aria-label={copy.tasks} title={copy.tasks} aria-pressed={!originalOpen}
             disabled={busy || !onSelectView} onClick={() => onSelectView?.('page')}>
             <SquareCheckBig size={15} aria-hidden /> <span>{copy.tasks}</span>
           </button>
-          <button type="button" data-note-original aria-label={copy.notes} title={copy.notes} aria-pressed={originalOpen}
+          <button type="button" data-note-original className="note-open-original" aria-label={copy.notes} title={copy.notes} aria-pressed={originalOpen}
             disabled={busy || (!originalOpen && !onOpenOriginalNote)} onClick={originalOpen ? undefined : onOpenOriginalNote}>
             <BookOpen size={15} aria-hidden /> <span>{copy.notes}</span>
           </button>
@@ -136,6 +139,7 @@ export function CompactToolbar({
       </header>
 
       {showDate && <div className="ct-date-row" data-today={isToday}>
+        {bar ? bar.title : <>
         {isToday && <span className="ct-today-heading" aria-current="date">{copy.today}</span>}
         <div className="ct-date-slot">
           {datePicker ?? (onChooseDate ? (
@@ -158,6 +162,7 @@ export function CompactToolbar({
             <ChevronRight size={16} aria-hidden />
           </button>}
         </div>
+        </>}
         {more}
       </div>}
 
@@ -169,6 +174,7 @@ export function CompactToolbar({
               <Icon size={16} aria-hidden /> <span>{label}</span>
             </button>
           ))}
+          {bar?.tail}
         </div>
       )}
       {!detailOpen && showLocal && (

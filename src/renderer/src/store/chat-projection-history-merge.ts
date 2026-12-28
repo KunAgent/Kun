@@ -1,3 +1,5 @@
+import { isRemoteAnswer } from '../agent/user-input-receipt'
+import { reconcileUserInput } from './user-input-resolution'
 import { mergeChatBlocks } from '../agent/kun-mapper'
 import { orderSourceHistoryBlocks } from '../agent/source-history-order'
 import type { ChatBlock } from '../agent/types'
@@ -39,8 +41,15 @@ export function prependOlderHistoryBlocks(
     const existing = currentNonToolById.get(block.id)
     if (existing) {
       relocatedNonToolIds.add(block.id)
-      if (existing.kind === 'user' && block.kind === 'user' && block.meta?.turnChangedPaths && !existing.meta?.turnChangedPaths) {
-        nextOlder.push({ ...existing, meta: { ...existing.meta, turnChangedPaths: block.meta.turnChangedPaths } })
+      if (existing.kind === 'user_input' && block.kind === 'user_input') {
+        nextOlder.push(reconcileUserInput(block, existing))
+      } else if (existing.kind === 'user' && block.kind === 'user' && (
+        (block.meta?.turnChangedPaths && !existing.meta?.turnChangedPaths) || (block.meta?.ultra && !existing.meta?.ultra)
+      )) {
+        const { turnChangedPaths, ultra } = block.meta
+        nextOlder.push({ ...existing, meta: {
+          ...(turnChangedPaths ? { turnChangedPaths } : {}), ...(ultra ? { ultra } : {}), ...existing.meta
+        } })
       } else {
         nextOlder.push(existing)
       }
@@ -117,6 +126,14 @@ export function mergePaginatedHistoryBlocks(input: {
   incomingHasMore: boolean
   incomingCursor: string | null | undefined
 }): MergedPaginatedHistory {
+  const receipts = new Map(input.current.filter(isRemoteAnswer).map((block) => [block.id, block]))
+  if (receipts.size) {
+    input = { ...input, incoming: input.incoming.map((block) => {
+      const current = receipts.get(block.id)
+      return current?.kind === 'user_input' && block.kind === 'user_input'
+        ? reconcileUserInput(current, block) : block
+    }) }
+  }
   const incomingCursor = input.incomingCursor ?? null
   if (!input.incomingHasMore || input.current.length === 0 || input.incoming.length === 0) {
     return {

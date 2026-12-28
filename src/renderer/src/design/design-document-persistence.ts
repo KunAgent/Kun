@@ -6,6 +6,8 @@
  * and recovered by scanning each 设计稿 dir on rehydrate. Presence of this file
  * also marks "the legacy → nested migration has run" (see the store).
  */
+import type { WorkspaceFileWriteResult } from '@shared/workspace-file'
+import { wasDesignDocumentRemoved, wasDesignFolderRemoved } from './design-workspace-registry'
 import type { DesignDocument, DesignWorkspaceFolder } from './design-types'
 import {
   canvasEnginePersistField,
@@ -187,9 +189,56 @@ type PendingDocumentsIndex = {
 
 const pendingDocumentsIndexes = new Map<string, PendingDocumentsIndex>()
 
+// The store is a projection, not an instruction to delete unknown rows. An
+// old window may still have a debounced save pending when another window adds
+// a drawing. Only explicit removals may discard disk-only documents/folders.
+function mergeIndexSnapshot(workspaceRoot: string, content: string, current: string): string {
+  const local = JSON.parse(content) as DesignDocumentsIndex
+  const disk = JSON.parse(current) as DesignDocumentsIndex
+  if (!Array.isArray(disk?.documents)) throw new Error('Invalid Design index.')
+  const ids = new Set(local.documents.map(doc => doc.id))
+  const folders = local.folders ?? []
+  const folderIds = new Set(folders.map(folder => folder.id))
+  const added = disk.documents.filter(doc => !ids.has(doc.id) && !wasDesignDocumentRemoved(workspaceRoot, doc.id))
+  for (const folder of normalizeDesignWorkspaceFolders(disk.folders)) {
+    if (!folderIds.has(folder.id) && !wasDesignFolderRemoved(workspaceRoot, folder.id)) folders.push(folder)
+  }
+  local.documents.push(...added)
+  if (folders.length) {
+    local.version = 2
+    local.folders = folders
+  }
+  if (!local.activeDocumentId && added.length) local.activeDocumentId = disk.activeDocumentId ?? added[0].id
+  return `${JSON.stringify(local, null, 2)}\n`
+}
+
 function writeDocumentsIndex(workspaceRoot: string, content: string): Promise<void> {
-  return writeDesignWorkspaceFile({ path: documentsIndexPath(), workspaceRoot, content })
-    .then(() => undefined)
+  const api = typeof window === 'undefined' ? undefined : window.kunGui
+  const path = documentsIndexPath()
+  if (!api?.readWorkspaceFile || !api.createWorkspaceFile) {
+    return writeDesignWorkspaceFile({ path, workspaceRoot, content }).then(() => undefined)
+  }
+  // Read inside the same per-file queue as the write, not when scheduling
+  // the debounce. Retry a competing create/save against the new snapshot.
+  const save = async (): Promise<WorkspaceFileWriteResult> => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const read = await api.readWorkspaceFile({ workspaceRoot, path })
+      if (!read.ok) {
+        if (read.code !== 'not_found') return { ok: false, message: read.message }
+        const result = await api.createWorkspaceFile({ workspaceRoot, path, content })
+        if (result.ok) return { ok: true, path: result.path, savedAt: result.createdAt }
+        if (result.code === 'already_exists') continue
+        return { ok: false, message: result.message }
+      }
+      if (read.truncated || read.mtimeMs === undefined) return { ok: false, message: 'Incomplete Design index.' }
+      const merged = mergeIndexSnapshot(workspaceRoot, content, read.content)
+      if (merged === read.content) return { ok: true, path, savedAt: new Date().toISOString() }
+      const result = await api.writeWorkspaceFile({ workspaceRoot, path, content: merged, expectedMtimeMs: read.mtimeMs })
+      if (result.ok || result.code !== 'modified_on_disk') return result
+    }
+    return { ok: false, message: 'Design index changed during save. Please retry.' }
+  }
+  return writeDesignWorkspaceFile({ path, workspaceRoot, content }, { writeWorkspaceFile: save }).then(() => undefined)
 }
 
 function flushPendingDocumentsIndex(workspaceRoot: string): Promise<void> {

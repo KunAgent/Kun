@@ -6,14 +6,17 @@ import {
   normalizeDesignTarget,
   type DesignTarget
 } from './design-context'
-import type { DesignArtifact } from './design-types'
+import { designArtifactVersionLabel, type DesignArtifact } from './design-types'
+import { otherBoardPage, resolveBoardReview } from './canvas/board-review'
 
 export type DesignComposerContext = {
   id: string
-  kind: 'design-target' | 'html-artifact' | 'html-screen-frame' | 'html-element' | 'svg-artifact' | 'svg-artifact-frame' | 'canvas-selection' | 'extension-context' | 'dev-preview-element' | 'dev-preview-issue' | 'document-quote' | 'message-quote' | 'terminal-output' | 'tray-reference' | 'prompt-tag'
+  kind: 'design-target' | 'board-reference' | 'html-artifact' | 'html-screen-frame' | 'html-element' | 'svg-artifact' | 'svg-artifact-frame' | 'canvas-selection' | 'extension-context' | 'dev-preview-element' | 'dev-preview-issue' | 'document-quote' | 'message-quote' | 'terminal-output' | 'tray-reference' | 'prompt-tag'
   label: string
   detail?: string
   removable?: boolean
+  versionLabel?: string
+  reviewKey?: 'canvasNavPending' | 'canvasNavAccepted' | 'canvasNavAcceptedDirection' | 'canvasNavAcceptedReference' | 'canvasNavArchived' | 'designEvidence_missing'
   quote?: {
     text: string
     pageStart: number
@@ -91,6 +94,22 @@ export type DesignComposerContextTarget =
       selectedShapes: CanvasShape[]
     }
 
+function pageLabel(doc: CanvasDocument | undefined, frame: CanvasShape | undefined, label: string): string {
+  const page = doc && frame && otherBoardPage(doc, frame)
+  return page ? `${page} · ${label}` : label
+}
+
+function chipReview(shape: CanvasShape | undefined, artifact?: DesignArtifact): Pick<DesignComposerContext, 'versionLabel' | 'reviewKey'> {
+  const review = shape ? resolveBoardReview(shape, artifact) : undefined
+  if (review?.missing) return { reviewKey: 'designEvidence_missing', versionLabel: shape?.embeddedArtifact?.versionId }
+  const version = review?.version ?? artifact?.versions.find(v => v.relativePath === artifact.relativePath)
+  const status = review?.status
+  return {
+    ...(version && artifact ? { versionLabel: designArtifactVersionLabel(version, artifact.versions.length - artifact.versions.indexOf(version)) } : {}),
+    ...(shape ? { reviewKey: status === 'direction' ? 'canvasNavAcceptedDirection' : status === 'accepted' ? 'canvasNavAccepted' : status === 'archived' ? 'canvasNavArchived' : 'canvasNavPending' } : {})
+  }
+}
+
 export function resolveDesignComposerContextTargets(input: {
   artifacts: readonly DesignArtifact[]
   activeArtifactId: string | null
@@ -106,31 +125,20 @@ export function resolveDesignComposerContextTargets(input: {
     const selectedShapes = Array.from(selectedIds)
       .map((id) => canvasDocument.objects[id])
       .filter((shape): shape is CanvasShape => Boolean(shape))
-    if (selectedShapes.length === 1 && isHtmlFrame(selectedShapes[0])) {
-      const target = resolveDesignComposerScreenFrameTarget({
-        artifacts,
-        canvasDocument,
-        shapeId: selectedShapes[0].id,
-        suppressedIds
-      })
-      if (target) return [target]
-    }
-    if (selectedShapes.length === 1 && isSvgFrame(selectedShapes[0])) {
-      const target = resolveDesignComposerSvgFrameTarget({
-        artifacts,
-        canvasDocument,
-        shapeId: selectedShapes[0].id,
-        suppressedIds
-      })
-      if (target) return [target]
+    const only = selectedShapes.length === 1 ? selectedShapes[0] : undefined
+    if (only && (isHtmlFrame(only) || isSvgFrame(only))) {
+      const resolve = isHtmlFrame(only) ? resolveDesignComposerScreenFrameTarget : resolveDesignComposerSvgFrameTarget
+      const target = resolve({ artifacts, canvasDocument, shapeId: only.id })
+      // A removed file must not reappear as a generic canvas selection.
+      if (target) return suppressedIds.has(target.chip.id) ? [] : [target]
     }
     if (selectedShapes.length > 0) {
       const sortedIds = selectedShapes.map((shape) => shape.id).sort()
-      const only = selectedShapes.length === 1 ? selectedShapes[0] : null
       const chip = {
+        ...(only && (only.type === 'frame' || only.type === 'image') ? chipReview(only) : {}),
         id: `canvas-selection:${sortedIds.join(',')}`,
         kind: 'canvas-selection' as const,
-        label: only ? only.name : `${selectedShapes.length} selected layers`,
+        label: only ? pageLabel(canvasDocument, only, only.name) : [...new Set(selectedShapes.map(s => otherBoardPage(canvasDocument, s)).filter(Boolean)), `${selectedShapes.length} selected layers`].join(' · '),
         detail: only
           ? `${only.type} - ${Math.round(only.width)} x ${Math.round(only.height)}`
           : active.title,
@@ -144,10 +152,12 @@ export function resolveDesignComposerContextTargets(input: {
   }
 
   if (active?.kind === 'html') {
+    const frame = currentArtifactFrame(canvasDocument, active)
     const chip = {
       id: `html-artifact:${active.id}`,
       kind: 'html-artifact' as const,
-      label: active.title,
+      ...chipReview(frame, active),
+      label: pageLabel(canvasDocument, frame, active.title),
       detail: active.relativePath,
       removable: true
     }
@@ -155,10 +165,12 @@ export function resolveDesignComposerContextTargets(input: {
   }
 
   if (active?.kind === 'svg') {
+    const frame = currentArtifactFrame(canvasDocument, active)
     const chip = {
       id: `svg-artifact:${active.id}`,
       kind: 'svg-artifact' as const,
-      label: active.title,
+      ...chipReview(frame, active),
+      label: pageLabel(canvasDocument, frame, active.title),
       detail: active.relativePath,
       removable: true
     }
@@ -166,6 +178,18 @@ export function resolveDesignComposerContextTargets(input: {
   }
 
   return []
+}
+
+export function currentArtifactFrame(doc: CanvasDocument, artifact: DesignArtifact): CanvasShape | undefined {
+  let fallback: CanvasShape | undefined
+  for (const shape of Object.values(doc.objects)) {
+    if (shape.type !== 'frame' || embeddedArtifactOf(shape)?.id !== artifact.id) continue
+    const { version, missing } = resolveBoardReview(shape, artifact)
+    if (missing || (version && version.relativePath !== artifact.relativePath)) continue
+    if (shape.visible && !otherBoardPage(doc, shape)) return shape
+    fallback ??= shape
+  }
+  return fallback
 }
 
 export function resolveDesignComposerSvgFrameTarget(input: {
@@ -179,12 +203,16 @@ export function resolveDesignComposerSvgFrameTarget(input: {
   const shape = input.canvasDocument.objects[shapeId]
   const reference = shape ? embeddedArtifactOf(shape) : null
   if (!shape || !isSvgFrame(shape) || reference?.kind !== 'svg') return null
-  const artifact = input.artifacts.find((item) => item.id === reference.id)
-  if (artifact?.kind !== 'svg') return null
+  const source = input.artifacts.find((item) => item.id === reference.id)
+  if (source?.kind !== 'svg') return null
+  const { version, missing } = resolveBoardReview(shape, source)
+  if (missing) return null
+  const artifact = version ? { ...source, relativePath: version.relativePath } : source
   const chip = {
+    ...chipReview(shape, source),
     id: `svg-artifact-frame:${shape.id}:${artifact.id}`,
     kind: 'svg-artifact-frame' as const,
-    label: artifact.title || shape.name,
+    label: pageLabel(input.canvasDocument, shape, artifact.title || shape.name),
     detail: `${Math.round(shape.width)} x ${Math.round(shape.height)} - ${artifact.relativePath}`,
     removable: true
   }
@@ -203,12 +231,17 @@ export function resolveDesignComposerScreenFrameTarget(input: {
   if (!shapeId) return null
   const shape = input.canvasDocument.objects[shapeId]
   if (!shape || !isHtmlFrame(shape)) return null
-  const artifact = input.artifacts.find((item) => item.id === shape.htmlArtifactId)
-  if (artifact?.kind !== 'html') return null
+  const reference = embeddedArtifactOf(shape)
+  const source = input.artifacts.find((item) => item.id === reference?.id)
+  if (source?.kind !== 'html') return null
+  const { version, missing } = resolveBoardReview(shape, source)
+  if (missing) return null
+  const artifact = version ? { ...source, relativePath: version.relativePath } : source
   const chip = {
+    ...chipReview(shape, source),
     id: `html-screen-frame:${shape.id}:${artifact.id}`,
     kind: 'html-screen-frame' as const,
-    label: artifact.title || shape.name,
+    label: pageLabel(input.canvasDocument, shape, artifact.title || shape.name),
     detail: `${Math.round(shape.width)} x ${Math.round(shape.height)} - ${artifact.relativePath}`,
     removable: true
   }
@@ -220,10 +253,17 @@ export function resolveDesignComposerScreenFrameTarget(input: {
 export function designHtmlElementContextTarget(input: {
   artifacts: readonly DesignArtifact[]
   element: DesignHtmlElementContext
+  canvasDocument?: CanvasDocument
   suppressedIds?: ReadonlySet<string>
 }): DesignComposerContextTarget | null {
-  const artifact = input.artifacts.find((item) => item.id === input.element.artifactId)
-  if (artifact?.kind !== 'html') return null
+  const source = input.artifacts.find((item) => item.id === input.element.artifactId)
+  if (source?.kind !== 'html') return null
+  const frame = input.element.frameId ? input.canvasDocument?.objects[input.element.frameId] : undefined
+  const review = frame ? resolveBoardReview(frame, source) : undefined
+  if (review?.missing) return null
+  const path = review?.version?.relativePath ?? input.element.artifactRelativePath
+  if (path && path !== source.relativePath && !source.versions.some(v => v.relativePath === path)) return null
+  const artifact = path ? { ...source, relativePath: path } : source
   const text = input.element.text.trim()
   const fallbackTag = input.element.tagName.toLowerCase()
   const label =
@@ -234,7 +274,8 @@ export function designHtmlElementContextTarget(input: {
       ? `html-element:${input.element.artifactId}:${input.element.frameId}:${input.element.selector}`
       : `html-element:${input.element.artifactId}:${input.element.selector}`,
     kind: 'html-element' as const,
-    label,
+    ...chipReview(frame, artifact),
+    label: pageLabel(input.canvasDocument, frame, label),
     detail: input.element.path?.length ? input.element.path.join(' / ') : input.element.selector,
     removable: true
   }
@@ -302,6 +343,7 @@ export function resolveDesignComposerContextViewTargets(input: {
     ? designHtmlElementContextTarget({
         artifacts: input.artifacts,
         element: input.htmlElementContext,
+        canvasDocument: input.canvasDocument,
         suppressedIds: input.suppressedIds
       })
     : null

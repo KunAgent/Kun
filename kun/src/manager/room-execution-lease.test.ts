@@ -12,13 +12,13 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function fixture(responses: Response[]) {
+function fixture(responses: Array<Response | (() => Response)>) {
   vi.useFakeTimers()
   const fetchMock = vi.fn(async (url: string) => {
     if (url.endsWith('/release')) return Response.json({ released: true })
     const response = responses.shift()
     if (!response) throw new Error('Unexpected Manager request: ' + url)
-    return response
+    return typeof response === 'function' ? response() : response
   })
   vi.stubGlobal('fetch', fetchMock)
   const lease = new RoomExecutionLease({ manager, flavor: 'production', instanceId: 'runtime' })
@@ -80,7 +80,7 @@ describe('Room coordinator admission readiness', () => {
   })
 
   it('outlasts a dead previous owner whose lease only expires after its full TTL', async () => {
-    const { lease } = fixture([...Array.from({ length: 4 }, () => response(false)), response(true)])
+    const { lease } = fixture([...Array.from({ length: 4 }, () => response(false)), () => response(true)])
     await lease.start()
     const settled = vi.fn()
     const admitted = lease.waitForOwnership().then(settled)

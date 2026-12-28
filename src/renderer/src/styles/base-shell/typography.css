@@ -1,0 +1,52 @@
+/* Desktop type scale at 100% (16px root). Body zoom already applies the user's
+   UI scale. Keep family, emphasis and status color independent of text size. */
+:root {
+  --kun-type-display: 1.625rem;
+  --kun-type-title: 1.3125rem;
+  --kun-type-heading: 1.125rem;
+  --kun-type-reading: 1rem;
+  --kun-type-body: 0.9375rem;
+  --kun-type-ui: 0.875rem;
+  --kun-type-secondary: 0.8125rem;
+  --kun-type-caption: 0.75rem;
+  --kun-type-micro: 0.6875rem;
+
+  --kun-leading-display: 1.3;
+  --kun-leading-title: 1.4;
+  --kun-leading-heading: 1.45;
+  --kun-leading-reading: 1.7;
+  --kun-leading-body: 1.55;
+  --kun-leading-ui: 1.45;
+  --kun-leading-secondary: 1.5;
+  --kun-leading-caption: 1.4;
+  --kun-leading-micro: 1.35;
+
+  --kun-reading-measure: 43rem;
+}
+
+/* Use these pairs in controls and process rows. Do not reset font-family,
+   tabular numbers, or the weight of selected/unread text with a font shorthand. */
+.ds-type-body {
+  font-size: var(--kun-type-body);
+  line-height: var(--kun-leading-body);
+}
+
+.ds-type-ui {
+  font-size: var(--kun-type-ui);
+  line-height: var(--kun-leading-ui);
+}
+
+.ds-type-secondary {
+  font-size: var(--kun-type-secondary);
+  line-height: var(--kun-leading-secondary);
+}
+
+.ds-type-caption {
+  font-size: var(--kun-type-caption);
+  line-height: var(--kun-leading-caption);
+}
+
+.ds-type-micro {
+  font-size: var(--kun-type-micro);
+  line-height: var(--kun-leading-micro);
+}

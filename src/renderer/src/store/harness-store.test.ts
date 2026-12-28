@@ -1,8 +1,11 @@
 import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
+import { rendererRuntimeClient } from '../agent/runtime-client'
+import { watchLocalAgentCatalog, rescanLocalAgents } from './local-agent-discovery'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import {
   hydrateHarnessSessionState,
+  warmHarnessReadiness,
   loadHarnesses,
   loadHarnessModels,
   receiveHarnessSessionState,
@@ -19,6 +22,7 @@ import {
 
 const provider = vi.hoisted(() => ({
   listHarnesses: vi.fn(),
+  probeHarness: vi.fn(),
   listHarnessModels: vi.fn()
 }))
 
@@ -78,6 +82,100 @@ describe('harness-store loadHarnesses polling', () => {
   afterEach(() => {
     resetHarnessPolling()
     vi.useRealTimers()
+  })
+
+  it('only warms a uniquely authorized current desktop profile and never posts prompt data', async () => {
+    const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockResolvedValue({ ok: true, status: 202, body: '{}' })
+    vi.stubGlobal('window', { kunGui: { runtimeRequest: request } })
+    try {
+      const selected = row('codex')
+      const profile = { credentialMode: 'native-login', harnessId: 'codex' } as const
+      useHarnessStore.setState({ rows: [selected] })
+      warmHarnessReadiness('not-listed', profile)
+      warmHarnessReadiness('codex', { ...profile, providerId: 'another' })
+      useHarnessStore.setState({ rows: [{ ...selected, enabledProfiles: [profile, { ...profile, providerId: 'another' }] }] })
+      warmHarnessReadiness('codex', profile)
+      useHarnessStore.setState({ rows: [{ ...selected, enabled: false }] })
+      warmHarnessReadiness('codex', profile)
+      expect(request).not.toHaveBeenCalled()
+      useHarnessStore.setState({ rows: [{ ...selected, enabled: true, enabledProfiles: [profile] }] })
+      warmHarnessReadiness('codex', profile)
+      warmHarnessReadiness('codex', profile)
+      await Promise.resolve()
+      expect(request).toHaveBeenCalledExactlyOnceWith('/v1/harnesses/codex/warm', 'POST', '{}')
+    } finally { request.mockRestore(); vi.unstubAllGlobals() }
+  })
+
+  it('keeps a restored picker entry visible and reads the new verification after an in-flight list and a slow warm', async () => {
+    const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockResolvedValue({ ok: true, status: 202, body: '{"checking":true}' })
+    vi.stubGlobal('window', { kunGui: { runtimeRequest: request } })
+    try {
+      const cached = row('opencode')
+      const live = row('opencode')
+      const verifiedUntil = new Date(Date.now() + 60_000).toISOString()
+      live.readyProfiles![0].verifiedUntil = verifiedUntil
+      let resolveList!: (rows: AdeHarnessRow[]) => void
+      provider.listHarnesses.mockImplementationOnce(() => new Promise(resolve => { resolveList = resolve }))
+        .mockResolvedValueOnce([{ ...cached, readinessRefreshing: true }])
+        .mockResolvedValueOnce([live])
+      useHarnessStore.setState({ rows: [cached] })
+      const firstList = loadHarnesses(false)
+      warmHarnessReadiness('opencode', cached.enabledProfiles![0])
+      await vi.advanceTimersByTimeAsync(0)
+      resolveList([cached]); await firstList
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useHarnessStore.getState().rows[0].readyProfiles).toHaveLength(1)
+      expect(useHarnessStore.getState().rows[0].status.detecting).toBeFalsy()
+      expect(provider.listHarnesses).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(HARNESS_DETECTING_POLL_MS * 3)
+      expect(useHarnessStore.getState().rows[0].readyProfiles?.[0].verifiedUntil).toBe(verifiedUntil)
+      expect(provider.listHarnesses).toHaveBeenCalledTimes(3)
+      for (const [options] of provider.listHarnesses.mock.calls) expect(options.cachedOnly).toBe(true)
+      expect(request).toHaveBeenCalledExactlyOnceWith('/v1/harnesses/opencode/warm', 'POST', '{}')
+    } finally { request.mockRestore(); vi.unstubAllGlobals() }
+  })
+
+  it('only scans a visible desktop at startup and on stale attention, and removes listeners', async () => {
+    const win = Object.assign(new EventTarget(), { kunGui: { runtimeRequest: vi.fn(), isRemoteWeb: true } })
+    const doc = Object.assign(new EventTarget(), { hidden: false })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    provider.listHarnesses.mockResolvedValue([])
+    try {
+      expect(watchLocalAgentCatalog()).toBeUndefined()
+      expect(provider.listHarnesses).not.toHaveBeenCalled()
+      win.kunGui.isRemoteWeb = false
+      const stop = watchLocalAgentCatalog()!
+      expect(provider.listHarnesses).toHaveBeenCalledWith(expect.objectContaining({ cachedOnly: true }))
+      win.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(0)
+      win.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(HARNESS_CATALOG_TTL_MS)
+      doc.hidden = true
+      win.dispatchEvent(new Event('focus'))
+      expect(provider.listHarnesses).toHaveBeenCalledTimes(1)
+      doc.hidden = false
+      doc.dispatchEvent(new Event('visibilitychange'))
+      win.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(HARNESS_CATALOG_TTL_MS)
+      stop()
+      win.dispatchEvent(new Event('focus'))
+      doc.dispatchEvent(new Event('visibilitychange'))
+      expect(provider.listHarnesses).toHaveBeenCalledTimes(2)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('a manual rescan probes a cached miss, not hidden, custom or already usable Agents', async () => {
+    const missing = row('codex', { installed: 'no' })
+    missing.definition.builtin = true
+    const hidden = row('antigravity', { installed: 'no' })
+    hidden.definition.builtin = true
+    const ready = row('claude-code')
+    ready.definition.builtin = true
+    provider.listHarnesses.mockResolvedValue([row('codex')])
+    await rescanLocalAgents([missing, hidden, ready, row('custom', { installed: 'no' })], ['antigravity'])
+    expect(provider.probeHarness).toHaveBeenCalledExactlyOnceWith('codex')
+    expect(useHarnessStore.getState().rows[0]?.status.installed).toBe('yes')
   })
 
   it('passes waitMs through to the provider list request', async () => {
@@ -327,6 +425,24 @@ describe('harnessRowUnavailableCode', () => {
 })
 
 describe('harnessRowRunsTurns', () => {
+  it('keeps structured CLI selections and the Muse terminal path through settings normalization', async () => {
+    const { normalizeKunHarnessSettings } = await import('@shared/app-settings-kun-harness')
+    const { harnessDisplayNames } = await import('../lib/harness-display-name')
+    const { harnessRowAvailable, harnessRowRunsTurns } = await import('./harness-store')
+    const ids = ['gemini-cli', 'qwen-code', 'kiro', 'muse', 'kilo-code', 'auggie']
+    const settings = normalizeKunHarnessSettings({ agentOrder: ids, binaryPaths: { muse: '/tools/muse' } })
+    expect(settings.agentOrder).toEqual(ids)
+    expect(settings.providers.muse?.command).toBe('/tools/muse')
+    expect(harnessDisplayNames(ids, [])).toBe('Gemini CLI, Qwen Code, Kiro CLI, Muse Code, Kilo Code, Auggie')
+    for (const id of ids) {
+      const agent = row(id)
+      if (id === 'muse') agent.definition.terminal = { argv: [] }
+      expect(harnessRowRunsTurns(agent)).toBe(true)
+      expect(harnessRowAvailable({ ...agent, readyProfiles: [] })).toBe(false)
+      expect(harnessRowAvailable(agent)).toBe(true)
+    }
+  })
+
   it('excludes terminal-only rows from turn pickers', async () => {
     const { harnessRowRunsTurns } = await import('./harness-store')
     const terminalRow = row('zed-shell')

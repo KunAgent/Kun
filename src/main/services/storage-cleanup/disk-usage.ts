@@ -29,23 +29,32 @@ function duBytes(path: string): Promise<number | null> {
   })
 }
 
-export async function walkBytes(root: string, concurrency = 16): Promise<number> {
+/** Ordinary storage scans are best effort. A before/after comparison must reject partial totals. */
+export async function walkBytes(root: string, concurrency = 16, options: { strict?: boolean; signal?: AbortSignal } = {}): Promise<number> {
   let total = 0
-  const queue: string[] = [root]
-  const worker = async (): Promise<void> => {
-    for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
-      const info = await lstat(path).catch(() => null)
-      if (!info) continue
-      if (info.isDirectory()) {
-        const names = await readdir(path).catch(() => [] as string[])
-        for (const name of names) queue.push(join(path, name))
-      } else if (info.isFile()) {
-        total += info.size
-      }
+  const queue = [root]
+  const visit = async (path: string): Promise<void> => {
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (options.strict && !(path === root && error.code === 'ENOENT')) throw error
+      return null
+    })
+    if (!info) return
+    if (info.isDirectory()) {
+      const names = await readdir(path).catch(error => {
+        if (options.strict) throw error
+        return []
+      })
+      for (const name of names) queue.push(join(path, name))
+    } else if (info.isFile()) {
+      total += info.size
+    } else if (options.strict) {
+      throw new Error('Unexpected entry in cache directory')
     }
   }
-  // Workers drain a shared queue; rerun until no directory expansion is left.
-  while (queue.length > 0) await Promise.all(Array.from({ length: concurrency }, worker))
+  while (queue.length) {
+    options.signal?.throwIfAborted()
+    await Promise.all(queue.splice(-concurrency).map(visit))
+  }
   return total
 }
 

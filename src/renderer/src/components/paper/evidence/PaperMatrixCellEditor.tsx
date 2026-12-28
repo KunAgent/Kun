@@ -5,7 +5,8 @@ import type { PaperEvidence, PaperMatrixCell, PaperMatrixPatch } from '@shared/p
 import { inspectPaperEvidence } from '../../../paper/paper-evidence-actions'
 import { evidenceButton, evidenceInput, evidencePrimaryButton } from './PaperEvidencePane'
 
-export function PaperMatrixCellEditor({ workspaceRoot, cell, evidence, onSave, onClose }: {
+export function PaperMatrixCellEditor({ workspaceRoot, cell, evidence, onSave, onClose, onSource }: {
+  onSource?: (item: PaperEvidence) => Promise<void>
   workspaceRoot: string
   cell: PaperMatrixCell
   evidence: PaperEvidence[]
@@ -43,7 +44,7 @@ export function PaperMatrixCellEditor({ workspaceRoot, cell, evidence, onSave, o
   const notReported = draft.status === 'not-reported'
   const canSave = notReported || (draft.value.trim() && draft.evidenceIds.length && (draft.comparability === 'unknown' || draft.comparabilityReason.trim()))
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onKeyDown={(event) => {
-    if (event.key === 'Escape') { event.stopPropagation(); if (!lock.current) onClose() }
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!lock.current) onClose() }
     if (event.key === 'Tab' && dialog.current) {
       const focusable = Array.from(dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'))
       const first = focusable[0]
@@ -79,7 +80,7 @@ export function PaperMatrixCellEditor({ workspaceRoot, cell, evidence, onSave, o
                 <span className="mt-1 block text-[10px] leading-relaxed text-ds-faint">{t('paperEvidenceSourceChecks')}: {t(`paperEvidence_${item.mechanical.versionBinding}`)}</span>
               </span>
             </label>
-            <div className="mt-2 flex justify-end"><button type="button" className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-40" disabled={busy} onClick={() => void act(() => inspectPaperEvidence(workspaceRoot, item))}>{t('paperEvidenceSource')}<ArrowUpRight size={12} /></button></div>
+            <div className="mt-2 flex justify-end"><button type="button" className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-40" disabled={busy} onClick={() => void act(() => onSource ? onSource(item) : inspectPaperEvidence(workspaceRoot, item))}>{t('paperEvidenceSource')}<ArrowUpRight size={12} /></button></div>
           </div>)}
         </fieldset>
         <div className="space-y-3 border-t border-ds-border-muted pt-4">

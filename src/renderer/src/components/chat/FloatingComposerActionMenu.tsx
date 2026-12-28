@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CircleSlash,
   ImagePlus,
+  Languages,
   Loader2,
   Paperclip,
   UserRound
@@ -29,6 +30,7 @@ import {
 import { LucideIconByName } from '../lucide-icon-by-name'
 import { bodyZoom } from '../../lib/body-zoom'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
+import type { ComposerPromptEnhance } from './use-composer-prompt-enhance'
 import { FloatingComposerModeMenuItems } from './FloatingComposerModeMenuItems'
 import {
   ComposerActionFlyout, OPEN_PLUGINS_EVENT, useComposerPluginItems,
@@ -326,6 +328,15 @@ export function FloatingComposerActionMenu({
   const showCollaboration = context.route === 'chat' && context.taskSurface === 'code' && !context.side
   const hasModes = showPlanMenuOption || showAutoPlanBuildMenuOption || showGraphMenuOption || showGoalMenuOption || Boolean(showAutopilotMenuOption) || showCollaboration
 
+  const enhance: ComposerPromptEnhance | undefined = context.promptEnhance
+  const translation = enhance?.translation
+  const selectDraftAction = (action: () => void): void => {
+    close()
+    // Restore the anchor before a settings dialog or the editor takes focus.
+    composerMenuButtonRef.current?.focus({ preventScroll: true })
+    action()
+  }
+
   const menu = (
     <div
       ref={mainMenuRef}
@@ -350,6 +361,27 @@ export function FloatingComposerActionMenu({
         showCollaboration={showCollaboration}
         close={close}
       />
+      {enhance && translation ? (
+        <>
+          {hasModes || attachTiles.length > 0 ? <MenuDivider /> : null}
+          <button
+            type="button" role="menuitem" tabIndex={-1} className={rowClass}
+            disabled={enhance.running || !enhance.editable}
+            title={t(translation.settings.backend === 'llm' ? 'chatTr.polishHint' : 'chatTr.polishLlm')}
+            onClick={() => selectDraftAction(() => enhance.translate('polish'))}
+          >
+            <Languages className={iconClass} strokeWidth={1.8} />
+            <span className="min-w-0 flex-1 truncate">{t(`chatTr.polish.${translation.settings.draftLanguage}`)}</span>
+          </button>
+          <button
+            type="button" role="menuitem" tabIndex={-1} className={rowClass} aria-haspopup="dialog"
+            disabled={enhance.running} onClick={() => selectDraftAction(translation.openSettings)}
+          >
+            <Settings2 className={iconClass} strokeWidth={1.8} />
+            <span className="min-w-0 flex-1 truncate">{t('chatTr.settings')}</span>
+          </button>
+        </>
+      ) : null}
       {personaAvailable || flyoutKinds.length > 0 ? <MenuDivider /> : null}
       {personaAvailable ? (
         <button

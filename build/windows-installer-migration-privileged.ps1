@@ -63,7 +63,7 @@ try {
     # only as the final native finalize operation, never by the ordinary GUI.
     if (-not (Test-JournalAclSecure $receiptPath 'all')) { throw 'There is no authoritative finalization proof.' }
     Assert-NoReparsePathComponents $receiptPath 'Privileged finalization proof'
-    $transaction = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+    $transaction = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ([int]$transaction.SchemaVersion -ne 4 -or $transaction.AppGuid -ne $guid -or
         $transaction.InstallMode -ne 'all') { throw 'Invalid finalization proof identity.' }
     $completed = $true

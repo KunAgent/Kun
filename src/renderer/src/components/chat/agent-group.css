@@ -1,0 +1,166 @@
+.ds-crew { container: crew / inline-size; }
+.ds-crew.ds-subagent-card { container-name: crew subagent; }
+.ds-crew [data-crew-stack]:not([hidden]) { display: inline-flex; align-items: center; }
+.ds-crew [data-crew-stack][hidden] { display: none; }
+.ds-crew [data-crew-stack] > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--ds-surface-card);
+  border-radius: 10px;
+}
+.ds-crew [data-crew-stack] > * + * { margin-inline-start: -7px; }
+.ds-crew-lead + [data-crew-stack] { margin-inline-start: 5px; }
+.ds-crew [data-crew-portrait] { pointer-events: none; z-index: 1; }
+.ds-crew [data-crew-portrait][data-active]::after {
+  content: '';
+  position: absolute;
+  inset-block-end: -1px;
+  inset-inline-end: -1px;
+  width: 7px;
+  height: 7px;
+  background-color: var(--ds-accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ds-surface-card);
+}
+.ds-crew [data-crew-update] + [data-crew-update] { margin-top: 8px; padding-top: 8px; }
+.ds-crew [data-subagent-header] { padding-block: 8px; }
+
+/* The trunk passes through the centre of the lead avatar. Each branch
+   owns its full height, including wrapped actions and open conclusions. */
+.ds-crew-tree {
+  margin: 0 12px 6px 28px;
+  padding: 0;
+  list-style: none;
+}
+.ds-crew-tree > :is([data-dispatch-assignment], [data-subagent-status]) {
+  position: relative;
+  min-width: 0;
+  padding-inline-start: 26px;
+}
+.ds-crew-tree .ds-crew-task,
+.ds-crew-tree [data-subagent-header] {
+  padding-inline: 8px;
+  border-radius: 10px;
+}
+.ds-crew-tree [data-subagent-header] { align-items: flex-start; }
+.ds-crew-tree [data-subagent-header] > svg:last-child { margin-top: 6px; }
+.ds-crew-tree .ds-crew-task:focus-within,
+.ds-crew-tree .ds-crew-task:hover { background: color-mix(in srgb, var(--ds-surface-hover) 55%, transparent); }
+.ds-crew-tree [data-branch-state='waiting'] > .ds-crew-task,
+.ds-crew-tree [data-subagent-status='awaiting-permission'] > [data-subagent-header],
+.ds-crew-request { background: color-mix(in srgb, var(--ds-warning) 9%, transparent); }
+.ds-crew-tree [data-branch-state='waiting']:has(> [role='status']) .ds-crew-task { border-radius: 10px 10px 0 0; }
+.ds-crew-tree [data-branch-state] > [role='status'] { border-radius: 0 0 10px 10px; padding: 5px 10px 9px; }
+.ds-crew-tree [data-branch-state='waiting'] > [role='status'] { background: color-mix(in srgb, var(--ds-warning) 9%, transparent); }
+.ds-crew-tree [data-branch-state='done'] [data-dispatch-preview],
+.ds-crew-tree [data-branch-result] { color: var(--ds-status-success); }
+.ds-crew-tree [data-branch-state='working'] [data-dispatch-preview] { color: var(--ds-accent); }
+.ds-crew-steps > span { position: relative; padding-inline-start: 14px; }
+.ds-crew-steps > span::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .65;
+}
+.ds-crew-live {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--ds-accent-soft);
+  padding: 2px 8px;
+  color: var(--ds-accent);
+  font-weight: 500;
+}
+.ds-crew-status [data-dispatch-rollup] { align-items: center; row-gap: 3px; }
+.ds-crew-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-status-warning);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 16px;
+}
+.ds-crew-completed { margin: 0 12px 6px 54px; }
+.ds-crew-log { padding: 0 12px 6px; text-align: end; }
+.ds-crew-log[data-expanded='false'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  text-align: start;
+}
+.ds-crew-log[data-expanded='false'] > button { order: 1; flex: none; margin-inline-start: auto; }
+.ds-crew-log[data-expanded='false'] [data-crew-update] { display: flex; align-items: center; gap: 6px; }
+.ds-crew-log[data-expanded='false'] [data-crew-update] > :first-child { flex-wrap: nowrap; white-space: nowrap; flex: none; max-width: 52%; overflow: hidden; }
+.ds-crew-log[data-expanded='false'] [data-crew-update] > :last-child {
+  display: block;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--ds-text-muted);
+}
+.ds-crew-log[data-expanded='true'] > div {
+  margin-block: 4px 6px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--ds-surface-subtle);
+  text-align: start;
+}
+/* Mobile has no desktop workbench to receive the timeline navigation event. */
+.kun-mobile-app [data-open-execution-timeline] { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-crew [data-crew-portrait][data-active]::after { animation: crew-active 2.4s ease-in-out infinite; }
+  .ds-crew-tree [data-dispatch-preview], .ds-crew-tree [data-testid='subagent-activity-line'],
+  .ds-crew-log[data-expanded='true'] > div { animation: crew-arrive 180ms ease-out; }
+  .ds-crew-tree [data-branch-state] .ds-swarm-arm { transition: color 180ms ease; }
+  .ds-crew [data-crew-portrait]:not([data-crew-portrait='0'], [data-crew-portrait='1'], [data-crew-portrait='2']) {
+    animation: crew-arrive 200ms ease-out;
+  }
+}
+@keyframes crew-active { 50% { opacity: .55; transform: scale(.8); } }
+@keyframes crew-arrive { from { opacity: 0; transform: translateY(4px); } }
+
+@container crew (max-width: 485px) {
+  .ds-crew-toggle { flex-wrap: wrap; column-gap: 6px; row-gap: 4px; }
+  .ds-crew-caption { flex-basis: 85px; }
+  .ds-crew-status { order: 1; flex-basis: 100%; justify-content: flex-start; }
+  .ds-crew [data-crew-stack] > * { width: 26px; height: 26px; }
+  .ds-crew [data-crew-stack] > * + * { margin-inline-start: -8px; }
+  .ds-crew-status > span { max-width: 100%; }
+  .ds-crew-log[data-expanded='false'] [data-crew-update] > :first-child { display: none; }
+}
+@container crew (max-width: 540px) {
+  .ds-crew-tree { margin-inline: 12px 6px; }
+  .ds-crew-completed { margin-inline-start: 38px; }
+  .ds-crew-task > div:first-child > div:first-child { flex-basis: 100%; }
+  .ds-crew-task > div:first-child > div:last-child { margin-inline: 36px 0; max-width: calc(100% - 36px); justify-content: flex-start; }
+  .ds-crew-tree [data-subagent-trailing] { flex-wrap: wrap; max-width: 100%; }
+  .ds-crew-tree [data-subagent-actions] { max-width: 100%; }
+  .ds-crew-tree [data-subagent-header] { flex-wrap: wrap; row-gap: 6px; }
+  .ds-crew-tree [data-subagent-title] { flex-basis: calc(100% - 80px); padding-inline-end: 16px; }
+  .ds-crew-tree [data-subagent-trailing] { flex-direction: row; align-items: center; gap: 6px; }
+  .ds-crew-tree [data-subagent-actions] { margin-inline-start: auto; }
+  .ds-crew-tree [data-subagent-header] > svg:last-child { position: absolute; top: 10px; right: 8px; pointer-events: none; }
+}
+@container crew (max-width: 330px) {
+  .ds-crew-tree { margin-inline: 6px 4px; }
+  .ds-crew-toggle [data-crew-stack] > [data-crew-portrait] { display: none; }
+  .ds-crew-toggle [data-crew-stack] > .ds-crew-more { display: none; }
+  .ds-crew-task > div:first-child > div:last-child, .ds-crew-task > .ms-9 { margin-inline-start: 0; max-width: 100%; }
+  .ds-crew-tree [data-subagent-header] { padding-inline: 4px; }
+}

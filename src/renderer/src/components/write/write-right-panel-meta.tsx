@@ -1,5 +1,6 @@
+import { SubagentIcon } from '../subagents/SubagentIcon'
 import type { ReactElement } from 'react'
-import { Blocks, Bot, Compass, FileDiff, Gauge, ListTodo, ListTree, Quote, Shapes, StickyNote } from 'lucide-react'
+import { Blocks, FileDiff, Gauge, LibraryBig, ListTodo, ListTree, Puzzle, Quote, Shapes, StickyNote } from 'lucide-react'
 import type { WriteRightPanelId } from '../../write/write-right-panel-state'
 import { WriteAssistantSparkleIcon } from './WriteAssistantIcons'
 
@@ -14,6 +15,7 @@ const LABEL_KEYS: Record<WriteRightPanelId, string> = {
   notes: 'workRailNotes',
   subagents: 'rightPanelSubagents',
   mcpSkills: 'rightPanelMcpSkills',
+  orca: 'plugins',
   usage: 'rightPanelProviderQuotas'
 }
 
@@ -40,7 +42,8 @@ export function WriteRightPanelIcon({
     case 'references':
       return <Quote {...props} />
     case 'papers':
-      return <Compass {...props} />
+      // The compass stands for finding papers; this tool holds them.
+      return <LibraryBig {...props} />
     case 'artifacts':
       return <Shapes {...props} />
     case 'todos':
@@ -48,9 +51,11 @@ export function WriteRightPanelIcon({
     case 'notes':
       return <StickyNote {...props} />
     case 'subagents':
-      return <Bot {...props} />
+      return <SubagentIcon {...props} />
     case 'mcpSkills':
       return <Blocks {...props} />
+    case 'orca':
+      return <Puzzle {...props} />
     case 'usage':
       return <Gauge {...props} />
   }

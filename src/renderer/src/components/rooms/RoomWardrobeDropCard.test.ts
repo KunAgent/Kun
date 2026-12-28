@@ -9,7 +9,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...await importOriginal<typeof import('react-i18next')>(),
   useTranslation: () => ({ t: (key: string) => key })
 }))
-vi.mock('../../store/focus-mode-store', () => ({ useFocusModeStore: (read: (state: { enabled: boolean }) => unknown) => read({ enabled: false }) }))
 
 afterEach(() => { vi.unstubAllGlobals() })
 

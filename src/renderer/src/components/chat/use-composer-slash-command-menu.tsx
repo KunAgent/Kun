@@ -7,6 +7,7 @@ import {
 import {
   Archive,
   Minimize2,
+  Network,
   RotateCcw,
   SearchCode,
   SquareSlash,
@@ -30,7 +31,8 @@ import {
   NEW_COMMAND_ALIASES,
   RESEARCH_COMMAND_ALIASES,
   REVIEW_COMMAND_ALIASES,
-  type SlashCommand
+  type SlashCommand,
+  type SwarmCommandHint
 } from './floating-composer-commands'
 
 export type NativeCompactCommand = {
@@ -69,26 +71,8 @@ export type ComposerSkillCommand = {
   }
 }
 
-type Options = {
+type Options = Omit<ComposerSlashCommandCatalogInput, 't'> & {
   slashQuery: string | null
-  route: AppRoute
-  runtimeReady: boolean
-  busy: boolean
-  activeThreadId: string | null
-  activeThreadArchived: boolean
-  canOpenGoalPanel: boolean
-  canCreateNewThread: boolean
-  workspaceRoot: string
-  hasPlanCommand: boolean
-  hasBtwCommand: boolean
-  hideBtwCommand: boolean
-  hasReviewCommand: boolean
-  /** Omit Kun's builtin `/compact` when an external Agent advertises its own native `/compact`. */
-  hasCompactCommand?: boolean
-  skillCommands: ComposerSkillCommand[]
-  disabledSkillIds?: string[]
-  /** Native commands the active harness advertised; ADE only. */
-  harnessCommands?: { harnessLabel: string; commands: AdeHarnessCommand[] }
   onDismiss: () => void
 }
 
@@ -144,6 +128,7 @@ export function useComposerSlashCommandMenu(options: Options) {
 
 export type ComposerSlashCommandCatalogInput = {
   t: TFunction
+  swarmHint?: SwarmCommandHint
   route: AppRoute
   runtimeReady: boolean
   busy: boolean
@@ -182,6 +167,7 @@ export function buildComposerSlashCommands({
   hasBtwCommand,
   hideBtwCommand,
   hasReviewCommand,
+  swarmHint,
   hasCompactCommand = true,
   skillCommands,
   disabledSkillIds,
@@ -206,6 +192,16 @@ export function buildComposerSlashCommands({
         keywords: ['research', 'deep', 'web', 'sources', 'papers', 'evidence', ...RESEARCH_COMMAND_ALIASES],
         icon: <Search className="h-4 w-4" strokeWidth={1.9} />,
         disabled: !runtimeReady
+      })
+    }
+    if (route === 'chat' && swarmHint) {
+      commands.push({
+        id: 'swarm',
+        title: t('swarm.title'),
+        description: t(swarmHint),
+        keywords: ['swarm', 'parallel', 'graph', '蜂群', '集群', '并行'],
+        icon: <Network className="h-4 w-4" strokeWidth={1.9} />,
+        disabled: !runtimeReady || activeThreadArchived || swarmHint !== 'swarm.description'
       })
     }
     if (hasPlanCommand) {
@@ -373,6 +369,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
     canCreateNewThread,
     workspaceRoot,
     hasPlanCommand,
+    swarmHint,
     hasBtwCommand,
     hideBtwCommand,
     hasReviewCommand,
@@ -393,6 +390,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
       canCreateNewThread,
       workspaceRoot,
       hasPlanCommand,
+      swarmHint,
       hasBtwCommand,
       hideBtwCommand,
       hasReviewCommand,
@@ -412,6 +410,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
       hasBtwCommand,
       hasCompactCommand,
       hasPlanCommand,
+      swarmHint,
       hasReviewCommand,
       hideBtwCommand,
       route,

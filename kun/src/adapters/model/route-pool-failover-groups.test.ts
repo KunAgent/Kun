@@ -216,6 +216,70 @@ describe('failover group routing', () => {
     expect(direct.seen[0]).toBe('acct-b/model-x')
   })
 
+  it.each([
+    ['gpt-5.3-codex', 'gpt-5.3-codex-spark', 'additional-0-primary', 'Spark - 5h usage'],
+    ['gpt-5.3-codex-spark', 'gpt-5.3-codex', 'secondary', 'Weekly usage'],
+    ['claude-sonnet-4', 'claude-opus-4', 'seven-day-opus', '7-day Opus usage'],
+    ['claude-opus-4', 'claude-sonnet-4', 'seven-day-sonnet', '7-day Sonnet usage']
+  ])('keeps %s eligible while rotating away from an exhausted %s', async (funded, exhausted, id, label) => {
+    const direct = new FakeDirect(() => ok())
+    const client = new RoutePoolModelClient(direct, [], capability)
+    client.replaceFailoverGroups([group({ strategy: 'rotate', members: group().members.map((member) =>
+      ({ ...member, models: [funded, exhausted] })) })])
+    client.setQuotaLookup((pid) => pid === 'acct-a' ? { ...quotaEntry(pid, 0),
+      metrics: [{ id, label, unit: 'percent', remaining: 0 }] } : quotaEntry(pid, 20))
+    for (const model of [funded, funded, exhausted]) await drain(client.stream(request({ model })))
+    expect(direct.seen).toEqual([`acct-a/${funded}`, `acct-b/${funded}`, `acct-b/${exhausted}`])
+  })
+
+  it.each(['least-used', 'pace', 'smart'] as const)('ignores a longer unrelated window for %s', async (strategy) => {
+    const direct = new FakeDirect(() => ok())
+    const client = new RoutePoolModelClient(direct, [], capability)
+    const model = 'gpt-5.3-codex'
+    client.replaceFailoverGroups([group({ strategy, members: ['acct-a', 'acct-b', 'acct-c'].map((providerId) =>
+      ({ providerId, enabled: providerId !== 'acct-c', models: [model] })) })])
+    const reset = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+    client.setQuotaLookup((pid) => ({ ...quotaEntry(pid, 0), metrics: [
+      { id: 'primary', label: '5h usage', unit: 'percent', usedPercent: pid === 'acct-a' ? 10 : 45, resetsAt: reset(2) },
+      { id: 'additional-0-secondary', label: 'Spark - Weekly usage', unit: 'percent', usedPercent: pid === 'acct-a' ? 98 : 5, resetsAt: reset(72) }
+    ] }))
+    await drain(client.stream(request({ providerId: 'acct-c', model })))
+    expect(direct.seen).toEqual([`acct-a/${model}`])
+  })
+
+  it.each(['order', 'pace'] as const)('treats an injected Go reading as unknown for %s', async (strategy) => {
+    const direct = new FakeDirect(() => ok())
+    const client = new RoutePoolModelClient(direct, [], capability)
+    client.replaceFailoverGroups([group({ strategy })])
+    client.setQuotaLookup((pid) => {
+      const entry = quotaEntry(pid, pid === 'acct-b' ? 50 : strategy === 'order' ? 100 : 0)
+      entry.metrics[0]!.resetsAt = new Date(Date.now() + 3_600_000).toISOString()
+      return pid === 'acct-a' ? { ...entry, presetId: 'opencode-go' } : entry
+    })
+    await drain(client.stream(request()))
+    expect(direct.seen).toEqual([strategy === 'order' ? 'acct-a/model-x' : 'acct-b/model-x'])
+  })
+
+  it.each(['old', 'future', 'stale', 'other-account'])('ignores a faster %s observation when pacing', async (reason) => {
+    const direct = new FakeDirect(() => ok())
+    const client = new RoutePoolModelClient(direct, [], capability)
+    client.replaceFailoverGroups([group({ strategy: 'pace' })])
+    const now = Date.now()
+    client.setQuotaLookup((pid) => {
+      const entry = quotaEntry(pid, pid === 'acct-a' ? 5 : 50)
+      entry.metrics[0]!.resetsAt = new Date(now + 3_600_000).toISOString()
+      if (pid === 'acct-a') {
+        if (reason === 'old') entry.updatedAt = new Date(now - 360_000).toISOString()
+        if (reason === 'future') entry.updatedAt = new Date(now + 360_000).toISOString()
+        if (reason === 'stale') entry.stale = true
+        if (reason === 'other-account') entry.providerId = 'acct-c'
+      }
+      return entry
+    })
+    await drain(client.stream(request()))
+    expect(direct.seen).toEqual(['acct-b/model-x'])
+  })
+
   it('skips a definitively exhausted member while a fallback remains', async () => {
     const direct = new FakeDirect((input) =>
       input.providerId === 'acct-b' ? ok() : fail())

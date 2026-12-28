@@ -14,8 +14,9 @@ vi.mock('./history-reference-api', () => ({ historyRequest: state.request, creat
 let renderer: ReactTestRenderer | undefined
 function preview(path = '/source.jsonl', cwd = '/project-b'): HistoryPreview {
   return { session: { path, sessionId: 'session', title: 'Session', workspace: cwd, archived: false, updatedAt: '2026-09-13T00:00:00Z' },
-    cutoffs: [{ turnId: 'codex:a', label: 'A', createdAt: '', workspace: cwd ? '/project-a' : '' },
-      { turnId: 'codex:b', label: 'B', createdAt: '', workspace: cwd }], warnings: [],
+    previewId: 'snapshot', cutoffTotal: 2, cutoffStart: 0,
+    cutoffs: [{ turnId: 'codex:a', label: 'A', version: 'first-version', createdAt: '', workspace: cwd ? '/project-a' : '' },
+      { turnId: 'codex:b', label: 'B', version: 'last-version', createdAt: '', workspace: cwd }], warnings: [],
     page: { turns: [], hasMore: true, nextCursor: 'older', status: 'available', warnings: [] } }
 }
 const button = (label: string) => renderer!.root.findAllByType('button').find((node) => node.children.includes(label))!
@@ -62,6 +63,46 @@ describe('Codex branch workspace defaults', () => {
     ])
   })
 
+  it('keeps each checked session pinned when previewing another session in the same database', async () => {
+    const timers: Array<() => void> = []
+    window.setTimeout = ((callback: () => void) => { timers.push(callback); return 1 }) as typeof window.setTimeout
+    await mount()
+    await act(async () => { renderer!.root.findAllByType('select')[0]!.props.onChange({ target: { value: 'opencode' } }) })
+    const sessions = ['a', 'b'].map(id => ({ ...preview('/opencode.db').session, sessionId: id, sourceKind: 'sqlite', title: id }))
+    state.request.mockResolvedValueOnce({ sessions })
+    await act(async () => { timers.at(-1)!() })
+    for (const session of sessions) {
+      const checkbox = renderer!.root.findByProps({ 'aria-label': session.title })
+      await act(async () => { checkbox.props.onChange() })
+      state.request.mockResolvedValueOnce({ ...preview(), session })
+      await act(async () => { checkbox.parent!.findByType('button').props.onClick() })
+      if (session.sessionId === 'a') await chooseCutoff()
+    }
+    await submit()
+    expect(state.create.mock.calls[0]![0]).toMatchObject({ sessionId: 'a', cutoffTurnId: 'codex:a', cutoffVersion: 'first-version' })
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ sessionId: 'b', cutoffTurnId: 'codex:b', cutoffVersion: 'last-version' })
+  })
+
+  it('never falls back to an unchecked latest turn on a failed file preview or a changed source', async () => {
+    state.request.mockRejectedValueOnce(new Error('busy'))
+    await mount()
+    expect(button('codexHistoryCreate').props.disabled).toBe(true)
+    await submit()
+    expect(state.create).not.toHaveBeenCalled()
+    await act(async () => { button('agentHistoryRefresh').props.onClick() })
+    state.create.mockRejectedValueOnce({ code: 'history_source_changed' })
+    await submit()
+    expect(button('codexHistoryCreate').props.disabled).toBe(true)
+    expect(renderer!.root.findByProps({ role: 'status' }).findAllByType('span').at(-1)?.children).toContain('projectHistoryStale')
+    const refreshed = preview()
+    refreshed.cutoffs[1]!.version = 'new-version'
+    state.request.mockResolvedValueOnce(refreshed)
+    await act(async () => { button('agentHistoryRefresh').props.onClick() })
+    expect(state.create).toHaveBeenCalledTimes(1)
+    await submit()
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ cutoffTurnId: 'codex:b', cutoffVersion: 'new-version' })
+  })
+
   it('previews and selects a manually chosen OpenCode export', async () => {
     await mount()
     await act(async () => { renderer!.root.findAllByType('select')[0]!.props.onChange({ target: { value: 'opencode' } }) })
@@ -93,7 +134,7 @@ describe('Codex branch workspace defaults', () => {
     await act(async () => { renderer!.root.findAllByType('select')[0]!.props.onChange({ target: { value: 'claude-code' } }) })
     expect(button('codexHistoryCreate').props.disabled).toBe(true)
     await act(async () => { button('codexHistoryChooseFiles').props.onClick() })
-    expect(state.request).toHaveBeenLastCalledWith('/v1/history-sources/claude-code/preview', expect.objectContaining({ path: '/source.jsonl' }))
+    expect(state.request).toHaveBeenLastCalledWith('/v1/history-sources/claude-code/preview', expect.objectContaining({ path: '/source.jsonl' }), expect.any(AbortSignal))
     await submit()
     expect(state.create).toHaveBeenLastCalledWith(expect.objectContaining({ sourceProvider: 'claude-code' }))
   })
@@ -116,6 +157,30 @@ describe('Codex branch workspace defaults', () => {
     await submit()
     expect(state.create.mock.calls[0]![0]).toMatchObject({ workspace: '/custom-project', cutoffTurnId: 'codex:a' })
   })
+  it('pages through branch points independently and keeps the chosen version across message pages', async () => {
+    const range = (start: number) => ({ ...preview(), cutoffStart: start, cutoffTotal: 8000,
+      cutoffs: Array.from({ length: 40 }, (_, i) => ({ turnId: `t${start + i}`, label: 'Turn', version: `v${start + i}` })) })
+    state.request.mockResolvedValueOnce(range(7960)).mockResolvedValueOnce(range(0))
+      .mockResolvedValueOnce(range(40)).mockResolvedValueOnce({ ...preview(), cutoffs: [] })
+    await mount({ fixedProvider: 'codex' })
+    const selector = () => renderer!.root.findByType('select')
+    expect(selector().findAllByType('option')).toHaveLength(41)
+    const jump = renderer!.root.findByProps({ 'aria-label': 'projectHistoryJump' })
+    await act(async () => jump.props.onBlur({ currentTarget: { valueAsNumber: 1 } }))
+    expect(state.request.mock.calls[1]![1]).toMatchObject({ cutoffStart: 0, previewId: 'snapshot' })
+    await act(async () => selector().props.onChange({ target: { value: 't0' } }))
+    await act(async () => renderer!.root.findByProps({ 'aria-label': 'projectHistoryLater' }).props.onClick())
+    expect(state.request.mock.calls[2]![1]).toMatchObject({ cutoffStart: 40 })
+    await act(async () => { button('more').props.onClick() })
+    expect(state.request.mock.calls[3]![1]).toMatchObject({ cursor: 'older', previewId: 'snapshot' })
+    expect(selector().findAllByType('option')).toHaveLength(42)
+    expect(selector().props.value).toBe('t0')
+    await submit()
+    expect(state.create.mock.calls[0]![0]).toMatchObject({ cutoffTurnId: 't0', cutoffVersion: 'v0' })
+    await act(async () => selector().props.onChange({ target: { value: '' } }))
+    await submit()
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ cutoffTurnId: 't7999', cutoffVersion: 'v7999' })
+  })
   it('clears a manual directory override when previewing another source', async () => {
     await mount()
     state.pickDirectory.mockResolvedValue({ canceled: false, path: '/picked-project' })
@@ -134,7 +199,7 @@ describe('Codex branch workspace defaults', () => {
     expect(renderer!.root.findAllByType('select').every((node) =>
       node.parent?.children.includes('historySourceLabel') !== true)).toBe(true)
     expect(state.request).toHaveBeenLastCalledWith(
-      '/v1/history-sources/claude-code/preview', expect.objectContaining({ path: '/source.jsonl' }))
+      '/v1/history-sources/claude-code/preview', expect.objectContaining({ path: '/source.jsonl' }), expect.any(AbortSignal))
     await submit()
     expect(state.create).toHaveBeenCalledWith(expect.objectContaining({ sourceProvider: 'claude-code' }))
     expect(state.updateHarness).toHaveBeenCalledWith('branch', 'claude-code')

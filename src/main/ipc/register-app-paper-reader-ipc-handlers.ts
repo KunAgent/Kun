@@ -46,10 +46,12 @@ import {
   resolveTargetPathWithinWorkspace
 } from '../services/workspace-paths'
 import { PaperEvidenceError } from '../services/paper/paper-evidence-store'
+import { generatePaperBibtex } from '../../shared/paper/paper-bibtex'
 import { PaperUnitError } from '../services/paper/paper-unit-service'
 import {
   readPaperUnitMetaV2,
   exportPaperBibtex,
+  readPaperExportMeta,
   importPaperBibtex
 } from '../services/paper/paper-library-service'
 import {
@@ -380,8 +382,11 @@ export function registerAppPaperReaderIpcHandlers(
         const unitDirAbs = request.unitDir
           ? await resolveTargetPathWithinWorkspace(request.unitDir, workspacePath)
           : undefined
-        const bibtex = await exportPaperBibtex(workspacePath, papersDirAbs, unitDirAbs)
-        return { ok: true as const, bibtex }
+        if (unitDirAbs) {
+          const meta = await readPaperExportMeta(unitDirAbs)
+          return { ok: true as const, bibtex: generatePaperBibtex([meta]), meta }
+        }
+        return { ok: true as const, bibtex: await exportPaperBibtex(workspacePath, papersDirAbs) }
       } catch (error) {
         logError?.('paper-library', 'export-bibtex failed', error)
         return { ok: false as const, message: error instanceof Error ? error.message : String(error) }

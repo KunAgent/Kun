@@ -1,3 +1,4 @@
+import { KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
 import { privateAdmissionChecks } from '../agents/agent-lifecycle-state.js'
 import { newAgentExecutionPolicy } from '../agents/agent-permission-snapshot.js'
 import { freezeAgentPermissions } from '../agents/agent-permission-snapshot.js'
@@ -19,6 +20,7 @@ import { appendRoomReplyChecks, attachRoomPublicationReply, prepareRoomReplyCont
 import { prepareRoomPollInvitation } from './room-poll-invitations.js'
 import { retryRoomInteraction } from './room-interaction-store.js'
 
+import { stagePatrolNotice } from './room-patrol-check.js'
 import { roomFingerprint } from './room-fingerprint.js'
 export const roomId = (): string => randomUUID()
 export { roomFingerprint }
@@ -53,7 +55,8 @@ export class RoomService {
   setAgentDirectory(agents: AgentIdentityService): void { this.agents = agents }
   private memberAvatarValidator?: (members: Array<{ avatar?: RoomAvatarReference | null }>) => Promise<void>
   private contentReferenceValidator?: (room: Room, references: NonNullable<import('../contracts/rooms.js').SendRoomMessage['references']>) => Promise<void>
-  constructor(readonly store: RoomStore, private readonly wake: () => void) {}
+  constructor(readonly store: RoomStore, private readonly wake: () => void,
+    private readonly memoryEnabled?: (agentId?: string) => boolean) {}
 
   setContentReferenceValidator(validator: NonNullable<RoomService['contentReferenceValidator']>): void {
     this.contentReferenceValidator = validator
@@ -116,6 +119,7 @@ export class RoomService {
     const old = await this.get(id)
     const { clientRequestId: _request, expectedRevision, archived, deleted, repositories, avatar, ...patch } = body
     void _request
+    if (patch.project && !old.project) throw new RoomStoreConflictError('only an existing project can change project settings')
     if (old.deletedAt && deleted !== false) throw new RoomStoreConflictError('restore the deleted conversation before editing it')
     if (deleted === true && !old.deletedAt) {
       const active = await Promise.all([
@@ -157,7 +161,9 @@ export class RoomService {
     return saved.result as typeof result
   }
 
-  async send(id: string, input: unknown, internal?: { ruleAdoption?: import('../contracts/rooms-product.js').RoomRule; clientSurface?: 'im' | 'api'; imConnectionId?: string; remoteDeviceId?: string }): Promise<{ message: RoomMessage; requestId: string }> {
+  async send(id: string, input: unknown, internal?: { ruleAdoption?: import('../contracts/rooms-product.js').RoomRule; clientSurface?: 'im' | 'api'; imConnectionId?: string; remoteDeviceId?: string;
+    projectHandoff?: { expectedRevision: number; checks: NonNullable<RoomStoreCommit['checks']> }
+  }): Promise<{ message: RoomMessage; requestId: string }> {
     const body = SendRoomMessageSchema.parse(input)
     // Sharing a card alone supplies reference data, not an implementation goal.
     if (!body.body.trim() && body.references?.length && body.executionIntent === 'auto') body.executionIntent = 'discussion'
@@ -169,7 +175,17 @@ export class RoomService {
     if (storedRoom.conversationKind === 'agent_agent') throw new RoomStoreConflictError('continue collaboration from its source conversation')
     if (this.agents && !(await this.agents.features()).identities && storedRoom.conversationKind === 'user_agent') throw new RoomStoreConflictError('independent conversations are disabled')
     const room = this.agents ? await this.agents.freeze(storedRoom) : storedRoom
+    if (room.project?.paused) throw new RoomStoreConflictError('Project Lead paused. Resume the project before sending.')
+    if (body.projectAssistant && (internal || room.conversationKind !== 'user_agent' || room.members[0]?.participantAgentId !== KUN_DEFAULT_AGENT_ID)) {
+      throw new RoomStoreConflictError('Project assistant requires the local Kun conversation')
+    }
     const lifecycleChecks = await privateAdmissionChecks(this.store, room)
+    if (internal?.projectHandoff) {
+      if (!room.project?.shareWithKun || room.revision !== internal.projectHandoff.expectedRevision) {
+        throw new RoomStoreConflictError('Project settings changed. Review the handoff again.')
+      }
+      lifecycleChecks.push(...internal.projectHandoff.checks)
+    }
     if (room.archivedAt) throw new RoomStoreConflictError('restore the room before sending')
     if (body.references?.length) {
       if (!this.contentReferenceValidator) throw new Error('Room content reference validation is unavailable')
@@ -270,6 +286,7 @@ export class RoomService {
     if (this.agents) await freezeAgentPermissions(this.agents, room)
     return {
       privateProtocol: 'direct-v1', privateModel: await this.directModel?.(room),
+      ...(this.memoryEnabled?.(room.members[0]?.participantAgentId) === false && { privateMemoryDisabled: true }),
       id: input.requestId, roomId: room.id, status: 'pending', rootRequestId: input.rootRequestId,
       collaborationProtocol: 'legacy',
       ...(input.peerLatestRequestId ? { peerLatestRequestId: input.peerLatestRequestId } : {}),
@@ -369,6 +386,7 @@ export class RoomService {
       puts: [{ kind: 'message', id: input.messageId, roomId: id, value: message }],
       events: [{ roomId: id, kind: old ? 'message.updated' : 'message.created', payload: { id: input.messageId } }] }
     await attachRoomRunPublication(this.store, commit, message, input.runId)
+    if (!await stagePatrolNotice(this.store, commit, message)) return
     await attachRoomPublicationReply(this.store, commit, message, input.runId)
     await this.store.commit(commit)
   }

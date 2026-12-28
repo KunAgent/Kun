@@ -377,3 +377,47 @@ it('rejects unverified owners and caller-provided paths before IM knowledge look
   await expect(f.call(path, data)).rejects.toThrow()
   expect(await f.call('im-connections/:connectionId/libraries')).toEqual({ libraries: [] })
 })
+
+describe('direct header IM pairing without a prior proposal message', () => {
+  it.each(['weixin', 'feishu', 'telegram'] as const)('pairs %s directly, exchanges messages, prevents card reuse, and supports disconnect', async (provider) => {
+    const f = await fixture()
+    const cardId = `direct_${provider}_11111111-2222-3333-4444-555555555555`
+    const connectionId = `conn-${provider}`
+    expect(await f.call('im-cards/:messageId', undefined, { messageId: cardId })).toEqual({
+      agentId: 'agent-1', name: 'Bot', provider, status: 'requested'
+    })
+    const binding = { connectionId, ownerId: 'owner-direct', agentId: 'agent-1' }
+    await expect(f.call('im-cards/:messageId/complete', { ...binding, agentId: 'other-agent' }, { messageId: cardId }))
+      .rejects.toThrow('identity changed')
+    const completed = await f.call('im-cards/:messageId/complete', binding, { messageId: cardId })
+    expect(completed).toEqual({ connectionId })
+    expect(await f.call('im-cards/:messageId', undefined, { messageId: cardId })).toMatchObject({ status: 'connected', provider })
+    // Idempotent retry for the same connectionId succeeds; a second connectionId for the same direct card fails closed.
+    expect(await f.call('im-cards/:messageId/complete', binding, { messageId: cardId })).toEqual({ connectionId })
+    await expect(f.call('im-cards/:messageId/complete', { ...binding, connectionId: 'other-conn' }, { messageId: cardId }))
+      .rejects.toThrow('already resolved')
+    const sent = await f.call('im-connections/:connectionId/messages', {
+      senderId: 'owner-direct', chatId: 'chat-direct', messageId: 'msg-1', text: 'Hello from phone'
+    }, { connectionId }) as { requestId: string }
+    await f.reply('reply-direct', sent.requestId)
+    expect((await f.delivery(0, connectionId)).messages.map((m) => m.text)).toEqual(['reply-direct'])
+    await f.call('im-connections/:connectionId/disconnect', {}, { connectionId })
+    await expect(f.delivery(0, connectionId)).rejects.toThrow('disconnected')
+  })
+
+  it('rejects malformed direct card identifiers and Gmail-sensitive rooms', async () => {
+    const f = await fixture()
+    await expect(f.call('im-cards/:messageId', undefined, { messageId: 'direct_unknown_11111111-2222-3333-4444-555555555555' }))
+      .rejects.toThrow('app connection card not found')
+    const cardId = 'direct_telegram_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    bindGmailThreadDataProtection(f.threads, {
+      hasGoogleData: async (scope) => scope === `room:${f.room.id}`,
+      markGoogleData: async () => {},
+      status: async () => ({ configured: true, connected: true, reconnectRequired: false, scopes: [], allowModelSharing: false }),
+      captureModelSharingFence: () => () => undefined
+    })
+    await expect(f.call('im-cards/:messageId', undefined, { messageId: cardId })).rejects.toThrow('Gmail')
+    await expect(f.call('im-cards/:messageId/complete', { connectionId: 'conn-tg', ownerId: 'owner-1' }, { messageId: cardId }))
+      .rejects.toThrow('Gmail')
+  })
+})

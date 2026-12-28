@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_WORKSPACE_RULES, WORKSPACE_RULES_VERSION } from '../../shared/workspace-cleanup'
 import {
   cancelStorageCleanupAutostart,
   scheduleStorageCleanupAutostart,
@@ -41,6 +42,20 @@ describe('storage-cleanup autostart', () => {
     const env = await makeTempEnv()
     await writeFile(join(env.userDataDir, 'storage-cleanup.json'), JSON.stringify({ enabled: true, olderThanDays: 30 }))
     await expect(shouldStartStorageCleanupInBackground(env)).resolves.toBe(true)
+  })
+
+  it('starts for a valid workspace grant without weekly cleanup, not just the stored rules', async () => {
+    const env = await makeTempEnv()
+    const save = async (consent?: unknown) => {
+      const workspaceCleanup = { rules: DEFAULT_WORKSPACE_RULES, consent }
+      await writeFile(join(env.userDataDir, 'storage-cleanup.json'), JSON.stringify({ enabled: false, workspaceCleanup }))
+      return shouldStartStorageCleanupInBackground(env)
+    }
+    const grant = { rules: DEFAULT_WORKSPACE_RULES, version: WORKSPACE_RULES_VERSION, at: '2026-02-01T10:00:00Z' }
+    expect(await save()).toBe(false)
+    expect(await save({ ...grant, version: 0 })).toBe(false)
+    expect(await save({ ...grant, rules: { ...grant.rules, idleDays: 90 } })).toBe(false)
+    expect(await save(grant)).toBe(true)
   })
 
   it('activates when trash entries exist so expired items still get purged', async () => {

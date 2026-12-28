@@ -13,7 +13,10 @@ import {
   type TokenEconomyConfig
 } from './token-economy.js'
 import { applyRequestHistoryHygiene } from './request-history-hygiene.js'
-import { estimateModelRequestInputTokenBreakdown, estimateModelRequestInputTokens, type ModelRequestInputTokenBreakdown } from './model-request-estimator.js'
+import {
+  estimateModelRequestInputTokenBreakdown, estimateModelRequestInputTokens,
+  estimateRequestOverheadTokens, type ModelRequestInputTokenBreakdown
+} from './model-request-estimator.js'
 import { capToolResultImages } from './tool-result-image.js'
 import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
 
@@ -104,6 +107,25 @@ export type ComposedModelRequest = Readonly<{
   tokenEconomy: NormalizedTokenEconomyConfig
 }>
 
+/** Apply a disposable preference only after the ordinary request has been admitted.
+ * Recount only the changed instruction block; never rebuild or trim history for style. */
+export function withOptionalResponseStyle(
+  composed: ComposedModelRequest, style: string, headroom: number
+): ComposedModelRequest {
+  const { request, breakdown } = composed
+  const contextInstructions = [...(request.contextInstructions ?? []), style]
+  const delta = estimateRequestOverheadTokens({ contextInstructions }) -
+    estimateRequestOverheadTokens({ contextInstructions: request.contextInstructions })
+  if (delta > headroom) return composed
+  return {
+    ...composed,
+    request: { ...request, contextInstructions },
+    rawInputTokens: composed.rawInputTokens ? composed.rawInputTokens + delta : 0,
+    sentInputTokens: composed.sentInputTokens + delta,
+    breakdown: { ...breakdown, system: breakdown.system + delta, total: breakdown.total + delta }
+  }
+}
+
 /**
  * Pure send-time request construction. The ordering is load-bearing: image
  * payloads are capped first, token-economy transforms run next, and history
@@ -155,18 +177,21 @@ export function composeModelRequest(input: ModelRequestComposerInput): ComposedM
     ? estimateModelRequestInputTokens(baseRequest)
     : 0
   const economyRequest = applyTokenEconomyToRequest(baseRequest, tokenEconomy)
+  // Counts never escape this synchronous projection. A later tool edit,
+  // compaction or image eviction must always pass through hygiene again.
+  const resultTokenCounts = new Map<TurnItem, number>()
   const request: ModelRequest = {
     ...economyRequest,
     history: applyRequestHistoryHygiene(
       economyRequest.history,
       tokenEconomy.historyHygiene,
-      { currentTurnId: input.turnId }
+      { currentTurnId: input.turnId, resultTokenCounts }
     )
   }
   // The final projection already walks every history item and tool schema
   // for the budget. Reuse that exact breakdown in the context snapshot.
   const breakdown = estimateModelRequestInputTokenBreakdown(request, {
-    skillContextInstructions: input.skillContextInstructions
+    skillContextInstructions: input.skillContextInstructions, resultTokenCounts
   })
   return {
     request,

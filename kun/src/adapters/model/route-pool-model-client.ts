@@ -13,7 +13,9 @@ import type {
 } from '../../contracts/model-route-pool.js'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID } from '../../contracts/model-route-pool.js'
 import type { ProviderQuotaEntry } from '../../contracts/provider-quota.js'
+import { quotaMetricsForModel } from '../../contracts/provider-quota-model.js'
 import type {
+  AgentToolRoute,
   ModelClient,
   GoogleWorkspaceModelFence,
   ModelRequest,
@@ -128,6 +130,11 @@ export class RoutePoolModelClient implements ModelClient {
     return structuredClone(this.configured)
   }
 
+  agentToolProfile(route: AgentToolRoute) {
+    if (this.poolForRequest(route)) return undefined
+    return this.direct.agentToolProfile?.(route)
+  }
+
   selectsRouteTargetDuringStream(
     request: Pick<ModelRequest, 'model' | 'providerId'>
   ): boolean {
@@ -237,17 +244,24 @@ export class RoutePoolModelClient implements ModelClient {
   }
 
   /** A quota entry counts as exhausted only on a definitive reading. */
-  private quotaExhausted(providerId: string): boolean {
-    return this.quotaUsedPercent(providerId) === 100
+  private quotaExhausted(target: ModelRouteTargetConfig): boolean {
+    return this.quotaUsedPercent(target.providerId, target.modelId) === 100
+  }
+
+  /** Exhaustion, headroom and pacing all use the same live account/model windows. */
+  private liveQuotaMetrics(providerId: string, modelId: string) {
+    const entry = this.quotaLookup?.(providerId)
+    const observed = entry?.updatedAt ? Date.parse(entry.updatedAt) : NaN
+    const now = this.now()
+    if (!entry || entry.status !== 'available' || entry.stale ||
+        entry.providerId.trim().toLowerCase() !== providerId.trim().toLowerCase() ||
+        !Number.isFinite(observed) || now - observed > 5 * 60_000 || observed > now) return []
+    return quotaMetricsForModel(entry, modelId).filter((metric) => !metric.resetsAt || Date.parse(metric.resetsAt) > now)
   }
 
   /** Highest reported quota usage in percent; undefined without a reading. */
-  private quotaUsedPercent(providerId: string): number | undefined {
-    const entry = this.quotaLookup?.(providerId)
-    const observed = entry?.updatedAt ? Date.parse(entry.updatedAt) : NaN
-    if (!entry || entry.status !== 'available' || !Number.isFinite(observed) ||
-      this.now() - observed > 5 * 60_000 || observed > this.now()) return undefined
-    const metrics = entry.metrics.filter((metric) => !metric.resetsAt || Date.parse(metric.resetsAt) > this.now())
+  private quotaUsedPercent(providerId: string, modelId: string): number | undefined {
+    const metrics = this.liveQuotaMetrics(providerId, modelId)
     if (metrics.some((metric) => metric.remaining !== undefined && metric.remaining <= 0)) {
       return 100
     }
@@ -259,15 +273,13 @@ export class RoutePoolModelClient implements ModelClient {
   }
 
   /** Percent of the longest live window still unused, per hour until it resets. */
-  private quotaPace(providerId: string): number | undefined {
-    const entry = this.quotaLookup?.(providerId)
-    if (!entry || entry.status !== 'available') return undefined
-    const now = this.now()
-    const windows = entry.metrics.filter((metric) => metric.usedPercent !== undefined && metric.resetsAt && Date.parse(metric.resetsAt) > now)
+  private quotaPace(providerId: string, modelId: string): number | undefined {
+    const windows = this.liveQuotaMetrics(providerId, modelId)
+      .filter((metric) => metric.usedPercent !== undefined && metric.resetsAt)
       .sort((a, b) => Date.parse(b.resetsAt!) - Date.parse(a.resetsAt!))
     const longest = windows[0]
     if (!longest) return undefined
-    const hours = Math.max(1 / 60, (Date.parse(longest.resetsAt!) - now) / 3_600_000)
+    const hours = Math.max(1 / 60, (Date.parse(longest.resetsAt!) - this.now()) / 3_600_000)
     return Math.max(0, 100 - longest.usedPercent!) / hours
   }
 
@@ -336,7 +348,7 @@ export class RoutePoolModelClient implements ModelClient {
       // skipped while at least one funded alternative remains. Fallback
       // providers are governed by their own ordering.
       const funded = eligible.filter((target) =>
-        !target.id.startsWith('member:') || !this.quotaExhausted(target.providerId))
+        !target.id.startsWith('member:') || !this.quotaExhausted(target))
       if (funded.length > 0) eligible = funded
     }
     if (eligible.length === 0) {
@@ -355,8 +367,8 @@ export class RoutePoolModelClient implements ModelClient {
           request,
           members: eligible.filter((target) => target.id.startsWith('member:')),
           fallbacks: eligible.filter((target) => !target.id.startsWith('member:')),
-          usedPercent: (providerId) => this.quotaUsedPercent(providerId),
-          pace: (providerId) => this.quotaPace(providerId),
+          usedPercent: (providerId, modelId) => this.quotaUsedPercent(providerId, modelId),
+          pace: (providerId, modelId) => this.quotaPace(providerId, modelId),
           state: this.groupState,
           now: this.now()
         })

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
+import { readComposerDraft, setComposerDraft } from '../../store/composer-draft-store'
 import { useMessageQuoteStore } from '../../store/message-quote-store'
 import { MessageSelectionToolbar } from './MessageSelectionToolbar'
 
@@ -41,7 +42,7 @@ function toolbar(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-message-selection-toolbar]')
 }
 
-function action(name: 'reply' | 'side'): HTMLButtonElement | null {
+function action(name: 'reply' | 'side' | 'return'): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>(`[data-message-quote-action="${name}"]`)
 }
 
@@ -121,12 +122,41 @@ describe('MessageSelectionToolbar', () => {
     expect(state.sideDraftRevealRequest).toEqual({ parentThreadId: 'thr_main', seq: 1 })
   })
 
+  it('returns a selected excerpt only to its actual parent', async () => {
+    useChatStore.setState({ sideConversations: { side: { threadId: 'side', parentThreadId: 'thr_main' } as never }, sidePanel: { open: true, activeSideId: 'side' } })
+    await render({ surface: 'side', sideId: 'side' })
+    await selectAnswer(0, 6)
+    await act(async () => action('return')!.click())
+    await settle()
+    const [event] = useChatStore.getState().extensionComposerContexts
+    expect(event.threadId).toBe('thr_main')
+    expect(event.attachment.reference.quote).toBe('> Remote')
+    expect(event.attachment.reference.messageId).toBeUndefined()
+    await selectAnswer(0, 13)
+    act(() => useChatStore.setState({ activeThreadId: 'other' }))
+    expect(toolbar()).toBeNull()
+  })
+
   it('disables the side chat until the runtime is connected', async () => {
     useChatStore.setState({ runtimeConnection: 'checking' })
     await render({ surface: 'main' })
     await selectAnswer(0, 6)
     expect(action('side')?.disabled).toBe(true)
     expect(action('reply')?.disabled).toBe(false)
+  })
+
+  it('leaves a selection available for normal replies without learning controls or draft changes', async () => {
+    setComposerDraft('in progress')
+    try {
+      await render({ surface: 'main' })
+      await selectAnswer(0, 6)
+      expect(action('reply')).not.toBeNull()
+      expect(action('side')).not.toBeNull()
+      expect(toolbar()?.querySelector('[data-learn-toggle], [data-learn-mode]')).toBeNull()
+      expect(readComposerDraft()).toBe('in progress')
+      expect(useChatStore.getState().extensionComposerContexts).toHaveLength(0)
+      expect(useMessageQuoteStore.getState().sideDraftRevealRequest).toBeNull()
+    } finally { setComposerDraft('') }
   })
 
   it('stays off outside the Code conversation', async () => {

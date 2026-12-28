@@ -327,6 +327,7 @@ export function initialState(): Pick<
   | 'documentEpoch'
   | 'contentRevision'
   | 'persistedContent'
+  | 'fileEncoding'
   | 'pendingAgentReview'
   | 'reviewActive'
   | 'selection'
@@ -370,6 +371,7 @@ export function initialState(): Pick<
     documentEpoch: 0,
     contentRevision: 0,
     persistedContent: '',
+    fileEncoding: undefined,
     pendingAgentReview: null,
     reviewActive: false,
     selection: emptySelection(),

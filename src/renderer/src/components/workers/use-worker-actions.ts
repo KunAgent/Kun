@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { getProvider } from '../../agent/registry'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
+import type { WorkerInputGuard } from './worker-local-input'
 import type { WorkerRowData } from './worker-row-data'
 
 export type WorkerBusyAction = { id: string; action: 'stop' | 'detach' | 'answer' }
@@ -10,7 +11,7 @@ export type WorkerBusyAction = { id: string; action: 'stop' | 'detach' | 'answer
  * has no team controls: Stop interrupts its turn. Every action refreshes
  * the team afterwards; a failure is kept for the surface to show.
  */
-export function useWorkerActions(reload: () => Promise<void>): {
+export function useWorkerActions(reload: () => Promise<void>, guard?: WorkerInputGuard): {
   busy: WorkerBusyAction | null
   error: string | null
   dismissError: () => void
@@ -23,11 +24,11 @@ export function useWorkerActions(reload: () => Promise<void>): {
   const run = useCallback((id: string, action: WorkerBusyAction['action'], task: () => Promise<void>): void => {
     setBusy({ id, action })
     setError(null)
-    void task()
+    void (guard ? guard(action, action === 'answer' ? id : undefined).then(task) : task())
       .then(reload)
       .catch((cause: unknown) => setError(formatRuntimeError(cause)))
       .finally(() => setBusy(null))
-  }, [reload])
+  }, [reload, guard])
   const dismissError = useCallback(() => setError(null), [])
 
   const stop = useCallback((row: WorkerRowData): void => {

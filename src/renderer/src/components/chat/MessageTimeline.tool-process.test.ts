@@ -44,6 +44,47 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     })
   })
 
+  it('does not turn a proposal into a running team or render its arguments in chat', () => {
+    const proposal = toolBlock({ id: 'plan', turnId: 't1', status: 'success', summary: 'internal plan',
+      detail: 'unpublished criteria', meta: { toolName: 'ultra_plan', callId: 'first' } })
+    const html = renderToStaticMarkup(createElement(ConversationTurn, {
+      turn: { turnId: 't1', user: { kind: 'user', id: 'user', text: 'Check these paths', turnId: 't1',
+        meta: { ultra: { phase: 'investigate', reason: 'investigating', planned: 3 } } }, blocks: [proposal] },
+      isProcessing: true, live: '', liveReasoning: '', filePreviewWorkspaceRoot: '/tmp/project', viewportRef: { current: null }
+    }))
+    expect(html).not.toMatch(/data-inline-agent-toggle|data-crew-portrait|data-ultra-phase|ultra_plan|internal plan|unpublished criteria/)
+  })
+
+  it.each(['live', 'folded', 'steered'])('keeps Ultra investigations in the message flow once (%s)', mode => {
+    const isProcessing = mode === 'live'
+    const child = (id: string, label: string) => toolBlock({
+      id, turnId: 't1', status: isProcessing ? 'running' : 'success',
+      meta: { toolName: 'delegate_task', callId: `call_kun_ultra_scope_${id}`, ultraStage: label,
+        child: { childId: id, childLabel: label, childProfile: 'explore', parentTurnId: 't1', childStatus: isProcessing ? 'running' : 'completed' } }
+    })
+    const blocks: ChatBlock[] = [child('a', 'Trace scheduler'), child('b', 'Verify status')]
+    if (mode === 'steered') blocks.push({ id: 'steer', kind: 'user', text: 'Also check storage', turnId: 't1' }, child('c', 'Read storage'))
+    if (!isProcessing) blocks.push({ id: 'answer', kind: 'assistant', text: 'Summary delivered' })
+    const html = renderToStaticMarkup(createElement(ConversationTurn, {
+      turn: { turnId: 't1', user: { kind: 'user', id: 'user', text: 'Check these paths', turnId: 't1',
+        meta: { ultra: { phase: isProcessing ? 'investigate' : 'synthesize', reason: 'investigating', planned: 3 } } }, blocks },
+      isProcessing, live: '', liveReasoning: '', durationMs: 1000, filePreviewWorkspaceRoot: '/tmp/project', viewportRef: { current: null }
+    }))
+    expect(html.match(/data-inline-agent-toggle/g)).toHaveLength(mode === 'steered' ? 2 : 1)
+    expect(html).not.toContain('data-ultra-phase')
+    expect(html).toContain('Trace scheduler')
+    expect(html).toContain('Verify status')
+    if (isProcessing) expect(html.match(/data-crew-portrait="\d" data-active="true"/g)).toHaveLength(2)
+    else {
+      expect(html).not.toMatch(/data-crew-portrait="\d" data-active/)
+      expect(html.indexOf('Summary delivered')).toBeGreaterThan(html.indexOf('Verify status'))
+    }
+    if (mode === 'steered') {
+      expect(html.indexOf('Also check storage')).toBeGreaterThan(html.indexOf('Verify status'))
+      expect(html.indexOf('Read storage')).toBeGreaterThan(html.indexOf('Also check storage'))
+    }
+  })
+
   it.each([true, false])('keeps the design card below the answer (processing: %s)', (isProcessing) => {
     const blocks: ChatBlock[] = [toolBlock({
       summary: 'design_open',
@@ -344,15 +385,17 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
       })
     )
 
-    expect(html).toContain('1m 14s')
-    expect(html).toContain('Thinking… · Read 1 file')
+    expect(html).toContain('01:14')
+    // Only the bottom status row names the live phase.
+    expect(html).toContain('Read 1 file')
+    expect(html).not.toContain('Thinking… · Read 1 file')
     expect(html).not.toContain('data-work-meta-row="true"')
     expect(html).toContain('data-turn-live-status-owner="generic"')
-    expect(html).toContain('ds-shiny-text')
+    expect(html).not.toContain('ds-shiny-text')
     expect(html).toContain('aria-expanded="false"')
     expect(html.match(/data-turn-rose=/g) ?? []).toHaveLength(1)
     expect(html.indexOf('data-turn-rose=')).toBeGreaterThan(
-      html.indexOf('Thinking… · Read 1 file')
+      html.indexOf('Read 1 file')
     )
     expect(html).toContain('current reasoning summary')
     expect(html).not.toContain('&lt;!-- --&gt;')
@@ -388,7 +431,7 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect((html.match(/\/tmp\/project\/src\/current\.ts/g) ?? [])).toHaveLength(1)
     const liveStatus = html.slice(html.indexOf('data-turn-live-status-owner="generic"'))
     expect(liveStatus).not.toContain('/tmp/project/src/current.ts')
-    expect(liveStatus).toContain('ds-shiny-text')
+    expect(liveStatus).not.toContain('ds-shiny-text')
   })
 
   it.each([
@@ -481,10 +524,10 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
       })
     )
 
-    expect(html).toContain('Thinking… · Read 1 file · Searched once')
+    expect(html).toContain('Read 1 file · Searched once')
     expect(html).toContain('发现阻塞项：继续审阅。')
     expect(html).toContain('aria-expanded="false"')
-    expect(html.indexOf('Thinking… · Read 1 file · Searched once')).toBeLessThan(
+    expect(html.indexOf('Read 1 file · Searched once')).toBeLessThan(
       html.indexOf('发现阻塞项：继续审阅。')
     )
     expect(html.match(/data-turn-rose=/g) ?? []).toHaveLength(1)

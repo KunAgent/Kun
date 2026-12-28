@@ -1,7 +1,8 @@
-import { useId, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactElement } from 'react'
 import {
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  X
 } from 'lucide-react'
 import {
   KubaiAlertTriangle as AlertTriangle,
@@ -16,7 +17,10 @@ import type { AttentionReadUndo } from '../../store/attention-read-actions'
 import { useToastStore } from '../../toast/toast-store'
 import { ListExitRow } from '../sidebar/ListExitRow'
 import { useListExitMotion } from '../sidebar/use-list-exit-motion'
-import type { SidebarThreadActivityContext } from './sidebar-project-selectors'
+import { coordination, refreshAttention } from '../../agent/quota-coordination'
+import { useRuntimeAttention } from '../../store/runtime-attention'
+import { requestOpenTaskWorkspaceReview } from '../../topic-brief/topic-brief-types'
+import { sidebarThreadActivity, type SidebarThreadActivityContext } from './sidebar-project-selectors'
 import './sidebar-attention-panel.css'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -27,24 +31,60 @@ let nextReadNoticeId = 0
 
 function statusLabelKey(kind: AttentionItemKind): string {
   switch (kind) {
+    case 'approval': return 'attentionApproval'
+    case 'question': return 'attentionQuestion'
+    case 'merge': return 'attentionMerge'
+    case 'quota': return 'attentionQuota'
+    case 'waiting': return 'attentionWaiting'
+    case 'ready': return 'attentionReady'
+    case 'review': return 'attentionReview'
     case 'awaiting-input':
-      return 'attentionStatusAwaitingInput'
+      return 'attentionPanelAwaitingReply'
     case 'failed':
-      return 'attentionStatusFailed'
+      return 'attentionPanelFailed'
     default:
-      return 'attentionStatusUnread'
+      return 'attentionPanelNewResult'
   }
 }
 
 function AttentionIcon({ kind }: { kind: AttentionItemKind }): ReactElement {
   switch (kind) {
+    case 'approval':
+    case 'question':
     case 'awaiting-input':
       return <CircleHelp className="h-3.5 w-3.5 shrink-0 text-amber-500" strokeWidth={2} />
+    case 'quota':
+    case 'review':
     case 'failed':
       return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" strokeWidth={2} />
     default:
       return <Mail className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
   }
+}
+
+function DismissMergeReminder({ threadId, revisions, t }: {
+  threadId: string; revisions: string[]; t: Translate
+}): ReactElement {
+  const [saving, setSaving] = useState(false)
+  const label = t('attentionDismissMerges', { count: revisions.length })
+  const update = async (action: 'dismiss' | 'restore') => {
+    try {
+      await coordination.changeMergeAttention({ action, threadId, revisions })
+      if (action === 'dismiss') useToastStore.getState().publish({
+        id: `attention-merge:${threadId}`, tone: 'success', durationMs: UNDO_DURATION_MS,
+        title: t('attentionMergesDismissed', { count: revisions.length }),
+        actions: [{ label: t('attentionMarkReadUndo'), run: () => void update('restore') }]
+      })
+    } catch {
+      useToastStore.getState().publish({ id: `attention-merge:${threadId}`, tone: 'error',
+        title: t(action === 'dismiss' ? 'attentionDismissFailed' : 'attentionRestoreFailed') })
+    }
+  }
+  return <button type="button" disabled={saving} aria-label={label} title={label}
+    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+    onClick={() => { setSaving(true); void update('dismiss').finally(() => setSaving(false)) }}>
+    <X className="h-3.5 w-3.5" aria-hidden="true" />
+  </button>
 }
 
 /**
@@ -71,10 +111,28 @@ export function SidebarAttentionPanel({
   const [showAll, setShowAll] = useState(false)
   const tooltipId = useId()
   const itemExits = useListExitMotion<AttentionItem>((item) => item.threadId)
+  const snapshot = useRuntimeAttention(s => s.snapshot)
+  const [review, setReview] = useState<AttentionItem>()
   const items = useMemo(
-    () => selectAttentionItems({ threads, activityContext }),
-    [threads, activityContext]
+    () => selectAttentionItems({ threads, activityContext, snapshot, includeWaiting: true }),
+    [threads, activityContext, snapshot]
   )
+  useEffect(() => {
+    if (!review) return
+    if (activityContext.activeThreadId !== review.threadId) {
+      const timeout = window.setTimeout(() => setReview(undefined), 5000)
+      return () => window.clearTimeout(timeout)
+    }
+    // The target conversation installs its review handler on mount.
+    const timer = window.setTimeout(() => {
+      requestOpenTaskWorkspaceReview({ threadId: review.threadId, workspaceId: review.workspaceId })
+      setReview(undefined)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [review, activityContext.activeThreadId])
+  const waiting = items.filter(i => i.kind === 'waiting').length
+  const running = useMemo(() => snapshot ? threads.filter(thread => !thread.archived &&
+    sidebarThreadActivity(thread, activityContext) === 'running').length : 0, [threads, activityContext, snapshot])
 
   const visible = showAll ? items : items.slice(0, MAX_ROWS)
   const renderedVisible = itemExits.merge('attention', visible)
@@ -83,7 +141,7 @@ export function SidebarAttentionPanel({
 
   const unreadIds = items.filter((item) => item.kind === 'unread').map((item) => item.threadId)
   const overflow = items.length - visible.length
-  const urgent = items.some((item) => item.kind === 'awaiting-input' || item.kind === 'failed')
+  const urgent = items.some(item => item.kind !== 'waiting' && item.kind !== 'unread')
   const toggleCollapsed = (): void => setCollapsed((value) => !value)
   const markRead = (): void => {
     const targetIds = [...unreadIds]
@@ -120,18 +178,18 @@ export function SidebarAttentionPanel({
           type="button"
           onClick={toggleCollapsed}
           aria-expanded={!collapsed}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="sidebar-attention-heading flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md px-1 py-1 text-left transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
         >
           <BellRing
             className={`h-3.5 w-3.5 shrink-0 ${urgent ? 'text-amber-500' : 'text-ds-faint'}`}
             strokeWidth={2}
             aria-hidden="true"
           />
-          <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ds-ink">
+          <span className="min-w-0 truncate text-[12px] font-semibold text-ds-ink">
             {t('attentionTitle')}
           </span>
-          <span className="shrink-0 rounded-full bg-ds-subtle px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-ds-muted">
-            {items.length}
+          <span className="sidebar-attention-count rounded-full bg-ds-subtle px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-ds-muted">
+            {t('attentionConversationCount', { count: items.length - waiting })}
           </span>
         </button>
         <span className="sidebar-attention-read-wrap relative shrink-0">
@@ -169,14 +227,18 @@ export function SidebarAttentionPanel({
         </button>
       </div>
       {!collapsed ? (
-        <ul className="flex flex-col border-t border-ds-border-muted/60 px-1 py-1">
+        <ul className="flex max-h-[36vh] flex-col overflow-y-auto border-t border-ds-border-muted/60 px-1 py-1">
+          {snapshot && (running > 0 || waiting > 0 || unreadIds.length > 0) && <li className="px-2 py-1 text-[11px] text-ds-muted">
+            {t('attentionSummary', { running, waiting, completed: unreadIds.length })}
+          </li>}
           {renderedVisible.map(({ item, exiting }) => {
             const button = (
               <button
                 type="button"
                 disabled={exiting}
                 onClick={() => {
-                  itemExits.begin(item.threadId)
+                  if (item.kind === 'failed' || item.kind === 'unread') itemExits.begin(item.threadId)
+                  setReview(item.workspaceId ? item : undefined)
                   onSelectThread(item.threadId)
                 }}
                 className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-ds-hover"
@@ -186,12 +248,20 @@ export function SidebarAttentionPanel({
                 <span className="min-w-0 flex-1 truncate text-[12.5px] text-ds-ink">
                   {item.title || t('untitledThread')}
                 </span>
-                <span className="shrink-0 text-[10.5px] font-medium text-ds-faint">
+                <span className={`sidebar-attention-reason shrink-0 text-[11px] font-medium ${item.kind === 'failed' ? 'text-red-500' : 'text-ds-muted'}`}>
                   {t(statusLabelKey(item.kind))}
                 </span>
               </button>
             )
-            if (!exiting) return <li key={item.threadId}>{button}</li>
+            if (!exiting) return <li key={item.threadId} className="flex items-center gap-1">
+              {button}
+              {item.mergeRevisions && <DismissMergeReminder threadId={item.threadId} revisions={item.mergeRevisions} t={t} />}
+              {item.quota && <button type="button" className="shrink-0 rounded px-1 text-[11px] text-ds-muted hover:bg-ds-hover"
+                onClick={() => void coordination.dismiss(item.quota!).catch(() => {
+                  refreshAttention()
+                  useToastStore.getState().publish({ id: 'quota-dismiss', tone: 'error', title: t('attentionDismissFailed') })
+                })}>{t(item.kind === 'waiting' ? 'attentionCancelMonitor' : 'attentionDismiss')}</button>}
+            </li>
             return (
               <ListExitRow key={item.threadId} as="li" exiting>
                 {button}

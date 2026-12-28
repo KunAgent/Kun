@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises'
+import { open, type FileHandle } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 
 /** One read buffer per scan. Electron's allocator makes a fresh 64 KiB buffer per read slow. */
@@ -21,17 +21,19 @@ export type JsonlLine = {
  * 0x0a byte is safe because it never occurs inside a UTF-8 sequence.
  */
 export async function* scanJsonlLines(
-  path: string,
+  source: string | FileHandle,
   options: {
     start?: number
+    /** Captured file length: ignore subsequent appends to a borrowed handle. */
+    endExclusive?: number
     chunkBytes?: number
     maxPendingBytes: number
     pendingTooLarge: () => Error
   }
 ): AsyncGenerator<JsonlLine> {
-  const handle = await open(path, 'r')
+  const handle = typeof source === 'string' ? await open(source, 'r') : source
   try {
-    const size = (await handle.stat()).size
+    const size = options.endExclusive ?? (await handle.stat()).size
     const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(
       options.chunkBytes ?? JSONL_SCAN_CHUNK_BYTES,
       // The file may still grow; this only sizes the reusable buffer.
@@ -56,7 +58,9 @@ export async function* scanJsonlLines(
       return { line, bytes }
     }
     for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position)
+      const length = options.endExclusive === undefined ? chunk.length : Math.min(chunk.length, options.endExclusive - position)
+      if (length <= 0) break
+      const { bytesRead } = await handle.read(chunk, 0, length, position)
       if (bytesRead === 0) break
       position += bytesRead
       const view = chunk.subarray(0, bytesRead)
@@ -75,6 +79,6 @@ export async function* scanJsonlLines(
     }
     if (pendingBytes > 0) yield { ...take(Buffer.alloc(0)), trailing: true }
   } finally {
-    await handle.close()
+    if (typeof source === 'string') await handle.close()
   }
 }

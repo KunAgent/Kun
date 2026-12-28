@@ -17,11 +17,13 @@ export function ChangeSourcePicker({
   label,
   groups,
   value,
+  heading = false,
   onChange
 }: {
   label: string
   groups: ChangeSourceGroup[]
   value: string
+  heading?: boolean
   onChange: (id: string) => void
 }): ReactElement {
   const [open, setOpen] = useState(false)
@@ -69,7 +71,7 @@ export function ChangeSourcePicker({
 
   return (
     <div ref={root} className="relative flex min-w-0 flex-1 items-center gap-2">
-      <span className="shrink-0 text-[12px] text-ds-muted">{label}</span>
+      {!heading && <span className="shrink-0 text-[12px] text-ds-muted">{label}</span>}
       <button
         type="button"
         aria-haspopup="listbox"
@@ -84,12 +86,13 @@ export function ChangeSourcePicker({
             setOpen(true)
           }
         }}
-        className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border bg-ds-main px-2 text-left text-[12px] text-ds-ink ${
+        title={selected?.label}
+        className={heading ? 'rv-title' : `flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border bg-ds-main px-2 text-left text-[12px] text-ds-ink ${
           open ? 'border-accent ring-2 ring-accent-soft' : 'border-ds-border-muted hover:border-ds-border'
         }`}
       >
         <span className="min-w-0 flex-1 truncate">{selected?.label ?? ''}</span>
-        {selected?.detail ? <span className="shrink-0 text-[11px] text-ds-muted">{selected.detail}</span> : null}
+        {!heading && selected?.detail ? <span className="shrink-0 text-[11px] text-ds-muted">{selected.detail}</span> : null}
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ds-muted transition-transform ${open ? 'rotate-180' : ''}`} strokeWidth={2} />
       </button>
       {open ? (

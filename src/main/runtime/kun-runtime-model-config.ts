@@ -1,16 +1,17 @@
 import {
   defaultKunTokenEconomySettings,
+  getKunRuntimeSettings,
   getModelProviderSettings,
   projectRuntimeModelRoutePools,
   projectFailoverGroupsForRuntime,
-  resolveKunRuntimeSettings,
   resolveModelProviderPresetSource,
   resolveProviderProxyUrl,
   type AppSettingsV1,
   type KunHarnessDefaultsEntryV1,
   type KunRuntimeSettingsV1,
   type ModelProviderModelProfileV1,
-  type ModelProviderProfileV1
+  type ModelProviderProfileV1,
+  type ModelProviderSettingsV1
 } from '../../shared/app-settings'
 import { composeDispatchPreferencePrompt } from '../../shared/ade-collaboration-settings'
 import { mergeGuiProfilePreferences, selectGuiModelProfiles } from '../../../kun/src/config/gui-model-profile-selection.js'
@@ -68,11 +69,12 @@ export function modelConfigForRuntime(
 }
 
 export function providersConfigForRuntime(
-  settings: AppSettingsV1
+  settings: AppSettingsV1,
+  providerSettings = getModelProviderSettings(settings)
 ): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
-  const runtime = resolveKunRuntimeSettings(settings)
-  for (const provider of getModelProviderSettings(settings).providers as ModelProviderProfileV1[]) {
+  const runtime = getKunRuntimeSettings(settings)
+  for (const provider of providerSettings.providers) {
     const id = provider.id?.trim()
     const baseUrl = provider.baseUrl?.trim()
     const isKeylessTransport =
@@ -162,17 +164,14 @@ function modelCapabilitiesForProviderConfig(
   }))
 }
 
-export function routePoolsConfigForRuntime(settings: AppSettingsV1) {
-  const providerSettings = getModelProviderSettings(settings)
-  return projectRuntimeModelRoutePools(providerSettings)
+export function modelRoutesForRuntime(providerSettings: ModelProviderSettingsV1) {
+  return {
+    routePools: projectRuntimeModelRoutePools(providerSettings),
+    providerFailover: projectFailoverGroupsForRuntime(providerSettings)
+  }
 }
 
-export function providerFailoverConfigForRuntime(settings: AppSettingsV1) {
-  return projectFailoverGroupsForRuntime(getModelProviderSettings(settings))
-}
-
-export function localModelGatewayConfigForRuntime(settings: AppSettingsV1) {
-  const localGateway = getModelProviderSettings(settings).localGateway
+export function localModelGatewayConfigForRuntime({ localGateway }: ModelProviderSettingsV1) {
   return { enabled: localGateway.enabled, exposeProviderModels: localGateway.exposeProviderModels,
     ...(localGateway.middleware?.length ? { middleware: localGateway.middleware } : {}),
     ...(localGateway.extensionExports?.length ? { extensionExports: localGateway.extensionExports } : {}),

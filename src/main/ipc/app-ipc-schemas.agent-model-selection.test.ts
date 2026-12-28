@@ -5,6 +5,7 @@ describe('Agent model selection runtime bridge', () => {
   const endpoints = [
     ['/v1/agents/creation-models', 'GET'],
     ['/v1/agents/creation-requests/confirmed-request-1', 'GET'],
+    ['/v1/rooms/private-room-1/direct/daily', 'GET'],
     ['/v1/rooms/private-room-1/direct/model', 'PUT']
   ] as const
   it.each(endpoints)('admits %s only through its intended %s method', (path, method) => {

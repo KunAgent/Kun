@@ -11,6 +11,30 @@ missing deliverables.
 
 The detailed Chinese guide is [graph-mode.md](./graph-mode.md).
 
+### Follow a Swarm in the conversation sidebar
+
+1. Enable Graph orchestration in Settings → Experimental features → Automation.
+   In a Code conversation with Kun Agent in Agent mode, send a request such as
+   `/swarm Check frontend and backend test coverage separately, then summarize the gaps.`
+   This applies to one turn. Dependencies, permissions and the concurrency budget
+   determine which tasks can run in parallel.
+2. Expand the parent conversation to see task status, progress and elapsed time.
+   The progress count shows accepted tasks, not active workers. Select the
+   summary row to open the full Graph. Requests for input, retries and failures
+   remain visible when the tree is collapsed.
+3. Select a task to inspect its activity, tool calls and dependencies without
+   leaving the parent conversation. Select the output count or **Outputs** to
+   read its report and preview available artifacts.
+4. The tree collapses on delivery. Expand it again to revisit task outputs and
+   the **Final report**.
+
+### Execution intent and background updates
+
+- Ultra only starts a Graph automatically for concrete requests to execute dependent stages. Asking how staged execution works or requesting a plan for approval does not start one.
+- Editing a queued `/swarm` message re-evaluates the request. Removing the prefix and asking for a simple explanation drops Graph orchestration. Keeping `/swarm` while forbidding delegation blocks startup.
+- “Don't run test commands” allows parallel analysis but restricts common test commands and automated checks. To rule out shell access entirely, say “do not run shell commands.” “Stop delegating” prevents new dispatches, retries, resumes and added nodes. You can still inspect status and outputs, pause or cancel. Work already running is not forcibly stopped by this instruction.
+- After you switch conversations, the sidebar listens for background activity and checks recent tasks every 30 seconds. Failed initial detail requests retry after 1, 2 and 4 seconds. A parent waiting for input, failed, running or queued takes priority over an older delivery. Expand the tree to revisit its report.
+
 ## System boundary
 
 Graph Mode has three separable planes:

@@ -12,8 +12,8 @@ import { bindTurnMutationContext } from '../../manager/turn-mutation-context.js'
  * Pi has no handshake; readiness is proven by the first `get_state` success.
  * Orderly shutdown = close stdin (Handled by HarnessProcess.stop).
  */
-import { JsonlTransport } from '../../session/jsonl-transport.js'
-import type { HarnessProcess } from '../../session/harness-process.js'
+import { type JsonlCloseHandler, JsonlCloseSignal, JsonlTransport } from '../../session/jsonl-transport.js'
+import type { HarnessProcess, HarnessProcessExitInfo } from '../../session/harness-process.js'
 import { HarnessTransportError } from '../../session/harness-session.js'
 import {
   PI_COMMANDS,
@@ -39,6 +39,7 @@ type PendingRequest = {
 
 export class PiClient {
   private readonly transport: JsonlTransport
+  private readonly closure: JsonlCloseSignal
   private nextId = 1
   private readonly pending = new Map<string, PendingRequest>()
   private readonly eventHandlers = new Map<string, Set<PiEventHandler>>()
@@ -59,7 +60,13 @@ export class PiClient {
           options.debug?.('in', `dropped pi frame: ${summary}`)
       })
     this.transport.onFrame((value) => this.handleFrame(value))
-    this.transport.onClose(() => this.failAll())
+    this.closure = this.transport.closure ?? new JsonlCloseSignal(proc)
+    if (!this.transport.closure) this.transport.onClose(info => this.closure.close(info))
+    this.closure.onClose(info => this.failAll(info))
+  }
+
+  onClose(listener: JsonlCloseHandler): () => void {
+    return this.closure.onClose(listener)
   }
 
   get closed(): boolean {
@@ -297,11 +304,10 @@ export class PiClient {
     entry.resolve(resp.data)
   }
 
-  private failAll(): void {
-    this.closedError ??= new HarnessTransportError(
-      'connection_closed',
-      'pi transport closed'
-    )
+  private failAll(info?: HarnessProcessExitInfo): void {
+    this.closedError ??= info
+      ? new HarnessTransportError('harness_crashed', `pi rpc exited (code ${info.code ?? 'null'}, signal ${info.signal ?? 'null'})`)
+      : new HarnessTransportError('connection_closed', 'pi transport closed')
     for (const [, entry] of this.pending) {
       clearTimeout(entry.timer)
       entry.reject(this.closedError)
@@ -314,7 +320,7 @@ export class PiClient {
       'connection_closed',
       'pi peer closed'
     )
-    this.failAll()
+    this.closure.close()
     await this.proc.stop().catch(() => undefined)
   }
 }

@@ -41,6 +41,7 @@ export const KUN_PI_APPROVAL_TITLE = 'kun:approval'
 export type PiBridgePermissionMode = 'read-only' | 'ask' | 'auto' | 'bypass'
 
 export class PiSession implements HarnessSession {
+  readonly handlesAbortSignal = true
   readonly providerSessionId: string
   readonly preparation: HarnessSessionStartInput['preparation']
   readonly replayedHistory: boolean
@@ -78,6 +79,7 @@ export class PiSession implements HarnessSession {
     sink: HarnessTurnSink,
     signal: AbortSignal
   ): Promise<HarnessTurnResult> {
+    if (signal.aborted) return { status: 'cancelled' }
     if (!this.replayedHistory && isPureCompactSlashCommand(input)) {
       return this.runNativeCompact(input.model, sink, signal)
     }
@@ -122,7 +124,7 @@ export class PiSession implements HarnessSession {
     )
     this.disposers.push(() => unsubs.forEach((u) => u()))
 
-    const settled = this.waitForSettled()
+    const settled = this.waitForSettled(signal)
     this.disposers.push(settled.dispose)
     let markReady!: () => void
     let markFailed!: (error: unknown) => void
@@ -143,12 +145,6 @@ export class PiSession implements HarnessSession {
           }`
         )
       )
-    }
-    if (signal.aborted) {
-      settled.dispose()
-      state.ended = true
-      this.run = undefined
-      return { status: 'cancelled' }
     }
     signal.addEventListener('abort', onAbort, { once: true })
 
@@ -183,8 +179,7 @@ export class PiSession implements HarnessSession {
       markFailed(new HarnessTransportError('harness_not_ready', 'pi run ended'))
       if (this.run === state) this.run = undefined
       // A follow-up run of this turn must not feed this run's mapper too.
-      unsubs.forEach((unsubscribe) => unsubscribe())
-      settled.dispose()
+      for (const dispose of this.disposers.splice(0)) dispose()
     }
   }
 
@@ -206,8 +201,11 @@ export class PiSession implements HarnessSession {
         if (drafts.length) void sink.emit(drafts)
       })
     )
+    const onAbort = () => { void this.interrupt().catch(() => undefined) }
+    signal.addEventListener('abort', onAbort, { once: true })
     try {
       await this.client.compact()
+      if (signal.aborted) return { status: 'cancelled' }
       if (!sawStart) {
         await sink.emit([{ kind: 'compaction_started', threadId: this.input.threadId, turnId: this.input.turnId, auto: false, summary: 'Compacting Pi context' }])
       }
@@ -223,6 +221,7 @@ export class PiSession implements HarnessSession {
       }
       throw error
     } finally {
+      signal.removeEventListener('abort', onAbort)
       for (const u of unsubs) u()
     }
   }
@@ -290,7 +289,7 @@ export class PiSession implements HarnessSession {
    * Resolves on `agent_settled`. `message_end` with `stopReason:'error'`
    * records the provider failure so the settled turn reports it honestly.
    */
-  private waitForSettled(): {
+  private waitForSettled(signal: AbortSignal): {
     promise: Promise<HarnessTurnResult>
     dispose: () => void
   } {
@@ -300,11 +299,12 @@ export class PiSession implements HarnessSession {
       resolve = r
     })
     const unsubs: (() => void)[] = []
-    const dispose = (): void => unsubs.forEach((u) => u())
     const finish = (result: HarnessTurnResult): void => {
-      dispose()
+      if (!unsubs.length) return
+      for (const off of unsubs.splice(0)) off()
       resolve(result)
     }
+    const dispose = (): void => finish({ status: 'cancelled' })
     unsubs.push(
       this.client.onEvent(PI_EVENTS.messageEnd, (event) => {
         const message = event.message as PiAssistantMessage | undefined
@@ -321,16 +321,15 @@ export class PiSession implements HarnessSession {
         )
       })
     )
-    // Process death mid-turn means no agent_settled is coming.
-    void this.client.process.exit.then((info) => {
-      finish({
-        status: 'failed',
-        code: 'harness_crashed',
-        message:
-          `pi rpc exited (code ${info.code ?? 'null'}, ` +
-          `signal ${info.signal ?? 'null'})`
+    const offClose = this.client.onClose?.(info => {
+      finish(signal.aborted ? { status: 'cancelled' } : {
+        status: 'failed', code: 'harness_crashed',
+        message: info
+          ? `pi rpc exited (code ${info.code ?? 'null'}, signal ${info.signal ?? 'null'})`
+          : 'pi rpc transport closed before agent_settled'
       })
     })
+    if (offClose) unsubs.push(offClose)
     return { promise, dispose }
   }
 

@@ -1,0 +1,11 @@
+.ds-src-foot:has(.ds-handoff-target) { flex-wrap: wrap; }
+.ds-src-foot small.ds-handoff-target { flex-basis: 150px; overflow-wrap: anywhere; max-height: 4.4em; overflow: auto; }
+.ds-handoff-review { display: grid; gap: 9px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.ds-handoff-review small { color: var(--ds-text-muted); }
+.ds-handoff-line, .ds-handoff-review .ds-handoff-line label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ds-handoff-line label { flex: 1; cursor: pointer; font-weight: 550; }
+.ds-handoff-line input { accent-color: var(--ds-accent-strong); }
+.ds-handoff-line button, .ds-handoff-output { background: var(--ds-surface-subtle); }
+.ds-handoff-line button[aria-pressed=true] { background: var(--ds-accent-soft); color: var(--ds-accent); }
+.ds-handoff-review [data-handoff-field] textarea { margin-top: 4px; min-height: 42px; box-sizing: border-box; padding: 6px 8px; }
+.ds-handoff-output { border-radius: 9px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }

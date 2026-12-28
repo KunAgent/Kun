@@ -389,6 +389,10 @@ export function isForbiddenCommitTarget(name: string, role = ''): boolean {
   return EXTERNAL_EFFECT_PATTERNS.some((pattern) => pattern.test(identity))
 }
 
+export function isLowRiskControl(name: string): boolean {
+  return LOW_RISK_CONTROL_PATTERNS.some((pattern) => pattern.test(name))
+}
+
 export function isLowRiskAutomaticAction(
   action: Extract<BrowserUseAction, { action: 'click' | 'type' | 'select' | 'press' }>,
   target: BrowserTarget
@@ -401,7 +405,7 @@ export function isLowRiskAutomaticAction(
   if (!name) return false
   const role = target.role.toLowerCase()
   if (role !== 'button' && role !== 'tab') return false
-  return LOW_RISK_CONTROL_PATTERNS.some((pattern) => pattern.test(name))
+  return isLowRiskControl(name)
 }
 
 export function isDisabledTarget(

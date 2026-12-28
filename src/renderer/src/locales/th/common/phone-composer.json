@@ -599,6 +599,7 @@
   "conversationExportDocumentSources": "แหล่งที่มา",
   "conversationExportDocumentAttachment": "ไฟล์แนบ",
   "copySuccess": "คัดลอกแล้ว",
+  "copyRetryHint": "คัดลอกไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "copyFailed": "การคัดลอกล้มเหลว",
   "interrupt": "หยุด",
   "toolCancel": "หยุดเครื่องมือ",

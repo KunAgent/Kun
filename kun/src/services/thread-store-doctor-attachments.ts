@@ -232,6 +232,10 @@ export const REQUIRED_SQLITE_COLUMNS: Readonly<Record<string, readonly SqliteCol
     sqliteColumn('usage_backfilled', 'INTEGER', true, 0, '0'),
     sqliteColumn('usage_backfill_high_water', 'INTEGER', true, 0, '0')
   ],
+  thread_restart_settled: [
+    sqliteColumn('thread_id', 'TEXT', false, 1),
+    sqliteColumn('metadata_stamp', 'TEXT', true)
+  ],
   usage_events: [
     sqliteColumn('thread_id', 'TEXT', true, 1),
     sqliteColumn('seq', 'INTEGER', true, 2),

@@ -50,7 +50,7 @@ beforeEach(async () => {
     FloatingComposerModelPicker: ({ composerModelGroups, agentRail }: { composerModelGroups: ModelProviderModelGroup[]; agentRail?: ComposerAgentRailProps }) =>
       createElement('div', { 'data-test-model-providers': composerModelGroups.map((group) => group.providerId).join(',') },
         agentRail ? createElement(ComposerAgentRail, { ...agentRail, browsedHarnessId: agentRail.controls.harnessId,
-          onBrowse: vi.fn(), t: i18n.getFixedT('en', 'common') }) : null),
+          onBrowse: vi.fn(), onClose: vi.fn(), t: i18n.getFixedT('en', 'common') }) : null),
     FloatingComposerTaskProfile: () => createElement('div', { 'data-design-task-profile': true }),
     FloatingComposerTaskSurfacePicker: empty,
     Bot: empty, Folder: empty, GitBranchPicker: empty, ListTodo: empty, Loader2: empty,
@@ -183,8 +183,8 @@ describe('unified composer Agent control wiring', () => {
     expect(host.querySelector('[data-usage-footer]')).not.toBeNull()
     expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
   })
-  it('keeps interruption available during runtime reconnection', async () => {
-    context.runtimeReady = false; context.primaryActionKind = 'interrupt'; context.onInterrupt = vi.fn()
+  it.each(['interrupt', 'queue'] as const)('keeps Stop available during reconnection (%s)', async (kind) => {
+    context.runtimeReady = false; context.primaryActionKind = kind; context.onInterrupt = vi.fn()
     await render()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-waiting-for-kun] button')!.click())
     expect(context.onInterrupt).toHaveBeenCalledOnce()

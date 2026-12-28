@@ -1,3 +1,5 @@
+import { orcaAvailable } from '../extensions/orca-available'
+
 /**
  * Work-mode right workspace state: which rail tool is active and whether its
  * panel is expanded. The rail itself stays visible while the panel is
@@ -14,6 +16,7 @@ export const WRITE_RIGHT_PANEL_IDS = [
   'references',
   'subagents',
   'mcpSkills',
+  'orca',
   'usage'
 ] as const
 
@@ -42,7 +45,7 @@ export const WRITE_RIGHT_PANEL_DEFAULT_WIDTH = 384
 const ID_SET = new Set<string>(WRITE_RIGHT_PANEL_IDS)
 
 export function isWriteRightPanelId(value: unknown): value is WriteRightPanelId {
-  return typeof value === 'string' && ID_SET.has(value)
+  return typeof value === 'string' && ID_SET.has(value) && (value !== 'orca' || orcaAvailable())
 }
 
 export function normalizeWriteRightPanelState(raw: unknown): WriteRightPanelState | null {

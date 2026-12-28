@@ -22,7 +22,9 @@ export function PaperImportStatus({
   const { t } = useTranslation('common')
   const root = t('paperImportFolderRoot')
   const base = 'inline-flex min-w-0 items-center gap-1 text-[11.5px]'
-  if (item) {
+  // After refresh, prefer the live unit (and its single download control)
+  // over a stale metadata-only or failed batch result.
+  if (item && !(owned?.entry && ['metadata', 'failed', 'canceled'].includes(item.status))) {
     const where = folderDisplayPath(item.folder, root)
     switch (item.status) {
       case 'queued':

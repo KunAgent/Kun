@@ -280,6 +280,29 @@ describe('ProjectBoardService', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
+  it('shares only identical pending snapshot reads and releases the flight after failure', async () => {
+    const { workspace, store, service } = await harness()
+    const original = store.read.bind(store)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const read = vi.spyOn(store, 'read').mockImplementation(async (...args) => {
+      await gate
+      return original(...args)
+    })
+    const burst = Promise.all([
+      ...Array.from({ length: 12 }, () => service.snapshot({ workspace })),
+      service.snapshot({ workspace, readOnly: true }),
+      service.snapshot({ workspace, includeArchived: true })
+    ])
+    try { await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3)) } finally { release() }
+    await burst
+    expect(read).toHaveBeenCalledTimes(3)
+    read.mockRejectedValueOnce(new Error('temporary read failure'))
+    await expect(service.snapshot({ workspace })).rejects.toThrow('temporary read failure')
+    await expect(service.snapshot({ workspace })).resolves.toMatchObject({ cards: [] })
+    expect(read).toHaveBeenCalledTimes(5)
+  })
+
   it('coalesces concurrent snapshot and summary membership scans', async () => {
     const { workspace, threads, service } = await harness()
     const originalList = threads.list.bind(threads)
@@ -302,6 +325,36 @@ describe('ProjectBoardService', () => {
     releaseList?.()
     await Promise.all([snapshot, summaries])
     expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports slow projection phases without exposing paths, titles or thread IDs', async () => {
+    const { workspace, threads, service } = await harness()
+    const thread = createThreadRecord({ id: 'thr_private', title: 'Private topic', workspace, model: 'test' })
+    await threads.upsert(thread)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const list = threads.list.bind(threads)
+    vi.spyOn(threads, 'list').mockImplementation(async options => {
+      clock.mockReturnValue(300)
+      return list(options)
+    })
+    service.attachDispatchSources({
+      dispatchIntents: { list: async () => { clock.mockReturnValue(350); return [] } }
+    })
+    try {
+      await service.snapshot({ workspace })
+      const prefix = '[kun] slow project board operation: '
+      const message = warn.mock.calls.map(([line]) => String(line)).find(line => line.startsWith(prefix))
+      expect(message).toBeDefined()
+      expect(JSON.parse(message!.slice(prefix.length))).toMatchObject({
+        operation: 'snapshot', durationMs: 350, threads: 1,
+        boardReadMs: 0, threadsMs: 300, plansMs: 0, dispatchMs: 50
+      })
+      for (const value of [workspace, thread.title, thread.id]) expect(message).not.toContain(value)
+    } finally {
+      warn.mockRestore()
+      clock.mockRestore()
+    }
   })
 
   it('moves mixed manual and Plan cards with one Board revision and grouped Todo write', async () => {

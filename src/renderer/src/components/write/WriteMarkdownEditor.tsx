@@ -1,9 +1,10 @@
+import { publishAnswerEditor } from '../../write/work-answer-editor'
 import { createMarkdownReview } from './write-markdown-editor-review'
 import { markdownSelectionHold } from './write-markdown-selection-hold'
 import { useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react'
 import { ListOrdered, WrapText } from 'lucide-react'
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, undo } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, indentOnInput } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
@@ -43,6 +44,7 @@ type Props = {
   filePath?: string | null
   documentEpoch?: number
   imageDirectory?: string | null
+  publishToPanels?: boolean
   readOnly?: boolean
   completionModel: string
   completionEnabled: boolean
@@ -83,6 +85,7 @@ export function WriteMarkdownEditor({
   filePath,
   documentEpoch,
   imageDirectory,
+  publishToPanels = false,
   readOnly = false,
   completionModel,
   completionEnabled,
@@ -506,6 +509,44 @@ export function WriteMarkdownEditor({
       )
     })
   }, [value, reviewActive])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!publishToPanels || !view || !workspaceRoot || !filePath || documentEpoch == null) return
+    return publishAnswerEditor({ workspaceRoot, filePath, documentEpoch, editable: !readOnly && !reviewActive,
+      reveal: ({ lineStart, lineEnd }) => {
+        const doc = view.state.doc
+        const from = doc.line(Math.min(lineStart, doc.lines)).from
+        const to = doc.line(Math.min(lineEnd, doc.lines)).to
+        view.dom.dispatchEvent(new Event('work-source-jump', { bubbles: true }))
+        view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+        view.requestMeasure({ read: () => {
+          if (view.state.doc !== doc) return
+          const first = view.domAtPos(from).node.parentElement?.closest('.cm-line')
+          if (!first) return
+          const lines = [first]
+          while (lines.length < lineEnd - lineStart + 1 && lines.length < 100) {
+            const next = lines[lines.length - 1].nextElementSibling
+            if (!next?.matches('.cm-line') || view.posAtDOM(next) > to) break
+            lines.push(next)
+          }
+          lines.forEach((node) => node.classList.add('write-outline-flash'))
+          window.setTimeout(() => lines.forEach((node) => node.classList.remove('write-outline-flash')), 1800)
+        } })
+      },
+      append: (markdown, baseline) => {
+        if (readOnlyRef.current || reviewActiveRef.current || lastEmittedValueRef.current !== baseline) return null
+        const before = view.state.doc
+        const separator = !before.length || baseline.endsWith('\n\n') ? '' : baseline.endsWith('\n') ? '\n' : '\n\n'
+        view.dispatch({ changes: { from: before.length, insert: separator + markdown },
+          annotations: isolateHistory.of('full') })
+        const after = view.state.doc
+        if (before === after) return null
+        view.dispatch({ effects: EditorView.scrollIntoView(after.length, { y: 'end' }) })
+        return () => viewRef.current === view && view.state.doc === after && !readOnlyRef.current && !reviewActiveRef.current && undo(view)
+      }
+    })
+  }, [publishToPanels, workspaceRoot, filePath, documentEpoch, readOnly, reviewActive])
 
   const updateDisplayPreferences = (
     patch: Partial<WriteEditorDisplayPreferences>

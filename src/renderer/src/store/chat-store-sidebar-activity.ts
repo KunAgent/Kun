@@ -1,6 +1,8 @@
 import type { ScheduleRuntimeStatus } from '@shared/app-settings'
 import { getProvider } from '../agent/registry'
 import { loadThreadStates } from '../agent/thread-state-loader'
+import { isRemoteAnswer } from '../agent/user-input-receipt'
+import type { ThreadRuntimeState } from '../agent/provider-types'
 import type { NormalizedThread } from '../agent/types'
 import type {
   ChatState,
@@ -61,9 +63,18 @@ function fallbackFingerprint(thread: Pick<NormalizedThread, 'updatedAt' | 'statu
   return `${thread.updatedAt}|${thread.status ?? ''}`
 }
 
-function checkpointForThread(thread: NormalizedThread): ThreadActivityCheckpoint {
+function checkpointForThread(
+  thread: NormalizedThread,
+  previous: ThreadActivityCheckpoint | undefined,
+  observed: ThreadRuntimeState | NormalizedThread
+): ThreadActivityCheckpoint {
+  // Lean list rows may omit both the count and the latest turn. Don't erase
+  // a confirmed result just because an unchanged scan skipped the state read.
+  const settled = completionOutcomeForTurnStatus(observed.latestTurnStatus)
   return {
-    ...(typeof thread.latestSeq === 'number' ? { latestSeq: thread.latestSeq } : {}),
+    latestSeq: thread.latestSeq,
+    turnCount: thread.turnCount ?? previous?.turnCount,
+    settledTurnId: (settled && observed.latestTurnId) || previous?.settledTurnId,
     fallback: fallbackFingerprint(thread)
   }
 }
@@ -79,9 +90,50 @@ function checkpointChanged(
   return previous.fallback !== fallbackFingerprint(thread)
 }
 
-function scheduleRunKey(task: ScheduleRuntimeStatus['boundThreadTasks'][number]): string {
-  if (!task.lastRunAt.trim()) return ''
-  return `${task.lastRunAt}|${task.status}`
+/** A changed cursor calls for a refresh, not necessarily a new notification. */
+function hasNewCompletion(
+  previous: ThreadActivityCheckpoint | undefined,
+  local: NormalizedThread,
+  summary: NormalizedThread,
+  runtime: ThreadRuntimeState
+): boolean {
+  const id = runtime.latestTurnId
+  // The stream or a completion poll can settle the turn before the sidebar push arrives.
+  if (id && (id === previous?.settledTurnId ||
+    (id === local.latestTurnId && completionOutcomeForTurnStatus(local.latestTurnStatus)))) return false
+
+  const seq = previous?.latestSeq ?? local.latestSeq
+  if (seq !== undefined && runtime.latestSeq < seq) return false
+  const [updatedAt, status] = previous ? previous.fallback.split('|') : [local.updatedAt, local.status]
+
+  // A legacy 'running' flag may outlive its turn. A known finish before the
+  // last observed server update cannot be a new result, even in that case.
+  const finished = Date.parse(runtime.latestTurnFinishedAt ?? '')
+  const baseline = Date.parse(updatedAt ?? '')
+  if (Number.isFinite(finished) && Number.isFinite(baseline)) return finished > baseline
+
+  if (threadLooksRunning(local) || threadLooksRunning({ status })) return true
+  const count = previous ? previous.turnCount : local.turnCount
+  if (count !== undefined && summary.turnCount !== undefined) return summary.turnCount > count
+  if (id && previous?.settledTurnId) return true
+  // Keep fast completions on legacy providers, but never treat global
+  // initialization (e.g. a schedule-only sync) as a baseline for this thread.
+  return previous?.latestSeq !== undefined && runtime.latestSeq > previous.latestSeq
+}
+
+function scheduleRunKey(
+  task: ScheduleRuntimeStatus['boundThreadTasks'][number],
+  previous: string | undefined
+): string {
+  const run = task.lastRunAt.trim()
+  if (!run) return previous ?? ''
+  if (previous) {
+    const [lastRun, status] = previous.split('|')
+    // Queue changes can still carry a previous run's timestamp and outcome.
+    if (run === lastRun && (status !== 'running' || !completionOutcomeForTurnStatus(task.status))) return previous
+    if (Date.parse(run) < Date.parse(lastRun)) return previous
+  }
+  return `${run}|${task.status}`
 }
 
 function scheduledActivitiesEqual(
@@ -200,7 +252,7 @@ async function runSync(
       stateAtStart.awaitingUserInputThreadIds[thread.id] === true ||
       (baselineEstablished && checkpointChanged(checkpoints.threads[thread.id]?.checkpoint, thread))
   })
-  const runtimeStates = new Map<string, Awaited<ReturnType<typeof provider.getThreadState>>>()
+  const runtimeStates = new Map<string, ThreadRuntimeState>()
   const missingRuntimeStateIds = new Set<string>()
   const candidateById = new Map(candidates.map((thread) => [thread.id, thread]))
   if (candidates.length > 0) {
@@ -231,16 +283,18 @@ async function runSync(
       !runtimeStates.has(thread.id)
     ) continue
     nextCheckpoints.threads[thread.id] = {
-      checkpoint: checkpointForThread(thread),
+      checkpoint: checkpointForThread(
+        thread, checkpoints.threads[thread.id]?.checkpoint,
+        runtimeStates.get(thread.id) ?? (thread.latestTurnId ? thread : localById.get(thread.id) ?? thread)
+      ),
       updatedAt: checkpointUpdatedAt
     }
   }
   const boundTasks = scheduleStatus?.boundThreadTasks ?? []
   for (const task of boundTasks) {
-    const key = scheduleRunKey(task)
-    if (key) {
-      nextCheckpoints.scheduleRuns[task.taskId] = { checkpoint: key, updatedAt: checkpointUpdatedAt }
-    }
+    const key = scheduleRunKey(task, checkpoints.scheduleRuns[task.taskId]?.checkpoint)
+    // An empty key means this task was observed before its first run.
+    nextCheckpoints.scheduleRuns[task.taskId] = { checkpoint: key, updatedAt: checkpointUpdatedAt }
   }
 
   const directlyVisibleUnknownThreads = recentThreads.filter((thread) =>
@@ -276,10 +330,6 @@ async function runSync(
         typeof summary.latestSeq === 'number' &&
         thread.latestSeq > summary.latestSeq
       ) return thread
-      const changed = baselineEstablished && checkpointChanged(
-        checkpoints.threads[thread.id]?.checkpoint,
-        summary
-      )
       const listed = normalizeListedThreadActivity(summary, thread)
       const activity = runtimeState ? applyThreadRuntimeState(listed, runtimeState) : listed
       const running = threadLooksRunning(activity)
@@ -297,7 +347,7 @@ async function runSync(
         clearWatched(thread.id)
         clearWatchedCompletionNotification(thread.id)
         const outcome = completionOutcomeForTurnStatus(runtimeState.latestTurnStatus)
-        if (changed && outcome) {
+        if (outcome && hasNewCompletion(checkpoints.threads[thread.id]?.checkpoint, thread, summary, runtimeState)) {
           unreadThreadIds = resolveUnreadCompletionForTurn(
             unreadThreadIds,
             state,
@@ -361,7 +411,12 @@ async function runSync(
 
     for (const [id, runtimeState] of runtimeStates) {
       if (runtimeState.pendingUserInputIds === undefined) continue
-      const awaiting = runtimeState.pendingUserInputIds.length > 0
+      // A batch read can finish after SSE has already closed this exact gate.
+      const awaiting = runtimeState.pendingUserInputIds.some(requestId =>
+        id !== state.activeThreadId || !state.blocks?.some(block =>
+          block.kind === 'user_input' && block.requestId === requestId && isRemoteAnswer(block)
+        )
+      )
       if (awaiting === (awaitingUserInputThreadIds[id] === true)) continue
       const next = { ...awaitingUserInputThreadIds }
       if (awaiting) next[id] = true
@@ -384,8 +439,9 @@ async function runSync(
 
     for (const task of boundTasks) {
       if (!knownIds.has(task.threadId)) continue
-      const key = scheduleRunKey(task)
-      if (!baselineEstablished || !key || checkpoints.scheduleRuns[task.taskId]?.checkpoint === key) continue
+      const previous = checkpoints.scheduleRuns[task.taskId]?.checkpoint
+      const key = nextCheckpoints.scheduleRuns[task.taskId].checkpoint
+      if (previous === undefined || !key || previous === key) continue
       const outcome = completionOutcomeForTurnStatus(task.status)
       if (!outcome) continue
       unreadThreadIds = completionIsCurrentlyVisible(state, task.threadId)

@@ -1,3 +1,4 @@
+import type { ChatLanguage, ChatTranslationError } from '@shared/chat-translation'
 import type {
   ModelProviderModelGroup,
   PromptOptimizationFailureCode,
@@ -16,22 +17,26 @@ export type PromptEnhanceTarget =
   | { kind: 'ready'; providerId: string; model: string; label: string }
   | { kind: 'unsupported'; agentLabel?: string }
 
+export type DraftTranslation = { kind: 'draft' | 'polish'; language: ChatLanguage }
+
 export type PromptEnhanceNotice =
+  | { kind: 'translation'; action: DraftTranslation; code: ChatTranslationError | 'stale' | 'empty' }
   | { kind: 'empty' }
   | { kind: 'unsupported'; agentLabel?: string }
   | { kind: 'error'; code: Exclude<PromptOptimizationFailureCode, 'empty' | 'unsupported_model' | 'cancelled'>; message: string }
 
 export type PromptEnhanceState = {
-  running: { requestId: string; source: string; label: string } | null
+  running: { requestId: string; source: string; label: string; translation?: DraftTranslation } | null
   notice: PromptEnhanceNotice | null
   /** The draft before the latest successful rewrite; offered while the draft still equals `enhanced`. */
-  undo: { original: string; enhanced: string; label: string } | null
+  undo: { original: string; enhanced: string; label: string; translation?: DraftTranslation } | null
 }
 
 export type PromptEnhanceAction =
-  | { type: 'started'; requestId: string; source: string; label: string }
+  | { type: 'started'; requestId: string; source: string; label: string; translation?: DraftTranslation }
   | { type: 'blocked'; notice: PromptEnhanceNotice }
   | { type: 'resolved'; requestId: string; result: PromptOptimizationResult }
+  | { type: 'translated'; requestId: string; text: string }
   | { type: 'cancelled' }
   | { type: 'draft-changed'; input: string }
   | { type: 'undone' }
@@ -104,9 +109,16 @@ function noticeForFailure(result: Extract<PromptOptimizationResult, { ok: false 
 export function promptEnhanceReducer(state: PromptEnhanceState, action: PromptEnhanceAction): PromptEnhanceState {
   switch (action.type) {
     case 'started':
-      return { ...state, running: { requestId: action.requestId, source: action.source, label: action.label }, notice: null }
+      return { ...state, running: { requestId: action.requestId, source: action.source, label: action.label, translation: action.translation }, notice: null }
     case 'blocked':
       return state.running ? state : { ...state, notice: action.notice }
+    case 'translated': {
+      const running = state.running
+      if (!running?.translation || running.requestId !== action.requestId) return state
+      return { running: null, notice: null, undo: {
+        original: running.source, enhanced: action.text, label: running.label, translation: running.translation
+      } }
+    }
     case 'resolved': {
       // A cancelled or superseded request may still answer; only the current one counts.
       const running = state.running
@@ -124,7 +136,7 @@ export function promptEnhanceReducer(state: PromptEnhanceState, action: PromptEn
       return state.running ? { ...state, running: null } : state
     case 'draft-changed': {
       const undo = state.undo && action.input !== state.undo.enhanced ? null : state.undo
-      const notice = state.notice?.kind === 'empty' && action.input.trim() ? null : state.notice
+      const notice = state.notice?.kind === 'translation' || (state.notice?.kind === 'empty' && action.input.trim()) ? null : state.notice
       return undo === state.undo && notice === state.notice ? state : { ...state, undo, notice }
     }
     case 'undone':

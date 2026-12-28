@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isKunDirect } from './kun-direct'
 import { subscribeRoomEvents, roomEventsLive } from './useRoomEvents'
 import { noteRoomMessageCommitted } from './room-im-response-metrics'
 import type { Room, RoomMessage, RoomTask } from '@shared/rooms-api'
@@ -174,8 +175,8 @@ export function useRooms(conversationKind: 'group' | 'agent_agent' = 'group', li
           if (rootId && loaded.has(rootId) && !incomingIds.has(rootId) &&
             loaded.get(message.id)?.displayThreadRootId !== rootId) pendingReplyRoots.add(rootId)
         }
-        setMessages((current) => mergeRoomMessages(current, incoming))
-        setTasks((current) => {
+        if (incoming.length) setMessages((current) => mergeRoomMessages(current, incoming))
+        if (taskResult || changedTasks.length) setTasks((current) => {
           const merged = new Map(current.map((task) => [task.id, task]))
           for (const task of [...(taskResult?.tasks ?? []), ...changedTasks.map((value) => value.task)]) {
             if ((merged.get(task.id)?.revision ?? -1) <= task.revision)
@@ -221,6 +222,33 @@ export function useRooms(conversationKind: 'group' | 'agent_agent' = 'group', li
     const pending = new Set<string>()
     const messageIds = new Set<string>()
     const taskIds = new Set<string>()
+    let frame: number | undefined
+    let fetchingMessages = false
+    const flush = () => {
+      frame = undefined
+      const parts = new Set(pending), changedMessages = [...messageIds], changedTasks = [...taskIds]
+      pending.clear(); messageIds.clear(); taskIds.clear()
+      return refresh(parts, changedMessages, changedTasks)
+    }
+    // Coalesce bursts without extending the deadline on each new event. Keep one
+    // request in flight; updates received meanwhile belong to the next frame.
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      if (controller.signal.aborted || fetchingMessages || fallback !== undefined) return
+      const run = () => {
+        clearTimeout(fallback)
+        fallback = undefined
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        fetchingMessages = true
+        void flush().finally(() => {
+          fetchingMessages = false
+          if (pending.size || messageIds.size || taskIds.size) schedule()
+        })
+      }
+      // Electron can suspend frame callbacks when the window is minimized.
+      fallback = setTimeout(run, 150)
+      if (typeof requestAnimationFrame === 'function' && !document.hidden) frame = requestAnimationFrame(run)
+    }
     const unsubscribe = subscribeRoomEvents((event) => {
       if (event.roomId !== selectedId) {
         // Agent edits (name, avatar) are announced on the Agent directory, not on each room
@@ -240,16 +268,17 @@ export function useRooms(conversationKind: 'group' | 'agent_agent' = 'group', li
       }
       if (!pending.size && !messageIds.size && !taskIds.size) return
       clearTimeout(eventTimer)
-      eventTimer = setTimeout(() => {
-        const parts = new Set(pending), changedMessages = [...messageIds], changedTasks = [...taskIds]
-        pending.clear(); messageIds.clear(); taskIds.clear()
-        void refresh(parts, changedMessages, changedTasks)
-      }, 150)
+      if (roomRef.current?.id === selectedId && isKunDirect(roomRef.current) &&
+          (pending.has('messages') || messageIds.size || fetchingMessages || fallback !== undefined)) {
+        schedule()
+      } else eventTimer = setTimeout(flush, 150)
     })
     return () => {
       controller.abort()
       unsubscribe()
       clearTimeout(eventTimer)
+      clearTimeout(fallback)
+      if (frame !== undefined) cancelAnimationFrame(frame)
       clearTimeout(timer)
       refreshRef.current = async () => undefined
     }

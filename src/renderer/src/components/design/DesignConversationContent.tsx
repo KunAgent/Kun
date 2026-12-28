@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Layers,
   Loader2,
-  MessageSquare,
   Sparkles,
   StopCircle,
   Target,
@@ -26,6 +25,7 @@ import { LazyMessageTimeline } from '../chat/LazyMessageTimeline'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import type { DesignComposerContext } from '../chat/FloatingComposer'
 import type { ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
+import { appendSuggestion, assistantHeading, DesignAssistantStart, type AssistantSubject } from './DesignAssistantStart'
 import { DesignTargetToggle } from './DesignTargetToggle'
 import {
   designHistoryInteractionsLocked,
@@ -95,6 +95,8 @@ export function DesignConversationContent({
   onViewingChildThreadChange,
   historyClearing = false,
   drawingCreationSubmitting: drawingCreationSubmittingOverride,
+  assistantSubject,
+  assistantBlock,
   showActiveThreadConversation = false
 }: {
   input?: string
@@ -145,6 +147,8 @@ export function DesignConversationContent({
    * conversation instead of gating the timeline on registered design-history
    * threads, so it shows the same conversation as the main chat.
    */
+  assistantSubject?: AssistantSubject
+  assistantBlock?: string
   showActiveThreadConversation?: boolean
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
@@ -270,13 +274,15 @@ export function DesignConversationContent({
       height: targetSize.height
     })
   const designTargetStatusTitle = `${t('designTargetContextStatus')}: ${designTargetLabel} - ${designTargetDetail}`
-  const primaryContextChip = contextChips?.find((chip) => chip.kind !== 'design-target') ?? null
+  const primaryContextChip = contextChips?.find((chip) => chip.kind !== 'design-target' && chip.kind !== 'board-reference') ?? null
   const composerBusy = (showingDocumentThread && busy) || runActive
   const historyLocked = designHistoryInteractionsLocked({
     historyClearing,
     historyMutationPending
   })
-  const composerDisabled = historyLocked || drawingCreationSubmitting
+  const subject = assistantSubject ?? (primaryContextChip ? 'board' : 'new')
+  const part = subject === 'part' || subject === 'plate' || subject === 'brief'
+  const composerDisabled = historyLocked || drawingCreationSubmitting || Boolean(assistantBlock)
   const effectiveBusy = composerBusy || composerDisabled
   const showMultiPageToggle =
     designIntentMode === 'generate' && !runActive && activeArtifact?.kind !== 'canvas'
@@ -287,7 +293,7 @@ export function DesignConversationContent({
     !viewingChildThread && (runActive || Boolean(primaryContextChip) || showMultiPageToggle)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-assistant-body className="flex min-h-0 flex-1 flex-col">
       <div className="ds-sidebar-surface-body min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         {viewingChildThread ? (
           <div className="ds-sidebar-surface-chrome sticky top-0 z-20 border-b border-ds-border-muted/80 px-4 py-3 backdrop-blur-xl">
@@ -330,7 +336,7 @@ export function DesignConversationContent({
             runtimeConnection={runtimeConnection}
             onRetryConnection={onRetryConnection}
             onOpenSettings={() => onOpenSettings('agents')}
-            onSelectSuggestion={(text) => setInput(text)}
+            onSelectSuggestion={(text) => setInput(appendSuggestion(input, text))}
             onOpenChildThread={setChildThreadId}
             compactCards
           />
@@ -354,20 +360,14 @@ export function DesignConversationContent({
             </div>
           </div>
         ) : !viewingChildThread ? (
-          <div className="flex h-full items-center justify-center px-7 text-center">
-            <div className="max-w-[260px]">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[18px] border border-ds-border-muted bg-white/70 text-accent shadow-sm dark:bg-white/8">
-                <MessageSquare className="h-5 w-5" strokeWidth={1.55} />
-              </div>
-              <p className="mt-3 text-[13px] leading-6 text-ds-muted">{t('designRailEmpty')}</p>
-            </div>
-          </div>
+          <DesignAssistantStart subject={subject} draft={input} disabled={effectiveBusy} onChange={setInput} />
         ) : null}
       </div>
 
       <div data-design-rail-composer className="ds-sidebar-surface-chrome shrink-0 border-t border-ds-border-muted px-4 pb-4 pt-3">
-        {!viewingChildThread && <DesignPatternControl brief={input} disabled={effectiveBusy} />}
-        {!viewingChildThread ? (
+        {!viewingChildThread && assistantBlock && <p role="status" className="mb-2 rounded-lg bg-accent-soft px-3 py-2 text-xs leading-5 text-ds-ink">{assistantBlock}</p>}
+        {!viewingChildThread && !part && <DesignPatternControl brief={input} disabled={effectiveBusy} />}
+        {!viewingChildThread && !part ? (
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <DesignTargetToggle
               designTarget={designTarget}
@@ -469,6 +469,7 @@ export function DesignConversationContent({
             variant="compact"
             predictionContext={{ threadId: timelineThreadId, blocks: timelineBlocks }}
             disabled={composerDisabled}
+            placeholderOverride={assistantSubject ? t(assistantHeading[subject]) : undefined}
             workspaceRootOverride={workspaceRoot}
             input={input}
             setInput={setInput}
@@ -496,7 +497,7 @@ export function DesignConversationContent({
             attachmentUploadEnabled={attachmentUploadEnabled}
             attachmentUploadBusy={attachmentUploadBusy}
             attachmentUploadError={attachmentUploadError}
-            contextChips={contextChips}
+            contextChips={part ? undefined : contextChips}
             onPickAttachments={onPickAttachments}
             onPasteClipboardImage={onPasteClipboardImage}
             onPasteLongText={onPasteLongText}

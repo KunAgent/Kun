@@ -15,17 +15,7 @@ vi.mock('../chat/Sidebar', async () => {
 vi.mock('../write/WriteSidebar', async () => {
   const { createElement: createMockElement } = await import('react')
   return {
-    WriteSidebar: ({
-      focusModeEnabled,
-      onFocusModeChange
-    }: {
-      focusModeEnabled: boolean
-      onFocusModeChange: (enabled: boolean) => void
-    }) => createMockElement('aside', {
-      'data-testid': 'write-sidebar',
-      'data-focus-mode': focusModeEnabled ? 'on' : 'off',
-      'data-has-focus-handler': typeof onFocusModeChange === 'function' ? 'true' : 'false'
-    })
+    WriteSidebar: () => createMockElement('aside', { 'data-testid': 'write-sidebar' })
   }
 })
 
@@ -55,11 +45,18 @@ const noop = (): void => undefined
 const asyncNoop = async (): Promise<void> => undefined
 
 describe('legacy Design workbench navigation', () => {
-  it('forwards the global focus preference to the Work sidebar', () => {
+  it.each([
+    { route: 'write', drawer: false, remoteMobile: false, expected: 'write-sidebar' },
+    { route: 'write', drawer: true, remoteMobile: false, expected: 'write-sidebar' },
+    { route: 'papers', drawer: true, remoteMobile: false, expected: 'write-sidebar' },
+    { route: 'papers', drawer: true, remoteMobile: true, expected: 'code-sidebar' }
+  ])('keeps $expected on $route (drawer=$drawer, remoteMobile=$remoteMobile)', ({ route, drawer, remoteMobile, expected }) => {
     const html = renderToStaticMarkup(createElement(WorkbenchLeftSidebar, {
       collapsed: false,
       width: 280,
-      route: 'write',
+      route,
+      drawer,
+      remoteMobile,
       codeThreads: [],
       adeThreads: [],
       activeThreadId: null,
@@ -69,8 +66,6 @@ describe('legacy Design workbench navigation', () => {
       runtimeReady: true,
       threadSearch: '',
       showArchivedThreads: false,
-      focusModeEnabled: true,
-      onFocusModeChange: noop,
       onThreadSearchChange: noop,
       onSelectThread: noop,
       onRenameThread: asyncNoop,
@@ -96,9 +91,8 @@ describe('legacy Design workbench navigation', () => {
       onBeginResize: noop
     }))
 
-    expect(html).toContain('data-testid="write-sidebar"')
-    expect(html).toContain('data-focus-mode="on"')
-    expect(html).toContain('data-has-focus-handler="true"')
+    expect(html).toContain(`data-testid="${expected}"`)
+    expect(html.includes('role="dialog"')).toBe(drawer)
   })
 
   it('renders the Code sidebar for the legacy Design route', () => {
@@ -115,8 +109,6 @@ describe('legacy Design workbench navigation', () => {
       runtimeReady: true,
       threadSearch: '',
       showArchivedThreads: false,
-      focusModeEnabled: false,
-      onFocusModeChange: noop,
       onThreadSearchChange: noop,
       onSelectThread: noop,
       onRenameThread: asyncNoop,

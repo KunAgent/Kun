@@ -12,7 +12,7 @@ import { agentStableId } from '../agents/agent-identity-service.js'
 import { LocalToolHost } from '../adapters/tool/local-tool-host.js'
 import type { LocalTool } from '../adapters/tool/local-tool-host.js'
 import { cancelRoomReminder, createRoomReminder, listRoomReminders,
-  reminderFireAt, remindersEnabled, updateRoomReminder } from './room-reminders.js'
+  reminderFireAt, remindersEnabled, previewRoomReminder, updateRoomReminder } from './room-reminders.js'
 import { interactionId } from './room-interaction-store.js'
 import { ROOM_AX_TOOL_DESCRIPTIONS } from './room-ax-surfaces.js'
 
@@ -48,6 +48,7 @@ const CancelReminderInput = z.object({ reminderId: z.string().min(1).max(256) })
 
 type ReminderBinding = {
   store: RoomStore
+  workspace?: string
   roomId: string
   memberId: string
   participantAgentId: string
@@ -101,7 +102,7 @@ async function reminderConversationBinding(threads: ThreadStore, context: ToolHo
     throw new Error('the agent member is unavailable')
   }
   const request = run.value.requestId ? await store.get<RoomRequestState>('request', run.value.requestId) : null
-  return { store, roomId: room.roomId, memberId: room.memberId, participantAgentId: room.participantAgentId,
+  return { store, workspace: request?.value.roomSnapshot.privateWorkspace, roomId: room.roomId, memberId: room.memberId, participantAgentId: room.participantAgentId,
     runId, requestId: run.value.requestId,
     clientSurface: request?.value.clientSurface, imConnectionId: request?.value.imConnectionId,
     chainDepth: (request?.value.privateReminder?.chainDepth ?? -1) + 1,
@@ -145,17 +146,21 @@ export function roomReminderTools(threads: ThreadStore): LocalTool[] {
           const clientRequestId = agentStableId('reminder', binding.runId, context.activeToolCallId)
           const prior = await binding.store.getRequest(interactionId('reminder-create', binding.roomId, clientRequestId))
           const fireAt = (prior?.result as { fireAt?: string } | undefined)?.fireAt ?? reminderFireAt(parsed.data, new Date())
+          const budget = !prior && parsed.data.recurrence && !parsed.data.preflight
+            ? await previewRoomReminder(binding.store, binding.roomId, binding.participantAgentId, { ...parsed.data, clientRequestId }) : undefined
+          if (budget?.over) return fail(new Error(`Not scheduled: ${budget.planned} planned wakes in the next 24h, rolling limit ${budget.limit} (${budget.used} used). Ask the user to reduce frequency or combine checks.`))
           const entry = await createRoomReminder(binding.store, {
             clientRequestId,
             roomId: binding.roomId, participantAgentId: binding.participantAgentId, memberId: binding.memberId,
             ...parsed.data, note: parsed.data.note, fireAt,
+            ...(parsed.data.preflight === 'git' ? { expectedWorkspace: binding.workspace } : {}),
             anchorMessageId: parsed.data.anchorMessageId ?? binding.triggerMessageId,
             chainDepth: binding.chainDepth, createdByRunId: binding.runId,
             clientSurface: binding.clientSurface, imConnectionId: binding.imConnectionId })
           wakeReminderOwner(threads)
           return { output: { accepted: true, reminderId: entry.reminderId, fireAt: entry.fireAt,
             timezone: entry.timezone, recurrence: entry.recurrence, trigger: entry.trigger,
-            note: 'Reminder scheduled. It wakes only you while the app is running; check current context before responding.' } }
+            note: entry.preflight ? 'Local checks scheduled; changes appear only in the desktop chat while Kun is running.' : 'Reminder scheduled. It wakes only you while the app is running; check current context before responding.' } }
         } catch (error) { return fail(error) }
       }
     }),
@@ -187,7 +192,8 @@ export function roomReminderTools(threads: ThreadStore): LocalTool[] {
           if (!parsed.success) return { isError: true, output: { error: 'invalid update_reminder input', issues: parsed.error.issues } }
           if (!context.activeToolCallId) throw new Error('update_reminder tool call identity unavailable')
           const binding = await reminderBinding(threads, context)
-          const current = await binding.store.get<{ participantAgentId?: string }>('room_reminder', parsed.data.reminderId)
+          const current = await binding.store.get<{ participantAgentId?: string; gitReview?: unknown }>('room_reminder', parsed.data.reminderId)
+          if (current?.value.gitReview) throw new Error('Manage AI review schedules in the desktop panel')
           if (!current || current.roomId !== binding.roomId || current.value.participantAgentId !== binding.participantAgentId) {
             throw new Error('reminders may only be changed by their own agent')
           }

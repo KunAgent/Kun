@@ -19,6 +19,10 @@ export type DesignIntentMode = 'generate' | 'modify' | 'preview'
 export type DesignArtifactVersion = {
   /** Binds this version to the owning task’s immutable HTML rules. */
   patternHash?: string
+  /** The snapshot actually edited, which can be older than the latest revision. */
+  baseVersionId?: string
+  /** Initial placeholder already assigned to a runtime turn, even before its first write. */
+  initialClaimed?: boolean
   id: string
   /** Workspace-relative path to this version's snapshot document. */
   relativePath: string
@@ -89,6 +93,8 @@ export type DesignDirection = {
 }
 
 export type DesignArtifact = {
+  /** File discovered without its sidecar; validated tool history may supply its missing layout. */
+  reconstructed?: true
   id: string
   kind: DesignArtifactKind
   title: string

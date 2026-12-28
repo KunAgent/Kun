@@ -4,12 +4,13 @@ import { readyHarnessProfiles } from '@shared/harness-enablement'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { accountIdForComposerSelection } from '../../store/chat-store-helpers'
 
-const COMPOSER_SUBSCRIPTION_HARNESS_IDS = new Set([
+export const COMPOSER_SUBSCRIPTION_HARNESS_IDS = new Set([
   'codex',
   'claude-code',
   'devin',
   'antigravity',
-  'cursor'
+  'cursor',
+  'grok'
 ])
 
 /** Returns the exact provider id only when a harness has a single ready provider account. */

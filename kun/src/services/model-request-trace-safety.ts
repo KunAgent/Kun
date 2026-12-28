@@ -36,10 +36,12 @@ export function sanitizeModelTraceUrl(value: string): SanitizedTraceUrl {
 
 /** Redact header values before they enter recorder state. */
 export function sanitizeModelTraceHeaders(
-  input: Headers | Record<string, string>,
+  input: Iterable<[string, string]> | Record<string, string>,
   secretValues: readonly string[] = []
 ): ModelRequestTraceHeaders {
-  const entries = input instanceof Headers ? [...input.entries()] : Object.entries(input)
+  // DOM and Node fetch headers expose compatible pairs, but their iterator
+  // types differ. Iterate directly without copying the complete header list.
+  const entries = Symbol.iterator in input ? input : Object.entries(input)
   const normalizedSecrets = secretValues.map((value) => value.trim()).filter(Boolean)
   const values: Record<string, string> = {}
   const redactedNames: string[] = []
@@ -60,19 +62,16 @@ export function sanitizeModelTraceHeaders(
 }
 
 export function boundedModelTraceText(value: string, maxBytes: number): ModelRequestTraceBody {
-  const bytes = Buffer.from(value, 'utf8')
+  const originalBytes = Buffer.byteLength(value, 'utf8')
   const limit = normalizeByteLimit(maxBytes)
-  if (bytes.byteLength <= limit) {
-    return { text: value, capturedBytes: bytes.byteLength, originalBytes: bytes.byteLength, truncated: false }
+  if (originalBytes <= limit) {
+    return { text: value, capturedBytes: originalBytes, originalBytes, truncated: false }
   }
-  const decoder = new StringDecoder('utf8')
-  const text = decoder.write(bytes.subarray(0, limit))
-  return {
-    text,
-    capturedBytes: Buffer.byteLength(text, 'utf8'),
-    originalBytes: bytes.byteLength,
-    truncated: true
-  }
+  // Buffer.write stops before an incomplete UTF-8 character. Never allocate
+  // a second copy of the entire request just to keep a bounded prefix.
+  const prefix = Buffer.allocUnsafe(limit)
+  const capturedBytes = prefix.write(value, 'utf8')
+  return { text: prefix.toString('utf8', 0, capturedBytes), capturedBytes, originalBytes, truncated: true }
 }
 
 /**

@@ -24,6 +24,13 @@ export function RemoteDesktopAccess({ link, desktop, onBack }: {
       <RemoteCompactRow title={t('remoteCompact.display')}>
         <span className="min-w-0 text-right text-[12px] text-ds-muted">{value.displays.filter(d => d.allowed).map(d => d.label).join(', ') || t('remoteCompact.defaultDisplay')}</span>
       </RemoteCompactRow>
+      {value.windowOnly !== undefined && value.enabled && link.enabled && link.state?.desktopAccess ? <RemoteCompactRow
+        title={link.zh ? '仅共享一个窗口' : 'Share one window only'}
+        subtitle={link.zh ? '账号远控每次连接都要在本机选窗，只看画面。更改会断开当前会话，关闭后恢复主屏。独立直连不受影响。' :
+          'Account link: choose locally each time, video only. Changing ends the session. Off restores the primary screen. Separate direct links are unaffected.'}>
+        <RemoteSwitch checked={value.windowOnly} disabled={busy} label={link.zh ? '仅共享一个窗口' : 'Share one window only'}
+          onToggle={event => runTrustedUserActivation(event, () => desktop.setWindowOnly(!value.windowOnly))} />
+      </RemoteCompactRow> : null}
       {value.virtualSupported && link.enabled && link.state?.desktopAccess ? <RemoteCompactRow title={link.zh ? '允许手机专用桌面' : 'Allow a mobile display'}
         subtitle={value.active ? link.zh ? '更改共享设置将结束当前远控。' : 'Changing this sharing setting ends the current session.' :
           link.zh ? '连接时创建独立显示器，断开时收回。可把 Mac 窗口移到 Kun Mobile。' : 'A separate display exists for the connection. Move Mac windows to Kun Mobile.'}>

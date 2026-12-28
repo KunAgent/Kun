@@ -8,6 +8,10 @@ import {
   runReplaySuite,
   type ReplayReport
 } from '../benchmark/replay-benchmark.js'
+import { formatSessionWindows } from '../benchmark/replay-session.js'
+import { formatWireSummary } from '../benchmark/replay-wire-timing.js'
+import { formatReplayContext } from '../benchmark/replay-context.js'
+import { costSummary, hasUsage, tokenSummary } from '../benchmark/replay-evidence.js'
 import { DEFAULT_SERVE_PORT } from './cli-options.js'
 
 const DEFAULT_RUNTIME_URL = `http://127.0.0.1:${DEFAULT_SERVE_PORT}`
@@ -57,7 +61,7 @@ const report = await runReplaySuite(suite, {
     const ttft = run.metrics.ttftMs === null ? 'n/a' : `${Math.round(run.metrics.ttftMs)}ms`
     console.error(
       `[${completed}/${total}] ${run.id} ${run.status} ` +
-      `ttft=${ttft} total=${Math.round(run.metrics.totalMs)}ms tokens=${run.metrics.totalTokens}`
+      `ttft=${ttft} total=${Math.round(run.metrics.totalMs)}ms tokens=${hasUsage(run.metrics) ? run.metrics.totalTokens : 'n/a'}`
     )
   }
 })
@@ -204,11 +208,21 @@ function printSummary(report: ReplayReport): void {
   console.error(`Replay suite: ${report.suite.name}`)
   console.error(`Success: ${summary.passed}/${summary.runCount} (${formatRate(summary.successRate)})`)
   console.error(`TTFT p50/p95: ${formatMs(summary.ttftP50Ms)} / ${formatMs(summary.ttftP95Ms)}`)
+  console.error(`First tool observed p50/p95: ${formatMs(summary.firstToolP50Ms ?? null)} / ${formatMs(summary.firstToolP95Ms ?? null)}`)
+  console.error(`Model rounds p50/p95: ${summary.modelRoundsP50 ?? 'n/a'} / ${summary.modelRoundsP95 ?? 'n/a'}`)
+  console.error(`Physical sends p50/p95: ${summary.wireAttemptsP50 ?? 'n/a'} / ${summary.wireAttemptsP95 ?? 'n/a'}`)
+  for (const line of formatWireSummary(summary.wire)) console.error(line)
+  for (const line of formatSessionWindows(report)) console.error(line)
+  console.error(`Tool duration p95: ${formatMs(summary.toolDurationP95Ms)} (n=${summary.toolSampleCount ?? 'n/a'})`)
+  console.error(`Step preparation p50/p95: ${formatMs(summary.preparationP50Ms ?? null)} / ${formatMs(summary.preparationP95Ms ?? null)} (n=${summary.preparationSampleCount ?? 'n/a'})`)
+  console.error(`Tool to next request p50/p95: ${formatMs(summary.toolToNextRequestP50Ms ?? null)} / ${formatMs(summary.toolToNextRequestP95Ms ?? null)} (n=${summary.toolToNextRequestSampleCount ?? 'n/a'})`)
   console.error(`Total p50/p95: ${formatMs(summary.totalP50Ms)} / ${formatMs(summary.totalP95Ms)}`)
   console.error(`SSE delay p95: ${formatMs(summary.sseDelayP95Ms)}`)
-  console.error(`Tokens: ${summary.promptTokens} input + ${summary.completionTokens} output`)
-  console.error(`Cache hit: ${formatRate(summary.cacheHitRate)}`)
-  console.error(`Cost: $${summary.costUsd.toFixed(6)}`)
+  console.error(`Tokens: ${tokenSummary(summary)}`)
+  console.error(`Rubric score: ${formatRate(summary.qualityScoreMean ?? null)} (n=${summary.qualitySampleCount ?? 0})`)
+  console.error(`Cache hit: ${formatRate(summary.cacheHitRate)} (${summary.cacheRunCount ?? 'n/a'}/${summary.runCount} runs)`)
+  console.error(`Cost: ${costSummary(summary)}`)
+  for (const line of formatReplayContext(report.runs)) console.error(line)
   console.error(`Peak RSS: ${summary.peakRssBytes === null ? 'n/a' : formatBytes(summary.peakRssBytes)}`)
   if (report.comparison) {
     console.error(`Regressions: ${report.comparison.regressions.length}`)

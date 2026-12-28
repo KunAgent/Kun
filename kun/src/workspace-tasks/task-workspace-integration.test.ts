@@ -60,12 +60,14 @@ function harness(extra: Partial<TaskWorkspaceServiceOptions> = {}) {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-twi-data-'))
     const worktreeRoot = await mkdtemp(join(tmpdir(), 'kun-twi-wt-'))
     roots.push(dataDir, worktreeRoot)
+    // Tiny fixture repositories use their own volume policy, not the user's settings.
+    await writeFile(join(worktreeRoot, '.kun-limits.json'), JSON.stringify({ maxWorktrees: 5, minFreeGiB: 1 }))
     const store = new TaskWorkspaceStore({ dataDir, flushDelayMs: 1 })
     await store.load()
     stores.push(store)
     const service = new TaskWorkspaceService({ store, lifecycle, worktreeRoot, ...extra })
     service.setReclaimOccupancyProbe(() => 'idle')
-    return { service, store, worktreeRoot }
+    return { service, store, worktreeRoot, dataDir }
   }
   const lifecycle = createWorktreeLifecycle({
     git: workspaceGit,
@@ -423,11 +425,57 @@ describe('task workspace discard and cleanup', { timeout: 20_000 }, () => {
     expect((await gitOutput(repo, ['rev-parse', '--verify', ws.branch!])).trim()).toBe(ws.baseRevision)
   })
 
-  it('cleanup removes merged branches and worktree cleanly', async () => {
+  it('recovers a verified top-level integration after restart, never before 48 hours', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const nowIso = () => now
+    const { make, lifecycle } = harness({ nowIso })
+    const { service, store, dataDir, worktreeRoot } = await make()
+    const repo = await makeRepo()
+    const { workspaceId: id, path } = await makeWorkspace(service, repo)
+    await commitInWorktree(path, 'a.txt', 'delivered\n')
+    expect((await service.integrate(id, 'merge-branch')).outcome).toBe('merged')
+    expect(service.get(id)?.reclamation?.eligibleAt).toBe('2026-01-03T00:00:00.000Z')
+    now = '2026-01-02T23:59:59.999Z'
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
+    // Previous versions persisted positive delivery evidence but no automatic deadline.
+    store.update(id, { reclamation: undefined })
+    await store.flush()
+    const loaded = new TaskWorkspaceStore({ dataDir })
+    await loaded.load()
+    stores.push(loaded)
+    now = '2026-01-03T00:00:00.000Z'
+    const restarted = new TaskWorkspaceService({ store: loaded, lifecycle, worktreeRoot, nowIso })
+    restarted.setReclaimOccupancyProbe((_record, automatic) => automatic ? 'idle' : 'unknown')
+    await vi.waitFor(() => expect(restarted.get(id)?.reclamation?.status).toBe('reclaimed'), { timeout: 10_000 })
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('delivered\n')
+  })
+
+  it('preserves pinned, rebound and changed checkouts after the deadline', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service, store } = await harness({ nowIso: () => now }).make()
+    const { workspaceId: id, path } = await makeWorkspace(service, await makeRepo())
+    await writeFile(join(path, 'a.txt'), 'delivered\n')
+    expect((await service.integrate(id, 'apply-patch')).outcome).toBe('applied')
+    await service.setReclaimKeep(id, true)
+    now = '2026-01-04T00:00:00.000Z'
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('kept')
+    await service.setReclaimKeep(id, false)
+    service.bindUnit(id, 'different-worker')
+    now = '2026-01-07T00:00:00.000Z'
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
+    store.update(id, { unitId: undefined })
+    await writeFile(join(path, 'notes'), 'only copy')
+    expect((await service.reevaluateReclaim(id)).reclamation?.reason).toMatch(/untracked/)
+    expect(await readFile(join(path, 'notes'), 'utf8')).toBe('only copy')
+  })
+
+  it('cleanup removes the merged checkout but keeps its branch and exact commit by default', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
     const ws = await makeWorkspace(service, repo)
     await commitInWorktree(ws.path, 'a.txt', 'a updated\n')
+    const originalTip = (await gitOutput(ws.path, ['rev-parse', 'HEAD'])).trim()
     expect((await service.integrate(ws.workspaceId, 'merge-branch')).outcome).toBe('merged')
     const preview = await service.previewReclaim(ws.workspaceId)
     expect(preview.classification).toBe('safe')
@@ -436,6 +484,30 @@ describe('task workspace discard and cleanup', { timeout: 20_000 }, () => {
     expect(cleaned.reclamation?.status).toBe('reclaimed')
     expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('a updated\n')
     await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(cleaned.reclamation?.branchKept).toBe(true)
+    const tip = (await gitOutput(repo, ['rev-parse', '--verify', `refs/heads/${ws.branch}`])).trim()
+    expect(tip).toBe(originalTip)
+    expect(cleaned.deliveryEvidence).toMatchObject({ kind: 'merge-branch', headRevision: originalTip })
+    expect(await service.preservedBranches(repo)).toMatchObject([{ branch: ws.branch, aheadBy: 0 }])
+  })
+
+  it('storage removes a verified merged branch only with an explicit branch grant', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service } = await harness({ nowIso: () => now, pressureOnly: true }).make()
+    const repo = await makeRepo()
+    const ws = await makeWorkspace(service, repo)
+    await commitInWorktree(ws.path, 'a.txt', 'delivered\n')
+    const tip = (await gitOutput(ws.path, ['rev-parse', 'HEAD'])).trim()
+    expect((await service.integrate(ws.workspaceId, 'merge-branch')).outcome).toBe('merged')
+    now = '2026-01-04T00:00:00.000Z'
+    const { preview } = await service.previewStorage(ws.workspaceId)
+    expect(preview).toMatchObject({ mergedBranch: true, branch: ws.branch })
+    const cleaned = await service.reclaimPressure(ws.workspaceId, preview!.version, true)
+    expect(cleaned.reclamation).toMatchObject({ status: 'reclaimed', branchKept: false })
+    await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await gitOutput(repo, ['branch', '--list', ws.branch!])).toBe('')
+    await git(repo, ['merge-base', '--is-ancestor', tip, 'HEAD'])
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('delivered\n')
     expect(await service.preservedBranches(repo)).toHaveLength(0)
   })
 })

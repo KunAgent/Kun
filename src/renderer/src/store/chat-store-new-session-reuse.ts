@@ -7,6 +7,8 @@
 import type { AgentProvider } from '../agent/types'
 import type { ChatState, ChatStoreSet } from './chat-store-types'
 import { findReusableEmptyThreadId } from './chat-store-runtime-helpers'
+import { adoptBlankComposerDraft } from './composer-drafts'
+import { bindDraftComposerSpeed } from './thread-composer-speed'
 import { isCodeThread } from './chat-store-runtime'
 import { extraRootsForWorkspace } from '../lib/code-workspace-folder-lookup'
 import { additionalWorkspacesEqual, additionalWorkspacesForThread } from '../lib/code-workspace-folder-sets'
@@ -101,6 +103,8 @@ export async function reuseEmptySessionForNewTask(
     )
   }
   if (get().activeThreadId !== reuseTargetId) {
+    bindDraftComposerSpeed(reuseTargetId, get())
+    adoptBlankComposerDraft(get(), reuseTargetId)
     await get().selectThread(reuseTargetId)
     input.step('select')
   } else {

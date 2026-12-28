@@ -6,13 +6,16 @@ import { monitorManagerStorage, storageWarningText } from './runtime/manager-sto
 import { displayNotification } from './notification-display'
 import { app, dialog, Notification, protocol, type BrowserWindow } from 'electron'
 import { shouldStartHidden } from './desktop-behavior'
+import { shouldRegisterKunProtocol } from './app-identity'
 import { disposeProxyAgents } from './proxy-fetch'
 import { maybePromptCliInstall } from './cli-install-service'
 import { managedKunHostCanAutoStart } from './managed-runtime-startup-policy'
 import { kunRuntimeAdapter } from './runtime/kun-adapter'
 import { configureLogger, logError, logInfo, pruneOnStartup, logWarn } from './logger'
 import {
+  appIdentity,
   mainState,
+  nativeDialogCoordinator,
   runningClawScheduleMcpServer,
   traceStartup
 } from './main-app-context'
@@ -157,10 +160,9 @@ export function startMainApp(): Promise<void> {
   }
   // Only packaged builds claim the scheme: a dev instance must not steal
   // kun:// links from the installed app. `KUN_DEV_REGISTER_PROTOCOL=1`
-  // opts a dev build back in, pointing the OS at the dev entry script. Isolated
-  // packaged smoke must not replace the user's global protocol association.
-  if (process.env.KUN_PACKAGED_EXTENSION_DESKTOP_SMOKE !== '1' &&
-      (app.isPackaged || process.env.KUN_DEV_REGISTER_PROTOCOL === '1')) {
+  // opts a dev build back in. Isolated smoke and KunDive acceptance builds
+  // must never replace the user's global protocol association.
+  if (shouldRegisterKunProtocol(appIdentity, app.isPackaged)) {
     if (!app.isPackaged && process.defaultApp && process.argv[1]) {
       app.setAsDefaultProtocolClient('kun', process.execPath, [resolve(process.argv[1])])
     } else {
@@ -269,11 +271,22 @@ export function startMainApp(): Promise<void> {
         const locale = mainState.settledRuntimeSettings?.locale || app.getLocale()
         const message = storageWarningText(kind, locale.startsWith('zh'), free)
         logWarn('manager-storage', message)
-        if (Notification.isSupported()) {
-          const result = await displayNotification(new Notification({ title: 'Kun', body: message }))
-          if (result.ok) return
+        const zh = locale.startsWith('zh')
+        const openStorage = () => {
+          revealMainWindow()
+          const window = mainState.mainWindow
+          if (window && !window.isDestroyed()) window.webContents.send('storage-cleanup:notice-clicked')
         }
-        await dialog.showMessageBox({ type: 'warning', title: 'Kun', message })
+        if (Notification.isSupported()) {
+          const notification = new Notification({ title: zh ? 'Kun · 存储与清理' : 'Kun · Storage', body: message })
+          notification.on('click', openStorage)
+          if ((await displayNotification(notification)).ok) return
+        }
+        const { response } = await dialog.showMessageBox({
+          type: 'warning', title: 'Kun', message, cancelId: 1,
+          buttons: zh ? ['管理存储', '稍后'] : ['Manage storage', 'Later']
+        })
+        if (response === 0) openStorage()
       }
     ))
     app.once('before-quit', () => disposeProxyAgents())
@@ -364,7 +377,7 @@ export function startMainApp(): Promise<void> {
         logWarn
       }),
       loadGuiUpdaterModule,
-      showCliInstallPrompt: () => maybePromptCliInstall(() => mainState.mainWindow),
+      showCliInstallPrompt: () => maybePromptCliInstall(() => mainState.mainWindow, initial, nativeDialogCoordinator),
       logWarn
     })
 

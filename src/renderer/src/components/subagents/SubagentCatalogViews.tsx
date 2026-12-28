@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { SubagentRosterStatus } from './SubagentRosterStatus'
 import type { TFunction } from 'i18next'
@@ -10,8 +10,10 @@ import {
   agentCategoryLabel,
   surfaceLabel
 } from './SubagentCatalogControls'
-import { AgentKun } from './AgentKun'
+import { SubagentRoleTile } from './SubagentRoleTile'
 import {
+  categoryRoute,
+  REASONING_OPTIONS,
   normalizeStoredReasoning,
   profileSurfaces,
   resolveReasoningOptions,
@@ -46,7 +48,7 @@ export function AgentCategorySection({
   return (
     <section
       data-agent-category={category}
-      className={`mb-2 overflow-visible rounded-xl border transition ${
+      className={compact ? 'mb-2 min-w-0' : `mb-2 overflow-visible rounded-xl border transition ${
         expanded
           ? 'border-accent/20 bg-ds-card shadow-sm shadow-black/[0.03]'
           : 'border-ds-border-muted bg-ds-card/80 hover:border-accent/20'
@@ -58,7 +60,7 @@ export function AgentCategorySection({
         aria-label={t('subagentsPanel.toggleCategory', 'Toggle {{category}} category', { category: label })}
         onClick={onToggle}
         className={`flex w-full min-w-0 items-center gap-2 rounded-xl text-left font-semibold text-ds-ink transition hover:bg-ds-hover/60 ${
-          compact ? 'px-3 py-2.5 text-[11.5px]' : 'px-3 py-3 text-[12.5px]'
+          compact ? 'px-1.5 py-2 text-[12.5px]' : 'px-3 py-3 text-[12.5px]'
         }`}
       >
         <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition ${expanded ? 'rotate-90' : ''}`} />
@@ -74,7 +76,7 @@ export function AgentCategorySection({
         ) : null}
       </button>
       {expanded ? (
-        <div className={compact ? 'px-2.5 pb-2.5' : 'px-3 pb-3'}>
+        <div className={compact ? 'min-w-0' : 'px-3 pb-3'}>
           {configuration}
           {children}
         </div>
@@ -89,7 +91,7 @@ function agentSourceChip(
 ): ReactElement | null {
   if (agent.source === 'workspace' || (!agent.builtin && agent.source === 'configured')) {
     return (
-      <span className="shrink-0 rounded-full bg-violet-500/10 px-1.5 py-px text-[8.5px] font-semibold text-violet-600 dark:text-violet-400">
+      <span className="max-w-full truncate rounded-full bg-violet-500/10 px-1.5 py-px text-[10px] font-semibold text-violet-600 dark:text-violet-400">
         {t('subagentsPanel.customTag', 'Custom')}
       </span>
     )
@@ -107,6 +109,7 @@ function agentSourceChip(
 export function CatalogAgentRow({
   agent,
   selected,
+  reveal,
   variant,
   onSelect,
   t,
@@ -114,6 +117,7 @@ export function CatalogAgentRow({
 }: {
   agent: CatalogAgent
   selected: boolean
+  reveal?: boolean
   variant: EditorVariant
   onSelect: () => void
   t: TFunction<'common'>
@@ -121,61 +125,50 @@ export function CatalogAgentRow({
 }): ReactElement {
   const { profile, name, desc } = agent
   const settings = variant === 'settings'
+  const row = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (reveal) row.current?.focus()
+  }, [reveal])
   const modelLabel = profile.model || t('agentsView.followDefault', 'Follow default')
   return (
     <div
       data-agent-id={profile.id}
       data-agent-source={agent.source}
-      className={`overflow-visible rounded-xl border transition ${
-        selected
-          ? 'border-accent/70 bg-accent-soft/45 shadow-[0_0_0_1px_rgba(59,130,216,0.08)]'
-          : 'border-ds-border-muted bg-ds-card hover:border-accent/25 hover:bg-ds-hover/35'
-      } ${profile.enabled ? '' : 'opacity-60'}`}
+      className={`min-w-0 rounded-[13px] border transition-colors ${
+        selected ? 'border-accent-tint/20 bg-accent-soft'
+          : settings ? 'border-ds-border-muted bg-ds-card hover:border-accent/25'
+            : 'border-transparent hover:bg-ds-hover/60'
+      }`}
     >
       <button
         type="button"
         onClick={onSelect}
-        aria-pressed={selected}
+        ref={row}
+        aria-pressed={settings ? selected : undefined}
+        aria-expanded={settings ? undefined : selected}
         className={`flex w-full min-w-0 items-center gap-2.5 text-left ${settings ? 'px-3 py-2.5' : 'px-2.5 py-2'}`}
       >
-        <span
-          className={`flex shrink-0 items-center justify-center rounded-full ${settings ? 'h-10 w-10' : 'h-9 w-9'}`}
-          style={{
-            background: 'radial-gradient(circle at 50% 36%, #fff 0%, rgba(238,244,251,0.9) 78%)',
-            boxShadow: 'inset 0 0 0 1px rgba(188,214,245,0.7)'
-          }}
-        >
-          <AgentKun id={profile.id} disabled={!profile.enabled} className={settings ? 'h-8 w-8' : 'h-7 w-7'} />
-        </span>
+        <SubagentRoleTile profileId={profile.id} color={agent.builtin ? undefined : profile.color} size={32} />
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className={`truncate font-semibold text-ds-ink ${settings ? 'text-[12.5px]' : 'text-[12px]'}`}>{name}</span>
-            {agentSourceChip(agent, t)}
-            {agent.baseAgent ? (
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span title={name} className="truncate text-[13.5px] font-semibold text-ds-ink">{name}</span>
+            {settings || !agent.builtin ? agentSourceChip(agent, t) : null}
+            {!profile.enabled && <span className="text-[11px] text-ds-muted">{t('subagentsPanel.disabledRole', 'Disabled')}</span>}
+            {settings && agent.baseAgent ? (
               <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-px text-[8.5px] font-semibold text-emerald-600 dark:text-emerald-400">
                 {t('subagentsPanel.surface.shared', 'Base')}
               </span>
             ) : null}
           </span>
-          <span className={`mt-0.5 block truncate text-ds-muted ${settings ? 'text-[10.5px]' : 'text-[10px]'}`}>{desc}</span>
+          <span title={desc} className={`mt-0.5 block text-[11.5px] leading-4 text-ds-muted ${selected && !settings ? 'break-words' : 'truncate'}`}>{desc}</span>
           {settings ? (
             <span className="mt-1 inline-flex max-w-full rounded-md bg-ds-card-muted px-1.5 py-0.5 text-[9px] font-semibold text-ds-muted">
               <span className="truncate">{modelLabel}</span>
             </span>
           ) : null}
         </span>
-        {!settings ? (
-          <span className="flex max-w-[132px] shrink-0 flex-col items-end gap-0.5">
-            <span className="text-[8.5px] font-semibold uppercase tracking-wide text-ds-faint">
-              {t('subagentsPanel.effectiveModel', 'Effective model')}
-            </span>
-            <span
-              title={modelLabel}
-              className="max-w-full truncate text-[9.5px] font-semibold text-ds-muted"
-            >
-              {modelLabel}
-            </span>
-          </span>
+        {!settings && !selected && profile.model ? (
+          <span title={modelLabel} className="max-w-[30%] truncate rounded-md bg-ds-card-muted px-1.5 py-1 text-[11px] text-ds-muted">{modelLabel}</span>
         ) : null}
         <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition ${selected && !settings ? 'rotate-90' : ''}`} />
       </button>
@@ -213,19 +206,12 @@ export function AgentDetailsPanel({
   const inherited = selectedSurface !== 'shared' && surfaces.includes('shared')
   const assigned = inherited || surfaces.includes(selectedSurface)
   const workspaceLocked = source === 'workspace'
+  const reasoning = REASONING_OPTIONS.find((option) => option.id === normalizeStoredReasoning(profile.reasoningEffort))
   const locked = profile.id === 'general' || inherited || workspaceLocked
   return (
     <aside className="lg:sticky lg:top-4" data-testid="subagent-details-panel">
       <div className="flex items-start gap-3">
-        <span
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
-          style={{
-            background: 'radial-gradient(circle at 50% 36%, #fff 0%, rgba(238,244,251,0.9) 78%)',
-            boxShadow: 'inset 0 0 0 1px rgba(188,214,245,0.7)'
-          }}
-        >
-          <AgentKun id={profile.id} disabled={!profile.enabled} className="h-10 w-10" />
-        </span>
+        <SubagentRoleTile profileId={profile.id} color={builtin ? undefined : profile.color} size={40} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="text-[14px] font-semibold text-ds-ink">{name}</h3>
@@ -273,13 +259,14 @@ export function AgentDetailsPanel({
           </div>
           {workspaceLocked ? (
             <div className="rounded-lg border border-ds-border-muted bg-ds-card-muted px-3 py-2 text-[11px] text-ds-muted">
-              {t('agentsView.followDefault', 'Follow default')}
+              {profile.model || t('agentsView.followDefault', 'Follow default')}
             </div>
           ) : (
             <ModelSelect
               value={profile.model ?? ''}
               providerId={profile.providerId ?? ''}
               groups={modelGroups}
+              disabled={categoryRoute(profile) === null}
               stretch
               onChange={onModelChange}
             />
@@ -291,7 +278,7 @@ export function AgentDetailsPanel({
           </div>
           {workspaceLocked ? (
             <div className="rounded-lg border border-ds-border-muted bg-ds-card-muted px-3 py-2 text-[11px] text-ds-muted">
-              {t('composerReasoningOff', 'Off')}
+              {reasoning && t(reasoning.labelKey, reasoning.id)}
             </div>
           ) : (
             <ReasoningEffortPicker

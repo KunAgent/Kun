@@ -56,3 +56,36 @@ describe('promoted turn compaction marker', () => {
       .toEqual(['B-summary', 'A-retained', 'A-final', 'B'])
   })
 })
+
+describe('many promoted inputs', () => {
+  it('agrees with sequential relocation for shared, missing, chained and crossed anchors', () => {
+    const base = createThreadRecord({ id: 'thread', title: '', workspace: '/tmp', model: 'test' })
+    const inputs = ['a', 'b', 'c'].map(id => turn(id, 'completed'))
+    const records = [item('a'), item('x'), item('b'), item('steer', 'a'), item('c'), item('z')]
+    const options = [...records.map(entry => entry.id), 'missing']
+    for (const a of options) for (const b of options) for (const c of options) {
+      const turns = inputs.map((t, i) => ({ ...t, queueExecutionAnchorItemId: [a, b, c][i] }))
+      const expected = records.slice()
+      for (const t of turns) {
+        const anchor = expected.findIndex(entry => entry.id === t.queueExecutionAnchorItemId)
+        const source = expected.findIndex(entry => entry.turnId === t.id)
+        if (source >= 0 && source < anchor) expected.splice(anchor, 0, ...expected.splice(source, 1))
+      }
+      expect(executableHistory(records, { ...base, turns })).toEqual(expected)
+    }
+    expect(records.map(entry => entry.id)).toEqual(['a', 'x', 'b', 'steer', 'c', 'z'])
+  })
+
+  it('reads record ids linearly across independent promotions', () => {
+    let lookups = 0
+    const turns = Array.from({ length: 100 }, (_, i) => ({ ...turn(String(i), 'completed'), queueExecutionAnchorItemId: `end${i}` }))
+    const history = turns.flatMap(t => [item(t.id), item(`end${t.id}`)]).map(entry => ({
+      ...entry, get id() { lookups++; return entry.id }
+    }))
+    const projected = executableHistory(history, {
+      ...createThreadRecord({ id: 'thread', title: '', workspace: '/tmp', model: 'test' }), turns
+    })
+    expect(lookups).toBeLessThanOrEqual(history.length * 3)
+    expect(projected.map(entry => entry.id)).toEqual(turns.flatMap(t => [`end${t.id}`, t.id]))
+  })
+})

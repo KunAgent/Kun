@@ -1,3 +1,4 @@
+import { collectHeadings } from '../../../components/write/WriteOutlineRail'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { isNodeRangeSelection } from '@tiptap/extension-node-range'
@@ -217,7 +218,9 @@ function menuEntries(deps: BlockMenuDeps, target: BlockTarget): MenuEntry[] {
   const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
   const blocks = selectedBlocks(editor.state)
   const multiple = blocks.length > 1
-  const link = blockLinkForNode(target.node, deps.getFilePath(), deps.getWorkspaceRoot())
+  const slug = target.node.type.name === 'heading'
+    ? collectHeadings(editor, deps.getCtx()).find((h) => h.pos === target.pos)?.slug : undefined
+  const link = blockLinkForNode(target.node, deps.getFilePath(), deps.getWorkspaceRoot(), slug)
   const layout = blockMenuLayout({ readOnly: deps.isReadOnly(), multiple, hasLink: link !== null })
 
   const items: Record<string, () => MenuEntry> = {

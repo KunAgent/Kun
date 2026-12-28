@@ -17,6 +17,7 @@ import {
 } from '../../../kun/src/contracts/browser-use.js'
 import { decryptBrowserUseActionEnvelope, encryptBrowserUseActionEnvelope } from '../../../kun/src/contracts/browser-use-bridge-crypto.js'
 import { ToolOperationJournal } from '../../../kun/src/reliability/operation-journal.js'
+import type { CanvasBrowserHost } from './canvas-browser-host'
 import type { BrowserUseManager } from './browser-use-manager'
 
 const MAX_REQUEST_BYTES = 64 * 1024
@@ -39,7 +40,8 @@ export class BrowserUseBridgeService {
 
   constructor(
     private readonly manager: BrowserUseManager,
-    private readonly maxConcurrency = DEFAULT_MAX_CONCURRENCY
+    private readonly maxConcurrency = DEFAULT_MAX_CONCURRENCY,
+    private readonly canvas?: CanvasBrowserHost
   ) {}
 
   async start(): Promise<BrowserUseBridgeLaunch> {
@@ -73,6 +75,7 @@ export class BrowserUseBridgeService {
       token,
       approvalSigningKey: randomBytes(32).toString('base64url')
     }
+    this.canvas?.setReady(true)
     return this.launch
   }
 
@@ -80,6 +83,7 @@ export class BrowserUseBridgeService {
     const server = this.server
     this.server = undefined
     this.launch = undefined
+    this.canvas?.setReady(false)
     for (const controller of this.abortControllers) controller.abort()
     this.abortControllers.clear()
     this.consumedApprovalGrants.clear()
@@ -182,7 +186,13 @@ export class BrowserUseBridgeService {
         this.json(response, 409, { error: 'approval_grant_replayed' })
         return
       }
-      const result = grant
+      // Only the authenticated Kun turn envelope selects this route. A stale
+      // canvas request must never be passed to the ordinary browser manager.
+      const result = parsed.data.canvas
+        ? await this.canvas?.execute(parsed.data, controller.signal) ?? {
+            ok: false, code: 'target_expired', message: 'Canvas browser unavailable. Stop.'
+          }
+        : grant
         ? await this.manager.execute(
             parsed.data.threadId,
             parsed.data.turnId,

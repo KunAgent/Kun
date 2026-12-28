@@ -1,548 +1,331 @@
-import { readyHarnessProfiles } from '@shared/harness-enablement'
-import { useEffect, useState, type Dispatch, type ReactElement, type ReactNode, type SetStateAction } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
-import { Bot, Plug, Search, Sparkles, Wrench } from 'lucide-react'
+import { Check, ShieldCheck, X } from 'lucide-react'
 import type { KunSubagentProfileV1 } from '@shared/app-settings'
+import { readyHarnessProfiles } from '@shared/harness-enablement'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { ModelSelect, ReasoningEffortPicker } from './SubagentProfileControls'
-import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { harnessDefaultsSnapshot } from '../../lib/harness-defaults'
 import { harnessCredentialLabelKey } from '../../lib/harness-connection-presentation'
-import { SubagentRosterStatus } from './SubagentRosterStatus'
-import { harnessRowAvailable, harnessRowRunsTurns, loadHarnesses, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
 import {
-  BUILTIN_TOOL_NAMES,
-  loadCapabilityCatalog,
-  normalizeStoredReasoning,
-  PRESET_COLORS,
-  resolveReasoningOptions,
-  type CapabilityCatalog
+  harnessRowAvailable, harnessRowRunsTurns, loadHarnesses, loadHarnessProviderGroups, useHarnessStore
+} from '../../store/harness-store'
+import { useDialogFocus } from '../use-dialog-focus'
+import { SubagentIcon } from './SubagentIcon'
+import { ModelSelect } from './SubagentProfileControls'
+import { ProfilePermissions, profileScope, type ProfileScope } from './SubagentProfilePermissions'
+import { SubagentRoleTile } from './SubagentRoleTile'
+import { SubagentRosterStatus } from './SubagentRosterStatus'
+import {
+  loadCapabilityCatalog, PRESET_COLORS, resolveReasoningOptions, type CapabilityCatalog
 } from './subagent-settings-support'
 
+const fieldClass = 'block w-full min-w-0 rounded-[10px] border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-2 text-[13px] leading-[18px] text-ds-ink placeholder:text-ds-faint focus:border-accent focus:ring-2 focus:ring-accent-tint/15 disabled:opacity-60'
+const columns = 'grid grid-cols-1 gap-3 min-[440px]:grid-cols-2'
+const tabs = ['basic', 'permissions'] as const
+
 export function ProfileDialog({
-  profile: initial,
-  isNew,
-  builtin,
-  groups,
-  onSave,
-  onCancel
+  profile: initial, isNew, builtin, groups, onSave, onCancel
 }: {
   profile: KunSubagentProfileV1
   isNew: boolean
   builtin: boolean
   groups: ModelProviderModelGroup[]
-  onSave: (p: KunSubagentProfileV1) => void
+  onSave: (p: KunSubagentProfileV1) => void | Promise<void>
   onCancel: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
   const { t: tSettings } = useTranslation('settings')
-  const [d, setD] = useState<KunSubagentProfileV1>(initial)
-  const [tab, setTab] = useState<'basic' | 'permissions'>('basic')
+  const id = useId()
+  const [d, setD] = useState<KunSubagentProfileV1>(() => isNew && !builtin && !initial.color
+    ? { ...initial, color: PRESET_COLORS[0] } : initial)
+  const [tab, setTab] = useState<typeof tabs[number]>('basic')
+  // Custom with no exclusions serializes as inherit, but remains a distinct draft choice.
+  const [scope, setScope] = useState<ProfileScope>(() => profileScope(initial))
   const [catalog, setCatalog] = useState<CapabilityCatalog | null>(null)
-  const [catalogLoading, setCatalogLoading] = useState(false)
+  const requestedCatalog = useRef(false)
+  useEffect(() => {
+    if (tab !== 'permissions' || requestedCatalog.current) return
+    requestedCatalog.current = true
+    void loadCapabilityCatalog().then(setCatalog)
+  }, [tab])
+
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  const cancel = (): void => { if (!pending.current) onCancel() }
+  const focus = useDialogFocus<HTMLDialogElement>(cancel)
+  const dialog = focus.ref
+  // Top layer keeps the dialog centered even inside a transformed sidebar or settings sheet.
+  useLayoutEffect(() => {
+    const node = dialog.current
+    if (!node) return
+    if (node.isConnected && typeof node.showModal === 'function') node.showModal()
+    else node.open = true
+    node.querySelector<HTMLElement>('[data-dialog-initial]:enabled')?.focus()
+    return () => node.close?.()
+  }, [dialog])
+
+  const save = async (): Promise<void> => {
+    if (pending.current) return
+    pending.current = true
+    setSaving(true)
+    setError('')
+    dialog.current?.focus({ preventScroll: true })
+    try {
+      // The parent owns dismissal and must only unmount after persistence succeeds.
+      await onSave({ ...d, name: d.name.trim() || d.id })
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+      setError([t('subagentProfile.saveFailed', 'Could not save this role. Try again.'), detail].filter(Boolean).join(' '))
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
+  }
+
   const harnessRows = useHarnessStore((state) => state.rows)
   const aliasModels = useHarnessStore((state) => d.harnessId ? state.providerGroups[d.harnessId]?.aliasGroups : undefined)
-  const selectedHarness = harnessRows.find((row) => row.definition.id === d.harnessId)
+  const harness = harnessRows.find((row) => row.definition.id === d.harnessId)
+  const engines = harnessRows.filter((row) => row.definition.id !== 'kun' && harnessRowRunsTurns(row) && harnessRowAvailable(row))
+  const aliasProfiles = harness ? readyHarnessProfiles(harness).filter((profile) => profile.gatewayBinding) : []
   const modelGroups = useAccountModelGroups(d, groups)
+  const efforts = resolveReasoningOptions(modelGroups, d.model ?? '', d.providerId ?? '')
   const selectRoute = (harnessId: string | undefined, mode?: KunSubagentProfileV1['credentialMode']): void => {
     const row = harnessRows.find((candidate) => candidate.definition.id === harnessId)
     const defaults = harnessId ? harnessDefaultsSnapshot()[harnessId] : undefined
     const available = row ? readyHarnessProfiles(row).filter((p) => !mode || p.credentialMode === mode) : []
     const chosen = available.find((p) => p.credentialMode === defaults?.credentialMode && p.providerId === defaults?.providerId && !p.gatewayBinding) ?? available[0]
-    setD((previous) => ({ ...previous, harnessId, credentialMode: mode ?? chosen?.credentialMode,
-      providerId: chosen?.providerId, model: undefined, gatewayBinding: chosen?.gatewayBinding }))
+    setD((previous) => ({
+      ...previous, harnessId, credentialMode: mode ?? chosen?.credentialMode,
+      providerId: chosen?.providerId, model: undefined, gatewayBinding: chosen?.gatewayBinding
+    }))
   }
-  const aliasProfiles = selectedHarness ? readyHarnessProfiles(selectedHarness).filter((profile) => profile.gatewayBinding) : []
   useEffect(() => { if (d.harnessId) void loadHarnessProviderGroups(d.harnessId) }, [d.harnessId])
+  useEffect(() => { void loadHarnesses(true, { waitMs: 3_000 }) }, [])
 
-  useEffect(() => {
-    // opening the dialog force-refreshes; waitMs lets an in-flight
-    // detection settle so harness options do not stay stuck on 'unknown'.
-    void loadHarnesses(true, { waitMs: 3_000 })
-  }, [])
-  const set = <K extends keyof KunSubagentProfileV1>(k: K, v: KunSubagentProfileV1[K]): void =>
-    setD((p) => ({ ...p, [k]: v }))
-
-  // Lazily fetch the MCP/skill catalog the first time the Permissions tab opens —
-  // avoids a runtime round-trip for users who only edit the basic fields.
-  useEffect(() => {
-    if (tab !== 'permissions' || catalog || catalogLoading) return
-    setCatalogLoading(true)
-    void loadCapabilityCatalog().then(setCatalog).finally(() => setCatalogLoading(false))
-  }, [tab, catalog, catalogLoading])
-
-  // Drives the "Custom" chip on the Permissions tab: readOnly, or any deny-list set.
-  const customized = d.toolPolicy === 'readOnly'
-    || Boolean(d.blockedTools?.length || d.blockedMcpServers?.length || d.blockedSkills?.length)
+  const set = <K extends keyof KunSubagentProfileV1>(key: K, value: KunSubagentProfileV1[K]): void =>
+    setD((profile) => ({ ...profile, [key]: value }))
+  const avatar = <SubagentRoleTile profileId={d.id} color={builtin ? undefined : d.color} size={48} />
+  const title = isNew ? t('subagentsPanel.newSubagent', 'New subagent') : t('subagentProfile.edit', 'Edit subagent')
+  const scopeLabels = {
+    readOnly: t('agentsView.permScopeReadOnly', 'Read-only'),
+    all: t('agentsView.permScopeAll', 'All'),
+    custom: t('agentsView.permScopeCustom', 'Custom')
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="flex max-h-[min(100%,90dvh)] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-ds-border bg-ds-main shadow-2xl">
-        <div className="flex shrink-0 items-center gap-2 border-b border-ds-border px-4 py-3">
-          <Bot className="h-4 w-4 text-ds-muted" />
-          <span className="text-sm font-semibold text-ds-ink">
-            {isNew ? t('subagentsPanel.newSubagent', 'New subagent') : t('agentsView.editAgent', 'Edit agent')}
-          </span>
-        </div>
-        <div className="flex shrink-0 gap-1 border-b border-ds-border px-3 pt-2">
-          <TabButton active={tab === 'basic'} onClick={() => setTab('basic')}>
-            {t('agentsView.tabBasic', 'Basic')}
-          </TabButton>
-          <TabButton
-            active={tab === 'permissions'}
-            onClick={() => setTab('permissions')}
-            badge={customized ? t('agentsView.permScopeCustom', 'Custom') : undefined}
-          >
-            {t('agentsView.tabPermissions', 'Permissions')}
-          </TabButton>
-        </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-          {tab === 'basic' ? (
-            <>
-          <Field label={t('agentsView.fName', 'Name')}>
-            <input
-              autoFocus
-              value={d.name}
-              disabled={builtin}
-              onChange={(e) => set('name', e.target.value)}
-              className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            />
-          </Field>
-          <Field label={t('agentsView.fDesc', 'Description')}>
-            <input
-              value={d.description ?? ''}
-              onChange={(e) => set('description', e.target.value || undefined)}
-              className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            />
-          </Field>
-          {!isNew ? <SubagentRosterStatus profileId={initial.id} /> : null}
-          <Field label={t('agentsView.fColor', 'Color')}>
-            <div className="flex gap-2.5">
-              {PRESET_COLORS.map((c) => {
-                const selected = d.color === c
-                return (
-                  <button aria-label={`${t('agentsView.fColor', 'Color')}: ${c}`}
-                    key={c}
-                    type="button"
-                    onClick={() => set('color', c)}
-                    aria-pressed={selected}
-                    className="relative h-8 w-8 rounded-full transition-transform hover:scale-110"
-                    style={{
-                      backgroundColor: c,
-                      boxShadow: selected
-                        ? `0 0 0 2px var(--ds-surface-card), 0 0 0 4px ${c}, 0 2px 6px ${c}66`
-                        : `inset 0 0 0 1px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.15)`
-                    }}
-                  >
-                    {selected && (
-                      <span className="absolute inset-0 flex items-center justify-center text-white text-sm font-semibold drop-shadow">
-                        ✓
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </Field>
-          <Field label={t('agentsView.fMode', 'Mode')}>
-            <select
-              value={d.mode}
-              onChange={(e) => set('mode', e.target.value as KunSubagentProfileV1['mode'])}
-              className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            >
-              <option value="subagent">{t('agentsView.modeDelegate', 'delegate')}</option>
-              <option value="primary">{t('agentsView.modePersona', 'persona')}</option>
-              <option value="all">{t('agentsView.modeBoth', 'both')}</option>
-            </select>
-          </Field>
-          <Field label={t('agentsView.fModel', 'Model')}>
-            {d.gatewayBinding ? <code>{d.model}</code> : <ModelSelectFull
-              value={d.model ?? ''}
-              providerId={d.providerId ?? ''}
-              groups={modelGroups}
-              onChange={(m, pid) => setD((p) => ({ ...p, model: m || undefined,
-                providerId: !m && managedAccountForRoute(p.harnessId, p.credentialMode) ? p.providerId : pid || undefined }))}
-            />}
-          </Field>
-          <Field label={t('adeSettings.profileHarness', 'Agent (harness)')}>
-            <select
-              value={d.harnessId ?? ''}
-              onChange={(e) => selectRoute(e.target.value || undefined)}
-              className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            >
-              <option value="">{t('adeSettings.profileHarnessKun', 'Kun (native loop)')}</option>
-              {harnessRows
-                .filter((row) => row.definition.id !== 'kun' && harnessRowRunsTurns(row) && harnessRowAvailable(row))
-                .map((row) => (
-                  <option key={row.definition.id} value={row.definition.id}>
-                    {row.definition.displayName}
-                  </option>
-                ))}
-            </select>
-          </Field>
-          {(() => {
-            const row = harnessRows.find((r) => r.definition.id === d.harnessId)
-            return row && row.definition.credentialModes.length > 1 ? (
-              <Field label={t('adeSettings.profileCredentialMode', 'Credentials')}>
-                <select
-                  value={d.credentialMode ?? ''}
-                  onChange={(e) => selectRoute(d.harnessId, (e.target.value || undefined) as KunSubagentProfileV1['credentialMode'])}
-                  className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-                >
-                  <option value="">{t('adeSettings.profileCredentialDefault', 'Harness default')}</option>
-                  {row.definition.credentialModes.map((mode) => (
-                    <option key={mode} value={mode}>{t(harnessCredentialLabelKey(row.definition.id, mode))}</option>
-                  ))}
-                </select>
-              </Field>
-            ) : null
-          })()}
-          {d.harnessId && aliasProfiles.length ? <Field label={t('agentEnablement.alias')}>
-            <select className="w-full rounded-md border border-ds-border bg-ds-card px-3 py-1.5 text-sm"
-              value={d.gatewayBinding ? JSON.stringify(d.gatewayBinding) : ''} onChange={(event) => {
-                const selected = aliasProfiles.find((profile) => JSON.stringify(profile.gatewayBinding) === event.target.value)
-                const alias = aliasModels?.find((entry) => entry.routeId === selected?.gatewayBinding?.main.routeId)
-                setD((profile) => ({ ...profile, gatewayBinding: selected?.gatewayBinding,
-                  ...(selected ? { credentialMode: 'kun-gateway', providerId: undefined, model: alias?.modelId } : {}) }))
-              }}>
-              <option value="">{t('agentEnablement.chooseProvider')}</option>
-              {aliasProfiles.map((profile) => <option key={JSON.stringify(profile.gatewayBinding)} value={JSON.stringify(profile.gatewayBinding)}>
-                {aliasModels?.find((entry) => entry.routeId === profile.gatewayBinding!.main.routeId)?.label ?? profile.gatewayBinding!.main.routeId}
-              </option>)}
-            </select>
-          </Field> : null}
-          {d.harnessId ? (
-            <Field label={t('adeSettings.profileDelegationNotes', 'Best for')}>
-              <textarea
-                value={d.delegationNotes ?? ''}
-                rows={2}
-                placeholder={t(
-                  'adeSettings.profileDelegationNotesHint',
-                  'What this worker is good at; the manager reads this when picking workers.'
-                )}
-                onChange={(e) => set('delegationNotes', e.target.value || undefined)}
-                className="w-full resize-none rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-              />
-            </Field>
-          ) : null}
-          <Field label={tSettings('adeSettings.profileOwns')} hint={tSettings('adeSettings.profileOwnsHint')}>
-            <textarea
-              value={d.owns ?? ''}
-              rows={2}
-              maxLength={300}
-              data-subagent-owns
-              onChange={(e) => set('owns', e.target.value || undefined)}
-              className="w-full resize-none rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            />
-          </Field>
-          <Field label={t('subagentsPanel.reasoning', 'Reasoning')}>
-            <ReasoningEffortPicker
-              value={normalizeStoredReasoning(d.reasoningEffort)}
-              options={resolveReasoningOptions(modelGroups, d.model ?? '', d.providerId ?? '')}
-              onChange={(effort) =>
-                setD((p) => ({ ...p, reasoningEffort: effort === 'off' ? undefined : effort }))
-              }
-            />
-          </Field>
-          <Field label={t('agentsView.fSystemPrompt', 'System prompt')}>
-            <textarea
-              value={d.systemPrompt ?? ''}
-              rows={3}
-              onChange={(e) => set('systemPrompt', e.target.value || undefined)}
-              className="w-full resize-none rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
-            />
-          </Field>
-            </>
-          ) : (
-            <PermissionsTab d={d} setD={setD} catalog={catalog} loading={catalogLoading} t={t} />
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-ds-border px-4 py-3">
-          <button data-settings-action="secondary" data-settings-size="default" type="button" onClick={onCancel} className="rounded-md px-3 py-1.5 text-sm text-ds-muted hover:text-ds-ink">
-            {t('agentsView.cancel', 'Cancel')}
-          </button>
-          <button data-settings-action="primary" data-settings-size="default"
-            type="button"
-            onClick={() => onSave({ ...d, name: d.name.trim() || d.id })}
-            className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent/90"
-          >
-            {isNew ? t('agentsView.create', 'Create') : t('agentsView.save', 'Save')}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function TabButton({ active, onClick, badge, children }: {
-  active: boolean
-  onClick: () => void
-  badge?: string
-  children: ReactNode
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px] transition ${
-        active ? 'border-accent text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'
-      }`}
+    <dialog
+      {...focus}
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-busy={saving}
+      onCancel={(event) => { event.preventDefault(); cancel() }}
+      className="fixed inset-0 m-auto w-[520px] max-h-none max-w-[calc(100vw-24px)] overflow-hidden rounded-[22px] border border-ds-border bg-ds-main p-0 text-ds-ink shadow-2xl outline-none backdrop:bg-black/35 backdrop:backdrop-blur-sm [&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-accent"
     >
-      {children}
-      {badge ? (
-        <span
-          className="rounded-full px-1.5 py-px text-[9.5px] font-semibold"
-          style={{ backgroundColor: 'rgba(59,130,216,0.14)', color: '#3b82d8' }}
-        >
-          {badge}
-        </span>
-      ) : null}
-    </button>
-  )
-}
-
-/**
- * Permission scope editor. The preset segmented control maps to the profile's
- * deny-list fields: readOnly → toolPolicy:'readOnly'; All → inherit + cleared
- * deny-lists; Custom → inherit + per-section block-lists. Everything here only
- * REMOVES capabilities, so the child can never exceed the main agent.
- */
-function PermissionsTab({ d, setD, catalog, loading, t }: {
-  d: KunSubagentProfileV1
-  setD: Dispatch<SetStateAction<KunSubagentProfileV1>>
-  catalog: CapabilityCatalog | null
-  loading: boolean
-  t: TFunction<'common'>
-}): ReactElement {
-  const [query, setQuery] = useState('')
-  const readOnly = d.toolPolicy === 'readOnly'
-  const hasDeny = Boolean(d.blockedTools?.length || d.blockedMcpServers?.length || d.blockedSkills?.length)
-  const scope: 'readOnly' | 'all' | 'custom' = readOnly ? 'readOnly' : hasDeny ? 'custom' : 'all'
-
-  const setScope = (next: 'readOnly' | 'all' | 'custom'): void => {
-    if (next === 'readOnly') { setD((p) => ({ ...p, toolPolicy: 'readOnly' })); return }
-    if (next === 'all') {
-      setD((p) => ({ ...p, toolPolicy: 'inherit', blockedTools: undefined, blockedMcpServers: undefined, blockedSkills: undefined }))
-      return
-    }
-    setD((p) => ({ ...p, toolPolicy: 'inherit' }))
-  }
-
-  const toggle = (key: 'blockedTools' | 'blockedMcpServers' | 'blockedSkills', id: string): void => {
-    setD((p) => {
-      const cur = new Set(p[key] ?? [])
-      if (cur.has(id)) cur.delete(id)
-      else cur.add(id)
-      const next = [...cur]
-      return { ...p, [key]: next.length ? next : undefined }
-    })
-  }
-
-  const q = query.trim().toLowerCase()
-  const tools = BUILTIN_TOOL_NAMES.filter((name) => !q || name.includes(q))
-  const servers = (catalog?.mcpServers ?? []).filter((s) => !q || s.id.toLowerCase().includes(q))
-  const skills = (catalog?.skills ?? []).filter((s) => !q || s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q))
-
-  const toolsOn = BUILTIN_TOOL_NAMES.length - (d.blockedTools?.length ?? 0)
-  const serversTotal = catalog?.mcpServers.length ?? 0
-  const serversOn = serversTotal - (d.blockedMcpServers?.length ?? 0)
-  const skillsTotal = catalog?.skills.length ?? 0
-  const skillsBlocked = d.blockedSkills?.length ?? 0
-
-  const SEG: Array<{ id: 'readOnly' | 'all' | 'custom'; label: string }> = [
-    { id: 'readOnly', label: t('agentsView.permScopeReadOnly', 'Read-only') },
-    { id: 'all', label: t('agentsView.permScopeAll', 'All') },
-    { id: 'custom', label: t('agentsView.permScopeCustom', 'Custom') }
-  ]
-
-  return (
-    <div className="space-y-3">
-      <div>
-        <label className="mb-1 block text-xs font-medium text-ds-muted">{t('agentsView.permScope', 'Capability scope')}</label>
-        <div className="flex gap-1 rounded-lg bg-ds-subtle p-1">
-          {SEG.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => setScope(s.id)}
-              className={`flex-1 rounded-md px-2 py-1.5 text-[12.5px] font-medium transition ${
-                scope === s.id
-                  ? 'bg-[var(--ds-surface-elevated)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-border)]'
-                  : 'text-ds-muted hover:text-ds-ink'
-              }`}
-            >
-              {s.label}
+      <div className="flex max-h-[calc(100dvh-32px)] flex-col">
+        <header className="shrink-0 px-4 pt-4 min-[440px]:px-6 min-[440px]:pt-5">
+          <div className="mb-3 flex items-center gap-2.5">
+            <SubagentIcon size={20} className="text-accent" aria-hidden />
+            <h2 id={`${id}-title`} className="text-[17px] font-semibold">{title}</h2>
+            <button type="button" aria-label={t('close', 'Close')} disabled={saving} onClick={cancel}
+              className="-mr-1.5 ml-auto rounded-lg p-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+              <X size={17} />
             </button>
-          ))}
-        </div>
-        <p className="mt-1.5 text-[11px] text-ds-faint">
-          {scope === 'readOnly'
-            ? t('agentsView.permScopeReadOnlyNote', 'Investigation only: read / grep / find / ls. No MCP or skills.')
-            : scope === 'all'
-              ? t('agentsView.permScopeAllNote', 'Inherits every capability the main agent has.')
-              : t('agentsView.permScopeHint', 'Pick the capabilities this agent may use — never exceeds the main agent.')}
-        </p>
-      </div>
-
-      {readOnly ? null : (
-        <>
-          <div className="flex items-center gap-2 rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-2.5 py-1.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-ds-faint" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('agentsView.permSearch', 'Search tools / MCP / skills…')}
-              className="w-full bg-transparent text-[12.5px] text-ds-ink outline-none placeholder:text-ds-faint"
-            />
           </div>
+          <div role="tablist" aria-label={title} className="flex gap-1 rounded-xl bg-ds-subtle p-1">
+            {tabs.map((key) => (
+              <button
+                key={key} id={`${id}-${key}`} type="button" role="tab" aria-selected={tab === key}
+                aria-controls={`${id}-page`} tabIndex={tab === key ? 0 : -1} disabled={saving}
+                onClick={() => setTab(key)}
+                onKeyDown={(event) => {
+                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                  event.preventDefault()
+                  const next = event.key === 'Home' ? 'basic' : event.key === 'End' ? 'permissions'
+                    : key === 'basic' ? 'permissions' : 'basic'
+                  setTab(next)
+                  event.currentTarget.ownerDocument.getElementById(`${id}-${next}`)?.focus()
+                }}
+                className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[9px] px-1 py-1.5 text-[13px] font-medium transition ${
+                  tab === key ? 'bg-[var(--ds-surface-elevated)] text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'
+                }`}
+              >
+                {key === 'basic' ? t('subagentProfile.basic', 'Basic information') : (
+                  <>
+                    {t('agentsView.tabPermissions', 'Permissions')}
+                    <span className="hidden rounded-md bg-accent-soft px-1.5 py-px text-[10.5px] text-accent min-[440px]:inline">{scopeLabels[scope]}</span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        </header>
 
-          <Section
-            icon={<Wrench className="h-3.5 w-3.5" />}
-            title={t('agentsView.permSecTools', 'Built-in tools')}
-            badge={`${toolsOn} / ${BUILTIN_TOOL_NAMES.length}`}
-          >
-            <div className="flex flex-wrap gap-1.5">
-              {tools.map((name) => {
-                const on = !d.blockedTools?.includes(name)
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => toggle('blockedTools', name)}
-                    className={`rounded-md px-2 py-1 text-[11.5px] font-medium transition ${
-                      on
-                        ? 'bg-accent-soft text-accent shadow-[inset_0_0_0_1px_var(--ds-accent)]'
-                        : 'text-ds-faint line-through hover:text-ds-muted'
-                    }`}
-                  >
-                    {name}
-                  </button>
-                )
-              })}
-            </div>
-          </Section>
-
-          <Section
-            icon={<Plug className="h-3.5 w-3.5" />}
-            title={t('agentsView.permSecMcp', 'MCP servers')}
-            badge={serversTotal ? `${serversOn} / ${serversTotal}` : undefined}
-          >
-            {loading ? (
-              <Hint>{t('agentsView.permLoading', 'Loading capabilities…')}</Hint>
-            ) : serversTotal === 0 ? (
-              <Hint>{t('agentsView.permNoMcp', 'No MCP servers configured.')}</Hint>
-            ) : (
-              <div className="space-y-0.5">
-                {servers.map((s) => (
-                  <CapRow
-                    key={s.id}
-                    on={!d.blockedMcpServers?.includes(s.id)}
-                    onToggle={() => toggle('blockedMcpServers', s.id)}
-                    label={s.id}
-                    meta={`${s.toolCount} ${t('agentsView.permToolsWord', 'tools')}`}
-                  />
-                ))}
-              </div>
-            )}
-          </Section>
-
-          <Section
-            icon={<Sparkles className="h-3.5 w-3.5" />}
-            title={t('agentsView.permSecSkills', 'Skills')}
-            badge={skillsTotal
-              ? (skillsBlocked
-                  ? `${t('agentsView.permScopeAll', 'All')} · ${skillsBlocked} ${t('agentsView.permBlocked', 'blocked')}`
-                  : t('agentsView.permScopeAll', 'All'))
-              : undefined}
-          >
-            {loading ? (
-              <Hint>{t('agentsView.permLoading', 'Loading capabilities…')}</Hint>
-            ) : skillsTotal === 0 ? (
-              <Hint>{t('agentsView.permNoSkills', 'No skills discovered.')}</Hint>
+        <div key={tab} id={`${id}-page`} role="tabpanel" aria-labelledby={`${id}-${tab}`}
+          className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 min-[440px]:px-6">
+          <fieldset disabled={saving} className="min-w-0 space-y-3.5">
+            {tab === 'basic' ? (
+              <>
+                <div className="flex items-center gap-4">
+                  {avatar}
+                  <div className="min-w-0 flex-1">
+                    <Field label={t('subagentProfile.name', 'Role name')}>
+                      <input data-dialog-initial disabled={builtin} value={d.name} className={fieldClass}
+                        placeholder={t('subagentProfile.nameHint', 'e.g. Code reviewer')}
+                        onChange={(event) => set('name', event.target.value)} />
+                    </Field>
+                    {!builtin && (
+                      <div role="group" aria-label={t('agentsView.fColor', 'Color')} className="mt-2 flex flex-wrap gap-1.5">
+                        {PRESET_COLORS.map((color) => (
+                          <button key={color} type="button" aria-label={`${t('agentsView.fColor', 'Color')}: ${color}`}
+                            aria-pressed={d.color === color} onClick={() => set('color', color)}
+                            className="grid h-6 w-6 place-items-center rounded-full transition-transform hover:scale-110">
+                            <span style={{ backgroundColor: color, color }} className={`grid h-[18px] w-[18px] place-items-center rounded-full ${d.color === color ? 'outline outline-2 outline-offset-2' : ''}`}>
+                              {d.color === color && <Check size={12} strokeWidth={3} className="text-white" />}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <Field label={t('agentsView.fDesc', 'Description')}>
+                  <input data-dialog-initial={builtin || undefined} value={d.description ?? ''} className={fieldClass}
+                    placeholder={t('subagentProfile.descriptionHint', 'Describe the role’s expertise and when to use it')}
+                    onChange={(event) => set('description', event.target.value || undefined)} />
+                </Field>
+                <div className={columns}>
+                  <Field label={t('subagentProfile.mode', 'Usage')}>
+                    <select className={fieldClass} value={d.mode} onChange={(event) => set('mode', event.target.value as KunSubagentProfileV1['mode'])}>
+                      <option value="subagent">{t('agentsView.modeDelegate', 'Delegate')}</option>
+                      <option value="primary">{t('agentsView.modePersona', 'Primary')}</option>
+                      <option value="all">{t('agentsView.modeBoth', 'Both')}</option>
+                    </select>
+                  </Field>
+                  <Field label={t('subagentProfile.engine', 'Engine')}>
+                    <select className={fieldClass} value={d.harnessId ?? ''} onChange={(event) => selectRoute(event.target.value || undefined)}>
+                      <option value="">{t('subagentProfile.native', 'Kun (native)')}</option>
+                      {d.harnessId && !engines.some((row) => row.definition.id === d.harnessId) && (
+                        <option value={d.harnessId} disabled>{harness?.definition.displayName ?? d.harnessId}</option>
+                      )}
+                      {engines.map(({ definition }) => <option key={definition.id} value={definition.id}>{definition.displayName}</option>)}
+                    </select>
+                  </Field>
+                  {harness && harness.definition.credentialModes.length > 1 && (
+                    <Field label={tSettings('adeSettings.profileCredentialMode', 'Credentials')}>
+                      <select className={fieldClass} value={d.credentialMode ?? ''}
+                        onChange={(event) => selectRoute(d.harnessId, (event.target.value || undefined) as KunSubagentProfileV1['credentialMode'])}>
+                        <option value="">{tSettings('adeSettings.profileCredentialDefault', 'Harness default')}</option>
+                        {harness.definition.credentialModes.map((mode) => (
+                          <option key={mode} value={mode}>{t(harnessCredentialLabelKey(harness.definition.id, mode))}</option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                  {d.harnessId && aliasProfiles.length > 0 && (
+                    <Field label={t('agentEnablement.alias')}>
+                      <select className={fieldClass} value={d.gatewayBinding ? JSON.stringify(d.gatewayBinding) : ''}
+                        onChange={(event) => {
+                          const selected = aliasProfiles.find((profile) => JSON.stringify(profile.gatewayBinding) === event.target.value)
+                          const alias = aliasModels?.find((entry) => entry.routeId === selected?.gatewayBinding?.main.routeId)
+                          setD((profile) => ({ ...profile, gatewayBinding: selected?.gatewayBinding,
+                            ...(selected ? { credentialMode: 'kun-gateway', providerId: undefined, model: alias?.modelId } : {}) }))
+                        }}>
+                        <option value="">{t('agentEnablement.chooseProvider')}</option>
+                        {aliasProfiles.map(({ gatewayBinding }) => (
+                          <option key={JSON.stringify(gatewayBinding)} value={JSON.stringify(gatewayBinding)}>
+                            {aliasModels?.find((entry) => entry.routeId === gatewayBinding?.main.routeId)?.label ?? gatewayBinding?.main.routeId}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                </div>
+                <div className={columns}>
+                  <div className="min-w-0 [&>div>button]:rounded-[10px] [&>div>button]:text-[13px]">
+                    <span className="mb-1 block text-xs font-medium text-ds-muted">{t('agentsView.fModel', 'Model')}</span>
+                    {d.gatewayBinding ? (
+                      <code className={`${fieldClass} truncate`} title={d.model}>{d.model || d.gatewayBinding.main.routeId}</code>
+                    ) : (
+                      <ModelSelect stretch ariaLabel={t('agentsView.fModel', 'Model')} groups={modelGroups}
+                        value={d.model ?? ''} providerId={d.providerId ?? ''}
+                        onChange={(model, providerId) => setD((p) => ({ ...p, model: model || undefined,
+                          providerId: !model && managedAccountForRoute(p.harnessId, p.credentialMode) ? p.providerId : providerId || undefined }))} />
+                    )}
+                  </div>
+                  <Field label={t('subagentsPanel.reasoning', 'Reasoning')}>
+                    <select className={fieldClass} value={d.reasoningEffort ?? 'auto'}
+                      onChange={(event) => {
+                        const effort = efforts.find((option) => option.id === event.target.value)?.id
+                        set('reasoningEffort', effort)
+                      }}>
+                      {efforts.map(({ id: effort, labelKey }) => <option key={effort} value={effort}>{t(labelKey, effort)}</option>)}
+                    </select>
+                  </Field>
+                </div>
+                {d.harnessId && (
+                  <Field label={tSettings('adeSettings.profileDelegationNotes', 'Best for')}>
+                    <textarea rows={2} value={d.delegationNotes ?? ''} className={`${fieldClass} resize-y`}
+                      placeholder={tSettings('adeSettings.profileDelegationNotesHint')}
+                      onChange={(event) => set('delegationNotes', event.target.value || undefined)} />
+                  </Field>
+                )}
+                <Field label={tSettings('adeSettings.profileOwns')}>
+                  <textarea data-subagent-owns rows={2} maxLength={300} value={d.owns ?? ''} className={`${fieldClass} resize-y`}
+                    placeholder={tSettings('adeSettings.profileOwnsHint')}
+                    onChange={(event) => set('owns', event.target.value || undefined)} />
+                </Field>
+                <Field label={t('agentsView.fSystemPrompt', 'System prompt')}>
+                  <textarea rows={3} value={d.systemPrompt ?? ''} className={`${fieldClass} resize-y`}
+                    placeholder={t('subagentProfile.promptHint', 'Describe how this role should work and what it should avoid')}
+                    onChange={(event) => set('systemPrompt', event.target.value || undefined)} />
+                </Field>
+                {!isNew && <SubagentRosterStatus profileId={initial.id} />}
+              </>
             ) : (
               <>
-                <p className="mb-1.5 text-[11px] text-ds-faint">{t('agentsView.permSkillsInheritNote', 'Inherits all available skills by default; block individually.')}</p>
-                <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                  {skills.map((s) => (
-                    <CapRow
-                      key={s.id}
-                      on={!d.blockedSkills?.includes(s.id)}
-                      onToggle={() => toggle('blockedSkills', s.id)}
-                      label={s.name || s.id}
-                      meta={s.description}
-                    />
-                  ))}
+                <div className="flex items-center gap-3">
+                  {avatar}
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-semibold">{d.name.trim() || t('subagentProfile.untitled', 'Untitled role')}</p>
+                    {d.description && <p className="mt-0.5 truncate text-xs text-ds-muted" title={d.description}>{d.description}</p>}
+                  </div>
                 </div>
+                <ProfilePermissions profile={d} setProfile={setD} scope={scope} setScope={setScope} labels={scopeLabels} catalog={catalog} />
               </>
             )}
-          </Section>
-        </>
-      )}
-    </div>
-  )
-}
+          </fieldset>
+        </div>
 
-function Section({ icon, title, badge, children }: {
-  icon: ReactNode
-  title: string
-  badge?: string
-  children: ReactNode
-}): ReactElement {
-  return (
-    <div className="rounded-lg border border-ds-border">
-      <div className="flex items-center gap-2 border-b border-ds-border px-3 py-2">
-        <span className="text-ds-muted">{icon}</span>
-        <span className="text-[12.5px] font-medium text-ds-ink">{title}</span>
-        {badge ? <span className="ml-auto rounded-full bg-ds-subtle px-2 py-px text-[10.5px] text-ds-muted">{badge}</span> : null}
+        <footer className="shrink-0 border-t border-ds-border px-4 py-3 min-[440px]:px-6 min-[440px]:py-4">
+          {error && <p role="alert" className="mb-2 max-h-16 overflow-y-auto break-words text-xs text-ds-danger">{error}</p>}
+          <div className="flex items-center justify-end gap-2">
+            <span className="mr-auto flex min-w-0 items-center gap-1.5 text-xs text-ds-muted">
+              <ShieldCheck size={15} aria-hidden />
+              <span className="truncate">{scopeLabels[scope]}</span>
+            </span>
+            <button data-settings-action="secondary" data-settings-size="default" type="button" disabled={saving}
+              onClick={cancel} className="rounded-[10px] border border-ds-border px-4 py-2 text-[13px] hover:bg-ds-hover disabled:opacity-50">
+              {t('agentsView.cancel', 'Cancel')}
+            </button>
+            <button data-settings-action="primary" data-settings-size="default" type="button" disabled={saving}
+              onClick={() => void save()} className="rounded-[10px] bg-accent px-5 py-2 text-[13px] font-medium text-white hover:bg-accent-tint/90 disabled:opacity-60">
+              {saving ? t('subagentProfile.saving', 'Saving…') : isNew ? t('agentsView.create', 'Create') : t('agentsView.save', 'Save')}
+            </button>
+          </div>
+        </footer>
       </div>
-      <div className="px-3 py-2.5">{children}</div>
-    </div>
+    </dialog>
   )
 }
 
-function CapRow({ on, onToggle, label, meta }: {
-  on: boolean
-  onToggle: () => void
-  label: string
-  meta?: string
-}): ReactElement {
+function Field({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className="flex w-full items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left hover:bg-ds-hover/60"
-    >
-      <span className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition ${on ? 'justify-end bg-accent' : 'justify-start bg-ds-border'}`}>
-        <span className="h-3 w-3 rounded-full bg-white" />
-      </span>
-      <span className={`min-w-0 flex-1 truncate text-[12.5px] ${on ? 'text-ds-ink' : 'text-ds-faint'}`}>{label}</span>
-      {meta ? <span className="max-w-[45%] shrink-0 truncate pl-2 text-[10.5px] text-ds-faint">{meta}</span> : null}
-    </button>
-  )
-}
-
-function Hint({ children }: { children: ReactNode }): ReactElement {
-  return <p className="text-[11.5px] text-ds-faint">{children}</p>
-}
-
-/** Full-width model picker for the dialog (reuses ModelSelect, stretched). */
-function ModelSelectFull(props: {
-  value: string
-  providerId: string
-  groups: ModelProviderModelGroup[]
-  onChange: (model: string, providerId: string) => void
-}): ReactElement {
-  return <ModelSelect {...props} stretch />
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactElement }): ReactElement {
-  return (
-    <div>
-      <label className="mb-1 block text-xs font-medium text-ds-muted">{label}</label>
+    <label className="block min-w-0">
+      <span className="mb-1 block text-xs font-medium text-ds-muted">{label}</span>
       {children}
-      {hint ? <p className="mt-1 text-xs text-ds-faint">{hint}</p> : null}
-    </div>
+    </label>
   )
 }

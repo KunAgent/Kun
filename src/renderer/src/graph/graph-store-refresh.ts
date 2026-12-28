@@ -55,7 +55,7 @@ export async function applyThreadSnapshot(
       ? previousRunId
       : mergedRuns[0]?.id ?? null
     const selectedRun = mergedRuns.find((run) => run.id === selectedRunId)
-    const selectedNodeId = previousNodeId && selectedRun?.nodes[previousNodeId]
+    const selectedNodeId = selectedRunId === previousRunId && previousNodeId && selectedRun?.nodes[previousNodeId]
       ? previousNodeId
       : null
     set({
@@ -64,6 +64,7 @@ export async function applyThreadSnapshot(
       childRuns: mergeGraphChildDiagnostics(current.childRuns, diagnostics, threadId),
       selectedRunId,
       selectedNodeId,
+      swarmDetail: selectedRunId === previousRunId && selectedNodeId === previousNodeId ? current.swarmDetail : null,
       artifactPage: null,
       artifactContent: '',
       artifactLoading: false,

@@ -30,8 +30,7 @@ describe('AppShell', () => {
 
     expect(html).toContain('role="status"')
     expect(html).toContain('Loading')
-    // The fallback is the Kun loader filling the route, not an empty card.
-    expect(html).toContain('kun-loader')
+    expect(html).not.toContain('kun-loader')
     expect(html).toContain('items-center justify-center bg-ds-main')
   })
 

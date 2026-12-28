@@ -6,6 +6,8 @@ import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
 import { composerPredictionMessages } from '../chat/composer-prediction'
 import { useTaskWorktreeRecord } from '../use-task-worktree-record'
+import type { ThreadDetail } from '../../agent/provider-types'
+import type { WorkerInputGuard } from './worker-local-input'
 import type { WorkerRowData } from './worker-row-data'
 import {
   workerEngineName,
@@ -63,14 +65,22 @@ export function WorkerSessionPanel({
   return <WorkerSession key={`${managerThreadId}:${workerId}`} row={row} reload={reload} className={className} />
 }
 
-function WorkerSession({
+/** For embedded views the caller owns membership, draft scope and command validation. */
+export function WorkerSession({
   row,
   reload,
-  className
+  className,
+  embedded
 }: {
   row: WorkerRowData
   reload: () => Promise<void>
   className?: string
+  embedded?: {
+    draftKey: string
+    guard: WorkerInputGuard
+    renderTranscript: (detail: ThreadDetail | null, transcript: ReactElement, open: () => void) => ReactElement
+    inputRestriction: (detail: ThreadDetail | null) => string | undefined
+  }
 }): ReactElement {
   const { t } = useTranslation('common')
   const workerId = row.workerId
@@ -78,17 +88,29 @@ function WorkerSession({
   const taskWorktree = useTaskWorktreeRecord(workerId, row.activityRow?.updatedAt)
   const pathUnavailable = Boolean(taskWorktree && taskWorkspacePathUnavailable(taskWorktree))
   const selectThread = useChatStore((s) => s.selectThread)
-  const draft = useWorkerViewStore((s) => s.drafts[workerId]) ?? EMPTY_WORKER_DRAFT
+  const draftKey = embedded?.draftKey ?? workerId
+  const draft = useWorkerViewStore((s) => s.drafts[draftKey]) ?? EMPTY_WORKER_DRAFT
   const updateDraft = useCallback(
-    (update: (current: WorkerDraft) => WorkerDraft) => updateWorkerViewDraft(workerId, update),
-    [workerId]
+    (update: (current: WorkerDraft) => WorkerDraft) => updateWorkerViewDraft(draftKey, update),
+    [draftKey]
   )
-  const { busy, error: actionError, dismissError, stop, detach, answer } = useWorkerActions(reload)
+  const { busy, error: actionError, dismissError, stop, detach, answer } = useWorkerActions(reload, embedded?.guard)
   const { detail, predictionTurnId, loading, error, loadingOlder, loadOlder, refresh, refreshLive } =
     useWorkerTranscript(threadId, row.activityRow?.updatedAt)
   const predictionCompletion = useMemo(() => predictionTurnId && detail ? {
     id: predictionTurnId, messages: composerPredictionMessages(detail.blocks, predictionTurnId)
   } : null, [detail, predictionTurnId])
+  const open = () => void selectThread(threadId).catch(() => undefined)
+  const restriction = embedded?.inputRestriction(detail)
+  const transcript = <WorkerTranscript
+    threadId={threadId}
+    workspaceRoot={pathUnavailable ? '' : (row.activityRow?.workspace.path ?? '')}
+    detail={detail}
+    loading={loading}
+    loadingOlder={loadingOlder}
+    error={error}
+    onLoadOlder={loadOlder}
+  />
   const status = workerStatus(row)
   const engine = workerEngineName(row)
   const live = workerIsLive(row)
@@ -144,7 +166,7 @@ function WorkerSession({
         ) : null}
         <button
           type="button"
-          onClick={() => void selectThread(threadId).catch(() => undefined)}
+          onClick={open}
           aria-label={t('workersAction.openInMain')}
           title={t('workersAction.openInMain')}
           data-worker-full-open={workerId}
@@ -179,18 +201,12 @@ function WorkerSession({
         <div className="shrink-0 px-3 pt-2"><WorkerActionError message={actionError} onDismiss={dismissError} /></div>
       ) : null}
       {taskWorktree ? <div className="shrink-0 border-b border-ds-border-muted px-4 py-2">
-        <TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} />
+        <TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} readOnly={!!embedded} />
       </div> : null}
-      <WorkerTranscript
-        threadId={threadId}
-        workspaceRoot={pathUnavailable ? '' : (row.activityRow?.workspace.path ?? '')}
-        detail={detail}
-        loading={loading}
-        loadingOlder={loadingOlder}
-        error={error}
-        onLoadOlder={loadOlder}
-      />
-      {!pathUnavailable ? <WorkerComposer
+      {embedded ? embedded.renderTranscript(detail, transcript, open) : transcript}
+      {restriction ? <p role="status" className="shrink-0 px-3 py-2 text-xs text-ds-muted">{restriction}</p>
+        : !pathUnavailable ? <WorkerComposer
+        guard={embedded?.guard}
         row={row}
         draft={draft}
         predictionCompletion={predictionCompletion}

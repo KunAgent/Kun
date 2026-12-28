@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryCapabilityConfig } from '../contracts/capabilities.js'
@@ -15,6 +17,7 @@ import { canonicalMemoryHash } from './memory-record-normalizer.js'
 import { revisionSnapshot } from './memory-revisions.js'
 import { consolidateMemoryCandidate, memoryEvidenceStatus, memoryComparisonFitsBudget } from './memory-consolidation.js'
 import { buildTurnMemoryEvidence } from './memory-distillation-evidence.js'
+import { resolveMemoryTurnContext } from './memory-turn-context.js'
 import { buildMemoryTopicIndex, readMemoryTopic } from './memory-topic-index.js'
 import { memoryInjectionReceipt } from './memory-injection-receipt.js'
 
@@ -27,7 +30,7 @@ const record = (id: string, changes = {}) => MemoryRecord.parse({ id, content: '
   scope: 'workspace', workspace: '/project', createdAt: at, updatedAt: at, type: 'decision', tags: ['storage'], sources: [source('source-' + id)], ...changes })
 
 
-async function harness() {
+async function harness(lesson?: string) {
   const root = await mkdtemp(join(tmpdir(), 'kun-consolidation-')); roots.push(root)
   const memory = new FileMemoryStore({ rootDir: join(root, 'memory'), nowIso: () => at,
     config: MemoryCapabilityConfig.parse({ enabled: true }) })
@@ -42,8 +45,10 @@ async function harness() {
     const payload = JSON.parse(text)
     const existing = payload.authorizedMemories[0]
     yield { kind: 'assistant_text_delta', text: JSON.stringify({ candidates: [{
-      content: payload.currentTurn.user.text, type: 'decision', confidence: .9, importance: .8, tags: ['storage'],
-      sourceIds: [payload.currentTurn.user.sourceId], durability: 'durable', comparisons: existing ? [{
+      content: lesson ?? payload.currentTurn.user.text, type: lesson ? 'insight' : 'decision', confidence: .9, importance: .8,
+      tags: lesson ? ['tests'] : ['storage'],
+      sourceIds: lesson ? payload.currentTurn.executionEvidence.map((source: MemorySourceEvidence) => source.id)
+        : [payload.currentTurn.user.sourceId], durability: 'durable', comparisons: existing ? [{
         memoryId: existing.id, relation: 'supersede', reason: 'The user changed the database choice because offline synchronization is now required.'
       }] : []
     }] }) }
@@ -51,15 +56,111 @@ async function harness() {
   const threads = new Map<string, ThreadRecord>()
   const coordinator = () => new MemoryDistillationCoordinator({ threads: { get: async (id: string) => threads.get(id) ?? null } as never,
     model, pending, memoryStore: () => memory, enabled: () => true, nowIso: () => at })
-  const add = (id: string, text: string) => threads.set(id, { id, workspace: root, model: 'fixture', turns: [{
-    id: 'turn-' + id, threadId: id, status: 'completed', prompt: text, items: [{ id: 'reply-' + id,
+  const add = (id: string, text: string, items: TurnItem[] = []) => threads.set(id, { id, workspace: root, model: 'fixture', turns: [{
+    id: 'turn-' + id, threadId: id, status: 'completed', prompt: text, items: [...items, { id: 'reply-' + id,
       kind: 'assistant_text', role: 'assistant', status: 'completed', threadId: id, turnId: 'turn-' + id,
       text: 'The storage decision is recorded.', createdAt: at }]
   }] } as ThreadRecord)
   return { root, memory, pending, coordinator, add, requests, calls: () => calls }
 }
 
+const rerunLesson = 'A serializer fixture with an outdated field fails schema comparison. Update the fixture schema before rerunning; `pnpm test` then exited with code 0.'
+const rerunThread = 'session-rerun', rerunTurn = 'turn-' + rerunThread
+
+function rerunItems(root: string) {
+  const base = { createdAt: at, threadId: rerunThread, turnId: rerunTurn, status: 'completed' } as const
+  const check = 'pnpm test'
+  function bash(id: string, exitCode: number): TurnItem[] {
+    return [
+      { ...base, id: `${id}-call`, callId: id, kind: 'tool_call', role: 'assistant', toolName: 'bash',
+        toolKind: 'command_execution', arguments: { command: check } },
+      { ...base, id, callId: id, kind: 'tool_result', role: 'tool', isError: exitCode !== 0, toolName: 'bash', toolKind: 'command_execution',
+        output: { command: check, shell: 'bash', cwd: root, exit_code: exitCode } }
+    ]
+  }
+  return [
+    ...bash('failed-before-change', 1),
+    ...bash('failed-again', 1),
+    { ...base, id: 'edit-call', callId: 'edit', kind: 'tool_call', role: 'assistant', toolName: 'edit',
+      toolKind: 'file_change', arguments: { path: 'fixtures.ts' } },
+    { ...base, id: 'change', callId: 'edit', kind: 'tool_result', role: 'tool', toolName: 'edit', toolKind: 'file_change',
+      isError: false, output: { path: join(root, 'fixtures.ts'), relative_path: 'fixtures.ts', first_changed_line: 2 } },
+    ...Array.from({ length: 5 }, (_, n) => ({ ...base, id: 'read-' + n, callId: 'read-' + n, kind: 'tool_result', role: 'tool',
+      toolKind: 'tool_call', toolName: 'read', isError: false, output: {} } as const)),
+    ...bash('passed-after-change', 0)
+  ] satisfies TurnItem[]
+}
+
 describe('evidence-grounded consolidation', () => {
+  it('retains a verified repair after a long receipt sequence, requires approval, and recalls it on the next task', async () => {
+    const h = await harness(rerunLesson)
+    const coordinator = h.coordinator()
+    h.add(rerunThread, 'Investigate the serializer fixture schema comparison failure.', rerunItems(h.root))
+    const [proposal] = await coordinator.distill(rerunThread, rerunTurn)
+    expect(proposal?.candidate.consolidation?.evidenceStatus).toBe('observed-success')
+    const sources = proposal!.candidate.sources
+    expect(sources.map(source => source.receiptId)).toEqual(expect.arrayContaining(['failed-before-change', 'failed-again', 'change', 'passed-after-change']))
+    expect(sources.find(source => source.recovery)?.recovery).toEqual({
+      failedReceiptIds: ['failed-before-change', 'failed-again'], changeReceiptId: 'change', check: 'pnpm test'
+    })
+    expect(await h.memory.list({ workspace: h.root })).toEqual([])
+    const approved = await coordinator.decide(proposal!.id, { decision: 'allow' }, h.root)
+    const next = await resolveMemoryTurnContext(h.memory, { query: 'serializer fixture schema comparison failure', workspace: h.root }, Date.parse(at))
+    expect(next.memories.map(memory => memory.id)).toEqual([approved.memoryId])
+    expect(next.referenceBlocks.join('\n')).toContain('evidence=observed-success')
+    expect(next.referenceBlocks.join('\n')).toContain(rerunLesson)
+
+    // Deterministic collaborator for a real check, not an assertion about
+    // the quality of a live provider. Each follow-up starts with the same bad fixture.
+    await writeFile(join(h.root, 'serializer-check.cjs'), `const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+assert.deepEqual(JSON.parse(readFileSync('serializer-fixture.json', 'utf8')), { schema: 2 });`)
+    const verifyFixture = promisify(execFile)
+    const followUp = async (context: Awaited<ReturnType<typeof resolveMemoryTurnContext>>) => {
+      const path = join(h.root, 'serializer-fixture.json')
+      await writeFile(path, '{"schema":1}')
+      const repair = () => writeFile(path, '{"schema":2}')
+      const exits: number[] = []
+      const check = async () => {
+        try { await verifyFixture(process.execPath, ['serializer-check.cjs'], { cwd: h.root, timeout: 5_000 }); exits.push(0) }
+        catch (error) {
+          if (typeof (error as { code?: unknown }).code !== 'number') throw error
+          exits.push((error as { code: number }).code)
+        }
+      }
+      if (context.referenceBlocks.some(block => block.includes(rerunLesson) && block.includes('evidence=observed-success'))) await repair()
+      await check()
+      if (exits[0] !== 0) { await repair(); await check() }
+      return exits
+    }
+    const withoutMemory = await resolveMemoryTurnContext(undefined, { query: 'serializer fixture schema comparison failure', workspace: h.root })
+    expect(await followUp(withoutMemory)).toEqual([1, 0])
+    expect(await followUp(next)).toEqual([0])
+  })
+
+  it('requires every cited recovery step and never treats a rerun as proof for other checks', () => {
+    const items = rerunItems(tmpdir())
+    const sources = buildTurnMemoryEvidence({ threadId: rerunThread, turnId: rerunTurn, items,
+      userText: 'Review the serializer', assistantText: 'The test process ran again.' })
+    const toolIds = sources.filter(source => source.kind === 'tool').map(source => source.id)
+    const decision = (content: string, sourceIds = toolIds, context = sources) => decideMemoryCandidate({
+      candidate: { content, sourceIds, type: 'insight', confidence: .9, importance: .8, tags: [] }, durability: 'durable'
+    }, [], { sources: context, observedAt: at })
+    expect(decision(rerunLesson).action).toBe('create')
+    expect(decision(rerunLesson, toolIds.filter(id => sources.find(source => source.id === id)?.receiptId !== 'change')))
+      .toMatchObject({ reason: 'unsupported-success' })
+    expect(decision('All tests passed after rerunning `pnpm test`.')).toMatchObject({ reason: 'unsupported-success' })
+    expect(decision('The build succeeded after editing the fixture.')).toMatchObject({ reason: 'unsupported-success' })
+    expect(decision(rerunLesson + ' The deployment succeeded too.')).toMatchObject({ reason: 'unsupported-success' })
+    const noEdit = items.filter(item => item.kind === 'tool_call' || item.id !== 'change')
+    for (const altered of [noEdit, [...items, { ...items.at(-1)!, id: 'duplicate-result' }]]) {
+      const unverified = buildTurnMemoryEvidence({ threadId: rerunThread, turnId: rerunTurn, items: altered,
+        userText: 'Review the serializer', assistantText: 'The test process ran again.' })
+      expect(unverified.some(source => source.recovery)).toBe(false)
+      expect(decision(rerunLesson, unverified.filter(source => source.kind === 'tool').map(source => source.id), unverified))
+        .toMatchObject({ reason: 'unsupported-success' })
+    }
+  })
   it('supersedes across sessions with reasons, all source IDs, and crash-safe replay', async () => {
     const h = await harness(), first = h.coordinator()
     h.add('session-a', 'Storage decision: use SQLite because local operation matters.')

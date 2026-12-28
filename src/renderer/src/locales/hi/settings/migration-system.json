@@ -128,6 +128,8 @@
   "kundivePhase_done": "पूरा हुआ",
   "kundivePhase_error": "त्रुटि",
   "kundivePhase_stopped": "रोक दिया गया",
+  "labCodeModeTitle": "केवल पढ़ने वाला Code Mode",
+  "labCodeModeDescription": "अलग वातावरण में JavaScript से कार्यक्षेत्र की फ़ाइलों की तुलना करें। स्क्रिप्ट फ़ाइलें लिख नहीं सकती और नेटवर्क का उपयोग नहीं कर सकती।",
   "labProjectBoardTitle": "Project board",
   "labProjectBoardDescription": "Experimental project board that aggregates task cards per project in the sidebar and tracks plan and task progress.",
   "labProjectBoardEnabled": "Enable project board",

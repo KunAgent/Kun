@@ -11,6 +11,7 @@ import { getProvider } from '../../agent/registry'
 import { loadHarnesses, useHarnessStore } from '../../store/harness-store'
 import { AgentSettingsSelect } from './AgentSettingsSelect'
 import { launchPreview } from './agent-launch-preview'
+import type { RegistryDraft } from './acp-registry-client'
 import { ENV_NAME, customAgentId, parseCustomEntryJson, parseEnvLines } from './agent-center-custom-entry'
 
 export { customAgentId, exportCustomEntry, exportCustomEntryJson, parseCustomEntryJson, parseEnvLines } from './agent-center-custom-entry'
@@ -76,6 +77,7 @@ export function AgentCenterCustomForm({
   t,
   tCommon,
   mode = 'free',
+  registry,
   onSaved
 }: {
   settings: KunHarnessSettingsV1
@@ -89,10 +91,14 @@ export function AgentCenterCustomForm({
    * file; `free` is the original form with an optional base.
    */
   mode?: CustomFormMode
+  registry?: RegistryDraft
   onSaved?: (id: string, probe: AdeHarnessProbeDefinitionResult | null) => void
 }): ReactElement {
   const tc = tCommon ?? t
-  const [initialDraft] = useState(readCustomDraft)
+  const [initialDraft] = useState<PersistedCustomDraft>(() => registry ? {
+    id: `registry-${registry.receipt.id}`, name: registry.name, command: registry.receipt.command,
+    secretEnv: registry.previous?.secretEnv
+  } : readCustomDraft())
   const [draftId, setDraftId] = useState(initialDraft.id ?? '')
   const [base, setBase] = useState(mode === 'acp' ? '' : initialDraft.base ?? '')
   const [name, setName] = useState(initialDraft.name ?? '')
@@ -113,7 +119,7 @@ export function AgentCenterCustomForm({
   const saveSubmitted = useRef(false)
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (registry || typeof window === 'undefined') return
     try {
       window.sessionStorage.setItem(CUSTOM_DRAFT_KEY, JSON.stringify({
         id: draftId || undefined, base: base || undefined, name, command, args, env, secretEnv
@@ -121,7 +127,7 @@ export function AgentCenterCustomForm({
     } catch {
       // A blocked session store must not prevent editing the form.
     }
-  }, [draftId, base, name, command, args, env, secretEnv])
+  }, [draftId, base, name, command, args, env, secretEnv, registry])
 
   useEffect(() => () => {
     probeGeneration.current += 1
@@ -140,12 +146,13 @@ export function AgentCenterCustomForm({
   const cmd = command.trim()
   // The probe launches the base engine's command when a derived Agent leaves it empty.
   const launchCommand = cmd || (base ? baseCommand : '')
-  const argList = args.trim() ? args.trim().split(/\s+/) : []
-  const envRecord = parseEnvLines(env) ?? {}
+  const argList = registry?.receipt.args ?? (args.trim() ? args.trim().split(/\s+/) : [])
+  const envRecord = registry?.previous?.env ?? parseEnvLines(env) ?? {}
+  const registryChanged = registry && JSON.stringify(settings.providers[effectiveId]) !== JSON.stringify(registry.previous)
   const fingerprint = fingerprintOf(effectiveId, base, displayName, cmd, argList, envRecord, secretEnv)
   const probeFresh = probe?.fingerprint === fingerprint
   const canSave =
-    displayName.length > 0 && launchCommand.length > 0 &&
+    !probing && !registryChanged && displayName.length > 0 && launchCommand.length > 0 &&
     ((probeFresh && probe.result.ok) || (probeFresh && !probe.result.ok && saveAnyway))
 
   const invalidate = (): void => {
@@ -253,8 +260,8 @@ export function AgentCenterCustomForm({
   }
 
   const save = (): void => {
-    if (saveSubmitted.current) return
-    const parsedEnv = parseEnvLines(env)
+    if (saveSubmitted.current || !canSave) return
+    const parsedEnv = registry ? envRecord : parseEnvLines(env)
     if (!displayName || !launchCommand) {
       setError(t('adeSettings.acpFormRequired'))
       return
@@ -264,8 +271,8 @@ export function AgentCenterCustomForm({
       return
     }
     const id = effectiveId
-    if (settings.providers[id]?.extends ||
-      useHarnessStore.getState().rows.some((row) => row.definition.id === id)) {
+    if ((!registry?.previous && (settings.providers[id]?.extends || (registry && Object.keys(settings.providers).length >= 64))) ||
+      useHarnessStore.getState().rows.some((row) => row.definition.id === id && (!registry?.previous || row.definition.builtin))) {
       setError(t('adeSettings.acpFormDuplicate'))
       return
     }
@@ -280,7 +287,9 @@ export function AgentCenterCustomForm({
     }
     saveSubmitted.current = true
     try {
-      updateKun({ harnesses: { ...settings, providers: { ...settings.providers, [id]: userAgentOverride(entry) } } })
+      const provider = userAgentOverride(entry)
+      if (registry) provider.acpRegistry = registry.receipt
+      updateKun({ harnesses: { ...settings, providers: { ...settings.providers, [id]: provider } } })
       onSaved?.(id, probeFresh ? probe?.result ?? null : null)
     } catch (cause) {
       saveSubmitted.current = false
@@ -294,12 +303,14 @@ export function AgentCenterCustomForm({
         for (let attempt = 0; attempt < 20; attempt += 1) {
           await loadHarnesses(true, { waitMs: 1_500 })
           const landed = useHarnessStore.getState().rows
-            .some((row) => row.definition.id === id)
+            .some((row) => row.definition.id === id && (!registry || (row.definition.launch?.command === cmd &&
+              JSON.stringify(row.definition.launch.args) === JSON.stringify(argList))))
           if (landed) return
           await new Promise((resolve) => setTimeout(resolve, 500))
         }
       })()
     }
+    if (registry) return
     setName('')
     setDraftId('')
     setBase('')
@@ -349,6 +360,7 @@ export function AgentCenterCustomForm({
 
   return (
     <div className="space-y-4" data-agent-custom-form data-agent-custom-mode={mode}>
+      {registry ? <p className="text-[13px] font-medium text-ds-ink">{displayName} · {effectiveId}</p> : <>
       {mode === 'import' ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-ds-border px-3.5 py-3">
           <p className="min-w-0 text-[12.5px] text-ds-muted">{tc('agentCenter.addDialog.importHint')}</p>
@@ -466,6 +478,7 @@ export function AgentCenterCustomForm({
         <div className={hintClass}>{t('adeSettings.acpFormSecretHint')}</div>
       </div>
 
+      </>}
       {preview ? (
         <div data-agent-custom-preview>
           <span className={labelClass}>{tc('agentCenter.addDialog.preview')}</span>
@@ -501,9 +514,11 @@ export function AgentCenterCustomForm({
 
       {error ? <div role="alert" className="text-[12px] text-ds-status-danger">{error}</div> : null}
 
-      <p className="text-[11.5px] text-ds-faint">{tc('agentCenter.addDialog.failureHint')}</p>
+      {registry ? <p role="note" className="text-[12px] text-ds-ink">{t('adeSettings.acpRegistryP2.warning')}</p>
+        : <p className="text-[11.5px] text-ds-faint">{tc('agentCenter.addDialog.failureHint')}</p>}
+      {registryChanged && <p role="alert">{t('adeSettings.acpRegistryP2.conflict')}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {probeFresh && probe && !probe.result.ok ? (
+        {!registry && probeFresh && probe && !probe.result.ok ? (
           <button data-settings-action="secondary" data-settings-size="default"
             type="button"
             className={`${subButtonClass} mr-auto`}
@@ -515,10 +530,10 @@ export function AgentCenterCustomForm({
         <button aria-busy={probing} data-settings-action="secondary" data-settings-size="default"
           type="button"
           className={subButtonClass}
-          disabled={probing || !displayName || !launchCommand}
+          disabled={probing || registryChanged || !displayName || !launchCommand}
           onClick={() => void runProbe()}
         >
-          {probing ? t('adeSettings.acpFormProbing') : t('adeSettings.acpFormTest')}
+          {probing ? t('adeSettings.acpFormProbing') : registry ? t('adeSettings.acpRegistryP2.run') : t('adeSettings.acpFormTest')}
         </button>
         <button data-settings-action="primary" data-settings-size="default"
           type="button"
@@ -527,7 +542,7 @@ export function AgentCenterCustomForm({
           className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-control px-4 text-[12.5px] font-medium text-control-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
-          {t('adeSettings.acpFormAdd')}
+          {registry ? t('adeSettings.acpRegistryP2.save') : t('adeSettings.acpFormAdd')}
         </button>
         {mode === 'free' ? (
           <button data-settings-action="secondary" data-settings-size="default"

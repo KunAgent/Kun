@@ -4,7 +4,8 @@ import type { TerminalScreen } from './screen'
 
 const backend = vi.hoisted(() => ({
   loadTerminalScreens: vi.fn(),
-  terminalSupported: vi.fn()
+  terminalSupported: vi.fn(),
+  tmuxExecutable: vi.fn()
 }))
 
 vi.mock('./screen', async (importOriginal) => ({
@@ -14,7 +15,8 @@ vi.mock('./screen', async (importOriginal) => ({
 
 vi.mock('./pty-host', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./pty-host')>()),
-  terminalSupported: backend.terminalSupported
+  terminalSupported: backend.terminalSupported,
+  tmuxExecutable: backend.tmuxExecutable
 }))
 
 // The real indicator talks to Electron windows; this test only owns backend loading.
@@ -42,6 +44,7 @@ describe('createTerminalEngine backend loading', () => {
       })
     })
     backend.terminalSupported.mockReset().mockResolvedValue(true)
+    backend.tmuxExecutable.mockReset()
   })
 
   afterEach(async () => {
@@ -64,8 +67,10 @@ describe('createTerminalEngine backend loading', () => {
 
     await service.whenReady()
 
-    expect(service.descriptors([...SCOPES])).toHaveLength(6)
-    expect(service.capabilities([...SCOPES])).toEqual(['terminal.v1'])
+    expect(service.descriptors([...SCOPES])).toHaveLength(8)
+    expect(service.capabilities([...SCOPES])).toEqual(['terminal.v1', 'terminal.standalone.v1', 'terminal.jobs.v1'])
+    backend.tmuxExecutable.mockReturnValue('/usr/bin/tmux')
+    expect(service.capabilities([...SCOPES])).toContain('terminal.tmux.v1')
     expect(backend.loadTerminalScreens).toHaveBeenCalledTimes(1)
     expect(backend.terminalSupported).toHaveBeenCalledTimes(1)
 

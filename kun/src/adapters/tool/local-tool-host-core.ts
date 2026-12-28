@@ -1,3 +1,6 @@
+import { runCodeMode, type Method } from '../../codemode/runtime.js'
+import { CodeModeFiles, inputs } from './code-mode-file-access.js'
+import { hookMatchesTool } from '../../hooks/hook-engine.js'
 import { registerHostActionApprovalGrant } from './action-approval-grants.js'
 import { isGmailRestrictedToolContext } from '../../gmail/tool-policy.js'
 import { GmailToolContextPolicy } from '../../gmail/tool-context-policy.js'
@@ -27,6 +30,7 @@ const KUN_ACTION_APPROVAL_GRANT_TTL_MS = 2 * 60 * 1_000
 
 export class LocalToolHost implements ToolHost {
   readonly id = 'local'
+  private codeModeEpoch = new AbortController()
   private registry: CapabilityRegistry
   private readonly allowList: Set<string>
   private hooks: readonly ResolvedHook[]
@@ -64,6 +68,8 @@ export class LocalToolHost implements ToolHost {
     if (input.registry) this.registry = input.registry
     if (input.hooks) this.hooks = input.hooks
     if (input.prepare) this.prepare = input.prepare
+    this.codeModeEpoch.abort()
+    this.codeModeEpoch = new AbortController()
     this.generation += 1
     this.pruneTurnComponents()
   }
@@ -83,6 +89,11 @@ export class LocalToolHost implements ToolHost {
     context: ToolHostContext,
     onUpdate?: (item: TurnItem) => Promise<void> | void
   ): Promise<ToolHostResult> {
+    return this.executeInternal(call, context, onUpdate)
+  }
+
+  private async executeInternal(call: ToolCallLike, context: ToolHostContext,
+    onUpdate?: (item: TurnItem) => Promise<void> | void, files?: CodeModeFiles): Promise<ToolHostResult> {
     context = (await this.gmailToolContexts.apply(context))!
     const components = this.componentsFor(context)
     await this.prepareCatalog(components, context)
@@ -98,6 +109,19 @@ export class LocalToolHost implements ToolHost {
     const provider = resolved.provider
     const toolHooks = isGmailRestrictedToolContext(context) || (provider.id === 'gmail' && provider.kind === 'built-in')
       ? [] : components.hooks
+    const parent = provider.id === 'code-mode' && tool.name === 'code_mode'
+    const grant = context.codeModeGrant
+    const epoch = this.codeModeEpoch.signal
+    if (parent || files) {
+      const effects = tool.effects ?? provider.effects
+      if (components.generation !== this.generation || provider.kind !== 'built-in' || !effects ||
+        Object.values(effects).some(Boolean) || tool.sideEffect !== 'read-only' || tool.policy !== 'auto' ||
+        (tool.toolKind ?? 'tool_call') !== 'tool_call' || tool.classifyCall || tool.normalizeArguments ||
+        (parent ? !grant || grant.remaining <= 0 : provider.id !== 'builtin') ||
+        toolHooks.some(h => (h.phase === 'PreToolUse' || h.phase === 'PostToolUse') && hookMatchesTool(h, call.toolName))) {
+        return { item: this.errorToolResult(context, call, tool, 'Code Mode unavailable', 'NOT_ALLOWED'), approved: false }
+      }
+    }
     if (tool.policy === 'never') {
       throw new Error(`tool ${call.toolName} is disabled by policy`)
     }
@@ -237,6 +261,9 @@ export class LocalToolHost implements ToolHost {
       (!preHooks.autoApproved && this.requiresApproval(tool, activeCall, context))
     ))
     let kunActionApprovalGrant: ToolHostContext['kunActionApprovalGrant']
+    if ((parent || files) && needsApproval) {
+      return { item: this.errorToolResult(context, call, tool, 'Use native tools', 'APPROVAL_REQUIRED'), approved: false }
+    }
     if (needsApproval) {
       const approvalId = `appr_${randomUUID().replaceAll('-', '')}`
       const approvalReason = externalPathApproval
@@ -352,6 +379,42 @@ export class LocalToolHost implements ToolHost {
     }
     context = (await this.gmailToolContexts.apply(context))!
     components.registry.resolveTool(activeCall.toolName, context, activeCall.providerId)
+    // Same admission as ordinary tools, but no replay, read-before-edit credit,
+    // artifact storage, external commands, or raw child progress events.
+    if (files || parent) {
+      epoch.throwIfAborted()
+      const done = (output: unknown, isError = false, meta?: Record<string, unknown>) => ({
+        item: this.completedToolResult(context, activeCall, tool, output, isError, meta), approved: false
+      })
+      if (files) {
+        const data = await files.execute(call.toolName as Method, activeCall.arguments, context)
+        context.abortSignal.throwIfAborted()
+        return done(data)
+      }
+      const { code } = activeCall.arguments
+      if (!grant || grant.remaining-- <= 0 || typeof code !== 'string' || Object.keys(activeCall.arguments).length !== 1) {
+        return done({ code: 'INVALID_INPUT' }, true)
+      }
+      const access = new CodeModeFiles()
+      const result = await runCodeMode(code, grant.methods, async (method, args, abortSignal) => {
+        abortSignal.throwIfAborted()
+        const child: ToolCallLike = { callId: randomUUID(), toolName: method, toolKind: 'tool_call',
+          providerId: 'builtin', arguments: inputs[method].parse(args) }
+        if (grant.breaker.inspect(child).suppress) throw Error('SUPPRESSED')
+        const response = await this.executeInternal(child, {
+          ...context, abortSignal, codeModeGrant: undefined, sandboxMode: 'read-only',
+          additionalWorkspaces: [], allowHostReads: false, allowedWritePaths: [],
+          approvedExternalWriteTargets: undefined, kunActionApprovalGrant: undefined,
+          artifactStore: undefined, awaitApproval: async () => 'deny', awaitUserInput: undefined
+        }, undefined, access)
+        const item = response.item
+        if (item.kind !== 'tool_result' || item.isError || item.callId !== child.callId || item.toolName !== method) throw Error('NOT_ALLOWED')
+        grant.breaker.recordResult(child, response)
+        return item.output
+      }, AbortSignal.any([context.abortSignal, epoch]), (context.sourceResultBudgetTokens ?? 8192) * 2)
+      if (epoch.aborted) return done({ code: 'POLICY_CHANGED' }, true)
+      return done(result.output, result.isError, result.meta)
+    }
     const operationIdentity = createToolOperationIdentity({
       threadId: context.threadId,
       turnId: context.turnId,

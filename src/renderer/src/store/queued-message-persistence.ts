@@ -1,3 +1,5 @@
+import type { RuntimeQueuedTurnRef } from './runtime-queue-snapshot'
+export { fetchRuntimeQueuedTurnsBestEffort, type RuntimeQueuedTurnRef } from './runtime-queue-snapshot'
 import { PaperTurnContextSchema } from '@shared/paper/paper-turn-context'
 import { HarnessGatewayBindingSchema } from '../../../../kun/src/contracts/harness-gateway-binding.js'
 import { browserStorage, type BrowserStorageLike } from '../lib/browser-storage'
@@ -175,6 +177,8 @@ function normalizeQueuedMessage(value: unknown): QueuedUserMessage | null {
   const scheduleMissedAt = normalizedString(source.scheduleMissedAt)
   if (scheduleMissedAt && scheduledFor) normalized.scheduleMissedAt = scheduleMissedAt
   else delete normalized.scheduleMissedAt
+  if (typeof source.guiCodeLearning === 'boolean') normalized.guiCodeLearning = source.guiCodeLearning
+  else delete normalized.guiCodeLearning
   if (isApprovalPolicy(source.approvalPolicy)) normalized.approvalPolicy = source.approvalPolicy
   else delete normalized.approvalPolicy
   if (isSandboxMode(source.sandboxMode)) normalized.sandboxMode = source.sandboxMode
@@ -454,9 +458,30 @@ export function reconcileQueuedMessages(
   const reconciled: QueuedUserMessage[] = []
   for (const message of messages) {
     const state = message.deliveryState ?? 'pending'
+    // Mobile mirrors are owned by the runtime, never eligible for a local retry.
+    if (message.id.startsWith('mobile-turn:') && !message.editIntent && !message.steeringRequest) {
+      if (runtimeQueuedTurns) continue // rebuild below, including phone edits/removals
+      if (message.deliveryTurnId !== activeTurnId) reconciled.push(message)
+      continue
+    }
     if (message.steeringRequest) { reconciled.push(message); continue }
     const receipt = runtimeQueuedTurns?.find((turn) =>
       turn.turnId === message.deliveryTurnId || Boolean(message.clientRequestId && turn.clientRequestId === message.clientRequestId))
+    if (receipt?.status === 'failed') {
+      // Keep the payload and retry key, not a live cancellation target. An
+      // interrupted edit (including a phone mirror) still belongs to the
+      // composer until it accepts the draft, never to automatic delivery.
+      const draft: QueuedUserMessage = {
+        ...message,
+        deliveryState: message.editIntent ? 'paused' : 'failed',
+        errorCode: receipt.terminalCode ?? 'queued_turn_failed'
+      }
+      if (message.editIntent) draft.editIntent = 'restoring'
+      delete draft.deliveryTurnId
+      delete draft.deliveryUserMessageItemId
+      reconciled.push(draft)
+      continue
+    }
     if (message.editIntent) {
       if (receipt?.status === 'running' || receipt?.status === 'completed' ||
         (receipt?.status === 'aborted' && receipt.terminalCode !== 'queue_cancelled')) continue
@@ -468,19 +493,10 @@ export function reconcileQueuedMessages(
       reconciled.push({ ...message, deliveryState: 'starting', deliveryTurnId: receipt.turnId })
       continue
     }
-    if (receipt?.status === 'failed') {
-      reconciled.push({ ...message, deliveryState: 'failed', deliveryTurnId: receipt.turnId,
-        errorCode: receipt.terminalCode ?? 'queued_turn_failed' })
-      continue
-    }
     if (receipt?.status === 'running' || receipt?.status === 'completed' || receipt?.status === 'aborted') continue
-    // A terminal failure stays failed across reconciliation; only an explicit
-    // user retry or removal moves it.
-    if (state === 'failed') {
-      reconciled.push({
-        ...message,
-        deliveryState: 'failed'
-      })
+    // A local failure alone does not disprove a live admission (lost reply).
+    if (state === 'failed' && !receipt) {
+      reconciled.push(message)
       continue
     }
     if (state === 'starting' && message.clientRequestId && !message.deliveryTurnId &&
@@ -631,21 +647,24 @@ export function reconcileQueuedMessages(
     })
   }
   if (runtimeQueuedTurns) {
+    const represented = new Set(reconciled.map(row => row.deliveryTurnId))
     for (const turn of runtimeQueuedTurns) {
-      if ((turn.status && turn.status !== 'queued') || !turn.scheduledFor || matchedTurnIds.has(turn.turnId)) {
+      const mobile = !turn.scheduledFor && turn.clientRequestId?.startsWith('mobile-')
+      if ((turn.status && turn.status !== 'queued') || (!mobile && !turn.scheduledFor) ||
+        matchedTurnIds.has(turn.turnId) || represented.has(turn.turnId) || turn.turnId === activeTurnId) {
         continue
       }
       const promptText = normalizedString(turn.prompt) || normalizedString(turn.displayText)
       if (!promptText) continue
       const displayText = normalizedString(turn.displayText)
       reconciled.push({
-        id: `sched-${turn.turnId}`,
+        id: mobile ? `mobile-turn:${turn.turnId}` : `sched-${turn.turnId}`,
         text: promptText,
         ...(displayText && displayText !== promptText ? { displayText } : {}),
         ...(turn.clientRequestId ? { clientRequestId: turn.clientRequestId } : {}),
-        deliveryState: 'in_flight',
+        deliveryState: mobile && serverQueueBlocked ? 'paused' : 'in_flight',
         deliveryTurnId: turn.turnId,
-        scheduledFor: turn.scheduledFor,
+        ...(turn.scheduledFor ? { scheduledFor: turn.scheduledFor } : {}),
         ...(turn.scheduleTimeZone ? { scheduleTimeZone: turn.scheduleTimeZone } : {}),
         ...(turn.scheduleMissedPolicy ? { scheduleMissedPolicy: turn.scheduleMissedPolicy } : {}),
         ...(turn.scheduleMissedAt ? { scheduleMissedAt: turn.scheduleMissedAt } : {}),
@@ -661,59 +680,4 @@ export function reconcileQueuedMessages(
     return reconciled.map((row) => row.deliveryTurnId && position.has(row.deliveryTurnId) ? owned[index++] : row)
   }
   return reconciled
-}
-
-/**
- * A lightweight reference to one durable queued turn, as returned by the
- * runtime's `GET /v1/threads/:id/queued-turns` endpoint.
- */
-export type RuntimeQueuedTurnRef = {
-  turnId: string
-  clientRequestId?: string
-  position?: number
-  status?: string
-  terminalCode?: string
-  queueBlocked?: boolean
-  scheduledFor?: string
-  scheduleTimeZone?: string
-  scheduleMissedPolicy?: 'pause' | 'send_immediately'
-  scheduleMissedAt?: string
-  prompt?: string
-  displayText?: string
-  model?: string
-  mode?: string
-}
-
-/**
- * Best-effort fetch of the runtime queue for a thread. Returns `undefined` when
- * the provider does not support queue lookup or the call fails, so callers can
- * fall back to evidence-based reconciliation without blocking thread loading.
- */
-export async function fetchRuntimeQueuedTurnsBestEffort(
-  provider: {
-    getQueuedTurns?: (threadId: string) => Promise<{
-      queuedTurns: readonly RuntimeQueuedTurnRef[]; settledTurns?: readonly RuntimeQueuedTurnRef[]
-      pendingAdmissions?: readonly RuntimeQueuedTurnRef[]
-      queueBlocked?: boolean
-    }>
-  },
-  threadId: string
-): Promise<RuntimeQueuedTurnsSnapshot | undefined> {
-  if (typeof provider.getQueuedTurns !== 'function') return undefined
-  try {
-    const response = await provider.getQueuedTurns(threadId)
-    const queued = response.queueBlocked
-      ? response.queuedTurns.map((turn) => ({ ...turn, queueBlocked: true }))
-      : response.queuedTurns
-    const combined: RuntimeQueuedTurnRef[] = [
-      ...queued,
-      ...(response.settledTurns ?? []),
-      ...(response.pendingAdmissions ?? []).map((turn) => ({ ...turn, status: 'admission_pending' }))
-    ]
-    return response.queueBlocked
-      ? Object.assign(combined, { queueBlocked: true as const })
-      : combined
-  } catch {
-    return undefined
-  }
 }

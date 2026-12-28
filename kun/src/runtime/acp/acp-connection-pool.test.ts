@@ -65,6 +65,24 @@ describe('AcpConnectionPool.releaseForUnit', () => {
     second.release()
   })
 
+  it('quarantines the offending lease, never a healthy sibling or its replacement', async () => {
+    const pool = new AcpConnectionPool()
+    const original = fakeConn()
+    const bad = await acquire(pool, 'shared', original.conn)
+    const healthy = await acquire(pool, 'shared', original.conn)
+    bad.markUnhealthy()
+    expect(original.closed()).toBe(false)
+    healthy.release()
+    expect(original.closed()).toBe(true)
+    const replacement = fakeConn()
+    const next = await acquire(pool, 'shared', replacement.conn)
+    bad.markUnhealthy()
+    bad.release()
+    expect(replacement.closed()).toBe(false)
+    next.release()
+    await pool.dispose()
+  })
+
   it('rebuilds the connection on the next acquire after release', async () => {
     const pool = new AcpConnectionPool({ idleReleaseMs: 60_000 })
     const { conn, closed } = fakeConn(['thread-w1'])

@@ -32,7 +32,7 @@ import {
 import {
   configureAppIdentity,
   configureDesktopSmokeAppDataPath,
-  readPackagedAppFlavor
+  resolveDesktopAppIdentity
 } from './app-identity'
 import {
   HOME_DATA_MIGRATION_MAPPINGS,
@@ -120,10 +120,7 @@ import {
 import {
   ProtectedCredentialSurfaceController
 } from './extensions/protected-credential-surface'
-import {
-  createAppEnvironmentInfo,
-  resolveAppFlavor
-} from '../shared/app-environment'
+import { createAppEnvironmentInfo } from '../shared/app-environment'
 import { mainBundleDirectory } from './main-bundle-path'
 import { widgetAppFromArg } from '../shared/widget-apps'
 
@@ -256,16 +253,16 @@ if (runningClawScheduleMcpServer && process.platform === 'darwin') {
 // 设得太晚的话 BrowserWindow title、托盘、IPC 启动时拿到的还是旧的。
 // 抽到 app-identity.ts 是为了让测试可以直接 import,不被 main 的
 // whenReady 副作用污染。
-export const appFlavor = resolveAppFlavor({
-  argv: process.argv,
-  env: process.env,
-  packagedFlavor: app.isPackaged ? readPackagedAppFlavor(app.getAppPath()) : undefined
-})
 export const desktopSmokeAppDataPath = configureDesktopSmokeAppDataPath()
 export const appIdentity = configureAppIdentity({
-  flavor: appFlavor,
+  identity: resolveDesktopAppIdentity({
+    argv: process.argv,
+    env: process.env,
+    appPath: app.isPackaged ? app.getAppPath() : undefined
+  }),
   appDataPath: desktopSmokeAppDataPath ?? app.getPath('appData')
 })
+export const appFlavor = appIdentity.flavor
 process.env.KUN_APP_FLAVOR = appIdentity.flavor
 process.env.KUN_RUNTIME_FLAVOR = appIdentity.runtimeFlavor
 // Renderer and utility processes start after this point and inherit the cap on

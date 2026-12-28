@@ -13,6 +13,8 @@ namespace KunDive
         [StructLayout(LayoutKind.Sequential)]
         struct InputStamp { public uint Size, Tick; }
         [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputStamp stamp);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
@@ -49,6 +51,40 @@ namespace KunDive
             }
         }
 
+        // Approval can leave the panel in front. A background UIA write is
+        // addressed directly; only an approved focus may move the foreground.
+        internal sealed class Foreground
+        {
+            readonly IntPtr target;
+            readonly int targetPid;
+            IntPtr expected;
+            int expectedPid;
+            bool allowingFocus;
+
+            internal Foreground(IntPtr target, int targetPid, int parentPid, IntPtr front, int pid)
+            {
+                if (front == IntPtr.Zero || pid <= 0 || (front == target ? pid != targetPid : pid != parentPid))
+                    throw new Failure("stale");
+                this.target = target;
+                this.targetPid = targetPid;
+                expected = front;
+                expectedPid = pid;
+            }
+
+            internal void AllowFocus() => allowingFocus = true;
+
+            internal bool Accept(IntPtr front, int pid)
+            {
+                if (front == expected && pid == expectedPid) return true;
+                if (!allowingFocus || front != target || pid != targetPid) return false;
+                expected = target;
+                expectedPid = targetPid;
+                return true;
+            }
+        }
+
+        internal static bool InFront(DesktopWindow target) => GetForegroundWindow() == target.Handle;
+
         internal sealed class Detector
         {
             readonly uint baseline;
@@ -59,7 +95,7 @@ namespace KunDive
 
             internal Detector(uint baseline) { this.baseline = baseline; }
 
-            internal string Update(long now, uint tick, bool escape)
+            internal string Update(long now, uint tick, bool escape, bool foregroundOk = true)
             {
                 bool pressed = escape && !held;
                 held = escape;
@@ -69,7 +105,7 @@ namespace KunDive
                     return null;
                 }
                 // LASTINPUTINFO.dwTime is not monotonic. Compare for inequality.
-                if (!Active || (tick == baseline && !pressed)) return null;
+                if (!Active || (tick == baseline && !pressed && foregroundOk)) return null;
                 Active = false;
                 if (pressed) first = now;
                 return "takeover";
@@ -79,12 +115,22 @@ namespace KunDive
         readonly object gate = new object();
         readonly Stopwatch clock;
         readonly Detector detector;
+        readonly Foreground foreground;
         readonly Timer timer;
         bool disposed;
 
-        internal Takeover()
+        internal Takeover(DesktopWindow target, int parentPid) : this(target.Handle, target.Pid, parentPid) { }
+
+        // Before a launch there is no target HWND. Only the original foreground
+        // window belonging to the panel's process may retain control.
+        internal Takeover(int parentPid) : this(IntPtr.Zero, 0, parentPid) { }
+
+        Takeover(IntPtr target, int targetPid, int parentPid)
         {
-            if (!Available || !Read(out uint stamp) || EscapeDown()) throw new Failure("permissions");
+            if (!Read(out uint stamp) || !Available || EscapeDown()) throw new Failure("permissions");
+            var front = GetForegroundWindow();
+            if (GetWindowThreadProcessId(front, out int pid) == 0) throw new Failure("stale");
+            foreground = new Foreground(target, targetPid, parentPid, front, pid);
             detector = new Detector(stamp);
             clock = Stopwatch.StartNew();
             timer = new Timer(_ => Poll(), null, Timeout.Infinite, Timeout.Infinite);
@@ -102,17 +148,22 @@ namespace KunDive
                     Wire.Send(new { @event = "lost" });
                     return;
                 }
-                var kind = detector.Update(clock.ElapsedMilliseconds, tick, EscapeDown());
+                var front = GetForegroundWindow();
+                bool ok = GetWindowThreadProcessId(front, out int pid) != 0 && foreground.Accept(front, pid);
+                var kind = detector.Update(clock.ElapsedMilliseconds, tick, EscapeDown(), ok);
                 if (kind != null) Wire.Send(new { @event = kind });
                 if (!detector.Active && !detector.Waiting) Dispose();
             }
         }
 
-        internal void Check()
+        internal bool TakenOver { get { lock (gate) return !detector.Active; } }
+
+        internal void Check(bool beginFocus = false)
         {
             lock (gate) {
                 Poll();
                 if (disposed || !detector.Active) throw new Failure("stale");
+                if (beginFocus) foreground.AllowFocus();
             }
         }
 

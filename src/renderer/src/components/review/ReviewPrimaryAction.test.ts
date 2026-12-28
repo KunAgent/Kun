@@ -240,6 +240,8 @@ describe('ReviewPrimaryAction', () => {
     const merge = renderer.root.findAllByType('button' as never)
       .find((b) => b.props['data-primary'])
     await act(async () => merge!.props.onClick())
+    expect(provider.integrateTaskWorkspace).not.toHaveBeenCalled()
+    await act(async () => renderer.root.findByProps({ 'data-testid': 'review-confirm' }).props.onClick())
     expect(provider.integrateTaskWorkspace).toHaveBeenCalledWith('tws_1', 'merge-branch')
     expect(useReviewStore.getState().bindings['thr_mgr']?.state).toBe('integrated')
     // A fresh preview is fetched after the integrate.
@@ -251,6 +253,8 @@ describe('ReviewPrimaryAction', () => {
     const renderer = await renderAction()
     const merge = renderer.root.findAllByType('button' as never).find((b) => b.props['data-primary'])
     await act(async () => merge!.props.onClick())
+    expect(provider.integrateTaskWorkspace).not.toHaveBeenCalled()
+    await act(async () => renderer.root.findByProps({ 'data-testid': 'review-confirm' }).props.onClick())
     expect(provider.integrateTaskWorkspace).toHaveBeenCalledWith('tws_1', 'merge-branch', 'reviewed-content-token')
   })
 

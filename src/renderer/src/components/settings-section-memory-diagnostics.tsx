@@ -5,7 +5,7 @@ import { SettingRow } from './settings-controls'
 type Props = {
   diagnostics: CoreMemoryDiagnosticsJson | null | undefined
   fallbackRecordCount: number
-  t: (key: string) => string
+  t: (key: string, options?: { count: number }) => string
 }
 
 export function MemoryDiagnosticsPanel({ diagnostics, fallbackRecordCount, t }: Props): ReactElement {
@@ -95,6 +95,12 @@ export function MemoryDiagnosticsPanel({ diagnostics, fallbackRecordCount, t }: 
           wideControl
           control={
             <div className="space-y-1.5">
+              {retrieval.filtered?.conflicting ? (
+                <div className="text-[12px] text-ds-muted">{t('memoryConflictOmitted', { count: retrieval.filtered.conflicting })}</div>
+              ) : null}
+              {retrieval.filtered?.duplicate ? (
+                <div className="text-[12px] text-ds-muted">{t('memoryDuplicateOmitted', { count: retrieval.filtered.duplicate })}</div>
+              ) : null}
               {rankings.length === 0 ? (
                 <div className="text-[12px] text-ds-faint">{t('memoryNoRankings')}</div>
               ) : rankings.map((ranking) => (
@@ -105,7 +111,9 @@ export function MemoryDiagnosticsPanel({ diagnostics, fallbackRecordCount, t }: 
                   <div className="min-w-0">
                     <div className="truncate font-mono text-ds-ink">{ranking.memoryId}</div>
                     <div className="mt-0.5 text-ds-faint">
-                      {ranking.channel} · L {ranking.features.lexical.toFixed(2)} · F {ranking.features.freshness.toFixed(2)} · C {ranking.features.confidence.toFixed(2)} · I {ranking.features.importance.toFixed(2)}
+                      {ranking.channel} · L {ranking.features.lexical.toFixed(2)}
+                      {ranking.features.concept ? ` · ${t('memoryConceptMatch')} ${ranking.features.concept.toFixed(2)}` : ''}
+                      {' · F '}{ranking.features.freshness.toFixed(2)} · C {ranking.features.confidence.toFixed(2)} · I {ranking.features.importance.toFixed(2)}
                     </div>
                   </div>
                   <div className="font-mono font-semibold text-ds-ink">

@@ -25,7 +25,7 @@ const MAX_COMMIT_MESSAGE_CHARS = 64_000
 const repositoryQueues = new Map<string, Promise<unknown>>()
 
 /** One mutation per repository at a time, so two clicks never race on `index.lock`. */
-function serialized<T>(root: string, task: () => Promise<T>): Promise<T> {
+export function serialized<T>(root: string, task: () => Promise<T>): Promise<T> {
   const previous = repositoryQueues.get(root) ?? Promise.resolve()
   const next = previous.catch(() => undefined).then(task)
   repositoryQueues.set(root, next)

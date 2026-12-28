@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { accountModelRequest } from './request-attempt-accounting.js'
 import { sameDispatchTarget } from './model-dispatch-identity.js'
-import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { AgentToolRoute, GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
 import { GatewayRouteChangedError } from '../../domain/model-gateway-export-policy.js'
 import { ProviderRequestScheduler, ProviderAdmissionError } from '../../services/provider-request-scheduler.js'
 import type { ProviderAdmission } from '../../contracts/provider-configuration.js'
@@ -124,6 +124,14 @@ export class MultiProviderModelClient implements ModelClient {
     const client = this.providers.get(trimmed)
     if (!client) throw new Error(`unknown model provider: ${providerId}`)
     return client
+  }
+
+  agentToolProfile(route: AgentToolRoute) {
+    const id = route.providerId?.trim().toLowerCase() || 'default'
+    const pin = this.turnPins.get(route.turnId)
+    if (pin && (pin.routed || pin.pinKey !== `provider:${id}`)) return
+    const client = pin?.client ?? (id === 'default' ? this.default_ : this.providers.get(id))
+    return client?.agentToolProfile?.(route)
   }
 
   paperReadOnlyDispatchGuard(request: Pick<ModelRequest, 'model' | 'providerId'>): () => void {

@@ -1,176 +1,161 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  CircleSlash,
-  Copy,
-  CornerDownRight,
-  Loader2,
-  MoreHorizontal,
-  Play,
-  RotateCcw,
-  Split,
-  X
+  ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, CircleSlash, Copy,
+  CornerDownRight, Loader2, MoreHorizontal, RotateCcw, Split, X
 } from 'lucide-react'
-import {
-  KubaiClock as Clock3,
-  KubaiHand as Hand
-} from '../icons/kubai-main-icons'
-import type { TaskSuggestionActionInput, TaskSuggestionActionName, TaskSuggestionTaskView, TaskSuggestionView } from '@shared/task-suggestions'
+import { KubaiClock as Clock, KubaiHand as Hand } from '../icons/kubai-main-icons'
+import type { TaskSuggestionTaskView, TaskSuggestionView } from '@shared/task-suggestions'
 import { useChatStore } from '../../store/chat-store'
 import { COMPOSER_PREFILL_EVENT, type ComposerPrefillDetail } from '../../artifacts/composer-prefill'
-import { AgentDispatchRouteLabel, AgentDispatchRoutePicker } from './AgentDispatchRoutePicker'
 import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
 import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import { TaskSuggestionRowDetail } from './TaskSuggestionRowDetail'
 import { minutesSince, taskBriefPlainText, taskRowEditable, type TaskRowPhase } from './task-suggestion-card-model'
+import { useComposerPickerPopover } from './use-composer-picker-popover'
+import type { useTaskSuggestion } from './use-task-suggestion'
 
-type Act = (action: TaskSuggestionActionName, input?: TaskSuggestionActionInput) => Promise<unknown>
-
-const small = 'inline-flex h-[26px] shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition disabled:opacity-50'
-const link = 'inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-[12px] font-medium text-accent hover:bg-ds-hover'
+type Act = ReturnType<typeof useTaskSuggestion>['act']
 
 export function openTaskThread(threadId: string | undefined): void {
   if (threadId) void useChatStore.getState().selectThread(threadId)
 }
 
-function StartMenu({ task, onClose, act }: { task: TaskSuggestionTaskView; onClose: () => void; act: Act }) {
+function StartMenu({ task, disabled, act }: { task: TaskSuggestionTaskView; disabled: boolean; act: Act }) {
   const { t } = useTranslation('common')
-  const ref = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  const { triggerRef, menuRef, menuStyle } = useComposerPickerPopover({
+    open, onClose: close, preferredWidth: 238, estimatedHeight: 162, align: 'end', preferredSide: 'below'
+  })
   useEffect(() => {
-    const onDown = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) onClose() }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
-  }, [onClose])
-  const labels = { goal: t('taskSuggestion.brief.goal'), scope: t('taskSuggestion.brief.scope'), done: t('taskSuggestion.brief.done') }
-  const item = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-left text-[12.5px] text-ds-ink hover:bg-ds-hover'
-  const run = (fn: () => unknown) => () => { onClose(); void fn() }
-  return <div ref={ref} role="menu" className="absolute right-3 top-full z-30 mt-1 w-56 rounded-xl border border-ds-border bg-ds-card p-1.5 shadow-[var(--ds-shadow-overlay)]">
-    <button type="button" role="menuitem" className={`${item} bg-ds-hover`} onClick={run(() => act('start', { taskIds: [task.id] }))}>
-      <Split size={13} aria-hidden />{t('taskSuggestion.menu.session')}
-      <span className="ml-auto text-[11px] text-ds-faint">{t('taskSuggestion.menu.default')}</span>
+    if (disabled) close()
+    else if (open) menuRef.current?.querySelector('button')?.focus({ preventScroll: true })
+  }, [open, disabled, close, menuRef])
+  const brief = () => taskBriefPlainText(task, {
+    goal: t('taskSuggestion.brief.goal'), scope: t('taskSuggestion.brief.scope'), done: t('taskSuggestion.brief.done')
+  })
+  const run = (fn: () => unknown) => () => {
+    if (disabled) return
+    close()
+    triggerRef.current?.focus({ preventScroll: true })
+    void fn()
+  }
+  return <>
+    <button type="button" ref={triggerRef} disabled={disabled} data-task-more={task.id}
+      className="ds-suggest-btn ds-suggest-square" aria-label={`${t('taskSuggestion.actions.more')} · ${task.title}`}
+      aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <MoreHorizontal size={18} aria-hidden />
     </button>
-    <button type="button" role="menuitem" className={item} onClick={run(async () => {
-      window.dispatchEvent(new CustomEvent<ComposerPrefillDetail>(COMPOSER_PREFILL_EVENT, { detail: { text: taskBriefPlainText(task, labels) } }))
-      await act('continue_here', { taskId: task.id })
-    })}><CornerDownRight size={13} aria-hidden />{t('taskSuggestion.menu.here')}</button>
-    <button type="button" role="menuitem" className={item} onClick={run(() => navigator.clipboard?.writeText(taskBriefPlainText(task, labels)))}>
-      <Copy size={13} aria-hidden />{t('taskSuggestion.menu.copy')}</button>
-    <div className="mx-1 my-1 border-t border-ds-border-muted" />
-    <button type="button" role="menuitem" className={`${item} text-ds-muted`} onClick={run(() => act('ignore', { taskIds: [task.id] }))}>
-      <X size={13} aria-hidden />{t('taskSuggestion.menu.ignore')}</button>
-  </div>
+    {open && !disabled && createPortal(<div ref={menuRef} style={menuStyle} role="menu" aria-label={task.title}
+      className="ds-suggest-menu fixed z-50 overflow-y-auto rounded-xl border border-ds-border bg-ds-card p-1.5 shadow-[var(--ds-shadow-overlay)]"
+      onKeyDown={event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        event.preventDefault()
+        const items = Array.from(event.currentTarget.querySelectorAll('button'))
+        const index = items.indexOf(document.activeElement as HTMLButtonElement)
+        items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+      }}>
+      <button type="button" role="menuitem" data-task-start={task.id} onClick={run(() => act('start', { taskIds: [task.id] }))}>
+        <Split size={14} aria-hidden />{t('taskSuggestion.menu.session')}
+      </button>
+      <button type="button" role="menuitem" onClick={run(async () => {
+        if (await act('continue_here', { taskId: task.id })) {
+          window.dispatchEvent(new CustomEvent<ComposerPrefillDetail>(COMPOSER_PREFILL_EVENT, { detail: { text: brief() } }))
+        }
+      })}><CornerDownRight size={14} aria-hidden />{t('taskSuggestion.menu.here')}</button>
+      <button type="button" role="menuitem" onClick={run(() => navigator.clipboard?.writeText(brief()))}>
+        <Copy size={14} aria-hidden />{t('taskSuggestion.menu.copy')}</button>
+      <div className="mx-1 my-1 border-t border-ds-border-muted" />
+      <button type="button" role="menuitem" onClick={run(() => act('ignore', { taskIds: [task.id] }))}>
+        <X size={14} aria-hidden />{t('taskSuggestion.menu.ignore')}</button>
+    </div>, document.body)}
+  </>
 }
 
-function PhaseLabel({ phase, task }: { phase: TaskRowPhase; task: TaskSuggestionTaskView }) {
+const phases = {
+  suggested: [Clock, 'text-ds-muted'], starting: [Loader2, 'text-ds-status-running'],
+  running: [Loader2, 'text-ds-status-running'], waiting: [Hand, 'text-ds-status-warning'],
+  done: [CircleCheck, 'text-ds-status-success'], failed: [CircleAlert, 'text-ds-status-danger'],
+  start_failed: [CircleAlert, 'text-ds-status-danger'], cancelled: [CircleSlash, 'text-ds-muted'],
+  ignored: [CircleSlash, 'text-ds-muted'], here: [CornerDownRight, 'text-ds-muted']
+} as const
+
+function Subtitle({ task, phase }: { task: TaskSuggestionTaskView; phase: TaskRowPhase }) {
   const { t } = useTranslation('common')
-  const base = 'inline-flex shrink-0 items-center gap-1 text-[12px] whitespace-nowrap'
-  const minutes = minutesSince(task.startedAt, Date.now())
-  switch (phase) {
-    case 'starting': return <span className={`${base} text-ds-status-running`}><Loader2 size={12} className="animate-spin" aria-hidden />{t('taskSuggestion.row.starting')}</span>
-    case 'running': return <span className={`${base} text-ds-status-running`}><Loader2 size={12} className="animate-spin" aria-hidden />
-      {minutes !== null && minutes > 0 ? t('taskSuggestion.row.runningFor', { minutes }) : t('taskSuggestion.row.running')}</span>
-    case 'waiting': return <span className={`${base} text-ds-status-warning`}><Hand size={12} aria-hidden />{t('taskSuggestion.row.waiting')}</span>
-    case 'done': return <span className={`${base} text-ds-status-success`}><CircleCheck size={12} aria-hidden />{t('taskSuggestion.row.done')}</span>
-    case 'failed': return <span className={`${base} text-ds-status-danger`}><CircleAlert size={12} aria-hidden />{t('taskSuggestion.row.failed')}</span>
-    case 'start_failed': return <span className={`${base} text-ds-status-danger`}><CircleAlert size={12} aria-hidden />{t('taskSuggestion.row.start_failed')}</span>
-    case 'cancelled': return <span className={`${base} text-ds-faint`}><CircleSlash size={12} aria-hidden />{t('taskSuggestion.row.cancelled')}</span>
-    case 'ignored': return <span className={`${base} text-ds-faint`}><CircleSlash size={12} aria-hidden />{t('taskSuggestion.row.ignored')}</span>
-    case 'here': return <span className={`${base} text-ds-faint`}><CornerDownRight size={12} aria-hidden />{t('taskSuggestion.row.here')}</span>
-    default: return <span className={`${base} text-ds-faint`}><Clock3 size={12} aria-hidden />{t('taskSuggestion.row.suggested')}</span>
-  }
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (phase !== 'running') return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [phase])
+  const minutes = minutesSince(task.startedAt, now)
+  if (phase === 'start_failed') return <span className="ds-suggest-sub text-ds-status-danger">
+    {t('taskSuggestion.row.start_failed')}{task.failure && `: ${t(`taskSuggestion.failure.${task.failure.code}`)} · ${task.failure.message}`}
+  </span>
+  const duration = task.startedAt && task.settledAt
+    ? Math.max(1, Math.round((Date.parse(task.settledAt) - Date.parse(task.startedAt)) / 60_000)) : null
+  const parts = task.result ? [
+    duration ? t('taskSuggestion.report.duration', { minutes: duration }) : '',
+    task.result.changedFiles ? t('taskSuggestion.report.changedFiles', { count: task.result.changedFiles }) : '',
+    task.branch ? t('taskSuggestion.report.branch', { branch: task.branch }) : '', task.result.error
+  ] : [task.area, phase === 'running' && minutes ? t('taskSuggestion.row.runningFor', { minutes }) : '']
+  const text = parts.filter(Boolean).join(' · ')
+  return text ? <span className={`ds-suggest-sub ${phase === 'failed' ? 'text-ds-status-danger' : 'text-ds-muted'}`}>{text}</span> : null
 }
 
-function rowSubtitle(task: TaskSuggestionTaskView, t: (key: string, options?: Record<string, unknown>) => string): { text: string; danger: boolean } {
-  if (task.state === 'start_failed' && task.failure) {
-    return { text: `${t(`taskSuggestion.failure.${task.failure.code}`)} · ${task.failure.message}`, danger: true }
-  }
-  if ((task.state === 'done' || task.state === 'failed' || task.state === 'cancelled') && task.result) {
-    const minutes = task.startedAt && task.settledAt
-      ? Math.max(1, Math.round((Date.parse(task.settledAt) - Date.parse(task.startedAt)) / 60_000)) : null
-    const parts = [
-      minutes ? t('taskSuggestion.report.duration', { minutes }) : '',
-      task.branch ? t('taskSuggestion.report.branch', { branch: task.branch }) : '',
-      task.result.changedFiles ? t('taskSuggestion.report.changedFiles', { count: task.result.changedFiles }) : '',
-      task.result.error ?? ''
-    ].filter(Boolean)
-    return { text: parts.join(' · '), danger: task.state === 'failed' }
-  }
-  return { text: task.area ?? '', danger: false }
-}
-
-/** One task on the card: number, title, route or live state, and the row's own actions. */
-export function TaskSuggestionRow({ card, task, index, phase, locked, busy, act }: {
-  card: TaskSuggestionView
-  task: TaskSuggestionTaskView
-  index: number
-  phase: TaskRowPhase
-  locked: boolean
-  busy: boolean
-  act: Act
+export function TaskSuggestionRow({ card, task, phase, locked, busy, act, editing, onEdit, checked, onCheck }: {
+  card: TaskSuggestionView; task: TaskSuggestionTaskView; phase: TaskRowPhase
+  locked: boolean; busy: boolean; act: Act; editing: string | null
+  onEdit: (open: boolean) => void; checked: boolean; onCheck: (checked: boolean) => void
 }) {
   const { t } = useTranslation('common')
   const [open, setOpen] = useState(false)
-  const [menu, setMenu] = useState(false)
-  const taskWorktree = useTaskWorktreeRecord(task.worktree ? task.threadId : undefined, task.state, task.taskWorkspaceId)
-  const editable = !locked && taskRowEditable(task)
+  const detailsId = useId()
+  const record = useTaskWorktreeRecord(task.worktree ? task.threadId : undefined, task.state, task.taskWorkspaceId)
+  const pending = phase === 'suggested'
   const countdown = card.state === 'countdown'
-  const subtitle = rowSubtitle(task, t)
-  const numberTone = task.state === 'done' ? 'bg-ds-success-soft text-ds-status-success'
-    : task.state === 'start_failed' || task.state === 'failed' ? 'bg-ds-danger-soft text-ds-status-danger'
-      : 'bg-ds-subtle text-ds-muted'
-  return <li className={`relative border-b border-ds-border-muted last:border-b-0 ${task.state === 'start_failed' ? 'bg-ds-danger-soft' : ''}`}
-    data-task-suggestion-row={task.id} data-state={task.state}>
-    <div className="flex min-w-0 items-center gap-3 px-4 py-2.5">
-      <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums ${numberTone}`}>
-        {task.state === 'done' ? <Check size={11} strokeWidth={2.6} aria-hidden /> : index + 1}
-      </span>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-        title={open ? t('taskSuggestion.actions.hideDetails') : t('taskSuggestion.actions.details')}
-        className="min-w-0 flex-1 text-left">
-        <span className="flex min-w-0 items-center gap-1 text-[13px] font-medium leading-[18px] text-ds-ink">
-          {open ? <ChevronDown size={12} className="shrink-0 text-ds-faint" aria-hidden /> : null}
-          <span className="truncate">{task.title}</span>
-        </span>
-        {subtitle.text ? <span className={`mt-px block truncate text-[12px] leading-4 ${subtitle.danger ? 'text-ds-status-danger' : 'text-ds-muted'}`}
-          title={subtitle.text}>{subtitle.text}</span> : null}
-      </button>
-      {task.state === 'suggested' && editable
-        ? <AgentDispatchRoutePicker route={task.route} disabled={busy} roleUse="session" workspace={card.workspace}
-          onChange={(route) => void act('update', { taskId: task.id, changes: { route } })} />
-        : task.state === 'suggested' ? <AgentDispatchRouteLabel route={task.route} /> : null}
-      {task.state === 'suggested' && editable && !countdown ? <>
-        <button type="button" disabled={busy} data-task-start={task.id} onClick={() => void act('start', { taskIds: [task.id] })}
-          className={`${small} bg-accent text-white hover:brightness-110`}>
-          <Play size={10} fill="currentColor" aria-hidden />{t('taskSuggestion.actions.start')}
+  const editable = !locked && !countdown && taskRowEditable(task)
+  const disabled = busy || editing !== null
+  const [Icon, tone] = phases[phase]
+  return <li className="ds-suggest-item" data-task-suggestion-row={task.id} data-state={task.state}>
+    <div className={`ds-suggest-row ${pending ? 'ds-suggest-pending' : 'ds-suggest-progress'}`}>
+      {pending && editable ? <label className="ds-suggest-check">
+        <input type="checkbox" aria-label={task.title} data-task-select={task.id} checked={checked} disabled={disabled}
+          onChange={event => onCheck(event.currentTarget.checked)} />
+        <Check size={14} strokeWidth={2.7} aria-hidden />
+      </label> : <span className={`ds-suggest-state ${tone}`}>
+        <Icon size={pending ? 16 : 19} className={phase === 'running' || phase === 'starting' ? 'motion-safe:animate-spin' : ''} aria-hidden />
+      </span>}
+      <div className="ds-suggest-desc">
+        <button type="button" className="ds-suggest-name" data-task-details={task.id} disabled={editing === task.id}
+          aria-expanded={open} aria-controls={open ? detailsId : undefined} onClick={() => setOpen(!open)}
+          title={open ? t('taskSuggestion.actions.hideDetails') : t('taskSuggestion.actions.details')}>
+          <span>{task.title}</span><ChevronDown size={13} aria-hidden />
         </button>
-        <button type="button" disabled={busy} aria-label={t('taskSuggestion.actions.more')} aria-haspopup="menu" aria-expanded={menu}
-          onClick={() => setMenu(!menu)} className={`${small} w-[26px] justify-center px-0 text-ds-faint hover:bg-ds-hover hover:text-ds-ink`}>
-          <MoreHorizontal size={14} aria-hidden />
-        </button>
-      </> : <PhaseLabel phase={phase} task={task} />}
-      {task.state === 'start_failed' && editable ? <>
-        <button type="button" disabled={busy} onClick={() => void act('retry', { taskId: task.id })}
-          className={`${small} border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover`}>
-          <RotateCcw size={11} aria-hidden />{t('taskSuggestion.actions.retry')}</button>
-        {task.worktree ? <button type="button" disabled={busy}
-          onClick={() => void act('retry', { taskId: task.id, changes: { worktree: false } })}
-          className={`${small} text-ds-muted hover:bg-ds-hover hover:text-ds-ink`}>{t('taskSuggestion.actions.noWorktree')}</button> : null}
-      </> : null}
-      {task.threadId && task.state !== 'starting' && task.state !== 'start_failed' ? <button type="button" className={link}
-        onClick={() => openTaskThread(task.threadId)} data-task-open={task.id}>
-        {task.state === 'done' ? t('taskSuggestion.actions.viewResult') : t('taskSuggestion.actions.open')}
-        <ChevronRight size={13} aria-hidden />
-      </button> : null}
+        <Subtitle task={task} phase={phase} />
+      </div>
+      {pending && editable ? <StartMenu task={task} disabled={disabled} act={act} /> : !pending && <div className="ds-suggest-actions">
+        {phase === 'start_failed' && editable ? <>
+          <button type="button" disabled={disabled} className="ds-suggest-btn ds-suggest-outline" onClick={() => void act('retry', { taskId: task.id })}>
+            <RotateCcw size={14} aria-hidden />{t('taskSuggestion.actions.retry')}</button>
+          {task.worktree && <button type="button" disabled={disabled} className="ds-suggest-btn"
+            onClick={() => void act('retry', { taskId: task.id, changes: { worktree: false } })}>{t('taskSuggestion.actions.noWorktree')}</button>}
+        </> : phase !== 'start_failed' && <span className={tone}>{t(`taskSuggestion.row.${phase}`)}</span>}
+        {task.threadId && phase !== 'starting' && phase !== 'start_failed' && <button type="button" className="ds-suggest-btn"
+          onClick={() => openTaskThread(task.threadId)} data-task-open={task.id}>
+          {phase === 'done' ? t('taskSuggestion.actions.viewResult') : t('taskSuggestion.actions.open')}<ArrowUpRight size={14} aria-hidden />
+        </button>}
+      </div>}
     </div>
-    {taskWorktree ? <div className="px-4 pb-2.5"><TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} readOnly={locked} /></div> : null}
-    {menu ? <StartMenu task={task} act={act} onClose={() => setMenu(false)} /> : null}
-    {open ? <TaskSuggestionRowDetail task={task} locked={locked} busy={busy} act={act} /> : null}
+    {record && <div className="pb-2.5"><TaskWorkspaceRetention key={record.workspaceId} record={record} readOnly={locked} /></div>}
+    {open && <div id={detailsId}>
+      <TaskSuggestionRowDetail task={task} workspace={card.workspace} editable={editable} editing={editing === task.id}
+        busy={busy || (editing !== null && editing !== task.id)} onEdit={onEdit} act={act} />
+      {countdown && !locked && pending && <button type="button" className="ds-suggest-btn ds-suggest-link mb-2" disabled={busy}
+        onClick={() => void act('pause')}>{t('taskSuggestion.actions.pauseToEdit')}</button>}
+    </div>}
   </li>
 }

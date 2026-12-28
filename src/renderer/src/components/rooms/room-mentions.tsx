@@ -43,14 +43,14 @@ export function roomSendMentionIds(mentions: string[], room: Room): string[] {
 }
 
 /** Preserve one Markdown document, with room-owned links intercepted before the generic link renderer. */
-export function RoomMentionBody({ body, room, onMember }: { body: string; room?: Room; onMember?: (id: string) => void }) {
+export function RoomMentionBody({ body, room, onMember, streaming = false }: { body: string; streaming?: boolean; room?: Room; onMember?: (id: string) => void }) {
   return <div className="rooms-mention-body" onClickCapture={(event) => {
     const link = (event.target as HTMLElement).closest?.('a[href]')
     const href = link?.getAttribute('href'), id = href?.startsWith('#kun-room-member-') ? href.slice('#kun-room-member-'.length) : undefined
     if (!id && href !== '#kun-room-all') return
     event.preventDefault(); event.stopPropagation()
     if (id && (!room || room.members.some((member) => member.id === id))) onMember?.(id)
-  }}><AssistantMarkdown text={body} streaming={false} className="ds-markdown rooms-message-markdown" /></div>
+  }}><AssistantMarkdown text={body} streaming={streaming} className="ds-markdown rooms-message-markdown" /></div>
 }
 
 export function roomUnmarkMentions(body: string, removed: string[]): string {

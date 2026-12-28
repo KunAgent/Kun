@@ -1,0 +1,528 @@
+{
+  "before": {
+    "schema": 225,
+    "scale": [
+      {
+        "size": 32,
+        "files": 1,
+        "native": 127,
+        "code": 277
+      },
+      {
+        "size": 32,
+        "files": 2,
+        "native": 254,
+        "code": 277
+      },
+      {
+        "size": 32,
+        "files": 5,
+        "native": 635,
+        "code": 277
+      },
+      {
+        "size": 32,
+        "files": 10,
+        "native": 1271,
+        "code": 278
+      },
+      {
+        "size": 32,
+        "files": 20,
+        "native": 2549,
+        "code": 278
+      },
+      {
+        "size": 1024,
+        "files": 1,
+        "native": 378,
+        "code": 279
+      },
+      {
+        "size": 1024,
+        "files": 2,
+        "native": 756,
+        "code": 279
+      },
+      {
+        "size": 1024,
+        "files": 5,
+        "native": 1890,
+        "code": 279
+      },
+      {
+        "size": 1024,
+        "files": 10,
+        "native": 3781,
+        "code": 279
+      },
+      {
+        "size": 1024,
+        "files": 20,
+        "native": 7568,
+        "code": 279
+      },
+      {
+        "size": 8192,
+        "files": 1,
+        "native": 2170,
+        "code": 279
+      },
+      {
+        "size": 8192,
+        "files": 2,
+        "native": 4340,
+        "code": 279
+      },
+      {
+        "size": 8192,
+        "files": 5,
+        "native": 10850,
+        "code": 279
+      },
+      {
+        "size": 8192,
+        "files": 10,
+        "native": 21701,
+        "code": 279
+      },
+      {
+        "size": 8192,
+        "files": 20,
+        "native": 43409,
+        "code": 279
+      }
+    ],
+    "checks": [
+      {
+        "name": "unicode literal",
+        "actual": 0,
+        "pass": false
+      },
+      {
+        "name": "unicode wildcard",
+        "actual": 0,
+        "pass": false
+      },
+      {
+        "name": "nonfinite",
+        "actual": {
+          "avg": null
+        },
+        "pass": false
+      },
+      {
+        "name": "missing",
+        "actual": {},
+        "pass": false
+      },
+      {
+        "name": "set",
+        "actual": {},
+        "pass": false
+      },
+      {
+        "name": "map",
+        "actual": {},
+        "pass": false
+      },
+      {
+        "name": "nested promise",
+        "actual": [
+          {}
+        ],
+        "pass": false
+      },
+      {
+        "name": "sparse",
+        "actual": [
+          null,
+          null
+        ],
+        "pass": false
+      },
+      {
+        "name": "json",
+        "actual": [
+          null,
+          false,
+          0,
+          {},
+          []
+        ],
+        "pass": true
+      },
+      {
+        "name": "limit",
+        "actual": "incomplete",
+        "pass": true
+      },
+      {
+        "name": "21 calls",
+        "actual": "error",
+        "reason": "BUDGET_EXCEEDED",
+        "pass": true
+      },
+      {
+        "name": "too large",
+        "actual": "error",
+        "reason": "RESULT_TOO_LARGE",
+        "pass": true
+      }
+    ]
+  },
+  "after": {
+    "schema": 176,
+    "scale": [
+      {
+        "size": 32,
+        "files": 1,
+        "native": 127,
+        "code": 228
+      },
+      {
+        "size": 32,
+        "files": 2,
+        "native": 254,
+        "code": 228
+      },
+      {
+        "size": 32,
+        "files": 5,
+        "native": 635,
+        "code": 228
+      },
+      {
+        "size": 32,
+        "files": 10,
+        "native": 1271,
+        "code": 229
+      },
+      {
+        "size": 32,
+        "files": 20,
+        "native": 2548,
+        "code": 229
+      },
+      {
+        "size": 1024,
+        "files": 1,
+        "native": 378,
+        "code": 230
+      },
+      {
+        "size": 1024,
+        "files": 2,
+        "native": 756,
+        "code": 230
+      },
+      {
+        "size": 1024,
+        "files": 5,
+        "native": 1890,
+        "code": 230
+      },
+      {
+        "size": 1024,
+        "files": 10,
+        "native": 3781,
+        "code": 230
+      },
+      {
+        "size": 1024,
+        "files": 20,
+        "native": 7567,
+        "code": 230
+      },
+      {
+        "size": 8192,
+        "files": 1,
+        "native": 2170,
+        "code": 230
+      },
+      {
+        "size": 8192,
+        "files": 2,
+        "native": 4340,
+        "code": 230
+      },
+      {
+        "size": 8192,
+        "files": 5,
+        "native": 10850,
+        "code": 230
+      },
+      {
+        "size": 8192,
+        "files": 10,
+        "native": 21701,
+        "code": 230
+      },
+      {
+        "size": 8192,
+        "files": 20,
+        "native": 43408,
+        "code": 230
+      }
+    ],
+    "checks": [
+      {
+        "name": "unicode literal",
+        "actual": 1,
+        "pass": true
+      },
+      {
+        "name": "unicode wildcard",
+        "actual": 1,
+        "pass": true
+      },
+      {
+        "name": "nonfinite",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "missing",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "set",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "map",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "nested promise",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "sparse",
+        "actual": "error",
+        "reason": "INVALID_JSON_RESULT",
+        "pass": true
+      },
+      {
+        "name": "json",
+        "actual": [
+          null,
+          false,
+          0,
+          {},
+          []
+        ],
+        "pass": true
+      },
+      {
+        "name": "limit",
+        "actual": "incomplete",
+        "pass": true
+      },
+      {
+        "name": "21 calls",
+        "actual": "error",
+        "reason": "BUDGET_EXCEEDED",
+        "pass": true
+      },
+      {
+        "name": "too large",
+        "actual": "error",
+        "reason": "RESULT_TOO_LARGE",
+        "pass": true
+      }
+    ]
+  },
+  "rerun": {
+    "node": "v25.2.1",
+    "rounds": 20,
+    "answers": {
+      "single": "@kun/extension-api",
+      "grep-one": [
+        ">=20"
+      ],
+      "grep-five": [
+        ">=20",
+        ">=20",
+        ">=20",
+        ">=20",
+        ">=22.19.0"
+      ],
+      "read-five": [
+        ">=20",
+        ">=20",
+        ">=20",
+        ">=20",
+        ">=22.19.0"
+      ],
+      "locale-audit": [
+        [
+          "en",
+          279,
+          0
+        ],
+        [
+          "hi",
+          143,
+          136
+        ],
+        [
+          "ja",
+          143,
+          136
+        ],
+        [
+          "ko",
+          143,
+          136
+        ],
+        [
+          "ru",
+          143,
+          136
+        ],
+        [
+          "th",
+          143,
+          136
+        ],
+        [
+          "zh",
+          279,
+          0
+        ]
+      ]
+    },
+    "rows": [
+      {
+        "task": "single",
+        "arm": "native",
+        "calls": 1,
+        "bytes": 1657,
+        "input": 20,
+        "output": 415,
+        "schema": 0,
+        "total": 435,
+        "p50": 0.78,
+        "p95": 1.69
+      },
+      {
+        "task": "single",
+        "arm": "code",
+        "calls": 1,
+        "bytes": 81,
+        "input": 36,
+        "output": 21,
+        "schema": 176,
+        "total": 233,
+        "p50": 51.46,
+        "p95": 72.13
+      },
+      {
+        "task": "grep-one",
+        "arm": "native",
+        "calls": 1,
+        "bytes": 627,
+        "input": 25,
+        "output": 157,
+        "schema": 0,
+        "total": 182,
+        "p50": 6.83,
+        "p95": 8.05
+      },
+      {
+        "task": "grep-one",
+        "arm": "code",
+        "calls": 1,
+        "bytes": 69,
+        "input": 48,
+        "output": 18,
+        "schema": 176,
+        "total": 242,
+        "p50": 40.22,
+        "p95": 47.57
+      },
+      {
+        "task": "grep-five",
+        "arm": "native",
+        "calls": 1,
+        "bytes": 1421,
+        "input": 25,
+        "output": 356,
+        "schema": 0,
+        "total": 381,
+        "p50": 10.34,
+        "p95": 12.78
+      },
+      {
+        "task": "grep-five",
+        "arm": "code",
+        "calls": 1,
+        "bytes": 102,
+        "input": 49,
+        "output": 26,
+        "schema": 176,
+        "total": 251,
+        "p50": 50.36,
+        "p95": 67.3
+      },
+      {
+        "task": "read-five",
+        "arm": "native",
+        "calls": 6,
+        "bytes": 8542,
+        "input": 123,
+        "output": 2138,
+        "schema": 0,
+        "total": 2261,
+        "p50": 14.35,
+        "p95": 22.81
+      },
+      {
+        "task": "read-five",
+        "arm": "code",
+        "calls": 1,
+        "bytes": 102,
+        "input": 81,
+        "output": 26,
+        "schema": 176,
+        "total": 283,
+        "p50": 55.29,
+        "p95": 84.39
+      },
+      {
+        "task": "locale-audit",
+        "arm": "native",
+        "calls": 7,
+        "bytes": 147031,
+        "input": 182,
+        "output": 46199,
+        "schema": 0,
+        "total": 46381,
+        "p50": 3.11,
+        "p95": 5.95
+      },
+      {
+        "task": "locale-audit",
+        "arm": "code",
+        "calls": 1,
+        "bytes": 163,
+        "input": 107,
+        "output": 41,
+        "schema": 176,
+        "total": 324,
+        "p50": 61.36,
+        "p95": 67.27
+      }
+    ]
+  }
+}

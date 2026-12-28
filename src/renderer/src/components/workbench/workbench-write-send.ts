@@ -6,6 +6,7 @@ import type { ChatState } from '../../store/chat-store-types'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { captureWriteDocumentContext, writeDocumentContextMatches } from '../../write/write-document-context'
 import type { WriteOfficeDocumentContext } from '../../write/quoted-selection'
+import type { WorkSelectionTurn } from '../../write/work-session-actions'
 import { writeDocumentKey } from '../../write/write-editor-layout'
 import { selectFocusedPresentationView } from '../../write/write-presentation-view-state'
 import { createWorkspaceOfficeViewPositionAttachment } from '../../lib/workspace-office-view-context'
@@ -33,7 +34,8 @@ import { workbenchWriteSourceContext } from './workbench-write-source-reference'
 import { workContextDetached } from '../../write/work-context-store'
 import { workAssistantUsesExternalAgent } from '../../write/work-assistant-agent'
 import { activeWritePaperReference } from '../../write/write-paper-reference'
-import { useWorkComposerReferences } from '../../write/work-composer-references'
+import { workComposerReferencesFor } from '../../write/work-composer-references'
+import { activeComposerDraft } from '../../store/composer-draft-store'
 import { retrieveWorkbenchWriteContext } from './workbench-write-retrieval'
 import { readWriteDocumentSha256 } from './read-write-document-sha256'
 import { beginWorkSubmission, observeWorkSubmission } from '../../product-analytics/work'
@@ -75,20 +77,27 @@ function uniqueFileReferences(references: readonly (UserFileReference | undefine
  * A Work assistant turn: the composer's Agent and model (as in Code) with what
  * is open in the space, the quoted passages and the @-referenced files.
  */
-export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: string): void {
+export function sendWorkbenchWritePrompt(
+  deps: WorkbenchWriteSendDeps, value: string, direct?: WorkSelectionTurn
+): void {
   const {
     activeThreadId, attachmentUploadEnabled, composerAttachments, composerMode, composerModel, composerProviderId,
     composerModelGroups, composerReasoningEffort, composerFastMode, getAttachmentScope, removeComposerAttachments,
     sendMessage, setAttachmentUploadError, setError, setInput, t, workspaceRoot
   } = deps
   const v = value.trim()
-  const attachmentScope = getAttachmentScope()
-  const attachments = composerAttachments
+  if (direct && !direct.stillCurrent()) return
+  // A direct question owns only its clicked selection, never the composer tray.
+  const attachmentScope = direct ? undefined : getAttachmentScope()
+  const attachments = direct ? [] : composerAttachments
   const documentAttachments = attachments.filter((attachment) => attachment.kind === 'document')
   const attachmentIds = attachments.map((attachment) => attachment.id)
   const publicAttachments = stripTransientAttachmentFields(attachments)
   // Clearing the input drops the @ tokens, and with them the references; keep the snapshot.
-  const fileReferences = [...useWorkComposerReferences.getState().references]
+  const owner = activeComposerDraft()
+  const referenceStore = direct ? null : workComposerReferencesFor(owner)
+  const fileReferences = referenceStore ? [...referenceStore.getState().references] : []
+  const submissionGuard = direct?.stillCurrent ?? (() => useChatStore.getState().route === 'write' && activeComposerDraft() === owner)
   if (!v && attachmentIds.length === 0 && documentAttachments.length === 0 && fileReferences.length === 0) return
   const analytics = beginWorkSubmission()
   if (attachmentIds.length > 0 && !attachmentUploadEnabled) {
@@ -122,12 +131,12 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
       writeActiveDocument?.officePreview?.sourceFormat)
   const writeDocumentEpoch = writeState.documentEpoch
   const writeContentRevision = writeState.contentRevision
-  const quotedSelections = writeState.quotedSelections.map((selection) => ({
+  const quotedSelections = direct ? [direct.quote] : writeState.quotedSelections.map((selection) => ({
     ...selection,
     ...(selection.rects ? { rects: selection.rects.map((rect) => ({ ...rect })) } : {})
   }))
   const writeContextStillMatches = (): boolean => {
-    if (useChatStore.getState().route !== 'write') return false
+    if (!submissionGuard()) return false
     const latest = useWriteWorkspaceStore.getState()
     if (writeDocumentContext) return writeDocumentContextMatches(latest, writeDocumentContext)
     return (
@@ -138,8 +147,9 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
     )
   }
   const restorePrompt = (): void => {
-    restoreWorkbenchWritePrompt(v, setInput)
-    if (fileReferences.length > 0) useWorkComposerReferences.getState().restore(fileReferences)
+    if (direct) return
+    restoreWorkbenchWritePrompt(value, setInput, owner)
+    if (fileReferences.length > 0) referenceStore?.getState().restore(fileReferences)
   }
   const writeDraftStillMatches = (): boolean => {
     const latest = useWriteWorkspaceStore.getState()
@@ -189,8 +199,8 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
     }
     return writeDraftStillMatches()
   }
-  setInput('')
-  void observeWorkSubmission(analytics, async () => {
+  if (!direct) setInput('')
+  const submission = observeWorkSubmission(analytics, async () => {
     if (!await saveActiveDraft()) {
       restorePrompt()
       return
@@ -291,11 +301,12 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
           await readWorkbenchComposerFileContextEntries(fileReferences, writeWorkspaceRoot, t))
       }
     } catch (error) {
+      if (direct && !direct.stillCurrent()) return
       recoverWriteReferenceContextError(error, setError, restorePrompt)
       return
     }
     // 找论文: the turn carries the paper-search scope line; the bubble keeps the typed text.
-    promptText = withWorkPaperSearchScope(promptText, useWorkPaperSearchMode.getState())
+    if (!direct) promptText = withWorkPaperSearchScope(promptText, useWorkPaperSearchMode.getState())
     if (!contextDetached && writeActiveDocument?.kind === 'latex') {
       promptText = withLatexAssistantContext(promptText, writeWorkspaceRoot, writeActiveFilePath)
     }
@@ -310,12 +321,18 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
       writeSource.fileReference,
       ...composerReferencesToUserFileReferences(fileReferences)
     ])
+    if (!writeContextStillMatches()) {
+      restorePrompt()
+      return
+    }
     const previousReplyIds = new Set(useChatStore.getState().blocks.map((block) => block.id))
     const sent = await sendMessage(
       promptText,
       externalAgent || writeActiveDocument?.kind === 'office' ? 'agent' : composerMode === 'plan' ? 'plan' : 'agent',
       {
         agentSurface: 'write',
+        submissionGuard,
+        ...(direct ? { expectedThreadId: direct.threadId } : {}),
         ...(analytics ? { clientRequestId: analytics.clientRequestId } : {}),
         useComposerAgent: true,
         ...(v
@@ -345,16 +362,18 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
       }
     )
     if (sent) {
-      const threadId = useChatStore.getState().activeThreadId
+      const threadId = direct?.threadId ?? useChatStore.getState().activeThreadId
       if (!contextDetached && writeActiveDocument?.kind === 'latex' && writeActiveFilePath && threadId) {
         watchLatexAssistantReply(writeWorkspaceRoot, writeActiveFilePath, threadId, previousReplyIds)
       }
       // Consume only the captured ids. Quotes/attachments added while the
       // runtime starts remain in the composer, even if the active file moved.
-      const latest = useWriteWorkspaceStore.getState()
-      quotedSelections.forEach((selection) => latest.removeQuotedSelection(selection.id))
-      if (attachmentIds.length > 0) removeComposerAttachments(attachmentIds, attachmentScope)
-      if (fileReferences.length > 0) useWorkComposerReferences.getState().consume(fileReferences)
+      if (!direct) {
+        const latest = useWriteWorkspaceStore.getState()
+        quotedSelections.forEach((selection) => latest.removeQuotedSelection(selection.id))
+        if (attachmentIds.length > 0) removeComposerAttachments(attachmentIds, attachmentScope)
+        if (fileReferences.length > 0) referenceStore?.getState().consume(fileReferences)
+      }
       // Only after the turn is admitted can the previous canvas-op errors be
       // treated as consumed; a rejected/aborted send must keep them visible.
       if (activeWhiteboard) consumeLastCanvasOpErrors(`work-canvas:${activeWhiteboard.id}`)
@@ -363,4 +382,9 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
     }
     return sent ? 'accepted' : 'failed'
   })
+  if (direct) {
+    void submission.catch((error: unknown) => {
+      if (direct.stillCurrent()) setError(error instanceof Error ? error.message : String(error))
+    })
+  }
 }

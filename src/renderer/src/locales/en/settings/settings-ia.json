@@ -1,4 +1,10 @@
 {
+  "kunObserver": "Learning assistant",
+  "kunObserverDesc": "Code conversations do not use this assistant. When local rules miss, review newly completed tasks, including third-party agents. Only this turn’s visible request, final reply and change keywords go to the selected model. At most one call per turn; fees may apply. Reauthorize after switching models or re-enabling learning.",
+  "kunObserverAllow": "Allow this model to review future conversations",
+  "kunObserverMissing": "Configure a text model in Model providers.",
+  "kunTermLearning": "Learn a term",
+  "kunTermLearningDesc": "In Code, the agent explains relevant details in its reply. Other chats may show a brief note after a task. The project glossary is searched locally as you type. Only matches approved for automatic use are attached. Turning this off keeps saved terms.",
   "settingsIaGroupGeneral": "General",
   "settingsIaGroupModels": "Models",
   "settingsIaGroupAssistant": "Kun Agent",

@@ -178,7 +178,8 @@ test('Windows CI verifies required same-run PR candidate against released GUI ba
   assert.equal(job['runs-on'], 'windows-latest')
   assert.deepEqual(job.strategy.matrix.include, [
     { source: 'pull-request', baseline: '0.4.3' },
-    { source: 'pull-request', baseline: '0.4.6' }
+    { source: 'pull-request', baseline: '0.4.6' },
+    { source: 'pull-request', baseline: '0.4.11' }
   ])
   assert.equal(job.env.GUI_UPGRADE_BASELINE, '${{ matrix.baseline }}')
   assert.equal(job['continue-on-error'], undefined)

@@ -32,7 +32,7 @@ import type { PaperFigureItemV1 } from '@shared/paper/paper-types'
 import type { PaperVisualMark } from '@shared/paper/paper-marks-types'
 import { usePaperRegionCapture } from './use-paper-region-capture'
 import { usePaperImmersive } from './use-paper-immersive'
-import { usePaperSelection, type PendingPaperSelection } from './use-paper-selection'
+import { usePaperSelection } from './use-paper-selection'
 import { usePaperTranslateCard } from './use-paper-translate-card'
 import { usePaperReaderPosition } from './use-paper-reader-position'
 import { PaperReaderContext, type PaperReaderServices } from './paper-reader-context'
@@ -48,8 +48,10 @@ import {
 import { togglePaperTranslatedMirror } from '../../../paper/paper-mirror'
 import { PaperPageStack } from './PaperPageStack'
 import { PaperReaderOverlays } from './PaperReaderOverlays'
+import { PaperParallelReading } from './PaperParallelReading'
 import { PaperTranslatedMirror } from './PaperTranslatedMirror'
-import { PaperReaderDrawer } from './PaperReaderDrawer'
+import { promotePaperEvidence } from '../../../paper/paper-evidence-actions'
+import { PaperReaderDrawer, type DrawerTab } from './PaperReaderDrawer'
 import { PaperFloatingControls } from './PaperFloatingControls'
 import { PaperCommentGutter } from './PaperCommentGutter'
 import { usePaperReaderHost } from './paper-reader-host'
@@ -99,6 +101,20 @@ export function PaperUnitPdfReader({
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1.15)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('annotations')
+  const drawerTrigger = useRef<HTMLElement | null>(null)
+  const closeDrawer = (): void => {
+    setDrawerOpen(false)
+    drawerTrigger.current?.focus({ preventScroll: true })
+  }
+  const toggleDrawer = (tab?: DrawerTab): void => {
+    if (drawerOpen && (!tab || drawerTab === tab)) { closeDrawer(); return }
+    if (document.activeElement instanceof HTMLElement) drawerTrigger.current = document.activeElement
+    setParallel(false)
+    if (tab) setDrawerTab(tab)
+    else if (drawerTab === 'evidence') setDrawerTab('annotations')
+    setDrawerOpen(true)
+  }
   const [layoutPreset, setLayoutPreset] = useState<PaperReaderLayoutPreset>(readerHost?.layoutPreset ?? readPaperReaderLayout)
   useEffect(() => {
     if (readerHost?.layoutPreset) setLayoutPreset(readerHost.layoutPreset)
@@ -106,12 +122,6 @@ export function PaperUnitPdfReader({
   const workbenchChrome = usePaperWorkbenchChrome()
   const { immersive, toggleImmersive } = usePaperImmersive({ rootRef, chrome: workbenchChrome })
 
-  const autoTranslateSelection = useWriteWorkspaceStore(
-    (s) => s.paperMode.translate.autoTranslateSelection === true
-  )
-  // Filled below by the translate hook; keeps the selection hook ordered
-  // first (it feeds useWritePdfDocument's publishSelection).
-  const selectionTranslateRef = useRef<(sel: PendingPaperSelection) => void>(() => {})
   const selection = usePaperSelection({
     rootRef,
     workspaceRoot,
@@ -119,10 +129,7 @@ export function PaperUnitPdfReader({
     pdfSha256,
     onSelectionChange,
     onQuoteSelection: readerHost?.onQuoteSelection,
-    onAskSelection: readerHost?.onAskSelection,
-    onAutoTranslate: autoTranslateSelection
-      ? (sel) => selectionTranslateRef.current(sel)
-      : undefined
+    onAskSelection: readerHost?.onAskSelection
   })
 
   const {
@@ -168,17 +175,11 @@ export function PaperUnitPdfReader({
   })
 
   const {
-    translateCard,
-    setTranslateCard,
     translateNotice,
-    setTranslateNotice,
-    setTranslateCardHovered,
-    reopenTranslateCard,
     settingsOpen: translateSettingsOpen,
     openSettings: openTranslateSettings,
     closeSettings: closeTranslateSettings,
     onSettingsSaved: onTranslateSettingsSaved,
-    runSelectionTranslate,
     runDocumentTranslate,
     cancelDocumentTranslate,
     exportAnnotations
@@ -186,13 +187,10 @@ export function PaperUnitPdfReader({
     unitDir: unitRelDir,
     workspaceRoot,
     t,
+    pdfSha256,
+    pdfFile: libraryEntry?.meta.pdfFile,
     onOpenTranslated: readerHost?.onOpenTranslated
   })
-  selectionTranslateRef.current = (sel) => {
-    selection.dismissPending()
-    selection.setAskOpen(false)
-    void runSelectionTranslate(sel)
-  }
 
   // R2.2 per-page overlay translation (block-level, mask + batched IPC).
   const pageTranslate = usePaperPageTranslate({
@@ -200,7 +198,10 @@ export function PaperUnitPdfReader({
     unitDir: unitRelDir,
     workspaceRoot
   })
-  const { translateAllFrom } = pageTranslate
+  const { translatePage } = pageTranslate
+  const [parallel, setParallel] = useState(false)
+  useEffect(() => setParallel(false), [filePath, workspaceRoot])
+  const comparing = parallel && Boolean(readerHost)
 
   // R2.3 twin sync: scroll ratios flow both ways over the per-path channel;
   // zoom flows primary → mirror only (the mirror has no zoom controls).
@@ -272,13 +273,14 @@ export function PaperUnitPdfReader({
     }
   }, [translated, pdfDocument, filePath])
 
-  // The mirror auto-translates every page; overlays render where `done`.
-  const autoTranslatedRef = useRef(false)
+  // A Work split follows the same settled-page policy as the library companion.
+  // Full-document translation remains an explicit menu command.
+  const mirrorPageStatus = pageTranslate.statusByPage.get(currentPage)
   useEffect(() => {
-    if (!translated || !pdfDocument || pageCount < 1 || autoTranslatedRef.current) return
-    autoTranslatedRef.current = true
-    translateAllFrom(1, pageCount)
-  }, [translated, pdfDocument, pageCount, translateAllFrom])
+    if (!translated || !pdfDocument || !currentPage || mirrorPageStatus) return
+    const timer = window.setTimeout(() => void translatePage(currentPage), 450)
+    return () => window.clearTimeout(timer)
+  }, [translated, pdfDocument, currentPage, mirrorPageStatus, translatePage])
 
   useEffect(() => () => {
     if (publishRafRef.current != null) window.cancelAnimationFrame(publishRafRef.current)
@@ -474,7 +476,7 @@ export function PaperUnitPdfReader({
     referencesPage,
     getPageBlocks: pageTranslate.getPageBlocks,
     pageTranslations: (page: number) =>
-      pageTranslate.statusByPage.get(page) === 'done'
+      !comparing && pageTranslate.statusByPage.get(page) === 'done'
         ? pageTranslate.translationsByPage.get(page) ?? null
         : null,
     regionSelectActive,
@@ -489,6 +491,7 @@ export function PaperUnitPdfReader({
     referencesPage,
     regionSelectActive,
     captureRegion,
+    comparing,
     pageTranslate.getPageBlocks,
     pageTranslate.statusByPage,
     pageTranslate.translationsByPage
@@ -503,14 +506,6 @@ export function PaperUnitPdfReader({
     }
     return map
   }, [marks])
-
-  const translateSelection = (): void => {
-    const sel = selection.pending
-    if (!sel) return
-    selection.dismissPending()
-    selection.setAskOpen(false)
-    void runSelectionTranslate(sel)
-  }
 
   const translating = Boolean(translateJob && translateJob.status === 'running')
 
@@ -532,6 +527,7 @@ export function PaperUnitPdfReader({
         onPageText={updatePageText}
         pdfHasText={pdfHasText}
         statusByPage={pageTranslate.statusByPage}
+        onPageTranslateToggle={pageTranslate.togglePageOverlay}
         t={t}
       />
     )
@@ -546,70 +542,83 @@ export function PaperUnitPdfReader({
     >
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-1.5">
         {libraryEntry ? <PaperReadingPurposeMenu title={libraryEntry.meta.title} /> : null}
-        <button type="button" className="rounded px-2 py-1 text-xs text-ds-muted hover:bg-ds-hover" onClick={() => setDrawerOpen((open) => !open)}>{t('paperEvidenceTitle')}</button>
+        <button type="button" className="rounded px-2 py-1 text-xs text-ds-muted hover:bg-ds-hover" aria-expanded={drawerOpen && drawerTab === 'evidence'} onClick={() => toggleDrawer('evidence')}>{t('paperEvidenceTitle')}</button>
         <span className="min-w-0 truncate text-[11px] text-ds-faint">{pdfSha256 ? `PDF ${pdfSha256.slice(0, 12)}` : t('paperEvidenceLoadingVersion')}</span>
         {marks.length < allMarks.length ? <span className="text-[11px] text-amber-700 dark:text-amber-300" title={t('paperEvidenceHiddenMarks')}>{t('paperEvidence_legacy-unbound')}</span> : null}
       </div>
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {drawerOpen ? (
-          <PaperReaderDrawer
-            workspaceRoot={workspaceRoot}
-            unitDir={unitRelDir}
-            paperTitle={libraryEntry?.meta.title ?? ''}
-            pdfFile={unitPdfFile}
-            pdfDocument={pdfDocument}
-            pdfSha256={pdfSha256}
-            onJumpToPage={scrollToPage}
-            onDeleteMark={(id) => {
-              removePaperHighlight(id)
-              removePaperMarkCard(id)
-            }}
-            t={t}
-          />
-        ) : null}
-        <div
-          ref={scrollerRef}
-          className="write-pdf-scroller paper-reader-stage min-h-0 flex-1 overflow-auto px-4 py-5"
-          onPointerDown={selection.beginDrag}
-          onPointerUp={selection.endDrag}
-          onMouseUp={selection.endDrag}
-          onKeyUp={selection.captureSelectionSoon}
-          onScroll={onScrollerScroll}
-        >
-          {loading ? (
-            <div className="flex h-full min-h-[320px] items-center justify-center gap-2 text-[13px] text-ds-muted">
-              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.9} />
-              {t('writePdfLoading')}
-            </div>
-          ) : error ? (
-            <div className="flex h-full min-h-[320px] items-center justify-center text-[13px] text-red-600 dark:text-red-300">
-              {t('writePdfLoadFailed', { message: error })}
-            </div>
-          ) : pdfDocument ? (
-            <div className="mx-auto flex w-max max-w-full flex-col items-center gap-5">
-              {allPageTextLoaded && !pdfHasText ? (
-                <div className="max-w-[560px] rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/36 dark:text-amber-100">
-                  {t('writePdfNoTextLayer')}
-                </div>
-              ) : null}
-              <PaperPageStack
-                pdfDocument={pdfDocument}
-                scale={scale}
-                selectionRects={selection.selectionRects}
-                marksByPage={marksByPage}
-                visualMarksByPage={visualMarksByPage}
-                pageRefs={pageRefs}
-                onPageText={updatePageText}
-                onDeleteMark={(id) => removePaperHighlight(id)}
-                pdfHasText={pdfHasText}
-                layers={READER_LAYERS}
-                flashPage={flashPage}
-                pageTranslateStatus={(p) => pageTranslate.statusByPage.get(p) ?? 'idle'}
-                onPageTranslateToggle={pageTranslate.togglePageOverlay}
-                t={t}
-              />
-            </div>
+      <div className="paper-reading-region min-h-0 min-w-0 flex-1">
+        <div className={`flex h-full min-h-0 min-w-0 ${comparing ? 'paper-parallel-layout' : ''}`}>
+          {drawerOpen ? (
+            <PaperReaderDrawer
+              tab={drawerTab}
+              setTab={setDrawerTab}
+              onClose={closeDrawer}
+              workspaceRoot={workspaceRoot}
+              unitDir={unitRelDir}
+              paperTitle={libraryEntry?.meta.title ?? ''}
+              pdfFile={unitPdfFile}
+              pdfDocument={pdfDocument}
+              pdfSha256={pdfSha256}
+              onJumpToPage={(page) => {
+                if ((rootRef.current?.clientWidth ?? 0) < 780) closeDrawer()
+                scrollToPage(page)
+              }}
+              onDeleteMark={(id) => {
+                removePaperHighlight(id)
+                removePaperMarkCard(id)
+              }}
+              t={t}
+            />
           ) : null}
+          <div
+            ref={scrollerRef}
+            className="write-pdf-scroller paper-reader-stage min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5"
+            onPointerDown={selection.beginDrag}
+            onPointerUp={selection.endDrag}
+            onMouseUp={selection.endDrag}
+            onKeyUp={selection.captureSelectionSoon}
+            onScroll={() => {
+              if (selection.pending && !selection.askOpen && !document.querySelector('[data-paper-translation-settings]')) selection.clearPendingSelection()
+              onScrollerScroll()
+            }}
+          >
+            {loading ? (
+              <div className="flex h-full min-h-[320px] items-center justify-center gap-2 text-[13px] text-ds-muted">
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.9} />
+                {t('writePdfLoading')}
+              </div>
+            ) : error ? (
+              <div className="flex h-full min-h-[320px] items-center justify-center text-[13px] text-red-600 dark:text-red-300">
+                {t('writePdfLoadFailed', { message: error })}
+              </div>
+            ) : pdfDocument ? (
+              <div className="mx-auto flex w-max min-w-full flex-col items-center gap-5">
+                {allPageTextLoaded && !pdfHasText ? (
+                  <div className="max-w-[560px] rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/36 dark:text-amber-100">
+                    {t('writePdfNoTextLayer')}
+                  </div>
+                ) : null}
+                <PaperPageStack
+                  pdfDocument={pdfDocument}
+                  scale={scale}
+                  selectionRects={selection.selectionRects}
+                  marksByPage={marksByPage}
+                  visualMarksByPage={visualMarksByPage}
+                  pageRefs={pageRefs}
+                  onPageText={updatePageText}
+                  onDeleteMark={(id) => removePaperHighlight(id)}
+                  pdfHasText={pdfHasText}
+                  layers={READER_LAYERS}
+                  flashPage={flashPage}
+                  pageTranslateStatus={(p) => pageTranslate.statusByPage.get(p) ?? 'idle'}
+                  onPageTranslateToggle={comparing ? undefined : pageTranslate.togglePageOverlay}
+                  t={t}
+                />
+              </div>
+            ) : null}
+          </div>
+          {comparing && pdfDocument && <PaperParallelReading key={`${unitRelDir}:${currentPage}`} page={currentPage} translation={pageTranslate}
+            onClose={() => setParallel(false)} onSettings={openTranslateSettings} />}
         </div>
       </div>
 
@@ -628,7 +637,7 @@ export function PaperUnitPdfReader({
         searchIndex={searchIndex}
         jumpSearch={jumpSearch}
         drawerOpen={drawerOpen}
-        onToggleDrawer={() => setDrawerOpen((open) => !open)}
+        onToggleDrawer={() => toggleDrawer()}
         onBackToLibrary={readerHost?.onBack ?? (() => openPaperViewTab('library'))}
         onShowInfo={readerHost?.onShowInfo ?? (() => usePaperModeStore.getState().openInfoDrawer(unitRelDir))}
         layoutPreset={layoutPreset}
@@ -641,7 +650,13 @@ export function PaperUnitPdfReader({
         translateLabel={translateJob?.message ?? translateNotice?.message ?? null}
         onTranslateDocument={() => void runDocumentTranslate()}
         onCancelTranslate={cancelDocumentTranslate}
-        onToggleMirror={() => togglePaperTranslatedMirror(filePath)}
+        comparing={comparing}
+        onOpenTranslateSettings={openTranslateSettings}
+        onToggleMirror={() => {
+          if (!readerHost) return togglePaperTranslatedMirror(filePath)
+          if (!parallel) setDrawerOpen(false)
+          setParallel((value) => !value)
+        }}
         pageTranslating={pageTranslate.translatingAll}
         pageTranslateProgress={
           pageTranslate.allProgress
@@ -653,7 +668,7 @@ export function PaperUnitPdfReader({
           else pageTranslate.translateAllFrom(currentPage, pageCount)
         }}
         marksCount={marksCount}
-        onExportNotes={() => void exportAnnotations()}
+        onExportNotes={() => { setRegionNotice(''); void exportAnnotations() }}
         regionSelectActive={regionSelectActive}
         onToggleRegionSelect={() => setRegionSelectActive((active) => !active)}
       />
@@ -677,11 +692,17 @@ export function PaperUnitPdfReader({
 
       <PaperReaderOverlays
         selection={selection}
-        translateSelection={translateSelection}
-        translateCard={translateCard}
-        setTranslateCard={setTranslateCard}
-        setTranslateCardHovered={setTranslateCardHovered}
-        reopenTranslateCard={reopenTranslateCard}
+        onSaveExcerpt={(kind) => {
+          const mark = selection.addHighlight('yellow')
+          if (!mark) return
+          setRegionNotice('')
+          if (kind === 'notes') { void exportAnnotations(mark); return }
+          void promotePaperEvidence(workspaceRoot, unitRelDir, mark.id).then(() => {
+            setParallel(false)
+            setDrawerTab('evidence')
+            setDrawerOpen(true)
+          }).catch((error: unknown) => setRegionNotice(error instanceof Error ? error.message : String(error)))
+        }}
         translateNotice={translateNotice}
         regionNotice={regionNotice}
         translateSettingsOpen={translateSettingsOpen}

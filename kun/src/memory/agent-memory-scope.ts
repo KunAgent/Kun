@@ -87,9 +87,13 @@ export const AgentMemoryOwnershipSchema = z.object({
   locked: z.boolean().default(false), originFingerprint: z.string().max(128).optional(),
   lastOperationId: z.string().max(128).optional()
 }).strict()
+// A namespaced marker in an existing optional field keeps stored records readable
+// across upgrades. It is not a grant; the caller must still prove owner and root.
+export const ROUTINE_MEMORY_PREFIX = 'routine-fact-v1:'
 export const AgentMemoryAccessSchema = z.object({
   agentId: Id, conversationId: Id.optional(), handoffId: Id.optional(), taskId: Id.optional(),
   manage: z.boolean().optional(), excludeCode: z.boolean().optional(), operationId: Id.optional(),
+  routine: z.literal(true).optional(),
   expectedFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   rebuildCodeSummary: z.literal(true).optional(),
   expectedImpact: z.object({ id: Id, extent: z.enum(['record_and_descendants', 'fact_chain']),
@@ -105,6 +109,11 @@ export function agentMemoryVisible(record: Pick<MemoryRecord, 'agentContext'>, a
   if (!agent || owner.agentId !== agent.agentId) return false
   // Conversation management does not inherit recall sharing.
   if (agent.manage) return agent.conversationId === undefined || owner.sourceConversationId === agent.conversationId
+  const routine = owner.originFingerprint?.startsWith(ROUTINE_MEMORY_PREFIX) ?? false
+  if (agent.routine) return routine && !agent.taskId && !agent.handoffId && !owner.sourceTaskId && !owner.sourceHandoffId &&
+    owner.sourceConversationId === agent.conversationId && (!owner.codeProject ||
+      !agent.excludeCode && owner.codeProject === normalizeCodeProject(access.project))
+  if (routine) return false
   if (owner.codeProject !== undefined) {
     return !agent.excludeCode && owner.sourceConversationId === agent.conversationId && owner.codeProject === normalizeCodeProject(access.project) &&
       (!owner.sourceTaskId || owner.sourceTaskId === agent.taskId) && (!owner.sourceHandoffId || owner.sourceHandoffId === agent.handoffId)
@@ -132,10 +141,20 @@ export function agentMemoryScopeSql(where: string[], params: Record<string, unkn
     return
   }
   params.agentConversationId = access.agent.conversationId ?? ''
+  params.agentCodeProject = access.agent.excludeCode ? null : normalizeCodeProject(access.project) ?? null
+  params.routinePrefix = ROUTINE_MEMORY_PREFIX
+  const routine = `instr(coalesce(${field('originFingerprint')}, ''), @routinePrefix) = 1`
+  if (access.agent.routine) {
+    where.push(routine, `${field('sourceConversationId')} = @agentConversationId`,
+      `${field('sourceTaskId')} IS NULL AND ${field('sourceHandoffId')} IS NULL`,
+      `(${field('codeProject')} IS NULL OR ${field('codeProject')} = @agentCodeProject)`)
+    if (access.agent.taskId || access.agent.handoffId) where.push('0 = 1')
+    return
+  }
   params.agentHandoffId = access.agent.handoffId ?? ''
   params.agentTaskId = access.agent.taskId ?? ''
   params.agentProjectRoot = access.project ?? access.workspace ?? ''
-  params.agentCodeProject = access.agent.excludeCode ? null : normalizeCodeProject(access.project) ?? null
+  where.push(`NOT (${routine})`)
   where.push(`((${field('codeProject')} = @agentCodeProject AND ${field('sourceConversationId')} = @agentConversationId
     AND (${field('sourceTaskId')} IS NULL OR ${field('sourceTaskId')} = @agentTaskId)
     AND (${field('sourceHandoffId')} IS NULL OR ${field('sourceHandoffId')} = @agentHandoffId))

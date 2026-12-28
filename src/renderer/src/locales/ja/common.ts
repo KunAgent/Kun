@@ -16,6 +16,7 @@ import agentsGraph from './common/agents-graph.json'
 import sidebar from './common/sidebar.json'
 import commandPalette from './common/command-palette.json'
 import projectBoard from '../en/common/project-board.json'
+import chatTr from './common/chat-translation.json'
 import speak from './common/speak.json'
 import remoteAccess from './common/remote-access.json'
 
@@ -86,6 +87,7 @@ const common = {
   ...sidebar,
   ...commandPalette,
   ...projectBoard,
+  chatTr,
   ...speak,
   ...remoteAccess,
   ...paper,

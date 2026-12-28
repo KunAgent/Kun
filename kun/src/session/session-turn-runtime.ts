@@ -1,4 +1,6 @@
 import { harnessExecutableIdentity } from '../harness/harness-executable-identity.js'
+import { normalizeTurnLimits } from '../loop/turn-limits.js'
+import { SessionTurnDeadline } from './session-turn-deadline.js'
 import { harnessTurnKunPermissionMode } from '../harness/harness-turn-permissions.js'
 import { sessionInstructions } from './session-instructions.js'
 import { isPureCompactSlashCommand } from './native-slash-command.js'
@@ -168,6 +170,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     turnId: string,
     signal: AbortSignal
   ): Promise<TurnRunOutcome> {
+    const started = Date.now()
     const resolved = await resolveSessionTurnContext(this.deps, {
       threadId,
       turnId,
@@ -182,7 +185,26 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     })
     if (!resolved.ok) return resolved.outcome
     const ctx = resolved.ctx
+    const limit = ctx.limits?.maxWallTimeMs ?? normalizeTurnLimits(this.deps.turnLimits).maxWallTimeMs
+    const extension = ctx.thread.extensionBudget?.maxElapsedMs
+    const maxMs = Math.min(limit, extension ?? limit)
+    const deadline = new SessionTurnDeadline(signal, maxMs - (Date.now() - started),
+      this.deps.interruptSettleMs ?? SESSION_INTERRUPT_SETTLE_MS)
+    const timeout = () => this.fail(threadId, turnId, `turn exceeded ${maxMs}ms wall time`,
+      extension !== undefined && extension <= limit ? 'extension_budget_exhausted' : 'turn_wall_time_limit')
+    try {
+      return await this.runSession(threadId, turnId, ctx, deadline, timeout)
+    } finally {
+      deadline.stop()
+    }
+  }
+
+  private async runSession(
+    threadId: string, turnId: string, ctx: SessionTurnContext,
+    deadline: SessionTurnDeadline, timeout: () => Promise<'failed'>
+  ): Promise<TurnRunOutcome> {
     const { definition } = ctx
+    const { signal } = deadline
     const override = this.deps.binaryPath?.(definition.id)
     const requestedCommand = this.deps.readiness?.commandForTurn(threadId, turnId) ?? override ?? definition.launch?.command ?? ''
     const command = this.deps.transport === 'codex-app-server'
@@ -195,6 +217,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       await this.deps.readiness?.validateTurn(threadId, turnId, signal)
       signal.throwIfAborted()
     }
+    const acquired = harnessTurnTiming(threadId, turnId).acquiring()
     const lease = await this.pool
       .acquire(poolKey, () =>
         this.deps.agentFactory.connect({
@@ -233,11 +256,14 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
             error instanceof Error ? error.message : String(error)
           )
         }
-        if (signal.aborted) await this.deps.turns.finishTurn({ threadId, turnId, status: 'aborted' })
+        deadline.stop()
+        if (deadline.expired) await timeout()
+        else if (signal.aborted) await this.deps.turns.finishTurn({ threadId, turnId, status: 'aborted' })
         else await this.failFromError(threadId, turnId, error, true)
         return undefined
       })
-    if (!lease) return signal.aborted ? 'aborted' : 'failed'
+    if (!lease) return signal.aborted && !deadline.expired ? 'aborted' : 'failed'
+    acquired(lease.poolState)
     const agent = lease.agent
 
     if (agent.info.requiresAuthentication) {
@@ -253,14 +279,18 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     let session: HarnessSession
     let kunToolsInstruction: string | undefined
     try {
-      await validateLaunch()
-      const ensured = await this.ensureSession(agent, ctx, signal)
+      await deadline.wait(validateLaunch())
+      const ensured = await deadline.wait(this.ensureSession(agent, ctx, signal), (late) => late.session.detach())
       session = ensured.session
       kunToolsInstruction = ensured.kunToolsInstruction
     } catch (error) {
-      this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
-      this.deps.kunToolsMcp?.revokeTurn(turnId)
-      lease.release()
+      deadline.stop()
+      if (deadline.forced) this.pool.markUnhealthy(poolKey, lease)
+      try {
+        this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
+        this.deps.kunToolsMcp?.revokeTurn(turnId)
+      } finally { lease.release() }
+      if (deadline.expired) return timeout()
       if (signal.aborted) {
         await this.deps.turns.finishTurn({ threadId, turnId, status: 'aborted' })
         return 'aborted'
@@ -272,7 +302,6 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     let sink: KunTimelineTurnSink | undefined
     let trace: Awaited<ReturnType<typeof startDelegatedTrace>> | undefined
     let live: SessionLiveSteering | undefined
-    let interruptTimer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
     let turnDispatched = false
     try {
@@ -328,6 +357,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
 
       const rawEmit = turnSink.emit.bind(turnSink)
       turnSink.emit = (drafts) => {
+        if (signal.aborted) return Promise.resolve()
         for (const draft of drafts) {
           if (draft.kind === 'context_snapshot' && !draft.child && draft.contextWindowTokens > 0) {
             this.modelWindows.observe(definition.id, ctx.model ?? draft.model, draft.contextWindowTokens)
@@ -339,6 +369,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         ? resolveTurnHandoff({
             enabled: this.deps.deterministicHandoff !== false,
             preparation: session.preparation,
+            context: {
+              contextWindowTokens: this.modelWindows.get(definition.id, ctx.model) ?? this.modelWindows.get(definition.id, ctx.wireModel),
+              instructionBlocks: [...ctx.instructionBlocks, kunToolsInstruction ?? '']
+            },
             items: ctx.items,
             currentTurnId: turnId,
             ownerThreadId: threadId,
@@ -383,7 +417,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         typeof session.steer === 'function' && typeof this.deps.turns.openDelegatedSteering === 'function'
         ? new SessionLiveSteering({
             steering: this.deps.turns.openDelegatedSteering(threadId, turnId),
-            steer: (text, images) => session.steer!(text, images),
+            steer: (text, images) => {
+              signal.throwIfAborted()
+              return session.steer!(text, images)
+            },
             resolveEntries: (entries) => resolveSessionGuidanceInput({
               entries, attachmentStore: this.deps.attachmentStore, threadId, workspace: ctx.workspace, imageCapable: this.deps.imageCapable === true
             }),
@@ -391,18 +428,17 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
           })
         : undefined
       const abortHandler = (): void => {
-        void session.interrupt().catch(() => undefined)
-        interruptTimer = setTimeout(() => {
-          this.pool.markUnhealthy(poolKey, lease)
-        }, this.deps.interruptSettleMs ?? SESSION_INTERRUPT_SETTLE_MS)
-        interruptTimer.unref?.()
+        if (turnDispatched && !session.handlesAbortSignal) {
+          try { void session.interrupt().catch(() => undefined) } catch { /* grace timer still applies */ }
+        }
       }
       onAbort = abortHandler
       if (signal.aborted) abortHandler()
       else signal.addEventListener('abort', abortHandler, { once: true })
 
-      await validateLaunch()
+      await deadline.wait(validateLaunch())
       if (skipFreshCompact) {
+        deadline.stop()
         await finishDelegatedTrace(trace, { kind: 'completed', text: '' })
         trace = undefined
         return await completeFreshAcpCompact({ threadId, turnId, itemId: this.deps.ids.next('item'), emitter, turns: this.deps.turns })
@@ -410,17 +446,21 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       harnessTurnTiming(threadId, turnId).requestStarted()
       live?.begin()
       turnDispatched = true
-      let result = await session.runTurn(input, turnSink, signal)
+      let result = await deadline.wait(session.runTurn(input, turnSink, signal))
       // Guidance the engine never received (the run ended first) is answered
       // by a follow-up run of the same turn; admission closes once drained.
-      while (live) {
-        const late = await live.end()
+      while (live && !signal.aborted) {
+        const late = await deadline.wait(live.end())
         if (late.length && result.status === 'completed' && !signal.aborted) {
           harnessTurnTiming(threadId, turnId).requestStarted()
           live.begin()
-          result = await session.runTurn(await live.followUpInput(input, late), turnSink, signal)
+          const followUp = await deadline.wait(live.followUpInput(input, late))
+          signal.throwIfAborted()
+          result = await deadline.wait(session.runTurn(followUp, turnSink, signal))
         } else if (live.sealIfEmpty()) break
       }
+      deadline.stop()
+      if (deadline.expired) signal.throwIfAborted()
       await turnSink.flush()
       await finishDelegatedTrace(
         trace,
@@ -450,15 +490,18 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       }
       return outcome
     } catch (error) {
+      deadline.stop()
+      if (deadline.forced) this.pool.markUnhealthy(poolKey, lease)
       await sink?.flush().catch(() => undefined)
       await finishDelegatedTrace(trace, { kind: 'error', error })
       trace = undefined
+      if (deadline.expired) return timeout()
       if (
         signal.aborted ||
         (error instanceof HarnessTransportError &&
           error.code === 'request_aborted')
       ) {
-        if (turnDispatched) {
+        if (turnDispatched && !deadline.forced) {
           await this.commitBinding(ctx, session).catch(() => undefined)
         }
         await this.deps.turns.finishTurn({ threadId, turnId, status: 'aborted' })
@@ -470,14 +513,17 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       await this.failFromError(threadId, turnId, error, false)
       return 'failed'
     } finally {
-      sink?.dispose()
-      live?.dispose()
-      if (interruptTimer) clearTimeout(interruptTimer)
       if (onAbort) signal.removeEventListener('abort', onAbort)
-      session.detach()
-      this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
-      this.deps.kunToolsMcp?.revokeTurn(turnId)
-      lease.release()
+      try {
+        sink?.dispose()
+        live?.dispose()
+        session.detach()
+      } finally {
+        try {
+          this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
+          this.deps.kunToolsMcp?.revokeTurn(turnId)
+        } finally { lease.release() }
+      }
     }
   }
 
@@ -505,6 +551,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       loadLatestContextSnapshot: () =>
         this.deps.sessionStore.loadLatestContextSnapshot?.(ctx.thread.id, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null)
     })
+    signal.throwIfAborted()
     const preparation = await coordinator.prepare({
       threadId: ctx.thread.id,
       route: {
@@ -528,6 +575,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       allowNativeCapabilityResume: this.deps.transport === 'codex-app-server',
       priorItems: priorItemsForDelegatedTurn(ctx.items, ctx.turn.id)
     })
+    signal.throwIfAborted()
     const clientSurface = resolveTurnClientSurface(ctx.turn)
     const kunTools = this.kunToolServers(ctx)
     const kunToolsInstruction = await resolveSessionKunToolsInstruction({

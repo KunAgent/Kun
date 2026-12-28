@@ -155,6 +155,12 @@ export function AgentProfileForm({ agent: initialAgent, draft, active = true, on
           </select></label>
           <label className="agent-checkbox"><input type="checkbox" checked={memory.readEnabled} onChange={(e) => setMemory({ ...memory, readEnabled: e.target.checked })} />{t('agentsReadMemory')}</label>
           <label className="agent-checkbox"><input type="checkbox" checked={memory.captureEnabled} onChange={(e) => setMemory({ ...memory, captureEnabled: e.target.checked })} />{t('agentsCaptureMemory')}</label>
+          {!agent?.executor ? <label className="agent-checkbox">
+            <input type="checkbox" checked={memory.idleReviewEnabled === true}
+              disabled={!memory.readEnabled || !memory.captureEnabled}
+              onChange={(e) => setMemory({ ...memory, idleReviewEnabled: e.target.checked })} />
+            {t('agentsIdleMemoryReview')}
+          </label> : null}
           <div className="agent-profile-field">
             <AgentPicker label={t('agentsChooseReviewer')} excluded={agent ? [agent.id] : []} onSelect={(value) => { setAdvancedDirty(true); setReviewerId(value.id); setReviewerName(value.name) }} />
             {reviewerId ? <div className="agent-profile-reviewer"><span>{reviewerName || t('agentsReviewerConfigured')}</span> <button type="button" onClick={() => { setAdvancedDirty(true); setReviewerId(undefined); setReviewerName('') }}>{t('roomsCancel')}</button></div> : null}

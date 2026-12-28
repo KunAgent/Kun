@@ -7,13 +7,9 @@ import type {
 } from 'react'
 import { ChevronRight, Command, X } from 'lucide-react'
 import {
-  KubaiListTodo as ListTodo,
   KubaiPanelLeft as PanelLeft,
   KubaiSearch as Search
 } from '../icons/kubai-main-icons'
-import { useTranslation } from 'react-i18next'
-import { triggerDailyNotesEntry, useDailyNotesDockState } from '../../daily-notes/dock-state'
-import { useToastStore } from '../../toast/toast-store'
 import './sidebar-lean-rows.css'
 
 function cx(...parts: Array<string | false | null | undefined>): string {
@@ -24,7 +20,6 @@ type SidebarFrameProps = {
   title: string
   children: ReactNode
   footer?: ReactNode
-  showDailyNotes?: boolean
   hideTitlebarSpacer?: boolean
   onCollapse?: () => void
   className?: string
@@ -62,15 +57,10 @@ export function SidebarFrame({
   title,
   children,
   footer,
-  showDailyNotes = true,
   hideTitlebarSpacer = false,
   onCollapse,
   className
 }: SidebarFrameProps): ReactElement {
-  const { t } = useTranslation('common')
-  const dock = useDailyNotesDockState()
-  const desktopNotes = typeof window !== 'undefined' && typeof window.kunGui?.openDailyNotes === 'function' &&
-    !window.kunGui.isRemoteWeb
   return (
     <aside
       className={cx(
@@ -82,15 +72,6 @@ export function SidebarFrame({
 
       {footer ? (
         <div className="ds-sidebar-footer ds-no-drag mt-2 border-t border-[var(--ds-sidebar-divider)] px-1 pt-3">
-          {showDailyNotes && desktopNotes && <SidebarCommandRow
-            icon={<ListTodo className="h-4 w-4" strokeWidth={1.75} />}
-            label={t('dailyNotes.title')}
-            active={dock.open}
-            onClick={() => void triggerDailyNotesEntry(dock.open ? 'toggle' : 'open').catch(() => useToastStore.getState().publish({
-              id: 'daily-notes-open', tone: 'error', title: t('dailyNotes.openFailed')
-            }))}
-            variant="footer"
-          />}
           {footer}
         </div>
       ) : null}
@@ -327,6 +308,8 @@ type SidebarTreeRowProps = {
   onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void
   title?: string
   ariaLabel?: string
+  /** Set on rows that unfold children. */
+  ariaExpanded?: boolean
   onContextMenu?: (event: ReactMouseEvent<HTMLDivElement>) => void
   onDoubleClick?: () => void
   onMouseEnter?: (event: ReactMouseEvent<HTMLDivElement>) => void
@@ -357,6 +340,7 @@ export function SidebarTreeRow({
   onClick,
   title,
   ariaLabel,
+  ariaExpanded,
   onContextMenu,
   onDoubleClick,
   onMouseEnter,
@@ -448,6 +432,7 @@ export function SidebarTreeRow({
         onDoubleClick={onDoubleClick}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
         className={cx(
           'flex min-w-0 flex-1 text-left disabled:cursor-not-allowed',
           buttonClassName ?? 'items-center gap-2 px-2.5 py-2'

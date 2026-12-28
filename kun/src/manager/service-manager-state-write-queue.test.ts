@@ -25,6 +25,46 @@ function snapshot(): ServiceManagerStateSnapshot {
 }
 
 describe('ManagerStateWriteQueue', () => {
+  it('does not retain timed-out renewal waiters, or acknowledge a durable barrier early', async () => {
+    vi.useFakeTimers()
+    try {
+      let release!: () => void
+      const queue = new ManagerStateWriteQueue('unused', {
+        writer: () => new Promise<void>(resolve => { release = resolve })
+      })
+      queue.enqueue(snapshot())
+      const strict = vi.fn()
+      const barrier = queue.flush().then(strict)
+      const waitForExpiry = queue.flushForRenewal(1000).then(strict)
+      const deferred = Array.from({ length: 256 }, () => queue.flushForRenewal(30_000))
+      await vi.advanceTimersByTimeAsync(26)
+      await Promise.all(deferred)
+      expect(strict).not.toHaveBeenCalled()
+      expect(queue.stats().durableLag).toBe(1)
+      expect(queue['waiters'].size).toBe(2)
+      release()
+      await Promise.all([barrier, waitForExpiry])
+      expect(strict).toHaveBeenCalledTimes(2)
+      expect(queue['waiters'].size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('builds snapshots lazily and clears an early renewal timer immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      let notify!: () => void
+      const state = { onMutation: (fn: () => void) => { notify = fn }, durableSnapshot: vi.fn(snapshot) }
+      const queue = new ManagerStateWriteQueue('unused', { writer: async () => {} })
+      queue.observe(state)
+      for (let i = 0; i < 100; i++) notify()
+      await queue.flushForRenewal(30_000)
+      expect(state.durableSnapshot).toHaveBeenCalledTimes(2)
+      expect(queue.stats().durableLag).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it('coalesces a burst into at most two durable writes', async () => {
     let releaseFirst!: () => void
     let calls = 0

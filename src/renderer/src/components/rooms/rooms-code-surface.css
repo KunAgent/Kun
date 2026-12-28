@@ -20,7 +20,7 @@
   background: var(--ds-bubble-user);
   color: var(--ds-bubble-user-fg);
 }
-.rooms-workspace[data-room-surface='agent-chat'] .rooms-message-row:not(.rooms-message-user):not(.rooms-message-system) .rooms-message-bubble {
+.rooms-workspace[data-room-surface='agent-chat'] .rooms-message-row:where(:not(.rooms-message-user):not(.rooms-message-system)) .rooms-message-bubble {
   border-radius: 6px 16px 16px 16px;
 }
 /* Header and composer icons follow the Code top bar: 16px, 1.75 stroke. */

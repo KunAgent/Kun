@@ -19,7 +19,7 @@ import {
 } from './schedule-runtime-helpers'
 import { selectWorkflowTrigger } from './workflow-graph-planner'
 import { WorkflowRunCoordinator } from './workflow-run-coordinator'
-import { WorkflowScheduler } from './workflow-scheduler'
+import { reportSchedulerError, WorkflowScheduler } from './workflow-scheduler'
 import {
   safeJson,
   type InterpScope,
@@ -92,7 +92,8 @@ export class WorkflowRuntime {
     this.deps = deps
     this.scheduler = new WorkflowScheduler({
       intervalMs: SCHEDULER_INTERVAL_MS,
-      tick: () => this.tick()
+      tick: () => this.tick(),
+      onError: (error) => reportSchedulerError(deps.logError, 'workflow', 'poll', error)
     })
     this.nodeExecution = new WorkflowNodeExecutionService(deps, this.runCoordinator)
     this.webhookServer = new WorkflowWebhookServer({
@@ -122,6 +123,7 @@ export class WorkflowRuntime {
     this.syncPowerSaveBlocker(settings)
     this.webhookServer.sync(settings)
     void this.ensureNextRuns(settings)
+      .catch((error) => reportSchedulerError(this.deps.logError, 'workflow', 'sync', error))
   }
 
   stop(): Promise<void> {
@@ -468,9 +470,11 @@ export class WorkflowRuntime {
     // registry credentials here re-read (and rewrote) the registry twice per
     // 30 s tick while idle; execution resolves them when a run starts.
     const settings = await this.deps.store.load()
-    if (!settings.workflow.enabled) return
+    if (this.stopping || !settings.workflow.enabled) return
     await this.ensureNextRuns(settings)
+    if (this.stopping) return
     const fresh = await this.deps.store.load()
+    if (this.stopping || !fresh.workflow.enabled) return
     const now = Date.now()
     for (const workflow of fresh.workflow.workflows) {
       if (!workflow.enabled || this.runCoordinator.isRunning(workflow.id)) continue
@@ -518,7 +522,7 @@ export class WorkflowRuntime {
       if (!changed) return current
       return { ...current, workflow: { ...current.workflow, workflows } }
     })
-    this.syncPowerSaveBlocker(saved)
+    if (!this.stopping) this.syncPowerSaveBlocker(saved)
   }
 
   private updateWorkflow(

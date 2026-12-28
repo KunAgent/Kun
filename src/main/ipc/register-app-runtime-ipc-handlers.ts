@@ -96,7 +96,10 @@ import {
   cancelPromptOptimization,
   optimizePrompt
 } from '../services/prompt-optimization-service'
+import { cancelObservation, observeLesson } from '../services/learning-observer-service'
 import { cancelComposerPrediction, predictComposerMessage } from '../services/composer-prediction-service'
+import { cancelChatTranslation, translateChat } from '../services/chat-translation-service'
+import { CHAT_TRANSLATION_MAX_CHARS } from '../../shared/chat-translation'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
@@ -194,13 +197,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return body
   })
 
-  const quotaListPayloadSchema = z.object({
-    forceRefresh: z.boolean().optional(),
-    providerId: ProviderQuotaTargetIdSchema.optional()
-  }).strict().optional()
+  const quotaListPayloadSchema = z.union([
+    z.object({ forceRefresh: z.boolean().optional(), providerId: ProviderQuotaTargetIdSchema.optional() }).strict(),
+    z.object({ cachedOnly: z.literal(true) }).strict()
+  ]).optional()
   handleTrusted('provider:quota:list', async (_, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('provider:quota:list', quotaListPayloadSchema, payload)
+    if (request && 'cachedOnly' in request) return requestRuntimeProviderQuotas(runtimeRequest, false, undefined, true)
     const result = await requestRuntimeProviderQuotas(runtimeRequest, request?.forceRefresh === true, request?.providerId)
     // Only complete snapshots can schedule global allowance reminders.
     if (request?.providerId === undefined) observeProviderQuotasForReminders(result)
@@ -306,6 +310,12 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return { dataUrl: await providerIconDataUrl(request.iconId) }
   })
 
+  handleTrusted('learning:observe', (event, payload: unknown) =>
+    observeLesson(event.sender.id, payload, () => store.load()))
+  handleTrusted('learning:cancel', (event, payload: unknown) => {
+    if (typeof payload === 'string') cancelObservation(event.sender.id, payload)
+  })
+
   handleTrusted('composer:predict', (event, payload: unknown) => {
     const request = composerPredictionPayloadSchema.safeParse(payload)
     if (!request.success) return { suggestion: null }
@@ -316,6 +326,23 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   handleTrusted('composer:predict-cancel', (event, payload: unknown) => {
     const { requestId } = parseIpcPayload('composer:predict-cancel', composerPredictionCancelPayloadSchema, payload)
     cancelComposerPrediction(event.sender.id, requestId)
+  })
+
+  const translationId = z.object({ requestId: z.string().trim().min(1).max(128) }).strict()
+  const translationPayload = translationId.extend({
+    expectedRoute: z.string().min(1).max(2048),
+    target: z.enum(['zh', 'en']),
+    kind: z.enum(['draft', 'polish', 'selection', 'paragraph']),
+    text: z.string().min(1).max(CHAT_TRANSLATION_MAX_CHARS),
+    context: z.string().max(600).optional()
+  })
+  handleTrusted('chat:translate', (event, payload: unknown) => {
+    const request = parseIpcPayload('chat:translate', translationPayload, payload)
+    return translateChat(event.sender.id, request, () => store.load())
+  })
+  handleTrusted('chat:translate-cancel', (event, payload: unknown) => {
+    const { requestId } = parseIpcPayload('chat:translate-cancel', translationId, payload)
+    cancelChatTranslation(event.sender.id, requestId)
   })
 
   handleTrusted('prompt:optimize', async (_, payload: unknown) => {
@@ -573,12 +600,42 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   )
 
   handleTrusted('personal-agent:im', async (_, payload: unknown) => {
-    const { imControlSchema } = await import('../personal-im-commands')
-    const request = z.object({ action: z.enum(['start', 'poll', 'cancel', 'status', 'disconnect']),
-      roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128),
-      attemptId: z.string().uuid().optional(), isLark: z.boolean().optional() }).strict().or(imControlSchema).or(z.object({ action: z.literal('progress'), connectionId: z.string().uuid(), roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128), progress: z.boolean() }).strict()).or(z.object({ action: z.literal('targets') }).strict()).parse(payload)
+    const [{ imControlSchema }, { directImCard, telegramTokenPattern }] = await Promise.all([
+      import('../personal-im-commands'),
+      import('../../shared/personal-agent-im')
+    ])
+    const baseActionSchema = z.object({
+      action: z.enum(['start', 'poll', 'cancel', 'status', 'disconnect']),
+      roomId: z.string().min(1).max(128),
+      cardId: z.string().min(1).max(128),
+      attemptId: z.string().uuid().optional(),
+      isLark: z.boolean().optional()
+    }).strict().refine(
+      (value) => value.action !== 'start' || directImCard.exec(value.cardId)?.[1] !== 'telegram'
+    )
+    const startTelegramSchema = z.object({
+      action: z.literal('startTelegram'),
+      roomId: z.string().min(1).max(128),
+      cardId: z.string().regex(directImCard).refine((id) => directImCard.exec(id)?.[1] === 'telegram'),
+      botToken: z.string().regex(telegramTokenPattern)
+    }).strict()
+    const progressSchema = z.object({
+      action: z.literal('progress'),
+      connectionId: z.string().uuid(),
+      roomId: z.string().min(1).max(128),
+      cardId: z.string().min(1).max(128),
+      progress: z.boolean()
+    }).strict()
+    const targetsSchema = z.object({ action: z.literal('targets') }).strict()
+    const parsed = baseActionSchema
+      .or(startTelegramSchema)
+      .or(imControlSchema)
+      .or(progressSchema)
+      .or(targetsSchema)
+      .safeParse(payload)
+    if (!parsed.success) throw new Error('Invalid personal-agent:im request')
     const service = getClawRuntime()?.personalIm
-    return service ? service.handle(request) : { status: 'error', message: 'Keep the Kun desktop open to connect IM' }
+    return service ? service.handle(parsed.data) : { status: 'error', message: 'Keep the Kun desktop open to connect IM' }
   })
 
   handleTrusted(

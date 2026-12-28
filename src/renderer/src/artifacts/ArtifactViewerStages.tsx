@@ -165,6 +165,7 @@ export function DesignStage({ artifact, screens, loading, selectedId, onSelect }
 }): ReactElement {
   const { t } = useTranslation('common')
   const [scaleIndex, setScaleIndex] = useState(1)
+  const [expandedPath, setExpandedPath] = useState<string | null>(null)
   const scale = SCREEN_SCALES[scaleIndex]
   const width = Math.round(1280 * scale)
   const height = Math.round(800 * scale)
@@ -183,20 +184,44 @@ export function DesignStage({ artifact, screens, loading, selectedId, onSelect }
           {screens.map((screen) => {
             const selected = screen.id === selectedId
             return (
-              <button key={screen.id} type="button" onClick={() => onSelect(screen.id)} aria-pressed={selected}
-                className="ds-no-drag flex flex-col gap-2 text-left">
-                <span className={`max-w-full truncate text-[12.5px] ${selected ? 'font-semibold text-accent' : 'text-ds-muted'}`} style={{ width }}>{screen.title}</span>
-                <span className={`block overflow-hidden rounded-md bg-white shadow-[0_1px_3px_rgba(24,24,27,0.12)] ${selected ? 'outline outline-2 outline-offset-[3px] outline-accent' : ''}`} style={{ width, height }}>
-                  <span className="pointer-events-none block h-full w-full">
-                    <DesignHtmlPreviewHost workspaceRoot={artifact.workspaceRoot} relativePath={screen.relativePath} enabled
-                      partition={`kun-artifact-screen-${screen.id.replace(/[^a-z0-9_-]/gi, '-').slice(0, 60)}`} zoom={scale} mountWhileSkeleton>
-                      {({ state, renderWebview }) => state.webviewUrl
-                        ? renderWebview({ className: 'h-full w-full border-0 bg-white', style: { height: '100%', width: '100%' }, title: screen.title })
-                        : <span className="flex h-full items-center justify-center"><Loader2 className="h-4 w-4 animate-spin text-ds-muted" aria-hidden /></span>}
-                    </DesignHtmlPreviewHost>
-                  </span>
-                </span>
-              </button>
+              <DesignHtmlPreviewHost key={screen.id} workspaceRoot={artifact.workspaceRoot} relativePath={screen.relativePath} allow3d
+                partition={`kun-artifact-screen-${screen.id.replace(/[^a-z0-9_-]/gi, '-').slice(0, 60)}`} zoom={scale} mountWhileSkeleton>
+                {({ state, renderWebview }) => {
+                  const expanded = state.is3d && (screens.length === 1 || expandedPath === screen.relativePath)
+                  const content = state.webviewUrl
+                    ? renderWebview({ className: 'h-full w-full border-0 bg-white', style: { height: '100%', width: '100%' }, title: screen.title, interactive3d: expanded })
+                    : <span className="flex h-full items-center justify-center">{state.error || <Loader2 className="h-4 w-4 animate-spin text-ds-muted" aria-hidden />}</span>
+                  if (expanded) {
+                    return (
+                      <div className="ds-no-drag absolute inset-0 z-20 flex flex-col bg-ds-card" data-artifact-model={screen.id}>
+                        <div className="flex items-center gap-3 border-b border-ds-border px-4 py-2 text-[13px]">
+                          {screens.length > 1 && <button type="button" className="text-accent" onClick={() => setExpandedPath(null)}>{t('back')}</button>}
+                          <span className="min-w-0 flex-1 truncate font-medium">{screen.title}</span>
+                          <button type="button" className="shrink-0 text-accent" onClick={() => void openDesignCanvas(artifact)}>{t('artifactsOpenCanvas')}</button>
+                        </div>
+                        <div className="min-h-0 flex-1">{content}</div>
+                      </div>
+                    )
+                  }
+                  return (
+                    <button type="button" aria-pressed={selected} className="ds-no-drag flex flex-col gap-2 text-left"
+                      onClick={(event) => {
+                        onSelect(screen.id)
+                        if (state.is3d) {
+                          event.currentTarget.closest('[data-artifact-stage]')?.scrollTo(0, 0)
+                          setExpandedPath(screen.relativePath)
+                        }
+                      }}>
+                      <span className={`max-w-full truncate text-[12.5px] ${selected ? 'font-semibold text-accent' : 'text-ds-muted'}`} style={{ width }}>
+                        {state.is3d && <span className="mr-2 text-accent">{t('designModelView')}</span>}{screen.title}
+                      </span>
+                      <span className={`pointer-events-none block overflow-hidden rounded-md bg-white shadow-[0_1px_3px_rgba(24,24,27,0.12)] ${selected ? 'outline outline-2 outline-offset-[3px] outline-accent' : ''}`} style={{ width, height }}>
+                        {content}
+                      </span>
+                    </button>
+                  )
+                }}
+              </DesignHtmlPreviewHost>
             )
           })}
         </div>

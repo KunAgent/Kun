@@ -17,6 +17,7 @@ vi.mock('../agent/registry', () => ({
 }))
 
 import { createMaintenanceActions } from './chat-store-maintenance-actions'
+import { composerDraftFor, forgetThreadComposerDraft, threadHasComposerDraft } from './composer-drafts'
 
 class MemoryStorage implements BrowserStorageLike {
   private readonly values = new Map<string, string>()
@@ -153,13 +154,21 @@ describe('chat-store deleteThread responsiveness', () => {
     }
     const actions = createMaintenanceActions({ set, get: () => state, sseAbortRef })
 
+    const draftA = composerDraftFor('thread:thr_a')
+    draftA.setState({ text: 'delete only this draft' })
     const deleting = actions.deleteThread('thr_a')
+    expect(threadHasComposerDraft('thr_a')).toBe(true)
     // User switches to thread B while deleteThread('thr_a') is in flight.
     state.activeThreadId = 'thr_b'
+    composerDraftFor('thread:thr_b').setState({ text: 'keep this draft' })
     sseAbortRef.current = threadBStream
     resolveDelete()
     await deleting
 
+    draftA.setState({ text: 'late callback' })
+    expect(threadHasComposerDraft('thr_a')).toBe(false)
+    expect(composerDraftFor('thread:thr_b').getState().text).toBe('keep this draft')
+    forgetThreadComposerDraft('thr_b')
     expect(state.activeThreadId).toBe('thr_b')
     expect(threadBStream.signal.aborted).toBe(false)
     expect(sseAbortRef.current).toBe(threadBStream)

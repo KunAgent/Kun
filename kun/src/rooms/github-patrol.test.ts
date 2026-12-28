@@ -78,6 +78,7 @@ it('runs an approved private-chat patrol through restart, ignore and one approve
     expect(await patrols.propose(primary, 'user-compose', proposal.draft)).toEqual(draft)
     const messages = () => store.list<RoomMessage>('message', { roomId: primary, limit: 100 })
     const notices = async () => (await messages()).filter(row => row.value.presentationKind === 'github_patrol_event')
+    const alerts = async () => (await messages()).map(row => row.value.body).filter(body => body.includes('巡检未完成') || body.includes('巡检已恢复'))
     const saved = () => patrols.entry(primary, draft.id)
     const act = async (action: Parameters<GitHubPatrols['act']>[3], config?: unknown) =>
       patrols.act(primary, draft.id, (await saved()).revision, action, config)
@@ -104,6 +105,8 @@ it('runs an approved private-chat patrol through restart, ignore and one approve
       { id: 51, run_attempt: 1, display_title: 'Unit tests failed', updated_at: '2026-07-06T00:59:01Z' })
     failure = 'sharing_required'; await tickAt('2026-07-06T01:00:00Z')
     expect((await saved()).last?.status).toBe('permission')
+    expect(await alerts()).toEqual([expect.stringContaining('Actions: read')])
+    patrols = newPatrols() // failure suppression is persisted, not held by the tick loop
     failure = 'network_error'; await tickAt('2026-07-07T01:00:00Z')
     expect((await saved()).last?.status).toBe('network')
     failure = 'github_unavailable'; await tickAt('2026-07-08T01:00:00Z')
@@ -111,7 +114,14 @@ it('runs an approved private-chat patrol through restart, ignore and one approve
     failure = undefined; repoId = 99; await tickAt('2026-07-09T01:00:00Z')
     expect((await saved()).watermark).toBe(watermark)
     expect((await saved()).last?.status).toBe('permission')
+    expect(await alerts()).toHaveLength(1)
+    expect((await saved()).incidentAt).toBe('2026-07-06T01:00:00.000Z')
     repoId = 11; await tickAt('2026-07-10T01:00:00Z')
+    expect(read.mock.calls.at(-1)?.[3]).toEqual({ from: watermark! - 300_000, to: now })
+    expect(await alerts()).toHaveLength(2)
+    expect(await alerts()).toContain('octo/demo · CI 巡检已恢复，补查发现 2 条新事件。')
+    expect((await saved()).incidentAt).toBeUndefined()
+    expect((await saved()).history?.map(item => item.status)).toEqual(['new', 'permission', 'query', 'network', 'permission', 'quiet'])
     const rows = await store.list<PatrolEvent>('github_patrol_event', { roomId: primary })
     expect(rows).toHaveLength(2)
     expect(await notices()).toHaveLength(2)
@@ -138,6 +148,8 @@ it('runs an approved private-chat patrol through restart, ignore and one approve
     expect(revised.nextAt).toBe('2026-07-13T10:30:00.000Z')
     await tickAt(revised.nextAt!)
     expect(await notices()).toHaveLength(2)
+    expect(await alerts()).toHaveLength(2)
+    expect((await saved()).history?.[0]).toMatchObject({ status: 'quiet', count: 0 })
     expect((await patrols.decide(primary, ignored.id, 'handoff')).status).toBe('ignored')
     const linkId = (await patrols.decide(primary, handed.id, 'handoff')).linkId!
     expect((await patrols.decide(primary, handed.id, 'handoff')).linkId).toBe(linkId)
@@ -158,10 +170,74 @@ it('runs an approved private-chat patrol through restart, ignore and one approve
     expect((await messages()).filter(row => row.value.workbenchLinkId === linkId)).toHaveLength(2)
     expect(await store.list('message', { roomId: 'different-chat' })).toHaveLength(0)
     expect((await store.get<Room>('room', primary))?.value.conversationKind).toBe('user_agent')
+    failure = 'network_error'
+    for (let i = 0; i < 2; i++) await tickAt((await saved()).nextAt!)
+    expect((await alerts()).filter(body => body.includes('网络连接失败'))).toHaveLength(1)
+    failure = undefined
+    for (let i = 0; i < 5; i++) await tickAt((await saved()).nextAt!)
+    expect(await alerts()).toHaveLength(4)
+    expect(await alerts()).toContain('octo/demo · CI 巡检已恢复，补查发现 0 条新事件。')
+    const history = (await saved()).history!
+    expect(history).toHaveLength(12)
+    expect(history[0]).toEqual((await saved()).last)
+    expect(history.at(-1)?.at).toBe('2026-07-07T01:00:00.000Z')
   } finally {
     if (store !== f.store) await store.close()
     await f.cleanup()
   }
+})
+
+it('runs 30 interval rules without drift or duplicate events and pages into another chat', async () => {
+  const f = await workbenchFixture()
+  try {
+    const { store, room } = f
+    const start = Date.parse('2026-07-03T00:02:03.456Z')
+    const iso = (minutes: number) => new Date(start + minutes * 60_000).toISOString()
+    const own = { ...room, members: [{ ...room.members[0], participantAgentId: KUN_PATROL_AGENT }] }
+    await store.commit({ requestId: 'seed-rules', checks: [
+      { kind: 'room', id: room.id, expectedRevision: (await store.get('room', room.id))!.revision },
+      { kind: 'room', id: 'second', expectedRevision: null },
+      { kind: 'agent_identity', id: KUN_PATROL_AGENT, expectedRevision: null }
+    ], puts: [
+      { kind: 'room', id: room.id, roomId: room.id, value: own },
+      { kind: 'room', id: 'second', roomId: 'second', value: { ...own, id: 'second' } },
+      { kind: 'agent_identity', id: KUN_PATROL_AGENT, value: AgentIdentitySchema.parse({ id: KUN_PATROL_AGENT,
+        schemaVersion: 1, name: '小 Kun', revision: 0, createdAt: iso(0), updatedAt: iso(0) }) }
+    ] })
+    let now = start
+    const issue = { key: 'issue:1', number: 1, title: 'fixture', url: 'https://github.com/octo/demo/issues/1' }
+    const read = vi.fn<PatrolRead>(async (_, __, ___, window) => ({ repositoryId: 42, events: window ? [issue, issue] : [] }))
+    const patrols = new GitHubPatrols(store, read, f.bridge, () => now)
+    const config = (every: string) => ({ repository: 'octo/demo', check: 'issues', schedule: { every, time: '09:00', timeZone: 'UTC' } })
+    const periods = ['quarterHour', 'halfHour', 'hour']
+    for (let i = 0; i <= 30; i++) {
+      const id = i === 30 ? 'second' : room.id
+      const rule = await patrols.propose(id, `rule-${i}`, config(periods[i % 3]))
+      const active = await patrols.act(id, rule.id, rule.revision, 'confirm')
+      expect(active.nextAt).toBe(iso([15, 30, 60][i % 3]))
+    }
+    await expect(patrols.propose(room.id, 'overflow', config('hour'))).rejects.toThrow('上限')
+    expect(await patrols.list(room.id)).toHaveLength(30)
+    read.mockClear()
+    now = start + 900_000 - 1
+    await patrols.tick()
+    expect(read).not.toHaveBeenCalled()
+    now = Date.parse(iso(15))
+    await patrols.tick()
+    expect(read).toHaveBeenCalledTimes(11)
+    read.mockClear()
+    now = Date.parse(iso(62))
+    await patrols.tick(); await patrols.tick()
+    expect(read).toHaveBeenCalledTimes(31)
+    for (const rule of await patrols.list(room.id)) {
+      expect(rule.nextAt).toBe(iso(rule.schedule.every === 'quarterHour' ? 75 : rule.schedule.every === 'halfHour' ? 90 : 120))
+      expect(rule.last).toMatchObject({ status: 'quiet', count: 0 })
+    }
+    for (const roomId of [room.id, 'second']) {
+      expect(await store.list('github_patrol_event', { roomId })).toHaveLength(1)
+      expect((await store.list<RoomMessage>('message', { roomId })).filter(row => row.value.presentationKind === 'github_patrol_event')).toHaveLength(1)
+    }
+  } finally { await f.cleanup() }
 })
 
 it('reads new issues and excludes pull requests and old issues', async () => {

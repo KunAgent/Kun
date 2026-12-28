@@ -163,6 +163,7 @@ export function createWriteDocumentSession(input: Partial<WriteDocumentSession> 
     spreadsheetCommitRevision: input.spreadsheetCommitRevision ?? 0,
     spreadsheetSourceSha256: input.spreadsheetSourceSha256 ?? input.officePreview?.sourceSha256 ?? '',
     fileSize: input.fileSize ?? 0,
+    fileEncoding: input.fileEncoding,
     fileTruncated: input.fileTruncated ?? false,
     fileError: input.fileError ?? null,
     fileLoading: input.fileLoading ?? false,
@@ -210,7 +211,7 @@ export function projectFocusedDocument(
       activeWhiteboardId: boardId,
       fileContent: '', imageDataUrl: '', imageMimeType: '', pdfDataBase64: '', pdfMimeType: '',
       pdfMtimeMs: 0, fileSize: 0, fileTruncated: false, fileError: null, fileLoading: false,
-      saveStatus: 'saved', persistedContent: '', pendingAgentReview: null, reviewActive: false,
+      saveStatus: 'saved', persistedContent: '', fileEncoding: undefined, pendingAgentReview: null, reviewActive: false,
       contentRevision: 0, selection: emptySelection(), quotedSelections: [], recentEdits: [], previewMode: 'rich'
     }
   }
@@ -233,6 +234,7 @@ export function projectFocusedDocument(
       fileLoading: false,
       saveStatus: 'saved',
       persistedContent: '',
+      fileEncoding: undefined,
       pendingAgentReview: null,
       reviewActive: false,
       contentRevision: 0,
@@ -260,6 +262,7 @@ export function projectFocusedDocument(
     documentEpoch: document.documentEpoch,
     contentRevision: document.contentRevision,
     persistedContent: document.persistedContent,
+    fileEncoding: document.fileEncoding,
     pendingAgentReview: document.pendingAgentReview,
     reviewActive: document.reviewActive,
     selection: document.selection,
@@ -291,6 +294,7 @@ export function captureFocusedDocument(state: WriteWorkspaceState): Record<strin
     documentEpoch: state.documentEpoch,
     contentRevision: state.contentRevision,
     persistedContent: state.persistedContent,
+    fileEncoding: state.fileEncoding,
     pendingAgentReview: state.pendingAgentReview,
     reviewActive: state.reviewActive,
     selection: state.selection,
@@ -313,7 +317,7 @@ export function defaultWriteViewModeForPath(path: string): WritePreviewMode {
  * view (`'rich'`); `'plain'` maps to the plain-text editor.
  */
 export function normalizeWriteViewMode(value: unknown): WritePreviewMode {
-  return value === 'plain' ? 'plain' : 'rich'
+  return value === 'read' || value === 'plain' ? value : 'rich'
 }
 
 export type WriteEditorSurface = 'document' | 'plain'
@@ -384,7 +388,7 @@ export function layoutStorageKey(workspaceRoot: string): string {
 }
 
 function validMode(value: unknown): value is WritePreviewMode {
-  return value === 'rich' || value === 'source' || value === 'live' || value === 'preview' || value === 'plain'
+  return value === 'read' || value === 'rich' || value === 'source' || value === 'live' || value === 'preview' || value === 'plain'
 }
 
 function normalizeStoredTab(value: unknown, workspaceRoot: string): WriteEditorTab | null {

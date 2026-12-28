@@ -30,6 +30,8 @@ export type AgentMemoryCandidate = {
   factKey?: string; normalizedValue?: string;
   changeKind?: 'create' | 'reinforce' | 'correct' | 'supersede' | 'review' | 'noop';
   codeImport?: { id: string; project: string; threadId: string; turnId: string; itemId: string; digest: string };
+  /** Every input revision used by an evidence-backed review, including the target. */
+  tidyUpInputs?: Array<{ id: string; fingerprint: string }>
   /** Original capture isolation; absent on legacy records, never infer a broader scope. */
   captureScope?: { conversationId: string; taskId?: string; handoffId?: string };
   runId: string; sourceMessageIds: string[]; memoryId?: string; reason?: string; scrubFailure?: AgentMemoryScrubFailure

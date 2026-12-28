@@ -1,4 +1,5 @@
 import type {
+  CanvasBrowserRoute,
   BrowserUseActionInput,
   BrowserUseKunApprovalGrantDraft,
   BrowserUseKunApprovalMode,
@@ -16,6 +17,7 @@ export interface BrowserController {
   execute(input: {
     threadId: string
     turnId: string
+    canvas?: CanvasBrowserRoute
     action: BrowserUseActionInput
     kunApprovalMode?: BrowserUseKunApprovalMode
     kunApprovalGrant?: BrowserUseKunApprovalGrantDraft

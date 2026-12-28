@@ -37,6 +37,7 @@ export type RoundToolProviderMetadata = Readonly<{
 }>
 
 export type RoundOutcomeInput = Readonly<{
+  codeModeMethods?: readonly import('../codemode/runtime.js').Method[]
   threadId: string
   turnId: string
   streamed: ModelRoundStreamResult
@@ -49,8 +50,11 @@ export type RoundOutcomeInput = Readonly<{
   modelProviderId?: string
   modelReasoningEffort?: string
   sourceResultBudgetTokens?: number
+  investigationOnly?: boolean
   /** The request advertised no tools and must not execute provider-emitted calls. */
   toolCallsDisabled?: boolean
+  /** A bounded retrieval synthesis, not a repeat-loop recovery. */
+  fastContextSynthesis?: boolean
   toolProviderMetadata: ReadonlyMap<string, RoundToolProviderMetadata>
   toolKinds: ReadonlyMap<string, ToolCallLike['toolKind'] | undefined>
   toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>
@@ -58,6 +62,7 @@ export type RoundOutcomeInput = Readonly<{
 }>
 
 export type RoundOutcomeCoordinatorDeps = {
+  steering?: Pick<import('./steering-queue.js').SteeringQueue, 'peek' | 'hasDurablePending'>
   sessionStore: Pick<SessionStore, 'loadItems'>
   turns: Pick<TurnService, 'applyItem' | 'updateItem' | 'getTurn' | 'updateTurnMetadata'>
   events: Pick<RuntimeEventRecorder, 'record'>

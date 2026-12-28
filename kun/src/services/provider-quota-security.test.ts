@@ -41,6 +41,23 @@ describe('quota credential and account ownership', () => {
     current = { ...current, authProfile: { mode: 'adapter', prefix: 'Bearer ', scope: { hosts: ['api.deepseek.com'], purposes: ['inference'] } } }
     expect((await service.list()).entries[0].status).toBe('unsupported'); expect(requests).toBe(2)
   })
+  it('does not promote current or stale Go metrics to routing observations', async () => {
+    const updatedAt = new Date().toISOString()
+    const metrics = [{ id: 'weekly', label: 'Weekly', unit: 'percent', usedPercent: 100 }]
+    const lookup = createProviderQuotaRoutingLookup({ providerIds: () => ['work', 'legacy'], generation: () => 1,
+      service: { list: async () => ({ refreshedAt: updatedAt, entries: [
+        { providerId: 'work', providerName: 'A', presetId: 'opencode-go', status: 'available', updatedAt, metrics },
+        { providerId: 'legacy', providerName: 'B', source: 'OpenCode Go subscription usage', status: 'error', stale: true, updatedAt, metrics }
+      ] }) }
+    })
+    try {
+      await lookup.refresh()
+      expect(lookup.get('work')).toBeUndefined()
+      expect(lookup.get('legacy')).toBeUndefined()
+    } finally {
+      lookup.stop()
+    }
+  })
   it('keeps a valid stale observation usable for routing only until its reset or age limit', async () => {
     const start = 1_900_000_000_000
     let clock = start + 60_000

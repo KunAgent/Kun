@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 import { KUN_DEFAULT_AGENT_ID } from '../contracts/agent-identities.js'
 import type { Room } from '../contracts/rooms.js'
 import type { ThreadRecord } from '../contracts/threads.js'
+import { isBoundGmailSensitiveHistory } from '../gmail/thread-data-state.js'
 import { normalizeCodeProject } from '../memory/agent-memory-scope.js'
 import { MemoryNotFoundError } from '../memory/memory-not-found-error.js'
 import type { RoomRuntime } from '../rooms/room-runtime.js'
@@ -70,7 +71,8 @@ function eligible(thread: ThreadRecord, root: string) {
     !thread.historyRefId && !thread.parentThreadId && !thread.forkedFromThreadId && !thread.remoteFork &&
     !thread.additionalWorkspaces?.length && !thread.queueControl && (!thread.goal || thread.goal.status === 'complete') &&
     normalizeCodeProject(thread.workspace) === root && thread.turns.at(-1)?.status === 'completed' &&
-    !thread.turns.some((turn) => turn.status === 'queued' || turn.status === 'running' || turn.admissionPending)
+    !thread.turns.some((turn) => turn.status === 'queued' || turn.status === 'running' || turn.admissionPending ||
+      turn.imContext || turn.clientSurface === 'im')
 }
 
 export async function readCodeThread(rooms: RoomRuntime, root: string, id: string) {
@@ -79,8 +81,10 @@ export async function readCodeThread(rooms: RoomRuntime, root: string, id: strin
     const metadata = await store.getMetadata(id)
     if (!metadata || metadata.id !== id || !eligible(metadata, root)) throw new MemoryNotFoundError()
   }
+  if (await isBoundGmailSensitiveHistory(store, id)) throw new MemoryNotFoundError()
   const thread = await store.get(id)
-  if (!thread || thread.id !== id || !eligible(thread, root)) throw new MemoryNotFoundError()
+  if (!thread || thread.id !== id || !eligible(thread, root) ||
+    await isBoundGmailSensitiveHistory(store, id, thread.turns.flatMap(turn => turn.items))) throw new MemoryNotFoundError()
   return thread
 }
 
@@ -98,6 +102,7 @@ export async function codePicker(rooms: RoomRuntime, roots: Map<string, string>,
       if (!root || !projectId || summary.status !== 'idle' || !(Date.parse(summary.updatedAt) >= since)) continue
       const thread = await (store.getMetadata?.(summary.id) ?? store.get(summary.id))
       if (!thread || thread.id !== summary.id || !eligible(thread, root) || !(Date.parse(thread.updatedAt) >= since)) continue
+      if (await isBoundGmailSensitiveHistory(store, thread.id)) continue
       threads.push({ id: thread.id, title: safeCodeLabel(thread.title, 'Code'), projectId, updatedAt: thread.updatedAt })
     }
     cursor = page.nextCursor

@@ -12,6 +12,7 @@ import type { ComposerFileReference } from '../chat/FloatingComposer'
 import type { ComposerAttachmentScope } from '../workbench-composer-attachments'
 import type { RightPanelMode } from '../chat/WorkbenchTopBar'
 import type { RequestAutoPlanBuild } from '../../plan/use-auto-plan-build-controller'
+import type { WorkPromptSubmit } from '../../write/work-session-actions'
 import type { ScheduledSendSelection } from '../chat/ScheduledSendPopover'
 
 export type PlanTurnOverrides = Pick<
@@ -20,7 +21,10 @@ export type PlanTurnOverrides = Pick<
   | 'agentSurface'
   | 'attachments'
   | 'clientRequestId'
+  | 'termReference'
   | 'displayText'
+  | 'expectedThreadId'
+  | 'submissionGuard'
   | 'fileReferences'
   | 'guiPlan'
   | 'model'
@@ -116,5 +120,5 @@ export function resolveClawComposerModelByIndex(
 
 export type WorkbenchComposerSubmitController = {
   handleSend: (schedule?: ScheduledSendSelection) => void
-  sendWritePrompt: (value: string) => void
+  sendWritePrompt: WorkPromptSubmit
 }

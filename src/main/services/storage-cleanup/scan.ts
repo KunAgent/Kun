@@ -1,5 +1,6 @@
+import { assertLegacyIndex, assertLegacyStoreRoot } from '../../../../kun/src/shared/native-store-boundary.js'
 import { lstat, readdir } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import type {
   StorageManualItem,
   StorageUsageCategory,
@@ -45,6 +46,15 @@ export function isMigrationBackupName(name: string): boolean {
 /** Backups only become removable once the migration that made them has settled. */
 export const MIGRATION_BACKUP_MIN_AGE_DAYS = 30
 
+// A name and an old mtime are not proof of a disposable legacy backup.
+// Also recognize a renamed standalone database by its SQLite application id.
+export async function assertLegacyBackup(path: string): Promise<void> {
+  const info = await lstat(path)
+  if (info.isDirectory()) assertLegacyStoreRoot(path)
+  else if (info.isFile()) assertLegacyIndex(dirname(path), path)
+  else throw new Error('Not a regular backup')
+}
+
 export async function listMigrationBackups(paths: StorageCleanupPaths, now = new Date()): Promise<string[]> {
   const found: string[] = []
   const cutoff = now.getTime() - MIGRATION_BACKUP_MIN_AGE_DAYS * 86_400_000
@@ -52,8 +62,15 @@ export async function listMigrationBackups(paths: StorageCleanupPaths, now = new
     for (const name of await readdir(root).catch(() => [] as string[])) {
       // The live settings file is never a backup.
       if (name === 'kun-settings.json' || !isMigrationBackupName(name)) continue
-      const info = await lstat(join(root, name)).catch(() => null)
-      if (info && info.mtimeMs < cutoff) found.push(join(root, name))
+      const path = join(root, name)
+      const info = await lstat(path).catch(() => null)
+      if (!info || info.mtimeMs >= cutoff) continue
+      try {
+        await assertLegacyBackup(path)
+        found.push(path)
+      } catch {
+        // Native, unreadable or changed entries are not cleanup candidates.
+      }
     }
   }
   return [...new Set(found)]

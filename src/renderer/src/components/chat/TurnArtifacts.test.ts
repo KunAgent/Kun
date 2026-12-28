@@ -11,12 +11,12 @@ const screens = Array.from({ length: 9 }, (_, index) => {
   const artifactId = String(index + 1).padStart(8, '0')
   return { artifactId, name: `Board ${index + 1}`, relativePath: `.kun-design/220e630f/${artifactId}/v1.html`, width: 1000, height: 800 }
 })
-function design(id: string): ToolBlock {
+function design(id: string, title = 'Model picker'): ToolBlock {
   return {
     kind: 'tool', id, summary: 'design_open', status: 'success',
     meta: { toolName: 'design_open', designOpenRequest: {
       status: 'ready', requestId: 'design_0123456789abcdef', documentId: '220e630f',
-      title: 'Model picker', screenCount: screens.length, screens
+      title, screenCount: screens.length, screens
     } }
   }
 }
@@ -62,6 +62,12 @@ describe('TurnArtifacts', () => {
     expect(tiles[2].findAllByType('span').some(node => node.children.join('') === '+6')).toBe(true)
     expect(renderer.root.findAllByType('iframe')).toHaveLength(0)
     expect(renderer.root.findAllByType('img')).toHaveLength(0)
+  })
+
+  it('keeps one card when the same document is renamed during a turn', () => {
+    render({ designBlocks: [design('v1'), design('v2', 'Revised picker')] })
+    expect(renderer.root.findByType('section').props['data-turn-artifacts']).toBe(1)
+    expect(renderer.root.findAllByType(DesignBoardThumbnails)).toHaveLength(1)
   })
 
   it('updates the thumbnail only for the matching workspace and board', () => {

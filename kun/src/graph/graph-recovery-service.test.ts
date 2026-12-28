@@ -27,7 +27,7 @@ afterEach(async () => {
 })
 
 describe('GraphRecoveryService', () => {
-  it('marks interrupted children orphaned, retries within budget, and records visible cleanup', async () => {
+  it.each([true, false])('records orphan cleanup and respects retry permission: %s', async allowRetry => {
     const root = await mkdtemp(join(tmpdir(), 'kun-graph-recovery-'))
     roots.push(root)
     const workspace = join(root, 'workspace')
@@ -103,6 +103,7 @@ describe('GraphRecoveryService', () => {
       event: { type: 'attempt_created', payload: { attempt } }
     })).state
     const signal = vi.fn()
+    const canDelegate = vi.fn(async () => allowRetry)
     const delegation = {
       reconcileOrphanedChildRuns: vi.fn(async () => 1)
     } as unknown as DelegationRuntime
@@ -115,19 +116,21 @@ describe('GraphRecoveryService', () => {
         nextId
       }),
       delegation: () => delegation,
+      canDelegate,
       supervision: () => ({ signal }),
       nextId
     })
 
     const report = await recovery.reconcile()
+    expect(canDelegate).toHaveBeenCalledWith(expect.objectContaining({ id: run.id }), 'retry')
     const recovered = (await store.get('run_1'))!
     expect(report).toMatchObject({
       runsInspected: 1,
       orphanedAttempts: 1,
-      retriedNodes: 1,
+      retriedNodes: allowRetry ? 1 : 0,
       orphanedChildRuns: 1
     })
-    expect(recovered.nodes.research.status).toBe('ready')
+    expect(recovered.nodes.research.status).toBe(allowRetry ? 'ready' : 'failed')
     expect(recovered.nodes.research.attempts[0]?.status).toBe('orphaned')
     expect(effectiveRunAttemptCount(recovered)).toBe(0)
     expect(recovered.cleanup).toEqual([

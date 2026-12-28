@@ -8,7 +8,7 @@ import type {
   FetchWebTransportRequest,
   FetchWebTransportResponse,
   ResolvedAddress
-} from './web-tool-provider.js'
+} from './web-local-fetch.js'
 
 export class WebFetchPolicyError extends Error {
   constructor(message: string) {
@@ -252,6 +252,7 @@ export function fetchOutput(result: WebFetchResult, toolTelemetry: Record<string
     retrievedAt: result.retrievedAt,
     contentType: result.contentType,
     text: result.text,
+    ...(result.reading ? { reading: result.reading } : {}),
     byteCount: result.byteCount,
     truncated: result.truncated,
     sources: [source],

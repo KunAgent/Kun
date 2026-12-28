@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { validateDesign3dScene } from '../../../shared/design-3d'
+import { SCULTA_FORMATS, SCULTA_MAX_CHARS } from '../../../shared/design-sculta'
+import { DESIGN_MODEL_BOARD_PATTERN, DESIGN_MODEL_MAX_BYTES, DESIGN_MODEL_PATH_PATTERN } from '../../../shared/design-model-file'
 import { DESIGN_EXPORT_FORMATS, DESIGN_EXPORT_MAX_BOARDS, DESIGN_EXPORT_MAX_DIMENSION } from '../../../shared/design-export'
 import {
   CONVERSATION_EXPORT_BATCH_MAX_ITEMS,
@@ -41,7 +44,8 @@ export const skillSaveFilePayloadSchema = z
     rootPath: trimmedString(MAX_PATH_LENGTH),
     skillName: trimmedString(128),
     content: z.string().max(MAX_SKILL_FILE_BYTES),
-    manifestContent: z.string().max(MAX_SKILL_FILE_BYTES).optional()
+    manifestContent: z.string().max(MAX_SKILL_FILE_BYTES).optional(),
+    createOnly: z.boolean().optional()
   })
   .strict()
 
@@ -219,8 +223,13 @@ export const workspaceFileTargetPayloadSchema = z
   })
   .strict()
 
+export const workspacePdfReadTargetPayloadSchema = workspaceFileTargetPayloadSchema.extend({
+  maxBytes: z.number().int().positive().safe().optional()
+})
+
 export const workspaceFileReadPayloadSchema = workspaceFileTargetPayloadSchema.extend({
   encoding: z.enum(WORKSPACE_TEXT_ENCODINGS).optional(),
+  rememberEncoding: z.boolean().optional(),
   maxBytes: z.number().int().positive().max(WORKSPACE_TEXT_PREVIEW_MAX_BYTES).optional()
 })
 
@@ -370,11 +379,17 @@ export const workspaceDirectoryTargetPayloadSchema = z
   })
   .strict()
 
+export const workspaceFileListPayloadSchema = workspaceDirectoryTargetPayloadSchema.pick({ workspaceRoot: true })
+  .extend({ writing: z.boolean().optional() }).strict()
+
 export const workspaceFileWritePayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
     content: z.string().max(MAX_BODY_BYTES),
+    expectedContent: z.string().max(MAX_BODY_BYTES).optional(),
+    expectedEncoding: z.enum(WORKSPACE_TEXT_ENCODINGS).optional(),
+    convertToUtf8: z.boolean().optional(),
     expectedMtimeMs: z.number().finite().nonnegative().optional(),
     force: z.boolean().optional()
   })
@@ -446,6 +461,62 @@ export const clipboardImageWritePayloadSchema = z
     message: 'Provide either path or dataBase64, not both.'
   })
 
+const designModelWorkspaceSchema = z
+  .object({ workspaceRoot: z.string().max(MAX_PATH_LENGTH).refine(isAbsolutePath) })
+  .strict()
+
+export const designModelPickPayloadSchema = designModelWorkspaceSchema.extend({ scultaOnly: z.boolean().optional() })
+export const scultaPrintSchema = z.object({
+  printToken: z.string().regex(/^[a-f0-9]{32}$/), action: z.enum(['open', 'choose', 'reveal'])
+}).strict()
+
+export const designModelExportPayloadSchema = z
+  .object({
+    filename: z.string().min(1).max(255).regex(/^[^/\\:\p{Cc}]+$/u).trim().min(1),
+    bytes: z.instanceof(ArrayBuffer).refine((bytes) => bytes.byteLength > 0 && bytes.byteLength <= DESIGN_MODEL_MAX_BYTES)
+  })
+  .strict()
+
+export const blenderStatusSchema = z.object({ refresh: z.boolean().optional() }).strict()
+export const blenderPreviewSchema = z.object({
+  scene: z.unknown().transform((data, ctx) => {
+    try {
+      const scene = validateDesign3dScene(data)
+      if (scene.blender) return scene
+    } catch { /* Return only a bounded validation error across IPC. */ }
+    ctx.addIssue({ code: 'custom', message: 'Expected a Blender presentation' })
+    return z.NEVER
+  })
+}).strict()
+export const blenderExportSchema = blenderPreviewSchema.extend({
+  filename: designModelExportPayloadSchema.shape.filename, format: z.enum(['blend', 'png'])
+}).strict()
+
+export const scultaPreviewSchema = z.object({ source: z.string().min(1).max(SCULTA_MAX_CHARS) }).strict()
+export const scultaExportSchema = scultaPreviewSchema.extend({
+  revision: designModelWorkspaceSchema.extend({
+    relativePath: z.string().max(MAX_PATH_LENGTH).regex(DESIGN_MODEL_BOARD_PATTERN)
+  }).strict().optional(),
+  filename: designModelExportPayloadSchema.shape.filename, format: z.enum(SCULTA_FORMATS)
+}).strict()
+const modelStageBase = designModelWorkspaceSchema.extend({
+  relativePath: z.string().max(MAX_PATH_LENGTH).regex(DESIGN_MODEL_BOARD_PATTERN),
+  nextVersion: z.number().int().positive().safe(),
+  title: z.string().max(512)
+})
+export const designModelStagePayloadSchema = z.union([
+  modelStageBase.extend({ bytes: designModelExportPayloadSchema.shape.bytes }).strict(),
+  modelStageBase.extend({ sculta: scultaPreviewSchema.shape.source }).strict()
+])
+
+export const designModelImportFinishSchema = z
+  .object({ importToken: z.string().regex(/^[a-f0-9]{32}$/), committed: z.boolean() })
+  .strict()
+
+export const designModelReadPayloadSchema = designModelWorkspaceSchema
+  .extend({ path: z.string().regex(DESIGN_MODEL_PATH_PATTERN) })
+  .strict()
+
 export const workspaceImagePickPayloadSchema = z
   .object({
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
@@ -474,6 +545,7 @@ export const workspaceEntryRenamePayloadSchema = z
 
 export const workspaceEntryDeletePayloadSchema = z
   .object({
+    expectedMtimeMs: z.number().finite().nonnegative().optional(),
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: trimmedString(MAX_PATH_LENGTH)
   })
@@ -483,6 +555,7 @@ export const workspaceFileWatchPayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    preferredEncoding: z.enum(WORKSPACE_TEXT_ENCODINGS).optional(),
     mode: z.enum(['content', 'signal']).optional()
   })
   .strict()

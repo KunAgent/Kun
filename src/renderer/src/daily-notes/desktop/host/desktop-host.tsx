@@ -4,7 +4,7 @@ import type { DailyNoteSnapshot } from '@shared/daily-notes'
 import type { DailyNotesDidaSyncBridge } from '@shared/daily-notes-dida365'
 import { DidaSyncDialog } from '../../dida-sync/dida-sync-dialog'
 import { useDidaSync } from '../../dida-sync/use-dida-sync'
-import type { Quadrant } from '../../tasks'
+import type { NoteTask, Quadrant } from '../../tasks'
 import { DailyNotesDesktop, type DailyNotesDesktopProps } from '../index'
 import { desktopCopy } from '../copy'
 import { localSaveLabel, type CloudAction, type CloudCapabilities, type CompactToolbarViewMode } from '../../compact-toolbar'
@@ -22,7 +22,7 @@ import { compactCloudInput, localSaveStatus, type CloudStatusLike } from './clou
 import type { DesktopSlots } from './contract'
 import { hostCopy } from './copy'
 import type { OrganizationBridge } from './organization-bridge'
-import type { NoteBatchTask, ParsedNoteTaskLike } from './task-batch'
+import type { NoteBatchTask } from './task-batch'
 import { useDesktopOrganization } from './use-organization'
 import { useDesktopTaskBatch } from './use-task-batch'
 
@@ -65,7 +65,7 @@ export type DesktopHostProps = {
   readNote: (day: string) => Promise<DailyNoteSnapshot>
   canWriteDay: (day: string) => boolean
   forceCompact?: boolean
-  parseTasks: (markdown: string) => readonly ParsedNoteTaskLike[]
+  parseTasks: (markdown: string) => readonly NoteTask[]
   loading: boolean
   viewMode: CompactToolbarViewMode
   dateLabel: string
@@ -247,7 +247,7 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         renderTaskDetail={(task, close) => props.slots.renderTaskDetail(task, close)}
         focusedTask={props.focusedTask}
         renderQuadrants={props.slots.renderQuadrants}
-        renderCompact={() => props.slots.renderCompact(chrome)}
+        renderCompact={() => props.slots.renderCompact(chrome, batch)}
         layout={props.forceCompact ? 'compact' : shellLayout(props.surface)}
         mode={props.viewMode === 'page' ? 'list' : props.viewMode}
         onSelectTask={props.operations.onSelectTask}
@@ -298,7 +298,7 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
       />
       {batch.failedDays.length > 0 ? (
         <p className="note-alert" role="alert" data-note-host-notice="batch">
-          {copy.batchFailed(batch.failedDays.length)}
+          {copy.batchFailed(batch.failedDays.length)} <button type="button" onClick={batch.retry}>{props.locale.startsWith('zh') ? '重试' : 'Retry'}</button>
         </p>
       ) : null}
       {didaDialogOpen && didaSync.available ? (

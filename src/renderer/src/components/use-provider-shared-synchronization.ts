@@ -77,6 +77,9 @@ export function useProviderSharedSynchronization(scope: Record<string, any>): vo
       // stale registry snapshot cannot revert an in-flight Token Plan fetch
       // (#1117). SharedConnections UI state above still refreshes.
       if (metadataOnly || hasInFlightSharedProviderCatalogMutation()) return
+      // A notification can arrive between saving the unlinks and committing
+      // the deletion. The mutation owner writes the final settings snapshot.
+      if ([...pendingSharedProviderDeletions.current.values()].some((entry) => entry.committedRevision === null)) return
       const projected = projectSharedModelConnections(
         current.provider,
         snapshot,
@@ -266,22 +269,8 @@ export function useProviderSharedSynchronization(scope: Record<string, any>): vo
           }
         }
       }
-      for (const existing of [...snapshot.providers]) {
-        if (!pendingSharedProviderDeletions.current.has(existing.id)) continue
-        snapshot = await requestSharedModelConnections(
-          `/v1/model-connections/${encodeURIComponent(existing.id)}?expected_revision=${snapshot.revision}`,
-          'DELETE'
-        )
-        const deletion = pendingSharedProviderDeletions.current.get(existing.id)
-        if (deletion) {
-          pendingSharedProviderDeletions.current.set(existing.id, {
-            ...deletion,
-            committedRevision: snapshot.revision
-          })
-        }
-        pendingSharedProviderCatalogs.current.delete(existing.id)
-        pendingSharedProviderCredentials.current.delete(existing.id)
-      }
+      // Only the confirmed deletion owns the registry write. A tombstone also
+      // exists while bindings are being saved and is not a request to DELETE.
       const projectedFailover = projectFailoverGroupsForRuntime(latest.provider)
       const globalsChanged =
         JSON.stringify(snapshot.proxy) !== JSON.stringify(latest.provider.proxy ?? { enabled: false, url: '' }) ||

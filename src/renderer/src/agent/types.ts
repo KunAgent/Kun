@@ -1,3 +1,4 @@
+import type { UserInputAnswerSource } from './user-input-receipt'
 import type { CoreChildLauncher, CoreChildRuntimeMetadataJson } from './kun-contract'
 import type { MemoryRelationAnnotation } from '@shared/memory-working-context'
 import type { NormalizedThread } from './types-thread'
@@ -179,6 +180,7 @@ export type WebCitationSource = {
 }
 export type RuntimeDisclosureMetadata = {
   displayText?: string
+  watchAction?: import('./kun-contract-runtime').CoreWatchAction
   /** Effective per-turn mode used to gate live guidance after hydration. */
   mode?: 'agent' | 'plan'
   /** Durable per-turn intent used by mixed Code/Design timeline consumers. */
@@ -194,6 +196,7 @@ export type RuntimeDisclosureMetadata = {
   turnId?: string
   workspaceCheckpointId?: string
   turnChangedPaths?: string[]
+  ultra?: import('./kun-contract-runtime').CoreUltraRunJson
   attachmentIds?: string[]
   attachments?: AttachmentReference[]
   fileReferences?: UserFileReference[]
@@ -471,6 +474,8 @@ export type ChatBlock = ({
       requestId: string
       questions: UserInputQuestion[]
       status: 'pending' | 'submitted' | 'cancelled' | 'timeout' | 'error'
+      answeredBy?: UserInputAnswerSource
+      answeredAt?: string
       answers?: UserInputAnswer[]
       errorMessage?: string
       /** Auto-resolve budget; the model proceeds on its own when it elapses. */
@@ -611,7 +616,12 @@ export type UserInputRequestPayload = {
 
 export type UserInputStatusPayload = {
   itemId: string
+  requestId?: string
+  turnId?: string
+  questions?: UserInputQuestion[]
   status: 'submitted' | 'cancelled' | 'timeout' | 'error'
+  answeredBy?: UserInputAnswerSource
+  answeredAt?: string
   answers?: UserInputAnswer[]
   errorMessage?: string
 }

@@ -94,6 +94,19 @@ describe('finite, cancellable enablement', () => {
     const other = { ...profile, providerId: 'account-other' }
     act(() => edit({ enabledProfiles: [profile, other] })); act(() => gate.disable())
     expect(saved.enabledProfiles).toEqual([other])
+    expect(saved.disabledIds).toEqual([])
+  })
+  it('remembers a last disconnect until an explicit successful reconnection', async () => {
+    mount(); act(() => edit({ enabledProfiles: [profile], disabledIds: ['codex'] }))
+    act(() => gate.disable())
+    expect(saved.disabledIds).toEqual(['codex', 'pi'])
+    mocks.test.mockResolvedValue(result(false))
+    await act(async () => { await gate.enable() })
+    expect(saved.disabledIds).toEqual(['codex', 'pi'])
+    mocks.test.mockResolvedValue(result())
+    await act(async () => { await gate.enable() })
+    expect(saved.disabledIds).toEqual(['codex'])
+    expect(saved.enabledProfiles).toEqual([profile])
   })
   it('cancels on close intent before delayed settings navigation unmounts', async () => {
     const pending = deferred<AdeHarnessTestResult>(); mocks.test.mockReturnValue(pending.promise); mount()

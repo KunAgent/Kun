@@ -9,11 +9,12 @@ import type {
 } from '../contracts/task-workspace.js'
 import { TaskWorkspaceConflictError, TaskWorkspaceDiscardPending } from './task-workspace-integration.js'
 import type { ReclaimGitEvaluation, ReclaimGitOptions } from './reclaim-git.js'
+import { inspectResidue, quarantineResidue } from './workspace-residue.js'
 import type { TaskWorkspaceStore } from './task-workspace-store.js'
 
 export type TaskWorkspaceReclaimOccupancy = 'idle' | 'in-use' | 'unknown'
 export type TaskWorkspaceReclaimOccupancyProbe = (
-  record: TaskWorkspaceRecord
+  record: TaskWorkspaceRecord, automatic?: boolean
 ) => TaskWorkspaceReclaimOccupancy | Promise<TaskWorkspaceReclaimOccupancy>
 
 type ReclaimOperation = NonNullable<TaskWorkspaceReclamation['operation']>
@@ -21,13 +22,14 @@ type ReclaimOperation = NonNullable<TaskWorkspaceReclamation['operation']>
 export type ReclaimGit = {
   collect?: (record: TaskWorkspaceRecord, mode: 'apply-patch' | 'merge-branch') => Promise<TaskWorkspaceRecord['deliveryEvidence']>
   evaluate: (record: TaskWorkspaceRecord, mode: ReclaimGitOptions['mode']) => Promise<ReclaimGitEvaluation>
-  execute: (record: TaskWorkspaceRecord, evaluation: ReclaimGitEvaluation, mode: ReclaimGitOptions['mode']) =>
+  execute: (record: TaskWorkspaceRecord, evaluation: ReclaimGitEvaluation, mode: ReclaimGitOptions['mode'], deleteMergedBranch?: boolean) =>
     Promise<{ branchKept: boolean; reason?: string }>
 }
-type Inspection = { preview: TaskWorkspaceReclaimPreview; git?: ReclaimGitEvaluation }
+type Inspection = { preview: TaskWorkspaceReclaimPreview; git?: ReclaimGitEvaluation; unavailable?: true }
 
-const GRACE_MS = 10 * 60_000
-const RETRY_MS = 60_000
+const MANUAL_GRACE_MS = 10 * 60_000
+const RETENTION_MS = 48 * 60 * 60_000
+const JOURNAL_RETRY_MS = 60_000
 const PREVIEW_TTL_MS = 5 * 60_000
 const OCCUPANCY_TIMEOUT_MS = 5_000
 
@@ -44,6 +46,9 @@ export class TaskWorkspaceReclamationService {
 
   constructor(private readonly deps: {
     store: TaskWorkspaceStore
+    worktreeRoot: string
+    /** Desktop starts new automatic operations only on a consented storage sweep. */
+    pressureOnly?: boolean
     git: ReclaimGit
     nowIso: () => string
     emit: (id: string) => void
@@ -122,7 +127,7 @@ export class TaskWorkspaceReclamationService {
       reclamation: {
         ...record.reclamation,
         status: record.reclamation?.pinned ? 'kept' : 'pending',
-        eligibleAt: new Date(Date.parse(closedAt) + GRACE_MS).toISOString()
+        eligibleAt: new Date(Date.parse(closedAt) + RETENTION_MS).toISOString()
       }
     })
     try {
@@ -145,11 +150,12 @@ export class TaskWorkspaceReclamationService {
   async integrated(record: TaskWorkspaceRecord): Promise<void> {
     // The caller already changed Git. On a write failure do not pretend it can be integrated again.
     const closedAt = record.adeOwnership?.closedAt
-    if (closedAt && record.reclamation && record.delivery) {
+    const topLevel = !record.adeOwnership && !record.unitId && !record.parallelGroupId
+    if ((closedAt || topLevel) && record.delivery && record.deliveryEvidence) {
       record = this.update(record.workspaceId, {
         reclamation: {
-          ...record.reclamation,
-          eligibleAt: new Date(Math.max(Date.parse(record.updatedAt), Date.parse(closedAt)) + GRACE_MS).toISOString()
+          status: 'pending', ...record.reclamation,
+          eligibleAt: new Date(Math.max(Date.parse(record.updatedAt), Date.parse(closedAt ?? record.updatedAt)) + RETENTION_MS).toISOString()
         }
       })
     }
@@ -195,9 +201,117 @@ export class TaskWorkspaceReclamationService {
 
   async reevaluate(id: string): Promise<TaskWorkspaceRecord> {
     const record = this.require(id)
-    if (!this.eligibleForAutomatic(record) || this.isBusy(id) ||
-      Date.parse(record.reclamation?.eligibleAt ?? '') > Date.parse(this.deps.nowIso())) return record
+    if (this.deps.pressureOnly && record.reclamation?.status !== 'reclaiming') return record
+    if (this.isBusy(id) || !(this.automaticAt(record) <= Date.parse(this.deps.nowIso()))) return record
     return this.run(id, 'automatic')
+  }
+
+  private pressureCandidate(record: TaskWorkspaceRecord) {
+    if (record.reclamation?.status === 'reclaiming' || record.lastError ||
+        !(this.automaticAt(record) <= Date.parse(this.deps.nowIso()))) return
+    return this.description(record)
+  }
+
+  private description(record: TaskWorkspaceRecord) {
+    const kind = record.deliveryEvidence?.kind
+    return {
+      branch: record.branch, repositoryRoot: record.repositoryRoot,
+      mergedBranch: kind === 'merge-branch', pinned: !!record.reclamation?.pinned,
+      workspaceId: record.workspaceId, ownerThreadId: record.ownerThreadId, unitId: record.unitId,
+      title: record.label || record.branch || record.workspaceId, path: record.path,
+      updatedAt: record.updatedAt, worker: !!record.adeOwnership,
+      hasCopies: !!record.environmentFill?.copied?.length,
+      kind: kind === 'merge-branch' || kind === 'apply-patch' ? 'merged' as const : 'unchanged' as const
+    }
+  }
+
+  /** Cheap prefilter only. This list never constitutes permission to reclaim. */
+  pressureCandidates() {
+    return this.deps.store.list().flatMap((record) => this.pressureCandidate(record) ?? [])
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+  }
+
+  // Generated files may have prevented collection of a no-change proof at closure.
+  // A closed owner can qualify for *cache inspection only*, never for checkout removal.
+  private residueEligible(record: TaskWorkspaceRecord): boolean {
+    if (record.environmentFill?.copied.length) return false
+    if (this.pressureCandidate(record)) return true
+    const owner = record.adeOwnership, state = record.reclamation
+    return this.isWorktree(record) && !!record.reclaimGitIdentity && !!record.reclaimGitEnvironment &&
+      !record.deliveryEvidence && !record.delivery && !record.lastError && !record.parallelGroupId &&
+      ['ready', 'captured'].includes(record.state) && !!owner?.closedAt && !owner.reusable &&
+      (owner.kind !== 'worker' || owner.ownerId === record.unitId) && state?.status === 'pending' && !state.pinned &&
+      !state.operation && !!state.eligibleAt && Math.max(Date.parse(state.eligibleAt), Date.parse(owner.closedAt) + RETENTION_MS,
+        Date.parse(record.updatedAt) + RETENTION_MS) <= Date.parse(this.deps.nowIso())
+  }
+
+  storageInventory() {
+    const candidates = this.pressureCandidates()
+    const blocked = [], residueOnly = []
+    for (const record of this.deps.store.list()) {
+      if (!this.isWorktree(record) || record.state === 'removed' || record.reclamation?.status === 'reclaimed' || this.pressureCandidate(record)) continue
+      const item = this.description(record)
+      if (this.residueEligible(record)) residueOnly.push(item)
+      else blocked.push({ ...item, reason: record.reclamation?.pinned ? 'protected' : this.isBusy(record.workspaceId) ||
+        record.adeOwnership && !record.adeOwnership.closedAt ? 'active' : Number.isFinite(this.automaticAt(record)) ? 'retained' : 'unverified' })
+    }
+    return { candidates, ...(blocked.length ? { blocked } : {}), ...(residueOnly.length ? { residueOnly } : {}) }
+  }
+
+  /** An unknown runtime probe must not look like a successful empty weekly scan.
+   * Do not fall through to a second, potentially different probe after a timeout. */
+  async previewStorage(id: string, includeResidue = true) {
+    const record = this.require(id)
+    const candidate = this.pressureCandidate(record)
+    if (candidate) {
+      const { preview, git, unavailable } = await this.inspect(record, 'automatic')
+      if (unavailable) return { preview: null, unavailable: true }
+      if (preview.classification === 'in-use' || this.require(id) !== record) return { preview: null }
+      // Unlike explicit integration cleanup, never snapshot staged files here.
+      if (preview.classification === 'safe' && git?.uncommittedFiles === 0) {
+        return { preview: { ...candidate, version: this.issue(`pressure:${id}`, preview.version) } }
+      }
+    }
+    if (!includeResidue || this.isBusy(id) || !this.residueEligible(record)) return { preview: null }
+    const occupancy = await this.occupancy(record, 'automatic')
+    if (occupancy === 'unknown') return { preview: null, unavailable: true }
+    if (occupancy !== 'idle' || this.require(id) !== record) return { preview: null }
+    const items = await inspectResidue(record, this.deps.worktreeRoot, Date.parse(this.deps.nowIso())).catch(() => [])
+    if (!items.length || this.isBusy(id) || this.require(id) !== record) return { preview: null }
+    const residue = items.map(({ name, kind, bytes, newest, fingerprint, shared }) => ({ name, kind, bytes, newest,
+      ...(shared ? { shared: true } : { version: this.issue(`residue:${id}:${name}`, fingerprint) }) }))
+    return { preview: null, residue }
+  }
+
+  async quarantine(id: string, version: string) {
+    const record = this.require(id)
+    const idle = async () => this.require(id) === record && this.residueEligible(record) &&
+      await this.occupancy(record, 'automatic') === 'idle' && this.require(id) === record
+    if (this.isBusy(id) || !record.repositoryRoot || !this.residueEligible(record)) return false
+    // A consumed token must be a no-op before inspecting a registration that no longer exists.
+    const prefix = `residue:${id}:`
+    const now = Date.parse(this.deps.nowIso())
+    const issued = Array.from(this.previews).some(([key, grant]) =>
+      key.startsWith(prefix) && grant.version === version && grant.expires > now)
+    if (!issued) return false
+    this.exclusive.add(id)
+    try {
+      return await this.deps.withGitWrite(record.repositoryRoot, async () => {
+        if (!await idle()) return false
+        const items = await inspectResidue(record, this.deps.worktreeRoot, Date.parse(this.deps.nowIso()))
+        const item = items.find(entry => !entry.shared && this.matches(`residue:${id}:${entry.name}`, version, entry.fingerprint))
+        if (!item) return false
+        await quarantineResidue(this.deps.worktreeRoot, item, record, Date.parse(this.deps.nowIso()), async () => await idle() &&
+          this.matches(`residue:${id}:${item.name}`, version, item.fingerprint))
+        this.previews.delete(`residue:${id}:${item.name}`)
+        return true
+      })
+    } finally { this.exclusive.delete(id) }
+  }
+
+  async reclaimPressure(id: string, version: string, deleteMergedBranch = false): Promise<TaskWorkspaceRecord> {
+    if (!this.pressureCandidate(this.require(id))) throw new TaskWorkspaceConflictError('workspace no longer eligible')
+    return this.run(id, 'automatic', version, deleteMergedBranch)
   }
 
   async reclaim(id: string, version: string): Promise<TaskWorkspaceRecord> {
@@ -216,7 +330,7 @@ export class TaskWorkspaceReclamationService {
     return this.run(id, 'discard', version)
   }
 
-  private async run(id: string, requested: ReclaimOperation, version?: string): Promise<TaskWorkspaceRecord> {
+  private async run(id: string, requested: ReclaimOperation, version?: string, deleteMergedBranch = false): Promise<TaskWorkspaceRecord> {
     const initial = this.require(id)
     if (initial.reclamation?.status === 'reclaimed') {
       if (requested === 'automatic' || (initial.reclamation.operation === requested &&
@@ -231,8 +345,16 @@ export class TaskWorkspaceReclamationService {
     try {
       return await this.deps.withGitWrite(initial.repositoryRoot, async () => {
         const record = this.require(id)
-        const operation = requested === 'automatic' ? record.reclamation?.operation ?? requested : requested
+        // Ownership or the deadline may have changed while queued behind a Git write.
+        const pressure = requested === 'automatic' && version !== undefined
+        if (requested === 'automatic' && !(this.automaticAt(record) <= Date.parse(this.deps.nowIso()))) return record
+        if (this.deps.pressureOnly && requested === 'automatic' && !pressure && record.reclamation?.status !== 'reclaiming') return record
+        const operation = requested
         const inspection = await this.inspect(record, operation, true)
+        if (pressure && (!this.pressureCandidate(record) || inspection.git?.uncommittedFiles !== 0 ||
+            !this.matches(`pressure:${id}`, version, inspection.preview.version))) {
+          throw new TaskWorkspaceConflictError('workspace cleanup preview expired or no longer safe')
+        }
         if (requested !== 'automatic' && !this.matches(id, version, inspection.preview.version, requested === 'discard')) {
           const key = requested === 'discard' ? `discard:${id}` : id
           if (this.previews.get(key)?.version === version) this.previews.delete(key)
@@ -250,7 +372,25 @@ export class TaskWorkspaceReclamationService {
           await this.deps.store.flush()
           return updated
         }
-        if (await this.occupancy(record) !== 'idle') {
+        // A crash can leave either side of the Git removal journaled. On desktop a
+        // journal is not a new grant: reconcile an already absent checkout, or
+        // release an intact one for a future consented, low-space inspection.
+        // Never execute Git writes from a timer without the live desktop probe.
+        if (this.deps.pressureOnly && requested === 'automatic' && !pressure) {
+          const updated = this.update(id, {
+            reclamation: evaluated.absent
+              ? { ...record.reclamation, status: 'reclaimed', branchKept: evaluated.branchKept, reason: evaluated.reason }
+              : { status: 'pending', eligibleAt: record.reclamation?.eligibleAt }
+          })
+          try {
+            await this.deps.store.flush()
+          } catch (error) {
+            this.update(id, { reclamation: record.reclamation })
+            throw error
+          }
+          return updated
+        }
+        if (await this.occupancy(record, operation) !== 'idle') {
           if (requested === 'automatic') return record
           throw new TaskWorkspaceConflictError('task workspace occupancy changed or could not be verified')
         }
@@ -265,14 +405,15 @@ export class TaskWorkspaceReclamationService {
         try {
           await this.deps.store.flush()
           // A probe can change while waiting for durable storage; recheck before Git.
-          if (await this.occupancy(journal) !== 'idle') {
+          if (await this.occupancy(journal, operation) !== 'idle') {
             throw new TaskWorkspaceConflictError('task workspace occupancy changed or could not be verified')
           }
         } catch (error) {
           this.update(id, { reclamation: record.reclamation })
           throw error
         }
-        const result = await this.deps.git.execute(journal, evaluated, operation === 'discard' ? 'discard' : 'reclaim')
+        const result = await this.deps.git.execute(journal, evaluated, operation === 'discard' ? 'discard' : 'reclaim',
+          pressure && deleteMergedBranch && record.deliveryEvidence?.kind === 'merge-branch')
         const updated = this.update(id, {
           ...(operation === 'discard' ? { state: 'removed' as const } : {}),
           reclamation: {
@@ -303,7 +444,8 @@ export class TaskWorkspaceReclamationService {
         workspaceId: record.workspaceId,
         version: createHash('sha256').update(JSON.stringify([
           operation, record.workspaceId, record.state, record.path, record.repositoryRoot, record.branch,
-          record.adeOwnership, record.reclamation, record.delivery, record.deliveryEvidence,
+          record.ownerThreadId, record.updatedAt, record.environmentFill, record.parallelGroupId,
+          record.unitId, record.adeOwnership, record.reclamation, record.delivery, record.deliveryEvidence,
           record.reclaimGitIdentity, record.reclaimGitEnvironment, classification, message, git?.fingerprint
         ])).digest('hex'),
         classification, reason: message.slice(0, 2_048),
@@ -324,14 +466,16 @@ export class TaskWorkspaceReclamationService {
       (record.reclamation.operation === 'discard') !== (operation === 'discard')) {
       return response('attention', 'a different reclamation operation is incomplete')
     }
-    const occupancy = await this.occupancy(record)
+    const occupancy = await this.occupancy(record, operation)
     if (occupancy === 'in-use') return response('in-use', 'workspace is in use')
-    if (occupancy !== 'idle') return response('attention', 'workspace occupancy could not be verified')
+    if (occupancy !== 'idle') return { ...response('attention', 'workspace occupancy could not be verified'), unavailable: true }
     if (record.reclamation?.pinned) return response('attention', 'workspace is kept by user')
-    if (operation === 'automatic' && !this.eligibleForAutomatic(record)) {
+    if (operation === 'automatic' && !(this.automaticAt(record) <= Date.parse(this.deps.nowIso()))) {
       return response('attention', 'workspace is not eligible for automatic reclamation')
     }
-    if (operation !== 'discard' && eligibleAt && Date.parse(eligibleAt) > Date.parse(this.deps.nowIso())) {
+    // Explicit cleanup keeps the existing ADE grace, not the automatic retention period.
+    if (operation === 'manual' && record.adeOwnership?.closedAt && eligibleAt &&
+      Math.min(Date.parse(eligibleAt), Date.parse(record.updatedAt) + MANUAL_GRACE_MS) > Date.parse(this.deps.nowIso())) {
       return response('attention', 'workspace is in the ten-minute grace period')
     }
     try {
@@ -351,13 +495,13 @@ export class TaskWorkspaceReclamationService {
     }
   }
 
-  private async occupancy(record: TaskWorkspaceRecord): Promise<TaskWorkspaceReclaimOccupancy> {
+  private async occupancy(record: TaskWorkspaceRecord, operation: ReclaimOperation): Promise<TaskWorkspaceReclaimOccupancy> {
     const probe = this.probe
     if (!probe) return 'unknown'
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
-        Promise.resolve(probe(record)),
+        Promise.resolve(probe(record, operation === 'automatic')),
         new Promise<'unknown'>((resolve) => { timeout = setTimeout(() => resolve('unknown'), OCCUPANCY_TIMEOUT_MS) })
       ])
     } catch {
@@ -367,16 +511,28 @@ export class TaskWorkspaceReclamationService {
     }
   }
 
-  private eligibleForAutomatic(record: TaskWorkspaceRecord): boolean {
-    // Preserve every parallel alternative, including delivered and no-change results.
-    if ('parallelGroupId' in record && record.parallelGroupId !== undefined) return false
-    const evidence = record.deliveryEvidence
-    const delivered = evidence && (evidence.kind === 'research' || evidence.kind === 'no-change'
-      ? ['ready', 'captured'].includes(record.state) : record.state === 'integrated')
-    return this.isWorktree(record) && !!record.reclaimGitIdentity && !!record.reclaimGitEnvironment && !!delivered &&
-      !!record.adeOwnership?.closedAt && !record.adeOwnership.reusable &&
-      !!record.reclamation?.eligibleAt && !record.reclamation.pinned && record.reclamation.status !== 'reclaimed' &&
-      (!record.reclamation.operation || record.reclamation.operation === 'automatic')
+  /** A missing deadline is not permission to delete an old directory. Only a verified
+   * top-level integration can use the persisted record timestamp as a fallback. */
+  private automaticAt(record: TaskWorkspaceRecord): number {
+    const { adeOwnership: owner, reclamation, deliveryEvidence: evidence } = record
+    if (!this.isWorktree(record) || record.parallelGroupId || !record.reclaimGitIdentity || !record.reclaimGitEnvironment ||
+      !evidence || evidence.workspaceId !== record.workspaceId || reclamation?.pinned ||
+      reclamation?.status === 'kept' || reclamation?.status === 'reclaimed' ||
+      (reclamation?.operation && reclamation.operation !== 'automatic')) return Infinity
+    if (owner) {
+      if (!owner.closedAt || owner.reusable || !reclamation?.eligibleAt ||
+        (owner.kind === 'worker' && record.unitId !== owner.ownerId)) return Infinity
+    } else if (record.unitId) return Infinity // Unknown worker, not a top-level task.
+    if (evidence.kind === 'research' || evidence.kind === 'no-change') {
+      if (!owner || !['ready', 'captured'].includes(record.state)) return Infinity
+    } else if (record.state !== 'integrated' || record.delivery?.mode !== evidence.kind || record.lastError) return Infinity
+
+    // Resume a durable automatic intent promptly; never adopt a manual/discard journal.
+    if (reclamation?.status === 'reclaiming') return reclamation.operation === 'automatic' ? 0 : Infinity
+    // Older releases recorded a ten-minute deadline, sometimes before a later integration.
+    return Math.max(Date.parse(record.updatedAt) + RETENTION_MS,
+      owner?.closedAt ? Date.parse(owner.closedAt) + RETENTION_MS : 0,
+      reclamation?.eligibleAt ? Date.parse(reclamation.eligibleAt) : 0)
   }
 
   private schedule(record: TaskWorkspaceRecord, afterAttempt = false): void {
@@ -384,8 +540,11 @@ export class TaskWorkspaceReclamationService {
     const previous = this.timers.get(id)
     if (previous) clearTimeout(previous)
     this.timers.delete(id)
-    if (!this.probe || !this.eligibleForAutomatic(record)) return
-    const remaining = Date.parse(record.reclamation!.eligibleAt!) - Date.parse(this.deps.nowIso())
+    // Never abandon a journal that was durably started before a crash or an upgrade.
+    if (!this.probe || (this.deps.pressureOnly && record.reclamation?.status !== 'reclaiming')) return
+    const remaining = this.automaticAt(record) - Date.parse(this.deps.nowIso())
+    if (!Number.isFinite(remaining)) return
+    const retry = record.reclamation?.status === 'reclaiming' ? JOURNAL_RETRY_MS : RETENTION_MS
     const timer = setTimeout(() => {
       this.timers.delete(id)
       runWithoutTurnMutationFence(() => runWithoutManagerDataMutexContext(() => {
@@ -396,7 +555,7 @@ export class TaskWorkspaceReclamationService {
           if (current && !this.timers.has(id)) this.schedule(current, true)
         })
       }))
-    }, Math.max(afterAttempt ? RETRY_MS : 0, remaining))
+    }, Math.min(RETENTION_MS, Math.max(afterAttempt ? retry : 0, remaining)))
     timer.unref?.()
     this.timers.set(id, timer)
   }
@@ -433,6 +592,8 @@ export class TaskWorkspaceReclamationService {
   private invalidate(id: string): void {
     this.previews.delete(id)
     this.previews.delete(`discard:${id}`)
+    this.previews.delete(`pressure:${id}`)
+    for (const key of this.previews.keys()) if (key.startsWith(`residue:${id}:`)) this.previews.delete(key)
   }
 
   private isBusy(id: string): boolean {

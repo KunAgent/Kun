@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import { buildAdditionalWorkspacesInstruction } from '../prompt/kun-prompt-context.js'
 import { dispatchGuidanceForTurn } from '../ade/dispatch-guidance.js'
 import {
@@ -136,6 +137,8 @@ export type ResolveSessionTurnContextInput = {
   signal: AbortSignal
   /** The transport this runtime serves (e.g. 'acp', 'codex-app-server'). */
   transport: HarnessTransport
+  /** Only unrestricted ACP runtimes can defer admission to live initialize. */
+  negotiateAcpRoots?: boolean
   /** finishTurn failure text when no user input exists. */
   noInputMessage: string
   /** Graph-orchestration rejection message (transport-specific wording). */
@@ -164,6 +167,18 @@ export type DelegatedCredentialContextInput = {
   providerId?: string
   model?: string
   accountId?: string
+}
+
+// Never put credential values, settings or account names into pool errors.
+// The tag need only match within this Runtime process.
+const poolSalt = randomBytes(32)
+export function sessionReuseScope(scope: {
+  roots: string; credentialMode: string; provider?: string; account?: string
+  permission?: string; policy: readonly unknown[]; nativeAgent?: string; settings?: unknown
+  launch: unknown; credentialEnv: Record<string, string>; secretEnv: Record<string, string>
+  proof?: string
+}): string {
+  return createHmac('sha256', poolSalt).update(JSON.stringify(scope)).digest('hex')
 }
 
 export function resolveSessionPoolKey(input: {
@@ -285,7 +300,11 @@ export async function resolveSessionTurnContext(
       workspace,
       additionalWorkspaces: thread.additionalWorkspaces
     })
-    assertAdditionalRootsSupported(input.transport, workspaceRoots.extras)
+    // ACP negotiates support on the live connection before any session is
+    // created or resumed. Never forward a wider scope to a restricted child.
+    if (input.transport !== 'acp' || !input.negotiateAcpRoots || deps.enforceReadOnly) {
+      assertAdditionalRootsSupported(input.transport, workspaceRoots.extras)
+    }
     // A host-managed task worktree isolates one checkout. Granting another
     // source directory would write outside that isolation, so refuse the
     // combination instead of silently narrowing or widening it.
@@ -427,7 +446,13 @@ export async function resolveSessionTurnContext(
         credentialIdentity,
         workspace,
         networkFingerprint: nativeAgentNetworkStatus(definition).networkFingerprint,
-        reuseIdentity,
+        reuseIdentity: sessionReuseScope({
+          proof: reuseIdentity, roots: workspaceRoots.identity, credentialMode,
+          provider: actingModelRoute.providerId, account: actingModelRoute.accountId,
+          permission: permissionModeId, policy: [approvalPolicy, sandboxMode, approvalReviewer, isUnattendedTurn(turn)],
+          nativeAgent: nativeAgentId, settings: turn.harnessSettings,
+          launch: definition.launch, credentialEnv, secretEnv
+        }),
         threadId
       }),
       limits: normalizeTurnLimits(deps.turnLimits),

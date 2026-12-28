@@ -1,11 +1,13 @@
 import { access, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { databaseVersion, recentSummaries, rememberSummaries } from './recent-history-cache.js'
 import { join, resolve } from 'node:path'
 import type { CodexSessionSummary, OpenCodeSource } from '../contracts/history-reference.js'
 import { object, string } from './codex-jsonl.js'
 import { legacySessionFiles, readSourceJson, sessionInfo, sourceError, withOpenCodeDatabase } from './opencode-source.js'
 
 export interface OpenCodeDiscoveryOptions {
+  recent?: boolean
   path?: string; sourceKind?: OpenCodeSource['kind']; opencodeHome?: string
   cwd?: string; query?: string; after?: string; before?: string; includeArchived?: boolean; limit?: number
 }
@@ -22,11 +24,18 @@ export async function discoverOpenCodeSessions(options: OpenCodeDiscoveryOptions
     else sources.push({ path, kind })
   } else {
     if (await exists(join(home, 'opencode.db'))) sources.push({ path: join(home, 'opencode.db'), kind: 'sqlite' })
-    if (await exists(join(home, 'storage'))) sources.push({ path: join(home, 'storage'), kind: 'legacy' })
-    for (const entry of await readdir(join(home, 'project'), { withFileTypes: true }).catch(() => [])) {
-      if (entry.isDirectory()) sources.push({ path: join(home, 'project', entry.name, 'storage'), kind: 'legacy' })
+    // Legacy layouts require walking every project's storage; leave them to explicit browsing.
+    if (!options.recent) {
+      if (await exists(join(home, 'storage'))) sources.push({ path: join(home, 'storage'), kind: 'legacy' })
+      for (const entry of await readdir(join(home, 'project'), { withFileTypes: true }).catch(() => [])) {
+        if (entry.isDirectory()) sources.push({ path: join(home, 'project', entry.name, 'storage'), kind: 'legacy' })
+      }
     }
   }
+  const key = JSON.stringify(['opencode', home, options.cwd, options.limit])
+  const version = options.recent && !options.path && sources[0] ? await databaseVersion(sources[0].path) : ''
+  const cached = version && recentSummaries(key, version)
+  if (cached) return cached
   const found = new Map<string, CodexSessionSummary>()
   const add = (info: Record<string, unknown>, source: typeof sources[number]) => {
     const id = string(info.id)
@@ -38,7 +47,12 @@ export async function discoverOpenCodeSessions(options: OpenCodeDiscoveryOptions
   for (const source of sources) {
     try {
       if (source.kind === 'sqlite') withOpenCodeDatabase(source.path, (db) => {
-        for (const row of db.prepare('SELECT * FROM session').iterate()) add(sessionInfo(row), source)
+        const rows = options.recent
+          ? db.prepare(`SELECT id, substr(title, 1, 120) AS title, directory, time_updated FROM session
+              WHERE directory = ? AND parent_id IS NULL AND (time_archived IS NULL OR time_archived = 0)
+              ORDER BY time_updated DESC LIMIT ?`).iterate(options.cwd ?? '', options.limit ?? 20)
+          : db.prepare('SELECT * FROM session').iterate()
+        for (const row of rows) add(sessionInfo(row), source)
       })
       else if (source.kind === 'export') {
         const data = await readSourceJson(source.path)
@@ -47,11 +61,13 @@ export async function discoverOpenCodeSessions(options: OpenCodeDiscoveryOptions
       } else for (const file of await legacySessionFiles(source.path)) add(await readSourceJson(file), source)
     } catch (error) { if (options.path || source.kind === 'sqlite') throw error }
   }
-  return [...found.values()].filter((s) => {
+  const rows = [...found.values()].filter((s) => {
     if ((s as CodexSessionSummary & { parentID?: string }).parentID) return false
     if (!options.includeArchived && s.archived) return false
     if (options.cwd && (!s.workspace || resolve(s.workspace) !== resolve(options.cwd))) return false
     if (options.query && !`${s.title} ${s.sessionId} ${s.workspace}`.toLocaleLowerCase().includes(options.query.toLocaleLowerCase())) return false
     return (!options.after || Date.parse(s.updatedAt) >= Date.parse(options.after)) && (!options.before || Date.parse(s.updatedAt) <= Date.parse(options.before))
   }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, Math.min(200, Math.max(1, options.limit ?? 100)))
+  if (version) rememberSummaries(key, version, rows)
+  return rows
 }

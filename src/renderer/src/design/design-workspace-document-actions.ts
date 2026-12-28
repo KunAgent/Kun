@@ -10,6 +10,7 @@ import { projectActiveDoc } from './design-workspace-store/helpers'
 import {
   markDesignArtifactRemoved,
   markDesignDocumentRemoved,
+  markDesignFolderRemoved,
   markDesignDocumentUserCreated
 } from './design-workspace-registry'
 import {
@@ -266,6 +267,7 @@ export function createDesignWorkspaceDocumentActions({
       const state = get()
       const deleted = deleteDesignWorkspaceFolder(state.workspaceFolders, folderId)
       if (!state.workspaceFolders.some((folder) => folder.id === folderId)) return
+      markDesignFolderRemoved(state.workspaceRoot, folderId)
       set({
         workspaceFolders: deleted.folders,
         documents: state.documents.map((document) =>

@@ -1,6 +1,7 @@
 import type { AppSettingsV1, KunComputerUseSettingsV1 } from '../../shared/app-settings'
 import { resolveKunRuntimeSettings } from '../../shared/app-settings'
 import { CuaDriverController } from './cua-driver-controller'
+import { inspectControls } from './inspect-controls'
 import {
   ComputerUseBridgeService,
   type ComputerUseBridgeLaunch
@@ -41,7 +42,7 @@ export async function prepareComputerUseHostForKunLaunch(): Promise<
       bridgeMaxImageDimension = settings.maxImageDimension
       bridge = new ComputerUseBridgeService(new CuaDriverController({
         maxImageDimension: settings.maxImageDimension
-      }))
+      }), inspectControls)
     }
     return bridge.start()
   })

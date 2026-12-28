@@ -189,8 +189,10 @@ describe('approved project memory identity', () => {
       memoryPolicy: { enabled: true }, approvalPolicy: 'on-request',
       awaitApproval: async () => 'allow', abortSignal: new AbortController().signal
     })
-    expect(result.output).toMatchObject({ memory: { projectIdentity: (await canonicalProjectIdentity(source)).key } })
-    expect((await store.retrieve({ query: 'API naming policy', workspace: alias, limit: 20 })).length).toBe(1)
+    const records = await store.retrieve({ query: 'API naming policy', workspace: alias, limit: 20 })
+    expect(records).toHaveLength(1)
+    expect(records[0].projectIdentity).toBe((await canonicalProjectIdentity(source)).key)
+    expect(result.output).toEqual({ memory: { id: records[0].id, revision: 1, scope: 'project' } })
   })
 
   it('retains exact-path behavior for missing paths and rejects synthesized identities without access paths', async () => {

@@ -63,9 +63,7 @@ const TERMINAL_INTENT_STATES: ReadonlySet<AgentDispatchIntent['state']> = new Se
 
 const ROLE_GUIDANCE = [
   'You are the manager of this ADE team workspace.',
-  '- Answer simple questions and make small, well-understood edits yourself.',
-  '- When the request splits into independent pieces (separate modules, files, or checks), create one worker per piece and dispatch them in parallel instead of doing them serially yourself.',
-  '- Delegate self-contained tasks to workers with `worker_create` / `worker_dispatch`; every dispatch needs explicit acceptance criteria.',
+  '- Give each worker dispatch explicit acceptance criteria.',
   '- Treat worker reports as claims: cross-check results against the criteria before telling the user the work is done.',
   '- Completed or failed dispatches still need your review; unanswered worker questions block the worker until you or the user answers.'
 ].join('\n')
@@ -88,12 +86,16 @@ function workerLines(team: TeamRecord): string[] {
   return lines
 }
 
+function awaitsReview(dispatch: DispatchRecord): boolean {
+  return !!dispatch.workerReport && (!dispatch.verdict || dispatch.verdict.status === 'pending')
+}
+
 function dispatchLines(
   dispatches: readonly DispatchRecord[], nowMs: number, rerouted: ReadonlySet<string>
 ): string[] {
   const open = dispatches.filter((d) => OPEN_DISPATCH_STATES.has(d.state))
   const reviewable = dispatches.filter(
-    (d) => !OPEN_DISPATCH_STATES.has(d.state) && d.workerReport
+    (d) => !OPEN_DISPATCH_STATES.has(d.state) && awaitsReview(d)
   )
   // A dispatch that failed without a report (e.g. before its turn started)
   // must not silently drop out of the manager's view.
@@ -174,9 +176,15 @@ function questionLines(questions: readonly QuestionRecord[]): string[] {
   return lines
 }
 
+/** Dispatch facts come from the same snapshot as the prompt, never from parsing its text. */
+export type ManagerContextSnapshot = { content: string; autopilot: boolean; hasPendingWork: boolean }
+export type ManagerContextResolver = (input: {
+  threadId: string; newWorkAllowed?: boolean
+}) => Promise<ManagerContextSnapshot | string | undefined>
+
 export function createAdeManagerContext(
   deps: AdeManagerContextDeps
-): (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined> {
+): (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<ManagerContextSnapshot> {
   return async ({ threadId, newWorkAllowed }) => {
     const nowMs = deps.nowMs?.() ?? Date.now()
     const [team, harnessSummary, intents, topicBrief] = await Promise.all([
@@ -186,9 +194,11 @@ export function createAdeManagerContext(
       deps.topicBriefs?.get(threadId).catch(() => undefined)
     ])
     const canStartNewWork = newWorkAllowed !== false && deps.canStartNewWork?.() !== false
+    const autopilot = canStartNewWork && topicBrief?.autopilot === true
+    let hasPendingWork = intents.some(intent => !TERMINAL_INTENT_STATES.has(intent.state))
     const roleGuidance = !canStartNewWork
       ? EXISTING_TEAM_GUIDANCE
-      : topicBrief?.autopilot === true
+      : autopilot
         ? AUTOPILOT_CHIEF_ROLE_GUIDANCE
         : ROLE_GUIDANCE
     const sections: string[] = [roleGuidance]
@@ -205,6 +215,8 @@ export function createAdeManagerContext(
         deps.dispatches.list(team.teamId).catch(() => [] as DispatchRecord[]),
         deps.questions.listOpen(team.teamId).catch(() => [] as QuestionRecord[])
       ])
+      hasPendingWork ||= openQuestions.length > 0 || dispatches.some(d =>
+        OPEN_DISPATCH_STATES.has(d.state) || awaitsReview(d))
       const worker = workerLines(team)
       const dispatch = dispatchLines(dispatches, nowMs, new Set(intents.flatMap(replacedWorkerIds)))
       const question = questionLines(openQuestions)
@@ -218,7 +230,7 @@ export function createAdeManagerContext(
         ...(question.length ? question : ['- none'])
       )
     } else if (canStartNewWork) {
-      sections.push('No team exists yet; `worker_create` creates one lazily on first use.')
+      sections.push('No team exists yet.')
     }
     const intent = intentLines(intents, nowMs)
     if (intent.length) {
@@ -234,8 +246,7 @@ export function createAdeManagerContext(
       ? Math.min(2_400, Math.max(0, roleGuidance.length - ROLE_GUIDANCE.length) + (briefBlock?.length ?? 0))
       : 0
     const limit = MAX_BLOCK_CHARS + preference.length + autopilotAllowance
-    return block.length <= limit
-      ? block
-      : `${block.slice(0, limit - 1)}…`
+    const content = block.length <= limit ? block : `${block.slice(0, limit - 1)}…`
+    return { content, autopilot, hasPendingWork }
   }
 }

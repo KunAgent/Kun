@@ -62,6 +62,7 @@ export interface HostControlController {
   shutdown?(): Promise<void>
   screenSize(context?: HostActionContext): Promise<{ width: number; height: number }>
   capture(context?: HostActionContext): Promise<HostScreenshot>
+  inspectControls?(app: string, title: string, context: HostActionContext): Promise<{ role: string; label: string; enabled: boolean }[]>
   cursorPosition(context?: HostActionContext): Promise<{ x: number; y: number }>
   moveTo(x: number, y: number, context?: HostActionContext): Promise<HostActionResult | void>
   click(

@@ -1,7 +1,9 @@
 import { useState, type ReactElement } from 'react'
 import { Check, Copy, LoaderCircle, RefreshCw } from 'lucide-react'
 import type { AdeHarnessReadiness, AdeHarnessTestResult } from '@shared/ade-harnesses'
+import { useChatStore } from '../../store/chat-store'
 import { settingsButtonClass } from '../settings-button'
+import { AgentPerformancePanel } from '../trajectory/AgentPerformancePanel'
 import { AgentSection } from './AgentCenterParts'
 import { AgentDiagnosticRows } from './AgentDiagnosticRows'
 import { AgentSetupHelpButton } from './AgentSetupHelpButton'
@@ -130,5 +132,13 @@ export function AgentDiagnosticsCard({ harnessId, readiness, error, errorDetail,
       </span> : <button type="button" disabled={busy || trial.pending} onClick={() => setConfirmTrial(true)} data-agent-trial-start
         className={settingsButtonClass({ size: 'compact', variant: 'link' })}>{t('agentCenter.diagnostics.trialStart')}</button>}
     </div> : null}
+    {harnessId !== 'kun' ? <AgentPerformancePanel key={harnessId} harnessId={harnessId} threadIds={() => {
+      // Thread defaults are discovery hints only. The server checks the actual turn's frozen harness.
+      const { activeThreadId, threads } = useChatStore.getState()
+      const recent = threads.filter(thread => !thread.archived).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      return [...new Set([...(activeThreadId ? [activeThreadId] : []),
+        ...recent.filter(thread => thread.harnessId === harnessId).map(thread => thread.id),
+        ...recent.map(thread => thread.id)])].slice(0, 6)
+    }} /> : null}
   </div>
 }

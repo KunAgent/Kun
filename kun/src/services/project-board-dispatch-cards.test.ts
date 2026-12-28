@@ -6,6 +6,7 @@ import { FileProjectBoardStore } from '../adapters/file/file-project-board-store
 import type { DispatchRecord, QuestionRecord } from '../contracts/ade.js'
 import type { AgentDispatchIntent } from '../contracts/agent-dispatch-intents.js'
 import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
+import type { ThreadSummary } from '../contracts/threads.js'
 import {
   ensureWorkspaceDispatchSeq,
   projectDispatchBoardCards
@@ -229,6 +230,47 @@ describe('project-board-dispatch-cards', () => {
       phase: 'needs_confirmation',
       source: { seq: 9, waitingOnYou: true, gateReason: 'failed' }
     })
+  })
+
+  it('bounds team reads and skips only records that cannot match a card', async () => {
+    const intents = Array.from({ length: 20 }, (_, index) => {
+      const intent = makeIntent({ intentId: 'intent_' + index })
+      intent.source.threadId = 'owner_' + index
+      if (index === 1) intent.target = { dispatchIds: ['dispatch_1'] }
+      if (index > 1) intent.target = { workerIds: ['worker_' + index] }
+      return intent
+    })
+    let active = 0
+    let peak = 0
+    const dispatchReads: string[] = []
+    const questionReads: string[] = []
+    const workspaceReads: string[] = []
+    const cards = await projectDispatchBoardCards({
+      workspaceRoot: '/repo',
+      threads: intents.map(intent => ({ id: intent.source.threadId } as ThreadSummary)),
+      dispatchSeqs: {},
+      sources: {
+        dispatchIntents: { list: async () => intents },
+        dispatches: { list: async id => {
+          dispatchReads.push(id)
+          peak = Math.max(peak, ++active)
+          await Promise.resolve()
+          active--
+          return id === 'owner_1'
+            ? [{ dispatchId: 'dispatch_1', taskKind: 'research' } as DispatchRecord]
+            : []
+        } },
+        questions: { listOpen: async id => { questionReads.push(id); return [] } },
+        taskWorkspaces: { list: filter => { workspaceReads.push(filter!.ownerThreadId!); return [] } }
+      }
+    })
+    expect(cards.map(card => card.source.dispatchIntentId)).toEqual(intents.map(intent => intent.intentId))
+    expect(cards[1].source.taskKind).toBe('research')
+    expect(peak).toBeLessThanOrEqual(8)
+    const owners = intents.map(intent => intent.source.threadId)
+    expect(dispatchReads.sort()).toEqual(owners.slice(1).sort())
+    expect(questionReads.sort()).toEqual(owners.slice(2).sort())
+    expect(workspaceReads.sort()).toEqual(owners.slice(2).sort())
   })
 
   it('marks dispatch cards archived when a board overlay says so', async () => {

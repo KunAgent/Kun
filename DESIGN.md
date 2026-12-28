@@ -84,8 +84,21 @@ typography:
     sans: "SF Pro Text, 'PingFang SC', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif"
     display: "SF Pro Display, 'PingFang SC', 'Noto Sans SC', sans-serif"
     mono: "SF Mono, 'JetBrains Mono', 'IBM Plex Mono', monospace"
-  size_scale_px:  # values actually used in JSX
-    [9, 10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 14.5, 15, 16, 18, 24, 30]
+  # Desktop conversation, composer, sidebar and settings. [CSS px at 100%, unitless line height].
+  desktop_roles:
+    display: [26, 1.3]
+    title: [21, 1.4]
+    heading: [18, 1.45]
+    reading: [16, 1.7]
+    body: [15, 1.55]
+    ui: [14, 1.45]
+    secondary: [13, 1.5]
+    caption: [12, 1.4]
+    micro: [11, 1.35]
+  reading_measure_rem: 43
+  # Legacy inventory for other surfaces. Prefer desktop_roles on migrated screens.
+  size_scale_px:
+    [9, 10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 14.5, 15, 16, 18, 21, 24, 26, 30]
   size_rhythm:
     caption: 11
     label_small: 11.5
@@ -100,7 +113,7 @@ typography:
     title_lg: 18
     display: 24
     hero: 30
-  weight_scale: [400, 500, 600, 700]
+  weight_scale: [400, 450, 500, 550, 600, 700]
   leading:
     tight: 5
     snug: 6
@@ -330,10 +343,12 @@ dont:
 
 # Kun — DESIGN.md
 
-The machine-readable design-token frontmatter remains in this stable entry file. The editorial guide is split into focused chapters; the original section anchors below remain as navigation stubs.
+Design tokens are in the frontmatter. The links below preserve the original section anchors.
 
 ## Focused chapters
 
+- [桌面排版与状态层级：决策信息、阅读节奏、复测方法](docs/design/typography.md)
+- [Kun 设计工程指南：异步操作与工作连续性](docs/design/interaction-guidelines.md)
 - [Foundations, visual language, architecture, and Kun runtime](docs/design/foundations-and-runtime.md)
 - [Desktop shell, renderer, persistence, operations, and references](docs/design/desktop-renderer-and-operations.md)
 
@@ -346,7 +361,65 @@ Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-a
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
 
 ## 2. Design principles
-Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
+
+**Kun 是本地优先的 AI 工作台。用户可以把执行交给 Agent，同时看得清发生了什么，决定哪些结果进入自己的工作。**
+
+### 现有理念与取舍
+
+| 原则 | 在 Kun 里的体现 | 设计时如何取舍 |
+| --- | --- | --- |
+| 本地优先 | 会话、设置和日志由本地运行时管理；模型和算力可以来自远端。 | 说清数据在哪里、何时会发往外部。不要把「本地优先」写成「完全离线」。 |
+| 可观察 | Code 有变更对比，论文引用能跳回原文，Notebook 能检查变量和运行结果。 | 先展示结果和影响，再提供可核对的证据。用户不必从日志里猜结论。 |
+| 可控制 | 审批、沙箱、中断和隔离工作区让执行与采纳分开。 | 区分「Agent 已完成」「检查已通过」「已合入」。不可逆的操作应在执行前说明范围。 |
+| 围绕工作对象组织界面 | Design 看画布，Code 看差异，Work 看文档，Notebook 看单元格；共用会话、审批和模型配置。 | 让用户在对象旁边提问、修改、核对。统一操作含义，不强求每种工作都长成聊天框。 |
+| [布局随空间变化，工作不中断](#布局随空间变化工作不中断) | 窗口收窄时，导航和工具给当前任务让出空间；拉宽后恢复原布局。 | 先保住正在读、写或核对的内容和下一步操作。自动收起不改写用户偏好。 |
+| 让内容占据视觉中心 | 浅深主题使用分层表面、语义色和统一的排版层级；文案直接描述动作。 | 用间距和字重表达结构，把强调色留给重点。错误说清什么没完成、用户可以怎么做。 |
+
+产品依据见 [README · Core workspaces](README.md#core-workspaces)；视觉与文案依据见本文件的 Typography、Elevation、i18n、Brand 和 Accessibility。
+
+### 状态决定视觉重点
+
+**平时足够安静，工作过程足够透明，需要用户作决定时足够清晰。** 先问「如果用户只看一眼，现在最不能漏掉什么？」同一个会话在不同阶段有不同答案。
+
+| 当前状态 | 第一眼要看清 | 随后能核对 |
+| --- | --- | --- |
+| 正在执行 | 当前动作、停止入口 | 已完成的步骤与耗时 |
+| 等待授权 | 做什么、对谁做、范围和期限，如何拒绝 | 理由、原始参数与差异 |
+| 出现异常 | 影响了什么，能否重试、修复或继续 | 出错步骤、日志、是否已有恢复证据 |
+| 执行完成 | 成果、限制与尚未验证的部分 | 折叠的工作记录、引用和检查结果 |
+| 等待采纳 | 对象和实际变更，采纳或放弃的后果 | 生成过程、验证证据与回退方式 |
+
+- **内容优先，渐进展示。** 可以省去重复信息，不能省去影响决定的信息。两条授权路径若只在末尾不同，区别必须在选择前可见；折叠日志时，失败比耗时重要。对分支、工作区和同名文件也做同样检查。
+- **关系先于装饰，密度随场景变化。** 先用间距、缩进和字重表示归属。正文留出阅读空间，工具行紧凑，决策行允许换行。减轻一组文字的视觉重量，先去掉重复标签，不靠整体降透明度。
+- **看实际字形，保持工作连续。** 用真实的中英混排、数字和路径检查换行、可读性和复制结果。流式追加、翻译、字体切换或状态更新时，保护用户正在看的段落、焦点和下一次点击的目标。
+
+评审时做三件事：**缩小**看主次，**收窄**看哪些内容先消失，**让状态动起来**看阅读位置和操作目标。见[排版验收方法](docs/design/typography.md#验收方法)。
+
+### 布局随空间变化，工作不中断
+
+**空间不够时，先收起次要界面，不把整页等比缩小。** 优先保留什么，取决于用户正在做什么：在会话里追踪执行，先保对话；在 Work 里改稿，先保正文和光标所在的段落。
+
+根据当前区域的可用空间决定何时重排。放大字号、打开并排面板和拖窄窗口都可能触发重排。用真实标题、路径和操作文案检查，在它们互相遮挡之前切换布局。设计每个工作区时，先回答五个问题：
+
+| 取舍 | 设计规则 | 以 Agent 会话为例 |
+| --- | --- | --- |
+| 保留什么？ | 给当前工作对象留出可读、可编辑的空间。 | 并排放不下时，让对话独占一列。 |
+| 收起什么？ | 次要导航逐级收起，始终留有重新打开的入口。 | 会话列表 → 图标栏 → 侧边抽屉。 |
+| 什么可以移位？ | 工具换位置，保留正在看的内容和选中项。 | 代码变更从右侧并排改为标签切换，再窄时从底部打开。 |
+| 什么可以精简？ | 先省重复文字，再收纳低频操作；图标要有可访问名称。 | 顶栏从图文变为图标，低频操作移入「更多」。 |
+| 什么必须固定？ | 下一步关键操作始终可达，不被浮层遮住。 | 输入区留在底部，停止和审批就地处理，拒绝与确认都能看清。 |
+
+**自动收起是临时的，手动选择才是偏好。** 空间充足后，恢复自动收起的面板和用户设定的宽度。用户主动关闭的面板仍保持关闭。切换布局不丢草稿、不重置阅读位置，也不抢走输入焦点。
+
+### 交互建议：动作留在原位，状态单独说明
+
+[Loki 的按钮案例](https://x.com/lokidotdev/status/2136076927094149587)提醒我们：用加载图标替换文字，会让按内容定宽的按钮收缩。在 Kun 里还要考虑相反的情况：长进度文案、计数和新出现的操作也会把相邻按钮推走。
+
+- **不会改变动作**：保留标签，只替换等尺寸图标。纯文字按钮可保留原标签占位，叠放加载指示，保留可访问名称。参考 [AgentUpdateHelpButton](src/renderer/src/components/ade/AgentUpdateHelpButton.tsx)。
+- **会改变动作**：例如「朗读 → 停止」，用当前语言的两个短标签共同决定宽度。阶段和进度放到已有状态区，停止始终可达。
+- **工作现场**：后台更新不抢焦点、不抢滚动、不丢草稿。允许用户展开内容、改变容器宽度或字号时重排，不用固定宽度牺牲可读性。
+
+首个试点是已完成回答的操作栏。见 [Electron 同宽对照图](docs/design/figures/assistant-actions-electron.png)和[设计工程指南](docs/design/interaction-guidelines.md)：操作状态、录音入口取舍、多语言与键盘复测方法，以及后续设置弹窗建议。
 
 ## 3. How the project should look and feel
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
@@ -361,7 +434,7 @@ Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-a
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
 
 ### 3.4 Typography
-Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
+桌面会话、执行过程、输入框、侧栏与设置复用 `typography.desktop_roles` 的九个[语义角色](src/renderer/src/styles/base-shell/typography.css)。默认正文 16px / 1.7，最大 43rem（688px）；代码块、表格和媒体可用到 49.5rem。保持标题与首段比普通段落更近，按实际渲染的间隔验收。参见[排版规则与离线对照实验](docs/design/typography.md)。
 
 ### 3.5 Spacing & rhythm
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
@@ -376,7 +449,9 @@ Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-a
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
 
 ### 3.9 Layout grammar
-Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)
+按[响应式布局原则](#布局随空间变化工作不中断)分配空间。各工作区共用取舍方法，不照搬同一组断点。会话工作区的具体阈值见[布局计算](src/renderer/src/components/workbench/responsive-layout.ts)和[容器样式](src/renderer/src/components/workbench/responsive-layout.css)。
+
+**验收要走一个来回。** 打开工具、写一段未发送的草稿，逐步收窄再拉宽；再手动关闭工具，放大字号后重复。检查临界宽度附近是否反复跳动、键盘能否找回收起的操作、草稿和选中项是否保留，以及两次拉宽后面板是否分别恢复和保持关闭。
 
 ### 3.10 Voice and copy
 Full content: [docs/design/foundations-and-runtime.md](docs/design/foundations-and-runtime.md)

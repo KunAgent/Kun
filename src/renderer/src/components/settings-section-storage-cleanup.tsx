@@ -1,3 +1,4 @@
+import { confirmDialog } from '../lib/confirm-dialog'
 import {
   STORAGE_CLEANUP_DEFAULT_OLDER_THAN_DAYS,
   STORAGE_CLEANUP_MAX_DAYS,
@@ -21,6 +22,8 @@ import {
   formatStorageDate,
   formatStorageDay
 } from './settings-storage-cleanup-support'
+import { WorkspaceCleanupCard } from './settings-workspace-cleanup'
+import { workspaceSummary } from './settings-workspace-review'
 import { useStorageCleanup } from './use-storage-cleanup'
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
@@ -103,6 +106,10 @@ function autoStatusText(t: TranslateFn, status: StorageCleanupStatus, locale: st
 }
 
 function historyLine(t: TranslateFn, entry: StorageCleanupHistoryEntry): string {
+  if (entry.reason === 'workspacePressure') {
+    const trigger = entry.trigger === 'manual' || entry.trigger === 'scheduled' ? t(`storageCleanupReason_${entry.trigger}`) : t('workspacePressureOnly')
+    return `${trigger} · ${workspaceSummary(t, { quarantined: 0, trashBytes: 0, skipped: 0, ...entry })}`
+  }
   if (entry.reason === 'skipped') return t('storageCleanupReason_skipped')
   const parts = [t(`storageCleanupReason_${entry.reason}`), t('storageCleanupResultFreed', { size: formatBytes(entry.freedBytes) })]
   if (entry.trashedBytes > 0) parts.push(t('storageCleanupResultTrashed', { size: formatBytes(entry.trashedBytes) }))
@@ -190,6 +197,11 @@ export function StorageCleanupSettingsSection(): ReactElement {
           )}
         />
       </SettingsCard>
+
+      {status && typeof api.previewWorkspaces === 'function' && typeof api.saveWorkspaceCleanup === 'function' ? (
+        <WorkspaceCleanupCard t={t} limits={status.worktreeLimits} preference={status.config.workspaceCleanup} api={api} busy={busy} onSaved={state.setStatus}
+          onRun={() => { void state.refresh(); void state.scan() }} />
+      ) : null}
 
       <SettingsCard title={t('storageCleanupAutoTitle')} description={status ? autoStatusText(t, status, locale) : undefined}
         action={status ? <Toggle checked={enabled} disabled={busy} ariaLabel={t('storageCleanupAutoTitle')} onChange={toggleAuto} /> : undefined}
@@ -299,13 +311,13 @@ export function StorageCleanupSettingsSection(): ReactElement {
         description={status && status.trash.entries > 0
           ? t('storageCleanupTrashSummary', { entries: status.trash.entries, size: formatBytes(status.trash.bytes) })
           : t('storageCleanupTrashEmpty')}
-        action={status && status.trash.entries > 0 ? (
+        action={status?.trash.runs.some(run => !run.protected) ? (
           <button
             type="button"
             className={settingsButtonClass({ variant: 'danger-ghost', size: 'compact' })}
             disabled={busy}
-            onClick={() => {
-              if (window.confirm(t('storageCleanupEmptyTrashConfirm'))) void state.act(() => api.emptyTrash(), () => void state.refresh())
+            onClick={async () => {
+              if (await confirmDialog(t('storageCleanupEmptyTrashConfirm'), undefined, t('storageCleanupEmptyTrash'), { presentation: 'delete' })) void state.act(() => api.emptyTrash(), () => void state.refresh())
             }}
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -317,12 +329,18 @@ export function StorageCleanupSettingsSection(): ReactElement {
           <SettingRow
             key={run.runId}
             title={formatStorageDate(run.createdAt, locale)}
-            description={t('storageCleanupTrashExpires', { entries: run.entries, size: formatBytes(run.bytes), date: formatStorageDay(run.expiresAt, locale) })}
-            control={(
+            description={[run.original, run.protected ? t('workspaceTrashHold') : t('storageCleanupTrashExpires', {
+              entries: run.entries, size: formatBytes(run.bytes), date: formatStorageDay(run.expiresAt, locale)
+            })].filter(Boolean).join(' · ')}
+            control={<div className="flex flex-wrap gap-2">
+              {run.workspace && <button type="button" className={settingsButtonClass()} disabled={busy}
+                onClick={() => void state.act(() => api.restoreTrashRun(run.runId, true), state.finishRestore)}>
+                {t('workspaceRestoreElsewhere')}
+              </button>}
               <button type="button" className={settingsButtonClass()} disabled={busy} onClick={() => void state.act(() => api.restoreTrashRun(run.runId), state.finishRestore)}>
                 {t('storageCleanupRestore')}
               </button>
-            )}
+            </div>}
           />
         ))}
         <div className="px-3 py-3.5">

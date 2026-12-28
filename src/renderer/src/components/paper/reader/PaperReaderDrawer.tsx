@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { BookMarked, Link2, Loader2, Plus, Trash2 } from 'lucide-react'
+import { X, BookMarked, Link2, Loader2, Plus, Trash2 } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { PDFDocumentProxy, PDFOutlineItem } from 'pdfjs-dist/build/pdf.mjs'
 import type { PaperReferenceItem } from '@shared/paper/paper-library-types'
@@ -16,13 +16,14 @@ import { PaperEvidencePane } from '../evidence/PaperEvidencePane'
 import { ListExitRow } from '../../sidebar/ListExitRow'
 import { useListExitMotion } from '../../sidebar/use-list-exit-motion'
 
-type DrawerTab = 'outline' | 'figures' | 'annotations' | 'references' | 'citations' | 'evidence'
+export type DrawerTab = 'outline' | 'figures' | 'annotations' | 'references' | 'citations' | 'evidence'
 
 /**
  * Reader side drawer: table of contents, annotation list, and
  * the references panel (local bbl/bib → S2 → Crossref via the main service).
  */
 export function PaperReaderDrawer({
+  tab, setTab, onClose,
   workspaceRoot,
   unitDir,
   paperTitle = '',
@@ -33,6 +34,9 @@ export function PaperReaderDrawer({
   onDeleteMark,
   t
 }: {
+  tab: DrawerTab
+  setTab: (tab: DrawerTab) => void
+  onClose: () => void
   workspaceRoot: string
   unitDir: string
   paperTitle?: string
@@ -43,7 +47,8 @@ export function PaperReaderDrawer({
   onDeleteMark: (id: string) => void
   t: TFunction
 }): ReactElement {
-  const [tab, setTab] = useState<DrawerTab>('annotations')
+  const drawer = useRef<HTMLElement>(null)
+  useEffect(() => { drawer.current?.focus({ preventScroll: true }) }, [])
   const [evidenceBusy, setEvidenceBusy] = useState(false)
   const [evidenceError, setEvidenceError] = useState('')
   const saveEvidence = async (id: string): Promise<void> => {
@@ -55,12 +60,15 @@ export function PaperReaderDrawer({
     finally { setEvidenceBusy(false) }
   }
   return (
-    <aside className="flex w-[min(360px,80vw)] shrink-0 flex-col border-r border-ds-border-muted bg-ds-card">
+    <aside ref={drawer} tabIndex={-1} aria-label={t('writePaperReaderDrawer')}
+      onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
+      className="paper-reader-drawer flex shrink-0 flex-col border-r border-ds-border-muted bg-ds-card outline-none">
       <div className="flex shrink-0 flex-wrap gap-1 border-b border-ds-border-muted p-1.5">
         {(['outline', 'figures', 'annotations', 'evidence', 'references', 'citations'] as const).map((key) => (
           <button
             key={key}
             type="button"
+            aria-pressed={tab === key}
             className={`flex-1 rounded-md px-2 py-1 text-[11.5px] ${
               tab === key ? 'bg-accent-tint/15 font-medium text-accent' : 'text-ds-muted hover:bg-ds-hover'
             }`}
@@ -69,10 +77,17 @@ export function PaperReaderDrawer({
             {key === 'evidence' ? t('paperEvidenceTitle') : t(`writePaperReaderTab_${key}`)}
           </button>
         ))}
+        <button type="button" className="rounded-md p-1 text-ds-muted hover:bg-ds-hover" aria-label={t('close')} onClick={onClose}><X size={15} /></button>
       </div>
       {evidenceError ? <p role="alert" className="p-2 text-xs text-red-500">{evidenceError}</p> : null}
       <div className="min-h-0 flex-1 overflow-auto p-2">
-        {tab === 'evidence' ? <PaperEvidencePane workspaceRoot={workspaceRoot} unitDir={unitDir} /> : tab === 'outline' ? (
+        {tab === 'evidence' ? <PaperEvidencePane workspaceRoot={workspaceRoot} unitDir={unitDir}
+          onSource={async (item) => {
+            const source = await window.kunGui.paperEvidenceSource({ workspaceRoot, evidenceId: item.id })
+            if (!source.ok || source.status !== 'current') throw new Error(source.message)
+            if (source.unitDir !== unitDir || !pdfSha256 || source.expectedSha256 !== pdfSha256) throw new Error(t('paperEvidencePdfChanged'))
+            if (drawer.current) onJumpToPage(source.page)
+          }} /> : tab === 'outline' ? (
           <OutlinePane pdfDocument={pdfDocument} onJumpToPage={onJumpToPage} t={t} />
         ) : tab === 'figures' ? (
           <PaperFiguresPane

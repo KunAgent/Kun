@@ -81,6 +81,24 @@ describe('runtime lifecycle API', () => {
     const headers = { authorization: 'Bearer secret', 'content-type': 'application/json' }
     const infoResponse = await fetch(`${baseUrl}/v1/runtime/info`, { headers })
     expect(infoResponse.headers.get('x-kun-active-turn-count')).toBe('0')
+    const memoryUrl = `${baseUrl}/v1/runtime/memory`
+    expect((await fetch(memoryUrl)).status).toBe(401)
+    const sample = await fetch(memoryUrl, { headers })
+    expect(sample.headers.get('cache-control')).toBe('no-store')
+    const metrics = await sample.json()
+    expect(metrics).toMatchObject({
+      process: { heapUsedBytes: expect.any(Number), arrayBuffersBytes: expect.any(Number) },
+      work: { activeTurns: 0, inflight: 0, pendingInputs: 0, pendingApprovals: 0 },
+      sessionCache: {
+        items: { entries: expect.any(Number), bytes: expect.any(Number), maxBytes: expect.any(Number) },
+        itemIndexViews: { bytes: expect.any(Number) }
+      },
+      streams: 0, bus: { subscriptions: expect.any(Number) },
+      events: { committingThreads: 0 }, activity: { rows: 0 },
+      model: { activeCaptures: 0, traceCache: { pendingRecords: 0 } }
+    })
+    // Diagnostics must not leak prompts, paths, workspace or thread identifiers.
+    expect(JSON.stringify(metrics)).not.toMatch(/:\s*"|:\s*\[/)
     const info = await infoResponse.json()
     expect(info).toMatchObject({
       instanceId: server.instanceId,

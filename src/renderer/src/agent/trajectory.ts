@@ -7,6 +7,8 @@ import {
 import { parseRuntimeErrorBody, runtimeErrorToError } from '@shared/runtime-error'
 import { rendererRuntimeClient } from './runtime-client'
 import { isRecord } from '../../../../kun/src/shared/value-utils'
+import { AgentPerformanceSchema, type AgentPerformance } from '../../../../kun/src/contracts/trajectory-agent-performance'
+export type { AgentPerformance, AgentPerformanceRun } from '../../../../kun/src/contracts/trajectory-agent-performance'
 
 export const TRAJECTORY_SCHEMA_VERSION = 2 as const
 
@@ -169,6 +171,14 @@ export const trajectoryDetailSchema = z.object({
   warning: z.string().optional()
 })
 export type TrajectoryDetail = z.infer<typeof trajectoryDetailSchema>
+
+export async function fetchAgentPerformance(threadId: string, harnessId?: string): Promise<AgentPerformance> {
+  const params = new URLSearchParams({ view: 'agent-performance' })
+  if (harnessId) params.set('harnessId', harnessId)
+  const response = await rendererRuntimeClient.runtimeRequest(`${kunThreadTrajectoryPath(threadId)}?${params}`, 'GET')
+  if (!response.ok) throw runtimeError(response.body, 'failed to load agent performance')
+  return AgentPerformanceSchema.parse(JSON.parse(response.body))
+}
 
 export async function fetchTrajectoryPage(
   threadId: string,

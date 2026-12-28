@@ -16,6 +16,7 @@ import {
   parseClaudeSubscriptionQuota,
   parseCodexSubscriptionQuota,
   parseCursorSubscriptionQuota,
+  parseGrokCreditsQuota,
   parseGrokSubscriptionQuota,
   parseGoogleCodeAssistQuota,
   resolveOpenCodeGoCookie,
@@ -128,6 +129,94 @@ describe('subscription provider quota parsers', () => {
       usedPercent: 42.5,
       resetsAt: '2030-03-17T17:46:40.000Z'
     }])
+  })
+
+  it('parses official Grok Build credits JSON', () => {
+    expect(parseGrokCreditsQuota({
+      config: {
+        creditUsagePercent: 42.5,
+        currentPeriod: {
+          type: 'USAGE_PERIOD_TYPE_WEEKLY',
+          start: '2030-03-10T17:46:40.000Z',
+          end: '2030-03-17T17:46:40.000Z'
+        },
+        prepaidBalance: { val: 1250 }
+      }
+    }, new Date('2030-03-12T00:00:00Z'))).toEqual([
+      {
+        id: 'credits',
+        label: 'Credits usage',
+        unit: 'percent',
+        usedPercent: 42.5,
+        resetsAt: '2030-03-17T17:46:40.000Z',
+        windowSeconds: 604_800
+      },
+      {
+        id: 'prepaid',
+        label: 'Prepaid balance',
+        unit: 'USD',
+        remaining: 12.5
+      }
+    ])
+  })
+
+  it('treats an omitted Grok credits percent as zero during an active period', () => {
+    expect(parseGrokCreditsQuota({
+      config: {
+        currentPeriod: {
+          start: '2030-03-10T17:46:40.000Z',
+          end: '2030-03-17T17:46:40.000Z'
+        }
+      }
+    }, new Date('2030-03-12T00:00:00Z'))[0]).toMatchObject({
+      id: 'credits',
+      usedPercent: 0,
+      windowSeconds: 604_800
+    })
+  })
+
+  it('parses a live Grok credits payload that omits proto3 zero usage', () => {
+    expect(parseGrokCreditsQuota({
+      config: {
+        currentPeriod: {
+          type: 'USAGE_PERIOD_TYPE_WEEKLY',
+          start: '2026-12-22T07:29:32.527+00:00',
+          end: '2026-12-29T07:29:32.527+00:00'
+        },
+        billingPeriodStart: '2026-12-22T07:29:32.527+00:00',
+        billingPeriodEnd: '2026-12-29T07:29:32.527+00:00',
+        prepaidBalance: { val: 0 },
+        isUnifiedBillingUser: true
+      }
+    }, new Date('2026-12-22T12:00:00Z'))).toEqual([
+      {
+        id: 'credits',
+        label: 'Credits usage',
+        unit: 'percent',
+        usedPercent: 0,
+        resetsAt: '2026-12-29T07:29:32.527Z',
+        windowSeconds: 604_800
+      },
+      {
+        id: 'prepaid',
+        label: 'Prepaid balance',
+        unit: 'USD',
+        remaining: 0
+      }
+    ])
+  })
+
+  it('falls back to legacy Grok monthly credits when the new percent is absent', () => {
+    expect(parseGrokCreditsQuota({
+      config: {
+        monthlyLimit: { val: 2000 },
+        used: { val: 500 },
+        billingPeriodEnd: '2030-04-01T00:00:00.000Z'
+      }
+    }, new Date('2030-03-12T00:00:00Z'))[0]).toMatchObject({
+      usedPercent: 25,
+      resetsAt: '2030-04-01T00:00:00.000Z'
+    })
   })
 })
 

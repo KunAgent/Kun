@@ -1,14 +1,21 @@
 import { useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ChevronRight, CornerDownLeft, Paperclip, Plus } from 'lucide-react'
 import type { DailyNotesCopy } from './copy'
-import { QUADRANT_NUMERALS, type NoteTask } from './tasks'
+import { QUADRANTS, QUADRANT_NUMERALS, type NoteTask } from './tasks'
 
 export type OpenTask = (task: NoteTask, trigger: HTMLButtonElement) => void
 
+export function QuadrantMark({ value }: { value: number }) {
+  return <>{QUADRANTS.map(q => <i key={q} aria-hidden className={'agenda-dot' + (q === value ? ' active' : '')} />)}</>
+}
+
 type RowProps = {
+  agenda?: boolean
   task: NoteTask
   copy: DailyNotesCopy
   disabled: boolean
+  dateLabel?: string
+  progress?: string
   toggleDisabled?: boolean
   showQuadrant?: boolean
   onOpen: OpenTask
@@ -20,7 +27,7 @@ type RowProps = {
   }
 }
 
-export function TaskTitleRow({ task, copy, disabled, toggleDisabled, showQuadrant, onOpen, onToggle, drag }: RowProps) {
+export function TaskTitleRow({ agenda, dateLabel, progress, task, copy, disabled, toggleDisabled, showQuadrant, onOpen, onToggle, drag }: RowProps) {
   const title = task.text || copy.task
   return (
     <div className={'note-task-row' + (drag?.active ? ' is-dragging' : '')}
@@ -33,6 +40,8 @@ export function TaskTitleRow({ task, copy, disabled, toggleDisabled, showQuadran
         draggable={drag && !disabled} onDragStart={drag?.onStart} onDragEnd={drag?.onEnd}
         aria-label={`${title}: ${copy.taskDetails}`} onClick={event => onOpen(task, event.currentTarget)}>
         <span className={'note-task-title' + (task.done ? ' is-completed' : '')}>{title}</span>
+        {dateLabel && <span className="agenda-meta">{dateLabel}</span>}
+        {progress && <span className="agenda-progress">{progress}</span>}
         {task.attachmentIds && task.attachmentIds.length > 0 && (
           <span className="note-task-att-badge" aria-hidden>
             <Paperclip size={12} />
@@ -41,7 +50,7 @@ export function TaskTitleRow({ task, copy, disabled, toggleDisabled, showQuadran
         )}
         {showQuadrant && task.quadrant && (
           <span className={`note-quadrant note-q${task.quadrant}`} title={copy[`q${task.quadrant}`]}>
-            {QUADRANT_NUMERALS[task.quadrant]}
+            {agenda ? <QuadrantMark value={task.quadrant} /> : QUADRANT_NUMERALS[task.quadrant]}
           </span>
         )}
         <ChevronRight size={16} className="note-task-chevron" aria-hidden />

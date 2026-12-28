@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { UNDATED_NOTE_DAY } from '@shared/daily-notes'
-import { batchDays, collectTaskBatch, type NoteBatchTask, type ParsedNoteTaskLike } from './task-batch'
+import type { NoteTask } from '../../tasks'
+import { batchDays, collectTaskBatch, type NoteBatchTask } from './task-batch'
 
-export type DesktopTaskBatchState = { tasks: NoteBatchTask[]; failedDays: string[] }
+type Page = { markdown: string; rows: readonly NoteTask[] }
+export type DesktopTaskBatchState = {
+  tasks: NoteBatchTask[]
+  failedDays: string[]
+  pages: ReadonlyMap<string, Page>
+  ready: boolean
+  reload: (day: string) => void
+}
 
 /**
  * Collects the real task batch for the desktop shell.
@@ -17,14 +25,15 @@ export function useDesktopTaskBatch(input: {
   draftDay: string
   draftMarkdown: string
   readDay: (day: string) => Promise<string>
-  parseTasks: (markdown: string) => readonly ParsedNoteTaskLike[]
+  parseTasks: (markdown: string) => readonly NoteTask[]
   /** Clears cached reads after an external notebook change. */
   notebookRevision?: number
   /** Bumped by the host after it wrote a day, so the saved text is re-read. */
   reloadToken?: number
-}): DesktopTaskBatchState {
-  const [state, setState] = useState<DesktopTaskBatchState>({ tasks: [], failedDays: [] })
-  const cache = useRef(new Map<string, string>())
+}): DesktopTaskBatchState & { retry: () => void } {
+  const [state, setState] = useState<Omit<DesktopTaskBatchState, 'reload'>>({ tasks: [], failedDays: [], pages: new Map(), ready: false })
+  const [retry, setRetry] = useState(0)
+  const cache = useRef(new Map<string, Page>())
   const readRef = useRef(input.readDay)
   readRef.current = input.readDay
   const parseRef = useRef(input.parseTasks)
@@ -42,13 +51,12 @@ export function useDesktopTaskBatch(input: {
 
   useEffect(() => {
     let live = true
+    cache.current.delete(input.draftDay)
+    const pages = new Map<string, Page>()
     const read = (day: string): Promise<string> => {
       const cached = cache.current.get(day)
-      if (cached !== undefined) return Promise.resolve(cached)
-      return readRef.current(day).then(markdown => {
-        if (live) cache.current.set(day, markdown)
-        return markdown
-      })
+      if (cached) return Promise.resolve(cached.markdown)
+      return readRef.current(day)
     }
     void collectTaskBatch({
       today: input.today,
@@ -56,12 +64,17 @@ export function useDesktopTaskBatch(input: {
       draftDay: input.draftDay,
       draftMarkdown: input.draftMarkdown,
       read,
-      parse: markdown => parseRef.current(markdown),
+      parse: (markdown, day) => {
+        const page = cache.current.get(day) ?? { markdown, rows: parseRef.current(markdown) }
+        if (day !== input.draftDay) cache.current.set(day, page)
+        pages.set(day, page)
+        return page.rows
+      },
       isCurrent: () => live
     })
       .then(result => {
         if (!live || result.stale) return
-        setState({ tasks: result.tasks, failedDays: result.failedDays })
+        setState({ tasks: result.tasks, failedDays: result.failedDays, pages, ready: true })
       })
       .catch(() => undefined)
     return () => {
@@ -69,7 +82,8 @@ export function useDesktopTaskBatch(input: {
     }
     // `days` is derived from `dayKey`; using the key keeps the effect stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayKey, input.today, input.draftDay, input.draftMarkdown, input.notebookRevision, input.reloadToken])
+  }, [retry, dayKey, input.today, input.draftDay, input.draftMarkdown, input.notebookRevision, input.reloadToken])
 
-  return state
+  const retryFailed = () => setRetry(value => value + 1)
+  return { ...state, retry: retryFailed, reload: day => { cache.current.delete(day); retryFailed() } }
 }

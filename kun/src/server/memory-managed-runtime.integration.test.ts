@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { KunCapabilitiesConfig } from '../contracts/capabilities.js'
 import type { MemoryRecord } from '../contracts/memory.js'
+import { MemoryTimelineResult } from '../contracts/memory-timeline.js'
 import type { MemoryHistoryResult, MemoryLifecycleResult } from '../contracts/memory-lifecycle.js'
 import { heartbeatRuntimeWithManager, ensureServiceManager } from '../manager/manager-client.js'
 import { startServiceManager, type ServiceManagerHandle } from '../manager/service-manager.js'
@@ -75,7 +76,7 @@ async function fixture() {
   }
   await start()
   return { dataDir, api, request, modelRequests: () => modelRequests,
-    managerRequest: async (body: unknown) => fetch(`${manager!.discovery.baseUrl}/v1/data/memory/update`, {
+    managerRequest: async (body: unknown, operation: 'update' | 'timeline' = 'update') => fetch(`${manager!.discovery.baseUrl}/v1/data/memory/${operation}`, {
       method: 'POST', headers: { authorization: 'Bearer synthetic-memory-manager', 'content-type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
     }),
@@ -89,6 +90,68 @@ async function fixture() {
 }
 
 describe('memory lifecycle through full managed Runtime HTTP composition', () => {
+  it('queries and commits an ordinary timeline through the Manager without widening scopes', async () => {
+    const f = await fixture()
+    const input = { content: 'Synthetic timeline original', scope: 'workspace', workspace: f.dataDir }
+    const { memory } = await f.api<{ memory: MemoryRecord }>('/v1/memory', input)
+    const path = `/v1/memory/${memory.id}/timeline`
+    const scoped = `${path}?workspace=${encodeURIComponent(f.dataDir)}`
+    const query = { action: 'query' }
+    const initial = MemoryTimelineResult.parse(await f.api(scoped, query))
+    expect(initial).toMatchObject({ memoryId: memory.id, outcome: 'query', content: input.content })
+    expect((await f.request(`${path}?workspace=${encodeURIComponent(join(f.dataDir, 'other'))}`, query)).response.status).toBe(404)
+    // The shared repository was already opened with workspace enabled. A narrower caller must not inherit it.
+    const denied = await f.managerRequest({ config: { enabled: true, scopes: ['user'] },
+      value: { id: memory.id, request: query, access: { workspace: f.dataDir } } }, 'timeline')
+    expect(denied.status).toBe(404)
+    await denied.body?.cancel()
+    const change = { kind: 'set', content: 'Synthetic timeline replacement' }
+    const commit = { action: 'commit', expectedRevision: initial.revision, operationId: 'update_one', reason: 'Correction', change }
+    const committed = MemoryTimelineResult.parse(await f.api(scoped, commit))
+    expect(committed).toMatchObject({ outcome: 'committed', managed: true, content: change.content })
+    expect((await f.request(scoped, { ...commit, reason: 'Changed operation' })).response.status).toBe(409)
+    await f.restart()
+    expect(await f.api(scoped, query)).toMatchObject({ outcome: 'query', revision: committed.revision, content: change.content })
+    expect(await f.api(scoped, commit)).toMatchObject({ outcome: 'replay', revision: committed.revision })
+    expect(f.modelRequests()).toBe(0)
+  }, 60000)
+
+  it('keeps a damaged timeline manageable over HTTP and honors its barrier after a Manager restart', async () => {
+    const f = await fixture()
+    const input = { content: 'Synthetic original value', scope: 'workspace', workspace: f.dataDir }
+    const { memory } = await f.api<{ memory: MemoryRecord }>('/v1/memory', input)
+    const path = `/v1/memory/${memory.id}`
+    const query = '?workspace=' + encodeURIComponent(f.dataDir)
+    const lifecycle = path + '/lifecycle' + query
+    const list = async () => (await f.api<{ memories: MemoryRecord[] }>('/v1/memory' + query)).memories
+    const change = { kind: 'set', content: 'Synthetic replacement value' }
+    const committed = await f.api<MemoryTimelineResult>(path + '/timeline' + query, {
+      action: 'commit', expectedRevision: memory.revision, operationId: 'update', reason: 'Correction', change
+    })
+    const dir = join(f.dataDir, 'memory', 'timelines-v1', memory.id)
+    await rm(join(dir, 'bodies'), { recursive: true })
+    const [damaged] = await list()
+    expect(damaged).toMatchObject({ id: memory.id, revision: committed.revision, timelineBodyUnavailable: true, timelineUnresolved: true })
+    expect(JSON.stringify(damaged)).not.toContain('Synthetic')
+    const disabled = (await f.api<{ memory: MemoryRecord }>(path + query, {
+      disabled: true, expectedRevision: damaged.revision
+    }, 'PATCH')).memory
+    expect(disabled.disabledAt).toBeTruthy()
+    expect((await f.request(lifecycle, { action: 'forget', expectedRevision: damaged.revision })).response.status).toBe(409)
+    const forgotten = await f.api<MemoryLifecycleResult>(lifecycle, { action: 'forget', expectedRevision: disabled.revision })
+    expect(forgotten.erased).toBe(false)
+    expect(forgotten.memory?.deletedAt).toBeTruthy()
+    await f.restart()
+    expect(await list()).toEqual([])
+    expect((await f.request('/v1/memory', { ...input, content: change.content })).response.status).toBe(409)
+    const erase = { action: 'erase', expectedRevision: forgotten.memory!.revision,
+      confirmation: { memoryId: memory.id, irreversible: true } }
+    expect(await f.api(lifecycle, erase)).toEqual({ erased: true, affectedIds: [memory.id] })
+    expect(await f.api(lifecycle, erase)).toEqual({ erased: true, affectedIds: [memory.id] })
+    await expect(readFile(join(dir, 'timeline.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(f.modelRequests()).toBe(0)
+  }, 60000)
+
   it('refuses a stale impact preview and erases only after fresh confirmation through the Manager', async () => {
     const f = await fixture()
     const { agent } = await f.api<{ agent: { id: string } }>('/v1/agents', { clientRequestId: 'preview-agent', name: 'Preview fixture' })

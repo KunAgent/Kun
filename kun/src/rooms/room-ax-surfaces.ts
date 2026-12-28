@@ -214,7 +214,7 @@ export const ROOM_AX_TOOL_DESCRIPTIONS = {
     'it in the timeline and confirms with their own authorization. Provide a short rationale the user can judge.',
   schedule_reminder: 'Schedule a one-off, recurring, or conditional reminder for yourself in this private conversation. When it fires, you are woken here ' +
     'and decide whether the user should see a follow-up using current context. Recurrence supports interval/daily/weekly, with an explicit IANA timezone. ' +
-    'Optional room-idle or new-message triggers, quiet hours, expiry, occurrence limit and dedupKey bound the schedule. ' +
+    'For read-only patrols set lookAround:true and onlyChanges:true unless a regular report is requested. Model intervals require 3600s or more. For local Git status only, use preflight:git and lookAround:true with recurrence (minimum 900s). This tracks branch, HEAD, staged/unstaged/untracked files, conflicts and cached upstream counts in the connected repository root, with changes in desktop chat only. No fetch, scripts, code review or repairs. Only for local checks of pending confirmations and stalled tasks in this chat, use preflight:"workbench" with lookAround:true (900s minimum, no model, changes in desktop chat only). Do not substitute this for other checks. Optional room-idle or new-message triggers, quiet hours, expiry, occurrence limit and dedupKey bound the schedule. ' +
     'Provide delaySeconds or fireAt (exactly one) for one-offs, ' +
     `${ROOM_REMINDER_LIMITS.minDelaySec} seconds to ${Math.floor(ROOM_REMINDER_LIMITS.maxDelaySec / 86400)} days out.`,
   list_reminders: 'List your own reminders in this private conversation. Defaults to scheduled only; ' +

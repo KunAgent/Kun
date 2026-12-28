@@ -4,9 +4,15 @@ import {
   type DailyUsageRange,
   defaultDailyUsageRange
 } from './use-daily-usage'
-import { requestUsage } from './usage-request-cache'
+import { clearRecentUsageResponses, requestUsage } from './usage-request-cache'
 import { parseUsageResponse, usageRequestError } from './usage-response'
-import { readUsageSummaryCache, writeUsageSummaryCache } from './usage-summary-cache'
+import {
+  invalidateUsageSummaryCache,
+  peekUsageSummaryCache,
+  readUsageSummaryCache,
+  writeUsageSummaryCache,
+  type UsageSummaryCacheResult
+} from './usage-summary-cache'
 
 export type ModelUsageBucket = Omit<DailyUsageBucket, 'date'> & {
   model: string
@@ -229,13 +235,27 @@ export async function loadModelUsage(
   return normalizeModelUsageResponse(parsed)
 }
 
+function fromCache(cached: UsageSummaryCacheResult<ModelUsageSummary>, refreshing: boolean): ModelUsageState {
+  return {
+    usage: cached.value,
+    loading: cached.stale || refreshing,
+    loaded: true,
+    error: null,
+    updatedAt: cached.updatedAt,
+    stale: cached.stale
+  }
+}
+
 export function useModelUsageState(
   enabled: boolean,
   refreshKey: unknown,
   days: number,
   scope: ModelUsageScope,
-  day?: string | null
+  day?: string | null,
+  options?: { revision: number; keepCached: boolean }
 ): ModelUsageState {
+  const revision = options?.revision
+  const keepCached = options?.keepCached ?? false
   const selected = day?.trim() ?? ''
   const date = /^\d{4}-\d{2}-\d{2}$/.test(selected) ? new Date(`${selected}T00:00:00Z`) : null
   const pinned = date && Number.isFinite(date.getTime()) && date.toISOString().startsWith(selected)
@@ -247,6 +267,7 @@ export function useModelUsageState(
   const [snapshot, setSnapshot] = useState<{
     path: string
     refreshKey: unknown
+    revision?: number
     state: ModelUsageState
   } | null>(null)
   const previousRefreshKey = useRef(refreshKey)
@@ -255,33 +276,36 @@ export function useModelUsageState(
     if (!enabled) return
     let cancelled = false
     const setState = (state: ModelUsageState): void => {
-      if (!cancelled) setSnapshot({ path, refreshKey, state })
+      if (!cancelled) setSnapshot({ path, refreshKey, revision, state })
     }
     const explicitRefresh = !Object.is(previousRefreshKey.current, refreshKey)
     previousRefreshKey.current = refreshKey
-    const cached = readUsageSummaryCache<ModelUsageSummary>(path)
-    if (cached && !explicitRefresh) {
-      setState({
-        usage: cached.value,
-        loading: cached.stale,
-        loaded: true,
-        error: null,
-        updatedAt: cached.updatedAt,
-        stale: cached.stale
-      })
-      if (!cached.stale) return
+    if (explicitRefresh && keepCached) {
+      // Bypass both cache layers for this range only. A remount can still
+      // join the same pending request, even if another period is refreshed.
+      invalidateUsageSummaryCache(path)
+      clearRecentUsageResponses(path)
+    }
+    const cached = readUsageSummaryCache<ModelUsageSummary>(path, Date.now(), revision)
+    if (cached && (!explicitRefresh || keepCached)) {
+      setState(fromCache(cached, explicitRefresh))
+      if (!cached.stale && !explicitRefresh) return
     } else {
       // The previous period/scope must not appear under the new selection.
       setState({ usage: null, loading: true, loaded: false, error: null, stale: false })
     }
-    void loadModelUsage({ from, to, timezone }, scope, String(refreshKey))
+    const generation = revision === undefined ? String(refreshKey) : `summary:${revision}`
+    void loadModelUsage({ from, to, timezone }, scope, generation)
       .then((usage) => {
-        if (cancelled) return
+        // A dismissed popover can still warm its own path. The original turn
+        // revision travels with the result; it cannot satisfy a newer turn.
+        if (cancelled && !keepCached) return
         if (!usage) {
+          if (keepCached) throw new Error('Usage is unavailable')
           setState({ usage: null, loading: false, loaded: true, error: null, stale: false })
           return
         }
-        const stored = writeUsageSummaryCache(path, usage)
+        const stored = writeUsageSummaryCache(path, usage, Date.now(), revision)
         setState({
           usage,
           loading: false,
@@ -307,10 +331,14 @@ export function useModelUsageState(
     return () => {
       cancelled = true
     }
-  }, [enabled, from, path, refreshKey, scope, timezone, to])
+  }, [enabled, from, keepCached, path, refreshKey, revision, scope, timezone, to])
 
-  // Effects run after render: never expose another selection even for one frame.
-  if (snapshot?.path !== path || !Object.is(snapshot.refreshKey, refreshKey)) {
+  // Only the exact period/scope may be painted before the effect runs.
+  if (snapshot?.path !== path || snapshot.revision !== revision || !Object.is(snapshot.refreshKey, refreshKey)) {
+    if (enabled && keepCached) {
+      const cached = peekUsageSummaryCache<ModelUsageSummary>(path, Date.now(), revision)
+      if (cached) return fromCache(cached, Boolean(snapshot && !Object.is(snapshot.refreshKey, refreshKey)))
+    }
     return { usage: null, loading: enabled, loaded: false, error: null, stale: false }
   }
   return enabled ? snapshot.state : { ...snapshot.state, loading: false, error: null }

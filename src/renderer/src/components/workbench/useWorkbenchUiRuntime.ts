@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { applyTheme } from '../../lib/apply-theme'
-import { useFocusModeStore } from '../../store/focus-mode-store'
-import { useUiModeCameosEnabled, useUiPluginStore } from '../../store/ui-plugin-store'
+import { useUiPluginStore } from '../../store/ui-plugin-store'
 
 export function useWorkbenchUiRuntime() {
   const initUiPlugins = useUiPluginStore((s) => s.initUiPlugins)
-  const uiModeCameosEnabled = useUiModeCameosEnabled()
-  const focusModeEnabled = useFocusModeStore((state) => state.enabled)
-  const updateFocusMode = useFocusModeStore((state) => state.setEnabled)
   const [runtimeLogPath, setRuntimeLogPath] = useState('')
 
   useEffect(() => {
@@ -30,11 +26,6 @@ export function useWorkbenchUiRuntime() {
     void initUiPlugins()
   }, [initUiPlugins])
 
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    document.documentElement.setAttribute('data-focus-mode', focusModeEnabled ? 'on' : 'off')
-  }, [focusModeEnabled])
-
   const toggleTheme = useCallback((): void => {
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
     const next = isDark ? 'light' : 'dark'
@@ -42,11 +33,5 @@ export function useWorkbenchUiRuntime() {
     void rendererRuntimeClient.setSettings({ theme: next }).catch(() => undefined)
   }, [])
 
-  return {
-    focusModeEnabled,
-    runtimeLogPath,
-    toggleTheme,
-    uiModeCameosEnabled,
-    updateFocusMode
-  }
+  return { runtimeLogPath, toggleTheme }
 }

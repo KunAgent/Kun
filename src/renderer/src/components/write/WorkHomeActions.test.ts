@@ -4,13 +4,16 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import { useWorkPaperSearchMode } from '../../write/work-paper-search-mode'
+import { readingPosition, saveReadingPosition } from '../../write/work-reading-position'
+import { openWorkReadingFile } from './work-reading-actions'
 import { WorkHomeFixture } from './WorkHome.test'
 
 const home = vi.hoisted(() => ({
-  focus: false,
+  setRoute: vi.fn(),
   workspace: {
     workspaceRoot: '/work', workspaceRoots: ['/work', '/other'], defaultWorkspaceRoot: '/work',
-    whiteboards: {}, openFile: vi.fn(), createWhiteboard: vi.fn()
+    whiteboards: {}, openFile: vi.fn(), createWhiteboard: vi.fn(), setAssistantOpen: vi.fn(),
+    editorLayout: { focusedGroupId: 'primary' }, activeFilePath: '/work/report.md', setTabViewMode: vi.fn()
   },
   session: { id: 'last', title: 'Review notes', anchor: { kind: 'space' } },
   counts: { unread: 2, total: 5 },
@@ -18,7 +21,6 @@ const home = vi.hoisted(() => ({
   openWorkSession: vi.fn(), openPaperView: vi.fn()
 }))
 
-vi.mock('../../store/focus-mode-store', () => ({ useFocusModeStore: () => home.focus }))
 vi.mock('../../write/write-workspace-store', () => ({
   useWriteWorkspaceStore: Object.assign(
     (select: (state: typeof home.workspace) => unknown) => select(home.workspace),
@@ -31,7 +33,7 @@ vi.mock('../../write/work-session-actions', () => ({
   ensureWorkSpaceMounted: async () => true,
   startWorkPaperSearch: async () => useWorkPaperSearchMode.getState().start()
 }))
-vi.mock('../../store/chat-store', () => ({ useChatStore: () => [] }))
+vi.mock('../../store/chat-store', () => ({ useChatStore: Object.assign(() => [], { getState: () => home }) }))
 vi.mock('../../paper/paper-mode-store', () => ({ usePaperModeStore: () => home.counts }))
 vi.mock('../../write/write-thread-registry', () => ({ readWriteThreadRegistry: () => ({}) }))
 vi.mock('../../write/work-sessions-model', () => ({ buildWorkSessions: () => [home.session] }))
@@ -54,7 +56,6 @@ function click(selector: string): void {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.clearAllMocks()
-  home.focus = false
   home.counts = { unread: 2, total: 5 }
   useWorkPaperSearchMode.setState({ enabled: false, depth: 'quick', focusRequest: 0 })
   mount = document.createElement('div')
@@ -70,10 +71,7 @@ afterEach(() => {
 })
 
 describe('Work home', () => {
-  it('keeps space switching available without the mascot in focus mode', () => {
-    expect(mount.querySelector('.work-home-art')).not.toBeNull()
-    home.focus = true
-    renderHome()
+  it('keeps space switching available without any mascot art', () => {
     expect(mount.querySelector('.work-home-art')).toBeNull()
     click('.work-home-space-trigger')
     click('[role="dialog"] button[title="/other"]')
@@ -102,10 +100,37 @@ describe('Work home', () => {
     expect(document.activeElement).toBe(mount.querySelector('[data-work-home-action="search"]'))
   })
 
+  it('shows the bookmark without navigating and resumes the existing tab only on click', async () => {
+    const path = '/work/report.md'
+    saveReadingPosition('/work', path, { ratio: 0.42 })
+    act(() => root.render(null))
+    renderHome()
+    try {
+      const card = mount.querySelector<HTMLButtonElement>('[data-work-home-card="recent-document"]')!
+      expect(card.querySelector('.work-book-ribbon')).toBeTruthy()
+      act(() => card.focus())
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 245)) })
+      expect(card.dataset.turned).toBe('true')
+      expect(home.workspace.openFile).not.toHaveBeenCalled()
+      expect(readingPosition('/work', path)).toEqual({ ratio: 0.42 })
+      await act(async () => card.click())
+      expect(home.workspace.openFile).toHaveBeenCalledWith('/work', path, { groupId: 'primary', viewMode: 'read' })
+      expect(home.workspace.setTabViewMode).toHaveBeenCalledWith('primary', path, 'read')
+    } finally { saveReadingPosition('/work', path, { ratio: 0 }) }
+  })
+
+  it('does not change mode after tab navigation or a space switch', async () => {
+    await openWorkReadingFile('/other', '/other/report.md')
+    expect(home.workspace.openFile).not.toHaveBeenCalled()
+    await openWorkReadingFile('/work', '/work/another.md')
+    expect(home.workspace.setTabViewMode).not.toHaveBeenCalled()
+  })
+
   it('reopens the session and document and distinguishes library from first import', () => {
     click('[data-work-home-card="continue-session"]')
     expect(home.openWorkSession).toHaveBeenCalledWith(home.session)
     click('[data-work-home-card="recent-document"]')
+    expect(home.setRoute).toHaveBeenCalledWith('write')
     expect(home.workspace.openFile).toHaveBeenCalledWith('/work', '/work/report.md')
     click('[data-work-home-card="papers"]')
     expect(home.openPaperView).toHaveBeenCalledWith('library')

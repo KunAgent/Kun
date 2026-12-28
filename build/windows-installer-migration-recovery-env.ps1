@@ -151,7 +151,7 @@ function Test-InterruptedUpdateScopeRegistration([string]$Scope, [string]$Runnin
       -not (Test-JournalAclSecure $root $Scope) -or
       -not (Test-JournalAclSecure $path $Scope)) { return $false }
   Assert-NoReparsePathComponents $path 'Interrupted update scope record'
-  $transaction = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  $transaction = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
   if ([int]$transaction.SchemaVersion -ne 4 -or
       -not [string]::Equals([string]$transaction.AppGuid, $guid, [StringComparison]::OrdinalIgnoreCase) -or
       [string]$transaction.InstallMode -ne $Scope -or

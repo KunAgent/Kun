@@ -64,7 +64,8 @@ describe('list_subagent_profiles roster listing', () => {
       tags: ['read-only', 'resumable', 'live-progress', 'no-kun-tools', 'asks-user'],
       lanes: { delegate: 'ok', worker: 'ok', graph: expect.stringMatching(/^capability_missing: /) }
     })
-    expect(output.guidance).toContain('worker_create.profile')
+    expect(output.guidance).toContain('available tool')
+    expect(output.guidance).not.toMatch(/worker_create|delegate_task/)
     expect(JSON.stringify(output)).not.toContain('secret system prompt')
   })
 })

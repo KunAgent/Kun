@@ -77,6 +77,8 @@ describe('Fast Context evidence card', () => {
     expect(instanceText(renderer!.root)).toContain('Done')
     const root = renderer!.root
     expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-file-count' }))).toBe('1 file')
+    expect(root.findAllByProps({ 'data-testid': 'fast-context-evidence-detail' })).toHaveLength(0)
+    await openFastContext(root)
     const list = root.findByProps({ 'data-testid': 'fast-context-evidence-detail' })
     expect(list.props['aria-label']).toBe('2 evidence')
     const entries = list.findAllByType('details')
@@ -117,6 +119,8 @@ describe('Fast Context evidence card', () => {
     expect(instanceText(root.findByProps({ 'data-step-status': 'done' }))).toContain('0.4s')
     await act(async () => { renderer!.update(group('completed')) })
     expect(root.findAllByProps({ 'data-testid': 'fast-context-steps' })).toHaveLength(0)
+    expect(root.findAllByProps({ 'data-testid': 'fast-context-evidence-detail' })).toHaveLength(0)
+    await openFastContext(root)
     expect(root.findByProps({ 'data-testid': 'fast-context-evidence-detail' })).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(2400) })
     expect(getThreadDetail).toHaveBeenCalledTimes(2)
@@ -202,6 +206,7 @@ describe('Fast Context evidence card', () => {
       meta: { toolName: 'fast_context', bridgedHarnessId: 'antigravity', fastContextAcp: { harnessId: 'antigravity' } }
     }
     await act(async () => { renderer!.update(createElement(SubagentCallCard, { block: doneBlock })) })
+    await openFastContext(renderer!.root)
     expect(renderer!.root.findByProps({ 'data-testid': 'fast-context-evidence-detail' })).toBeTruthy()
     expect(renderer!.root.findAllByProps({ 'data-testid': 'fast-context-copy-conclusion' })).toHaveLength(0)
     await act(async () => renderer!.root.findByProps({ 'data-testid': 'fast-context-footer-toggle' }).props.onClick())
@@ -359,6 +364,7 @@ describe('Fast Context evidence card', () => {
       renderer = create(createElement(SubagentCallCard, { block: { ...block, detail: JSON.stringify(detail) } }))
     })
     const root = renderer!.root
+    await openFastContext(root)
     const rows = root.findByProps({ 'data-testid': 'fast-context-evidence-detail' }).findAllByType('summary')
     expect(rows.map(instanceText)).toEqual(['chat/SubagentCallCard.tsxL42–44', 'chat/SubagentCallCard.tsxL56–70', 'legacy/SubagentCallCard.tsxL1'])
     const notice = root.findByProps({ 'data-testid': 'fast-context-missing' })
@@ -447,9 +453,8 @@ describe('Fast Context evidence card', () => {
     expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-file-count' }))).toBe('2 files')
     expect(instanceText(root.findByProps({ 'data-subagent-trailing': true }))).toBe('5.00s')
 
-    // Collapse the partial result: header swaps file count to visible "Partial" badge while retaining duration.
-    await act(async () => { root.findByProps({ 'data-testid': 'fast-context-card-toggle' }).props.onClick() })
-    expect(root.findAllByProps({ 'data-testid': 'fast-context-file-count' })).toHaveLength(0)
+    // A folded partial result keeps its file count, a visible "Partial" badge and the duration on one line.
+    expect(root.findByProps({ 'data-testid': 'fast-context-card-toggle' }).props['aria-expanded']).toBe(false)
     expect(instanceText(root.findByProps({ 'data-testid': 'fast-context-status' }))).toBe('Partial')
     expect(instanceText(root.findByProps({ 'data-subagent-trailing': true }))).toBe('5.00s')
 
@@ -473,6 +478,7 @@ describe('Fast Context evidence card', () => {
     await act(async () => { renderer!.update(createElement(SubagentCallCard, { block: emptyBlock })) })
     expect(instanceText(renderer!.root.findByProps({ 'data-testid': 'fast-context-no-matches-badge' }))).toBe('No matches')
     expect(instanceText(renderer!.root.findByProps({ 'data-subagent-trailing': true }))).toBe('1.20s')
+    await openFastContext(renderer!.root)
     expect(instanceText(renderer!.root.findByProps({ 'data-testid': 'fast-context-empty' }))).toBe('No file evidence was returned.')
   })
 
@@ -496,6 +502,13 @@ describe('Fast Context evidence card', () => {
     expect(root.findByProps({ 'data-testid': 'subagent-stop-button' })).toBeTruthy()
   })
 })
+
+/** Settled retrievals fold to one line; open the first folded card to inspect it. */
+async function openFastContext(root: ReactTestInstance): Promise<void> {
+  const toggle = root.findAllByProps({ 'data-testid': 'fast-context-card-toggle' })
+    .find((node) => node.type === 'button' && node.props['aria-expanded'] === false)
+  if (toggle) await act(async () => toggle.props.onClick())
+}
 
 function fastContextBlock(status: 'running' | 'completed'): ToolBlock {
   return {

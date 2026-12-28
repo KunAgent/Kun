@@ -63,7 +63,7 @@ describe('CompatModelClient default HTTP retry policy', () => {
       kind: 'retrying',
       status: 500,
       attempt: 1,
-      maxAttempts: 5,
+      maxAttempts: 10,
       delayMs: 0,
       failureSummary: expect.stringContaining('网络错误')
     }))
@@ -71,7 +71,7 @@ describe('CompatModelClient default HTTP retry policy', () => {
     expect(chunks.some((chunk) => chunk.kind === 'error')).toBe(false)
   })
 
-  it('exhausts all five default retries for a persistent HTTP 500', async () => {
+  it('exhausts all ten default retries for a persistent HTTP 500', async () => {
     let calls = 0
     const fetchImpl = (async () => {
       calls += 1
@@ -80,8 +80,8 @@ describe('CompatModelClient default HTTP retry policy', () => {
 
     const chunks = await drain(client(fetchImpl).stream(request()))
 
-    expect(calls).toBe(6)
-    expect(chunks.filter((chunk) => chunk.kind === 'retrying')).toHaveLength(5)
+    expect(calls).toBe(11)
+    expect(chunks.filter((chunk) => chunk.kind === 'retrying')).toHaveLength(10)
     expect(chunks.at(-1)).toMatchObject({
       kind: 'error',
       code: 'http_500',

@@ -42,8 +42,7 @@ export class WorkspaceRootSetError extends Error {
 /**
  * Transports whose native process can be handed more than the cwd: the Claude
  * Agent SDK (`additionalDirectories`) and Codex app-server (`writableRoots`).
- * Everything else keeps its single-directory behavior and is rejected at the
- * host boundary when extra roots are selected.
+ * ACP is negotiated per launch, never enabled transport-wide.
  */
 export const ADDITIONAL_ROOTS_TRANSPORTS: ReadonlySet<HarnessTransport> = new Set([
   'native-loop',
@@ -52,24 +51,28 @@ export const ADDITIONAL_ROOTS_TRANSPORTS: ReadonlySet<HarnessTransport> = new Se
 ])
 
 export function transportSupportsAdditionalRoots(
-  transport: string | undefined
+  transport: string | undefined,
+  acpAdditionalDirectories = false
 ): boolean {
+  if (transport === 'acp') return acpAdditionalDirectories
   return transport !== undefined &&
     ADDITIONAL_ROOTS_TRANSPORTS.has(transport as HarnessTransport)
 }
 
 /** Host-derived capability row field; never read from a custom manifest. */
 export function harnessWorkspaceSupport(
-  transport: string | undefined
+  transport: string | undefined,
+  acpAdditionalDirectories = false
 ): { additionalRoots: boolean } {
-  return { additionalRoots: transportSupportsAdditionalRoots(transport) }
+  return { additionalRoots: transportSupportsAdditionalRoots(transport, acpAdditionalDirectories) }
 }
 
 export function assertAdditionalRootsSupported(
   transport: string | undefined,
-  extras: readonly string[]
+  extras: readonly string[],
+  acpAdditionalDirectories = false
 ): void {
-  if (extras.length === 0 || transportSupportsAdditionalRoots(transport)) return
+  if (extras.length === 0 || transportSupportsAdditionalRoots(transport, acpAdditionalDirectories)) return
   throw new WorkspaceRootSetError(
     'additional_roots_unsupported',
     `transport ${transport ?? 'unknown'} cannot host additional workspace roots`

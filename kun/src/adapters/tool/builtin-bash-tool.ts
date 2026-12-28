@@ -4,6 +4,8 @@ import type { BashLocalToolOptions } from './builtin-tool-types.js'
 import { DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS, DEFAULT_BASH_TIMEOUT_SECONDS } from './builtin-tool-types.js'
 import { createShellCommandRunner, ShellSpawnError, normalizePositiveInteger, withToolBoundary, workspaceRoot } from './builtin-tool-utils.js'
 import { trackShellChanges } from './shell-file-changes.js'
+import { isVerificationCommand } from '../../process/verification-command.js'
+import { acquireVerificationSlot, releaseVerificationOnExit } from '../../process/verification-queue.js'
 import { BashTimeoutError, bashExecute } from './builtin-bash-foreground.js'
 import { startBackgroundBashSession } from './builtin-bash-background.js'
 import {
@@ -77,7 +79,7 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
   const shellRuntime = shellRunner.runtime
   return LocalToolHost.defineTool({
     name: 'bash',
-    description: `Execute a shell command in the workspace using the host platform shell. Current shell: ${shellRuntime.name}. Use ${shellRuntime.syntax} syntax. Return combined stdout and stderr. Foreground commands run synchronously with a runtime-owned ${foregroundTimeoutSeconds}-second ceiling (15 minutes by default). Commands expected to run longer must set background=true; explicit background sessions have a ${backgroundTimeoutSeconds}-second ceiling (24 hours by default), keep running after the turn ends, and return an 8-character session_id. Use the background_shell tool to list, read, poll, write, or stop background sessions.`,
+    description: `Execute a shell command in the workspace using the host platform shell. Current shell: ${shellRuntime.name}. Use ${shellRuntime.syntax} syntax. Return combined stdout and stderr. Foreground commands run synchronously with a runtime-owned ${foregroundTimeoutSeconds}-second ceiling (15 minutes by default). Commands expected to run longer must set background=true; explicit background sessions have a ${backgroundTimeoutSeconds}-second ceiling (24 hours by default), keep running after the turn ends, and return an 8-character session_id. Use the background_shell tool to list, read, poll, write, or stop background sessions. Tests, builds and checks share a queue across sessions. Use one-shot commands, not watch mode or parallel runners; waiting does not count against execution time.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -101,7 +103,15 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
       const background = args.background === true
       const timeout = background ? backgroundTimeoutSeconds : foregroundTimeoutSeconds
       const cwd = workspaceRoot(context.workspace)
+      let release: (() => void) | undefined
       try {
+        if (isVerificationCommand(command)) {
+          release = await acquireVerificationSlot(context.abortSignal, progress => onUpdate?.({
+            output: { command, cwd, shell: shellRuntime.name, partial: true, exit_code: null,
+              output: progress.summary, ...progress }
+          }))
+          context.abortSignal.throwIfAborted()
+        }
         if (background) {
           if (timeout > backgroundLimits.maxTimeoutSeconds) {
             return {
@@ -130,7 +140,12 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
               detached: true,
               dataDir: backgroundShellDataDir,
               outputLimits,
-              backgroundLimits
+              backgroundLimits,
+              onSpawn: child => {
+                if (!release) return
+                releaseVerificationOnExit(child, release)
+                release = undefined // The child, not this tool call, now owns the slot.
+              }
             },
             changes && shellHooks ? {
               ...shellHooks,
@@ -171,7 +186,7 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
         })
         const paths = await changes?.()
         return {
-          output: payload,
+          output: result.outputError ? { ...payload, output_error: result.outputError } : payload,
           ...(result.exitCode ? { isError: true } : {}),
           ...(paths?.length ? { meta: { shellChangedPaths: paths } } : {})
         }
@@ -190,6 +205,8 @@ export function createBashLocalTool(options: BashLocalToolOptions = {}): LocalTo
           },
           isError: true
         }
+      } finally {
+        release?.()
       }
     })
   })

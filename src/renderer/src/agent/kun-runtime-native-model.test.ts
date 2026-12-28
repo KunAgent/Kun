@@ -42,6 +42,24 @@ describe('native harness thread model resolution', () => {
     expect(bodies[0]).not.toHaveProperty('accountId')
   })
 
+  it.each([['claude-code', 'native-login'], ['cursor', 'provider']])(
+    'pins the selected %s SDK login instead of consulting Kun HTTP defaults', async (harnessId, credentialMode) => {
+      const bodies = runtimeRequest()
+      const route = { harnessId, credentialMode, providerId: 'slot', accountId: 'owner', model: 'native-model' }
+      await new KunRuntimeProvider().createThread({ workspace: '/tmp/workspace', routeIntent: 'explicit', ...route })
+      expect(bodies[0]).toMatchObject(route)
+    })
+
+  it('does not attach a shared provider or account to an explicit gateway grant', async () => {
+    const bodies = runtimeRequest()
+    const gatewayBinding = { main: { routeId: 'team', allowedConnectionIds: ['one'] } }
+    await new KunRuntimeProvider().createThread({ workspace: '/tmp/workspace', harnessId: 'claude-code',
+      credentialMode: 'kun-gateway', model: 'alias', gatewayBinding, routeIntent: 'explicit' })
+    expect(bodies[0]).toMatchObject({ gatewayBinding, model: 'alias' })
+    expect(bodies[0]).not.toHaveProperty('providerId')
+    expect(bodies[0]).not.toHaveProperty('accountId')
+  })
+
   it('keeps an explicitly selected native model', async () => {
     const bodies = runtimeRequest()
     await new KunRuntimeProvider().createThread({

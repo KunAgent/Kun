@@ -241,6 +241,17 @@ describe('taskWorkspaceIntegratePreview', { timeout: 20_000 }, () => {
     expect((await workspaceGit(repo, ['status', '--porcelain'])).trim()).toBe('')
     const fresh = await service.integratePreview(id)
     expect(fresh.previewToken).not.toBe(preview.previewToken)
+    await expect(service.integrate(id, 'apply-patch', fresh.previewToken)).rejects.toThrow(/quality gate unavailable/)
+    service.setIntegrationGate(async () => {
+      await writeFile(join(path, 'a.txt'), 'changed during evidence lookup\n')
+      return undefined
+    })
+    for (const mode of ['apply-patch', 'merge-branch'] as const) {
+      await expect(service.integrate(id, mode, fresh.previewToken)).rejects.toThrow(/preview expired/)
+      expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('a\n')
+      await writeFile(join(path, 'a.txt'), 'revised alternative\n')
+    }
+    service.setIntegrationGate(async () => undefined)
     await expect(service.integrate(id, 'apply-patch', fresh.previewToken))
       .resolves.toMatchObject({ outcome: 'applied', previewTokenValidated: true })
     expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('revised alternative\n')

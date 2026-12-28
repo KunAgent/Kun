@@ -126,12 +126,12 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
       let currentReview = await handlers.get('kun:project-config:read')?.(wb.trustedEvent, {
         workspaceRoot: workspace
       }) as { digest: string }
-      electronMock.showMessageBox.mockImplementationOnce(async () => {
+      electronMock.showProtectedDialog.mockImplementationOnce(async () => {
         writeFileSync(join(workspace, '.kun', 'project.json'), JSON.stringify({
           version: 1,
           mcp: { servers: { duringConfirm: { transport: 'stdio', command: 'node' } } }
         }))
-        return { response: 0 }
+        return true
       })
       await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
@@ -143,7 +143,7 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
       currentReview = await handlers.get('kun:project-config:read')?.(wb.trustedEvent, {
         workspaceRoot: workspace
       }) as { digest: string }
-      electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 })
+      electronMock.showProtectedDialog.mockResolvedValueOnce(false)
       await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
@@ -151,18 +151,19 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
       })).resolves.toMatchObject({ status: 'valid', trust: 'untrusted' })
       expect(current.agents.kun.projectConfig.grants).toEqual([])
 
-      electronMock.showMessageBox.mockResolvedValue({ response: 0 })
+      electronMock.showProtectedDialog.mockResolvedValue(true)
       await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
         expectedDigest: currentReview.digest
       })).resolves.toMatchObject({ status: 'valid', trust: 'trusted' })
-      expect(electronMock.showMessageBox).toHaveBeenLastCalledWith(wb.mainWindow, expect.objectContaining({
-        title: 'Approve project MCP',
-        detail: expect.stringContaining(`SHA-256: ${currentReview.digest}`),
-        defaultId: 1,
-        cancelId: 1
-      }))
+      expect(electronMock.showMessageBox).not.toHaveBeenCalled()
+      expect(electronMock.showProtectedDialog).toHaveBeenLastCalledWith(wb.mainWindow, expect.objectContaining({
+        title: 'Approve project MCP?', workspace: canonicalWorkspace, kind: 'mcp',
+        body: expect.stringContaining('duringConfirm: node'),
+        details: `SHA-256: ${currentReview.digest}`,
+        confirmLabel: 'Approve', cancelLabel: 'Cancel'
+      }), expect.any(Function))
       expect(current.agents.kun.projectConfig.grants).toEqual([
         expect.objectContaining({ workspaceRoot: canonicalWorkspace })
       ])

@@ -5,6 +5,16 @@ import {
 } from './child-episode-limits.js'
 
 describe('resolveChildEpisodeLimits', () => {
+  it('caps only managed Ultra children and preserves stricter parent and retrieval budgets', () => {
+    expect(resolveChildEpisodeLimits(undefined, false, true)).toEqual({
+      maxSteps: 32, maxWallTimeMs: 240_000, maxToolCallsPerStep: 8
+    })
+    const tighter = { maxSteps: 5, maxWallTimeMs: 20_000, maxToolCallsPerStep: 2 }
+    expect(resolveChildEpisodeLimits(tighter, false, true)).toEqual(tighter)
+    expect(resolveChildEpisodeLimits(undefined, true, true).maxSteps).toBe(6)
+    expect(resolveChildEpisodeLimits(tighter, true, true)).toEqual(tighter)
+  })
+
   it('gives ordinary children finite episode ceilings', () => {
     expect(resolveChildEpisodeLimits(undefined, false)).toEqual({
       maxSteps: 2048,
@@ -28,9 +38,9 @@ describe('resolveChildEpisodeLimits', () => {
   })
 
   it('retains the tighter Fast Context episode', () => {
-    expect(resolveChildEpisodeLimits({ maxSteps: 2048 }, true).maxSteps).toBe(4)
+    expect(resolveChildEpisodeLimits({ maxSteps: 2048 }, true).maxSteps).toBe(6)
     expect(resolveChildEpisodeLimits(undefined, true)).toEqual({
-      maxSteps: 4, maxWallTimeMs: 10 * 60_000, maxToolCallsPerStep: 8
+      maxSteps: 6, maxWallTimeMs: 10 * 60_000, maxToolCallsPerStep: 8
     })
   })
 })

@@ -165,6 +165,7 @@ describe('collectPaletteSources', () => {
       .map((entry) => entry.activation.kind === 'settings' ? entry.activation.section : null)
       .filter((section): section is SettingsRouteSection => Boolean(section))
     expect(sections).toContain('general')
+    expect(sections).toContain('termLearning')
     expect(sections).toContain('providers')
     expect(sections).not.toContain('integrations')
     expect(sections).toContain('shortcuts')
@@ -181,8 +182,9 @@ describe('collectPaletteSources', () => {
       .map((entry) => entry.activation.kind === 'route' ? entry.activation.route : null)
       .filter((route): route is AppRoute => Boolean(route))
     expect(routes.sort()).toEqual([
-      'artifacts', 'board', 'chat', 'claw', 'colab', 'design', 'extensions', 'papers', 'plugins', 'schedule', 'settings', 'workflow', 'write'
+      'artifacts', 'board', 'canvas', 'chat', 'claw', 'colab', 'design', 'extensions', 'papers', 'plugins', 'schedule', 'settings', 'workflow', 'write'
     ])
+    expect(entries.find((entry) => entry.id === 'route:canvas')?.title).toBe('workspaceModeCanvasLabel')
     expect(entries.find((entry) => entry.id === 'route:artifacts')?.title).toBe('artifactsNav')
     expect(entries.find((entry) => entry.id === 'route:workflow')?.title).toBe('workflowCreate')
     expect(entries.some((entry) => entry.id === 'route:wardrobe')).toBe(false)
@@ -191,6 +193,7 @@ describe('collectPaletteSources', () => {
   it('preserves the wardrobe command for remote web', () => {
     vi.stubGlobal('window', { kunGui: { isRemoteWeb: true } })
     try {
+      expect(collectPaletteSources(baseInput()).some(entry => entry.id === 'route:canvas')).toBe(false)
       expect(collectPaletteSources(baseInput()).find((entry) => entry.id === 'route:wardrobe')?.title)
         .toBe('roomsWardrobeMine')
     } finally {
@@ -235,6 +238,14 @@ describe('collectPaletteSources', () => {
     const skill = entries.find((entry) => entry.id === 'slash:skill:ppt')
     expect(skill?.activation.kind === 'slash-command' && skill.activation.insertText).toBe('/skill:ppt ')
     expect(skill?.activation.kind === 'slash-command' && skill.activation.commandId).toBe('skill:ppt')
+
+    expect(entries.some((entry) => entry.id === 'slash:swarm')).toBe(false)
+    const swarm = collectPaletteSources(baseInput({ route: 'chat', swarmHint: 'swarm.description' }))
+      .find((entry) => entry.id === 'slash:swarm')
+    expect(swarm?.activation).toMatchObject({ kind: 'slash-command', insertText: '/swarm ' })
+    expect(swarm?.disabled).toBe(false)
+    expect(collectPaletteSources(baseInput({ route: 'chat', swarmHint: 'swarm.enableGraph' }))
+      .find((entry) => entry.id === 'slash:swarm')?.disabled).toBe(true)
 
     const research = entries.find((entry) => entry.id === 'slash:research')
     expect(research?.activation.kind === 'slash-command' && research.activation.insertText).toBe('/research ')

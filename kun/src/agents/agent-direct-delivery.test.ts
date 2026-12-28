@@ -14,12 +14,13 @@ import type { RoomRequestState, RoomRuntimeDeps } from '../rooms/room-runtime-ty
 import type { RoomMessage } from '../contracts/rooms.js'
 import type { RoomRunRecord } from '../contracts/room-runs.js'
 import { quickCreateAgent } from './agent-chat-entry.js'
+import { createRoomReminder, fireDueRoomReminders, readRoomReminder } from '../rooms/room-reminders.js'
 import { AgentDirectRunner } from './agent-direct-runner.js'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 
-async function runRequest(model: ModelClient) {
+async function runRequest(model: ModelClient, quiet = false) {
   const root = await mkdtemp(join(tmpdir(), 'kun-direct-delivery-'))
   const h = makeHarness(model, { compactor: new ContextCompactor() })
   h.toolHost.replaceRuntimeComponents({ registry: new CapabilityRegistry([
@@ -36,7 +37,14 @@ async function runRequest(model: ModelClient) {
   const approve = setInterval(() => { for (const item of h.approvalGate.pending()) h.approvalGate.decide(item.id, 'allow') }, 10)
   cleanup.push(async () => { clearInterval(approve) })
   const created = await quickCreateAgent(runtime.agents, { clientRequestId: 'create' }, true)
-  const sent = await runtime.service.send(created.roomId, { clientRequestId: 'request', body: 'Create hello.txt' })
+  const room = await runtime.service.get(created.roomId)
+  const reminder = quiet ? await createRoomReminder(store, {
+    clientRequestId: 'patrol', roomId: room.id, participantAgentId: created.agentId, memberId: room.defaultMemberId!,
+    note: 'Check current tasks', fireAt: new Date().toISOString(), lookAround: true, onlyChanges: true,
+    chainDepth: 0, createdByRunId: 'user-schedule' }) : null
+  if (reminder) await fireDueRoomReminders(deps, runtime.service, new Date().toISOString())
+  const sent = reminder ? { requestId: `reminder-fire:${reminder.reminderId}` }
+    : await runtime.service.send(created.roomId, { clientRequestId: 'request', body: 'Create hello.txt' })
   for (let i = 0; i < 12; i++) {
     const row = (await store.get<RoomRequestState>('request', sent.requestId))!
     if (['completed', 'failed', 'cancelled'].includes(row.value.status)) break
@@ -54,7 +62,9 @@ async function runRequest(model: ModelClient) {
     .filter((row) => row.value.authorKind === 'member').map((row) => row.value).reverse()
   const items = await h.sessionStore.loadItems(request.threadId)
   const run = request.privateRunId ? (await store.get<RoomRunRecord>('room_run', request.privateRunId))?.value : undefined
-  return { root, request, messages, items, run }
+  const result = reminder ? await readRoomReminder(store, room.id, reminder.reminderId) : null
+  if (reminder) expect(await store.get('message', request.sourceMessageId)).toBeNull()
+  return { root, request, messages, items, run, result }
 }
 
 it('publishes a start message before work and a final message after it', async () => {
@@ -102,4 +112,17 @@ it('answers a simple request with one final message and no start bubble', async 
   const f = await runRequest(model)
   expect(f.request.status).toBe('completed')
   expect(f.messages.map((message) => message.deliveryPhase)).toEqual(['final'])
+})
+
+it.each(['NO_REPLY', 'Build failed'])('delivers quiet read-only patrols without a trigger bubble: %s', async (text) => {
+  const model: ModelClient = { provider: 'test', model: 'test', async *stream(request) {
+    const sent = request.history.some(item => item.kind === 'tool_result' && item.turnId === request.turnId)
+    if (!sent) yield { kind: 'tool_call_complete', callId: 'result', toolName: 'send_im_message', arguments: { text } }
+    yield { kind: 'completed', stopReason: sent ? 'stop' : 'tool_calls' }
+  } }
+  const f = await runRequest(model, true)
+  expect(f.request.status).toBe('completed')
+  expect(f.request.privateInput).toContain('NO_REPLY')
+  expect(f.messages.map(m => m.body)).toEqual(text === 'NO_REPLY' ? [] : [text])
+  expect(f.result?.history?.[0].status).toBe(text === 'NO_REPLY' ? 'silent' : 'sent')
 })

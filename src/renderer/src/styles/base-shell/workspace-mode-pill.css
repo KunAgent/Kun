@@ -85,7 +85,8 @@
 }
 
 .kun-mode-tab[data-workspace-mode='chat'] .kun-mode-tab-icon,
-.kun-mode-tab[data-workspace-mode='chats'][data-selected='true'] .kun-mode-tab-icon {
+.kun-mode-tab[data-workspace-mode='chats'][data-selected='true'] .kun-mode-tab-icon,
+.kun-mode-tab[data-workspace-mode='canvas'][data-selected='true'] .kun-mode-tab-icon {
   color: var(--ds-accent);
 }
 

@@ -1,3 +1,5 @@
+import { generatePaperBibtex, PaperCitationConflict } from '@shared/paper/paper-bibtex'
+import type { PaperUnitMetaV2 } from '@shared/paper/paper-meta-v2'
 import type { PaperLibraryMetaPatch } from '@shared/paper/paper-library-types'
 import { confirmDialog } from '../lib/confirm-dialog'
 import { revealWorkspacePathInFileManager } from '../lib/open-workspace-path'
@@ -61,15 +63,17 @@ export async function trashPaperSpaceItems(items: readonly PaperSpaceItem[], t: 
 export async function exportPaperSpaceCitations(items: readonly PaperSpaceItem[], t: Translate): Promise<void> {
   if (!items.length) return
   try {
-    const citations: string[] = []
+    const records: PaperUnitMetaV2[] = []
     for (const item of items) {
       const result = await window.kunGui.paperExportBibtex({ workspaceRoot: item.libraryRoot, unitDir: item.entry.unitDir })
       if (!result.ok) throw new Error(result.message)
-      citations.push(result.bibtex.trim())
+      // An older host may return only BibTeX. Do not assume a stored key is free to rename.
+      records.push(result.meta ?? { ...item.entry.meta, bibtex: result.bibtex })
     }
+    const content = generatePaperBibtex(records)
     const workspaceRoot = await ensurePaperSpace()
     const path = `references-${new Date().toISOString().replace(/[:.]/g, '-')}.bib`
-    const result = await window.kunGui.writeWorkspaceFile({ workspaceRoot, path, content: `${citations.filter(Boolean).join('\n\n')}\n` })
+    const result = await window.kunGui.createWorkspaceFile({ workspaceRoot, path, content })
     if (!result.ok) throw new Error(result.message)
     usePaperStore.getState().setNotice({
       tone: 'success', message: t('writePaperBibtexExported', { path: writeJoinPath(workspaceRoot, path) }),
@@ -79,6 +83,9 @@ export async function exportPaperSpaceCitations(items: readonly PaperSpaceItem[]
       }
     })
   } catch (error) {
-    usePaperStore.getState().setNotice({ tone: 'error', message: t('writePaperErrorGeneric', { message: String(error) }) })
+    const message = error instanceof PaperCitationConflict
+      ? t('paperCitationConflict', { key: error.key, titles: error.titles.join(' / ') })
+      : t('writePaperErrorGeneric', { message: String(error) })
+    usePaperStore.getState().setNotice({ tone: 'error', message })
   }
 }

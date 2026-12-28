@@ -4,6 +4,7 @@ import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { InMemoryThreadStore } from '../adapters/in-memory-thread-store.js'
+import { projectCompatMessages } from '../adapters/model/compat-message-projector.js'
 import { makeAssistantTextItem, makeUserItem } from '../domain/item.js'
 import { createThreadRecord } from '../domain/thread.js'
 import { appendTurnItem, createTurnRecord, finishTurn } from '../domain/turn.js'
@@ -355,7 +356,7 @@ describe('TurnService bounded history operations', () => {
 })
 
 describe('TurnService compact', () => {
-  it('uses model summaries for manual compaction while preserving visible history', async () => {
+  it.each([0, 16_384])('bounds manual compaction without changing visible history (padding %i)', async padding => {
       const sessionStore = new InMemorySessionStore()
       const threadStore = new InMemoryThreadStore()
       const eventBus = new InMemoryEventBus()
@@ -398,14 +399,20 @@ describe('TurnService compact', () => {
 
       const threadId = 'thr_manual_compact'
       const turnId = 'turn_1'
+      // The marker uses the system clock. Give the pre-existing messages
+      // distinct, earlier timestamps rather than relying on timer resolution.
+      const historyStart = Date.now() - 6000
       const items: TurnItem[] = [
         makeUserItem({ id: 'item_1', threadId, turnId, text: 'Initial task: fix /compact.' }),
-        makeAssistantTextItem({ id: 'item_2', threadId, turnId, text: 'I found the service path.', status: 'completed' }),
+        makeAssistantTextItem({ id: 'item_2', threadId, turnId, text: 'I found the service path.' + '🚀'.repeat(padding), status: 'completed' }),
         makeUserItem({ id: 'item_3', threadId, turnId, text: 'Active Skill: retained-manual-tail-only\nPlease preserve this clue.' }),
         makeAssistantTextItem({ id: 'item_4', threadId, turnId, text: 'Recent tail A.', status: 'completed' }),
         makeUserItem({ id: 'item_5', threadId, turnId, text: 'Recent tail B.' }),
         makeAssistantTextItem({ id: 'item_6', threadId, turnId, text: 'Recent tail C.', status: 'completed' })
-      ]
+      ].map((item, index) => {
+        const createdAt = new Date(historyStart + index * 1000).toISOString()
+        return { ...item, createdAt, finishedAt: createdAt }
+      })
       let turn = createTurnRecord({
         id: turnId,
         threadId,
@@ -446,6 +453,9 @@ describe('TurnService compact', () => {
       // feeds the real conversation as messages (not a serialized transcript).
       expect(model.requests[0].systemPrompt).toBe(COMPACTION_SYSTEM_PROMPT)
       expect(model.requests[0].prefix).toEqual([])
+      const messages = projectCompatMessages(model.requests[0], { thinkingMode: false, supportsImages: true })
+      expect(Buffer.byteLength(JSON.stringify(messages))).toBeLessThanOrEqual(16_384)
+      expect(messages.at(-1)?.content).toContain(prefix.pinnedConstraints[0])
       const summaryHistory = model.requests[0].history
       const summaryUserMessages = summaryHistory
         .filter((item) => item.kind === 'user_message')
@@ -467,6 +477,7 @@ describe('TurnService compact', () => {
 
       const visibleItems = await sessionStore.loadItems(threadId)
       expect(visibleItems).toHaveLength(7)
+      expect(visibleItems[1]).toEqual(items[1])
       expect(visibleItems.map((item) => item.id)).toEqual([
         'item_1',
         'item_2',
@@ -491,13 +502,8 @@ describe('TurnService compact', () => {
         'item_6'
       ])
       const hydratedThread = await threadStore.get(threadId)
-      // Thread-store layout diverges from session-store on purpose: the runtime
-      // wants `[head, summary, tail]` so `effectiveHistoryAfterLatestCompaction`
-      // can return `[summary, tail]`, but the renderer groups blocks by user
-      // message — leaving the summary in the middle of the flat list would push
-      // the 已压缩上下文 row into the previous turn's process timeline. The
-      // bucket-level reorder appends the summary at the end of its turn so it
-      // renders inside the latest turn instead.
+      // The model sees [head, summary, tail], but the timeline places the
+      // marker chronologically, after all six pre-existing messages here.
       expect(hydratedThread?.turns[0]?.items.map((item) => item.id)).toEqual([
         'item_1',
         'item_2',

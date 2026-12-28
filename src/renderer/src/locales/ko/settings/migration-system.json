@@ -128,6 +128,8 @@
   "kundivePhase_done": "완료됨",
   "kundivePhase_error": "오류",
   "kundivePhase_stopped": "중지됨",
+  "labCodeModeTitle": "읽기 전용 Code Mode",
+  "labCodeModeDescription": "격리된 JavaScript로 작업 공간 파일을 비교하고 집계합니다. 파일 쓰기와 네트워크 접근은 허용되지 않습니다.",
   "labProjectBoardTitle": "Project board",
   "labProjectBoardDescription": "Experimental project board that aggregates task cards per project in the sidebar and tracks plan and task progress.",
   "labProjectBoardEnabled": "Enable project board",

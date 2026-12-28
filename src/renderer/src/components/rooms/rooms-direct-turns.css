@@ -270,12 +270,22 @@
   background: transparent;
 }
 .rooms-workspace[data-rooms-workspace][data-private-chat] .rooms-message-member .rooms-message-markdown.ds-markdown {
-  font-size: 0.90625rem;
-  line-height: 1.72;
+  font-size: 0.9375rem;
+  line-height: 1.78;
 }
 .rooms-workspace[data-rooms-workspace][data-private-chat] .rooms-message-member .rooms-message-markdown p,
 .rooms-workspace[data-rooms-workspace][data-private-chat] .rooms-message-member .rooms-message-markdown li {
-  line-height: 1.72;
+  line-height: 1.78;
+}
+/* Each block is its own wrapper with trimmed margins, so the gap belongs between wrappers. */
+.rooms-workspace[data-private-chat] .rooms-message-member .rooms-message-markdown > * + * { margin-top: 0.625rem; }
+/* An opening bold sentence is the answer: it gets its own, larger line. */
+.rooms-workspace[data-private-chat] .rooms-message-member [data-lead] .rooms-message-markdown > :first-child > p:first-child > [data-streamdown='strong']:first-child,
+.rooms-workspace[data-private-chat] .rooms-message-member [data-lead] .rooms-message-markdown > p:first-child > [data-streamdown='strong']:first-child {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 1.0625rem;
+  line-height: 1.6;
 }
 .rooms-workspace[data-rooms-workspace][data-private-chat] .rooms-message-user .rooms-message-bubble {
   padding: 0.625rem 0.9375rem;

@@ -12,7 +12,7 @@
     "next": "继续",
     "steps": {
       "welcome": { "title": "欢迎", "detail": "语言与外观" },
-      "model": { "title": "连接模型", "detail": "选择服务，填好 Key" },
+      "model": { "title": "连接模型", "detail": "选择模型服务或本机模型" },
       "permission": { "title": "工作方式", "detail": "Kun 的自主程度" },
       "agents": { "title": "引入 Agent", "detail": "连接本机的编程 Agent" },
       "account": { "title": "登录账号", "detail": "可选 · 同步衣橱" },
@@ -35,6 +35,24 @@
       "accountWaiting": "我在等浏览器那边的好消息…",
       "accountSignedIn": "欢迎你，{{name}}！以后衣橱就跟着你走啦。",
       "ready": "全部就绪！有事随时叫我。"
+    },
+    "local": {
+      "pick": "选择开始方式",
+      "options": "本机 Agent 或模型服务",
+      "subtitle": "用 Kun 写代码、整理文档或分析数据。先选一个已安装的 Agent，或点「配置模型」连接模型服务。",
+      "later": "也可以先跳过。稍后在输入框里点「连接 Agent 或模型」就能继续。",
+      "hint": "沿用本机登录，无需在 Kun 填 API Key。下一步确认权限后才会检查连接。",
+      "empty": "暂未找到可用的 Agent。可以直接配置模型，或安装 Codex、Claude Code 等工具后重新检测。",
+      "failed": "检测未完成。请点「重新检测」，或先配置模型。",
+      "needsAction": "已找到安装的 Agent，但还不能直接使用。按下方提示操作，或先配置模型。",
+      "upgrade": "请先升级这个 Agent，再点「重新检测」。",
+      "title": "使用本机 Agent",
+      "login": "请先在终端登录，再点「重新检测」。",
+      "loginInSession": "在终端运行命令，进入后输入 /login，登录完成再点「重新检测」。",
+      "choose": "使用 {{name}}",
+      "model": "配置模型",
+      "confirm": "连接成功后，{{name}} 将成为新对话的默认 Agent。请选择执行命令和修改文件时的权限。",
+      "start": "连接并开始"
     },
     "welcome": {
       "title": "欢迎来到 Kun",
@@ -140,6 +158,7 @@
       }
     },
     "permission": {
+      "tip": "第一次使用时，如果不确定该选哪项，可以先选「{{mode}}」。之后随时能改。",
       "title": "Kun 可以自己动手到什么程度？",
       "subtitle": "决定 Kun 执行命令、修改文件之前，要不要先征求你的同意。",
       "default": "默认",
@@ -165,9 +184,9 @@
       "connectAll": "全部连接",
       "allConnected": "已全部加入",
       "emptyTitle": "没有检测到可以连接的 Agent",
-      "emptyBody": "装好 Claude Code、Codex 或 Gemini CLI 之后，点「重新检测」。也可以先跳过，以后在「设置 › Agent 中心」添加。",
+      "emptyBody": "安装 Claude Code、Codex 或 Antigravity（agy）后，点「重新检测」。也可以跳过，稍后从聊天输入框的模型菜单连接。",
       "suggestions": "还可以安装",
-      "suggestionsHint": "装好后在「设置 › Agent 中心」连接",
+      "suggestionsHint": "装好后可直接从输入框的模型菜单连接",
       "handshakeHint": "连接时只做一次握手检查",
       "skipNext": "暂不连接，继续",
       "connect": "连接",

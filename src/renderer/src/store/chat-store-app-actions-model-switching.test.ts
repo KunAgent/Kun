@@ -6,7 +6,6 @@ import {
   mergeComposerPickList,
   persistComposerMode,
   persistComposerModel,
-  persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
   readStoredComposerModel
@@ -82,7 +81,6 @@ function buildHarness(fetchModelsResult: FetchModelsResult): {
     i18n: { t: (key: string) => key, changeLanguage: vi.fn(async () => undefined) } as unknown as typeof i18next,
     persistComposerModel,
     persistComposerMode,
-    persistComposerFastMode,
     persistComposerReasoningEffort,
     rememberThreadComposerMode,
     readStoredComposerModel,

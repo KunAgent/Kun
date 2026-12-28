@@ -1,4 +1,7 @@
 import { app, protocol } from 'electron'
+import { installProcessCrashBoundary } from '../../kun/src/shared/process-crash-boundary'
+import { reportDesktopFatal } from './desktop-fatal-log'
+import { installFromMacDmg, isMacDmgLaunch } from './macos-dmg-install'
 import { registerAppSchemes } from './privileged-schemes'
 import { acceptWidgetAppLaunch } from './widget-apps/activation'
 import {
@@ -8,6 +11,7 @@ import {
   writeUpdateHealthBootstrapFailure
 } from './update-health-bootstrap'
 
+installProcessCrashBoundary({ component: 'desktop', onFatal: reportDesktopFatal, exit: (code) => app.exit(code) })
 registerAppSchemes(protocol)
 // Launch Services may deliver a cold URL while the desktop entry is still importing.
 app.on('open-url', (event, url) => {
@@ -94,6 +98,12 @@ if (bootstrapHealthRequest.resultPath) {
         app.exit(71)
       }
     )
+} else if (isMacDmgLaunch()) {
+  // Importing the desktop entry already migrates user data and takes the single-instance lock.
+  void installFromMacDmg().catch((error) => {
+    console.error('[kun-gui] macOS installer failed to start:', error)
+    app.exit(1)
+  })
 } else {
   void import('./main-desktop-entry').then(
     ({ startDesktopMainEntry }) => startDesktopMainEntry(),

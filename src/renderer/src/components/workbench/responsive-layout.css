@@ -1,0 +1,176 @@
+/* A folded list is not a preference change. The same actions remain reachable
+   from the drawer when the rail itself no longer fits. */
+.ds-navigation-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-block: 12px;
+  background: var(--ds-sidebar-surface-bg);
+}
+
+html[data-platform='darwin'] .ds-navigation-rail {
+  padding-top: calc(var(--ds-window-controls-safe-block) + 8px);
+}
+
+.ds-workbench-shell[data-nav-rail] .chat-topbar-session {
+  padding-left: max(0px, calc(var(--ds-window-controls-safe-inset) - 64px));
+}
+
+.ds-workbench-shell[data-nav-rail] .chat-topbar-session > .ds-titlebar-sidebar-toggle {
+  display: none;
+}
+
+.ds-workbench-shell[data-windows-fused] .ds-nav-drawer {
+  top: var(--ds-win-fused-height, 52px);
+}
+
+.ds-workbench-shell[data-canvas-drawer] .ic-rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  max-width: 88%;
+  z-index: 32;
+  box-shadow: var(--ds-shadow-overlay);
+}
+.ds-workbench-shell[data-canvas-drawer] .ic-rail + .ds-workbench-divider { display: none; }
+
+.ds-workbench-shell[data-notes-overlay] .note-docked-shell {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 32;
+  max-width: 100%;
+  box-shadow: var(--ds-shadow-overlay);
+}
+
+.ds-workspace-switch {
+  display: flex;
+  align-self: flex-start;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  margin: 0 12px 8px;
+  background: var(--ds-surface-subtle);
+  border-radius: var(--ds-radius-control, 8px);
+  anchor-name: --workspace-switch;
+}
+
+.ds-workspace-switch button {
+  min-height: 30px;
+  padding-inline: 14px;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  border-radius: max(4px, calc(var(--ds-radius-control, 8px) - 2px));
+}
+
+.ds-workspace-switch button:hover { color: var(--ds-text); }
+.ds-workspace-switch button[aria-pressed='true'] {
+  color: var(--ds-text);
+  background: var(--ds-bg-main);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+}
+
+.ds-conversation-tools { display: contents; }
+.ds-conversation-layout:not([data-tool-layout='side']) > .ds-conversation-tools { display: none; }
+.ds-conversation-layout[data-tool-open] .ds-composer-dock:not([inert]) { anchor-name: --workspace-input; }
+.ds-conversation-layout[data-tool-open] .ds-chat-stage .ds-home-quick-start { display: none; }
+.ds-conversation-layout[data-tool-open] .chat-topbar { anchor-name: --workspace-header; }
+
+/* The inspector covers only the history, never the input or its approvals.
+   Anchors follow a growing draft without a JS layout read on each keystroke. */
+.ds-conversation-layout[data-tool-layout][data-tool-open] > .ds-conversation-tools {
+  display: flex;
+  position: absolute;
+  inset: 100px 0 32%;
+  top: anchor(--workspace-switch bottom, anchor(--workspace-header bottom, 0px));
+  bottom: anchor(--workspace-input top, 0px);
+  min-height: 0;
+  z-index: 5;
+  background: var(--ds-bg-main);
+  overflow: clip;
+}
+
+.ds-conversation-layout[data-tool-open] .ds-conversation-tools > .ds-workbench-divider { display: none; }
+.ds-conversation-layout[data-tool-open] .ds-conversation-tools > [data-workbench-right-panel] {
+  flex: 1 1 0%;
+  max-width: 100%;
+}
+
+.ds-conversation-layout[data-tool-layout='sheet'][data-tool-open] > .ds-conversation-tools {
+  max-height: 56%;
+  margin-top: auto;
+  border-top: 1px solid var(--ds-border-muted);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -6px 24px rgb(0 0 0 / 10%);
+}
+
+/* Commit controls may be taller than the entire sheet. Scroll the panel
+   before the diff loses its last usable rows. */
+.ds-conversation-layout[data-tool-open] [data-code-changes-panel] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ds-conversation-layout[data-tool-open] [data-code-changes-panel] > div.flex-1 {
+  min-height: 128px;
+  overflow: auto;
+}
+
+@container (max-width: 760px) {
+  .ds-chat-stage .chat-topbar .session-header-compact-workspace,
+  .ds-chat-stage .chat-topbar .session-header-compact-chevron,
+  .ds-chat-stage .chat-topbar .session-header-compact-branch,
+  .ds-chat-stage .chat-topbar .ds-header-text-button > span:not(.absolute),
+  .ds-chat-stage .chat-topbar .ds-refresh-status > span,
+  .ds-chat-stage .chat-topbar .ds-pending-input > span { display: none; }
+  .ds-chat-stage .chat-topbar .ds-header-text-button,
+  .ds-chat-stage .chat-topbar .ds-pending-input { padding-inline: 6px; }
+}
+
+@container (max-width: 640px) {
+  .ds-chat-stage .chat-topbar-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .ds-chat-stage .chat-topbar-actions {
+    width: auto;
+    gap: 4px;
+    overflow: visible;
+  }
+  .ds-chat-stage .ds-workbench-top-actions,
+  .ds-chat-stage .chat-topbar-session,
+  .ds-chat-stage .session-header-compact-identity { gap: 3px; }
+  .ds-chat-stage .ds-composer-dock { padding-inline: 8px; }
+  /* Timeline jump controls do not need an 84px reserve in the composer. */
+  .ds-chat-stage .ds-composer-dock .ds-chat-content-max-width { max-width: 100%; padding-inline: 0; }
+  .ds-chat-stage .ds-composer-workspace-controls,
+  .ds-chat-stage [data-composer-workspace-controls] > div { gap: 4px; padding-inline: 0; }
+  .ds-chat-stage .ds-home-quick-start { display: flex; order: -1; gap: 6px; }
+  .ds-chat-stage .ds-home-card { flex: 1 1 0; padding: 8px; }
+  .ds-chat-stage .ds-home-card > span:last-child { display: none; }
+  .ds-chat-stage .chat-topbar-session.ds-window-controls-collapsed-titlebar-inset {
+    padding-left: var(--ds-window-controls-safe-inset);
+  }
+}
+
+/* With larger text, make a separate drag strip instead of squeezing the
+   sidebar toggle and the trajectory button under native window controls. */
+@container (max-width: 400px) {
+  .ds-chat-stage .chat-topbar { padding-top: var(--ds-window-controls-safe-block); }
+  .ds-chat-stage .chat-topbar-session.ds-window-controls-collapsed-titlebar-inset { padding-left: 0; }
+  .ds-chat-stage .chat-topbar .session-header-compact-trail { gap: 2px; }
+  .ds-chat-stage .ds-chat-composer { padding-inline: 8px; }
+  .ds-chat-stage [data-composer-workspace-controls] > div:first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+  }
+  .ds-chat-stage [data-composer-workspace-controls] > div:first-child > * { min-width: 0; max-width: 100%; }
+}
+
+.ds-chat-stage .chat-topbar .ds-extension-actions {
+  max-width: min(20cqi, 160px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}

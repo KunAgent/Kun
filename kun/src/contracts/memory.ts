@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { memoryUseSignals } from './memory-patterns.js'
 import { AgentMemoryOwnershipSchema } from '../memory/agent-memory-scope.js'
 
 export const MEMORY_SCHEMA_VERSION = 2 as const
@@ -60,7 +61,13 @@ export const MemorySourceEvidence = z.object({
   receiptId: z.string().min(1).max(256).optional(),
   repositorySha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   artifactIds: z.array(z.string().min(1).max(256)).max(8).optional(),
-  outcome: z.enum(['succeeded', 'failed', 'aborted', 'unknown']).optional()
+  outcome: z.enum(['succeeded', 'failed', 'aborted', 'unknown']).optional(),
+  /** A host-matched rerun of the same check after a confirmed change. */
+  recovery: z.object({
+    failedReceiptIds: z.array(z.string().min(1).max(256)).min(1).max(4),
+    changeReceiptId: z.string().min(1).max(256),
+    check: z.string().min(1).max(256)
+  }).strict().optional()
 }).strict()
 export type MemorySourceEvidence = z.infer<typeof MemorySourceEvidence>
 
@@ -117,6 +124,13 @@ export const MemoryRevision = z.object({
 export type MemoryRevision = z.infer<typeof MemoryRevision>
 
 const MemoryRecordInput = z.object({
+  // Read-only projection metadata. Timeline history and proposals are loaded explicitly.
+  timelineManaged: z.literal(true).optional(),
+  timelinePending: z.number().int().nonnegative().optional(),
+  timelineUnresolved: z.literal(true).optional(),
+  timelineBodyUnavailable: z.literal(true).optional(),
+  timelineFrom: z.number().int().optional(),
+  timelineUntil: z.number().int().optional(),
   ...factFields,
   revision: z.number().int().positive().default(1),
   history: z.array(MemoryRevision).max(20).default([]),
@@ -152,17 +166,27 @@ const MemoryRecordInput = z.object({
   sources: MemorySourceEvidenceList.optional()
 }).strict().superRefine(reportInvalidValidityInterval)
 
+function normalizeRecord<T extends z.infer<typeof MemoryRecordInput>>(record: T) {
+  return {
+    ...record,
+    schemaVersion: MEMORY_SCHEMA_VERSION,
+    type: record.type ?? inferLegacyMemoryType(record.tags),
+    authority: record.authority ?? 'reference',
+    importance: record.importance ?? defaultImportance(record.provenance?.kind),
+    observedAt: record.observedAt ?? validTimestamp(record.updatedAt, record.createdAt),
+    sources: record.sources ?? legacyEvidence(record)
+  }
+}
+
 /** Parse legacy or V2 JSON into a complete V2 view without rewriting disk. */
-export const MemoryRecord = MemoryRecordInput.transform((record) => ({
-  ...record,
-  schemaVersion: MEMORY_SCHEMA_VERSION,
-  type: record.type ?? inferLegacyMemoryType(record.tags),
-  authority: record.authority ?? 'reference',
-  importance: record.importance ?? defaultImportance(record.provenance?.kind),
-  observedAt: record.observedAt ?? validTimestamp(record.updatedAt, record.createdAt),
-  sources: record.sources ?? legacyEvidence(record)
-}))
+export const MemoryRecord = MemoryRecordInput.transform(normalizeRecord)
 export type MemoryRecord = z.infer<typeof MemoryRecord>
+
+/** Retrieval-only view; never write a clipped preview to the canonical store. */
+export const RetrievedMemoryRecord = MemoryRecordInput.safeExtend({
+  previewTruncated: z.literal(true).optional()
+}).transform((record) => normalizeRecord(record))
+export type RetrievedMemoryRecord = z.infer<typeof RetrievedMemoryRecord>
 
 const MemorySourceEvidenceInput = MemorySourceEvidence.omit({ id: true }).extend({
   id: z.string().min(1).max(128).optional()
@@ -230,6 +254,7 @@ export const MemoryRetrievalMode = z.enum(['sqlite-fts5', 'filesystem-fallback']
 export type MemoryRetrievalMode = z.infer<typeof MemoryRetrievalMode>
 export const MemoryRankingFeatures = z.object({
   lexical: z.number().min(0).max(1),
+  concept: z.number().min(0).max(1).optional(),
   scopeAffinity: z.number().min(0).max(1),
   typeAffinity: z.number().min(0).max(1),
   freshness: z.number().min(0).max(1),
@@ -240,6 +265,12 @@ export const MemoryRankingFeatures = z.object({
 export type MemoryRankingFeatures = z.infer<typeof MemoryRankingFeatures>
 
 export const MemoryRetrievalTrace = z.object({
+  shadow: z.object({
+    compared: z.number().int().min(1).max(64), selected: z.number().int().nonnegative(),
+    overlap: z.number().int().nonnegative(), topChanged: z.boolean(),
+    additional: z.number().int().nonnegative().optional(),
+    characters: z.number().int().nonnegative(), elapsedMs: z.number().nonnegative()
+  }).strict().optional(),
   timestamp: z.string(),
   mode: MemoryRetrievalMode,
   queryTokenCount: z.number().int().nonnegative(),
@@ -248,10 +279,13 @@ export const MemoryRetrievalTrace = z.object({
   filtered: z.object({
     scope: z.number().int().nonnegative(),
     lifecycle: z.number().int().nonnegative(),
-    irrelevant: z.number().int().nonnegative()
+    irrelevant: z.number().int().nonnegative(),
+    duplicate: z.number().int().nonnegative().optional(),
+    conflicting: z.number().int().nonnegative().optional()
   }).strict(),
   rankings: z.array(z.object({
     memoryId: z.string(),
+    revision: z.number().int().positive().optional(),
     channel: z.enum(['fts5', 'type-affinity', 'filesystem']),
     features: MemoryRankingFeatures,
     selected: z.boolean()
@@ -273,6 +307,10 @@ export const MemoryDiagnostics = z.object({
   activeCount: z.number().int().nonnegative(),
   tombstoneCount: z.number().int().nonnegative(),
   lastInjectedIds: z.array(z.string()).default([]),
+  recentFeedback: z.array(z.object({ memoryId: z.string(), retrieved: z.number().int().nonnegative(),
+    confirmed: z.number().int().nonnegative(), corrected: z.number().int().nonnegative(),
+    signals: z.partialRecord(z.enum(memoryUseSignals), z.number().int().nonnegative()).optional()
+  }).strict()).max(8).optional(),
   canonicalCount: z.number().int().nonnegative().optional(),
   malformedCount: z.number().int().nonnegative().optional(),
   indexState: MemoryIndexState.optional(),

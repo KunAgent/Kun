@@ -56,6 +56,27 @@ describe('owned MCP stdio', () => {
   }, 20_000)
 
 
+  it('drains 10 MiB of unobserved stderr before a JSON-RPC response and keeps a bounded tail', async () => {
+    const transport = new OwnedStdioClientTransport({ command: process.execPath, args: ['-e', `
+      process.stdin.once('data', () => {
+        process.stderr.write(Buffer.alloc(10 * 1024 * 1024, 120));
+        process.stderr.write('diagnostic-end', () => {
+          process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:1,result:{}})+'\\n');
+        });
+      });
+    `], stderr: 'pipe' })
+    const onmessage = vi.fn()
+    transport.onmessage = onmessage
+    try {
+      await transport.start()
+      await transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' })
+      await vi.waitFor(() => expect(onmessage).toHaveBeenCalledOnce(), { timeout: 3000 })
+      await vi.waitFor(() => expect(transport.stderrTail.endsWith('diagnostic-end')).toBe(true))
+      expect(Buffer.byteLength(transport.stderrTail)).toBeLessThanOrEqual(16 * 1024)
+      expect(transport.stderr.readableLength).toBe(0)
+    } finally { await transport.close() }
+  }, 10_000)
+
   it('roundtrips newline JSON-RPC without breaking chunked UTF-8 and awaits process shutdown', async () => {
     const transport = new OwnedStdioClientTransport({ command: process.execPath, args: ['-e', `
       process.stdin.setEncoding('utf8');

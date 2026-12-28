@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DispatchRecord, WorkerRecord } from '../contracts/ade.js'
-import { adeTeamDir, adeTeamFile } from './ade-paths.js'
+import { FileAgentDispatchIntentStore } from '../delegation/agent-dispatch-intent-store.js'
+import { adeNoticesFile, adeQuestionsFile, adeTeamDir, adeTeamFile } from './ade-paths.js'
+import { hasManagerWork } from './worker-open-work.js'
 import { FileDispatchStore, DispatchTransitionError } from './dispatch-store.js'
 import { FileQuestionStore } from './question-store.js'
 import { FileTeamStore } from './team-store.js'
@@ -57,6 +59,32 @@ function dispatchRecord(overrides: Partial<DispatchRecord> = {}): DispatchRecord
     ...overrides
   }
 }
+
+describe('Session watch ownership', () => {
+  const busy = () => hasManagerWork({ teams, dispatches, questions, notices },
+    new FileAgentDispatchIntentStore(dataDir), 'thr_mgr', 'turn_1')
+
+  it('allows idle collaboration, but waits for an actual dispatch and its final notification', async () => {
+    expect(await busy()).toBe(false)
+    await teams.ensure('thr_mgr')
+    await teams.upsertWorker('thr_mgr', workerRecord())
+    expect(await busy()).toBe(false)
+    await dispatches.create(dispatchRecord({ state: 'accepted' }))
+    expect(await busy()).toBe(true)
+    await dispatches.update('thr_mgr', 'dsp_1', { state: 'completed' })
+    await notices.enqueue({ noticeId: 'notice', teamId: 'thr_mgr', workerId: 'wrk_1', dispatchId: 'dsp_1',
+      kind: 'dispatch_completed', title: 'fix login', attempts: 0, createdAt: '2026-09-26T00:00:00.000Z' })
+    expect(await busy()).toBe(true)
+    await notices.ack('thr_mgr', ['notice'])
+    expect(await busy()).toBe(false)
+  })
+
+  it.each([adeQuestionsFile, adeNoticesFile])('does not treat unreadable %s as idle', async path => {
+    await teams.ensure('thr_mgr')
+    await writeFile(path(dataDir, 'thr_mgr'), 'not json')
+    await expect(busy()).rejects.toThrow()
+  })
+})
 
 describe('FileTeamStore', () => {
   it('ensure creates a team with defaults and is idempotent', async () => {

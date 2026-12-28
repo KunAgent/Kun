@@ -40,6 +40,7 @@ export type RegisterAppIpcHandlersOptions = {
     options?: { refreshOAuth?: boolean }
   ) => Promise<AppSettingsV1>
   getMainWindow: () => BrowserWindow | null
+  workspaceCleanupIdle?: () => boolean
   assertRendererRuntimeReady: () => void
   applySettingsPatch: (partial: AppSettingsPatch) => Promise<AppSettingsV1>
   saveSettingsPatch: (partial: AppSettingsPatch) => Promise<AppSettingsV1>

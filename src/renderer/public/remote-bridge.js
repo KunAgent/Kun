@@ -574,7 +574,8 @@
       return Promise.resolve()
     },
     confirmDialog: function (options) {
-      return Promise.resolve(window.confirm((options && (options.message || options.title)) || ''))
+      var message = (options && (options.message || options.title)) || ''
+      return Promise.resolve(window.confirm(options && options.detail ? message + '\n\n' + options.detail : message))
     },
     runDesktopCommand: unavailable('runDesktopCommand'),
     remoteAccessGetStatus: unavailable('remoteAccessGetStatus'),

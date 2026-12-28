@@ -14,6 +14,8 @@ import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
 import { rememberPendingClawFeishuMirror } from './chat-store-runtime-notifications'
 import { ensureRuntimeProviderForSend } from './chat-store-thread-action-helpers'
 import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
+import { learningSession } from '../term-learning/learning-preference'
+import { withTermReference } from '../term-learning/term-reference'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
 import {
   isPendingQueuedMessage,
@@ -23,12 +25,14 @@ import {
 } from './queued-message-persistence'
 import {
   createClientTurnRequestId,
+  executionSnapshotOverrides,
   failQueuedSubmission,
   hasRuntimeTurnAdmissionWaiter,
   pendingQueuedMessage,
   resetUnknownOutcomeAttempts,
   scheduleUnknownOutcomeRetry,
   settleRuntimeTurnAdmission,
+  validateRuntimeTurnAdmission,
   threadActionSharedState,
   turnAdmissionOutcomeMayBeUnknown
 } from './chat-store-thread-actions-support'
@@ -125,9 +129,7 @@ function queuedSendOptions(message: QueuedUserMessage, input: {
     ...(message.guiExcalidrawCanvas ? { guiExcalidrawCanvas: true } : {}),
     ...(message.guiDesignMode ? { guiDesignMode: true } : {}),
     ...(message.persona ? { persona: message.persona } : {}),
-    ...(message.approvalPolicy ? { approvalPolicy: message.approvalPolicy } : {}),
-    ...(message.sandboxMode ? { sandboxMode: message.sandboxMode } : {}),
-    ...(message.approvalReviewer ? { approvalReviewer: message.approvalReviewer } : {}),
+    ...executionSnapshotOverrides(message),
     ...(message.designProfile ? { designProfile: message.designProfile } : {}),
     ...(message.designDocumentTarget ? { designDocumentTarget: message.designDocumentTarget } : {}),
     ...(message.writeContext ? { writeContext: toWriteTurnContext(message.writeContext) } : {}),
@@ -187,15 +189,16 @@ export async function drainBackgroundQueuedMessage(
     if (next.expectedThreadId && next.expectedThreadId !== threadId) return { status: 'none' }
 
     const clientRequestId = next.clientRequestId?.trim() || createClientTurnRequestId()
-    next = { ...next, clientRequestId }
+    const guiCodeLearning = next.guiCodeLearning ?? Boolean(learningSession())
+    next = { ...next, clientRequestId, guiCodeLearning }
     replaceQueuedMessage(threadId, next.id, (message) => ({
       ...message,
-      clientRequestId,
+      clientRequestId, guiCodeLearning,
       deliveryState: 'starting'
     }))
     syncActiveQueue(set, threadId, next.id, (message) => ({
       ...message,
-      clientRequestId,
+      clientRequestId, guiCodeLearning,
       deliveryState: 'starting'
     }))
 
@@ -226,18 +229,27 @@ export async function drainBackgroundQueuedMessage(
       syncActiveQueue(set, threadId, next.id, (message) => ({ ...message, ...next }))
 
       const submission = next
+      // Freeze only the base prompt. Never use the currently visible project's
+      // book for an inactive thread, or replay an already revoked reference.
+      const termRoot = submission.termReference && !channel && !submission.writeContext &&
+        !submission.messageSource && submission.agentSurface !== 'write'
+        ? state.threads.find(thread => thread.id === threadId)?.workspace ?? ''
+        : ''
+      const displayText = submission.displayText ?? submission.text
+      if (submission.waitForRuntimeAdmission) {
+        await validateRuntimeTurnAdmission(clientRequestId, submission,
+          get().threads.find(thread => thread.id === threadId)?.workspace)
+      }
       const accepted = await confirmQueueAdmission({ provider, threadId, clientRequestId,
         send: () => provider.sendUserMessage(
-        threadId,
-        runtimeText,
-        { ...queuedSendOptions(submission, {
-          displayText: submission.displayText ?? submission.text,
-          checkpointRequestId,
-          claw: Boolean(channel)
-        }), enqueueIfBusy: true }
-      ) })
+          threadId,
+          withTermReference(runtimeText, submission.termReference, termRoot, displayText),
+          { ...queuedSendOptions(submission, { displayText, checkpointRequestId, claw: Boolean(channel) }), ...(!submission.waitForRuntimeAdmission ? { enqueueIfBusy: true } : {}) }
+        )
+      })
       noteWorkSubmissionOutcome(clientRequestId, 'accepted')
       bindWorkAnalyticsTurn(clientRequestId, threadId, accepted.turnId)
+      settleRuntimeTurnAdmission(clientRequestId, true)
       if (accepted.retired) {
         saveQueuedMessagesForThread(threadId, queuedMessagesForThread(threadId).filter((row) => row.id !== submission.id))
         set((current) => current.activeThreadId === threadId
@@ -245,7 +257,6 @@ export async function drainBackgroundQueuedMessage(
         return { status: 'none' }
       }
       resetUnknownOutcomeAttempts(clientRequestId)
-      settleRuntimeTurnAdmission(clientRequestId, true)
       const acceptedUpdate = (message: QueuedUserMessage): QueuedUserMessage => ({
         ...message,
         deliveryState: 'in_flight',
@@ -296,6 +307,15 @@ export async function drainBackgroundQueuedMessage(
       noteWorkSubmissionOutcome(clientRequestId, turnAdmissionOutcomeMayBeUnknown(error) ? 'unknown' : 'failed')
       if (turnAdmissionOutcomeMayBeUnknown(error) && scheduleRetry(input, next)) {
         return { status: 'none' }
+      }
+      if (next.waitForRuntimeAdmission) {
+        // No retry after the reservation has been rolled back.
+        const id = next.id
+        saveQueuedMessagesForThread(threadId, queuedMessagesForThread(threadId).filter(row => row.id !== id))
+        set(state => state.activeThreadId === threadId
+          ? { queuedMessages: state.queuedMessages.filter(row => row.id !== id) } : {})
+        settleRuntimeTurnAdmission(clientRequestId, false)
+        return { status: 'failed' }
       }
       const view = describeRuntimeError(error)
       const failedUpdate = (message: QueuedUserMessage): QueuedUserMessage =>

@@ -225,6 +225,7 @@ export type RegisterTerminalPtyIpcOptions = {
 }
 
 export type TerminalPtyController = {
+  hasOpenOrPendingSessions: () => boolean
   listSessionIds: () => string[]
   processInfo: (sessionId: string) => TerminalProcessInfo | null
   disposeAll: () => void
@@ -247,18 +248,21 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
 
   let stopping = false
   let stopPromise: Promise<void> | null = null
-  const pendingCreates = new Map<string, Promise<unknown>>()
+  const pendingCreates = new Map<string, { promise: Promise<unknown>; cancelled: boolean }>()
 
-  const disposeSession = (sessionId: string, killedByClient: boolean): Promise<boolean> => {
+  const disposeSession = (sessionId: string): Promise<boolean> => {
     const session = sessions.get(sessionId)
     if (!session) return Promise.resolve(false)
     if (!session.cleanupPromise) {
-      session.cleanupPromise = (async () => {
+      // Publish cleanup before stop/kill can synchronously trigger onExit.
+      session.cleanupPromise = Promise.resolve().then(async () => {
         const failures: unknown[] = []
+        // Even a naturally exited leader may have left owned descendants.
         try { await session.ownership?.stop() } catch (error) { failures.push(error) }
-        // The owned handle waits for the whole tree; node-pty.kill then releases
-        // the native terminal. Before registration only the inert gate can run.
-        try { session.pty.kill() } catch { /* Already exited after owned tree stop. */ }
+        // On POSIX kill() signals a numeric PID; never target an exited leader.
+        if (!session.exited) {
+          try { session.pty.kill() } catch { /* Confirm exit below. */ }
+        }
         try {
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error('Terminal native session did not exit.')), 2_000)
@@ -267,10 +271,7 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
         } catch (error) { failures.push(error) }
         if (failures.length) throw new AggregateError(failures, 'Failed to close terminal session.')
         if (sessions.get(sessionId) === session) sessions.delete(sessionId)
-        if (!killedByClient && !session.sender.isDestroyed()) {
-          sendToSender(session.sender, 'terminal:exit', { sessionId, exitCode: null })
-        }
-      })()
+      })
     }
     return session.cleanupPromise.then(() => true)
   }
@@ -282,23 +283,26 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
   }
   const disposeForSender = (sender: WebContents): void => {
     for (const [sessionId, session] of sessions) {
-      if (session.sender === sender) void disposeSession(sessionId, true).catch((error) => logCleanupFailure(sessionId, error))
+      // A starting session checks sender destruction itself after acquiring ownership.
+      if (session.sender === sender && session.ready) void disposeSession(sessionId).catch((error) => logCleanupFailure(sessionId, error))
     }
   }
 
   // When the renderer window closes, tear down any PTY it owned. Listening
   // on the main window's webContents covers the normal single-window case.
+  const watchedSenders = new WeakSet<WebContents>()
   const attachSenderCleanup = (sender: WebContents): void => {
     if (sender.isDestroyed()) {
       disposeForSender(sender)
       return
     }
+    if (watchedSenders.has(sender)) return
+    watchedSenders.add(sender)
     sender.once('destroyed', () => disposeForSender(sender))
   }
 
-  const createSession = async (event: { sender: WebContents }, args: unknown) => {
-    const request = terminalCreatePayloadSchema.parse(args)
-    const cancelled = () => stopping || event.sender.isDestroyed()
+  const createSession = async (event: { sender: WebContents }, request: ReturnType<typeof terminalCreatePayloadSchema.parse>) => {
+    const cancelled = () => stopping || event.sender.isDestroyed() || pendingCreates.get(request.sessionId)?.cancelled === true
     if (cancelled()) return { ok: false as const, message: 'Terminal service is stopping.' }
 
     // Re-attach to an existing session: replay the ring buffer so reopening
@@ -322,13 +326,9 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
       attachSenderCleanup(event.sender)
       return { ok: true as const, sessionId: request.sessionId, replayed: true, ...(existing.shell ? { shell: existing.shell } : {}) }
     }
-    if (existing) await disposeSession(request.sessionId, true)
-
-    if (sessions.size >= TERMINAL_MAX_SESSIONS) {
-      return {
-        ok: false as const,
-        message: `Too many terminal sessions (limit ${TERMINAL_MAX_SESSIONS}).`
-      }
+    if (existing) {
+      await disposeSession(request.sessionId)
+      if (cancelled()) return { ok: false as const, message: 'Terminal service is stopping.' }
     }
 
     const ptyModule = await (options.loadPty ?? loadNodePty)()
@@ -450,14 +450,29 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
         ...(agentPlan ? { agent: { unitId: agentPlan.unitId } } : { shell: spawnedFile })
       }
       sessions.set(request.sessionId, session)
+      pty.onExit(({ exitCode, signal }) => {
+        if (session.exited || sessions.get(request.sessionId) !== session) return
+        session.exited = true
+        // During setup the create path must finish acquiring ownership first.
+        if (session.ready && !session.cleanupPromise) {
+          void disposeSession(request.sessionId).catch((error) => logCleanupFailure(request.sessionId, error))
+        }
+        if (session.agent) {
+          reportAgentEvent(options.runtimeFetch,
+            `/v1/execution-units/${session.agent.unitId}/exit`,
+            { exitCode, ...(signal !== undefined ? { signal: String(signal) } : {}) })
+        }
+        sendToSender(session.sender, 'terminal:exit', { sessionId: request.sessionId, exitCode })
+      })
       await launch?.ready
+      if (session.exited) throw new Error('Terminal exited during setup.')
       if (process.platform !== 'win32') {
         session.ownership = await registerOwnedProcessGroup(pty.pid, { trackDescendants: true, ownerLossGraceMs: 5_000 })
       }
       attachSenderCleanup(event.sender)
 
       pty.onData((data) => {
-        if (session.exited) return
+        if (session.exited || sessions.get(request.sessionId) !== session) return
         pushToRingBuffer(session, data)
         sendToSender(session.sender, 'terminal:data', { sessionId: request.sessionId, data })
       })
@@ -468,31 +483,21 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
         sendToSender(session.sender, 'terminal:data', { sessionId: request.sessionId, data: initialOutput })
       }
 
-      pty.onExit(({ exitCode, signal }) => {
-        session.exited = true
-        sendToSender(session.sender, 'terminal:exit', { sessionId: request.sessionId, exitCode })
-        if (session.agent) {
-          reportAgentEvent(options.runtimeFetch,
-            `/v1/execution-units/${session.agent.unitId}/exit`,
-            { exitCode, ...(signal !== undefined ? { signal: String(signal) } : {}) })
-        }
-        // Keep the entry briefly so a slow re-attach can still replay; the
-        // next create disposes it. Full cleanup also happens on app quit.
-      })
-
+      if (session.exited) throw new Error('Terminal exited during setup.')
       if (cancelled()) {
-        await disposeSession(request.sessionId, true)
+        await disposeSession(request.sessionId)
         return { ok: false as const, message: 'Terminal service is stopping.' }
       }
       if (agentPlan) await validateAgentLaunch(agentPlan, options.runtimeFetch!)
       // Validation can yield while shutdown closes admission. Neither platform
       // may release its suspended shell after that cancellation.
+      if (session.exited) throw new Error('Terminal exited during setup.')
       if (cancelled()) {
-        await disposeSession(request.sessionId, true)
+        await disposeSession(request.sessionId)
         return { ok: false as const, message: 'Terminal service is stopping.' }
       }
-      launch?.release()
       session.ready = true
+      launch?.release()
       return {
         ok: true as const,
         sessionId: request.sessionId,
@@ -501,7 +506,7 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
       }
     } catch (error) {
       try {
-        await disposeSession(request.sessionId, true)
+        await disposeSession(request.sessionId)
       } catch (cleanupError) {
         logCleanupFailure(request.sessionId, cleanupError)
       }
@@ -517,11 +522,19 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
     const current = pendingCreates.get(request.sessionId)
     if (current) return request.env
       ? { ok: false as const, message: 'Terminal session is already starting; open a new terminal to apply its environment.' }
-      : current
-    const pending = createSession(event, request)
-    pendingCreates.set(request.sessionId, pending)
-    void pending.finally(() => pendingCreates.delete(request.sessionId)).catch(() => undefined)
-    return pending
+      : current.promise
+    // Count each starting/live ID once, including pre-spawn awaits. Exited
+    // leaders still draining their trees block workspace cleanup, not new tabs.
+    const occupied = new Set(pendingCreates.keys())
+    for (const [id, session] of sessions) {
+      if (!session.exited) occupied.add(id)
+    }
+    if (!occupied.has(request.sessionId) && occupied.size >= TERMINAL_MAX_SESSIONS) {
+      return { ok: false as const, message: `Too many terminal sessions (limit ${TERMINAL_MAX_SESSIONS}).` }
+    }
+    const promise = Promise.resolve().then(() => createSession(event, request))
+    pendingCreates.set(request.sessionId, { promise, cancelled: false })
+    try { return await promise } finally { pendingCreates.delete(request.sessionId) }
   })
 
   ipcMain.handle('terminal:write', async (event, args: unknown) => {
@@ -571,7 +584,16 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
   ipcMain.handle('terminal:dispose', async (event, sessionId: unknown) => {
     assertTrustedSender(event)
     const normalized = terminalSessionIdSchema.parse(sessionId)
-    return disposeSession(normalized, true)
+    const pending = pendingCreates.get(normalized)
+    const session = sessions.get(normalized)
+    if (pending && (!session?.ready || session.cleanupPromise)) {
+      pending.cancelled = true
+      await pending.promise
+      // Setup owns cleanup until registration completes, including late handles.
+      await sessions.get(normalized)?.cleanupPromise
+      return true
+    }
+    return disposeSession(normalized)
   })
 
   // If the main window is recreated (e.g. on macOS reactivation), make sure
@@ -584,18 +606,19 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
     if (stopPromise) return stopPromise
     stopping = true
     stopPromise = (async () => {
-      await Promise.allSettled([...pendingCreates.values()])
-      const results = await Promise.allSettled([...sessions.keys()].map((id) => disposeSession(id, true)))
+      await Promise.allSettled([...pendingCreates.values()].map(({ promise }) => promise))
+      const results = await Promise.allSettled([...sessions.keys()].map(disposeSession))
       const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
       if (failures.length) throw new AggregateError(failures, 'Failed to stop terminal process trees.')
     })()
     return stopPromise
   }
   return {
+    hasOpenOrPendingSessions: () => pendingCreates.size > 0 || sessions.size > 0,
     listSessionIds: () => [...sessions.keys()],
     processInfo: (sessionId) => {
       const session = sessions.get(sessionId)
-      if (!session || session.exited || !session.ready) return null
+      if (!session || session.exited || !session.ready || session.cleanupPromise) return null
       let foreground: string | null = null
       try { foreground = session.pty.process || null } catch { /* PTY already closed. */ }
       const shell = session.program.replace(/^-/, '')

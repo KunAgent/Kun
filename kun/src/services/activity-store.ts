@@ -69,6 +69,17 @@ export class ActivityStore implements RuntimeEventObserver {
 
   constructor(private readonly options: ActivityStoreOptions) {}
 
+  memoryStats() {
+    return {
+      rows: this.rows.size,
+      changes: this.changes.length,
+      listeners: this.listeners.size,
+      trackedUnits: this.lastEventTimes.size,
+      pendingPreviews: this.pendingPreview.size,
+      previewTimers: this.previewTimers.size
+    }
+  }
+
   register(input: RegisterUnit): ActivityRow {
     const existing = this.rows.get(input.unitId)
     if (existing) return existing
@@ -248,14 +259,19 @@ export class ActivityStore implements RuntimeEventObserver {
   }
 
   record(event: RuntimeEvent): void {
-    this.lastEventTimes.set(event.threadId, this.nowMs())
+    const now = this.nowMs()
+    // Non-projecting events also count as activity for an existing parent.
+    if (this.rows.has(event.threadId)) this.lastEventTimes.set(event.threadId, now)
     const projections = projectRuntimeEvent(event)
     for (const projection of projections) {
       const unitId = this.options.unitIdForChild?.(projection.unitId) ?? projection.unitId
-      this.lastEventTimes.set(unitId, this.nowMs())
       if (!this.rows.has(unitId)) {
         this.autoRegister(event, unitId)
+        // Late deltas must not recreate timestamps or timers without a row
+        // whose removal will eventually release them.
+        if (!this.rows.has(unitId)) continue
       }
+      this.lastEventTimes.set(unitId, now)
       if (event.kind === 'turn_started') this.clearPreview(unitId)
       if (projection.patch.lastMessagePreview !== undefined) {
         if (event.kind === 'item_created' || event.kind === 'item_completed') {

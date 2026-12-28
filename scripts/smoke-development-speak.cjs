@@ -309,12 +309,12 @@ async function verifySpeakAction(page, evidenceRoot, seedAssets) {
   })
 
   await speak.click()
-  // The icon slot must become a spinner while the first chunk is produced.
+  // The action must already be Stop, before the first audio arrives.
   await page.waitForFunction(() => {
     const button = document.querySelector('button[data-speak-state]')
     const state = button?.getAttribute('data-speak-state') ?? 'idle'
     return ['preparing', 'downloading', 'synthesizing'].includes(state)
-      && Boolean(button?.querySelector('svg.animate-spin'))
+      && !button.disabled && button.innerText.trim() === 'Stop'
   }, undefined, { timeout: 30_000 })
   const busyState = await speak.getAttribute('data-speak-state')
   await page.screenshot({ path: join(evidenceRoot, 'answer-actions-loading.png') })
@@ -329,7 +329,7 @@ async function verifySpeakAction(page, evidenceRoot, seedAssets) {
   })
 
   if (!seedAssets) {
-    await page.locator('[data-testid="speak-download-toast"]').waitFor({ timeout: 30_000 })
+    await page.locator('[data-toast-id="speak"] [role="progressbar"]').waitFor({ timeout: 30_000 })
     await page.screenshot({ path: join(evidenceRoot, 'download-toast.png') })
     const idleLag = (await readSpeakLag(page)).driftMs
     await page.evaluate(async () => {
@@ -382,12 +382,12 @@ async function verifySpeakAction(page, evidenceRoot, seedAssets) {
   await page.waitForFunction(() => (
     document.querySelector('button[data-speak-state]')?.getAttribute('data-speak-state') === 'idle'
   ), undefined, { timeout: 20_000 })
-  // The recording is written once the audio exists, and the download action
-  // appears beside Speak. A second Speak must replay it without synthesizing.
-  const download = page.locator('button[data-speak-track-state]')
+  // Only a finalized recording appears on the next opening of Export.
+  await page.locator('[data-assistant-action="export"] > summary').click()
+  const download = page.locator('[role="menuitem"][data-speak-track-state="ready"]')
   await download.waitFor({ timeout: 60_000 })
-  await stage.hover()
   await page.screenshot({ path: join(evidenceRoot, 'answer-actions-track.png') })
+  await page.keyboard.press('Escape')
   const replay = await measureCachedReplay(page, speak)
 
   if (driftMs > MAX_RENDERER_DRIFT_MS) {

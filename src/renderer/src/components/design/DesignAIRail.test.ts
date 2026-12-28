@@ -384,7 +384,9 @@ describe('DesignAIRail target toggle', () => {
     expect(html).not.toContain('old document answer')
     expect(html).not.toContain('old live reasoning')
     expect(html).not.toContain('old live answer')
-    expect(html).toContain('Describe the UI you want to design. The assistant will generate it for you.')
+    expect(html).toContain('data-assistant-start="new"')
+    expect(html).toContain('Start with an idea')
+    expect(html).toContain('You decide when to send it.')
   })
 
   it('shows the opt-in HTML pattern control in the actual whiteboard rail', () => {

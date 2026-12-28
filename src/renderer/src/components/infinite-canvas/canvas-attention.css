@@ -1,0 +1,40 @@
+.ic-attention {
+  position: absolute; z-index: 3; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; padding: 4px; width: max-content; max-width: calc(100% - 32px);
+  overflow-x: auto; background: var(--ds-surface-card); border: 1px solid var(--ic-line);
+  box-shadow: var(--ic-elevation); border-radius: 13px;
+}
+.ic-attention:empty { display: none; }
+.ic-attention button { flex: none; padding: 7px 10px; border-radius: 9px; font-size: 12px; }
+.ic-attention button:hover { background: var(--ds-surface-hover); }
+.ic-space :is(.ic-attention button,.ic-group-list button,.ic-summary)[data-phase=running] { --dot: #719cf6; }
+.ic-space :is(.ic-attention button,.ic-group-list button,.ic-summary)[data-phase=unread] { --dot: #39ba89; }
+.ic-space :is(.ic-attention button,.ic-group-list button,.ic-summary)[data-phase=waiting] { --dot: #e5a33d; }
+.ic-space :is(.ic-attention button,.ic-group-list button,.ic-summary)[data-phase=failed] { --dot: var(--ds-danger); }
+.ic-attention i,.ic-summary i { display:inline-block; width:.55em; height:.55em; border-radius:50%; background:var(--dot,var(--ds-text-muted)); margin-right:.55em; }
+.ic-stage { isolation:isolate; }
+.ic-card[data-kind=agent]:not(:focus-within) .ic-content { content-visibility:auto; }
+.canvas-agent { position:relative; }
+.canvas-agent > button.ic-summary {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:center;
+  position:absolute; inset:0; z-index:1; padding:5%; background:var(--ds-surface-card);
+  font-size:clamp(18px, 5cqi, 26px); text-align:left; overflow:hidden; gap:8px;
+  color:var(--ds-text); cursor:zoom-in;
+}
+.canvas-agent > button.ic-summary:hover:not(:disabled) { background:var(--ds-surface-card); box-shadow:inset 0 0 0 2px var(--dot,var(--ic-line)); }
+.canvas-agent > .ic-summary ~ * { visibility:hidden; }
+.ic-space[data-detail=far] .canvas-agent > button.ic-summary { font-size:clamp(26px, 8cqi, 40px); }
+.ic-summary :is(strong,small,code) { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.ic-summary small { color:var(--ds-text-muted); }
+.ic-summary code { display:block; max-width:100%; white-space:nowrap; text-overflow:ellipsis; font-size:.72em; }
+@media (prefers-reduced-motion:no-preference) {
+  .ic-space:not([data-dense=true]) .canvas-agent > button.ic-summary { animation:ic-summary-in 130ms ease-out; }
+  @keyframes ic-summary-in { from { opacity:.6; transform:translateY(3px); } }
+}
+/* Cache only while zooming. Flatten the inactive list and the per-card
+   scroll layers so a dense board fits within Chromium's tile budget. */
+.ic-world.ic-zooming { will-change:transform; }
+.ic-world.ic-half > .ic-plane { transform-origin:0 0; transform:scale(.5); }
+.ic-space[data-dense=true] .ic-card[data-kind=agent]:not(:focus-within) { content-visibility:auto; }
+.ic-space[data-dense=true] .canvas-agent > .ic-summary ~ .canvas-agent-log { overflow:hidden; }
+.ic-space[data-dense=true]:not([data-detail=full]) .ic-card[data-kind=agent]:not(:focus-within) { box-shadow:0 0 0 1px var(--ic-line); }

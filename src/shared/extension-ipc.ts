@@ -456,6 +456,9 @@ export type ExtensionHostContentScriptDiagnosticRecord = {
 }
 
 export type ExtensionIpcApi = {
+  dshMarket: (request: import('./dsh-market').DshRequest) => Promise<import('./dsh-market').DshResult>
+  orcaPlugins: (request: import('./orca').OrcaRequest) => Promise<import('./orca').OrcaResult>
+  onOrcaUpdate: (handler: (value: import('./orca').OrcaUpdate) => void) => () => void
   extensionPickPackage: () => Promise<ExtensionPackagePickResult>
   extensionPickDevelopmentDirectory: () => Promise<ExtensionPackagePickResult>
   extensionListLocalProviderCandidates: () => Promise<LocalProviderExtensionCandidateList>

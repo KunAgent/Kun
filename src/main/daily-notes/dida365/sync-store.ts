@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { assertLegacyIndex } from '../../../../kun/src/shared/native-store-boundary.js'
 import {
   defaultDidaSyncConfig,
   didaSyncConfigSchema,
@@ -50,8 +51,9 @@ export class DidaSyncStore {
 
   constructor(notebookDirectory: string) {
     const dir = join(notebookDirectory, '.dida365')
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
     this.dbPath = join(dir, 'sync.sqlite')
+    assertLegacyIndex(notebookDirectory, this.dbPath)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(this.dbPath)
     this.db.exec(
       'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;' +

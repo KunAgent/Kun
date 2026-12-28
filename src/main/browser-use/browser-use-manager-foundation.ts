@@ -139,17 +139,17 @@ export abstract class BrowserUseManagerFoundation {
     })
   }
 
-  protected async ensureOriginGrant(
+  /** Only for origins validated by normalizeBrowserUseOrigin. Never waits for consent. */
+  protected tryGrantOriginSync(
     entry: BrowserSessionEntry,
     origin: string,
     rawUrl: string,
-    reviewerSource: BrowserUseKunApprovalMode | undefined,
-    signal: AbortSignal
-  ): Promise<boolean> {
-    this.assertOperationActive(entry, signal)
+    reviewerSource?: BrowserUseKunApprovalMode,
+    requestedMode = entry.mode
+  ): boolean {
     if (entry.grants.has(origin)) return true
     const settings = this.options.settings()
-    if (settings.approvalMode === 'auto-safe' && entry.mode === 'public') {
+    if (settings.approvalMode === 'auto-safe' && requestedMode === 'public') {
       entry.grants.add(origin)
       this.audit(entry, {
         category: 'origin-consent',
@@ -163,6 +163,19 @@ export abstract class BrowserUseManagerFoundation {
       this.publish(entry)
       return true
     }
+    return false
+  }
+
+  protected async ensureOriginGrant(
+    entry: BrowserSessionEntry,
+    origin: string,
+    rawUrl: string,
+    reviewerSource: BrowserUseKunApprovalMode | undefined,
+    signal: AbortSignal,
+    requestedMode = entry.mode
+  ): Promise<boolean> {
+    this.assertOperationActive(entry, signal)
+    if (this.tryGrantOriginSync(entry, origin, rawUrl, reviewerSource, requestedMode)) return true
     if (entry.pendingOriginDecision) return false
     if (!(await this.ensureSupervised(entry, signal))) return false
     this.assertOperationActive(entry, signal)
@@ -172,7 +185,7 @@ export abstract class BrowserUseManagerFoundation {
       threadId: entry.threadId,
       origin,
       sanitizedUrl: sanitizeBrowserUseUrl(rawUrl),
-      mode: entry.mode,
+      mode: requestedMode,
       createdAt: this.now().toISOString()
     }
     const decisionPromise = this.awaitOriginDecision(entry, request)
@@ -184,11 +197,12 @@ export abstract class BrowserUseManagerFoundation {
     entry.pendingOrigin = undefined
     entry.lifecycle = 'ready'
     if (decision === 'allow-once') {
-      if (entry.mode === 'local-development') {
+      if (requestedMode === 'local-development') {
         if (entry.exactLocalOrigin && entry.exactLocalOrigin !== origin) {
           this.publish(entry)
           return false
         }
+        entry.mode = requestedMode
         entry.exactLocalOrigin = origin
       }
       entry.grants.add(origin)
@@ -206,26 +220,29 @@ export abstract class BrowserUseManagerFoundation {
     return decision === 'allow-once'
   }
 
+  protected pageNavigationOrigin(entry: BrowserSessionEntry, rawUrl: string): string | undefined {
+    try {
+      return normalizeBrowserUseOrigin(rawUrl, entry.mode)
+    } catch (error) {
+      this.audit(entry, {
+        category: 'network-policy',
+        action: 'navigation-blocked',
+        sanitizedPath: pathOnly(rawUrl),
+        outcome: 'blocked',
+        errorCode: error instanceof BrowserUseNetworkPolicyError ? error.code : 'invalid_url'
+      })
+      return undefined
+    }
+  }
+
   protected async queueOriginNavigation(
     entry: BrowserSessionEntry,
     rawUrl: string
   ): Promise<void> {
     if (entry.stopping || entry.pendingOriginDecision) return
     await this.withAbort(entry, undefined, async (signal) => {
-      let origin: string
-      try {
-        origin = normalizeBrowserUseOrigin(rawUrl, entry.mode)
-      } catch (error) {
-        this.assertOperationActive(entry, signal)
-        this.audit(entry, {
-          category: 'network-policy',
-          action: 'navigation-blocked',
-          sanitizedPath: pathOnly(rawUrl),
-          outcome: 'blocked',
-          errorCode: error instanceof BrowserUseNetworkPolicyError ? error.code : 'invalid_url'
-        })
-        return resultError('navigation_blocked', 'Browser Use blocked page navigation.', entry)
-      }
+      const origin = this.pageNavigationOrigin(entry, rawUrl)
+      if (!origin) return resultError('navigation_blocked', 'Browser Use blocked page navigation.', entry)
       if (!(await this.ensureOriginGrant(entry, origin, rawUrl, undefined, signal))) {
         return resultError('origin_denied', 'The exact origin was not granted.', entry)
       }

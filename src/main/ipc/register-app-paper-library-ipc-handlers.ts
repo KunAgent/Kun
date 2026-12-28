@@ -52,6 +52,7 @@ import {
   updatePaperUnitMetaV2
 } from '../services/paper/paper-library-service'
 import { backfillPaperPdf } from '../services/paper/paper-pdf-backfill'
+import { paperOaCredentials } from '../services/paper/paper-oa-import'
 import { resolveKunRuntimeSettings, resolveProviderProxyUrl } from '../../shared/app-settings'
 import {
   readPaperLocalLibraryState,
@@ -295,7 +296,7 @@ export function registerAppPaperLibraryIpcHandlers(
         const unitDirAbs = await resolveTargetPathWithinWorkspace(request.unitDir, workspacePath)
         const settings = await store.load()
         const proxyUrl = resolveProviderProxyUrl(settings, resolveKunRuntimeSettings(settings).providerId)
-        const meta = await backfillPaperPdf(unitDirAbs, { proxyUrl })
+        const meta = await backfillPaperPdf(unitDirAbs, { proxyUrl, credentials: paperOaCredentials(settings) }, request)
         return { ok: true, meta }
       } catch (error) {
         logError?.('paper-library', 'paper-library:download-pdf failed', error)

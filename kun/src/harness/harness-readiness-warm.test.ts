@@ -29,10 +29,68 @@ async function fixture(extra: Partial<HarnessReadinessDeps> = {}) {
     options: () => options, catalog, detector, handshake, revision: () => 1, nowMs: () => clock, ...extra, ...more })
   const service = build()
   const settle = (target = service) => vi.waitFor(() => expect(target.checking('opencode')).toBe(false))
-  return { service, build, dir, handshake, settle, advance: (ms: number) => { clock += ms } }
+  return { service, build, dir, handshake, detector, options, settle, advance: (ms: number) => { clock += ms } }
 }
 
 describe('background readiness warming', () => {
+  it('does not launch a handshake if the selected profile is revoked during detection', async () => {
+    const f = await fixture()
+    const detect = f.detector.status.getMockImplementation()!
+    f.detector.status.mockImplementationOnce(async () => {
+      f.options.harnesses!.enabledProfiles = []
+      return detect()
+    })
+    f.service.warmProfiles('opencode', { singleProfile: true, refreshStale: true })
+    await f.service.waitForWarming(['opencode'], 3000)
+    expect(f.detector.status).toHaveBeenCalledTimes(1)
+    expect(f.handshake).not.toHaveBeenCalled()
+  })
+
+  it.each(['idle', 'success', 'failure'] as const)('releases warming wait timers after %s', async (outcome) => {
+    const f = await fixture()
+    if (outcome === 'failure') f.handshake.mockRejectedValueOnce(new Error('fixture handshake failed'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const baseline = vi.getTimerCount()
+      if (outcome !== 'idle') f.service.warmProfiles('opencode')
+      await f.service.waitForWarming(['opencode'], 10_000)
+      expect(f.handshake).toHaveBeenCalledTimes(outcome === 'idle' ? 0 : 1)
+      expect(f.service.checking('opencode')).toBe(false)
+      expect(vi.getTimerCount()).toBe(baseline)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('times out one waiter without cancelling the handshake or other waiters', async () => {
+    const f = await fixture()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    f.handshake.mockImplementationOnce(async () => {
+      await gate
+      return { ok: true, supported: true, protocol: 'acp' }
+    })
+    f.service.warmProfiles('opencode')
+    await vi.waitFor(() => expect(f.handshake).toHaveBeenCalledOnce())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const short = f.service.waitForWarming(['opencode'], 50)
+      const long = f.service.waitForWarming(['opencode'], 10_000)
+      await vi.advanceTimersByTimeAsync(50)
+      await short
+      expect(f.service.checking('opencode')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
+      release()
+      await long
+      expect(vi.getTimerCount()).toBe(0)
+      expect(f.handshake).toHaveBeenCalledOnce()
+      expect((await f.service.readyProfiles('opencode'))[0]?.readiness?.usable).toBe(true)
+    } finally {
+      release()
+      vi.useRealTimers()
+    }
+  })
+
   it('retries a failed warm-up with backoff instead of leaving the Agent unready forever', async () => {
     const f = await fixture()
     f.handshake.mockResolvedValueOnce({ ok: false, supported: true, protocol: 'acp', detail: 'Failed to load team settings' })
@@ -51,6 +109,7 @@ describe('background readiness warming', () => {
     f.service.warmProfiles('opencode'); await f.settle()
     const [first] = await f.service.readyProfiles('opencode')
     expect(Date.parse(first!.expiresAt)).toBe(1_000_000 + PROOF_DISPLAY_TTL_MS)
+    expect(Date.parse(first!.verifiedUntil!)).toBe(1_000_000 + PROOF_TTL_MS)
     // Past the admission TTL the Agent still shows as ready and polling stays quiet.
     f.advance(PROOF_TTL_MS + 60_000)
     for (let poll = 0; poll < 5; poll += 1) { f.service.warmProfiles('opencode'); await f.settle() }
@@ -61,6 +120,19 @@ describe('background readiness warming', () => {
     expect(await f.service.readyProfiles('opencode')).toEqual([])
     f.service.warmProfiles('opencode'); await f.settle()
     expect(f.handshake).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes a changed configuration revision on explicit selection even inside the original TTL', async () => {
+    let revision = 1
+    const f = await fixture({ revision: () => revision })
+    f.service.warmProfiles('opencode'); await f.settle()
+    revision++
+    f.service.warmProfiles('opencode'); await f.settle()
+    expect(f.handshake).toHaveBeenCalledTimes(1)
+    expect((await f.service.readyProfiles('opencode'))[0]?.verifiedUntil).toBeUndefined()
+    f.service.warmProfiles('opencode', { refreshStale: true, singleProfile: true }); await f.settle()
+    expect(f.handshake).toHaveBeenCalledTimes(2)
+    expect((await f.service.readyProfiles('opencode'))[0]?.verifiedUntil).toBeTruthy()
   })
 
   it('refreshes a stale proof on explicit intent and keeps it through a transient failure', async () => {
@@ -83,6 +155,8 @@ describe('background readiness warming', () => {
   it('restores display proofs after a restart without spawning, and re-checks before admission', async () => {
     const proofStorePath = join(tmpdir(), `kun-readiness-proofs-${process.pid}-${Date.now()}.json`)
     const f = await fixture({ proofStorePath })
+    f.handshake.mockResolvedValueOnce({ ok: true, supported: true, protocol: 'acp', protocolVersion: 1,
+      capabilities: { sessionResume: false, imageInput: true, mcpTransports: ['not-for-display'] } })
     f.service.warmProfiles('opencode'); await f.settle()
     expect(f.handshake).toHaveBeenCalledTimes(1)
     await vi.waitFor(async () => {
@@ -91,15 +165,20 @@ describe('background readiness warming', () => {
     }, { timeout: 3_000 })
     const [checked] = await f.service.readyProfiles('opencode')
     expect(checked?.readiness?.usable).toBe(true)
+    expect(checked?.negotiated).toEqual({ protocolVersion: 1, nativeResume: false, imageInput: true })
+    expect(checked?.verifiedUntil).toBeTruthy()
     const restarted = f.build()
     restarted.warmProfiles('opencode'); await f.settle(restarted)
     const restored = await restarted.readyProfiles('opencode')
     expect(restored).toHaveLength(1)
     // The last check result survives the restart so clients can show it again.
     expect(restored[0]?.readiness).toEqual(checked?.readiness)
+    expect(restored[0]?.verifiedUntil).toBeUndefined()
+    expect(restored[0]?.negotiated).toBeUndefined()
     expect(f.handshake).toHaveBeenCalledTimes(1)
     await restarted.assertReady(route)
     expect(f.handshake).toHaveBeenCalledTimes(2)
+    expect((await restarted.readyProfiles('opencode'))[0]?.verifiedUntil).toBeTruthy()
     await rm(proofStorePath, { force: true })
   })
 

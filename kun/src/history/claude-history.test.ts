@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, appendFile, rm, mkdir, rename, readFile } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHistoryReference, createHistoryPreviewReference, createHistorySubreference, inspectCodexSession, readHistoryPage, readSourceHistory, relinkHistoryReference } from './codex-history.js'
+import { HistoryPreviewReader } from './history-preview.js'
 import { discoverClaudeSessions } from './history-source-adapter.js'
 import { readHistoryAttachment } from './history-reference-attachments.js'
 import { HistoryReferenceSchema } from '../contracts/history-reference.js'
@@ -24,6 +25,18 @@ const basic = () => [record('user', 'u1', null, text('first question')),
   record('assistant', 'a1', 'u1', text('first answer'), 'end_turn')]
 
 describe('Claude Code source history', () => {
+  it('previews an unfinished tail but offers only completed turns when continuing', async () => {
+    const { path } = await fixture([...basic(), record('user', 'u2', 'a1', text('not yet answered'))])
+    const reader = new HistoryPreviewReader()
+    const latest = await reader.read({ path, limit: 1 }, 'claude-code')
+    expect(latest.cutoffs).toHaveLength(1)
+    expect(latest.cutoffs[0]!.label).toBe('first question')
+    expect(latest.page.turns[0]!.items[0]).toMatchObject({ text: 'not yet answered' })
+    const earlier = await reader.read({ path, limit: 2, cursor: latest.page.nextCursor }, 'claude-code')
+    expect(earlier.page.turns[0]!.items[1]).toMatchObject({ text: 'first answer' })
+    expect(earlier.page.hasMore).toBe(false)
+  })
+
   it('projects content blocks and tool results in one user turn without duplicating bodies', async () => {
     const { path } = await fixture([record('user', 'u1', null, text('PRIVATE_SOURCE_QUESTION')),
       record('assistant', 'a1', 'u1', [{ type: 'thinking', thinking: 'reasoning' }, { type: 'tool_use', id: 'call', name: 'Bash', input: { command: 'pwd' } }], 'tool_use'),

@@ -5,6 +5,7 @@ export type ExplorePeekStep = {
   kind: 'tool' | 'reasoning' | 'assistant'
   label: string
   status?: ToolBlock['status']
+  createdAt?: string
 }
 
 const MAX_PEEK_STEPS = 12
@@ -59,8 +60,18 @@ export function readChildActivityFromBlock(block: ChatBlock): RuntimeChildActivi
   }
 }
 
+// Filter before applying the window so private blocks neither displace visible
+// events nor contribute to the count. Keep the legacy summarizer compatible.
+export function visibleExploreProgress(blocks: ChatBlock[]) {
+  const { steps, total } = summarizeExplorePeekBlocks(
+    blocks.filter((block) => block.kind === 'tool' || block.kind === 'assistant')
+  )
+  return { steps, total }
+}
+
 export function summarizeExplorePeekBlocks(blocks: ChatBlock[]): {
   steps: ExplorePeekStep[]
+  total: number
   reasoningPreview?: string
   assistantPreview?: string
 } {
@@ -74,11 +85,12 @@ export function summarizeExplorePeekBlocks(blocks: ChatBlock[]): {
         typeof block.meta?.toolName === 'string' && block.meta.toolName.trim()
           ? block.meta.toolName.trim()
           : 'tool'
-      const summary = block.summary?.trim()
+      const summary = stripThinkTags(block.summary ?? '')
       steps.push({
         id: block.id,
         kind: 'tool',
         label: summary && summary !== toolName ? summary : toolName,
+        createdAt: block.createdAt,
         status: block.status
       })
       continue
@@ -101,20 +113,22 @@ export function summarizeExplorePeekBlocks(blocks: ChatBlock[]): {
       steps.push({
         id: block.id,
         kind: 'assistant',
+        createdAt: block.createdAt,
         label: truncatePeekText(text, 96)
       })
     }
   }
 
   return {
+    total: steps.length,
     steps: steps.slice(-MAX_PEEK_STEPS),
     ...(reasoningPreview ? { reasoningPreview } : {}),
     ...(assistantPreview ? { assistantPreview } : {})
   }
 }
 
-function stripThinkTags(text: string): string {
-  return text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').trim()
+export function stripThinkTags(text: string): string {
+  return text.replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, '').trim()
 }
 
 function truncatePeekText(text: string, max: number): string {

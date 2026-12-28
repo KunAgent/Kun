@@ -1,5 +1,5 @@
 const en = {
-  title: 'Tasks', views: 'Task views', navigation: 'Task navigation', listView: 'List', quadrants: 'Quadrants', calendar: 'Calendar',
+  title: 'To-dos', views: 'Task views', navigation: 'Task navigation', listView: 'List', quadrants: 'Quadrants', calendar: 'Calendar',
   today: 'Today', week: 'Next 7 days', inbox: 'Inbox', undated: 'No date', all: 'All lists', completed: 'Completed',
   lists: 'My lists', list: 'List', groups: 'Groups', group: 'Group', tags: 'Tags', ungrouped: 'Ungrouped',
   pending: 'To do', progress: (done: number, total: number) => `${done} of ${total} completed`,

@@ -22,6 +22,41 @@ function request(): ModelRequest {
 }
 
 describe('token economy', () => {
+  it('does not replay a cached projection after nested edits or status updates', () => {
+    const base = request()
+    const output = { output: 'old log' }
+    const result = makeToolResultItem({ id: 'r', threadId: base.threadId, turnId: base.turnId,
+      callId: 'c', toolName: 'bash', output })
+    if (result.kind !== 'tool_result') throw new Error('expected a tool result')
+    base.history = [result]
+    const project = () => applyTokenEconomyToRequest(base, { enabled: true }).history[0]
+    expect(project()).toMatchObject({ output: { output: 'old log' } })
+    output.output = 'updated log'
+    result.isError = true
+    expect(project()).toMatchObject({ isError: true, output: { output: 'updated log' } })
+    result.output = ' plain text '
+    expect(project()).toMatchObject({ output: 'plain text' })
+    result.isError = false
+    expect(project()).toMatchObject({ isError: false, output: 'plain text' })
+  })
+
+  it('retains failures, stack frames and footer after noisy multibyte warnings', () => {
+    const lines = Array.from({ length: 480 }, (_, i) => `warning ${i}: ${'日志'.repeat(160)}`)
+    lines.splice(360, 3, '编译失败 TS1001', 'at /src/problem.ts:19:2', 'expected an identifier')
+    lines.push('exit code 1')
+    const item = makeToolResultItem({ id: 'i', threadId: 'thr_1', turnId: 'turn_1', callId: 'c',
+      toolName: 'bash', output: { output: lines.join('\n'), full_output_path: '/tmp/log' } })
+    const sent = applyTokenEconomyToRequest({ ...request(), history: [item] }, { enabled: true })
+    const result = sent.history[0]
+    if (result.kind !== 'tool_result') throw new Error('missing result')
+    const log = (result.output as { output: string }).output
+    expect(log).toContain('编译失败 TS1001\nat /src/problem.ts:19:2\nexpected an identifier')
+    expect(log).toContain('exit code 1\n[token economy:')
+    expect(log).toContain('full_output_path retained')
+    expect(Buffer.byteLength(log.split('\n[token economy:')[0])).toBeLessThanOrEqual(24 * 1024)
+    expect(item).toMatchObject({ output: { output: lines.join('\n'), full_output_path: '/tmp/log' } })
+  })
+
   it('compresses prose while preserving protected technical segments', () => {
     const input = 'Sure, I can really explain `useMemo` for https://example.com/docs and ./src/App.tsx.'
     const output = compressProse(input)

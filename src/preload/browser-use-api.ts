@@ -2,6 +2,13 @@ import { ipcRenderer } from 'electron'
 import type { KunGuiBrowserUseApi } from '../shared/browser-use'
 
 export const browserUsePreloadApi: KunGuiBrowserUseApi = {
+  canvasBrowser: input => ipcRenderer.invoke('browser-use:canvas', input),
+  onCanvasBrowserState: handler => {
+    const wrapped = (_: Electron.IpcRendererEvent, state: Parameters<typeof handler>[0]) => handler(state)
+    ipcRenderer.on('browser-use:canvas-state', wrapped)
+    return () => ipcRenderer.removeListener('browser-use:canvas-state', wrapped)
+  },
+  readWebPage: input => ipcRenderer.invoke('web-reader:read', input),
   getBrowserUseState: (threadId, expectedTurnId) =>
     ipcRenderer.invoke('browser-use:state:get', { threadId, expectedTurnId }),
   mountBrowserUse: (input) =>

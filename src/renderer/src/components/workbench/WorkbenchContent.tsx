@@ -1,8 +1,14 @@
-import { useEffect, useMemo, type ReactElement } from 'react'
+import { Suspense, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
+import { OrcaWorkbench } from '../../extensions/OrcaWorkbench'
 import { resolveDesktopTitleBarMode, usesWindowsFusedTitleBar } from '@shared/desktop-title-bar'
-import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
 import { PhoneImContext } from '../chat/PhoneImContext'
 import { WorkbenchLeftSidebar } from './WorkbenchLeftSidebar'
+import { WorkbenchNavigationRail } from './WorkbenchNavigationRail'
+import './responsive-layout.css'
+import { InfiniteCanvas } from './workbench-mode-stages'
+import { WorkbenchSurfaceErrorBoundary } from '../WorkbenchSurfaceErrorBoundary'
+import { KunLoader } from '../KunLoader'
 import { useWorkbenchTurnActions } from './useWorkbenchTurnActions'
 import { CodeWorkspaceProjectDialog } from '../chat/CodeWorkspaceProjectDialog'
 import { DailyNotesDockedColumn } from '../../daily-notes/docked-column'
@@ -29,7 +35,7 @@ import { useWindowMiniMode } from '../../lib/use-window-mini-mode'
 import { WindowsFusedTopBar } from '../windows-titlebar/WindowsFusedTopBar'
 
 const NON_CONVERSATION_ROUTES = new Set([
-  'agent-chat', 'extensions', 'plugins', 'schedule', 'board', 'workflow',
+  'canvas', 'agent-chat', 'extensions', 'plugins', 'schedule', 'board', 'workflow',
   'wardrobe', 'write', 'papers', 'artifacts', 'colab'
 ])
 
@@ -37,11 +43,11 @@ type Context = Record<string, any>
 
 export function WorkbenchContent({ context }: { context: Context }): ReactElement {
   const {
-    shellRef, extensionHostContextMenus, activeExtensionCenterView, route, setWorkspaceContextMenu,
+    shellRef, responsiveLayout, extensionHostContextMenus, activeExtensionCenterView, route, setWorkspaceContextMenu,
     leftSidebarCollapsed, leftSidebarWidth, codeThreads, adeThreads, activeThreadId, adeDraftOpen, sidebarView,
     connectPhoneSidebarOpen, connectPhoneInitialTarget, activeExtensionLeftSidebar, extensionWorkspaceRoot,
-    selectExtensionSurface, runtimeConnection, threadSearch, showArchivedThreads, focusModeEnabled,
-    updateFocusMode, setThreadSearch, openThread, renameThread, pinThread, archiveThread,
+    selectExtensionSurface, runtimeConnection, threadSearch, showArchivedThreads,
+    setThreadSearch, openThread, renameThread, pinThread, archiveThread,
     deleteThread, startNewChat, startNewAdeChat, startNewAdeOneOnOne, startNewChatInWorkspace,
     openSettings, openPluginsView, openExtensionsView, toggleTheme, toggleConnectPhone, openConnectWeixin,
     openCodeMode, openAdeMode, openWriteMode, openBoardView, openScheduleView, openWorkflowView,
@@ -50,7 +56,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
     conversationRuntimeBanner, activeSddDraft, rightPanelMode, toggleSddAssistantPanel,
     quoteToSddAssistant, sendSddPrototypeTurn, exploreSddRequirementInDesign, handleSddNextStep,
     dismissActiveSddDraft, sddDraftOperationStatus, stageInsetClass,
-    uiModeCameosEnabled, timelineBlocks,
+    timelineBlocks,
     error, guiPlanSaveStatus, graphEnabled, threads,
     activeThreadParentId, activeThreadRelation, graphChildContext, chatComposerProps,
     activeSkillWorkspace, terminalOpen, fileTreeWorkspaceRoot, terminalHeight, codeRightTabs,
@@ -66,6 +72,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
     focusedCanvasWorkspace, openGeneratedDocuments, openGeneratedDocumentPreview,
     writeAssistantStageProps, onOpenCommandPalette
   } = context
+  const { t } = useTranslation('common')
   const remoteMobile = useRemoteMobileLayout()
   const miniWindowMode = useWindowMiniMode()
   const platform = typeof window !== 'undefined' ? window.kunGui?.platform ?? 'unknown' : 'unknown'
@@ -79,8 +86,16 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
     !miniWindowMode &&
     usesWindowsFusedTitleBar(platform, desktopTitleBarMode)
   const normalizedRoute = normalizeWorkbenchRoute(route)
+  const canvasActive = normalizedRoute === 'canvas'
+  // Load on first entry only. Hiding, rather than unmounting, preserves live PTYs,
+  // embedded browsers and the view in each directory across workspace switches.
+  const [canvasVisited, setCanvasVisited] = useState(canvasActive)
+  useEffect(() => { if (canvasActive) setCanvasVisited(true) }, [canvasActive])
   const effectiveLeftSidebarCollapsed =
-    leftSidebarCollapsed || activeExtensionCenterView?.point === 'views.fullPage'
+    leftSidebarCollapsed || (!canvasActive && activeExtensionCenterView?.point === 'views.fullPage')
+  const drawer = remoteMobile || (responsiveLayout && responsiveLayout.navigation !== 'sidebar')
+  const showNavigationRail = responsiveLayout?.showRail && !miniWindowMode && !activeExtensionCenterView
+  const compactWindowsBar = windowsFusedTopBar && responsiveLayout && responsiveLayout.tool !== 'side'
   const isChatSurface =
     !activeExtensionCenterView &&
     !activeSddDraft &&
@@ -126,7 +141,37 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
   }, [activeThreadId])
   const workbenchBody = (
     <>
+      {canvasActive || canvasVisited ? (
+        <div data-workbench-mode-host style={{ display: canvasActive ? 'contents' : 'none' }} aria-hidden={!canvasActive}>
+          <WorkbenchSurfaceErrorBoundary resetKey="infinite-canvas" surface="infinite-canvas" onClose={openCodeMode}>
+            <Suspense fallback={<KunLoader fill label={t('workspaceModeCanvasLabel')} />}>
+              <InfiniteCanvas
+                active={canvasActive}
+                collapsed={leftSidebarCollapsed}
+                width={leftSidebarWidth}
+                fused={windowsFusedTopBar}
+                toggleSidebar={toggleLeftSidebar}
+                beginResize={beginLeftResize}
+                onCodeOpen={openCodeMode}
+                onWriteOpen={openWriteMode}
+                onOpenThread={openThread}
+              />
+            </Suspense>
+          </WorkbenchSurfaceErrorBoundary>
+        </div>
+      ) : null}
+      {!canvasActive && <>
+      {showNavigationRail && (
+        <WorkbenchNavigationRail
+          onShowThreads={toggleLeftSidebar}
+          onNewChat={sidebarView === 'ade' ? startNewAdeChat : startNewChat}
+          onSearch={onOpenCommandPalette}
+          onSettings={() => openSettings()}
+        />
+      )}
       <WorkbenchLeftSidebar
+        drawer={drawer}
+        remoteMobile={remoteMobile}
         collapsed={effectiveLeftSidebarCollapsed}
         width={leftSidebarWidth}
         route={normalizedRoute}
@@ -143,8 +188,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         runtimeReady={runtimeConnection === 'ready'}
         threadSearch={threadSearch}
         showArchivedThreads={showArchivedThreads}
-        focusModeEnabled={focusModeEnabled}
-        onFocusModeChange={updateFocusMode}
         onThreadSearchChange={setThreadSearch}
         onSelectThread={openThread}
         onRenameThread={renameThread}
@@ -189,7 +232,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         </main>
       ) : (
       <WriteAssistantStageContext.Provider value={writeAssistantStageProps ?? null}>
-      <ConversationBoardOpenContext.Provider value={codeRightTabs.expanded && rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board}>
       <PhoneImContext.Provider value={toggleConnectPhone}>
       <WorkbenchStageRouter
         route={normalizedRoute}
@@ -211,6 +253,9 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         }}
         conversation={{
           route: normalizedRoute,
+          presentation: miniWindowMode ? 'side' : responsiveLayout?.tool,
+          sheetRail: !miniWindowMode && responsiveLayout?.sheetRail,
+          mainWidth: responsiveLayout?.mainWidth,
           runtimeBanner: conversationRuntimeBanner,
           activeSddDraft: Boolean(activeSddDraft),
           sdd: {
@@ -231,8 +276,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             stageInsetClass,
             leftSidebarCollapsed,
             busy,
-            focusModeEnabled,
-            uiModeCameosEnabled,
             blocks: timelineBlocks,
             activeThreadId,
             runtimeConnection,
@@ -282,7 +325,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             onToggleRightWorkspace: toggleCodeRightWorkspace,
             onOpenCommandPalette,
             onOpenRequirementDraft: linkedSddDraft ? openLinkedSddDraft : undefined,
-            windowsFusedTopBar,
+            windowsFusedTopBar: windowsFusedTopBar && !compactWindowsBar,
             extensionTopBarActions,
             extensionComposerActions,
             extensionMessageActions,
@@ -329,7 +372,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         }}
       />
       </PhoneImContext.Provider>
-      </ConversationBoardOpenContext.Provider>
       </WriteAssistantStageContext.Provider>
       )}
       {focusedCanvasWorkspace}
@@ -345,12 +387,16 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
       </div>
       <RailSlot />
       </div>
+      </>}
     </>
   )
   return (
     <div
       ref={shellRef}
       data-windows-fused={windowsFusedTopBar ? 'true' : undefined}
+      data-nav-rail={showNavigationRail || undefined}
+      data-canvas-drawer={(canvasActive && drawer) || undefined}
+      data-notes-overlay={responsiveLayout?.notesOverlay || undefined}
       className="ds-workbench-shell relative flex h-full min-h-0 w-full min-w-0 bg-ds-main"
       onContextMenu={(event) => {
         if (
@@ -377,19 +423,29 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
         })
       }}
     >
+      {!isRemoteWeb && !miniWindowMode && runtimeConnection === 'ready' && (
+        <OrcaWorkbench
+          root={extensionWorkspaceRoot || ''}
+          agent={activeThreadId || ''}
+          running={Boolean(busy)}
+          left={toggleLeftSidebar}
+          right={toggleCodeRightWorkspace}
+          board={openBoardView}
+        />
+      )}
       {windowsFusedTopBar ? (
         <>
           <div className="ds-workbench-fused-body relative flex min-h-0 min-w-0 flex-1">
             {workbenchBody}
           </div>
           <WindowsFusedTopBar
-            leftSidebarCollapsed={effectiveLeftSidebarCollapsed}
+            leftSidebarCollapsed={drawer || effectiveLeftSidebarCollapsed}
             leftSidebarWidth={leftSidebarWidth}
             onToggleLeftSidebar={toggleLeftSidebar}
             activeView={sidebarView}
             onCodeOpen={openCodeMode}
             onWriteOpen={openWriteMode}
-            isChatSurface={isChatSurface}
+            isChatSurface={isChatSurface && !compactWindowsBar}
             busy={busy}
             terminalOpen={terminalOpen}
             onToggleTerminal={toggleTerminal}

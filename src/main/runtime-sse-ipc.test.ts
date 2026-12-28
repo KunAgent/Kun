@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test', quit: vi.fn() }, dialog: { showSaveDialog: vi.fn() } }))
@@ -10,7 +11,8 @@ vi.mock('./runtime/kun-adapter', () => ({
     new Map([['authorization', `Bearer ${settings.agents.kun.runtimeToken}`]])
 }))
 
-import { registerRuntimeSseIpc } from './runtime-sse-ipc'
+import { MAX_SSE_BATCH_EVENTS, MAX_SSE_FRAME_BUFFER_BYTES, registerRuntimeSseIpc } from './runtime-sse-ipc'
+import { MAX_INFLIGHT_SSE_BATCHES } from './runtime/sse-ack-window'
 import type { IpcMain } from 'electron'
 
 describe('runtime-sse-ipc', () => {
@@ -47,28 +49,192 @@ describe('runtime-sse-ipc', () => {
     mockEnsureRuntime = vi.fn().mockImplementation(async (settings) => settings)
     mockLogError = vi.fn()
 
-    const destroyedListeners: Array<() => void> = []
     const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
-    const sender = {
+    const sender = Object.assign(new EventEmitter(), {
       id: 7,
       mainFrame,
       isDestroyed: () => false,
-      send: vi.fn(),
-      once: vi.fn((name: string, listener: () => void) => {
-        if (name === 'destroyed') destroyedListeners.push(listener)
-      })
-    }
+      send: vi.fn()
+    })
     mockWindow = { isDestroyed: () => false, webContents: sender }
     mockEvent = { sender, senderFrame: mainFrame }
-    destroySender = () => destroyedListeners.splice(0).forEach((listener) => listener())
+    destroySender = () => { sender.emit('destroyed') }
 
     mockFetch = vi.fn()
     vi.stubGlobal('fetch', mockFetch)
   })
 
   afterEach(() => {
+    destroySender()
     vi.useRealTimers()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function register() {
+    registerRuntimeSseIpc({
+      ipcMain: mockIpcMain, getMainWindow: () => mockWindow, store: mockStore,
+      ensureRuntime: mockEnsureRuntime, assertRendererRuntimeReady: () => undefined, logError: mockLogError
+    })
+    return (streamId = 'stream') => handlers.get('runtime:sse:start')!(mockEvent, {
+      threadId: 'thread', sinceSeq: 0, acknowledgedBatches: true, streamId
+    })
+  }
+
+  it('releases the old reader, ACK and listeners on each of 100 same-window reloads', async () => {
+    const start = register()
+    const { sender } = mockEvent
+    const cancel = vi.fn()
+    mockFetch.mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from('id: 1\ndata: {}\n\n')) }, cancel
+    })))
+    for (let i = 0; i < 100; i++) {
+      await start()
+      await vi.advanceTimersByTimeAsync(16)
+      const { batchId } = sender.send.mock.calls.at(-1)![1]
+      sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+      expect(mockFetch.mock.calls[i][1].signal.aborted).toBe(true)
+      expect(sender.eventNames()).toEqual([])
+      expect(await handlers.get('runtime:sse:ack')!(mockEvent, { streamId: 'stream', batchId })).toBe(false)
+    }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(cancel).toHaveBeenCalledTimes(100)
+    expect(mockFetch).toHaveBeenCalledTimes(100)
+  })
+
+  it.each(['render-process-gone', 'did-start-navigation', 'destroyed', 'stop'])(
+    'releases a blocked read, ACKs and owner listeners on %s', async (reason) => {
+      const start = register()
+      const { sender } = mockEvent
+      const cancel = vi.fn()
+      mockFetch.mockResolvedValue(new Response(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from('id: 1\ndata: {}\n\n')) }, cancel
+      })))
+      await start()
+      await vi.advanceTimersByTimeAsync(16)
+      const signal = mockFetch.mock.calls[0][1].signal
+      const { batchId } = sender.send.mock.calls[1][1]
+      sender.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+      sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+      sender.emit('did-start-navigation', {}, 'about:blank', false, false)
+      sender.emit('did-start-navigation', {}, 'about:blank#hash', true, true)
+      expect(signal.aborted).toBe(false)
+      if (reason === 'stop') await handlers.get('runtime:sse:stop')!(mockEvent, 'stream')
+      else sender.emit(reason, { isMainFrame: true, isSameDocument: false })
+      expect(signal.aborted).toBe(true)
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(sender.eventNames()).toEqual([])
+      expect(await handlers.get('runtime:sse:ack')!(mockEvent, { streamId: 'stream', batchId })).toBe(false)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(sender.send).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('drops a full ACK window and a pending coalesced batch on legacy main-frame reload', async () => {
+    const start = register()
+    const { sender } = mockEvent
+    const cancel = vi.fn()
+    mockFetch.mockImplementation(() => new Response(new ReadableStream({
+      start(controller) {
+        const count = mockFetch.mock.calls.length === 1 ? (MAX_INFLIGHT_SSE_BATCHES + 1) * MAX_SSE_BATCH_EVENTS : 1
+        controller.enqueue(Buffer.from('data: {}\n\n'.repeat(count)))
+      }, cancel
+    })))
+    await start('busy')
+    await start('pending')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sender.listenerCount('did-start-navigation')).toBe(1)
+    sender.emit('did-start-navigation', {}, 'http://127.0.0.1:5173/index.html', false, true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(cancel).toHaveBeenCalledTimes(2)
+    expect(sender.send).toHaveBeenCalledTimes(2 + MAX_INFLIGHT_SSE_BATCHES)
+    expect(sender.eventNames()).toEqual([])
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not let a delayed attach replace the new document’s same-id stream', async () => {
+    const start = register()
+    const { sender } = mockEvent
+    let resume!: () => void
+    mockEnsureRuntime.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve }))
+    mockFetch.mockImplementation(() => new Response(new ReadableStream()))
+    const stale = start()
+    await vi.advanceTimersByTimeAsync(0)
+    sender.emit('render-process-gone')
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    resume()
+    await stale
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(false)
+    sender.emit('render-process-gone')
+    expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  it('cancels late responses without delivering to or detaching a same-id replacement', async () => {
+    const start = register()
+    let respond!: (response: Response) => void
+    const staleCancel = vi.fn()
+    mockFetch.mockImplementationOnce(() => new Promise<Response>(resolve => { respond = resolve }))
+      .mockResolvedValueOnce(new Response(new ReadableStream()))
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    respond(new Response(new ReadableStream({ cancel: staleCancel })))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(staleCancel).toHaveBeenCalledTimes(1)
+    expect(mockEvent.sender.send).toHaveBeenCalledTimes(1)
+    expect(mockEvent.sender.listenerCount('render-process-gone')).toBe(1)
+    expect(mockFetch.mock.calls[1][1].signal.aborted).toBe(false)
+    await handlers.get('runtime:sse:stop')!(mockEvent, 'stream')
+    expect(mockFetch.mock.calls[1][1].signal.aborted).toBe(true)
+    expect(mockEvent.sender.eventNames()).toEqual([])
+  })
+
+  it('releases listeners on failed startup and aborts retry backoff on reload', async () => {
+    const start = register()
+    mockStore.load.mockRejectedValueOnce(new Error('settings unavailable'))
+    await expect(start()).rejects.toThrow('settings unavailable')
+    expect(mockEvent.sender.eventNames()).toEqual([])
+    const cancel = vi.fn()
+    mockFetch.mockResolvedValue(new Response(new ReadableStream({ cancel }), { status: 404 }))
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    mockEvent.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockEvent.sender.send).not.toHaveBeenCalled()
+    expect(mockEvent.sender.eventNames()).toEqual([])
+  })
+
+  it('does not fetch after stop during reconnect discovery', async () => {
+    const start = register()
+    mockFetch.mockResolvedValue(new Response(null, { status: 503 }))
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    let resume!: () => void
+    mockEnsureRuntime.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve }))
+    await vi.advanceTimersByTimeAsync(750)
+    await handlers.get('runtime:sse:stop')!(mockEvent, 'stream')
+    resume()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockEvent.sender.eventNames()).toEqual([])
+  })
+
+  it('enforces the byte cap on a complete frame even when its delimiter is in the same chunk', async () => {
+    const start = register()
+    const frame = `data: "${'é'.repeat(MAX_SSE_FRAME_BUFFER_BYTES / 2)}"\n\n`
+    mockFetch.mockResolvedValue(new Response(frame))
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockEvent.sender.send.mock.calls.map(([channel]: string[]) => channel)).toEqual(['runtime:sse-open', 'runtime:sse-error'])
+    expect(mockEvent.sender.send.mock.calls[1][1].code).toBe('replay_stream_error')
+    expect(mockEvent.sender.eventNames()).toEqual([])
   })
 
   function mockReadableStream(chunks: string[]) {

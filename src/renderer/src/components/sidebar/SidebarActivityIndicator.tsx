@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { CircleAlert, CircleHelp, Loader2 } from 'lucide-react'
+import { ActivityGlyph } from '../icons/ActivityGlyph'
 
 export type SidebarActivity = 'awaiting-input' | 'running' | 'failed' | 'unread' | 'idle'
 
@@ -12,45 +12,19 @@ type Props = {
   className?: string
 }
 
+/** Background rows only know the thread state. Never observe their transcript. */
 export function SidebarActivityIndicator({
-  activity,
-  runningLabel,
-  failedLabel,
-  unreadLabel,
-  awaitingInputLabel,
-  className = ''
+  activity, runningLabel, failedLabel, unreadLabel, awaitingInputLabel, className = ''
 }: Props): ReactElement | null {
-  if (activity === 'awaiting-input') {
-    return (
-      <span className={`inline-flex ${className}`} title={awaitingInputLabel}>
-        <CircleHelp
-          className="h-3.5 w-3.5 shrink-0 text-amber-500 motion-safe:animate-pulse motion-reduce:animate-none"
-          strokeWidth={2.2}
-          role="img"
-          aria-label={awaitingInputLabel}
-        />
-      </span>
-    )
-  }
   if (activity === 'running') {
-    return (
-      <Loader2
-        className={`h-3.5 w-3.5 shrink-0 animate-spin text-accent motion-reduce:animate-none ${className}`}
-        strokeWidth={2}
-        role="img"
-        aria-label={runningLabel}
-      />
-    )
+    return <ActivityGlyph action="working" size={16} label={runningLabel} className={className} />
   }
-  if (activity === 'failed') {
+  if (activity === 'awaiting-input' || activity === 'failed') {
+    const waiting = activity === 'awaiting-input'
+    const label = waiting ? awaitingInputLabel : failedLabel
     return (
-      <span className={`inline-flex ${className}`} title={failedLabel}>
-        <CircleAlert
-          className="h-3.5 w-3.5 shrink-0 text-red-500"
-          strokeWidth={2}
-          role="img"
-          aria-label={failedLabel}
-        />
+      <span className={`inline-flex ${className}`} title={label}>
+        <ActivityGlyph action={waiting ? 'waiting' : 'error'} size={16} label={label} />
       </span>
     )
   }

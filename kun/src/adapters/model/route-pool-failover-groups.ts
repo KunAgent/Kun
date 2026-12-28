@@ -146,9 +146,9 @@ export function orderFailoverGroupTargets(input: {
   request: { threadId: string; model: string; providerId?: string }
   members: ModelRouteTargetConfig[]
   fallbacks: ModelRouteTargetConfig[]
-  usedPercent: (providerId: string) => number | undefined
+  usedPercent: (providerId: string, modelId: string) => number | undefined
   /** Allowance percent left per hour until reset; undefined without a reading. */
-  pace?: (providerId: string) => number | undefined
+  pace?: (providerId: string, modelId: string) => number | undefined
   state: FailoverGroupRouteState
   now: number
 }): ModelRouteTargetConfig[] {
@@ -160,8 +160,8 @@ function orderGroupMembers(input: {
   group: ModelFailoverGroup
   request: { threadId: string; model: string; providerId?: string }
   members: ModelRouteTargetConfig[]
-  usedPercent: (providerId: string) => number | undefined
-  pace?: (providerId: string) => number | undefined
+  usedPercent: (providerId: string, modelId: string) => number | undefined
+  pace?: (providerId: string, modelId: string) => number | undefined
   state: FailoverGroupRouteState
   now: number
 }): ModelRouteTargetConfig[] {
@@ -169,7 +169,7 @@ function orderGroupMembers(input: {
   switch (group.strategy as ModelFailoverStrategy) {
     case 'pace': {
       // Members without a reading keep their order behind those with one.
-      const score = (target: ModelRouteTargetConfig) => input.pace?.(target.providerId)
+      const score = (target: ModelRouteTargetConfig) => input.pace?.(target.providerId, target.modelId)
       return [...members].map((target, index) => ({ target, index, value: score(target) }))
         .sort((a, b) => (a.value === undefined) === (b.value === undefined)
           ? (b.value ?? 0) - (a.value ?? 0) || a.index - b.index
@@ -185,7 +185,7 @@ function orderGroupMembers(input: {
     }
     case 'least-used':
       return [...members].sort((a, b) => {
-        const quotaDelta = (usedPercent(a.providerId) ?? 0) - (usedPercent(b.providerId) ?? 0)
+        const quotaDelta = (usedPercent(a.providerId, a.modelId) ?? 0) - (usedPercent(b.providerId, b.modelId) ?? 0)
         if (quotaDelta !== 0) return quotaDelta
         return decayedUsage(state, group.providerId, a.providerId, now) -
           decayedUsage(state, group.providerId, b.providerId, now)
@@ -206,8 +206,8 @@ function orderGroupMembers(input: {
       const requested = request.providerId?.trim().toLowerCase()
       const rank = (target: ModelRouteTargetConfig): { tier: number; used: number } => {
         const pid = target.providerId.trim().toLowerCase()
-        const used = usedPercent(target.providerId) ?? 0
-        if (affinityProvider && pid === affinityProvider && under(usedPercent(target.providerId))) {
+        const used = usedPercent(target.providerId, target.modelId) ?? 0
+        if (affinityProvider && pid === affinityProvider && under(used)) {
           return { tier: 0, used }
         }
         if (requested && pid === requested) return { tier: 1, used }

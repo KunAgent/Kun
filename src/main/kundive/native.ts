@@ -28,15 +28,21 @@ function boundedArray<T extends z.ZodType>(item: T, max = MAX_ITEMS) {
 
 const permissions = z.strictObject({ screen: z.boolean(), accessibility: z.boolean(), input: z.boolean() })
 const positive = z.int().positive()
+const frameRequest = z.strictObject({ windowId: positive })
+const jpeg = z.string().refine(validImage)
 const control = z.strictObject({
   ref: positive, role: z.string(), label: z.string(), enabled: z.boolean(),
-  actions: boundedArray(z.enum(['press', 'focus', 'setText']), 3)
+  toggle: z.boolean().optional(), actions: boundedArray(z.enum(['press', 'focus', 'setText']), 3)
 })
 const results = {
-  ping: z.strictObject({ version: z.literal(2) }),
+  ping: z.strictObject({ version: z.literal(2), canOperate: z.boolean().optional() }),
   permissions, request: permissions,
+  browser: z.strictObject({ token: z.string().min(1).max(64),
+    label: z.string().max(160).refine(s => !!s.trim() && !/[\p{C}\p{Zl}\p{Zp}/\\]/u.test(s)) }),
+  openBrowser: z.strictObject({ opened: z.boolean() }),
   windows: boundedArray(z.strictObject({ id: positive, app: z.string(), title: z.string() })),
-  observe: z.strictObject({ token: z.string().min(1), controls: boundedArray(control), image: z.string().refine(validImage).optional() }),
+  frame: z.strictObject({ image: jpeg }),
+  observe: z.strictObject({ token: z.string().min(1), controls: boundedArray(control), image: jpeg.optional() }),
   execute: z.strictObject({ verified: z.boolean() }),
   arm: z.null(), disarm: z.null(), mark: z.null(), clear: z.null()
 } satisfies Record<keyof NativeCommands, z.ZodType>
@@ -67,7 +73,7 @@ type Generation = {
   lastPing: number
 }
 
-export function createKundiveNative(onEvent: (event: NativeEvent) => void): KundiveNative {
+export function createKundiveNative(onEvent: (event: NativeEvent) => void): KundiveNative & { canOperate(): Promise<boolean> } {
   let current: Generation | undefined
   let nextId = 1
 
@@ -92,10 +98,15 @@ export function createKundiveNative(onEvent: (event: NativeEvent) => void): Kund
   }
 
   function makeCall(op: Op, data?: NativeCommands[Op][0]): Call {
+    if (op === 'frame') {
+      const frame = frameRequest.safeParse(data)
+      if (!frame.success) throw new Error('invalid')
+      data = frame.data
+    }
     const id = nextId++
     const line = JSON.stringify({ ...data, id, op })
     if (Buffer.byteLength(line) > 16_384) throw new Error('limit')
-    const scope = data && 'windowId' in data ? { ...data } : undefined
+    const scope = data && 'image' in data ? { ...data } : undefined
     return { id, op, line: line + '\n', scope }
   }
 
@@ -196,6 +207,10 @@ export function createKundiveNative(onEvent: (event: NativeEvent) => void): Kund
         gen.queue.push({ ...call, resolve: value => resolve(value as NativeCommands[K][1]), reject })
         pump(gen)
       })
+    },
+    async canOperate() {
+      // Require an affirmative receipt from this generation, never infer from the file name.
+      return (await this.request('ping')).canOperate === true
     },
     stop() { if (current) close(current, 'stale') }
   }

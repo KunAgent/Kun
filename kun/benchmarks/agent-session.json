@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "name": "kun-agent-session-image-budget",
+  "sameThread": true,
+  "defaults": { "reasoningEffort": "high", "timeoutMs": 300000 },
+  "tasks": [
+    {
+      "id": "locate-budget",
+      "prompt": "Investigate a report that old screenshots disappear from model input. Inspect kun/src/loop/model-request-composer.ts. Cite the file, the function used to cap images, and the local constant with its value as NAME=digits. Do not modify files.",
+      "expect": {
+        "requiredAnyTools": ["read", "grep", "fast_context"],
+        "requiredOutputs": ["model-request-composer.ts", "capToolResultImages", "MAX_FORWARDED_TOOL_IMAGES=3"]
+      }
+    },
+    {
+      "id": "trace-eviction",
+      "prompt": "Follow that function into its implementation in kun/src/loop. For four consecutive screenshot results A, B, C, D under the production cap identified above, report what remains as kept=X,Y and evicted=Z (substitute all applicable letters in chronological order). Cite the implementation file and the helper that strips image data. Explain whether this changes persisted history. Do not modify files.",
+      "expect": {
+        "requiredAnyTools": ["read", "grep", "fast_context"],
+        "requiredOutputs": ["tool-result-image.ts", "stripImagesFromOutput", "kept=B,C,D", "evicted=A"]
+      }
+    },
+    {
+      "id": "check-tests",
+      "prompt": "Inspect the matching test file. Cite its name, the exact test title about retaining the most recent N results, and the field that another test expects to be absent after eviction. Explain how the test cap differs from production and suggest one missing assertion. Do not modify files.",
+      "expect": {
+        "requiredAnyTools": ["read", "grep", "fast_context"],
+        "requiredOutputs": ["tool-result-image.test.ts", "keeps only the most recent N image results inline", "data_base64"]
+      }
+    }
+  ]
+}

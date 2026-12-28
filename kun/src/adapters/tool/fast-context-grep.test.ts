@@ -151,6 +151,31 @@ describe('Fast Context ranked grep', () => {
     expect(calls[0]).toEqual(expect.arrayContaining(['--count', '--max-filesize', '-e', 'slow']))
   })
 
+  it.skipIf(!rg)('treats cached definitions as hints, not exceptions to a glob or proof of a live hit', async () => {
+    await warmFastContextSymbolIndex(workspace, { rg, capture: spawnCapture, bounds })
+    const grep = createGrepLocalTool()
+    const pattern = 'RuntimeEventRecorder'
+    const filtered = await grep.execute({ pattern, glob: '*.md' }, context(workspace))
+    expect(files(filtered.output as Output)).toEqual(['docs/recorder.md'])
+    await writeFixture(workspace, {
+      'src/services/runtime-event-recorder.ts': 'export class Renamed {}',
+      'moved/recorder.ts': 'export class RuntimeEventRecorder {}'
+    })
+    const moved = await grep.execute({ pattern }, context(workspace))
+    expect(moved.output).toMatchObject({ scope: 'workspace' })
+    expect(files(moved.output as Output)).toContain('moved/recorder.ts')
+  })
+
+  it.skipIf(process.platform === 'win32')('rejects symlink substitutions in a warm scan listing', async () => {
+    const tool = createGrepLocalTool({ rgExecutableCandidates: [] })
+    const args = { pattern: 'RuntimeEventRecorder', path: 'src/services' }
+    expect(files((await tool.execute(args, context(workspace))).output as Output)).toHaveLength(1)
+    const file = join(workspace, 'src/services/runtime-event-recorder.ts')
+    await rm(file)
+    await symlink(join(workspace, 'docs/recorder.md'), file)
+    expect((await tool.execute(args, context(workspace))).output).toMatchObject({ matches: [] })
+  })
+
   it('ranks the in-process scan fallback the same way when rg is unavailable', async () => {
     const result = await createGrepLocalTool({ rgExecutableCandidates: [] }).execute({ pattern: 'RuntimeEventRecorder', path: '.' }, context(workspace))
     const output = result.output as Output

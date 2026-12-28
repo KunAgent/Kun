@@ -54,6 +54,10 @@ function install(): StorageCleanupApi {
     restoreTrashRun: vi.fn(),
     emptyTrash: vi.fn(),
     reveal: vi.fn(async () => undefined),
+    previewWorkspaces: vi.fn(),
+    runWorkspaces: vi.fn(),
+    saveWorkspaceCleanup: vi.fn(),
+    onWorkspaceProbe: vi.fn(),
     onNoticeClicked: vi.fn(() => () => undefined)
   } as unknown as StorageCleanupApi
   vi.stubGlobal('window', { ...globalThis.window, kunGui: { storageCleanup: api }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
@@ -71,6 +75,99 @@ async function flush(): Promise<void> {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('StorageCleanupSettingsSection', () => {
+  it('keeps logs and branch removal opt-in and refreshes the preview after a manual run', async () => {
+    await i18n.changeLanguage('en')
+    const api = install()
+    vi.mocked(api.previewWorkspaces).mockResolvedValue({
+      previewId: 'plan', skipped: 0, items: [], projects: [{ path: '/source', count: 1, bytes: GB }],
+      details: [
+        { workspaceId: 'a', title: 'Merged', path: '/task', bytes: GB, verdict: 'safe', reason: 'merged', branch: 'kun/task',
+          pinned: false, mergedBranch: true, actionId: 'checkout' },
+        { workspaceId: 'b', title: 'Log', path: '/old/build.log', bytes: 12, verdict: 'review', reason: 'buildLog', actionId: 'log' }
+      ]
+    })
+    vi.mocked(api.runWorkspaces).mockResolvedValue({ workspaces: 1, estimatedBytes: GB, actualBytes: 123,
+      quarantined: 0, trashBytes: 0, skipped: 0, status: 'completed' })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = createRenderer(createElement(StorageCleanupSettingsSection)) })
+    await flush()
+    await act(async () => { renderer.root.findByProps({ role: 'switch', 'aria-label': 'Task workspace cleanup' }).props.onClick() })
+    const dialog = renderer.root.findByProps({ role: 'dialog' })
+    const click = (name: string) => act(async () => { dialog.findAllByType('button').find(node => text(node) === name)!.props.onClick() })
+    await click('Preview')
+    expect(text(dialog)).toContain('/source')
+    expect(text(dialog)).toContain('Always keep workspace')
+    await click('Review selected')
+    expect(text(dialog)).not.toContain('/old/build.log')
+    const branch = () => dialog.findAllByType('label').find(node => text(node).includes('Also delete'))!.findByType('input')
+    expect(branch().props.checked).toBe(false)
+    await act(async () => { branch().props.onChange({ target: { checked: true } }) })
+    await click('Cancel')
+    await click('Review selected')
+    expect(branch().props.checked).toBe(false)
+    await click('Confirm one-time cleanup')
+    await flush()
+    expect(api.runWorkspaces).toHaveBeenCalledWith({ previewId: 'plan', actionIds: ['checkout'], confirmed: true })
+    expect(api.previewWorkspaces).toHaveBeenCalledTimes(2)
+    expect(text(dialog)).toContain('Measured free space increase')
+    expect(api.saveWorkspaceCleanup).not.toHaveBeenCalled()
+    await act(async () => renderer.unmount())
+  })
+
+  it('requires a matching workspace preview and fresh consent, then lets the user disable without a new preview', async () => {
+    await i18n.changeLanguage('en')
+    const api = install()
+    vi.mocked(api.previewWorkspaces).mockResolvedValue({
+      freeBytes: GB, skipped: 1,
+      details: [{ workspaceId: 'tws_abcdefgh', title: 'Ready task', path: '/repo/worktree', bytes: GB, verdict: 'safe', reason: 'merged' },
+        { workspaceId: 'tws_12345678', title: 'Pinned', path: '/repo/keep', bytes: GB, verdict: 'keep', reason: 'protected' }],
+      items: [{ workspaceId: 'tws_abcdefgh', title: 'Ready task', path: '/repo/worktree', bytes: GB, matches: ['merged'] }]
+    })
+    vi.mocked(api.saveWorkspaceCleanup).mockImplementation(async ({ rules, confirmed }) => {
+      const next = status('off')
+      next.config.workspaceCleanup = { rules, ...(confirmed ? { consent: { rules, version: 1, at: plan.createdAt } } : {}) }
+      return next
+    })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = createRenderer(createElement(StorageCleanupSettingsSection)) })
+    await flush()
+    const toggle = () => renderer.root.findByProps({ role: 'switch', 'aria-label': 'Task workspace cleanup' })
+    expect(toggle().props['aria-checked']).toBe(false)
+    await act(async () => { toggle().props.onClick() })
+    const dialog = renderer.root.findByProps({ role: 'dialog' })
+    const button = (name: string) => dialog.findAllByType('button').find(node => text(node) === name)!
+    const checkbox = (index: number) => index === 4 ? dialog.findAllByType('input').at(-1)! : dialog.findAllByType('input')[index]!
+    expect(text(dialog)).toContain('48 hours')
+    expect(checkbox(4).props.disabled).toBe(true)
+    expect(button('Confirm and enable').props.disabled).toBe(true)
+    await act(async () => { button('Preview').props.onClick() })
+    expect(text(dialog)).toContain('/repo/worktree')
+    expect(text(dialog)).toContain('Protected · 1')
+    await act(async () => { checkbox(4).props.onChange({ target: { checked: true } }) })
+    expect(button('Confirm and enable').props.disabled).toBe(false)
+    await act(async () => { checkbox(3).props.onChange() })
+    await act(async () => { dialog.findByProps({ 'aria-label': 'Clean content older than' }).props.onChange({ target: { value: '90' } }) })
+    expect(text(dialog)).not.toContain('/repo/worktree')
+    expect(checkbox(4).props.checked).toBe(false)
+    expect(button('Confirm and enable').props.disabled).toBe(true)
+    expect(api.saveWorkspaceCleanup).not.toHaveBeenCalled()
+    await act(async () => { button('Preview').props.onClick() })
+    const rules = { selected: ['merged', 'unchanged', 'inactive'], idleDays: 90 }
+    expect(api.previewWorkspaces).toHaveBeenLastCalledWith(rules)
+    await act(async () => { checkbox(4).props.onChange({ target: { checked: true } }) })
+    await act(async () => { button('Confirm and enable').props.onClick() })
+    expect(api.saveWorkspaceCleanup).toHaveBeenCalledWith({ rules, confirmed: true })
+    expect(toggle().props['aria-checked']).toBe(true)
+    expect(renderer.root.findAllByProps({ role: 'dialog' })).toHaveLength(0)
+    await act(async () => { toggle().props.onClick() })
+    expect(api.saveWorkspaceCleanup).toHaveBeenLastCalledWith({ rules, confirmed: false })
+    expect(toggle().props['aria-checked']).toBe(false)
+    expect(api.previewWorkspaces).toHaveBeenCalledTimes(2)
+    expect(api.enable).not.toHaveBeenCalled()
+    expect(api.run).not.toHaveBeenCalled()
+    await act(async () => { renderer.unmount() })
+  })
+
   it('scans on open and asks for consent before enabling automatic cleanup', async () => {
     await i18n.changeLanguage('en')
     const api = install()

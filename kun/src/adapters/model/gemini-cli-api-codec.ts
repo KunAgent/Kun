@@ -301,8 +301,7 @@ export function normalizeGeminiUsage(
   const totalTokens = nonNegativeInt(usage.totalTokenCount) ||
     promptTokens + completionTokens + reasoningTokens
   const cacheHitTokens = nonNegativeInt(usage.cachedContentTokenCount)
-  const cacheMissTokens = Math.max(0, promptTokens - cacheHitTokens)
-  const cacheable = cacheHitTokens + cacheMissTokens
+  const measured = usage.cachedContentTokenCount === cacheHitTokens && promptTokens > 0 && cacheHitTokens <= promptTokens
   return {
     promptTokens,
     completionTokens,
@@ -310,10 +309,8 @@ export function normalizeGeminiUsage(
     totalTokens,
     actualProviderId: providerId,
     actualModelId: model,
-    cachedTokens: cacheHitTokens,
-    cacheHitTokens,
-    cacheMissTokens,
-    cacheHitRate: cacheable > 0 ? cacheHitTokens / cacheable : null,
+    ...(measured ? { cachedTokens: cacheHitTokens, cacheHitTokens, cacheMissTokens: promptTokens - cacheHitTokens } : {}),
+    cacheHitRate: measured ? cacheHitTokens / promptTokens : null,
     turns: 1
   }
 }

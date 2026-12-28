@@ -102,7 +102,7 @@ const zh: CompactToolbarCopy = {
     openDesktop: '展开桌面待办',
     collapse: '收起速记',
     closeSync: '关闭同步状态',
-    toolbarLabel: '日记待办工具栏'
+    toolbarLabel: '待办工具栏'
   },
   local: {
     idle: '',
@@ -218,7 +218,7 @@ const en: CompactToolbarCopy = {
     openDesktop: 'Open desktop to-dos',
     collapse: 'Collapse quick notes',
     closeSync: 'Close sync status',
-    toolbarLabel: 'Daily notes toolbar'
+    toolbarLabel: 'To-dos toolbar'
   },
   local: {
     idle: '',
